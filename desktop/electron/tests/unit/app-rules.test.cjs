@@ -100,6 +100,10 @@ test("the command parser refuses unknown verbs and relative paths", () => {
   assert.ok(parseCommand('{"do": "capture", "path": "a.png"}').error);
   for (const verb of ["close-window", "reopen", "reload", "quit-menu"])
     assert.deepEqual(parseCommand(JSON.stringify({ do: verb })), { verb });
+  assert.deepEqual(parseCommand('{"do": "full-screen", "on": true}'), { verb: "full-screen", on: true });
+  assert.deepEqual(parseCommand('{"do": "full-screen", "on": false}'), { verb: "full-screen", on: false });
+  assert.ok(parseCommand('{"do": "full-screen", "on": "yes"}').error);
+  assert.ok(parseCommand('{"do": "full-screen"}').error);
 });
 
 test("the permission allowlist: two permissions, the board's origin only", () => {

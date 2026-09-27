@@ -269,6 +269,7 @@ function run() {
           "close-window": () => { const t = Date.now(); w.close(); return { ok: true, t }; },
           reopen: () => { const t = Date.now(); boardWindow.reopen("test"); return { ok: true, t }; },
           reload: () => { const t = Date.now(); w.webContents.reload(); return { ok: true, t }; },
+          "full-screen": ({ on }) => { const t = Date.now(); w.setFullScreen(on); return { ok: true, t, on }; },
           quitMenu: () => Menu.sendActionToFirstResponder("terminate:"),
           capture: async ({ path: png }) => {
             const wc = status.webContents() || w.webContents;

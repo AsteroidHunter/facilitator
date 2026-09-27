@@ -109,7 +109,9 @@ export function pids({ bundle, profile }) {
     const type = /--type=(\S+)/.exec(row.args);
     return path.basename(exe) + (type ? ` --type=${type[1]}` : "");
   };
-  out.push({ pid: main.pid, name: name(main) });
+  // the main process by its executable's own name: a development launch's command
+  // line goes on with the project folder, which is no part of the name
+  out.push({ pid: main.pid, name: path.basename(mainExecutable(b)) });
   const queue = [main.pid];
   while (queue.length) {
     const parent = queue.shift();
