@@ -1,0 +1,58 @@
+// the isolation guard (root isolation rules 1 to 4 and 13), run before every launch
+// and spawn by the launch helper, scripts/dev.mjs and the hook's launch: a fixture
+// port, a fixture board in the system temporary folder, every fixture variable set
+// and pointing inside the fixture, the fixture's fake home, and an executable inside
+// this worktree that is neither under /Applications nor the owner build
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const PROJECT = path.resolve(__dirname, "..", "..");
+const WORKTREE = path.resolve(PROJECT, "..", "..");
+const LIVE_PORTS = new Set(["8877", "8878"]);
+const INSIDE_FIXTURE = ["FACILITATOR_APP_PROFILE", "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_LOG_DIR",
+  "FACILITATOR_PICKDIR_STUB", "FACILITATOR_APP_PATH_PREFIX"];
+// the owner build's own profile folder, under the real home as the system reports
+// it (os.userInfo, unlike os.homedir, ignores HOME)
+const OWNER_PROFILE = path.join(os.userInfo().homedir, "Library", "Application Support", "Facilitator Electron");
+
+function real(p) {
+  try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); }
+}
+
+function within(child, parent) {
+  const rel = path.relative(parent, child);
+  return rel === "" || (!!rel && !rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+// throws when a launch would break a rule; returns the fixture folder
+function checkLaunch({ env, executable, allowNoProfile = false }) {
+  const fail = why => { throw new Error("isolation: " + why); };
+  const port = String(env.FACILITATOR_APP_PORT || "");
+  if (!port || LIVE_PORTS.has(port) || LIVE_PORTS.has(String(Number(port) + 1)))
+    fail("the port must be a fixture's, never 8877 or 8878");
+  if (env.FACILITATOR_TEST_PORT && env.FACILITATOR_TEST_PORT !== port) fail("the fixture's two port variables differ");
+  const checkout = real(env.FACILITATOR_APP_CHECKOUT || "/");
+  const fixture = path.dirname(checkout);
+  const tmp = real(os.tmpdir());
+  if (path.dirname(fixture) !== tmp || !path.basename(fixture).startsWith("facilitator-app-fixture-") ||
+      path.basename(checkout) !== "board")
+    fail("the board must be a fixture's board in the system temporary folder");
+  for (const name of INSIDE_FIXTURE) {
+    if (name === "FACILITATOR_APP_PROFILE" && allowNoProfile && !env[name]) continue;
+    if (!env[name]) fail(`${name} is not set`);
+    if (!within(path.resolve(env[name]), fixture) && !within(real(env[name]), fixture))
+      fail(`${name} does not point inside the fixture`);
+  }
+  if (!env.HOME || !within(real(env.HOME), fixture)) fail("HOME must be the fixture's fake home");
+  const exe = real(executable);
+  if (!within(exe, real(WORKTREE))) fail("the executable must lie inside this worktree");
+  if (exe.startsWith("/Applications/") || exe.includes("/out/owner/")) fail("never /Applications, never the owner build");
+  return fixture;
+}
+
+function ownerProfileExists() {
+  return fs.existsSync(OWNER_PROFILE);
+}
+
+module.exports = { checkLaunch, ownerProfileExists, OWNER_PROFILE, PROJECT, WORKTREE, within, real };

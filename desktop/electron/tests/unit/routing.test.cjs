@@ -1,0 +1,62 @@
+// step 4.14: root S9's routing table, row by row, and the addresses around it
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { boardNavigation, boardNewWindow, popupNavigation, popupNewWindow, describe } = require("../../src/pure/routing");
+
+const O = "http://127.0.0.1:38167";
+
+test("navigation within the board's origin is allowed, any path", () => {
+  for (const url of [O + "/", O + "/page", O + "/?project=x", O + "/#top", O + "/uploads/a.png", O + "/state"])
+    assert.deepEqual(boardNavigation(url, O), { action: "allow" }, url);
+});
+
+test("navigation to another web address opens outside", () => {
+  for (const url of ["https://example.com/", "http://example.com/x", "http://127.0.0.1:8877/", "http://localhost:38167/"])
+    assert.deepEqual(boardNavigation(url, O), { action: "outside" }, url);
+});
+
+test("navigation to file:, data:, javascript:, mailto: or garbage is denied", () => {
+  for (const url of ["file:///etc/hosts", "data:text/plain,x", "javascript:alert(1)", "mailto:a@example.com",
+                     "chrome://settings", "not a url"])
+    assert.deepEqual(boardNavigation(url, O), { action: "deny", why: "scheme" }, url);
+});
+
+test("the spotify sign-in window stays inside as a popup, by its name and address", () => {
+  assert.deepEqual(boardNewWindow("https://accounts.spotify.com/authorize?x=1", "spotify-connect", O), { action: "popup" });
+  assert.deepEqual(boardNewWindow(O + "/?code=TEST", "spotify-connect", O), { action: "popup" });
+  // the same name to another address, or the address without the name, opens outside
+  assert.deepEqual(boardNewWindow("https://evil.example/", "spotify-connect", O), { action: "outside" });
+  assert.deepEqual(boardNewWindow("https://accounts.spotify.com/authorize", "", O), { action: "outside" });
+});
+
+test("tab tear-out is denied", () => {
+  assert.deepEqual(boardNewWindow(O + "/?project=alpha", "_blank", O), { action: "deny", why: "tear-out" });
+  assert.deepEqual(boardNewWindow(O + "/page?project=alpha", "", O), { action: "deny", why: "tear-out" });
+});
+
+test("other new windows to web addresses open outside, the board's uploads and # links included", () => {
+  for (const url of ["https://example.com/", O + "/uploads/report.pdf", O + "/uploads/a.docx?download=1",
+                     "https://developer.spotify.com/dashboard", O + "/#section", O + "/page"])
+    assert.deepEqual(boardNewWindow(url, "_blank", O), { action: "outside" }, url);
+});
+
+test("any other new window is denied", () => {
+  for (const url of ["file:///etc/hosts", "data:text/html,x", "javascript:void(0)", "mailto:a@example.com", "about:blank"])
+    assert.deepEqual(boardNewWindow(url, "", O), { action: "deny", why: "scheme" }, url);
+});
+
+test("the popup may move over https and back to the board; plain http elsewhere opens outside", () => {
+  assert.deepEqual(popupNavigation("https://accounts.spotify.com/login", O), { action: "allow" });
+  assert.deepEqual(popupNavigation("https://www.spotify.com/", O), { action: "allow" });
+  assert.deepEqual(popupNavigation(O + "/?code=abc", O), { action: "allow" });
+  assert.deepEqual(popupNavigation("http://example.com/", O), { action: "outside" });
+  assert.deepEqual(popupNavigation("file:///etc/hosts", O), { action: "deny", why: "scheme" });
+  assert.deepEqual(popupNewWindow("https://example.com/"), { action: "outside" });
+  assert.deepEqual(popupNewWindow("javascript:1"), { action: "deny", why: "scheme" });
+});
+
+test("a log line learns only the scheme and the host", () => {
+  assert.deepEqual(describe("https://example.com/private/path?token=x#y"), { scheme: "https", host: "example.com" });
+  assert.deepEqual(describe("file:///Users/someone/secret"), { scheme: "file", host: null });
+  assert.deepEqual(describe("nonsense"), { scheme: null, host: null });
+});

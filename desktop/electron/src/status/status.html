@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Facilitator</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #F5F4F1; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    font: 15px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    color: #3b3a37; cursor: default; -webkit-user-select: none; user-select: none;
+  }
+  main { max-width: 34em; padding: 2em; text-align: center; }
+  #words { margin: 0; line-height: 1.5; white-space: pre-wrap; }
+  button {
+    margin-top: 1.2em; font: inherit; padding: 0.45em 1.3em; border-radius: 8px;
+    border: 1px solid #cbc7bf; background: #fff; color: inherit;
+  }
+  button[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <p id="words"></p>
+  <button id="retry" type="button" hidden>Try again</button>
+</main>
+<script src="status.js"></script>
+</body>
+</html>

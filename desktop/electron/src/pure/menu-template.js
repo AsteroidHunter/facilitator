@@ -1,0 +1,79 @@
+// the app's menu as data (root S8), every accelerator written out so a check can
+// read each one back. roles where macOS's own action is wanted; the zoom items are
+// the app's own click handlers, because the roles step half a zoom level and bind
+// Zoom In to Shift-Command-= (electron issue 15496). every accelerator carries
+// Command, and none is a board key except the Edit items, which the page sees first.
+// the click handlers come from main.js, so this file stays free of electron
+function buildMenuTemplate({ appName, fullScreen, on }) {
+  return [
+    {
+      label: appName,
+      submenu: [
+        { role: "about", label: `About ${appName}` },
+        { type: "separator" },
+        { role: "services" },
+        { type: "separator" },
+        { role: "hide", label: `Hide ${appName}`, accelerator: "Command+H" },
+        { role: "hideOthers", accelerator: "Command+Alt+H" },
+        { role: "unhide" },
+        { type: "separator" },
+        { role: "quit", id: "quit", label: `Quit ${appName}`, accelerator: "CommandOrControl+Q" },
+      ],
+    },
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo", accelerator: "CommandOrControl+Z" },
+        { role: "redo", accelerator: "Shift+CommandOrControl+Z" },
+        { type: "separator" },
+        { role: "cut", accelerator: "CommandOrControl+X", registerAccelerator: false },
+        { role: "copy", accelerator: "CommandOrControl+C", registerAccelerator: false },
+        { role: "paste", accelerator: "CommandOrControl+V", registerAccelerator: false },
+        { role: "pasteAndMatchStyle", accelerator: "Cmd+Option+Shift+V", registerAccelerator: false },
+        { role: "selectAll", accelerator: "CommandOrControl+A" },
+      ],
+    },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload", id: "reload", accelerator: "CmdOrCtrl+R" },
+        { type: "separator" },
+        { id: "reset-zoom", label: "Actual Size", accelerator: "CommandOrControl+0", click: () => on.zoom(0) },
+        { id: "zoom-in", label: "Zoom In", accelerator: "CommandOrControl+=", click: () => on.zoom(1) },
+        { id: "zoom-out", label: "Zoom Out", accelerator: "CommandOrControl+-", click: () => on.zoom(-1) },
+        { type: "separator" },
+        { role: "togglefullscreen", id: "fullscreen", label: fullScreen ? "Exit Full Screen" : "Enter Full Screen",
+          accelerator: "Control+Command+F" },
+        { type: "separator" },
+        { id: "board", label: "Board", click: () => on.board() },
+        { id: "page-view", label: "Page view", click: () => on.pageView() },
+        { type: "separator" },
+        { id: "import-layout", label: "Import board layout", click: () => on.importLayout() },
+        { type: "separator" },
+        { id: "devtools", label: "Developer Tools", click: () => on.devTools() },
+      ],
+    },
+    {
+      label: "Window",
+      role: "window",
+      submenu: [
+        { role: "minimize", accelerator: "CommandOrControl+M" },
+        { role: "zoom" },
+        { role: "close", accelerator: "CommandOrControl+W" },
+        { type: "separator" },
+        { role: "front" },
+      ],
+    },
+  ];
+}
+
+// every item of a template with its menu's label, flattened, for checks
+function flatten(template) {
+  const out = [];
+  for (const menu of template)
+    for (const item of menu.submenu || [])
+      if (item.type !== "separator") out.push({ menu: menu.label, ...item });
+  return out;
+}
+
+module.exports = { buildMenuTemplate, flatten };

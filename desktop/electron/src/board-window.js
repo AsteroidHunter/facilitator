@@ -1,0 +1,227 @@
+// the board window (root S7): its first place and its restored one, the floor, full
+// screen and the one refit after it, zoom, closing that hides the window and keeps
+// the page, reopening, and the small state file in the profile
+const fs = require("node:fs");
+const { BrowserWindow, screen } = require("electron");
+const { boardWindowOptions } = require("./pure/window-options");
+const { parseState, serializeState, chooseBounds } = require("./pure/window-state");
+const { floorFor, insideWorkArea } = require("./pure/floor");
+const { zoomStep } = require("./pure/zoom");
+
+const REFIT_CAP_MS = 1200;     // the page's own cap for a full-screen settle (index.html:9927)
+const HIDE_FROM_FULL_MS = 2000;
+
+// electron never flips (display-mode: fullscreen), so the page's own settle
+// (index.html:9958-9971) never arms; the page's fullscreenchange listener
+// (index.html:4761) is told once, when the renderer has the final height
+function refitScript(wantHeight) {
+  return `new Promise(done => {
+    const t0 = performance.now();
+    (function wait() {
+      if (Math.abs(innerHeight - ${JSON.stringify(wantHeight)}) <= 1 || performance.now() - t0 > ${REFIT_CAP_MS}) {
+        window.dispatchEvent(new Event("fullscreenchange"));
+        done({ innerHeight, dm: matchMedia("(display-mode: fullscreen)").matches });
+      } else setTimeout(wait, 16);
+    })();
+  })`;
+}
+
+class BoardWindow {
+  constructor({ stateFile, title, origin, log, onFullScreenChange, onReopen }) {
+    Object.assign(this, { stateFile, title, origin, log, onFullScreenChange, onReopen });
+    this.win = null;
+    this.frame = { w: 0, h: 28 };
+    this.floor = null;
+    this.hiddenByClose = false;
+    this.reenterFullScreen = false;
+    this.htmlFullScreen = false;
+    this.allowClose = false;
+    this.startFullScreen = false;
+    this.saveTimer = null;
+    this.floorTimer = null;
+  }
+
+  create() {
+    let saved = null;
+    try { saved = parseState(fs.readFileSync(this.stateFile, "utf8")); } catch (e) { saved = null; }
+    const workAreas = screen.getAllDisplays().map(d => d.workArea);
+    const pointer = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    const choice = chooseBounds(saved, workAreas, pointer);
+    const win = new BrowserWindow(boardWindowOptions(choice.bounds, this.title));
+    this.win = win;
+    this.startFullScreen = choice.fullScreen;
+    this.restored = choice.restored;
+    // a committed blank page on the paper colour, under the status view, until the
+    // board loads: a window left on its initial empty document never finishes a
+    // navigation, and a test driver waits for one on every page it attaches to
+    win.loadURL("about:blank").catch(() => {});
+    this.applyFloor("created");
+
+    win.on("close", event => {
+      if (this.allowClose) return;   // quit closes the window for real (root S12)
+      event.preventDefault();
+      this.hide();
+    });
+    win.on("resized", () => this.saveSoon(0));
+    win.on("moved", () => {
+      this.saveSoon(500);
+      clearTimeout(this.floorTimer);
+      this.floorTimer = setTimeout(() => this.applyFloor("moved"), 200);
+    });
+    win.on("enter-full-screen", () => this.fullScreenChanged(true));
+    win.on("leave-full-screen", () => this.fullScreenChanged(false));
+    win.on("unresponsive", () => this.log({ kind: "window", event: "unresponsive", level: "error" }));
+    win.on("responsive", () => this.log({ kind: "window", event: "responsive" }));
+    win.webContents.on("enter-html-full-screen", () => { this.htmlFullScreen = true; });
+    win.webContents.on("leave-html-full-screen", () => { this.htmlFullScreen = false; });
+    const displaysChanged = (event, display, changed) => {
+      if (changed && !changed.some(c => c === "workArea" || c === "bounds" || c === "scaleFactor")) return;
+      clearTimeout(this.floorTimer);
+      this.floorTimer = setTimeout(() => this.applyFloor("display"), 200);
+    };
+    screen.on("display-added", displaysChanged);
+    screen.on("display-removed", displaysChanged);
+    screen.on("display-metrics-changed", displaysChanged);
+    return win;
+  }
+
+  alive() {
+    return !!this.win && !this.win.isDestroyed();
+  }
+
+  boardLoaded() {
+    return this.alive() && this.win.webContents.getURL().startsWith(this.origin + "/");
+  }
+
+  // shown once the status view has painted (or after a second at most)
+  showFirst() {
+    if (!this.alive() || this.win.isVisible()) return;
+    this.win.show();
+    const [w, h] = this.win.getContentSize();
+    this.log({ kind: "window", event: "shown", w, h, restored: this.restored });
+    if (this.startFullScreen) {
+      this.startFullScreen = false;
+      this.win.setFullScreen(true);
+    }
+  }
+
+  measureFrame() {
+    if (!this.alive() || this.win.isFullScreen()) return null;
+    const [ww, wh] = this.win.getSize();
+    const [cw, ch] = this.win.getContentSize();
+    return { w: ww - cw, h: wh - ch };
+  }
+
+  // the floor after the display cap, set on the window's frame (root S7); nothing in
+  // full screen, which fills the screen
+  applyFloor(reason) {
+    if (!this.alive() || this.win.isFullScreen()) return null;
+    const frame = this.measureFrame();
+    if (frame) this.frame = frame;
+    const display = screen.getDisplayMatching(this.win.getBounds());
+    const f = floorFor(display.workArea, this.frame);
+    this.win.setMinimumSize(f.window.w, f.window.h);
+    const [cw, ch] = this.win.getContentSize();
+    if (cw < f.content.w || ch < f.content.h) {
+      this.win.setContentSize(Math.max(cw, f.content.w), Math.max(ch, f.content.h));
+      this.win.setBounds(insideWorkArea(this.win.getBounds(), display.workArea));
+    }
+    this.floor = f;
+    this.log({ kind: "floor", reason, work_w: display.workArea.width, work_h: display.workArea.height,
+               title_bar: this.frame.h, floor_w: f.content.w, floor_h: f.content.h });
+    return f;
+  }
+
+  async fullScreenChanged(entered) {
+    if (!entered) this.applyFloor("leave-full-screen");
+    this.saveSoon(0);
+    this.onFullScreenChange(entered);
+    if (!this.boardLoaded()) return;
+    let result = null;
+    try {
+      const [, h] = this.win.getContentSize();
+      const want = h / this.win.webContents.getZoomFactor();
+      result = await this.win.webContents.mainFrame.executeJavaScript(refitScript(want));
+    } catch (e) {
+      result = null;
+    }
+    this.log({ kind: "fullscreen", entered, inner_h: result ? result.innerHeight : null,
+               display_mode: result ? result.dm : null });
+  }
+
+  zoom(direction) {
+    if (!this.alive()) return;
+    const wc = this.win.webContents;
+    wc.setZoomFactor(zoomStep(wc.getZoomFactor(), direction));
+  }
+
+  // closing hides the window and keeps the page (root S7, S12); from full screen it
+  // leaves full screen first, since hiding a full-screen window turns its space
+  // black (electron issue 39572), and comes back in full screen on reopen
+  hide() {
+    if (!this.alive()) return;
+    this.hiddenByClose = true;
+    if (!this.win.isFullScreen()) {
+      this.win.hide();
+      this.log({ kind: "window", event: "hidden" });
+      return;
+    }
+    this.reenterFullScreen = true;
+    this.log({ kind: "window", event: "closed-from-full-screen" });
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (!this.alive()) return;
+      this.win.hide();
+      this.log({ kind: "window", event: "hidden" });
+    };
+    const timer = setTimeout(finish, HIDE_FROM_FULL_MS);
+    this.win.once("leave-full-screen", finish);
+    this.win.setFullScreen(false);
+  }
+
+  // app activate (a dock click, open -a) and second-instance
+  reopen(why) {
+    if (!this.alive()) return;
+    const wasClosed = this.hiddenByClose;
+    this.hiddenByClose = false;
+    if (this.win.isMinimized()) this.win.restore();
+    this.win.show();
+    if (this.reenterFullScreen) {
+      this.reenterFullScreen = false;
+      this.win.setFullScreen(true);
+    }
+    this.log({ kind: "window", event: "reopened", why });
+    if (wasClosed) this.onReopen();   // root S13: the reopen clock starts at the showing
+  }
+
+  // only a window the app's own Close hid, or one minimized, is reopened by activate;
+  // the activate of the very first launch finds neither
+  needsReopen() {
+    return this.alive() && (this.hiddenByClose || this.win.isMinimized());
+  }
+
+  saveSoon(ms) {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.saveNow(), ms);
+  }
+
+  // the normal bounds and whether the window is in its own full screen; a page's
+  // own fullscreen (a video's button) is not saved as full screen
+  saveNow() {
+    clearTimeout(this.saveTimer);
+    if (!this.alive()) return;
+    const fullScreen = (this.win.isFullScreen() && !this.htmlFullScreen) || this.reenterFullScreen;
+    try {
+      const tmp = this.stateFile + ".tmp";
+      fs.writeFileSync(tmp, serializeState(this.win.getNormalBounds(), fullScreen));
+      fs.renameSync(tmp, this.stateFile);
+    } catch (e) {
+      /* a state file that cannot be written only costs the next launch its place */
+    }
+  }
+}
+
+module.exports = { BoardWindow, refitScript };
