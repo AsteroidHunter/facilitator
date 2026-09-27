@@ -33,5 +33,12 @@
 /.facilitator-skills.json
 /.facilitator-skills.tmp
 
+# the Electron app: its packages, the Electron download cache and build output
+/desktop/electron/node_modules/
+/desktop/electron/.cache/
+/desktop/electron/out/
+# the shared icon build
+/desktop/shared/build/
+
 .DS_Store
 __pycache__/
