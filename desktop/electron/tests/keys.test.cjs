@@ -1,5 +1,9 @@
 // step 5.5, and 4.7's static check (E8, root S8): the menu the running app built, read
-// back item by item, against E8's table and the board keys of root S8
+// back item by item, against E8's table and the board keys of root S8; then the board
+// keys root 5.5 names, sent with the driver's trusted key events (J12) with
+// keys-probe installed, each recorded as seen by the page and as acted on, or not.
+// driver keys prove the page's side only; the macOS menu and text-input path is the
+// owner's day
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -114,3 +118,255 @@ test("the running app's menu is exactly E8's, and takes no board key but the Edi
     removeFixture(info);
   }
 });
+
+// ---- the delivered keys ------------------------------------------------------------
+
+// whether keys-probe saw a keydown with this key (or code) and these modifiers, and
+// trusted, since the page was loaded
+async function sawKey(board, want) {
+  const got = await h.probe(board, "keys-probe");
+  const hit = (got.events || []).find(e => (e.key === want.key || e.code === want.code) &&
+    !!e.meta === !!want.meta && !!e.ctrl === !!want.ctrl && !!e.alt === !!want.alt && !!e.shift === !!want.shift);
+  return hit ? { seen: true, trusted: hit.trusted, defaultPrevented: hit.defaultPrevented, target: hit.target }
+             : { seen: false };
+}
+
+const pageValue = (board, fn, arg) => h.within(board.evaluate(fn, arg), 5000, "a page read");
+const boxOf = async (info, id) => (await h.api(info, "GET", "/state")).boxes.find(b => b.id === id);
+
+async function pick(board, id) {
+  await h.waitFor(() => board.evaluate(cardId => typeof els !== "undefined" && !!els[cardId], id), ok => ok, 15000);
+  await board.evaluate(cardId => select(cardId), id);
+  await h.waitFor(() => board.evaluate(cardId => !!document.querySelector("#box-" + cardId + ".sel"), id), ok => ok, 10000);
+}
+
+// where the caret is: which card's composer row, if any
+const caretIn = board => pageValue(board, () => {
+  const el = document.activeElement;
+  const box = el && el.closest ? el.closest("article.box") : null;
+  const row = !!el && (el.tagName === "TEXTAREA" ? !el.classList.contains("cfmirror")
+                                                 : !!(el.closest && el.closest(".cffield")));
+  return { tag: el ? el.tagName : null, row, box: box ? box.id.replace(/^box-/, "") : null,
+           title: !!(el && el.closest && el.closest(".title")) };
+});
+
+test("the board keys root 5.5 names reach the page and the board acts on them", { timeout: 240000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out = (found.delivered = {});
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    const problems = h.watchProblems(board);
+    await h.usable(info, "launch", began, 60000);
+    out.session = await h.sessionState(app);
+    await h.probe(board, "keys-probe");
+
+    // Command-T: a new card in the lane on show, its name ready to be typed
+    const created = board.waitForResponse(r => new URL(r.url()).pathname === "/create", { timeout: 10000 });
+    await board.keyboard.press("Meta+t");
+    const madeId = (await (await created).json()).id;
+    await h.waitFor(() => pageValue(board, id => !!document.querySelector("#box-" + id + ".sel"), madeId), ok => ok, 10000);
+    const titleEditable = await h.waitFor(() => pageValue(board, id =>
+      !!document.querySelector("#box-" + id + " .title")?.isContentEditable, madeId), ok => ok, 5000).catch(() => false);
+    out.commandT = { ...(await sawKey(board, { key: "t", meta: true })), id: madeId,
+                     owner: (await boxOf(info, madeId)).owner, titleEditable };
+    assert.equal(out.commandT.seen, true);
+    assert.equal(out.commandT.owner, "facilitator");
+
+    // Tab in a title being renamed moves to the card's composer (card-logic.js:2470)
+    if (!titleEditable) await board.evaluate(id => editTitle(id), madeId);
+    await h.waitFor(() => caretIn(board), c => c.title, 5000);
+    await board.keyboard.type("Keys card");
+    await board.keyboard.press("Tab");
+    const afterTab = await h.waitFor(() => caretIn(board), c => c.row && c.box === madeId, 5000).catch(e => ({ error: e.message }));
+    out.tabFromTitle = { ...(await sawKey(board, { key: "Tab" })), caret: afterTab };
+    assert.equal(afterTab.row, true, "Tab did not move the caret to the composer");
+
+    // Command-Z in the composer undoes the last typed text through the editor's history
+    await board.keyboard.type("first words");
+    await h.sleep(800);
+    await board.keyboard.type(" and more");
+    const typed = await pageValue(board, id => els[id].ta.value, madeId);
+    await board.keyboard.press("Meta+z");
+    const undone = await h.waitFor(() => pageValue(board, id => els[id].ta.value, madeId), v => v !== typed, 3000)
+      .catch(() => "unchanged");
+    out.commandZ = { ...(await sawKey(board, { key: "z", meta: true })), typed, undone };
+    assert.equal(undone, "first words");
+
+    // Escape leaves the field and keeps its words; a second Escape unselects the card,
+    // which stays on screen browsed (index.html:4873-4883: unselectShown)
+    await board.keyboard.press("Escape");
+    const left = await h.waitFor(() => caretIn(board), c => !c.row, 3000).catch(e => ({ error: e.message }));
+    const kept = await pageValue(board, id => els[id].ta.value, madeId);
+    const browsingBefore = await pageValue(board, () => document.body.classList.contains("browsing"));
+    await board.keyboard.press("Escape");
+    const browsingAfter = await h.waitFor(() => pageValue(board, () => document.body.classList.contains("browsing")),
+                                          b => b, 3000).catch(() => false);
+    const stillShown = await pageValue(board, () => shownId);
+    out.escape = { ...(await sawKey(board, { key: "Escape" })), leftField: left, kept, browsingBefore, browsingAfter,
+                   stillShown };
+    assert.equal(left.row, false, "the first Escape did not leave the composer");
+    assert.equal(kept, "first words");
+    assert.equal(browsingBefore, false);
+    assert.equal(browsingAfter, true, "the second Escape did not unselect the card");
+    assert.equal(stillShown, madeId, "the unselected card left the screen");
+
+    // Control-Shift-] moves the selected card to Deferred
+    await pick(board, madeId);
+    await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+    await board.keyboard.press("Control+Shift+BracketRight");
+    const parked = await h.waitFor(() => boxOf(info, madeId), b => b.parked === true, 5000).catch(() => null);
+    out.deferredChord = { ...(await sawKey(board, { code: "BracketRight", ctrl: true, shift: true })), parked: !!parked };
+    assert.ok(parked, "Control-Shift-] did not move the card to Deferred");
+
+    // Command-2 switches to the second tab, Command-1 back
+    const owners = await pageValue(board, () => rowsOf(lastState));
+    await board.keyboard.press("Meta+2");
+    const second = await h.waitFor(() => pageValue(board, () => activeOwner), o => o === owners[1], 5000).catch(() => null);
+    await board.keyboard.press("Meta+1");
+    const first = await h.waitFor(() => pageValue(board, () => activeOwner), o => o === owners[0], 5000).catch(() => null);
+    out.commandNumber = { ...(await sawKey(board, { key: "2", meta: true })), owners, second, first };
+    assert.equal(second, owners[1]);
+    assert.equal(first, owners[0]);
+
+    // Control-S held scrolls the selected card's long response
+    const long = await h.api(info, "POST", "/create?owner=facilitator", "A long answer");
+    const lines = Array.from({ length: 160 }, (_, i) => `Line ${i + 1} of a long answer that needs scrolling.`);
+    await h.api(info, "POST", "/reply?box=" + encodeURIComponent(long.id), lines.join("\n\n") + "\n");
+    await pick(board, long.id);
+    await h.waitFor(() => pageValue(board, id => els[id].replyview &&
+      els[id].replyview.scrollHeight > els[id].replyview.clientHeight + 50, long.id), ok => ok, 10000);
+    await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+    const top0 = await pageValue(board, id => els[id].replyview.scrollTop, long.id);
+    await board.keyboard.down("Control");
+    await board.keyboard.down("s");
+    for (let i = 0; i < 5; i++) { await h.sleep(300); await board.keyboard.down("s"); }
+    await board.keyboard.up("s");
+    await board.keyboard.up("Control");
+    await h.sleep(200);
+    const top1 = await pageValue(board, id => els[id].replyview.scrollTop, long.id);
+    const repeats = (await h.probe(board, "keys-probe")).events.filter(e => e.key === "s" && e.ctrl).map(e => e.repeat);
+    out.controlS = { ...(await sawKey(board, { key: "s", ctrl: true })), before: top0, after: top1, repeats };
+    assert.ok(top1 > top0, `Control-S held did not scroll the response (${top0} to ${top1})`);
+
+    out.problems = problems;
+    assert.deepEqual(problems.filter(p => p.startsWith("pageerror")), []);
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "keys-delivered");
+    removeFixture(info);
+  }
+});
+
+test("Command-S saves the file open in the file navigator", { timeout: 180000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out = (found.navigator = {});
+  const file = path.join(info.fixture, "lanes", "alpha", "alpha-internal", "notes.md");
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    await h.usable(info, "launch", began, 60000);
+    await h.probe(board, "keys-probe");
+    await board.evaluate(() => setTab("alpha"));
+    const box = await h.waitFor(() => pageValue(board, () => FILENAV_MOUNTS.alpha && FILENAV_MOUNTS.alpha.box), b => !!b, 10000);
+    const row = board.locator("#" + box + " .fnavrow", { hasText: "notes.md" }).first();
+    await row.waitFor({ timeout: 15000 });
+    await row.dblclick();
+    await h.waitFor(() => pageValue(board, where => !!document.querySelector("#" + where + ".editing .cm-content"), box),
+                    ok => ok, 15000);
+    await board.locator("#" + box + " .cm-content").click();
+    await board.keyboard.press("Meta+ArrowDown");
+    await board.keyboard.type("Saved by the keys test.");
+    const saved = board.waitForResponse(r => new URL(r.url()).pathname === "/navsave", { timeout: 10000 });
+    await board.keyboard.press("Meta+s");
+    const answer = await saved;
+    await h.sleep(300);
+    const text = fs.readFileSync(file, "utf8");
+    out.commandS = { ...(await sawKey(board, { key: "s", meta: true })), status: answer.status(),
+                     onDisk: text.includes("Saved by the keys test."),
+                     note: await pageValue(board, where => document.querySelector("#" + where + " .fnavnote")?.textContent || null, box) };
+    assert.equal(answer.status(), 200);
+    assert.equal(out.commandS.onDisk, true, "the file on disk does not hold the typed words");
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "keys-navigator");
+    removeFixture(info);
+  }
+});
+
+test("in the page view, Down and Up walk the sections; Option-Shift-Right reaches the page and widens a region if one is drawn",
+  { timeout: 180000 }, async () => {
+    const info = makeFixture();
+    let app;
+    const out = (found.pageView = {});
+    try {
+      const began = Date.now();
+      app = await h.launchApp(info);
+      const board = await h.boardPage(app, info.origin, 60000);
+      await h.usable(info, "launch", began, 60000);
+      for (const title of ["First section card", "Second section card"]) {
+        const made = await h.api(info, "POST", "/create?owner=facilitator", title);
+        await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "A reply for " + title + ".");
+      }
+      await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("page-view").click()), 5000);
+      await h.waitFor(() => board.url(), u => u === info.origin + "/page", 15000);
+      await h.waitFor(() => pageValue(board, () => typeof ownerReady !== "undefined" && ownerReady &&
+        typeof docEls !== "undefined" && Object.keys(docEls).length >= 2), ok => ok, 15000);
+      await h.probe(board, "keys-probe");
+      await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+      const sel = () => pageValue(board, () => docSel);
+      const walk = [await sel()];
+      for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) {
+        await board.keyboard.press(key);
+        await h.sleep(250);
+        walk.push(await sel());
+      }
+      out.walk = { ...(await sawKey(board, { key: "ArrowDown" })), selected: walk };
+      assert.ok(walk[1] && walk[2] && walk[1] !== walk[2] && walk[3] === walk[1], "Down and Up did not walk the sections");
+
+      // the first region the page view draws, from its own list (page.html:3389). the
+      // page view as it stands draws only the document (#docroot) and the bar, and its
+      // stage's regions measure 0 x 0, so there may be no region to put the mouse on:
+      // then the key is recorded as delivered and not acted on, with the reason
+      const target = await pageValue(board, () => {
+        for (const el of document.querySelectorAll(REGION_SEL)) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 40 && r.height > 40)
+            return { id: regionId(el), x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, grid: GRID };
+        }
+        return null;
+      });
+      const doc = await pageValue(board, () => {
+        const r = document.getElementById("docroot").getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      await board.mouse.move(target ? target.x : doc.x, target ? target.y : doc.y);
+      await h.sleep(150);
+      await board.keyboard.press("Alt+Shift+ArrowRight");
+      await h.sleep(250);
+      const delivered = await sawKey(board, { key: "ArrowRight", alt: true, shift: true });
+      assert.equal(delivered.seen, true, "Option-Shift-Right never reached the page");
+      if (!target) {
+        const sizes = await pageValue(board, () => Object.keys(localStorage).filter(k => k.startsWith("size.")));
+        out.widen = { ...delivered, acted: false, sizeKeys: sizes,
+                      why: "the page view draws no region: its stage's regions are 0 x 0, so none is under the mouse" };
+        assert.deepEqual(sizes, [], "a size key was written with no region under the mouse");
+      } else {
+        const after = await pageValue(board, id => {
+          const el = [...document.querySelectorAll(REGION_SEL)].find(e => regionId(e) === id);
+          return { width: el.getBoundingClientRect().width, key: localStorage.getItem("size.facilitator." + id) };
+        }, target.id);
+        out.widen = { ...delivered, acted: !!after.key && after.width > target.width, before: target, after };
+        assert.ok(after.key, "Option-Shift-Right wrote no size key");
+        assert.ok(after.width > target.width, "the region did not widen");
+      }
+    } finally {
+      await h.closeApp(app, info);
+      h.copyEvidence(info, "keys-page-view");
+      removeFixture(info);
+    }
+  });
