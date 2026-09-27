@@ -16,6 +16,7 @@ import json
 import os
 import signal
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -299,6 +300,11 @@ class ForeignHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class NotHttpHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.sendall(b"not a board\n")
+
+
 def listen_plain(port):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -454,6 +460,18 @@ class BoardGuardCases(Case):
     def test_g08_port_foreign(self):
         info = self.fixture()
         server = http.server.ThreadingHTTPServer(("127.0.0.1", info["port"]), ForeignHandler)
+        self.http.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        run = self.guard(info)
+        run.wait_event("refused", START_WAIT, reason="port-foreign")
+        self.assertNotIn("starting", run.names())
+
+    def test_g08b_port_foreign_not_http(self):
+        # beside G8: a listener that answers without speaking http at all is foreign
+        # too, not "cannot look" (the cli's reader raises BadStatusLine for it)
+        info = self.fixture()
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", info["port"]), NotHttpHandler)
+        server.daemon_threads = True
         self.http.append(server)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         run = self.guard(info)

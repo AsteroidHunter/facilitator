@@ -239,6 +239,16 @@ class Guard:
                 return True
         return False
 
+    def is_board(self):
+        """Whether the port answers /state as a board. Anything else that answers,
+        however it answers, is not a board: the cli's reader lets some malformed
+        answers through as exceptions (http.client's BadStatusLine is neither an
+        OSError nor a ValueError), and a listener speaking no http is still foreign."""
+        try:
+            return self.cli.board_state(self.port) is not None
+        except Exception:
+            return False
+
     def classify(self):
         """One look: (verdict, detail). verdict is attach, refuse, free or wait."""
         cli, port = self.cli, self.port
@@ -252,7 +262,7 @@ class Guard:
             pid = next(iter(pids))
             ours = cli.server_identity(pid)
             readable = ours is not None or cli.process_identity(pid) is not None
-            board = cli.board_state(port) is not None
+            board = self.is_board()
             if ours is not None:
                 if board:
                     return "attach", {"pid": pid, "verified": True, "bridge": bridge == {pid}}
@@ -411,7 +421,7 @@ class Guard:
             self.refuse("server-exited", text)
             return
         cli = self.cli
-        if cli.board_state(self.port) is not None:
+        if self.is_board():
             pids = cli.listener_pids(self.port)
             bridge = cli.listener_pids(self.port + 1)
             if pids == {child.pid} and bridge == {child.pid}:
@@ -443,11 +453,7 @@ class Guard:
         if now < self.next_attach_poll:
             return
         self.next_attach_poll = now + ATTACH_POLL
-        try:
-            answered = self.cli.board_state(self.port) is not None
-        except Exception:
-            answered = False
-        if answered:
+        if self.is_board():
             self.misses = 0
             return
         self.misses += 1
