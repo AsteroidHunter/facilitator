@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+"""Build a throwaway fixture board for one app run, the judging board, or remove one.
+
+    make_fixture.py [--port N] [--judging]       build one and print one JSON line:
+                                                 {"fixture", "board", "profile", "env_file", "port"}
+    make_fixture.py --remove <fixture folder>    delete one
+
+A fixture is <system temp>/facilitator-app-fixture-XXXXXXXX/ and holds:
+
+    board/                  the worktree's product files (what git ls-files lists, less
+                            tests/, desktop/, tools/, .github/ and .agents/), with server.py
+                            taking its port from FACILITATOR_TEST_PORT, the Tailscale app
+                            fallback of server.py and of the facilitator CLI pointed at a
+                            path that does not exist, a synthetic run.config.json and
+                            seed.json, and .venv linked to the worktree's own .venv
+    facilitator-internal/   the board's sibling, where its uploads land (server.py:1112)
+    fakebin/tailscale       the fake of tests/resp-harness.cjs:26-33, which also notes each call
+    home/                   a fake home; home/projects/picked is the folder picker's answer
+    logs/                   the log folder every launch uses (FACILITATOR_LOG_DIR)
+    lanes/alpha, lanes/beta the two synthetic lanes' folders
+    tokens/                 the folders the home page's token counts read, empty
+    profile/                the app's own profile folder (FACILITATOR_APP_PROFILE)
+    open-log.txt            where "open outside" writes instead of opening anything
+    env.json                exactly one app launch's environment, built here from nothing
+
+The port pair is free and adjacent and never 8877 or 8878. Nothing here reads or
+writes the live board, the main checkout or /Applications. Standard library only.
+"""
+
+import argparse
+import json
+import os
+import pwd
+import random
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zlib
+from pathlib import Path
+
+WORKTREE = Path(__file__).resolve().parents[3]
+PREFIX = "facilitator-app-fixture-"
+EXCLUDED_TOPS = ("tests/", "desktop/", "tools/", ".github/", ".agents/")
+LIVE_PORTS = (8876, 8877, 8878)          # 8876 would put its bridge port on 8877
+FIXED_PATH = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+FINDER_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+FAKE_TAILSCALE_APP = "/nonexistent/tailscale"
+START_WAIT = 20.0
+STOP_WAIT = 10.0
+
+PORT_ANCHOR = "PORT = 8877"
+PORT_PATCH = "PORT = int(os.environ['FACILITATOR_TEST_PORT'])"
+TS_ANCHOR = 'TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"'
+TS_PATCH = 'TAILSCALE_APP = os.environ.get("FACILITATOR_FAKE_TAILSCALE_APP", "/nonexistent/tailscale")'
+
+# the stub of tests/resp-harness.cjs:26-33, plus one line per call into the fixture's
+# own marker, so a run can show the fake was what the server reached
+FAKE_TAILSCALE = """#!/bin/sh
+printf '%s\\n' "$*" >> '{marker}'
+case "$*" in
+  *"serve status"*) echo '{{}}' ;;
+  *"status"*) echo '{{"BackendState":"Stopped"}}' ;;
+  *) : ;;
+esac
+exit 0
+"""
+
+LANES = ("alpha", "beta")
+
+
+class FixtureError(Exception):
+    pass
+
+
+def temp_root():
+    return Path(os.path.realpath(tempfile.gettempdir()))
+
+
+def product_files():
+    git = shutil.which("git") or "/usr/bin/git"
+    out = subprocess.run([git, "-C", str(WORKTREE), "ls-files", "-z"],
+                         capture_output=True, check=True).stdout.decode()
+    return [name for name in out.split("\0")
+            if name and not name.startswith(EXCLUDED_TOPS)]
+
+
+def port_free(port):
+    """Whether a plain bind of 127.0.0.1:port succeeds right now."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+def port_binds(port):
+    """The server's own question (facilitator:619-630): a bind with address reuse."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+def free_port_pair():
+    """A free port whose next port is free too, the way tests/fixture-auth.cjs:30-46
+    finds one, never the live board's pair."""
+    for _ in range(50):
+        first = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            first.bind(("127.0.0.1", 0))
+            port = first.getsockname()[1]
+            if port in LIVE_PORTS or port < 1024 or port > 65534:
+                continue
+            second = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                second.bind(("127.0.0.1", port + 1))
+            except OSError:
+                continue
+            finally:
+                second.close()
+            return port
+        finally:
+            first.close()
+    raise FixtureError("no adjacent free loopback ports for the fixture")
+
+
+def png_bytes(width, height, seed):
+    """A small deterministic PNG: a two-colour gradient from the seed."""
+    rng = random.Random(seed)
+    a = [rng.randrange(40, 220) for _ in range(3)]
+    b = [rng.randrange(40, 220) for _ in range(3)]
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            t = (x + y) / float(width + height)
+            rows.extend(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
+
+
+def patch_once(text, anchor, patch, what):
+    if anchor not in text:
+        raise FixtureError(f"{what}: the anchor {anchor!r} moved; the fixture cannot be made safely")
+    patched = text.replace(anchor, patch, 1)
+    if patch not in patched:
+        raise FixtureError(f"{what}: the patch did not take")
+    return patched
+
+
+def build(port=None):
+    """Make one fixture and return its description (the printed JSON)."""
+    venv = WORKTREE / ".venv"
+    if not os.access(venv / "bin" / "python3", os.X_OK):
+        raise FixtureError("the worktree has no .venv/bin/python3 to link into the fixture")
+    if port is None:
+        port = free_port_pair()
+    elif port in LIVE_PORTS or not 1024 <= port <= 65534:
+        raise FixtureError(f"port {port} is not allowed for a fixture")
+    root = Path(os.path.realpath(tempfile.mkdtemp(prefix=PREFIX, dir=str(temp_root()))))
+    try:
+        return _fill(root, port, venv)
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+
+
+def _fill(root, port, venv):
+    board = root / "board"
+    board.mkdir()
+    for name in product_files():
+        src = WORKTREE / name
+        if not src.is_file():
+            continue
+        dst = board / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+
+    server = board / "server.py"
+    text = server.read_text()
+    text = patch_once(text, PORT_ANCHOR, PORT_PATCH, "server.py")
+    text = patch_once(text, TS_ANCHOR, TS_PATCH, "server.py")
+    server.write_text(text)
+    cli = board / "facilitator"
+    cli.write_text(patch_once(cli.read_text(), TS_ANCHOR, TS_PATCH, "facilitator"))
+    os.symlink(str(venv), str(board / ".venv"))
+
+    (root / "facilitator-internal").mkdir()
+    fakebin = root / "fakebin"
+    fakebin.mkdir()
+    marker = root / "tailscale-calls.txt"
+    marker.write_text("")
+    fake = fakebin / "tailscale"
+    fake.write_text(FAKE_TAILSCALE.format(marker=str(marker)))
+    fake.chmod(0o755)
+
+    home = root / "home"
+    picked = home / "projects" / "picked"
+    picked.mkdir(parents=True)
+    logs = root / "logs"
+    logs.mkdir()
+    profile = root / "profile"
+    profile.mkdir()
+    open_log = root / "open-log.txt"
+    for tool in ("claude", "codex"):
+        (root / "tokens" / tool).mkdir(parents=True)
+
+    lanes = []
+    for lane in LANES:
+        folder = root / "lanes" / lane
+        (folder / f"{lane}-internal").mkdir(parents=True)
+        (folder / f"{lane}-wiki").mkdir()
+        lanes.append({
+            "owner": lane,
+            "tmux": f"fixture-{lane}",
+            "dir": str(folder),
+            "instruction": f"Fixture lane {lane}: nothing listens here.",
+            "prompt": f"Fixture lane {lane}: nothing listens here.",
+        })
+    # the file navigator's lane gets a text file in each of its two folders; the
+    # image panel's lane gets its picture (RUNBOOK.md, "Showing a picture on your lane")
+    # its lines give caret-probe.js line starts, an emoji and a line long enough to wrap
+    (root / "lanes" / "alpha" / "alpha-internal" / "notes.md").write_text(
+        "# Fixture notes\n\n"
+        "A text file the file navigator can open and save.\n"
+        "A second line with an emoji \U0001F600 in the middle of it.\n"
+        "A long line that has to wrap: " + "words that fill the editor across its whole width " * 6 + "end.\n"
+        "Last line.\n")
+    (root / "lanes" / "alpha" / "alpha-wiki" / "index.md").write_text(
+        "# Fixture wiki\n\n- one\n- two\n")
+    (root / "lanes" / "beta" / "beta-internal" / "panel.png").write_bytes(png_bytes(64, 40, 7))
+
+    config = {
+        "port": port,
+        "log_level": "info",
+        "image_panel_lane": "beta",
+        "spotify_client_id": "",
+        "navigator_lanes": ["alpha"],
+        "lanes": lanes,
+        "push_contact": "mailto:fixture@example.com",
+        "token_logs": {"claude": [str(root / "tokens" / "claude")],
+                       "codex": [str(root / "tokens" / "codex")]},
+    }
+    (board / "run.config.json").write_text(json.dumps(config, indent=2) + "\n")
+    seed = {
+        "title": "Fixture board",
+        "items": [
+            {"id": "0", "bucket": "meta", "owner": "facilitator", "title": "Standing meta card"},
+            {"id": "1", "bucket": "meta", "owner": "alpha", "title": "Alpha standing card"},
+            {"id": "2", "bucket": "meta", "owner": "beta", "title": "Beta standing card"},
+        ],
+    }
+    (board / "seed.json").write_text(json.dumps(seed, indent=2) + "\n")
+
+    user = pwd.getpwuid(os.getuid()).pw_name
+    env = {
+        "HOME": str(home),
+        "USER": user,
+        "LOGNAME": user,
+        "TMPDIR": os.environ.get("TMPDIR") or (str(temp_root()) + "/"),
+        "PATH": FINDER_PATH,
+        "FACILITATOR_APP_CHECKOUT": str(board),
+        "FACILITATOR_APP_PORT": str(port),
+        "FACILITATOR_APP_PROFILE": str(profile),
+        "FACILITATOR_APP_OPEN_LOG": str(open_log),
+        "FACILITATOR_LOG_DIR": str(logs),
+        "FACILITATOR_PICKDIR_STUB": str(picked),
+        "FACILITATOR_APP_PATH_PREFIX": str(fakebin),
+        "FACILITATOR_TEST_PORT": str(port),
+        "FACILITATOR_FAKE_TAILSCALE_APP": FAKE_TAILSCALE_APP,
+    }
+    env_file = root / "env.json"
+    env_file.write_text(json.dumps(env, indent=2) + "\n")
+    return {"fixture": str(root), "board": str(board), "profile": str(profile),
+            "env_file": str(env_file), "port": port}
+
+
+def load(fixture):
+    """The description of an existing fixture, read back from its env.json."""
+    root = Path(os.path.realpath(fixture))
+    env = json.loads((root / "env.json").read_text())
+    return {"fixture": str(root), "board": env["FACILITATOR_APP_CHECKOUT"],
+            "profile": env["FACILITATOR_APP_PROFILE"], "env_file": str(root / "env.json"),
+            "port": int(env["FACILITATOR_APP_PORT"])}
+
+
+def server_env(info):
+    """The environment the board guard gives a server it starts (root S4): the launch's
+    own, with PATH made of the fake's folder and the fixed PATH."""
+    env = json.loads(Path(info["env_file"]).read_text())
+    env["PATH"] = env["FACILITATOR_APP_PATH_PREFIX"] + ":" + FIXED_PATH
+    return env
+
+
+def board_answers(port, timeout=2.0):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/state", timeout=timeout) as got:
+            state = json.load(got)
+        return isinstance(state, dict) and isinstance(state.get("boxes"), list)
+    except (OSError, ValueError):
+        return False
+
+
+def start_server(info):
+    """Start the fixture's own server the way the CLI does (facilitator:183-191), and
+    wait for it to answer. Returns the Popen; stop it with stop_server."""
+    board = Path(info["board"])
+    child = subprocess.Popen([str(board / ".venv" / "bin" / "python3"), str(board / "server.py")],
+                             cwd=str(board), env=server_env(info), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    deadline = time.monotonic() + START_WAIT
+    while time.monotonic() < deadline:
+        if child.poll() is not None:
+            raise FixtureError(f"the fixture server exited with status {child.returncode}")
+        if board_answers(info["port"], timeout=1.0):
+            return child
+        time.sleep(0.1)
+    stop_server(child, info["port"])
+    raise FixtureError("the fixture server did not answer within 20 seconds")
+
+
+def stop_server(child, port):
+    """One SIGTERM to the child this module started, then wait for it to end and for
+    both ports to be free. True when both happened within STOP_WAIT."""
+    if child.poll() is None:
+        child.send_signal(signal.SIGTERM)
+    deadline = time.monotonic() + STOP_WAIT
+    while time.monotonic() < deadline:
+        if child.poll() is not None and port_binds(port) and port_binds(port + 1):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+# ---- the judging board -------------------------------------------------------------
+
+WORDS = """board card lane reply message agent server window caret composer section note
+    project tab queue claim answer draft layout region stage frame floor width height scale
+    pane portrait wide screen phone bridge upload image sound video link folder file editor
+    navigator wiki internal token chart heatmap week month year morning evening plan check
+    build test measure memory speed open close quit launch start stop restart guard port
+    socket state transcript history marker title owner doing deferred done later must could
+    small large quick slow steady clear plain simple careful exact rough early late first
+    last next previous older newer every each some many few one two three four five six
+    seven eight nine ten hundred thousand the a an of to in on at by for with from into over
+    under after before while when where which what who why how is are was were be been has
+    have had do does did can could will would should may might must keeps holds shows moves
+    reads writes sends takes gives makes finds looks waits answers counts brings leaves goes
+    comes runs sits stands turns falls rises grows shrinks fits clips wraps scrolls types
+    presses holds drags drops pastes copies saves loads fetches polls watches notes logs""".split()
+
+
+def sentence(rng, low=6, high=18):
+    words = [rng.choice(WORDS) for _ in range(rng.randint(low, high))]
+    words[0] = words[0].capitalize()
+    return " ".join(words) + "."
+
+
+def paragraph(rng, count):
+    out, n = [], 0
+    while n < count:
+        s = sentence(rng)
+        out.append(s)
+        n += len(s.split())
+    return " ".join(out)
+
+
+def reply_text(rng, words, image_url=None):
+    """A reply of about `words` words with headings, lists, fenced code, links to
+    https://example.com/ and inline code, the way real replies look."""
+    parts = [f"## {sentence(rng, 3, 6)[:-1]}", ""]
+    total = 0
+    k = 0
+    while total < words:
+        kind = k % 5
+        if kind == 0:
+            p = paragraph(rng, min(120, max(30, words - total)))
+            p += f" See [the note](https://example.com/{rng.randint(1, 999)}) and `{rng.choice(WORDS)}()`."
+            parts += [p, ""]
+            total += len(p.split())
+        elif kind == 1:
+            items = [f"- {sentence(rng, 4, 10)}" for _ in range(rng.randint(3, 6))]
+            parts += items + [""]
+            total += sum(len(i.split()) for i in items)
+        elif kind == 2:
+            lines = [f"{rng.choice(WORDS)}_{i} = {rng.randint(0, 9999)}  # {rng.choice(WORDS)}"
+                     for i in range(rng.randint(3, 8))]
+            parts += ["```python"] + lines + ["```", ""]
+            total += sum(len(line.split()) for line in lines)
+        elif kind == 3:
+            parts += [f"### {sentence(rng, 2, 5)[:-1]}", ""]
+            total += 4
+        else:
+            items = [f"{i + 1}. {sentence(rng, 4, 12)}" for i in range(rng.randint(2, 5))]
+            parts += items + [""]
+            total += sum(len(i.split()) for i in items)
+        k += 1
+    if image_url:
+        parts += [f"![figure]({image_url})", ""]
+    return "\n".join(parts).strip() + "\n"
+
+
+def _request(port, method, route, body=None, timeout=30.0):
+    data = None if body is None else (body if isinstance(body, bytes) else body.encode())
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=data, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as got:
+        raw = got.read()
+    return json.loads(raw) if raw else None
+
+
+def fill_judging(port, seed=20260927):
+    """Three lanes, sixty cards, one hundred and twenty replies of 200 to 2,000 words,
+    ten uploaded PNG images and two quick notes, all through the server's own routes."""
+    rng = random.Random(seed)
+    urls = []
+    for i in range(10):
+        got = _request(port, "POST", f"/upload?name=judging-{i + 1}.png",
+                       png_bytes(320, 200, seed + i))
+        urls.append(got["url"])
+    cards = []
+    for lane in ("facilitator",) + LANES:
+        for n in range(20):
+            title = sentence(rng, 3, 6)[:-1]
+            made = _request(port, "POST", f"/create?owner={lane}", title)
+            cards.append((lane, made["id"]))
+    image_rounds = set(rng.sample(range(120), 10))
+    count = 0
+    for round_ in range(2):
+        for lane, box in cards:
+            _request(port, "POST", f"/send?box={urllib.parse.quote(box)}", sentence(rng))
+            claim = _request(port, "GET", f"/wait?owner={lane}&timeout=5&agent=judging", timeout=20.0)
+            if not claim or claim.get("box") != box:
+                raise FixtureError(f"the judging fill expected a claim on {box}, got {claim}")
+            _request(port, "POST", f"/ack?owner={lane}&token={urllib.parse.quote(claim['ack'])}")
+            _request(port, "GET", f"/fresh?owner={lane}")
+            image = urls[len([r for r in image_rounds if r < count])] if count in image_rounds else None
+            _request(port, "POST", f"/reply?box={urllib.parse.quote(box)}",
+                     reply_text(rng, rng.randint(200, 2000), image))
+            count += 1
+    first = cards[0][1]
+    _request(port, "POST", f"/quicknote/new?card={urllib.parse.quote(first)}",
+             "Quick note one, attached to the first card.\nSecond line of the note.\n")
+    _request(port, "POST", "/quicknote/new", "Quick note two, standing alone.\n")
+    return {"cards": len(cards), "replies": count, "images": len(urls), "quicknotes": 2}
+
+
+def build_judging():
+    info = build()
+    child = start_server(info)
+    try:
+        filled = fill_judging(info["port"])
+    finally:
+        stopped = stop_server(child, info["port"])
+    if not stopped:
+        raise FixtureError("the judging board's server did not stop within 10 seconds")
+    info["judging"] = filled
+    return info
+
+
+# ---- removal -----------------------------------------------------------------------
+
+def remove(folder):
+    target = Path(os.path.realpath(folder))
+    if target.parent != temp_root() or not target.name.startswith(PREFIX):
+        raise FixtureError("refusing to remove a folder that is not a fixture in the system temporary folder")
+    if not target.is_dir():
+        raise FixtureError("no such fixture")
+    env_file = target / "env.json"
+    if env_file.is_file():
+        port = int(json.loads(env_file.read_text())["FACILITATOR_APP_PORT"])
+        if not (port_binds(port) and port_binds(port + 1)):
+            raise FixtureError("something still holds this fixture's ports; stop it before removing the fixture")
+    shutil.rmtree(target)
+    return {"removed": str(target)}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="build or remove a fixture board")
+    parser.add_argument("--port", type=int)
+    parser.add_argument("--judging", action="store_true")
+    parser.add_argument("--remove", metavar="FOLDER")
+    args = parser.parse_args(argv)
+    try:
+        if args.remove:
+            out = remove(args.remove)
+        elif args.judging:
+            if args.port:
+                raise FixtureError("--judging picks its own port")
+            out = build_judging()
+        else:
+            out = build(args.port)
+    except (FixtureError, OSError, subprocess.CalledProcessError, urllib.error.URLError) as error:
+        print(json.dumps({"error": str(error)}))
+        return 1
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
