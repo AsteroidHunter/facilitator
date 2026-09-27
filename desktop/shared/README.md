@@ -179,7 +179,10 @@ board). Inside it:
   (what a Finder launch gets), the seven variables of isolation rule 3,
   `FACILITATOR_TEST_PORT` and `FACILITATOR_FAKE_TAILSCALE_APP`.
 
-The port pair is free and adjacent and never 8876, 8877 or 8878. `--judging` builds
+The port pair is free and adjacent, never 8876, 8877 or 8878, and picked from 20000
+to 39999, below macOS's ephemeral range (49152 and up), so no listener that asks for
+port 0 (the app's inspector under a test driver, for one) can take the bridge port a
+moment later. `--judging` builds
 the judging board of the Testing Strategy through the server's own routes from a
 fixed seed: three lanes (the built-in `facilitator` lane, `alpha` and `beta`), sixty
 cards, one hundred and twenty replies of 200 to 2,000 words (headings, lists, fenced

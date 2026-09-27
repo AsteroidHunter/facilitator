@@ -23,8 +23,9 @@ A fixture is <system temp>/facilitator-app-fixture-XXXXXXXX/ and holds:
     open-log.txt            where "open outside" writes instead of opening anything
     env.json                exactly one app launch's environment, built here from nothing
 
-The port pair is free and adjacent and never 8877 or 8878. Nothing here reads or
-writes the live board, the main checkout or /Applications. Standard library only.
+The port pair is free and adjacent, never 8877 or 8878, and below the system's
+ephemeral range. Nothing here reads or writes the live board, the main checkout or
+/Applications. Standard library only.
 """
 
 import argparse
@@ -50,6 +51,7 @@ WORKTREE = Path(__file__).resolve().parents[3]
 PREFIX = "facilitator-app-fixture-"
 EXCLUDED_TOPS = ("tests/", "desktop/", "tools/", ".github/", ".agents/")
 LIVE_PORTS = (8876, 8877, 8878)          # 8876 would put its bridge port on 8877
+PORT_RANGE = (20000, 40000)              # fixture ports: below the system's ephemeral range
 FIXED_PATH = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 FINDER_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 FAKE_TAILSCALE_APP = "/nonexistent/tailscale"
@@ -118,25 +120,18 @@ def port_binds(port):
 
 
 def free_port_pair():
-    """A free port whose next port is free too, the way tests/fixture-auth.cjs:30-46
-    finds one, never the live board's pair."""
-    for _ in range(50):
-        first = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            first.bind(("127.0.0.1", 0))
-            port = first.getsockname()[1]
-            if port in LIVE_PORTS or port < 1024 or port > 65534:
-                continue
-            second = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            try:
-                second.bind(("127.0.0.1", port + 1))
-            except OSError:
-                continue
-            finally:
-                second.close()
+    """A free port whose next port is free too, never the live board's pair. It is
+    picked below macOS's ephemeral range (49152 and up): a pair taken from that range
+    (as tests/fixture-auth.cjs:30-46 takes one) can be handed out again a moment
+    later to any listener asking for port 0, such as the app's own inspector under
+    the test driver, and the guard then finds the bridge port held."""
+    rng = random.SystemRandom()
+    for _ in range(200):
+        port = rng.randrange(PORT_RANGE[0], PORT_RANGE[1])
+        if port in LIVE_PORTS:
+            continue
+        if port_free(port) and port_free(port + 1):
             return port
-        finally:
-            first.close()
     raise FixtureError("no adjacent free loopback ports for the fixture")
 
 
