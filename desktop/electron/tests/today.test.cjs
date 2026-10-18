@@ -229,6 +229,47 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
     assert.equal(JSON.stringify(out.settingsAfterQuit).includes("#fbfaf7"), true, JSON.stringify(out.settingsAfterQuit));
   });
 
+test("Edit > Find's field: typing finds, Return and Shift+Return step, Escape closes", { timeout: 120000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out = (found.findField = {});
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    await h.usable(info, "launch", began, 60000);
+    for (const title of ["Findable card one", "Findable card two"])
+      await h.api(info, "POST", "/create?owner=facilitator", title);
+    await h.waitFor(() => board.evaluate(() => document.body.innerText.includes("Findable card two")), ok => ok, 15000);
+    // the menu item's own action, as Edit > Find calls it (the keys go through the
+    // macOS menu, which a background run does not drive)
+    await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("find").click()), 5000);
+    const field = await h.waitFor(() => app.windows().find(p => /\/find\.html(\?|$)/.test(p.url())) || null, p => !!p, 10000);
+    await field.waitForLoadState("domcontentloaded");
+    const count = () => field.evaluate(() => document.getElementById("count").textContent);
+    await field.locator("#text").fill("Findable");
+    out.typed = await h.waitFor(count, t => /^1 of \d+$/.test(t), 5000);
+    await field.locator("#text").press("Enter");
+    out.next = await h.waitFor(count, t => /^2 of \d+$/.test(t), 5000);
+    await field.locator("#text").press("Shift+Enter");
+    out.previous = await h.waitFor(count, t => /^1 of \d+$/.test(t), 5000);
+    await field.locator("#text").fill("no such words anywhere");
+    out.none = await h.waitFor(count, t => t === "No matches", 5000);
+    // Escape closes the field and its page with it, often before the driver hears
+    // back about the key
+    await field.locator("#text").press("Escape").catch(e => {
+      if (!/closed/.test(String(e.message))) throw e;
+    });
+    out.closed =await h.waitFor(() => app.evaluate(() => globalThis.facilitatorTest.findBar().isOpen()), o => o === false, 5000);
+    out.lines = h.logLines(info).filter(l => l.kind === "window" && /^find-/.test(l.event)).map(l => l.event);
+    assert.deepEqual(out.lines, ["find-opened", "find-closed"]);
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "today-find-field");
+    removeFixture(info);
+  }
+});
+
 test("with no FACILITATOR_APP_PORT the app takes the board's port from data/run.config.json", { timeout: 120000 },
   async () => {
     const info = makeFixture();
