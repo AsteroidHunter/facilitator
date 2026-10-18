@@ -33,14 +33,14 @@ const E8 = [
   ["Edit", "paste", "CommandOrControl+V"],
   ["Edit", "pasteandmatchstyle", "Cmd+Option+Shift+V"],
   ["Edit", "selectall", "CommandOrControl+A"],
+  ["Edit", "Find…", "CommandOrControl+F"],
   ["View", "reload", "CmdOrCtrl+R"],
-  ["View", "Actual Size", "CommandOrControl+0"],
-  ["View", "Zoom In", "CommandOrControl+="],
-  ["View", "Zoom Out", "CommandOrControl+-"],
+  ["View", "Actual Size", null],
+  ["View", "Zoom In", null],
+  ["View", "Zoom Out", null],
   ["View", "togglefullscreen", "Control+Command+F"],
   ["View", "Board", null],
   ["View", "Page view", null],
-  ["View", "Import board layout", null],
   ["View", "Developer Tools", null],
   ["Window", "minimize", "CommandOrControl+M"],
   ["Window", "zoom", null],
@@ -48,21 +48,24 @@ const E8 = [
   ["Window", "front", null],
 ];
 
-// root S8's board keys, as accelerators would spell them
+// root S8's board keys, and the Mac page's own since (Command+0 opens its home page;
+// it cancels Chrome's zoom, tab, find-next and new-window keys, app/index.html
+// chromeShortcutBlocked), as accelerators would spell them
 const BOARD_KEYS = ["Command+T", "Command+1", "Command+2", "Command+3", "Command+4", "Command+5", "Command+6",
-  "Command+7", "Command+8", "Command+9", "Command+Shift+[", "Command+Shift+]", "Command+Shift+{", "Command+Shift+}",
-  "Command+S", "Command+[", "Command+]", "Command+/", "Shift+Command+K", "Command+I", "Command+Left",
+  "Command+7", "Command+8", "Command+9", "Command+0", "Command+=", "Command+-", "Command+Shift+=", "Command+G",
+  "Command+N", "Command+S", "Command+[", "Command+]", "Command+/", "Shift+Command+K", "Command+I", "Command+Left",
   "Command+Right", "Command+Up", "Command+Down", "Control+Shift+Left", "Control+Shift+Right", "Control+Shift+Up",
-  "Control+Shift+Down", "Control+Shift+[", "Control+Shift+]", "Control+Shift+\\", "Control+N", "Control+L",
-  "Control+U", "Control+S", "Control+Shift+M", "Left", "Right", "Enter", "Shift+Enter", "Escape", "Backspace",
-  "Delete", "[", "]", "\\", "Tab", "Shift+Tab", "Up", "Down", "Alt+Left", "Alt+Right", "Alt+Up", "Alt+Down",
+  "Control+Shift+Down", "Control+Shift+[", "Control+Shift+]", "Control+Shift+\\", "Control+Shift+Enter",
+  "Control+U", "Control+S", "Control+Shift+M", "Left", "Right", "Enter", "Shift+Enter", "Escape",
+  "[", "]", "\\", "Tab", "Shift+Tab", "Up", "Down", "Alt+Left", "Alt+Right", "Alt+Up", "Alt+Down",
   "Alt+Shift+Left", "Alt+Shift+Right", "Alt+Shift+Up", "Alt+Shift+Down", "Shift+F10", "ContextMenu"];
-// the Edit items' keys S8 lets the menu keep, because the page sees them first
+// the Edit items' keys S8 lets the menu keep, because the page sees them first, and
+// Command+F, which the board leaves to the browser on purpose
 const EDIT_ALLOWED = new Set(["CommandOrControl+Z", "Shift+CommandOrControl+Z", "CommandOrControl+X",
-  "CommandOrControl+C", "CommandOrControl+V", "Cmd+Option+Shift+V", "CommandOrControl+A"]);
-// the menu's own keys root S8 names
-const MENU_OWN = ["Command+Q", "Command+W", "Command+H", "Command+M", "Command+R", "Command+0", "Command+=",
-  "Command+-", "Command+Alt+H", "Control+Command+F"];
+  "CommandOrControl+C", "CommandOrControl+V", "Cmd+Option+Shift+V", "CommandOrControl+A", "CommandOrControl+F"]);
+// the menu's own keys root S8 names, less the zoom keys the board took
+const MENU_OWN = ["Command+Q", "Command+W", "Command+H", "Command+M", "Command+R", "Command+Alt+H",
+  "Control+Command+F"];
 
 function norm(acc) {
   const parts = acc.split("+").map(p => ({ CommandOrControl: "Command", CmdOrCtrl: "Command", Cmd: "Command",
@@ -193,10 +196,13 @@ test("the board keys root 5.5 names reach the page and the board acts on them", 
     const undone = await h.waitFor(() => pageValue(board, id => els[id].ta.value, madeId), v => v !== typed, 3000)
       .catch(() => "unchanged");
     out.commandZ = { ...(await sawKey(board, { key: "z", meta: true })), typed, undone };
-    assert.equal(undone, "first words");
+    // how much one undo takes back is the editor's own history grouping, which the
+    // board sets; the key must reach it and take back the last typing
+    assert.ok(undone !== "unchanged" && typed.startsWith(undone) && undone.startsWith("first words"),
+              `Command-Z did not undo the last typing: ${JSON.stringify(undone)}`);
 
     // Escape leaves the field and keeps its words; a second Escape unselects the card,
-    // which stays on screen browsed (index.html:4873-4883: unselectShown)
+    // which stays on screen browsed (app/index.html, unselectShown)
     await board.keyboard.press("Escape");
     const left = await h.waitFor(() => caretIn(board), c => !c.row, 3000).catch(e => ({ error: e.message }));
     const kept = await pageValue(board, id => els[id].ta.value, madeId);
@@ -208,18 +214,25 @@ test("the board keys root 5.5 names reach the page and the board acts on them", 
     out.escape = { ...(await sawKey(board, { key: "Escape" })), leftField: left, kept, browsingBefore, browsingAfter,
                    stillShown };
     assert.equal(left.row, false, "the first Escape did not leave the composer");
-    assert.equal(kept, "first words");
+    assert.equal(kept, undone);
     assert.equal(browsingBefore, false);
     assert.equal(browsingAfter, true, "the second Escape did not unselect the card");
     assert.equal(stillShown, madeId, "the unselected card left the screen");
 
-    // Control-Shift-] moves the selected card to Deferred
+    // Control-Shift-] moves the selected card to Docked, and Control-Shift-\ to
+    // Deferred (app/card-logic.js, the four section keys)
     await pick(board, madeId);
     await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
     await board.keyboard.press("Control+Shift+BracketRight");
+    const docked = await h.waitFor(() => boxOf(info, madeId), b => b.docked === true, 5000).catch(() => null);
+    out.dockedChord = { ...(await sawKey(board, { code: "BracketRight", ctrl: true, shift: true })), docked: !!docked };
+    assert.ok(docked, "Control-Shift-] did not move the card to Docked");
+    await pick(board, madeId);
+    await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+    await board.keyboard.press("Control+Shift+Backslash");
     const parked = await h.waitFor(() => boxOf(info, madeId), b => b.parked === true, 5000).catch(() => null);
-    out.deferredChord = { ...(await sawKey(board, { code: "BracketRight", ctrl: true, shift: true })), parked: !!parked };
-    assert.ok(parked, "Control-Shift-] did not move the card to Deferred");
+    out.deferredChord = { ...(await sawKey(board, { code: "Backslash", ctrl: true, shift: true })), parked: !!parked };
+    assert.ok(parked, "Control-Shift-\\ did not move the card to Deferred");
 
     // Command-2 switches to the second tab, Command-1 back
     const owners = await pageValue(board, () => rowsOf(lastState));
@@ -256,6 +269,36 @@ test("the board keys root 5.5 names reach the page and the board acts on them", 
   } finally {
     await h.closeApp(app, info);
     h.copyEvidence(info, "keys-delivered");
+    removeFixture(info);
+  }
+});
+
+test("Command-0 opens the board's home page and leaves the zoom alone", { timeout: 120000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out = (found.commandZero = {});
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    await h.usable(info, "launch", began, 60000);
+    await h.probe(board, "keys-probe");
+    const home = () => pageValue(board, () => document.body.classList.contains("home"));
+    if (await home()) {
+      await board.evaluate(() => setHome(false));
+      await h.waitFor(home, on => !on, 5000);
+    }
+    await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+    await board.keyboard.press("Meta+0");
+    const opened = await h.waitFor(home, on => on, 5000).catch(() => false);
+    const zoom = await h.within(app.evaluate(() => globalThis.facilitatorTest.boardWindow().webContents.getZoomFactor()),
+                                5000, "the zoom factor");
+    Object.assign(out, { ...(await sawKey(board, { key: "0", meta: true })), homeOpened: opened, zoom });
+    assert.equal(opened, true, "Command-0 did not open the home page");
+    assert.equal(zoom, 1, "Command-0 changed the zoom");
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "keys-command-zero");
     removeFixture(info);
   }
 });

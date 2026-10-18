@@ -1,7 +1,8 @@
 // steps 5.7 and 4.9 (E10, root S10): a drop, a file input and a paste each upload into
-// the fixture's uploads folder; a generated PNG, one-second WAV and minimal PDF show,
-// play or open as S10 says; and which media formats chromium says it plays. the
-// clipboard write is its own file (tests/clipboard.test.cjs), run once in Phase 6
+// the board's own uploads folder, data/uploads; a generated PNG, one-second WAV and
+// minimal PDF show, play or open as S10 says (a document's name is its link, and its
+// link menu's Open in browser hands it out); and which media formats chromium says it
+// plays. the copy button is its own file (tests/clipboard.test.cjs)
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -62,7 +63,7 @@ const FORMATS = {
 };
 
 function uploaded(info) {
-  try { return fs.readdirSync(path.join(info.fixture, "facilitator-internal", "uploads")); } catch (e) { return []; }
+  try { return fs.readdirSync(path.join(info.board, "data", "uploads")); } catch (e) { return []; }
 }
 
 async function pick(board, id) {
@@ -84,7 +85,7 @@ function transfer(board, id, kind, name, type, bytes) {
   }, { cardId: id, kind, name, type, bytes: [...bytes] });
 }
 
-test("a drop, a file input and a paste each upload into the fixture's uploads folder", { timeout: 180000 }, async () => {
+test("a drop, a file input and a paste each upload into the board's uploads folder", { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
   const out = (found.uploads = {});
@@ -95,29 +96,29 @@ test("a drop, a file input and a paste each upload into the fixture's uploads fo
     const problems = h.watchProblems(board);
     await h.usable(info, "launch", began, 60000);
     await pick(board, "0");
-    const valueOf = () => board.evaluate(() => els["0"].ta.value);
+    // a picked file goes into the tray over the typing row and uploads at once
+    // (app/card-logic.js, "the files picked for the next message")
+    const tray = () => board.evaluate(() => (els["0"].trayItems || []).map(it => ({ name: it.name, state: it.state })));
+    const landed = async name => {
+      await h.waitFor(() => uploaded(info), names => names.some(n => n.endsWith("-" + name)), 15000);
+      return h.waitFor(tray, items => items.some(it => it.name === name && it.state === "done"), 15000);
+    };
 
     await transfer(board, "0", "drop", "dropped-report.pdf", "application/pdf", PDF);
-    await h.waitFor(valueOf, v => v.includes("dropped-report.pdf"), 15000);
-    await h.waitFor(() => uploaded(info), names => names.some(n => n.endsWith("-dropped-report.pdf")), 5000);
-    out.drop = { composer: await valueOf() };
+    out.drop = { tray: await landed("dropped-report.pdf") };
 
     const picked = path.join(info.fixture, "picked-sound.wav");
     fs.writeFileSync(picked, WAV);
     await board.locator("#box-0 input.clipfile").setInputFiles(picked);
-    await h.waitFor(valueOf, v => v.includes("picked-sound.wav"), 15000);
-    await h.waitFor(() => uploaded(info), names => names.some(n => n.endsWith("-picked-sound.wav")), 5000);
-    out.fileInput = { composer: await valueOf() };
+    out.fileInput = { tray: await landed("picked-sound.wav") };
 
     await transfer(board, "0", "paste", "pasted-image.png", "image/png", PNG);
-    await h.waitFor(valueOf, v => v.includes("pasted-image.png"), 15000);
-    await h.waitFor(() => uploaded(info), names => names.some(n => n.endsWith("-pasted-image.png")), 5000);
-    out.paste = { composer: await valueOf() };
+    out.paste = { tray: await landed("pasted-image.png") };
 
     // the bytes that landed are the bytes sent
     for (const [suffix, bytes] of [["-dropped-report.pdf", PDF], ["-picked-sound.wav", WAV], ["-pasted-image.png", PNG]]) {
       const name = uploaded(info).find(n => n.endsWith(suffix));
-      assert.ok(fs.readFileSync(path.join(info.fixture, "facilitator-internal", "uploads", name)).equals(bytes), suffix);
+      assert.ok(fs.readFileSync(path.join(info.board, "data", "uploads", name)).equals(bytes), suffix);
     }
     out.files = uploaded(info);
     out.problems = problems;
@@ -165,18 +166,19 @@ test("a PNG shows, a one-second WAV plays, a PDF opens outside; the formats chro
       return {
         image: { naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight },
         audio: { duration: audio.duration, controls: audio.controls, played },
-        document: { shown: !!doc, open: !!(doc && doc.querySelector(".attachment-links a[target=_blank]")),
-                    download: !!(doc && doc.querySelector(".attachment-links a[download]")) },
+        document: { shown: !!doc, link: !!(doc && doc.querySelector("a.attachment-name[target=_blank]")) },
       };
     }, made.id), 20000, "the media shapes");
     out.files = shape;
     assert.deepEqual(shape.image, { naturalWidth: 64, naturalHeight: 40 });
     assert.equal(shape.audio.duration, 1);
     assert.equal(shape.audio.played, true);
-    assert.deepEqual(shape.document, { shown: true, open: true, download: true });
+    assert.deepEqual(shape.document, { shown: true, link: true });
 
-    // the pdf's Open is handed outside (root S9, S10)
-    await board.locator("#box-" + made.id + " .attachment-document .attachment-links a[target=_blank]").first().click();
+    // the pdf's name opens the board's link menu, whose Open in browser hands it
+    // out (root S9, S10; in a fixture, to the open log)
+    await board.locator("#box-" + made.id + " .attachment-document a.attachment-name").first().click();
+    await board.locator(".app-link-menu button", { hasText: "Open in browser" }).first().click();
     await h.waitFor(() => h.openLog(info), l => l.includes(info.origin + urls["notes.pdf"]), 5000);
     out.pdfOpenedOutside = true;
 

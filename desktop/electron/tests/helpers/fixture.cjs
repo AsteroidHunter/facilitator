@@ -1,11 +1,12 @@
 // fixtures for the electron tests, made and removed through the shared builder
-// (desktop/shared/fixtures/make_fixture.py), run with the worktree's own python
+// (desktop/shared/fixtures/make_fixture.py), run with the worktree's own python, the
+// one in its data/.venv, as the board's checkout keeps it
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { WORKTREE } = require("./isolation.cjs");
 
-const PYTHON = path.join(WORKTREE, ".venv", "bin", "python3");
+const PYTHON = path.join(WORKTREE, "data", ".venv", "bin", "python3");
 const BUILDER = path.join(WORKTREE, "desktop", "shared", "fixtures", "make_fixture.py");
 
 function run(args) {

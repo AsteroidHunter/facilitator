@@ -26,7 +26,8 @@ function processes() {
     .map(m => ({ pid: Number(m[1]), args: m[2] }));
 }
 // this fixture's board servers, read back by their command line (root S4's argv)
-const serverPids = info => processes().filter(p => p.args.endsWith(" " + path.join(info.board, "server.py"))).map(p => p.pid);
+const serverPids = info => processes().filter(p => p.args.endsWith(" " + path.join(info.board, "app", "server.py")))
+  .map(p => p.pid);
 // this fixture's guards
 const guardPids = info => processes()
   .filter(p => p.args.includes("board_guard.py") && p.args.includes("--checkout " + info.board + " ")).map(p => p.pid);
@@ -43,7 +44,7 @@ function serverLog(info) {
 
 // the fixture board's own cli, with the fixture's environment (tests/helpers/cli_board.py)
 function cli(info, verb) {
-  const child = spawn(path.join(info.board, ".venv", "bin", "python3"), [HELPER, verb, info.env_file],
+  const child = spawn(path.join(info.board, "data", ".venv", "bin", "python3"), [HELPER, verb, info.env_file],
                       { cwd: info.board, env: { ...info.env }, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   let err = "";
@@ -292,24 +293,65 @@ test("L11: a killed guard is started once more and attaches to the server still 
   }
 });
 
-test("L12: a board folder without .venv/bin/python3 shows S2's sentence and starts no guard", { timeout: 120000 },
+test("L12: a board folder without data/.venv/bin/python3 shows S2's sentence and starts no guard", { timeout: 120000 },
   async () => {
     const info = makeFixture();
     let app;
     const out = (found.L12 = {});
     try {
-      fs.unlinkSync(path.join(info.board, ".venv"));
+      fs.unlinkSync(path.join(info.board, "data", ".venv"));
       app = await h.launchApp(info);
       const view = await h.waitFor(() => h.statusView(app), v => v.state === "error" && !!v.text, 20000);
       await h.sleep(1000);
       Object.assign(out, { view, guards: guardPids(info),
                            guardPid: await h.within(app.evaluate(() => globalThis.facilitatorTest.guardPid()), 5000) });
-      assert.equal(view.text, `The board folder ${info.board} has no .venv/bin/python3.`);
+      assert.equal(view.text, `The board folder ${info.board} has no data/.venv/bin/python3.`);
       assert.deepEqual(out.guards, []);
       assert.equal(out.guardPid, null);
     } finally {
       await h.closeApp(app, info);
       h.copyEvidence(info, "lifecycle-L12");
+      removeFixture(info);
+    }
+  });
+
+test("L14: facilitator stop while the app owns the board; the app starts nothing, says so, and Try again brings it back",
+  { timeout: 180000 }, async () => {
+    const info = makeFixture();
+    let app;
+    const out = (found.L14 = {});
+    try {
+      const run = await launch(info);
+      app = run.app;
+      await h.within(run.board.evaluate(() => { window.__loadedOnce = 1; }), 5000);
+      const first = h.listenerPids(info.port)[0];
+      const since = h.logLines(info).length;
+      const stop = await cli(info, "stop").done;
+      assert.equal(stop.status, 0, stop.err);
+      const lost = await h.waitForLog(info, l => l.kind === "lost" && l.stopped === true, 15000, since);
+      const view = await h.waitFor(() => h.statusView(app), v => v.state === "error" && !!v.text, 40000);
+      const refused = h.logLines(info).slice(since).find(l => l.kind === "refused");
+      const startedAfterStop = h.logLines(info).slice(since).filter(l => l.kind === "start" || l.kind === "auto-start");
+      Object.assign(out, { first, lost, view, refused, startedAfterStop, listener: h.listenerPids(info.port) });
+      assert.equal(view.text, "The board was stopped.");
+      assert.equal(refused.reason, "board-stopped");
+      assert.deepEqual(startedAfterStop, [], "the guard started the board again after facilitator stop");
+      assert.deepEqual(out.listener, [], "something answers on the board's port after the stop");
+      await h.capture(app, path.join(h.evidenceDir("lifecycle"), "L14-stopped.png"), true);
+
+      // Try again, the status page's own button, starts the board, and the page it
+      // still shows comes back without a reload
+      const again = h.logLines(info).length;
+      await h.statusPage(app).locator("#retry").click();
+      const ready = await h.waitForLog(info, l => l.kind === "ready" && l.mode === "owned", 30000, again);
+      const gone = await h.waitFor(() => h.statusView(app), v => v.state === "none", 10000);
+      out.tryAgain = { ready, status: gone, sameDocument: await h.within(run.board.evaluate(() => window.__loadedOnce), 5000),
+                       listener: h.listenerPids(info.port) };
+      assert.equal(out.tryAgain.sameDocument, 1, "the board was reloaded");
+      assert.deepEqual(out.tryAgain.listener, [ready.pid]);
+    } finally {
+      await h.closeApp(app, info);
+      h.copyEvidence(info, "lifecycle-L14");
       removeFixture(info);
     }
   });

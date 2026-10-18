@@ -10,6 +10,12 @@ const { _electron } = require("playwright-core");
 const { checkLaunch, ownerProfileExists, OWNER_PROFILE, PROJECT, WORKTREE } = require("./isolation.cjs");
 
 const DEV = process.env.APP_UNDER_TEST === "dev";
+// every test run shows its window without making the app the active one, unless it
+// asks for the front (src/main.js); the cases that need native full screen are then
+// skipped, since entering it moves the Mac to a space of its own
+const BACKGROUND = process.env.FACILITATOR_APP_FOREGROUND !== "1";
+const FULL_SCREEN_SKIP = BACKGROUND &&
+  "native full screen moves the Mac to a space of its own, so a background run never enters it";
 const TEST_APP = path.join(PROJECT, "out", "test", "Facilitator Electron.app");
 const DEV_APP = path.join(PROJECT, "node_modules", "electron", "dist", "Electron.app");
 const EVIDENCE = process.env.FACILITATOR_EVIDENCE_DIR ||
@@ -35,13 +41,21 @@ function bundle() {
   return DEV ? DEV_APP : TEST_APP;
 }
 
+// the driver's two debugging ports, FACILITATOR_APP_DEBUG_PORTS as "inspect,devtools":
+// the driver asks for port 0 of each, and the last of each flag is the one taken
+function debugArgs() {
+  const named = (process.env.FACILITATOR_APP_DEBUG_PORTS || "").split(",").map(s => s.trim()).filter(Boolean);
+  if (named.length !== 2 || !named.every(p => /^\d+$/.test(p))) return [];
+  return [`--inspect=${named[0]}`, `--remote-debugging-port=${named[1]}`];
+}
+
 async function launchApp(info, { env: extra = {}, omit = [], allowNoProfile = false } = {}) {
-  const env = { ...info.env, ...extra };
+  const env = { ...info.env, ...(BACKGROUND ? {} : { FACILITATOR_APP_FOREGROUND: "1" }), ...extra };
   for (const name of omit) delete env[name];
   const exe = executable();
   checkLaunch({ env, executable: exe, allowNoProfile });
-  return _electron.launch({ executablePath: exe, args: DEV ? [PROJECT] : [], env, timeout: 30000,
-                            acceptDownloads: false });
+  return _electron.launch({ executablePath: exe, args: [...debugArgs(), ...(DEV ? [PROJECT] : [])], env,
+                            timeout: 30000, acceptDownloads: false });
 }
 
 async function waitFor(read, ok, timeoutMs, stepMs = 100) {
@@ -160,7 +174,7 @@ function stopStrays(info) {
     const m = /^\s*(\d+)\s+(.*)$/.exec(line);
     if (!m) continue;
     const args = m[2];
-    if (args.endsWith(" " + path.join(board, "server.py")) ||
+    if (args.endsWith(" " + path.join(board, "app", "server.py")) ||
         (args.includes("board_guard.py") && args.includes("--checkout " + board + " "))) found.push(Number(m[1]));
   }
   for (const pid of found) { try { process.kill(pid, "SIGTERM"); } catch (e) { /* gone */ } }
@@ -177,9 +191,22 @@ function orNull(promise, ms) {
   ]);
 }
 
+// every app a test closes leaves one line here: whether it ever made itself the
+// active app or its window took the focus (a background run never does)
+const FOCUS_LEDGER = path.join(EVIDENCE, "runs", "focus-ledger.jsonl");
+
 async function closeApp(app, info) {
   let closed = false;
   if (app) {
+    try {
+      const seen = await orNull(app.evaluate(() => ({ background: globalThis.facilitatorTest.background(),
+                                                      ...globalThis.facilitatorTest.focusSeen() })), 3000);
+      if (seen) {
+        fs.mkdirSync(path.dirname(FOCUS_LEDGER), { recursive: true });
+        fs.appendFileSync(FOCUS_LEDGER, JSON.stringify({ t: new Date().toISOString(), test: process.argv[1] ? path.basename(process.argv[1]) : null,
+                                                         ...seen }) + "\n");
+      }
+    } catch (e) { /* the app is gone */ }
     try {
       closed = (await orNull(app.close().then(() => true), 20000)) === true;
     } catch (e) {
@@ -299,9 +326,17 @@ function sessionState(app) {
   })), 5000, "the session's idle state");
 }
 
+// whether the app under test shows its window without making itself the active app
+// (every test run, unless FACILITATOR_APP_FOREGROUND=1)
+function background(app) {
+  return within(app.evaluate(() => globalThis.facilitatorTest.background()), 5000, "the background flag");
+}
+
 // native full screen through the engine's api, waiting for the app's fullscreen line;
-// when it never starts, the error says how long the mac has been idle
+// when it never starts, the error says how long the mac has been idle. a background
+// run never goes full screen, which would move the Mac to a space of its own
 async function setFullScreen(app, info, on, timeoutMs = 15000) {
+  if (await background(app)) throw new Error("native full screen is never entered in a background run");
   const since = logLines(info).length;
   await within(app.evaluate((electron, value) => globalThis.facilitatorTest.boardWindow().setFullScreen(value), on),
                5000, "setFullScreen");
@@ -328,7 +363,13 @@ function windowFacts(app) {
   }), 5000, "the window's facts");
 }
 
-module.exports = { DEV, TEST_APP, DEV_APP, EVIDENCE, executable, bundle, launchApp, waitFor, boardPage, statusPage, statusView, logLines,
+// what the app counted of the focus: how often it became the active app and its
+// window took the focus; a background run leaves both at zero
+function focusSeen(app) {
+  return within(app.evaluate(() => globalThis.facilitatorTest.focusSeen()), 5000, "the focus counts");
+}
+
+module.exports = { DEV, BACKGROUND, FULL_SCREEN_SKIP, TEST_APP, DEV_APP, EVIDENCE, executable, bundle, launchApp, waitFor, boardPage, statusPage, statusView, logLines,
                    waitForLog, usable, capture, stopStrays, closeApp, evidenceDir, copyEvidence, ownerProfileWatch,
                    listenerPids, alive, sleep, within, orNull, holdPort, probeText, probe, api, openLog, watchProblems,
-                   secondLaunch, reopenWindow, windowFacts, sessionState, setFullScreen };
+                   secondLaunch, reopenWindow, windowFacts, sessionState, setFullScreen, background, focusSeen };

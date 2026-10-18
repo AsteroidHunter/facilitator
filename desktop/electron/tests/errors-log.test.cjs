@@ -21,7 +21,7 @@ after(() => {
 
 // the test build's runs of 5.1 to 5.9 (a development run's folder ends in -dev)
 const RUNS = path.join(h.EVIDENCE, "runs");
-const PHASE5 = /^(lifecycle|roundtrip|floor-fit|keys|routing|uploads|visibility|tour|phone|electron-only|zoom|layout|startup|4\.)/;
+const PHASE5 = /^(lifecycle|roundtrip|floor-fit|keys|routing|uploads|visibility|tour|phone|electron-only|zoom|startup|today|clipboard|onscreen|4\.)/;
 
 function jsonl(file) {
   const out = [];

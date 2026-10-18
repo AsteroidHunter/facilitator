@@ -1,6 +1,7 @@
-// Phase 6, in the screen turn: the status view while it says "Starting the board"
-// (for the day-of-use sheet), the floor and the quick note's corner on screen (6.4),
-// and real full screen with the app's own captures (6.3)
+// Phase 6: the status view while it says "Starting the board" (for the day-of-use
+// sheet), the floor on screen (6.4; the quick note's corner of the first build is
+// gone, the board keeps that feature switched off), and real full screen with the
+// app's own captures (6.3), which a background run skips: it never enters full screen
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -28,7 +29,7 @@ async function settledFit(board, size, timeoutMs = 10000) {
   }
 }
 
-test("(screen turn) the status view says Starting the board before the board is up", { timeout: 120000 }, async () => {
+test("the status view says Starting the board before the board is up", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
   try {
@@ -45,8 +46,7 @@ test("(screen turn) the status view says Starting the board before the board is 
   }
 });
 
-test("(screen turn) 6.4: at the floor the board shows as 5.3 read it, and the corner brings out the quick note",
-  { timeout: 180000 }, async () => {
+test("6.4: at the floor the board shows as 5.3 read it", { timeout: 180000 }, async () => {
     const info = makeFixture();
     let app;
     const out = (found.floorAndCorner = {});
@@ -69,16 +69,12 @@ test("(screen turn) 6.4: at the floor the board shows as 5.3 read it, and the co
       out.content = facts.content;
       assert.deepEqual(facts.content, [floor.floor_w, floor.floor_h], "the window went below the floor");
       out.fit = await settledFit(board, facts.content);
+      // in wide mode the scaled content stays within the frame the page leaves it, as
+      // 6.3 reads the foot; the two-pane mode lays the board out otherwise
+      out.inside = out.fit.respMode !== "wide" ? "not wide: " + out.fit.respMode
+        : out.fit.all.right * out.fit.stageScale + (out.fit.stageTx || 0) <= out.fit.frameLimits.right + 1;
       await h.capture(app, path.join(shots, "6.4-at-floor.png"));
-      await board.mouse.move(facts.content[0] - 60, facts.content[1] - 60);
-      await board.mouse.move(facts.content[0] - 4, facts.content[1] - 4, { steps: 4 });
-      out.peekOut = await h.waitFor(() => board.evaluate(() => {
-        const p = document.querySelector(".qnpeek");
-        return !!p && p.classList.contains("out");
-      }), ok => ok, 3000).catch(() => false);
-      await h.sleep(400);
-      await h.capture(app, path.join(shots, "6.4-corner-peek.png"));
-      assert.equal(out.peekOut, true, "the quick note's peek did not come out at the corner");
+      assert.notEqual(out.inside, false, "the board's content runs past the frame's right edge at the floor");
     } finally {
       await h.closeApp(app, info);
       h.copyEvidence(info, "onscreen-6.4");
@@ -86,8 +82,8 @@ test("(screen turn) 6.4: at the floor the board shows as 5.3 read it, and the co
     }
   });
 
-test("(screen turn) 6.3: real full screen, captured right after the call, when it settles, and after leaving", { timeout: 180000 },
-  async () => {
+test("6.3: real full screen, captured right after the call, when it settles, and after leaving",
+  { timeout: 180000, skip: h.FULL_SCREEN_SKIP }, async () => {
     const info = makeFixture();
     let app;
     const out = (found.fullScreen = {});

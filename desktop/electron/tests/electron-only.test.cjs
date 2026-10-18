@@ -1,7 +1,7 @@
 // the electron-only checks: 4.15 (the security read-back), 4.16 (closing from full
 // screen), 4.18 (the hook's process list against electron's own) and 5.12 (a) to
-// (g). closing from full screen and quitting from it bring the window forward, so
-// this file runs in the screen turn
+// (g). closing from full screen and quitting from it need native full screen, which a
+// background run never enters, so those two are skipped there
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -243,7 +243,8 @@ test("5.12 (e): a crashed board page shows its sentence, and Try again brings th
     }
   });
 
-test("(frontmost) 4.16: Close in full screen leaves it and hides; reopen returns to full screen with the draft", { timeout: 180000 },
+test("4.16: Close in full screen leaves it and hides; reopen returns to full screen with the draft",
+  { timeout: 180000, skip: h.FULL_SCREEN_SKIP },
   async () => {
     const info = makeFixture();
     let app;
@@ -292,8 +293,8 @@ test("(frontmost) 4.16: Close in full screen leaves it and hides; reopen returns
     }
   });
 
-test("(frontmost) 5.12 (f): a quit started in full screen frees both ports within STOP_WAIT and leaves no window",
-  { timeout: 120000 }, async () => {
+test("5.12 (f): a quit started in full screen frees both ports within STOP_WAIT and leaves no window",
+  { timeout: 120000, skip: h.FULL_SCREEN_SKIP }, async () => {
     const info = makeFixture();
     let app;
     const out = (found.quitFromFullScreen = {});

@@ -33,14 +33,14 @@ test("launched against a fixture, the app starts the fixture's server and shows 
   }
 });
 
-test("a fixture missing .venv shows S2's sentence and starts nothing", { timeout: 180000 }, async () => {
+test("a fixture missing data/.venv shows S2's sentence and starts nothing", { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
   try {
-    fs.unlinkSync(path.join(info.board, ".venv"));
+    fs.unlinkSync(path.join(info.board, "data", ".venv"));
     app = await h.launchApp(info);
     const view = await h.waitFor(() => h.statusView(app), v => v.state === "error" && !!v.text, 20000);
-    assert.equal(view.text, `The board folder ${info.board} has no .venv/bin/python3.`);
+    assert.equal(view.text, `The board folder ${info.board} has no data/.venv/bin/python3.`);
     assert.deepEqual(h.listenerPids(info.port), []);
     assert.equal(await app.evaluate(() => globalThis.facilitatorTest.guardPid()), null);
     await h.capture(app, path.join(h.evidenceDir("4.2-missing-venv"), "status-error.png"), true);

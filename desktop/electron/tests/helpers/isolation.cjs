@@ -25,10 +25,21 @@ function within(child, parent) {
   return rel === "" || (!!rel && !rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
+// the port a board's own data/run.config.json names, which the app reads when no
+// FACILITATOR_APP_PORT is set
+function configPort(checkout) {
+  try {
+    const port = JSON.parse(fs.readFileSync(path.join(checkout, "data", "run.config.json"), "utf8")).port;
+    return Number.isInteger(port) ? String(port) : "";
+  } catch (e) {
+    return "";
+  }
+}
+
 // throws when a launch would break a rule; returns the fixture folder
 function checkLaunch({ env, executable, allowNoProfile = false }) {
   const fail = why => { throw new Error("isolation: " + why); };
-  const port = String(env.FACILITATOR_APP_PORT || "");
+  const port = String(env.FACILITATOR_APP_PORT || configPort(real(env.FACILITATOR_APP_CHECKOUT || "/")) || "");
   if (!port || LIVE_PORTS.has(port) || LIVE_PORTS.has(String(Number(port) + 1)))
     fail("the port must be a fixture's, never 8877 or 8878");
   if (env.FACILITATOR_TEST_PORT && env.FACILITATOR_TEST_PORT !== port) fail("the fixture's two port variables differ");

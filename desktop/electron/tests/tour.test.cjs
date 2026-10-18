@@ -1,10 +1,16 @@
-// step 5.9, the feature tour: on a fixture with two lanes beside the board's own, each
-// entry point of root 5.9 is tried in turn and recorded as working or broken, with
-// the page errors collected. an item that breaks is recorded and the tour goes on;
-// the test fails at the end if any item broke
+// step 5.9, the feature tour, on today's board: on a fixture with two lanes beside the
+// board's own, each entry point is tried in turn and recorded as working or broken,
+// with the page errors collected. an item that breaks is recorded and the tour goes
+// on; the test fails at the end if any item broke. the first build's project tabs,
+// right composer and quick note are gone from the board; what took their place, and
+// what the board added since, is toured here (the magic box, the chart's download,
+// Find, the onboarding and the half-moved board are tests/today.test.cjs's; the link
+// menu is tests/routing.test.cjs's; the keys are tests/keys.test.cjs's). no step
+// sends feedback, picks Copy link, or touches the Mac's clipboard
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const zlib = require("node:zlib");
 const { after, test } = require("node:test");
 const h = require("./helpers/app.cjs");
 const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
@@ -28,7 +34,33 @@ async function item(name, fn) {
   }
 }
 
-test("the feature tour of root 5.9", { timeout: 600000 }, async () => {
+// a 96 x 64 picture for a card's reply
+function png(width, height) {
+  const table = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = buf => { let c = 0xffffffff; for (const b of buf) c = table[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body));
+    return Buffer.concat([len, body, sum]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const rows = [];
+  for (let y = 0; y < height; y++) {
+    const row = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x++) row.set([x * 2 % 256, 90, y * 3 % 256], 1 + x * 3);
+    rows.push(row);
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr),
+                        chunk("IDAT", zlib.deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
+}
+
+test("the feature tour on today's board", { timeout: 600000 }, async () => {
   const info = makeFixture();
   let app;
   const shots = h.evidenceDir("tour");
@@ -41,8 +73,9 @@ test("the feature tour of root 5.9", { timeout: 600000 }, async () => {
     }), 5000);
     const board = await h.boardPage(app, info.origin, 60000);
     const problems = h.watchProblems(board);
+    const sentFeedback = [];
+    board.on("request", r => { if (new URL(r.url()).pathname === "/feedback") sentFeedback.push(r.method()); });
     await h.usable(info, "launch", began, 60000);
-    found.session = await h.sessionState(app);
 
     const read = (fn, arg) => h.within(board.evaluate(fn, arg), 5000, "a page read");
     const until = (fn, arg, ms = 10000) => h.waitFor(() => read(fn, arg), v => !!v, ms, 100);
@@ -53,6 +86,9 @@ test("the feature tour of root 5.9", { timeout: 600000 }, async () => {
       await board.evaluate(cardId => select(cardId), id);
       await until(cardId => !!document.querySelector("#box-" + cardId + ".sel"), id);
     };
+    // a write the board accepts only from its own page (a same-origin fetch)
+    const pagePost = (route, body = "") => read(([r, b]) => fetch(r, { method: "POST", body: b }).then(x => x.status),
+                                                [route, body]);
     const cards = [];
     for (const title of ["Tour card one", "Tour card two"]) {
       const made = await h.api(info, "POST", "/create?owner=facilitator", title);
@@ -61,15 +97,17 @@ test("the feature tour of root 5.9", { timeout: 600000 }, async () => {
     }
     await until(ids => ids.every(id => typeof els !== "undefined" && !!els[id]), cards, 15000);
 
-    await item("project tabs and Command-1 to 9", async () => {
-      await board.locator('#tabbar .ptab[data-owner="alpha"]').click();
-      await until(() => activeOwner === "alpha");
+    await item("the project pill and Command-1 to 3", async () => {
       const owners = await read(() => rowsOf(lastState));
+      await blur();
       await board.keyboard.press("Meta+3");
       await until(o => activeOwner === o, owners[2]);
+      await board.keyboard.press("Meta+2");
+      await until(o => activeOwner === o, owners[1]);
       await board.keyboard.press("Meta+1");
       await until(o => activeOwner === o, owners[0]);
-      return { owners, clickedTo: "alpha", commandThree: owners[2], commandOne: owners[0] };
+      await h.capture(app, path.join(shots, "projects.png"));
+      return { owners, commandThree: owners[2], commandTwo: owners[1], commandOne: owners[0] };
     });
 
     await item("browsing and Enter", async () => {
@@ -84,31 +122,19 @@ test("the feature tour of root 5.9", { timeout: 600000 }, async () => {
       return { before, browsed, selectedAndCaret: chosen };
     });
 
-    await item("the right composer", async () => {
-      await pick(cards[0]);
-      await board.locator("#xcswitch").click();
-      await until(() => localStorage.getItem("composer.right") === "1");
-      const shown = await read(() => document.getElementById("xcomposer").getAttribute("aria-hidden"));
-      await board.locator("#xcomposer textarea").first().focus().catch(() => {});
-      await board.keyboard.type("words in the right composer");
-      const draft = await read(id => els[id].ta.value, cards[0]);
-      await board.locator("#xcswitch").click();
-      await until(() => localStorage.getItem("composer.right") !== "1");
-      const back = await read(id => els[id].ta.value, cards[0]);
-      return { ariaHidden: shown, draftWhileRight: draft, draftBack: back };
-    });
-
-    await item("the sun chip and the section keys", async () => {
+    await item("the Docked section and the ] key", async () => {
       await pick(cards[1]);
       await board.evaluate(id => { els[id].ta.value = ""; els[id].ta.dispatchEvent(new Event("input", { bubbles: true })); }, cards[1]);
       await blur();
       await board.keyboard.press("]");
-      await h.waitFor(() => boxOf(cards[1]), b => b.parked === true, 5000);
+      await h.waitFor(() => boxOf(cards[1]), b => b.docked === true, 5000);
+      // the selection moves on once the card leaves Doing; it is picked again, in Docked
+      const selectedAfter = await read(() => selectedId);
       await pick(cards[1]);
-      const sun = await board.evaluateHandle(id => els[id].sun, cards[1]);
-      await sun.asElement().click();
-      await h.waitFor(() => boxOf(cards[1]), b => b.parked === false, 5000);
-      return { keyParked: true, sunWoke: true };
+      await blur();
+      await board.keyboard.press("[");
+      await h.waitFor(() => boxOf(cards[1]), b => b.docked === false, 5000);
+      return { docked: true, selectedAfter, backToDoing: true };
     });
 
     await item("the ready-to-test fold and Control-U", async () => {
@@ -121,132 +147,128 @@ test("the feature tour of root 5.9", { timeout: 600000 }, async () => {
       return { folded: true, unfolded: true };
     });
 
-    await item("the home page with /tokens/daily", async () => {
-      const daily = board.waitForResponse(r => new URL(r.url()).pathname === "/tokens/daily", { timeout: 15000 });
-      await board.locator("#homeico").click();
+    await item("a card's picture opens in its viewer and Escape closes it", async () => {
+      const url = (await h.api(info, "POST", "/upload?name=tour-picture.png", png(96, 64))).url;
+      const made = await h.api(info, "POST", "/create?owner=facilitator", "Picture card");
+      await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "A picture:\n\n![tour](" + url + ")\n");
+      await pick(made.id);
+      const img = board.locator("#box-" + made.id + " img.shot").first();
+      await img.waitFor({ timeout: 15000 });
+      await until(id => { const i = document.querySelector("#box-" + id + " img.shot"); return i && i.complete && i.naturalWidth; },
+                  made.id);
+      await img.click();
+      await until(() => typeof cardPictureShown !== "undefined" && !!cardPictureShown);
+      await h.sleep(500);
+      await h.capture(app, path.join(shots, "picture-viewer.png"));
+      await board.keyboard.press("Escape");
+      await until(() => !cardPictureShown, undefined, 5000);
+      return { opened: true, closed: true };
+    });
+
+    await item("the home page with Command-0 and /tokens/daily", async () => {
+      await blur();
+      const daily = board.waitForResponse(r => new URL(r.url()).pathname === "/tokens/daily", { timeout: 15000 }).catch(() => null);
+      await board.keyboard.press("Meta+0");
+      await until(() => document.body.classList.contains("home"));
       const answer = await daily;
       const drawn = await until(() => document.getElementById("homeplot") && document.getElementById("homeplot").children.length > 0);
+      await h.sleep(600);
       await h.capture(app, path.join(shots, "home.png"));
-      await board.locator("#homeico").click();
-      return { status: answer.status(), drawn };
+      await board.evaluate(() => setHome(false));
+      await until(() => !document.body.classList.contains("home"));
+      return { status: answer ? answer.status() : "answered before the listener", drawn };
     });
 
-    await item("the file navigator on a fixture lane with Command-S", async () => {
-      await board.evaluate(() => setTab("alpha"));
-      const box = await until(() => FILENAV_MOUNTS.alpha && FILENAV_MOUNTS.alpha.box);
-      const row = board.locator("#" + box + " .fnavrow", { hasText: "notes.md" }).first();
-      await row.waitFor({ timeout: 15000 });
-      await row.dblclick();
-      await until(where => !!document.querySelector("#" + where + ".editing .cm-content"), box, 15000);
-      await board.locator("#" + box + " .cm-content").click();
-      await board.keyboard.press("Meta+ArrowDown");
-      await board.keyboard.type("Saved from the tour.");
-      const saved = board.waitForResponse(r => new URL(r.url()).pathname === "/navsave", { timeout: 10000 });
-      await board.keyboard.press("Meta+s");
-      const status = (await saved).status();
-      const file = path.join(info.fixture, "lanes", "alpha", "alpha-internal", "notes.md");
-      const onDisk = fs.readFileSync(file, "utf8").includes("Saved from the tour.");
-      await board.evaluate(() => setTab("facilitator"));
-      if (!onDisk) throw new Error("the saved words are not on disk");
-      return { status, onDisk };
+    await item("Settings over the whole window, and Escape puts it away", async () => {
+      await board.locator("#setbtn").click();
+      await until(() => document.body.classList.contains("setopen"));
+      await h.sleep(500);
+      await h.capture(app, path.join(shots, "settings.png"));
+      const sections = await read(() => [...document.querySelectorAll("#setsrc [data-section], [data-section]")]
+        .map(s => s.dataset.section).filter((v, i, a) => a.indexOf(v) === i));
+      await board.keyboard.press("Escape");
+      await until(() => !document.body.classList.contains("setopen"));
+      return { sections };
     });
 
-    await item("the quick note from its corner", async () => {
-      const size = await read(() => [innerWidth, innerHeight]);
-      await board.mouse.move(size[0] - 40, size[1] - 40);
-      await board.mouse.move(size[0] - 5, size[1] - 5, { steps: 4 });
-      const out = await until(() => document.querySelector(".qnpeek") && document.querySelector(".qnpeek").classList.contains("out"));
-      await h.capture(app, path.join(shots, "quick-note-peek.png"));
-      await board.mouse.move(size[0] / 2, size[1] / 2);
-      return { peekOut: out };
+    await item("the Bin: a card moved there is listed in Settings, and restored", async () => {
+      const made = await h.api(info, "POST", "/create?owner=facilitator", "Card for the Bin");
+      await until(id => typeof els !== "undefined" && !!els[id], made.id, 15000);
+      const binned = await pagePost("/bin?box=" + encodeURIComponent(made.id));
+      if (binned !== 200) throw new Error("the Bin refused the card: " + binned);
+      const listed = await h.api(info, "GET", "/bin");
+      if (!listed.cards.some(c => c.id === made.id)) throw new Error("the card is not in the Bin");
+      await board.locator("#setbtn").click();
+      await until(() => document.body.classList.contains("setopen"));
+      const shown = await until(t => (document.getElementById("binlist") || {}).textContent.includes(t), "Card for the Bin", 10000)
+        .catch(() => false);
+      await board.keyboard.press("Escape");
+      await until(() => !document.body.classList.contains("setopen"));
+      const restored = await pagePost("/bin/restore?box=" + encodeURIComponent(made.id));
+      const back = await h.waitFor(() => boxOf(made.id), b => !!b, 10000);
+      return { binned, listedByTheServer: true, shownInSettings: shown, restored, back: !!back };
     });
 
-    await item("edit-mode arranging and Option-drag", async () => {
-      const centre = id => read(regionId => {
-        const r = document.getElementById(regionId).getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-      }, id);
-      await board.locator("#editbtn").click();
-      await until(() => document.body.classList.contains("editmode"));
-      const c = await centre("clockbox");
-      await board.mouse.move(c.x, c.y);
-      await board.mouse.down();
-      await board.mouse.move(c.x + 60, c.y + 30, { steps: 8 });
-      await board.mouse.up();
-      const moved = await until(() => localStorage.getItem("pos.facilitator.clockbox"));
-      await board.locator("#editbtn").click();
-      await until(() => !document.body.classList.contains("editmode"));
-      const m = await centre("magic1");
-      await board.keyboard.down("Alt");
-      await board.mouse.move(m.x, m.y);
-      await board.mouse.down();
-      await board.mouse.move(m.x - 50, m.y - 20, { steps: 8 });
-      await board.mouse.up();
-      await board.keyboard.up("Alt");
-      const optionDragged = await until(() => localStorage.getItem("pos.facilitator.magic1"));
-      await h.capture(app, path.join(shots, "arranged.png"));
-      return { editDrag: moved, optionDrag: optionDragged };
-    });
-
-    await item("the Spotify player's stub", async () => {
-      const label = await until(() => document.querySelector("#magic1 .spconnect") && document.querySelector("#magic1 .spconnect").textContent);
-      await board.locator("#magic1 .spconnect").click();
-      const opened = await h.waitFor(() => h.openLog(info), l => l.some(u => u.includes("spotify.com")), 5000);
-      return { label, openedOutside: opened.filter(u => u.includes("spotify.com")) };
-    });
-
-    await item("the sent and answered panels", async () => {
-      const made = await h.api(info, "POST", "/create?owner=facilitator", "Tour panels card");
-      await pick(made.id);
-      const text = "A message for the sent panel.";
-      await board.evaluate(([id, value]) => {
-        els[id].ta.value = value;
-        els[id].ta.dispatchEvent(new Event("input", { bubbles: true }));
-      }, [made.id, text]);
-      await until(id => els[id].send.classList.contains("show"), made.id);
-      await board.locator("#box-" + made.id + " .sendbtn").click();
-      const sent = await until(([id, value]) => {
-        const p = document.querySelector("#box-" + id + " .sentwrap .answered.sent");
-        return !!p && p.textContent.includes(value);
-      }, [made.id, text]);
-      const claim = await h.api(info, "GET", "/wait?owner=facilitator&timeout=20&agent=tour", undefined, 30000);
-      if (claim.box !== made.id) throw new Error("the wait answered with another card");
-      await h.api(info, "POST", "/ack?owner=facilitator&token=" + encodeURIComponent(claim.ack));
-      await h.api(info, "GET", "/fresh?owner=facilitator");
-      await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "The answer to the sent panel message.\n");
-      const answered = await until(([id, value]) => {
-        const p = document.querySelector("#box-" + id + " .answwrap .answered");
-        return !!p && p.textContent.includes(value);
-      }, [made.id, text], 20000);
-      return { sentPanel: sent, answeredPanel: answered };
+    await item("feedback opens its sheet and closes it unsent", async () => {
+      await board.locator("#feedbackbtn").click();
+      await until(() => document.getElementById("feedbackbtn").getAttribute("aria-expanded") === "true");
+      await h.sleep(400);
+      await h.capture(app, path.join(shots, "feedback.png"));
+      await board.keyboard.press("Escape");
+      await until(() => document.getElementById("feedbackbtn").getAttribute("aria-expanded") === "false");
+      if (sentFeedback.length) throw new Error("feedback was sent");
+      return { opened: true, closed: true, sent: sentFeedback.length };
     });
 
     await item("the page view", async () => {
       await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("page-view").click()), 5000);
       await h.waitFor(() => board.url(), u => u === info.origin + "/page", 15000);
       await until(() => typeof ownerReady !== "undefined" && ownerReady && document.body.classList.contains("docview"), undefined, 15000);
+      await h.capture(app, path.join(shots, "page-view.png"));
       const t = Date.now();
       await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("board").click()), 5000);
       await h.usable(info, "reload", t, 30000);
       return { pageView: true, backToBoard: board.url() };
     });
 
-    await item("the new-project folder chooser, answered by the stub", async () => {
-      await until(() => !!document.querySelector("#tabbar .ptabplus"), undefined, 15000);
-      await board.locator("#tabbar .ptabplus").click();
-      await until(() => document.body.classList.contains("choosing"));
+    await item("the new-folder chooser on the home page, answered by the stub", async () => {
+      await board.evaluate(() => setHome(true));
+      await until(() => document.body.classList.contains("home"));
       const picked = board.waitForResponse(r => new URL(r.url()).pathname === "/pickdir", { timeout: 10000 });
       const project = board.waitForResponse(r => new URL(r.url()).pathname === "/project", { timeout: 10000 });
       await board.locator("#npstart").click();
       const pickStatus = (await picked).status();
       const projectStatus = (await project).status();
-      const lane = await until(() => activeOwner !== "__new__" && !document.body.classList.contains("choosing") &&
-        lastState && lastState.pwds && lastState.pwds[activeOwner] ? activeOwner : null);
-      const pwd = await read(ow => lastState.pwds[ow], lane);
-      return { pickStatus, projectStatus, lane, folderIsTheStub: pwd === info.env.FACILITATOR_PICKDIR_STUB };
+      const lane = await until(stub => lastState && lastState.pwds &&
+        Object.keys(lastState.pwds).find(ow => lastState.pwds[ow] === stub), info.env.FACILITATOR_PICKDIR_STUB, 10000)
+        .catch(() => null);
+      if (!lane) throw new Error("no lane names the stub's folder: " + JSON.stringify(await read(() => lastState.pwds || {})));
+      return { pickStatus, projectStatus, lane };
+    });
+
+    await item("the Spotify player's stub", async () => {
+      const button = board.locator("#magic1 .spconnect").first();
+      if (!(await button.count()) || !(await button.isVisible()))
+        return { shown: false, note: "the player's region is not shown on this board's layout" };
+      const label = await read(() => document.querySelector("#magic1 .spconnect").textContent);
+      await board.locator("#magic1 .spconnect").click();
+      const opened = await h.waitFor(() => h.openLog(info), l => l.some(u => u.includes("spotify.com")), 5000);
+      return { label, openedOutside: opened.filter(u => u.includes("spotify.com")).length };
+    });
+
+    await item("the narrow phone view, where the display allows it", async () => {
+      const facts = await h.windowFacts(app);
+      const tallest = Math.max(...(await h.within(app.evaluate(({ screen }) =>
+        screen.getAllDisplays().map(d => d.workArea.height)), 5000)));
+      // it opens in a window over 1.26 times as tall as it is wide (app/mac-phone-view.js)
+      const needs = facts.min[0] * 1.26;
+      if (tallest - (facts.size[1] - facts.content[1]) <= needs)
+        return { reachable: false, why: `the tallest window here is ${tallest} points, and the view needs more than ${needs}` };
+      throw new Error("a display tall enough for the narrow view: not toured in this run");
     });
 
     found.problems = problems;
+    found.openLog = h.openLog(info);
     await h.capture(app, path.join(shots, "end.png"));
   } finally {
     await h.closeApp(app, info);
@@ -255,4 +277,5 @@ test("the feature tour of root 5.9", { timeout: 600000 }, async () => {
   }
   const broken = Object.entries(found.items).filter(([, v]) => !v.working).map(([k, v]) => k + ": " + v.error);
   assert.deepEqual(broken, []);
+  assert.deepEqual(found.problems.filter(p => p.startsWith("pageerror")), []);
 });

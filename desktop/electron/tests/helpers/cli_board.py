@@ -1,11 +1,14 @@
-"""The fixture board's own CLI, for lifecycle cases L2 and L7 (root step 5.1).
+"""The fixture board's own CLI, for lifecycle cases L2 and L7 (root step 5.1) and a
+stop someone asks for.
 
-`ensure` starts the board as `facilitator run` does (tests/cli-launch.test.cjs:63-80)
-and prints the new server's pid; `restart` runs `facilitator restart` with Chrome
-stubbed out (tests/cli-restart.test.cjs:228-235). The environment is the fixture's
-env.json with the server's PATH (root S4), never this process's own.
+`ensure` starts the board as `facilitator run` does (app/tests/cli-launch.test.cjs)
+and prints the new server's pid; `restart` runs `facilitator restart` and `stop` runs
+`facilitator stop`, each with Chrome stubbed out (app/tests/cli-restart.test.cjs), so
+neither reads nor closes a window of anyone's. The command is the board's real one,
+app/facilitator: the top-level file only hands over to it. The environment is the
+fixture's env.json with the server's PATH (root S4), never this process's own.
 
-usage: <board>/.venv/bin/python3 cli_board.py ensure|restart <fixture env.json>
+usage: <board>/data/.venv/bin/python3 cli_board.py ensure|restart|stop <fixture env.json>
 """
 import importlib.machinery
 import importlib.util
@@ -18,7 +21,7 @@ FIXED_PATH = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:
 
 
 def load_cli(board):
-    loader = importlib.machinery.SourceFileLoader("facilitator_cli", os.path.join(board, "facilitator"))
+    loader = importlib.machinery.SourceFileLoader("facilitator_cli", os.path.join(board, "app", "facilitator"))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     cli = importlib.util.module_from_spec(spec)
     loader.exec_module(cli)
@@ -52,6 +55,11 @@ def main(verb, env_file):
         cli.open_app = lambda cfg, dry: opened.append(dry)
         cli.cmd_restart(["restart"])
         return {"opened": opened}
+    if verb == "stop":
+        cli.chrome_windows = lambda: None
+        cli.close_board_windows = lambda cfg, port: []
+        cli.cmd_stop(["stop"])
+        return {"stopped": True}
     raise SystemExit("unknown verb: " + verb)
 
 

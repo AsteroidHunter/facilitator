@@ -1,6 +1,10 @@
-// steps 5.6 and 4.8 (E9, root S9): the six routing cases on one fixture, with the open
-// log standing in for the default browser. spotify is blocked in the session first
-// (E17, isolation rule 8)
+// steps 5.6 and 4.8 (E9, root S9) on today's board: a link in a card opens the board's
+// own link menu, whose Open in browser asks the board's server (the fixture writes the
+// address to the open log instead of starting Chrome) and whose Download is a download
+// the app hands outside; a tear-out opens nothing; the spotify popup stays in the app;
+// a script moving the board elsewhere, and a new window to a website, go outside; and
+// no log line names a host. spotify is blocked in the session first (E17, isolation
+// rule 8). no step picks Copy link: no run touches the Mac's clipboard
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -18,7 +22,14 @@ after(() => {
 const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
 const windowCount = app => h.within(app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 5000);
 
-test("the six routing cases of root 5.6", { timeout: 240000 }, async () => {
+// the board's link menu (app/card-logic.js): its buttons' words, once it is up
+const menuItems = board => h.within(board.evaluate(() => {
+  const menu = document.querySelector(".app-link-menu");
+  return menu ? [...menu.querySelectorAll("button")].map(b => b.textContent) : null;
+}), 5000, "the link menu");
+const pickItem = (board, label) => board.locator(".app-link-menu button", { hasText: label }).first().click();
+
+test("the routing cases of root 5.6 on today's board", { timeout: 240000 }, async () => {
   const info = makeFixture();
   let app;
   try {
@@ -40,45 +51,64 @@ test("the six routing cases of root 5.6", { timeout: 240000 }, async () => {
     await h.waitFor(() => board.evaluate(id => typeof els !== "undefined" && !!els[id], made.id), ok => ok, 15000);
     await board.evaluate(id => select(id), made.id);
     const box = "#box-" + made.id;
-    await h.waitFor(() => board.evaluate(sel => !!document.querySelector(sel + ".sel .attachment-links a[download]"), box),
+    await h.waitFor(() => board.evaluate(sel => !!document.querySelector(sel + ".sel .attachment-document a.attachment-name"), box),
                     ok => ok, 15000);
     const windows = await windowCount(app);
     const out = (found.cases = {});
 
-    // 1. a markdown link to https://example.com/ opens outside and opens no window
+    // 1. a markdown link opens the board's own link menu, and nothing else happens
     let since = h.logLines(info).length;
+    const opened = h.openLog(info).length;
     await board.locator(box + ' a[href="https://example.com/"]').first().click();
+    out.menu = { items: await h.waitFor(() => menuItems(board), m => !!m, 5000) };
+    await h.sleep(300);
+    out.menu.openLog = h.openLog(info).length - opened;
+    out.menu.windows = await windowCount(app);
+    assert.deepEqual(out.menu.items, ["Copy link", "Open in browser"]);
+    assert.equal(out.menu.openLog, 0, "a click on a link opened something");
+    assert.equal(out.menu.windows, windows);
+
+    // 2. its Open in browser goes through the board's server, which in a fixture
+    // writes the address to the open log (in the owner's day, Chrome opens it)
+    await pickItem(board, "Open in browser");
     await h.waitFor(() => h.openLog(info), l => l.includes("https://example.com/"), 5000);
-    out.link = { openLog: h.openLog(info), line: h.logLines(info).slice(since).find(l => l.kind === "open-outside"),
-                 windows: await windowCount(app) };
-    assert.equal(out.link.windows, windows);
-    assert.equal(out.link.line.host, "example.com");
+    out.openInBrowser = { openLog: h.openLog(info).slice(opened), windows: await windowCount(app),
+                          menuClosed: (await menuItems(board)) === null };
+    assert.equal(out.openInBrowser.windows, windows);
+    assert.equal(out.openInBrowser.menuClosed, true);
 
-    // 2. the attachment's Open link opens its /uploads/ address outside
-    since = h.logLines(info).length;
-    const openHref = info.origin + pdf;
-    await board.locator(box + " .attachment-links a:not([download])").first().click();
-    await h.waitFor(() => h.openLog(info), l => l.includes(openHref), 5000);
-    out.open = { url: openHref, line: h.logLines(info).slice(since).find(l => l.kind === "open-outside"),
-                 windows: await windowCount(app) };
-    assert.equal(out.open.windows, windows);
+    // 3. an attachment's name is its link: its menu's Open in browser hands the
+    // upload's address out the same way
+    await board.locator(box + " .attachment-document a.attachment-name").first().click();
+    out.attachment = { items: await h.waitFor(() => menuItems(board), m => !!m, 5000) };
+    await pickItem(board, "Open in browser");
+    out.attachment.url = await h.waitFor(() => h.openLog(info).find(u => u === info.origin + pdf), u => !!u, 5000);
+    out.attachment.windows = await windowCount(app);
+    assert.deepEqual(out.attachment.items, ["Copy link", "Open in browser"]);
+    assert.equal(out.attachment.windows, windows);
 
-    // 3. the Download link is a download, handed outside with its ?download=1 address
+    // 3b. the link menu's Download (for a link that names one) clicks a download
+    // anchor through the page's own clickDownload: a web download, handed outside
+    // with its own address, and logged with the scheme alone
     since = h.logLines(info).length;
-    const downloadHref = info.origin + pdf + "?download=1";
-    await board.locator(box + " .attachment-links a[download]").first().click();
-    await h.waitFor(() => h.openLog(info), l => l.includes(downloadHref), 5000);
-    out.download = { url: downloadHref, line: h.logLines(info).slice(since).find(l => l.kind === "download"),
+    await board.evaluate(href => {
+      const a = document.createElement("a");
+      a.href = href; a.download = "";
+      clickDownload(a);
+    }, pdf + "?download=1");
+    const href = await h.waitFor(() => h.openLog(info).find(u => u === info.origin + pdf + "?download=1"), u => !!u, 5000);
+    out.download = { url: href, line: h.logLines(info).slice(since).find(l => l.kind === "download"),
                      windows: await windowCount(app) };
     assert.ok(out.download.line, "no download line");
+    assert.deepEqual([out.download.line.scheme, out.download.line.why], ["http", "download"]);
     assert.equal(out.download.windows, windows);
 
     // 4. a tab tear-out opens nothing and is logged as denied
     since = h.logLines(info).length;
-    const opened = await board.evaluate(() => window.open(location.pathname + "?project=x", "_blank", "popup=yes") !== null);
+    const tore = await board.evaluate(() => window.open(location.pathname + "?project=x", "_blank", "popup=yes") !== null);
     const denied = await h.waitForLog(info, l => l.kind === "nav-denied" && l.why === "tear-out", 5000, since);
-    out.tearOut = { openedSomething: opened, line: denied, windows: await windowCount(app) };
-    assert.equal(opened, false);
+    out.tearOut = { openedSomething: tore, line: denied, windows: await windowCount(app) };
+    assert.equal(tore, false);
     assert.equal(out.tearOut.windows, windows);
 
     // 5. the spotify popup stays in the app, posts the code to the board and closes
@@ -97,7 +127,7 @@ test("the six routing cases of root 5.6", { timeout: 240000 }, async () => {
                   openedOutside: h.openLog(info).some(u => u.includes("code=TEST")) };
     assert.ok(closedLine);
     assert.equal(out.popup.lines[0].event, "opened");
-    assert.equal(out.popup.lines[0].host, "127.0.0.1");
+    assert.equal(out.popup.lines[0].why, "spotify");
     assert.equal(out.popup.openedOutside, false);
 
     // 6. a script moving the board to another web address is cancelled and handed outside
@@ -111,6 +141,22 @@ test("the six routing cases of root 5.6", { timeout: 240000 }, async () => {
     assert.equal(out.location.url, info.origin + "/");
     assert.equal(out.location.line.why, "navigation");
     assert.equal(out.location.stillBoard, true);
+
+    // 7. a new window to a website goes outside and opens no window
+    since = h.logLines(info).length;
+    await board.evaluate(() => { window.open("https://example.org/new-window", "_blank"); });
+    await h.waitFor(() => h.openLog(info), l => l.includes("https://example.org/new-window"), 5000);
+    out.newWindow = { line: h.logLines(info).slice(since).find(l => l.kind === "open-outside"),
+                      windows: await windowCount(app) };
+    assert.equal(out.newWindow.line.why, "new-window");
+    assert.equal(out.newWindow.windows, windows);
+
+    // no line of the app log names a host, or carries one in its text (S3)
+    const lines = h.logLines(info);
+    out.hosts = { withHost: lines.filter(l => "host" in l),
+                  text: ["example.com", "example.org", "spotify.com"].filter(word => JSON.stringify(lines).includes(word)) };
+    assert.deepEqual(out.hosts.withHost, []);
+    assert.deepEqual(out.hosts.text, []);
 
     found.openLog = h.openLog(info);
     found.problems = problems;

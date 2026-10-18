@@ -1,6 +1,8 @@
 // step 5.1's L9 and L10, and 4.10's L10 (E7, E12): closing the window and opening the
-// app again, and a second launch of the executable in the same environment. both
-// bring the app forward, so this file runs in the screen turn
+// app again, and a second launch of the executable in the same environment. the
+// reopen is the hook's open -g -a, the event a Dock click sends without making the
+// app the active one, and the test run's window shows without activating it, so
+// neither case takes the Mac's focus; each checks the app never became active
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -30,7 +32,7 @@ async function launch(info) {
   return { app, board };
 }
 
-test("(frontmost) L9: the window closed and the app opened again; the server untouched", { timeout: 120000 }, async () => {
+test("L9: the window closed and the app opened again; the server untouched", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
   const out = (found.L9 = {});
@@ -42,10 +44,11 @@ test("(frontmost) L9: the window closed and the app opened again; the server unt
     const again = await h.reopenWindow(info);
     const facts = await h.waitFor(() => h.windowFacts(app), f => f.visible, 5000, 50);
     const line = await h.usable(info, "reopen", again.t, 60000);
-    Object.assign(out, { how: h.DEV ? "second launch" : "hook reopen (open -a)", server, after: h.listenerPids(info.port),
-                         visible: facts.visible, usableMs: line.epoch_ms - again.t });
+    Object.assign(out, { how: h.DEV ? "second launch" : "hook reopen (open -g -a)", server, after: h.listenerPids(info.port),
+                         visible: facts.visible, usableMs: line.epoch_ms - again.t, focus: await h.focusSeen(app) });
     assert.equal(facts.visible, true);
     assert.deepEqual(out.after, server, "the server changed");
+    assert.deepEqual(out.focus, { appActive: 0, windowFocus: 0 }, "the app took the focus");
   } finally {
     await h.closeApp(app, info);
     h.copyEvidence(info, "lifecycle-L9");
@@ -53,7 +56,7 @@ test("(frontmost) L9: the window closed and the app opened again; the server unt
   }
 });
 
-test("(frontmost) L10: a second launch hands over to the first window and exits within 2 s", { timeout: 120000 },
+test("L10: a second launch hands over to the first window and exits within 2 s", { timeout: 120000 },
   async () => {
     const info = makeFixture();
     let app;
@@ -65,12 +68,13 @@ test("(frontmost) L10: a second launch hands over to the first window and exits 
       const line = await h.waitForLog(info, l => l.kind === "window" && l.event === "second-instance", 5000, since);
       const facts = await h.windowFacts(app);
       Object.assign(out, { second, line, visible: facts.visible, guards: guardPids(info),
-                           secondAlive: h.alive(second.pid) });
+                           secondAlive: h.alive(second.pid), focus: await h.focusSeen(app) });
       assert.equal(second.status, 0);
       assert.ok(second.exitedMs !== null && second.exitedMs <= 2000, `the second process lasted ${second.exitedMs} ms`);
       assert.equal(out.secondAlive, false);
       assert.equal(facts.visible, true);
       assert.equal(out.guards.length, 1, "not exactly one guard");
+      assert.deepEqual(out.focus, { appActive: 0, windowFocus: 0 }, "the app took the focus");
     } finally {
       await h.closeApp(app, info);
       h.copyEvidence(info, "lifecycle-L10");

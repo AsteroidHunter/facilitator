@@ -35,7 +35,8 @@ if (!files.length) {
   console.error(JSON.stringify({ error: "name the test files to run" }));
   process.exit(1);
 }
-const env = childEnv({ APP_UNDER_TEST: dev ? "dev" : "test", FACILITATOR_EVIDENCE_DIR: EVIDENCE });
+const env = childEnv({ APP_UNDER_TEST: dev ? "dev" : "test",
+                       FACILITATOR_EVIDENCE_DIR: process.env.FACILITATOR_EVIDENCE_DIR || EVIDENCE });
 const outFd = out ? fs.openSync(out, "a") : null;
 const run = spawnSync(process.execPath,
   ["--test", "--test-concurrency=1", `--test-reporter=${out ? "tap" : "spec"}`, ...files],

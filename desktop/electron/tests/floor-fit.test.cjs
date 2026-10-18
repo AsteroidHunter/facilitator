@@ -1,8 +1,8 @@
 // steps 4.4, 4.5 (its full-screen part), 5.3 and 5.4 (E7): the floor the engine sets
 // and reports; floor and fit at the floor, at the largest window, and whether portrait
 // can be reached here (root 5.3 (a) to (d)); full screen entered and left through the
-// engine's api (root 5.4). the full-screen case brings the window forward, so this
-// file runs in the screen turn
+// engine's api (root 5.4). the full-screen case is skipped in a background run, which
+// never enters native full screen
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,7 +17,7 @@ after(() => {
   owner.check();
 });
 
-// index.html:9659, 9666: the mode thresholds, and the hysteresis a fresh page starts from
+// app/index.html: the mode thresholds, and the hysteresis a fresh page starts from
 const WIDE_FLOOR = 0.8, MODE_HYST = 0.04, PORTRAIT_ASPECT = 1.2, PORTRAIT_FLOOR = 0.5;
 
 // fit-probe read until the page has the given content size and two readings in a
@@ -69,33 +69,14 @@ test("the floor the engine sets, and floor and fit at the floor and at the large
     assert.deepEqual(asked, [floor.floor_w, floor.floor_h]);
     assert.deepEqual(settled, [floor.floor_w, floor.floor_h]);
 
-    // (b) at the floor, with the right column shown (magic box 2), seeded before the
-    // page's scripts run, once, as tests/resp-harness.cjs:139-147 does
-    await board.addInitScript(() => {
-      try {
-        if (location.pathname === "/" && !sessionStorage.getItem("__fx_seeded")) {
-          sessionStorage.setItem("__fx_seeded", "1");
-          localStorage.setItem("show.facilitator.magic2", "1");
-        }
-      } catch (e) { /* storage refused */ }
-    });
-    let t = Date.now();
-    await board.reload({ waitUntil: "commit" });
-    await h.usable(info, "reload", t, 60000);
-    let seededBy = "init script";
-    if (await board.evaluate(() => localStorage.getItem("show.facilitator.magic2")) !== "1") {
-      seededBy = "evaluate, then reload";
-      await board.evaluate(() => localStorage.setItem("show.facilitator.magic2", "1"));
-      t = Date.now();
-      await board.reload({ waitUntil: "commit" });
-      await h.usable(info, "reload", t, 60000);
-    }
+    // (b) at the floor, the board's own layout: its mode is the one the 0.8 rule picks
+    // for the regions it shows. the first build showed magic box 2's right column
+    // through localStorage; the board now keeps its layout in its own settings
+    // (app/board-settings.js), and that column is gone with the right composer
     const atFloor = await settledFit(board, [floor.floor_w, floor.floor_h]);
-    const rightShown = atFloor.all && atFloor.leftMid && atFloor.all.right > atFloor.leftMid.right + 8;
     const wideW = atFloor.all.right * (WIDE_FLOOR - MODE_HYST);
     const want = atFloor.innerWidth < wideW ? "twopane" : "wide";
-    out.b = { seededBy, fit: atFloor, rightShown, twopaneBelow: wideW, expected: want };
-    assert.ok(rightShown, "the right column is not visible past the left and middle group");
+    out.b = { fit: atFloor, twopaneBelow: wideW, expected: want };
     assert.equal(atFloor.respMode, want);
     await h.capture(app, path.join(h.evidenceDir("floor-fit"), "5.3b-at-floor.png"));
 
@@ -119,7 +100,8 @@ test("the floor the engine sets, and floor and fit at the floor and at the large
     }
     await h.capture(app, path.join(h.evidenceDir("floor-fit"), "5.3c-largest.png"));
 
-    // (d) portrait needs a window more than 1.26 times as tall as the floor width
+    // (d) portrait, now the board's narrow phone view (app/mac-phone-view.js, the phone
+    // document in a frame), needs a window more than 1.26 times as tall as it is wide
     const displays = await h.within(app.evaluate(({ screen }) => screen.getAllDisplays().map(d => d.workArea)), 5000);
     const needs = floor.floor_w * (PORTRAIT_ASPECT + 0.06);
     const tallest = Math.max(...displays.map(a => a.height - frame[1]));
@@ -131,9 +113,12 @@ test("the floor the engine sets, and floor and fit at the floor and at the large
         globalThis.facilitatorTest.boardWindow().setBounds({ x: a.x, y: a.y, width: 1000, height: a.height });
       }, area), 5000);
       await h.sleep(300);
-      const tall = await settledFit(board, (await h.windowFacts(app)).content);
-      out.d.result = tall.respMode;
-      assert.equal(tall.respMode, "portrait");
+      await settledFit(board, (await h.windowFacts(app)).content);
+      const phone = await h.waitFor(() => board.evaluate(() =>
+        [...document.querySelectorAll("iframe")].some(f => /\/m\?mac=1/.test(f.getAttribute("src") || ""))),
+        on => on, 10000).catch(() => false);
+      out.d.result = phone ? "the narrow phone view" : "no phone view";
+      assert.equal(phone, true, "the narrow phone view did not open in a tall window");
     } else {
       out.d.result = "portrait cannot be reached on this display: the tallest window content is " + tallest +
         " points, and portrait needs more than " + needs;
@@ -145,7 +130,8 @@ test("the floor the engine sets, and floor and fit at the floor and at the large
   }
 });
 
-test("(frontmost) full screen through the engine's api refits the page both ways", { timeout: 240000 }, async () => {
+test("full screen through the engine's api refits the page both ways", { timeout: 240000, skip: h.FULL_SCREEN_SKIP },
+  async () => {
   const info = makeFixture();
   let app;
   const out = (found.fullScreen = {});
