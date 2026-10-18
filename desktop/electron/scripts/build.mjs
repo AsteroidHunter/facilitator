@@ -211,7 +211,7 @@ async function buildTest() {
     overwrite: true,
     // the app has no runtime packages: pruning alone leaves empty scope folders and
     // npm's hidden lockfile in the archive, so node_modules is left out whole
-    ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules)(\/|$)/, /^\/hook\.json$/,
+    ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules)(\/|$)/, /^\/(hook\.json|README\.md)$/,
              /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/],
     download: { cacheRoot: CACHE },
     out: path.join(OUT, "packager"),
