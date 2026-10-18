@@ -6,7 +6,7 @@ timing stands from the build itself, root J11):
     one-line change  one line appended to the configured file, the build command again,
                      and the file put back byte for byte
     toolchain size   du -sk of the configured toolchain folders
-    html change      a comment appended to the fixture's copy of index.html, then the
+    html change      a comment appended to the fixture's copy of app/index.html, then the
                      hook's reload, to the `usable` line; the file put back after
 
     ... j11_build.py <the common options> --config desktop/<engine>/measure/j11.json
@@ -95,7 +95,7 @@ def main():
     info = common.fixture_info(args.fixture)
     port = info["port"]
     env, env_file, profile = common.launch_env(info, "j11")
-    page = Path(info["board"]) / "index.html"
+    page = Path(info["board"]) / "app" / "index.html"
     page_original = page.read_bytes()
     got = common.hook(engine, "launch", "--bundle", bundle, "--env-file", env_file, profile=profile)
     try:

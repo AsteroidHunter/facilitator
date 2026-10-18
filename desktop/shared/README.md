@@ -11,7 +11,7 @@ S17, the isolation rules, and the Testing Strategy).
 | --- | --- |
 | `board_guard.py` | the board guard: the small program each app starts, which finds, starts, joins, watches and stops the board's server |
 | `fixtures/make_fixture.py` | builds a throwaway fixture board for a test run, or the judging board, and removes it |
-| `tests/test_board_guard.py` | the guard's cases G1 to G20 |
+| `tests/test_board_guard.py` | the guard's cases G1 to G28 and G8b |
 | `probes/*.js` | the page probes and the scripted session |
 | `measure/*.py` | the measurement scripts for J2, J3, J4, J6, J9 and J11, their shared helpers, and the runner of step 7.2 |
 | `icon/make_icns.py` | builds the app icon from the board's mark into `build/facilitator.icns` |
@@ -23,34 +23,48 @@ here changes a product file. `build/` and `__pycache__/` are never committed.
 
 ## The board folder (root S2)
 
-The app runs the board in place: every data path follows `server.py`'s own folder.
-It learns the folder from, first match wins:
+The board folder is the board's checkout, the folder that was cloned: the program
+in `app/` (`app/server.py`, the real command `app/facilitator`) and everything the
+board writes in `data/` beside it (`state.json`, `run.config.json`, uploads, logs,
+the lock, and the board's `.venv`). The top-level `facilitator` only hands over to
+`app/facilitator`, replacing its own process, so nothing here ever loads it. The app
+runs the board in place. It learns the folder from, first match wins:
 
-1. `FACILITATOR_APP_CHECKOUT` (an absolute folder) and `FACILITATOR_APP_PORT`
-   (default 8877), which every development and agent run sets;
+1. `FACILITATOR_APP_CHECKOUT` (an absolute folder), which every development and
+   agent run sets;
 2. `Contents/Resources/facilitator-app.json` in the bundle, `{"checkout": <real path
-   or null>, "port": 8877}`, plus an `env` object only if the owner gave values for
-   `CLAUDE_CONFIG_DIR` or `CODEX_HOME`; test builds carry `{"checkout": null, "port": 8877}`;
+   or null>}`, plus an `env` object only if the owner gave values for
+   `CLAUDE_CONFIG_DIR` or `CODEX_HOME`; test builds carry `{"checkout": null}`;
 3. nothing: the app shows "No board folder is set for this app." and starts nothing.
 
-Before starting the guard the app checks `server.py`, `facilitator` and
-`.venv/bin/python3` in that folder; a missing one shows "The board folder <folder>
-has no <name>." The window always loads `http://127.0.0.1:<port>/`, never
-`localhost`. The app never reads `run.config.json`; the server does.
+The port: `FACILITATOR_APP_PORT` when it is set (agent runs), else the `port` of the
+folder's `data/run.config.json`, read the way the server reads it (a whole number from
+1 to 65534; anything else, or no file, is 8877), else 8877. `facilitator run` moves a
+board to a free pair and writes the new port there, so the app follows it.
+
+Before starting the guard the app checks `app/server.py`, `app/facilitator` and
+`data/.venv/bin/python3` in that folder. A folder whose board files are still at its
+top (a `.venv` or `state.json` there and no `data/`) shows "Run facilitator update in
+<folder> first."; any other missing one shows "The board folder <folder> has no
+<name>." The window always loads `http://127.0.0.1:<port>/`, never `localhost`.
 
 ## The board guard (root S3 to S6, S12, S13)
 
-    <folder>/.venv/bin/python3 <bundle>/Contents/Resources/board_guard.py --checkout <folder> --port <port> --engine electron|tauri
+    <folder>/data/.venv/bin/python3 <bundle>/Contents/Resources/board_guard.py --checkout <folder> --port <port> --engine electron|tauri
 
 In development the engine runs this folder's `board_guard.py` instead.
 
-It sets `sys.dont_write_bytecode`, then loads the board's own `facilitator` script as
-a module (as `tests/cli-launch.test.cjs:35-43` does) and uses its `HERE`,
-`server_python`, `listener_pids`, `process_identity`, `server_identity`,
-`board_state`, `port_binds`, `STOP_WAIT`, `START_WAIT` and `POLL_EVERY`, so the app
-and `facilitator restart` always agree about which process is the board. A script
-missing one of them, or belonging to another folder, is refused as
-`incompatible-board`.
+It sets `sys.dont_write_bytecode`, then loads the board's own command,
+`app/facilitator`, as a module (as `app/tests/cli-launch.test.cjs` does) and uses its
+`HERE`, `CLONE`, `DATA`, `CONFIG`, `LOG_DIR`, `server_python`, `listener_pids`,
+`process_identity`, `server_identity`, `board_state`, `port_binds`, `STOP_WAIT`,
+`START_WAIT` and `POLL_EVERY`, so the app and `facilitator restart` always agree
+about which process is the board. A command missing one of them, or whose `CLONE` is
+not the folder (and `HERE` not its `app/`), is refused as `incompatible-board`. When
+the command also has `board_elsewhere`, `bridge_set_up` and `follow_bridge`, the
+guard uses them as described below. Standard output carries the events and nothing
+else: the module's own prints go to `/dev/null`. The guard looks things up on the
+PATH it gives the server (below), so the board's command finds the same `tailscale`.
 
 **Output**: one JSON object per line on standard output, flushed after each line,
 `{"event": <name>, ...fields}`:
@@ -86,9 +100,12 @@ so do SIGINT, SIGTERM and SIGHUP.
 
 **Refusal reasons**: `incompatible-board`, `port-unreadable`, `port-foreign`,
 `other-board`, `port-ambiguous`, `bridge-port-held`, `server-exited` (the text is the
-last 4 KB of the server's own standard error, or a sentence with its exit status),
-`start-timeout`, `keeps-exiting`. Each `text` is a plain sentence for the error page;
-none is ever logged.
+last 4 KB of the server's own standard error, or a sentence with its exit status;
+a board whose files have not moved into `data/` yet says "Run facilitator update"
+there), `start-timeout`, `keeps-exiting`, `board-stopped` ("The board was stopped.")
+and `board-elsewhere` ("This board is already running on port N, not on port P, where
+this app looks for it. Run facilitator stop, then try again."). Each `text` is a plain
+sentence for the error page; none is ever logged.
 
 **The constants**, the same in both builds: POLL 0.1 s, START_WAIT 20 s and STOP_WAIT
 10 s (read from the board's own `facilitator`), ATTACH_POLL 2 s, LOST_AFTER 3 missed
@@ -97,12 +114,16 @@ the server's standard error. The engine side holds APP_QUIT_WAIT 12 s, UNLOAD_WA
 1.5 s and USABLE_POLL 50 ms for up to 60 s.
 
 **Starting** (S4): only when neither port has a listener, both bind, and no live
-process reads back as this board's server (`pgrep -f` on this board's `server.py`,
-each candidate confirmed with `server_identity`). The argv is exactly
-`[server_python(), <folder>/server.py]`, the working folder is the board folder, a
-new session, standard input and output to `/dev/null`, standard error to a pipe that
-a thread of the guard reads for the child's whole life. The environment is the
-guard's own with PATH set to `FACILITATOR_APP_PATH_PREFIX` (tests only) followed by
+process reads back as this board's server (`pgrep -f` on this board's
+`app/server.py`, each candidate confirmed with `server_identity`). Before the first
+look the guard asks the command's `board_elsewhere`: a board of this folder's that
+answers on the pair `data/server.lock` names, when that is not the guard's pair, is
+refused as `board-elsewhere`, since a second server would stop at the folder's lock.
+The argv is exactly `[server_python(), <folder>/app/server.py]` (`server_python()` is
+`data/.venv/bin/python3`), the working folder is `app/`, a new session, standard
+input and output to `/dev/null`, standard error to a pipe that a thread of the guard
+reads for the child's whole life. The environment is the guard's own with PATH set to
+`FACILITATOR_APP_PATH_PREFIX` (tests only) followed by
 `/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`.
 The server is ready when `board_state` answers and one listener, the child, holds
 both ports.
@@ -112,21 +133,46 @@ and answers `/state` is attached, verified; one that cannot be read but answers 
 board is attached, unverified; anything else is refused. An attached board is asked
 for its state every ATTACH_POLL and is `lost` after LOST_AFTER misses; an owned
 server that ends unasked is `lost` at once. After a loss the guard joins whatever
-board answers, and starts a server again only after both ports stay free for
-FREE_BEFORE_START, at most AUTO_START_LIMIT times in 600 s (then `keeps-exiting`).
-The app never reloads the page on `lost` or a later `ready`.
+board answers. A board someone stopped (`facilitator stop`, or `restart` and `update`
+on their way) is never started again unasked: an owned server that ends with status
+0, which the server gives only when a signal the guard did not send stopped it, and
+an attached board whose server file's last line today is its `stop` line naming a
+signal, are joined again when they come back; after START_WAIT with nothing, the
+guard refuses as `board-stopped` and keeps looking every ATTACH_POLL, so a board that
+comes back later is joined and the error page goes by itself. Try again starts it. A
+board that logs errors only writes no `stop` line, so a stop of a board the guard
+joined reads as a crash there. After a crash the guard starts a server again only
+after both ports stay free for FREE_BEFORE_START, at most AUTO_START_LIMIT times in
+600 s (then `keeps-exiting`). The app never reloads the page on `lost` or a later
+`ready`.
+
+**The phone link** (root M6): `facilitator run` leaves the phone link on, on a
+checkout with a phone password, and `facilitator stop` takes it off. The guard does
+the first: after the first `ready` of a launch, and after the first `ready` that
+follows each Try again, whether it started the board or joined it, it asks the
+command's `bridge_set_up()` and then `follow_bridge("on", port)`, on a thread of its
+own, the same code and checks as `facilitator bridge on`. It writes one `bridge` line
+with an `outcome` of `on`, `off` (an error line: the link could not be put on),
+`failed` or `not-set-up`, never the tailnet's name. Quitting never touches the link
+(root Q1: quitting is about the server only).
 
 **The app log** (S13): the guard is the only writer of `desktop-<engine>-YYYYMMDD.log`
-in `FACILITATOR_LOG_DIR`, or in the board's own log folder
-(`<folder>/../facilitator-internal/logs`) when that is not set. One JSON object per
-line, the server's shape: `ts` (UTC, to the millisecond), `level`, `kind`, `src`
-(`guard` for the guard's own lines, `shell` for the app's), then that kind's fields.
-5 MB per file and 30 files kept, as the server's own logs. The guard's own kinds are
-`probe`, `start`, `auto-start`, `attach`, `ready`, `lost`, `refused`, `quit`,
-`stopped` and `stop-refused`; the app sends `launch`, `config`, `usable`, `window`,
-`floor`, `fullscreen`, `nav-denied`, `popup`, `open-outside`, `download`, `import`,
-`quit` and `guard-exit`. Never logged: message or title text, keys and tokens, whole
-push endpoints, file paths, email addresses; URLs appear as scheme and host only.
+in the command's `LOG_DIR`: `FACILITATOR_LOG_DIR` when that is set, else the board's
+own `data/logs`. Lines written before the command is loaded wait in memory; when it
+cannot be loaded they go to `FACILITATOR_LOG_DIR`, or to `data/logs` when the folder
+has a `data/`, or nowhere. Each file is readable by this account alone (0600) and
+each folder the guard makes is 0700, as the server's own are. When
+`FACILITATOR_LOG_LEVEL`, or else `data/run.config.json`'s `log_level`, is `error`,
+only error lines are written, the server's own rule. One JSON object per line, the
+server's shape: `ts` (UTC, to the millisecond), `level`, `kind`, `src` (`guard` for
+the guard's own lines, `shell` for the app's), then that kind's fields. 5 MB per file
+and 30 files kept, as the server's own logs. The guard's own kinds are `probe`,
+`start`, `auto-start`, `attach`, `ready`, `lost` (with `stopped` for a stop someone
+asked for), `refused`, `bridge`, `quit`, `stopped` and `stop-refused`; the app sends
+`launch`, `config`, `usable`, `window`, `floor`, `fullscreen`, `nav-denied`, `popup`,
+`open-outside`, `download`, `quit` and `guard-exit`. Never logged: message or title
+text, keys and tokens, whole push endpoints, file paths, email addresses, and which
+site someone opened: a URL appears as its scheme and a fixed word, never its host.
 
 **The usable clock** (S13): the app evaluates `probes/usable.js` every 50 ms from the
 main-frame commit of `/` (Electron's `did-navigate`, Tauri's `PageLoadEvent::Started`)
@@ -142,10 +188,15 @@ shown again with no reload) it starts when the window is shown.
 | `FACILITATOR_APP_CHECKOUT`, `FACILITATOR_APP_PORT` | development and every agent run | the board folder and port |
 | `FACILITATOR_APP_PROFILE` | every agent run | a browser profile and single-instance scope of the run's own; the only time the test channel exists |
 | `FACILITATOR_APP_OPEN_LOG` | every agent run | "open outside" appends the URL to this file and opens nothing |
-| `FACILITATOR_APP_PATH_PREFIX` | tests | put first on the server's PATH (the fixture's fake `tailscale`) |
+| `FACILITATOR_APP_DOWNLOAD_DIR` | every agent run | where the app saves a download the page makes itself (the token chart's picture) instead of the Downloads folder |
+| `FACILITATOR_APP_PATH_PREFIX` | tests | put first on the server's PATH, and the guard's (the fixture's fake `tailscale`) |
 | `FACILITATOR_LOG_DIR` | every agent run | where the server's logs and the app log go |
+| `FACILITATOR_LOG_LEVEL` | a run that wants it | `error` writes error lines only, in the server's logs and the app log |
 | `FACILITATOR_PICKDIR_STUB` | every agent run | the folder picker answers with this and never opens |
-| `FACILITATOR_TEST_PORT`, `FACILITATOR_FAKE_TAILSCALE_APP` | fixtures | the patched fixture server's port, and a Tailscale app path that does not exist |
+| `FACILITATOR_TEST_PORT` | fixtures | the server's own test port, which wins over `run.config.json` |
+| `FACILITATOR_FAKE_TAILSCALE_APP` | fixtures | a Tailscale app path that does not exist, for the patched fallbacks |
+| `FACILITATOR_POSTHOG_ENDPOINT` | fixtures | usage counts and feedback go to a closed port on this Mac, never to PostHog |
+| `FACILITATOR_FIXTURE_PORTS` | a test run that wants it | `first-last`: the range a fixture's port pair is picked from |
 
 No remote-debugging port or WebDriver endpoint is in an owner build. One app instance
 runs per profile: a second launch hands over to the first and exits within 2 seconds
@@ -153,55 +204,75 @@ without starting a guard.
 
 ## Fixtures
 
-    <worktree>/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py [--port N]
-    <worktree>/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py --judging
-    <worktree>/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py --remove <fixture folder>
+    <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py [--port N]
+    <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py --judging
+    <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py --remove <fixture folder>
+
+The worktree needs its own `data/.venv` first (`data/` is never committed): uv's
+Python 3.14 with `app/requirements.txt` synced into it, as `./install.sh` builds it:
+
+    uv venv --managed-python --python 3.14 data/.venv
+    uv pip sync --require-hashes --python data/.venv/bin/python app/requirements.txt
 
 A fixture is `<system temp>/facilitator-app-fixture-XXXXXXXX/`. It prints one line:
 `{"fixture", "board", "profile", "env_file", "port"}` (plus `judging` for a judging
 board). Inside it:
 
-- `board/`: the worktree's product files (what `git ls-files` lists, less `tests/`,
-  `desktop/`, `tools/`, `.github/` and `.agents/`), with `server.py`'s `PORT = 8877`
-  and the `TAILSCALE_APP` line patched as `tests/resp-harness.cjs:47-55` does (the
-  build fails if an anchor moved), the same `TAILSCALE_APP` line in the fixture's
-  `facilitator` pointed at the same missing path, a synthetic `run.config.json` (two
+- `board/`: a checkout laid out as the board's own: the worktree's product files
+  (what `git ls-files` lists, less `app/tests/`, `app/tools/`, `desktop/`, `.github/`
+  and `.agents/`), with the `TAILSCALE_APP` line of `app/server.py` and of
+  `app/facilitator` pointed at a path that does not exist (the build fails if the
+  anchor moved), and `data/` beside `app/` holding a synthetic `run.config.json` (two
   lanes, `alpha` and `beta`, whose folders are inside the fixture; `alpha` carries the
-  file navigator and `beta` the image panel; `token_logs` inside the fixture) and
-  `seed.json` (title "Fixture board", one standing card per lane), and `.venv` linked
-  to the worktree's `.venv`;
-- `facilitator-internal/` (the board's uploads), `fakebin/tailscale` (the fake of
-  `tests/resp-harness.cjs:26-33`, which also writes one line per call to
-  `tailscale-calls.txt`), `home/` (a fake home; `home/projects/picked` is the folder
-  picker's answer), `logs/`, `lanes/`, `tokens/`, `profile/`, `open-log.txt`;
+  file navigator and `beta` the image panel; `token_logs` inside the fixture;
+  `log_level` info), `seed.json` (title "Fixture board", one standing card per lane),
+  `profile.json` (`{"name": "Fixture"}`, so the board is past its onboarding), and
+  `.venv` linked to the worktree's `data/.venv`. Uploads land in `data/uploads`. The
+  server takes its port from `FACILITATOR_TEST_PORT`, which it reads itself, so no
+  line of it is patched for the port;
+- `fakebin/tailscale` (the fake of `app/tests/resp-harness.cjs`, which also writes one
+  line per call to `tailscale-calls.txt`), `home/` (a fake home;
+  `home/projects/picked` is the folder picker's answer), `logs/`, `lanes/`, `tokens/`
+  (a month of made-up Claude Code usage, so the home page's token chart has bars, and
+  an empty Codex folder), `downloads/`, `profile/`, `open-log.txt`;
 - `env.json`: exactly one app launch's environment, built here from nothing: `HOME`
   (the fake home), `USER`, `LOGNAME`, `TMPDIR`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`
-  (what a Finder launch gets), the seven variables of isolation rule 3,
-  `FACILITATOR_TEST_PORT` and `FACILITATOR_FAKE_TAILSCALE_APP`.
+  (what a Finder launch gets), the variables of isolation rule 3,
+  `FACILITATOR_APP_DOWNLOAD_DIR`, `FACILITATOR_TEST_PORT`,
+  `FACILITATOR_FAKE_TAILSCALE_APP` and `FACILITATOR_POSTHOG_ENDPOINT`.
 
 The port pair is free and adjacent, never 8876, 8877 or 8878, and picked from 20000
 to 39999, below macOS's ephemeral range (49152 and up), so no listener that asks for
 port 0 (the app's inspector under a test driver, for one) can take the bridge port a
-moment later. `--judging` builds
+moment later; with `FACILITATOR_FIXTURE_PORTS=first-last` it is picked from that range
+instead, so two builds testing at once keep apart. `--judging` builds
 the judging board of the Testing Strategy through the server's own routes from a
 fixed seed: three lanes (the built-in `facilitator` lane, `alpha` and `beta`), sixty
-cards, one hundred and twenty replies of 200 to 2,000 words (headings, lists, fenced
-code, links to `https://example.com/`, inline code; ten carry one of ten uploaded PNG
-images), and two quick notes. It starts the fixture's server itself the way the CLI
+cards, and one hundred and twenty replies of 200 to 2,000 words (headings, lists,
+fenced code, links to `https://example.com/`, inline code; ten carry one of ten
+uploaded PNG images). The first judging board's two quick notes are gone: the board
+keeps that feature switched off. It starts the fixture's server itself the way the CLI
 does, fills it, stops it with SIGTERM and waits until both ports are free, so a cold
 start finds no board running. `--remove` deletes only a folder named
 `facilitator-app-fixture-*` directly inside the system temporary folder, and refuses
 while something still holds its ports. The module's `build`, `load`, `server_env`,
-`start_server`, `stop_server` and `port_binds` are used by the tests and the
-measurement scripts.
+`start_server`, `stop_server`, `free_port_pair` and `port_binds` are used by the tests
+and the measurement scripts.
 
 ## The guard's tests
 
-    <worktree>/.venv/bin/python3 -m unittest discover desktop/shared/tests
+    <worktree>/data/.venv/bin/python3 -m unittest discover -s desktop/shared/tests
 
-Twenty cases, G1 to G20 of the root's Testing Strategy, each on its own fixture,
-never on 8877, in about two minutes. Stand-in servers are small Python files written
-over the fixture's `server.py`. A case stops only what it started.
+Twenty-nine cases, each on its own fixture, never on 8877, in about three minutes:
+G1 to G20 and G8b of the root's Testing Strategy (a crash, in G12 and G13, is now a SIGKILL,
+since a SIGTERM is a stop someone asked for), and G21 `facilitator stop` on a board the
+guard started, G22 a board the guard joined stopped and then Try again, G23 the board
+running on another pair, G24 the log in `data/logs` when no folder is named, owner-only,
+G25 the `error` log level, G26 a board whose files have not moved (C1), G27 the phone
+link put on through a stand-in Tailscale, and G28 the phone link that cannot go on.
+Every case also checks that nothing but event lines reached the guard's output.
+Stand-in servers are small Python files written over the fixture's `app/server.py`.
+A case stops only what it started.
 
 ## The shared test interfaces (S17)
 
@@ -216,8 +287,9 @@ global, `window.__facilitatorProbes`, install once, and return their readings on
 every call.
 
 - `usable.js`: exactly `true` or `false`: `layout-ready` on the body, `lastState`
-  set, the stage visible (`tests/resp-harness.cjs:192-193`). A page name that does not
-  exist yet reads as false, because the apps run it from the commit.
+  set (`app/tests/resp-harness.cjs` waits for both), and the stage visible, or the home
+  page or a blank page open, which hide the stage. A page name that does not exist
+  yet reads as false, because the apps run it from the commit.
 - `fit-probe.js`: `innerWidth`, `innerHeight`, `devicePixelRatio`, `stageScale`,
   `stageTx`, `stageTy`, `respMode`, `stageBar`, `frameLimits`, `contentBounds` of the
   fit regions (`all`) and of the left and middle group (`leftMid`), whether
@@ -238,8 +310,8 @@ every call.
   of frame gaps over 50, 100 and 250 ms while the page is visible.
 - `session.js`: the scripted ten-minute session: open each lane; select twenty cards
   in turn, scrolling each reply to its end and back; put 500 characters into a
-  composer through the DOM and clear it; open and close the home page, the file
-  navigator and the quick note; switch tabs thirty times; sit still for a minute.
+  composer through the DOM and clear it; open and close the home page and the file
+  navigator; switch tabs thirty times; sit still for a minute.
   Resolves with `{elapsedMs, steps: [{step, startMs, ms, ok, detail|error}]}`.
 
 ### The engine hook
@@ -274,7 +346,7 @@ is the guard.
 
 ### The measurement scripts
 
-    <worktree>/.venv/bin/python3 desktop/shared/measure/<name>.py --engine electron|tauri
+    <worktree>/data/.venv/bin/python3 desktop/shared/measure/<name>.py --engine electron|tauri
         --bundle <app> --fixture <judging fixture> --out <file> [--runs 3]
         [--other-exit <the other build's exit-code.txt>] [--detach]
 
@@ -312,7 +384,7 @@ one script's cache never speeds up another's.
   "change_line", "toolchain"}`, paths relative to the worktree): the clean rebuild with
   download caches kept, the rebuild after a one-line change (the file put back byte
   for byte after), the toolchain's size, and the time from an HTML change in the
-  fixture's copy of `index.html` to `usable` after `reload`. The first build including
+  fixture's copy of `app/index.html` to `usable` after `reload`. The first build including
   downloads is timed once, when it happens, and is not rerun.
 - `j7_session.py`: step 7.2: `frame-probe.js` first, `session.js` with the app's own
   capture every 30 seconds, then `frame-probe.js` again for the counts and
@@ -320,15 +392,17 @@ one script's cache never speeds up another's.
 
 ## The icon
 
-    <worktree>/.venv/bin/python3 desktop/shared/icon/make_icns.py
+    <worktree>/data/.venv/bin/python3 desktop/shared/icon/make_icns.py
 
 `sips` makes 16, 32, 128, 256 and 512 points at 1x and 2x (16 to 1024 pixels) from
-`assets/m-icon-512.png` into `build/facilitator.iconset`, and `iconutil` makes
-`build/facilitator.icns`. The 1024 px slot is scaled up from the 512 px mark.
+the board's own mark, `app/assets/m-icon-512.png`, into `build/facilitator.iconset`,
+and `iconutil` makes `build/facilitator.icns`. The 1024 px slot is scaled up from the
+512 px mark. `build/` is never committed, so a changed mark needs `build/` removed and
+the icon made again before a build.
 
 ## The manifest
 
-    <worktree>/.venv/bin/python3 desktop/shared/write_manifest.py
+    <worktree>/data/.venv/bin/python3 desktop/shared/write_manifest.py
     shasum -a 256 -c desktop/shared/MANIFEST.sha256
 
 One `<sha256>  <path>` line (two spaces) per file here except `build/`,
@@ -344,8 +418,12 @@ owner build, and always carry the fixture's variables. Nothing under `/Applicati
 is read, listed, run or copied: a fake `tailscale` comes first on PATH in every run
 and the fixtures patch the Tailscale app fallbacks away. The machine's own Chrome and
 browser profiles are never touched: "open outside" writes to a log in agent runs, and
-no step takes a screen capture or asks which app is in front. The live board's data,
-the main checkout's `.venv` and other worktrees are never written. Logs from agent
-runs go to a temporary or fixture folder, never the live board's. A prompt nobody can
-answer is left alone and recorded. Only one build at a time uses the screen, the
-clipboard or takes measurements (the screen turn).
+downloads land in the fixture's own folder. No step records the screen or asks which
+app is in front; a picture is of the app's own window only (its own capture, or
+`screencapture -l` with that window's id). No agent run reads or writes the Mac's
+clipboard. An app under test is never made the active app and its window is never
+brought forward: each branch says how its test build shows a window without that. The
+live board's data, the main checkout's `.venv` and other worktrees are never written.
+Logs from agent runs go to a temporary or fixture folder, never the live board's. A
+prompt nobody can answer is left alone and recorded. Only one build at a time takes
+measurements.

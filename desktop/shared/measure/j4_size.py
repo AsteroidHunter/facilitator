@@ -1,6 +1,6 @@
 """J4, app size: `du -sk` of the .app, the size of a zip of it made with
 `ditto -c -k --keepParent`, and its file count, counted here. Python stays outside
-both apps (the board's .venv and Homebrew's Python), so it is not counted.
+both apps (the board's data/.venv and its Python), so it is not counted.
 """
 
 import os

@@ -1,12 +1,14 @@
-"""The board guard's cases G1 to G20 (root plan, Testing Strategy).
+"""The board guard's cases G1 to G20 (root plan, Testing Strategy), and G21 to G28 for
+what the board learned since: its folder layout, a stop someone asked for, a board
+on another pair, its own log folder and level, and the phone link.
 
 Each case builds its own fixture board on a free port pair (never 8877), starts the
 guard the way an app does, reads its events, and removes the fixture afterwards.
-Stand-in servers are small Python files written over the fixture's server.py. The
-cases stop only what they started: the guard, and servers started by the guard,
+Stand-in servers are small Python files written over the fixture's app/server.py.
+The cases stop only what they started: the guard, and servers started by the guard,
 by the fixture CLI or by the case itself, each by the pid read back for it.
 
-    <worktree>/.venv/bin/python3 -m unittest discover desktop/shared/tests
+    <worktree>/data/.venv/bin/python3 -m unittest discover desktop/shared/tests
 """
 
 import http.server
@@ -14,6 +16,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import signal
 import socket
 import socketserver
@@ -31,7 +34,11 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 SHARED = Path(__file__).resolve().parents[1]
+WORKTREE = SHARED.parents[1]
 GUARD = SHARED / "board_guard.py"
+# the stateful Tailscale stand-in of the board's own bridge tests
+FAKE_TAILSCALE = WORKTREE / "app" / "tests" / "fixtures" / "fake-tailscale.py"
+TAILNET = "fixture.tail0000.ts.net"
 
 
 def _load(name, path):
@@ -80,20 +87,30 @@ def get_state(port, timeout=2.0):
         return None
 
 
-class GuardRun:
-    """One guard, started the way an app starts it: the board's .venv python, the
-    guard script, the S3 arguments, and exactly the fixture's launch environment."""
+def python_of(info):
+    return str(Path(info["board"]) / "data" / ".venv" / "bin" / "python3")
 
-    def __init__(self, info, engine="electron"):
+
+def cli_path(info):
+    return Path(info["board"]) / "app" / "facilitator"
+
+
+class GuardRun:
+    """One guard, started the way an app starts it: the board's data/.venv python,
+    the guard script, the S3 arguments, and exactly the fixture's launch environment
+    (or the one a case gives it)."""
+
+    def __init__(self, info, engine="electron", env=None):
         self.info = info
-        env = json.loads(Path(info["env_file"]).read_text())
+        env = json.loads(Path(info["env_file"]).read_text()) if env is None else env
         board = Path(info["board"])
         self.proc = subprocess.Popen(
-            [str(board / ".venv" / "bin" / "python3"), str(GUARD), "--checkout", str(board),
+            [python_of(info), str(GUARD), "--checkout", str(board),
              "--port", str(info["port"]), "--engine", engine],
             cwd=str(board), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE)
         self.events = []
+        self.junk = []          # anything on standard output that is not an event line
         self.lock = threading.Lock()
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -105,9 +122,12 @@ class GuardRun:
             try:
                 event = json.loads(raw)
             except ValueError:
-                continue
+                event = None
             with self.lock:
-                self.events.append((time.monotonic(), event))
+                if isinstance(event, dict) and isinstance(event.get("event"), str):
+                    self.events.append((time.monotonic(), event))
+                else:
+                    self.junk.append(raw)
 
     def _drain(self):
         self.stderr = self.proc.stderr.read()
@@ -172,6 +192,7 @@ class Case(unittest.TestCase):
         self.popens = []        # processes this case started itself
         self.sockets = []
         self.http = []
+        self.ports = []         # further pairs a case started a server on
 
     def tearDown(self):
         for guard in self.guards:
@@ -194,6 +215,8 @@ class Case(unittest.TestCase):
                 os.kill(pid, signal.SIGTERM)
                 if not wait_until(lambda: not pid_alive(pid), STOP_WAIT):
                     os.kill(pid, signal.SIGKILL)
+        for port in self.ports:
+            wait_until(lambda: fixtures.port_binds(port) and fixtures.port_binds(port + 1), STOP_WAIT)
         for info in self.infos:
             port = info["port"]
             wait_until(lambda: fixtures.port_binds(port) and fixtures.port_binds(port + 1), STOP_WAIT)
@@ -201,6 +224,8 @@ class Case(unittest.TestCase):
                 fixtures.remove(info["fixture"])
             except fixtures.FixtureError as error:
                 raise AssertionError(f"fixture not removed: {error}")
+        for guard in self.guards:
+            self.assertEqual(guard.junk, [], "something other than event lines reached the guard's output")
 
     # helpers
     def fixture(self, port=None):
@@ -208,20 +233,20 @@ class Case(unittest.TestCase):
         self.infos.append(info)
         return info
 
-    def guard(self, info):
-        run = GuardRun(info)
+    def guard(self, info, env=None):
+        run = GuardRun(info, env=env)
         self.guards.append(run)
         return run
 
     def cli(self, info):
-        return _load(f"fixture_cli_{uuid.uuid4().hex}", Path(info["board"]) / "facilitator")
+        return _load(f"fixture_cli_{uuid.uuid4().hex}", cli_path(info))
 
     def standin(self, info, source):
-        (Path(info["board"]) / "server.py").write_text(source)
+        (Path(info["board"]) / "app" / "server.py").write_text(source)
 
     def board_processes(self, info, cli):
         """Live processes that read back as this fixture's server."""
-        target = guard_module.ere_escape(str(Path(info["board"]) / "server.py"))
+        target = guard_module.ere_escape(str(Path(info["board"]) / "app" / "server.py"))
         seen = subprocess.run(["/usr/bin/pgrep", "-f", target], capture_output=True, text=True)
         return [int(w) for w in seen.stdout.split() if w.isdigit() and cli.server_identity(int(w))]
 
@@ -232,8 +257,8 @@ class Case(unittest.TestCase):
             lines += [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
         return lines
 
-    def app_log(self, info):
-        logs = Path(info["fixture"]) / "logs"
+    def app_log(self, info, folder=None):
+        logs = Path(folder) if folder else Path(info["fixture"]) / "logs"
         lines = []
         for path in sorted(logs.glob("desktop-electron-*.log")):
             lines += [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
@@ -250,8 +275,8 @@ class Case(unittest.TestCase):
         self.assertEqual(last["kind"], "stop")
         self.assertEqual(last["reason"], "SIGTERM")
 
-    def owned(self, info):
-        run = self.guard(info)
+    def owned(self, info, env=None):
+        run = self.guard(info, env=env)
         run.wait_event("hello", 5, protocol=1)
         _, starting = run.wait_event("starting", 10)
         self.pids.append(starting["pid"])
@@ -259,16 +284,28 @@ class Case(unittest.TestCase):
         self.assertEqual(ready["pid"], starting["pid"])
         return run, ready["pid"]
 
-    def cli_launch(self, info):
-        """A server started through the fixture CLI's own ensure_server, as
-        tests/cli-launch.test.cjs:63-80 does; returns its pid."""
+    def run_cli(self, info, lines, timeout=60, env=None):
+        """The fixture's own command loaded as a module in a python of its own, the
+        given lines run after it, and the last line it prints read back as JSON."""
         code = "\n".join([
             "import importlib.machinery, importlib.util, json, sys",
             "sys.dont_write_bytecode = True",
-            f"loader = importlib.machinery.SourceFileLoader('facilitator_cli', {str(Path(info['board']) / 'facilitator')!r})",
+            f"loader = importlib.machinery.SourceFileLoader('facilitator_cli', {str(cli_path(info))!r})",
             "spec = importlib.util.spec_from_loader(loader.name, loader)",
             "cli = importlib.util.module_from_spec(spec)",
             "loader.exec_module(cli)",
+            *lines,
+        ])
+        done = subprocess.run([python_of(info), "-c", code], cwd=str(Path(info["board"]) / "app"),
+                              env=fixtures.server_env(info) if env is None else env,
+                              capture_output=True, text=True, timeout=timeout)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    def cli_launch(self, info):
+        """A server started through the fixture CLI's own ensure_server, as
+        app/tests/cli-launch.test.cjs does; returns its pid."""
+        started = self.run_cli(info, [
             "started = {}",
             "real_popen = cli.subprocess.Popen",
             "def popen(argv, **kw):",
@@ -279,13 +316,8 @@ class Case(unittest.TestCase):
             f"cli.ensure_server({info['port']}, False)",
             "print(json.dumps(started))",
         ])
-        done = subprocess.run([str(Path(info["board"]) / ".venv" / "bin" / "python3"), "-c", code],
-                              cwd=info["board"], env=fixtures.server_env(info),
-                              capture_output=True, text=True, timeout=60)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        pid = json.loads(done.stdout.strip().splitlines()[-1])["pid"]
-        self.pids.append(pid)
-        return pid
+        self.pids.append(started["pid"])
+        return started["pid"]
 
 
 class ForeignHandler(http.server.BaseHTTPRequestHandler):
@@ -330,7 +362,7 @@ while True:
 
 STANDIN_ENV = """import json, os
 keys = ("PATH", "FACILITATOR_LOG_DIR", "HOME", "FACILITATOR_TEST_PORT", "FACILITATOR_PICKDIR_STUB",
-        "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP")
+        "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP", "FACILITATOR_POSTHOG_ENDPOINT")
 seen = {k: os.environ.get(k) for k in keys}
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "env-seen.json"), "w") as out:
     json.dump(seen, out)
@@ -379,8 +411,8 @@ class BoardGuardCases(Case):
 
     def test_g01_incompatible_board(self):
         info = self.fixture()
-        cli_path = Path(info["board"]) / "facilitator"
-        cli_path.write_text(cli_path.read_text().replace("def listener_pids(", "def listener_pids_gone("))
+        path = cli_path(info)
+        path.write_text(path.read_text().replace("def listener_pids(", "def listener_pids_gone("))
         run = self.guard(info)
         run.wait_event("hello", 5, protocol=1)
         _, refused = run.wait_event("refused", 10, reason="incompatible-board")
@@ -395,17 +427,18 @@ class BoardGuardCases(Case):
         info = self.fixture()
         run, pid = self.owned(info)
         board = Path(info["board"])
-        self.assertEqual(list((board / "__pycache__").glob("facilitator*")), [],
+        self.assertEqual(list((board / "app" / "__pycache__").glob("facilitator*")), [],
                          "the guard left bytecode beside the board's facilitator")
         cli = self.cli(info)
         ident = cli.process_identity(pid)
         self.assertIsNotNone(ident)
         argv = list(ident[2])
         self.assertEqual(len(argv), 2, argv)
-        self.assertEqual(argv[1], str(board / "server.py"))
-        # the kernel names the interpreter the .venv's python hands over to, which the
-        # CLI's own rule accepts (facilitator:412-438, 509-521)
+        self.assertEqual(argv[1], str(board / "app" / "server.py"))
+        # the kernel names the interpreter the data/.venv python hands over to, which
+        # the CLI's own rule accepts (app/facilitator, framework_runtime)
         python = cli.server_python()
+        self.assertEqual(python, str(board / "data" / ".venv" / "bin" / "python3"))
         self.assertIn(os.path.realpath(argv[0]),
                       {os.path.realpath(python), cli.framework_runtime(python)}, argv)
         self.assertIsNotNone(cli.server_identity(pid), "the CLI does not read the child as the board")
@@ -487,7 +520,7 @@ class BoardGuardCases(Case):
 
     def test_g10_server_exited(self):
         info = self.fixture()
-        (Path(info["board"]) / "bridge_gate.py").unlink()
+        (Path(info["board"]) / "app" / "bridge_gate.py").unlink()
         run = self.guard(info)
         _, starting = run.wait_event("starting", 10)
         self.pids.append(starting["pid"])
@@ -502,7 +535,7 @@ class BoardGuardCases(Case):
         code = "\n".join([
             "import importlib.machinery, importlib.util, json, sys",
             "sys.dont_write_bytecode = True",
-            f"loader = importlib.machinery.SourceFileLoader('facilitator_cli', {str(Path(info['board']) / 'facilitator')!r})",
+            f"loader = importlib.machinery.SourceFileLoader('facilitator_cli', {str(cli_path(info))!r})",
             "spec = importlib.util.spec_from_loader(loader.name, loader)",
             "cli = importlib.util.module_from_spec(spec)",
             "loader.exec_module(cli)",
@@ -512,8 +545,8 @@ class BoardGuardCases(Case):
             "cli.cmd_restart(['restart'])",
             "print(json.dumps({'opened': opened}))",
         ])
-        restart = subprocess.Popen([str(Path(info["board"]) / ".venv" / "bin" / "python3"), "-c", code],
-                                   cwd=info["board"], env=fixtures.server_env(info),
+        restart = subprocess.Popen([python_of(info), "-c", code],
+                                   cwd=str(Path(info["board"]) / "app"), env=fixtures.server_env(info),
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.popens.append(restart)
         most = 0
@@ -536,11 +569,13 @@ class BoardGuardCases(Case):
         self.assertLessEqual(most, 1, "two board servers were alive at one sample")
 
     def test_g12_keeps_exiting(self):
+        # a crash is a server that ends without its own stop: SIGKILL, which the
+        # guard never sends, stands for one
         info = self.fixture()
         run, pid = self.owned(info)
         after = len(run.names())
         for round_ in range(3):
-            os.kill(pid, signal.SIGTERM)
+            os.kill(pid, signal.SIGKILL)
             i_lost, _ = run.wait_event("lost", 10, after=after, mode="owned")
             lost_at = run.at(i_lost)[0]
             i_start, starting = run.wait_event("starting", FREE_BEFORE_START + 10, after=i_lost)
@@ -549,7 +584,7 @@ class BoardGuardCases(Case):
             self.pids.append(starting["pid"])
             i_ready, ready = run.wait_event("ready", START_WAIT, after=i_start, mode="owned")
             pid, after = ready["pid"], i_ready + 1
-        os.kill(pid, signal.SIGTERM)
+        os.kill(pid, signal.SIGKILL)
         i_lost, _ = run.wait_event("lost", 10, after=after, mode="owned")
         run.wait_event("refused", FREE_BEFORE_START + 10, after=i_lost, reason="keeps-exiting")
         self.assertNotIn("starting", run.names()[i_lost:])
@@ -561,7 +596,9 @@ class BoardGuardCases(Case):
         run = self.guard(info)
         run.wait_event("ready", START_WAIT, mode="attached")
         stopped_at = time.monotonic()
-        self.assertTrue(fixtures.stop_server(server, info["port"]))
+        os.kill(server.pid, signal.SIGKILL)   # a crash: no stop line in the server's file
+        server.wait(timeout=STOP_WAIT)
+        self.assertTrue(wait_until(lambda: fixtures.port_binds(info["port"]), STOP_WAIT))
         i_lost, _ = run.wait_event("lost", ATTACH_POLL * (LOST_AFTER + 2), mode="attached")
         self.assertGreaterEqual(run.at(i_lost)[0] - stopped_at, ATTACH_POLL * (LOST_AFTER - 1) - 0.5)
         i_start, starting = run.wait_event("starting", FREE_BEFORE_START + 10, after=i_lost)
@@ -592,11 +629,11 @@ class BoardGuardCases(Case):
         _, starting = run.wait_event("starting", 10)
         self.pids.append(starting["pid"])
         run.wait_event("refused", START_WAIT, reason="server-exited")
-        seen = json.loads((Path(info["board"]) / "env-seen.json").read_text())
+        seen = json.loads((Path(info["board"]) / "app" / "env-seen.json").read_text())
         env = json.loads(Path(info["env_file"]).read_text())
         self.assertEqual(seen["PATH"], env["FACILITATOR_APP_PATH_PREFIX"] + ":" + FIXED_PATH)
         for key in ("FACILITATOR_LOG_DIR", "HOME", "FACILITATOR_TEST_PORT", "FACILITATOR_PICKDIR_STUB",
-                    "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP"):
+                    "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP", "FACILITATOR_POSTHOG_ENDPOINT"):
             self.assertEqual(seen[key], env[key], key)
 
     def test_g16_log_lines(self):
@@ -624,9 +661,12 @@ class BoardGuardCases(Case):
         self.assertEqual(shell[2]["src"], "shell")
         kinds = {line["kind"] for line in lines if line.get("src") == "guard"}
         self.assertTrue({"probe", "start", "ready", "quit", "stopped"} <= kinds, kinds)
-        text = "".join(p.read_text() for p in (Path(info["fixture"]) / "logs").glob("desktop-*.log"))
+        files = list((Path(info["fixture"]) / "logs").glob("desktop-*.log"))
+        text = "".join(p.read_text() for p in files)
         self.assertNotIn(marker, text)
         self.assertNotIn(info["fixture"], text, "a path reached the app log")
+        for path in files:
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600, f"{path.name} is readable by others")
 
     def test_g17_stop_refused(self):
         info = self.fixture()
@@ -700,6 +740,175 @@ class BoardGuardCases(Case):
         _, refused = run.wait_event("refused", 10, reason="server-exited")
         self.assertLessEqual(len(refused["text"].encode()), 4096)
         self.assertIn("tail marker", refused["text"])
+
+    def test_g21_cli_stop_while_owned(self):
+        # facilitator stop on a board the guard started: the guard starts nothing,
+        # says the board was stopped, and joins the board when it comes back
+        info = self.fixture()
+        run, pid = self.owned(info)
+        before = len(run.names())
+        said = self.run_cli(info, [
+            "cli.chrome_windows = lambda: None",
+            "cli.close_board_windows = lambda cfg, port: []",
+            "cli.cmd_stop(['stop'])",
+            "print(json.dumps({'stopped': True}))",
+        ])
+        self.assertTrue(said["stopped"])
+        self.assertFalse(pid_alive(pid))
+        i_lost, _ = run.wait_event("lost", 10, after=before, mode="owned")
+        i_refused, refused = run.wait_event("refused", START_WAIT + 10, after=i_lost, reason="board-stopped")
+        self.assertEqual(refused["text"], "The board was stopped.")
+        self.assertGreaterEqual(run.at(i_refused)[0] - run.at(i_lost)[0], START_WAIT - 1)
+        self.assertNotIn("starting", run.names()[i_lost:], "the guard started the board again after a stop")
+        again = self.cli_launch(info)
+        _, ready = run.wait_event("ready", ATTACH_POLL * 3 + 5, after=i_refused, mode="attached")
+        self.assertEqual(ready["pid"], again)
+        self.assertNotIn("starting", run.names()[i_lost:])
+        lost = [line for line in self.app_log(info) if line.get("kind") == "lost"]
+        self.assertEqual(lost[-1].get("stopped"), True)
+
+    def test_g22_attached_stopped_then_retry(self):
+        # a board the guard joined, stopped with SIGTERM: its stop line says so, the
+        # guard starts nothing until Try again
+        info = self.fixture()
+        server = fixtures.start_server(info)
+        self.popens.append(server)
+        run = self.guard(info)
+        run.wait_event("ready", START_WAIT, mode="attached")
+        self.assertTrue(fixtures.stop_server(server, info["port"]))
+        i_lost, _ = run.wait_event("lost", ATTACH_POLL * (LOST_AFTER + 2), mode="attached")
+        i_refused, _ = run.wait_event("refused", START_WAIT + 10, after=i_lost, reason="board-stopped")
+        self.assertNotIn("starting", run.names()[i_lost:])
+        run.send("retry")
+        i_start, starting = run.wait_event("starting", 5, after=i_refused)
+        self.pids.append(starting["pid"])
+        _, ready = run.wait_event("ready", START_WAIT, after=i_start, mode="owned")
+        run.send("quit")
+        self.expect_graceful_stop(info, run, ready["pid"])
+
+    def test_g23_board_elsewhere(self):
+        # this folder's board running on a pair other than the guard's: refused with
+        # where it is, and nothing started beside it
+        info = self.fixture()
+        other = fixtures.free_port_pair()
+        while other in (info["port"] - 1, info["port"], info["port"] + 1):
+            other = fixtures.free_port_pair()
+        env = fixtures.server_env(info)
+        env["FACILITATOR_TEST_PORT"] = str(other)
+        server = fixtures.start_server(info, env)
+        self.popens.append(server)
+        self.ports.append(other)
+        run = self.guard(info)
+        _, refused = run.wait_event("refused", START_WAIT, reason="board-elsewhere")
+        self.assertIn(f"port {other}", refused["text"])
+        self.assertIn(f"port {info['port']}", refused["text"])
+        self.assertNotIn("starting", run.names())
+
+    def test_g24_log_folder_and_mode(self):
+        # with no FACILITATOR_LOG_DIR the app log goes to the board's own data/logs,
+        # owner-only, and nothing is made beside the checkout
+        info = self.fixture()
+        env = json.loads(Path(info["env_file"]).read_text())
+        del env["FACILITATOR_LOG_DIR"]
+        run, pid = self.owned(info, env=env)
+        run.send("quit")
+        run.wait_event("bye", STOP_WAIT + 5)
+        logs = Path(info["board"]) / "data" / "logs"
+        files = list(logs.glob("desktop-electron-*.log"))
+        self.assertEqual(len(files), 1, list(logs.iterdir()))
+        self.assertEqual(files[0].stat().st_mode & 0o777, 0o600)
+        kinds = {line["kind"] for line in self.app_log(info, logs)}
+        self.assertTrue({"probe", "start", "ready", "quit", "stopped"} <= kinds, kinds)
+        self.assertEqual(list((Path(info["fixture"]) / "logs").glob("desktop-*.log")), [])
+        self.assertFalse((Path(info["fixture"]) / "facilitator-internal").exists())
+
+    def test_g25_errors_only(self):
+        # FACILITATOR_LOG_LEVEL=error, the server's own rule: only error lines
+        info = self.fixture()
+        env = json.loads(Path(info["env_file"]).read_text())
+        env["FACILITATOR_LOG_LEVEL"] = "error"
+        self.sockets.append(listen_plain(info["port"] + 1))
+        run = self.guard(info, env=env)
+        run.wait_event("refused", START_WAIT, reason="bridge-port-held")
+        run.send('log {"kind": "window", "event": "shown"}')
+        run.send('log {"kind": "window", "event": "page-gone", "level": "error"}')
+        run.send("quit")
+        run.wait_event("bye", 5)
+        lines = self.app_log(info)
+        self.assertTrue(lines)
+        self.assertEqual({line["level"] for line in lines}, {"error"})
+        self.assertEqual(sorted(line["kind"] for line in lines), ["refused", "window"])
+
+    def test_g26_unmoved_board(self):
+        # a board whose files are still at the checkout's top: the server stays down
+        # with its own sentence, and that is what the error page says (C1)
+        info = self.fixture()
+        (Path(info["board"]) / "state.json").write_text("{}\n")
+        run = self.guard(info)
+        _, starting = run.wait_event("starting", 10)
+        self.pids.append(starting["pid"])
+        _, refused = run.wait_event("refused", START_WAIT, reason="server-exited")
+        self.assertIn("Run facilitator update", refused["text"])
+
+    def test_g27_phone_link_on(self):
+        # a checkout with a phone password: once the guard's server is up, the phone
+        # link is put on as facilitator run puts it on, through the board's own
+        # command and a stand-in Tailscale, and one bridge line says so
+        info = self.fixture()
+        board = Path(info["board"])
+        fake = Path(info["fixture"]) / "fake-tailscale"
+        fake.mkdir()
+        connected = {"BackendState": "Running", "CertDomains": [TAILNET], "Self": {"DNSName": TAILNET + "."}}
+        (fake / "status.json").write_text(json.dumps(connected))
+        (fake / "serve.json").write_text("{}")
+        (fake / "control.json").write_text("{}")
+        tailscale = Path(info["fixture"]) / "fakebin" / "tailscale"
+        shutil.copyfile(FAKE_TAILSCALE, tailscale)
+        tailscale.chmod(0o755)
+        env = json.loads(Path(info["env_file"]).read_text())
+        env["TS_FAKE_DIR"] = str(fake)
+        self.run_cli(info, [
+            "sys.path.insert(0, str(cli.HERE))",
+            "import bridge_auth",
+            "bridge_auth.set_password('Fixture pass 1!')",
+            "print(json.dumps({'set': bridge_auth.configured()}))",
+        ])
+        self.assertTrue((board / "data" / "bridge-auth.json").is_file())
+        run, pid = self.owned(info, env=env)
+        target = f"http://127.0.0.1:{info['port'] + 1}"
+
+        def serving():
+            try:
+                return target in (fake / "serve.json").read_text()
+            except OSError:
+                return False
+        self.assertTrue(wait_until(serving, 60), "the phone link was not put on")
+        line = wait_until(lambda: next((l for l in self.app_log(info) if l.get("kind") == "bridge"), None), 30)
+        self.assertEqual(line and line.get("outcome"), "on", line)
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
+        text = "".join(p.read_text() for p in (Path(info["fixture"]) / "logs").glob("desktop-*.log"))
+        self.assertNotIn("tail0000", text, "the tailnet's name reached the app log")
+        # quitting is about the server only (root Q1): the link is left as it was
+        self.assertIn(target, (fake / "serve.json").read_text())
+
+    def test_g28_phone_link_cannot_go_on(self):
+        # with a password but a Tailscale that is not connected (the fixture's own
+        # fake), the board still comes up and the bridge line says the link is off
+        info = self.fixture()
+        self.run_cli(info, [
+            "sys.path.insert(0, str(cli.HERE))",
+            "import bridge_auth",
+            "bridge_auth.set_password('Fixture pass 1!')",
+            "print(json.dumps({'set': bridge_auth.configured()}))",
+        ])
+        run, pid = self.owned(info)
+        line = wait_until(lambda: next((l for l in self.app_log(info) if l.get("kind") == "bridge"), None), 30)
+        self.assertEqual(line and line.get("outcome"), "off", line)
+        self.assertEqual(line.get("level"), "error")
+        self.assertIsNotNone(get_state(info["port"]))
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
 
 
 if __name__ == "__main__":

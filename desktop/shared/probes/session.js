@@ -1,10 +1,11 @@
 // session: the scripted ten-minute session of the judging list (root Testing Strategy,
 // "The judging board"), the same steps in both builds: open each lane; select twenty
 // cards in turn, scrolling each long reply to its end and back; put 500 characters
-// into a composer through the DOM and clear it; open and close the home page, the
-// file navigator and the quick note; switch tabs thirty times; then sit still. one
-// promise with page timers and DOM calls; it never throws, and resolves with a
-// summary per step and the time it took
+// into a composer through the DOM and clear it; open and close the home page and the
+// file navigator; switch tabs thirty times; then sit still. the quick note step of the
+// first build is gone: the board keeps that feature switched off. one promise with
+// page timers and DOM calls; it never throws, and resolves with a summary per step
+// and the time it took
 (async () => { try {
   const t0 = Date.now();
   const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -118,14 +119,6 @@
     setTab(back);
     await sleep(1000);
     return { opened: !!opened };
-  });
-
-  await step("quick-note", async () => {
-    quickNote.open(null, qnPeek.getBoundingClientRect());
-    await sleep(5000);
-    await quickNote.close();
-    await sleep(2000);
-    return { opened: true };
   });
 
   await step("tab-switches", async () => {

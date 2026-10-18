@@ -2,7 +2,7 @@
 
 Every script is run with the worktree's python3 from the worktree's root:
 
-    .venv/bin/python3 desktop/shared/measure/<name>.py --engine electron|tauri --bundle <app>
+    data/.venv/bin/python3 desktop/shared/measure/<name>.py --engine electron|tauri --bundle <app>
         --fixture <judging fixture> --out <file> [--runs 3] [--other-exit <file>] [--detach]
 
 Each sample is appended to --out as one JSON line the moment it is taken, with the

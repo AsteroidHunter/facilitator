@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The app icon both builds share: the board's mark, assets/m-icon-512.png, turned
+"""The app icon both builds share: the board's mark, app/assets/m-icon-512.png, turned
 into desktop/shared/build/facilitator.icns with macOS's own sips and iconutil (root
 S1). A Python script because the builders' commands include no sh or bash.
 
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 WORKTREE = Path(__file__).resolve().parents[3]
-SOURCE = WORKTREE / "assets" / "m-icon-512.png"
+SOURCE = WORKTREE / "app" / "assets" / "m-icon-512.png"
 BUILD = WORKTREE / "desktop" / "shared" / "build"
 ICONSET = BUILD / "facilitator.iconset"
 ICNS = BUILD / "facilitator.icns"
@@ -24,7 +24,7 @@ POINTS = (16, 32, 128, 256, 512)
 
 def main():
     if not SOURCE.is_file():
-        print(json.dumps({"error": "assets/m-icon-512.png is missing"}))
+        print(json.dumps({"error": "app/assets/m-icon-512.png is missing"}))
         return 1
     if ICONSET.exists():
         shutil.rmtree(ICONSET)

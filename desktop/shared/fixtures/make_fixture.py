@@ -7,28 +7,35 @@
 
 A fixture is <system temp>/facilitator-app-fixture-XXXXXXXX/ and holds:
 
-    board/                  the worktree's product files (what git ls-files lists, less
-                            tests/, desktop/, tools/, .github/ and .agents/), with server.py
-                            taking its port from FACILITATOR_TEST_PORT, the Tailscale app
-                            fallback of server.py and of the facilitator CLI pointed at a
-                            path that does not exist, a synthetic run.config.json and
-                            seed.json, and .venv linked to the worktree's own .venv
-    facilitator-internal/   the board's sibling, where its uploads land (server.py:1112)
-    fakebin/tailscale       the fake of tests/resp-harness.cjs:26-33, which also notes each call
+    board/                  a checkout laid out as the board's own is: the worktree's
+                            product files (what git ls-files lists, less app/tests/,
+                            app/tools/, desktop/, .github/ and .agents/) with the
+                            Tailscale app fallback of app/server.py and of
+                            app/facilitator pointed at a path that does not exist,
+                            and data/ beside app/ holding a synthetic run.config.json,
+                            seed.json and profile.json, and .venv linked to the
+                            worktree's own data/.venv
+    fakebin/tailscale       the fake of app/tests/resp-harness.cjs, which also notes each call
     home/                   a fake home; home/projects/picked is the folder picker's answer
     logs/                   the log folder every launch uses (FACILITATOR_LOG_DIR)
     lanes/alpha, lanes/beta the two synthetic lanes' folders
-    tokens/                 the folders the home page's token counts read, empty
+    tokens/                 the folders the home page's token counts read: a month of
+                            made-up Claude Code usage, and an empty Codex folder
+    downloads/              where the app saves downloads (FACILITATOR_APP_DOWNLOAD_DIR)
     profile/                the app's own profile folder (FACILITATOR_APP_PROFILE)
     open-log.txt            where "open outside" writes instead of opening anything
     env.json                exactly one app launch's environment, built here from nothing
 
-The port pair is free and adjacent, never 8877 or 8878, and below the system's
-ephemeral range. Nothing here reads or writes the live board, the main checkout or
-/Applications. Standard library only.
+The server takes its port from FACILITATOR_TEST_PORT, which the server reads itself
+and which wins over run.config.json, so no copy of the server is patched for it. The
+port pair is free and adjacent, never 8877 or 8878, below the system's ephemeral
+range, and inside FACILITATOR_FIXTURE_PORTS ("first-last") when that is set. Nothing
+here reads or writes the live board, the main checkout or /Applications. Standard
+library only.
 """
 
 import argparse
+import datetime
 import json
 import os
 import pwd
@@ -49,21 +56,22 @@ from pathlib import Path
 
 WORKTREE = Path(__file__).resolve().parents[3]
 PREFIX = "facilitator-app-fixture-"
-EXCLUDED_TOPS = ("tests/", "desktop/", "tools/", ".github/", ".agents/")
+EXCLUDED_TOPS = ("app/tests/", "app/tools/", "desktop/", ".github/", ".agents/")
 LIVE_PORTS = (8876, 8877, 8878)          # 8876 would put its bridge port on 8877
 PORT_RANGE = (20000, 40000)              # fixture ports: below the system's ephemeral range
 FIXED_PATH = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 FINDER_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 FAKE_TAILSCALE_APP = "/nonexistent/tailscale"
+# usage counts and feedback go to a closed port on this Mac, never to PostHog
+DEAD_POSTHOG = "http://127.0.0.1:9/"
 START_WAIT = 20.0
 STOP_WAIT = 10.0
+TOKEN_DAYS = 30
 
-PORT_ANCHOR = "PORT = 8877"
-PORT_PATCH = "PORT = int(os.environ['FACILITATOR_TEST_PORT'])"
 TS_ANCHOR = 'TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"'
 TS_PATCH = 'TAILSCALE_APP = os.environ.get("FACILITATOR_FAKE_TAILSCALE_APP", "/nonexistent/tailscale")'
 
-# the stub of tests/resp-harness.cjs:26-33, plus one line per call into the fixture's
+# the stub of app/tests/resp-harness.cjs, plus one line per call into the fixture's
 # own marker, so a run can show the fake was what the server reached
 FAKE_TAILSCALE = """#!/bin/sh
 printf '%s\\n' "$*" >> '{marker}'
@@ -107,7 +115,7 @@ def port_free(port):
 
 
 def port_binds(port):
-    """The server's own question (facilitator:619-630): a bind with address reuse."""
+    """The server's own question (app/facilitator, port_binds): a bind with address reuse."""
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -119,15 +127,29 @@ def port_binds(port):
         probe.close()
 
 
+def port_range():
+    """(first, last) for a fixture's first port: FACILITATOR_FIXTURE_PORTS as
+    "first-last" (both ports of every pair inside it), so two runs on one Mac can
+    keep to ranges of their own, else PORT_RANGE."""
+    named = os.environ.get("FACILITATOR_FIXTURE_PORTS", "").strip()
+    if not named:
+        return PORT_RANGE[0], PORT_RANGE[1] - 1
+    first, _, last = named.partition("-")
+    if not (first.isdigit() and last.isdigit() and 1024 <= int(first) < int(last) <= 65535):
+        raise FixtureError("FACILITATOR_FIXTURE_PORTS must be first-last, two ports from 1024 to 65535")
+    return int(first), int(last) - 1
+
+
 def free_port_pair():
     """A free port whose next port is free too, never the live board's pair. It is
     picked below macOS's ephemeral range (49152 and up): a pair taken from that range
-    (as tests/fixture-auth.cjs:30-46 takes one) can be handed out again a moment
-    later to any listener asking for port 0, such as the app's own inspector under
-    the test driver, and the guard then finds the bridge port held."""
+    can be handed out again a moment later to any listener asking for port 0, such as
+    the app's own inspector under the test driver, and the guard then finds the bridge
+    port held."""
     rng = random.SystemRandom()
+    first, last = port_range()
     for _ in range(200):
-        port = rng.randrange(PORT_RANGE[0], PORT_RANGE[1])
+        port = rng.randint(first, last)
         if port in LIVE_PORTS:
             continue
         if port_free(port) and port_free(port + 1):
@@ -156,6 +178,28 @@ def png_bytes(width, height, seed):
             + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
 
 
+def token_lines(now, days=TOKEN_DAYS, seed=7):
+    """A month of made-up Claude Code usage, one session file's lines: an assistant
+    message's usage and timestamp each (app/tokens.py reads those two), a few a day,
+    so the home page's token chart has bars to draw. No real log is read."""
+    rng = random.Random(seed)
+    lines = []
+    for back in range(days):
+        day = now - datetime.timedelta(days=back)
+        for n in range(rng.randint(1, 4)):
+            stamp = day.replace(hour=9 + 2 * n, minute=rng.randint(0, 59), second=0, microsecond=0)
+            lines.append(json.dumps({
+                "type": "assistant",
+                "timestamp": stamp.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+                "message": {"id": f"msg_fixture_{back}_{n}", "usage": {
+                    "input_tokens": rng.randint(200, 4000),
+                    "cache_creation_input_tokens": rng.randint(0, 20000),
+                    "cache_read_input_tokens": rng.randint(10000, 400000),
+                    "output_tokens": rng.randint(100, 6000)}},
+            }))
+    return "\n".join(lines) + "\n"
+
+
 def patch_once(text, anchor, patch, what):
     if anchor not in text:
         raise FixtureError(f"{what}: the anchor {anchor!r} moved; the fixture cannot be made safely")
@@ -167,9 +211,9 @@ def patch_once(text, anchor, patch, what):
 
 def build(port=None):
     """Make one fixture and return its description (the printed JSON)."""
-    venv = WORKTREE / ".venv"
+    venv = WORKTREE / "data" / ".venv"
     if not os.access(venv / "bin" / "python3", os.X_OK):
-        raise FixtureError("the worktree has no .venv/bin/python3 to link into the fixture")
+        raise FixtureError("the worktree has no data/.venv/bin/python3 to link into the fixture")
     if port is None:
         port = free_port_pair()
     elif port in LIVE_PORTS or not 1024 <= port <= 65534:
@@ -193,16 +237,14 @@ def _fill(root, port, venv):
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
 
-    server = board / "server.py"
-    text = server.read_text()
-    text = patch_once(text, PORT_ANCHOR, PORT_PATCH, "server.py")
-    text = patch_once(text, TS_ANCHOR, TS_PATCH, "server.py")
-    server.write_text(text)
-    cli = board / "facilitator"
-    cli.write_text(patch_once(cli.read_text(), TS_ANCHOR, TS_PATCH, "facilitator"))
-    os.symlink(str(venv), str(board / ".venv"))
+    for name in ("server.py", "facilitator"):
+        code = board / "app" / name
+        code.write_text(patch_once(code.read_text(), TS_ANCHOR, TS_PATCH, f"app/{name}"))
+    # data/ is private to this account, as the server makes it (app/server.py)
+    data = board / "data"
+    data.mkdir(mode=0o700)
+    os.symlink(str(venv), str(data / ".venv"))
 
-    (root / "facilitator-internal").mkdir()
     fakebin = root / "fakebin"
     fakebin.mkdir()
     marker = root / "tailscale-calls.txt"
@@ -218,9 +260,14 @@ def _fill(root, port, venv):
     logs.mkdir()
     profile = root / "profile"
     profile.mkdir()
+    downloads = root / "downloads"
+    downloads.mkdir()
     open_log = root / "open-log.txt"
     for tool in ("claude", "codex"):
         (root / "tokens" / tool).mkdir(parents=True)
+    session = root / "tokens" / "claude" / "fixture-project" / "fixture-session.jsonl"
+    session.parent.mkdir()
+    session.write_text(token_lines(datetime.datetime.now(datetime.timezone.utc)))
 
     lanes = []
     for lane in LANES:
@@ -235,7 +282,7 @@ def _fill(root, port, venv):
             "prompt": f"Fixture lane {lane}: nothing listens here.",
         })
     # the file navigator's lane gets a text file in each of its two folders; the
-    # image panel's lane gets its picture (RUNBOOK.md, "Showing a picture on your lane")
+    # image panel's lane gets its picture (app/RUNBOOK.md, "Showing a picture on your lane")
     # its lines give caret-probe.js line starts, an emoji and a line long enough to wrap
     (root / "lanes" / "alpha" / "alpha-internal" / "notes.md").write_text(
         "# Fixture notes\n\n"
@@ -258,7 +305,7 @@ def _fill(root, port, venv):
         "token_logs": {"claude": [str(root / "tokens" / "claude")],
                        "codex": [str(root / "tokens" / "codex")]},
     }
-    (board / "run.config.json").write_text(json.dumps(config, indent=2) + "\n")
+    (data / "run.config.json").write_text(json.dumps(config, indent=2) + "\n")
     seed = {
         "title": "Fixture board",
         "items": [
@@ -267,7 +314,10 @@ def _fill(root, port, venv):
             {"id": "2", "bucket": "meta", "owner": "beta", "title": "Beta standing card"},
         ],
     }
-    (board / "seed.json").write_text(json.dumps(seed, indent=2) + "\n")
+    (data / "seed.json").write_text(json.dumps(seed, indent=2) + "\n")
+    # a profile with a name, so the board is past its onboarding (app/server.py,
+    # _profile_needed) and the cards are not laid under it
+    (data / "profile.json").write_text(json.dumps({"name": "Fixture"}) + "\n")
 
     user = pwd.getpwuid(os.getuid()).pw_name
     env = {
@@ -280,11 +330,13 @@ def _fill(root, port, venv):
         "FACILITATOR_APP_PORT": str(port),
         "FACILITATOR_APP_PROFILE": str(profile),
         "FACILITATOR_APP_OPEN_LOG": str(open_log),
+        "FACILITATOR_APP_DOWNLOAD_DIR": str(downloads),
         "FACILITATOR_LOG_DIR": str(logs),
         "FACILITATOR_PICKDIR_STUB": str(picked),
         "FACILITATOR_APP_PATH_PREFIX": str(fakebin),
         "FACILITATOR_TEST_PORT": str(port),
         "FACILITATOR_FAKE_TAILSCALE_APP": FAKE_TAILSCALE_APP,
+        "FACILITATOR_POSTHOG_ENDPOINT": DEAD_POSTHOG,
     }
     env_file = root / "env.json"
     env_file.write_text(json.dumps(env, indent=2) + "\n")
@@ -318,22 +370,25 @@ def board_answers(port, timeout=2.0):
         return False
 
 
-def start_server(info):
-    """Start the fixture's own server the way the CLI does (facilitator:183-191), and
-    wait for it to answer. Returns the Popen; stop it with stop_server."""
+def start_server(info, env=None):
+    """Start the fixture's own server the way the CLI does (app/facilitator,
+    start_server), and wait for it to answer. Returns the Popen; stop it with
+    stop_server. env replaces the server's environment, for a case that moves it."""
     board = Path(info["board"])
-    child = subprocess.Popen([str(board / ".venv" / "bin" / "python3"), str(board / "server.py")],
-                             cwd=str(board), env=server_env(info), stdin=subprocess.DEVNULL,
+    env = server_env(info) if env is None else env
+    port = int(env["FACILITATOR_TEST_PORT"])
+    child = subprocess.Popen([str(board / "data" / ".venv" / "bin" / "python3"), str(board / "app" / "server.py")],
+                             cwd=str(board / "app"), env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
     deadline = time.monotonic() + START_WAIT
     while time.monotonic() < deadline:
         if child.poll() is not None:
             raise FixtureError(f"the fixture server exited with status {child.returncode}")
-        if board_answers(info["port"], timeout=1.0):
+        if board_answers(port, timeout=1.0):
             return child
         time.sleep(0.1)
-    stop_server(child, info["port"])
+    stop_server(child, port)
     raise FixtureError("the fixture server did not answer within 20 seconds")
 
 
@@ -427,8 +482,9 @@ def _request(port, method, route, body=None, timeout=30.0):
 
 
 def fill_judging(port, seed=20260927):
-    """Three lanes, sixty cards, one hundred and twenty replies of 200 to 2,000 words,
-    ten uploaded PNG images and two quick notes, all through the server's own routes."""
+    """Three lanes, sixty cards, one hundred and twenty replies of 200 to 2,000 words
+    and ten uploaded PNG images, all through the server's own routes. The quick notes
+    of the first judging board are gone: the board keeps that feature switched off."""
     rng = random.Random(seed)
     urls = []
     for i in range(10):
@@ -455,11 +511,7 @@ def fill_judging(port, seed=20260927):
             _request(port, "POST", f"/reply?box={urllib.parse.quote(box)}",
                      reply_text(rng, rng.randint(200, 2000), image))
             count += 1
-    first = cards[0][1]
-    _request(port, "POST", f"/quicknote/new?card={urllib.parse.quote(first)}",
-             "Quick note one, attached to the first card.\nSecond line of the note.\n")
-    _request(port, "POST", "/quicknote/new", "Quick note two, standing alone.\n")
-    return {"cards": len(cards), "replies": count, "images": len(urls), "quicknotes": 2}
+    return {"cards": len(cards), "replies": count, "images": len(urls)}
 
 
 def build_judging():
