@@ -46,6 +46,10 @@ class FindBar {
     return !!this.view;
   }
 
+  webContents() {
+    return this.view ? this.view.webContents : null;
+  }
+
   _fit() {
     if (!this.view || this.win.isDestroyed()) return;
     const [width] = this.win.getContentSize();

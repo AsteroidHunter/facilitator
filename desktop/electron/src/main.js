@@ -304,13 +304,22 @@ function run() {
             return { ok: true, t, on };
           },
           find: ({ text }) => findBar.measure(text),
-          window: () => ({ id: Number((/^window:(\d+):/.exec(w.getMediaSourceId()) || [])[1]) || null,
-                           bounds: w.getBounds(), content: w.getContentSize(), min: w.getMinimumSize(),
-                           visible: w.isVisible(), background, focusSeen: { ...focusSeen },
-                           url: w.webContents.getURL() }),
+          window: ({ op }) => {
+            const t = Date.now();
+            // show is showInactive: a test never makes the app the active one
+            if (op) ({ minimize: () => w.minimize(), restore: () => w.restore(), hide: () => w.hide(),
+                       show: () => w.showInactive() })[op]();
+            return { t, op: op || null, id: Number((/^window:(\d+):/.exec(w.getMediaSourceId()) || [])[1]) || null,
+                     bounds: w.getBounds(), content: w.getContentSize(), min: w.getMinimumSize(),
+                     visible: w.isVisible(), minimized: w.isMinimized(), background, focusSeen: { ...focusSeen },
+                     url: w.webContents.getURL(),
+                     frames: w.webContents.mainFrame.framesInSubtree.slice(1).map(f => f.url) };
+          },
           quitMenu: () => Menu.sendActionToFirstResponder("terminate:"),
-          capture: async ({ path: png }) => {
-            const wc = status.webContents() || w.webContents;
+          capture: async ({ path: png, view }) => {
+            const found = view === "find" ? findBar.webContents() : null;
+            if (view === "find" && !found) throw new Error("the find field is not open");
+            const wc = found || status.webContents() || w.webContents;
             const image = await wc.capturePage();
             fs.writeFileSync(png, image.toPNG());
             return { ok: true, path: png };

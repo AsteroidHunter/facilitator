@@ -5,11 +5,15 @@
 // attached, in or out of native full screen (refused in a background run); find
 // opens Edit > Find with words in it and answers the count; window answers the
 // window's id for a picture of that window alone (screencapture -l), its bounds and
-// whether the app or the window ever took the focus
+// whether the app or the window ever took the focus, after an op when one is named:
+// minimize, restore, hide or show (shown without activating the app). the driver
+// cannot read a page's visibility: once attached it emulates a focused page, which
+// chromium keeps counted as shown, so visibility is read through this channel
 const path = require("node:path");
 
 const VERBS = new Set(["probe", "close-window", "reopen", "reload", "quit-menu", "capture", "full-screen", "find",
                        "window"]);
+const WINDOW_OPS = new Set(["minimize", "restore", "hide", "show"]);
 
 function parseCommand(text) {
   let c;
@@ -27,7 +31,9 @@ function parseCommand(text) {
   if (c.do === "capture") {
     if (typeof c.path !== "string" || !path.isAbsolute(c.path) || !c.path.endsWith(".png"))
       return { error: "capture needs an absolute .png path" };
-    return { verb: "capture", path: c.path };
+    // which page: the one on top (the default), or the find field's own
+    if (c.view !== undefined && c.view !== "find") return { error: "capture's view is find or none" };
+    return c.view ? { verb: "capture", path: c.path, view: c.view } : { verb: "capture", path: c.path };
   }
   if (c.do === "full-screen") {
     if (typeof c.on !== "boolean") return { error: "full-screen needs on: true or false" };
@@ -37,7 +43,12 @@ function parseCommand(text) {
     if (typeof c.text !== "string" || !c.text) return { error: "find needs words" };
     return { verb: "find", text: c.text };
   }
+  if (c.do === "window") {
+    if (c.op === undefined) return { verb: "window" };
+    if (!WINDOW_OPS.has(c.op)) return { error: "window's op is minimize, restore, hide or show" };
+    return { verb: "window", op: c.op };
+  }
   return { verb: c.do };
 }
 
-module.exports = { parseCommand, VERBS };
+module.exports = { parseCommand, VERBS, WINDOW_OPS };

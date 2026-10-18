@@ -1,10 +1,10 @@
 // the electron build's engine hook (root S17): one verb per run, one JSON line out,
 // exit 0, or {"error": ...} and exit 1. the shared scripts run it from the
 // worktree's root through desktop/electron/hook.json. launch, pids, reopen and kill
-// are done here; close-window, reload, quit-menu, probe and capture are command
-// files the app answers through its test channel, <profile>/commands/, which exists
-// only while FACILITATOR_APP_PROFILE is set. the verb functions are exported for
-// the tests too
+// are done here; close-window, reload, quit-menu, probe, capture, and this build's
+// own find and window, are command files the app answers through its test channel,
+// <profile>/commands/, which exists only while FACILITATOR_APP_PROFILE is set. the
+// verb functions are exported for the tests too
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -148,9 +148,9 @@ export async function command(profile, body, timeoutMs = COMMAND_TIMEOUT_MS) {
   throw new Error(`the app did not answer ${body.do} within ${Math.round(timeoutMs / 1000)} s`);
 }
 
-// the event a dock click sends: open -a on the running test build, which electron
-// receives as activate. refused for a development launch, whose Electron.app
-// identifier other programs share
+// the event a dock click sends: open -g -a on the running test build, which electron
+// receives as activate, without making it the active app (-g). refused for a
+// development launch, whose Electron.app identifier other programs share
 export async function reopen({ profile, bundle }) {
   const state = readJson(path.join(profile, "hook-state.json"));
   const instance = readJson(path.join(profile, "app-instance.json"));
@@ -160,7 +160,7 @@ export async function reopen({ profile, bundle }) {
   const exe = mainExecutable(b);
   if (!instance || !runs(instance.pid, exe)) throw new Error("the recorded app is not running this bundle");
   const t = Date.now();
-  const opened = spawnSync("/usr/bin/open", ["-a", b], { encoding: "utf8" });
+  const opened = spawnSync("/usr/bin/open", ["-g", "-a", b], { encoding: "utf8" });
   if (opened.status !== 0) throw new Error("open -a failed: " + (opened.stderr || "").trim());
   const deadline = Date.now() + 2000;
   while (Date.now() < deadline) {
@@ -209,6 +209,8 @@ export async function main(argv) {
     case "close-window": return command(profile, { do: "close-window" });
     case "reload": return command(profile, { do: "reload" });
     case "quit-menu": return command(profile, { do: "quit-menu" });
+    case "find": return command(profile, { do: "find", text: a.text || a.rest.join(" ") });
+    case "window": return command(profile, a.op ? { do: "window", op: a.op } : { do: "window" });
     case "reopen": return reopen({ profile, bundle: a.bundle });
     case "kill": return kill({ profile });
     default: throw new Error("unknown verb");
