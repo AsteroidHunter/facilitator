@@ -454,6 +454,12 @@ test("with the driver: only the terminal's page reaches the shells, its keys rea
       out.resized = { from: { cols: tabs[1].cols, rows: tabs[1].rows }, to: { cols: sized.cols, rows: sized.rows } };
       await picture("6-resized-window", "window");
       await picture("6-resized-terminal", "terminal");
+      // the top edge's drag, as the page sends it: 40 points up makes the panel 40 taller
+      const before = (await facts()).bounds;
+      await page.evaluate(() => window.facilitatorTerminal.resizePanel(-40));
+      const dragged = await h.waitFor(facts, s => s.bounds.height === before.height + 40, 5000);
+      out.dragged = { from: before.height, to: dragged.bounds.height, bottom: dragged.bounds.y + dragged.bounds.height };
+      assert.equal(out.dragged.bottom, dragged.content[1], "the panel stays on the window's bottom");
       out.problems = problems;
       assert.deepEqual(problems, []);
     } finally {
