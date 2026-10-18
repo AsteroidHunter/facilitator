@@ -24,10 +24,33 @@ turns the node inspect fuse off. No build bakes a port: the app reads the board'
 checked: the ad hoc signature, no hardened runtime, no quarantine, the fuses, the
 plist, the icon (made again from `app/assets/m-icon-512.png` when that is newer), the
 archive holding only `package.json` and `src/`, the status and find pages beside it,
-and no file the board writes anywhere in the bundle.
+the terminal's page (`Resources/terminal/`, byte for byte `../shared/terminal`) and
+node-pty's runtime files (`Resources/node-pty/`: `lib/`, the darwin-arm64 prebuild,
+its license) beside it with `spawn-helper` executable, and no file the board writes
+anywhere in the bundle. node-pty 1.1.0 is published with `spawn-helper` lacking its
+execute bit; `node scripts/pty.mjs` sets it in `node_modules` (the unit tests run it
+first), and the build sets it in the bundle.
 
 ## What the app does beyond showing the board
 
+- View > Show Terminal (Command+J, which the board leaves alone): a terminal panel
+  across the bottom of the window, over the board, with a real shell per project:
+  the account's login shell (`-l`) in a pseudo terminal (node-pty), opened in the
+  folder of the project the board shows, drawn by xterm.js
+  (`../shared/terminal`). Showing a project for the first time with the panel up
+  starts its shell; switching projects on the board switches the panel to that
+  project's tabs. In the terminal: Command+T new tab, Command+W close tab, Command+K
+  clear to start, Shift+Command+] and [ or Control+Tab step tabs, Command+1 to 9 pick
+  one, Command+= - 0 text size, Command+J hide; copy, paste and select as in any
+  page; drag the panel's top edge to resize it (kept in the profile). The Shell menu
+  shows the same items. A shell that exits cleanly closes its tab, and the last tab
+  closing hides the panel. Closing a tab whose shell runs a job, or quitting while
+  any does, asks first as Terminal.app does ("Do you want to terminate running
+  processes...", Terminate or Cancel); quitting ends every shell (SIGHUP, then
+  SIGKILL after 2 s), and a SIGTERM or SIGINT sent to the app quits it without
+  asking, as a Mac app sent one does. The shells live in the main process and speak to the page
+  only over Electron's IPC from that one view: no port, no route, nothing on the
+  board's server; the folders come from the board's own `GET /state` `pwds`.
 - Edit > Find (Command+F, which the board leaves to the browser): a small field over
   the window's top right corner; Return and Shift+Return step through the matches,
   since the board keeps Command+G; Escape closes it.
@@ -54,7 +77,11 @@ and L10), `lifecycle-l13` (about twelve minutes), `roundtrip`, `floor-fit`, `zoo
 since the first build: the chart's picture, Find, the magic box's frames, the port
 from the board's config, unmoved and half-moved boards, the first full screen, the
 onboarding, the chime, the settings kept at Quit), `phone`, `electron-only`,
-`onscreen`, `visibility` and, last, `errors-log`.
+`onscreen`, `visibility`, `terminal` (the shells per project, tabs, resizes, a
+shell's exit, the questions before a job is ended, quit, no port and no route, the
+channel taking only the terminal's page, its keys, copy and paste) and, last,
+`errors-log`. The terminal's shells in tests run in the fixture's fake home with
+harmless commands only.
 
 Every test run is a background run: the window shows without making the app the
 active one (`showInactive`), the page and the window never take the keyboard focus,
@@ -87,5 +114,12 @@ Alive only while `FACILITATOR_APP_PROFILE` is set: command files in
 The engine hook) it answers `full-screen` (refused in a background run), `find`
 (Edit > Find opened with words in it; the count back), `window` (the window's id,
 bounds, least size, frames' addresses and focus counts, after an optional `op` of
-`minimize`, `restore`, `hide` or `show`) and `capture` with `view: "find"` for the
-find field's own page.
+`minimize`, `restore`, `hide`, `show` or `size` with a content `width` and `height`),
+`terminal` (an `op` of `open`, `hide`, `command` with a key's `name`, `type` with
+`text` for the shown tab, `lines` of a tab's screen, `height` for the panel, `jobs`,
+`answer` with `terminate` or `cancel` for the next question before a job is ended,
+which a test run never shows, or `state`; each answers the panel, its shells and the
+page's tabs) and `capture` with `view: "find"` or `"terminal"` for that page alone, or
+`"window"` for the board's page with the terminal laid over it. A covered window's
+views can have no frame to give, so a run with no driver may not get the terminal's
+picture; the board's own page always gives one.
