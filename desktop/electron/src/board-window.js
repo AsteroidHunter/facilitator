@@ -1,6 +1,8 @@
 // the board window (root S7): its first place and its restored one, the floor, full
 // screen and the one refit after it, zoom, closing that hides the window and keeps
-// the page, reopening, and the small state file in the profile
+// the page, reopening, and the small state file in the profile. in a background
+// test run the window is shown without making the app the active one, and never
+// goes full screen, which would move the Mac to a space of its own
 const fs = require("node:fs");
 const { BrowserWindow, screen } = require("electron");
 const { boardWindowOptions } = require("./pure/window-options");
@@ -8,12 +10,12 @@ const { parseState, serializeState, chooseBounds } = require("./pure/window-stat
 const { floorFor, insideWorkArea } = require("./pure/floor");
 const { zoomStep } = require("./pure/zoom");
 
-const REFIT_CAP_MS = 1200;     // the page's own cap for a full-screen settle (index.html:9927)
+const REFIT_CAP_MS = 1200;     // the page's own cap for a full-screen settle (app/index.html)
 const HIDE_FROM_FULL_MS = 2000;
 
 // electron never flips (display-mode: fullscreen), so the page's own settle
-// (index.html:9958-9971) never arms; the page's fullscreenchange listener
-// (index.html:4761) is told once, when the renderer has the final height
+// (app/index.html, its native full screen refit) never arms; the page's
+// fullscreenchange listener is told once, when the renderer has the final height
 function refitScript(wantHeight) {
   return `new Promise(done => {
     const t0 = performance.now();
@@ -27,8 +29,11 @@ function refitScript(wantHeight) {
 }
 
 class BoardWindow {
-  constructor({ stateFile, title, origin, log, onFullScreenChange, onReopen }) {
-    Object.assign(this, { stateFile, title, origin, log, onFullScreenChange, onReopen });
+  // firstFullScreen: the board's app_fullscreen, for a launch with no saved place;
+  // background: a test run's window, shown without activating the app
+  constructor({ stateFile, title, origin, log, onFullScreenChange, onReopen, firstFullScreen = false,
+                background = false }) {
+    Object.assign(this, { stateFile, title, origin, log, onFullScreenChange, onReopen, firstFullScreen, background });
     this.win = null;
     this.frame = { w: 0, h: 28 };
     this.floor = null;
@@ -46,7 +51,7 @@ class BoardWindow {
     try { saved = parseState(fs.readFileSync(this.stateFile, "utf8")); } catch (e) { saved = null; }
     const workAreas = screen.getAllDisplays().map(d => d.workArea);
     const pointer = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    const choice = chooseBounds(saved, workAreas, pointer);
+    const choice = chooseBounds(saved, workAreas, pointer, this.firstFullScreen);
     const win = new BrowserWindow(boardWindowOptions(choice.bounds, this.title));
     this.win = win;
     this.startFullScreen = choice.fullScreen;
@@ -93,15 +98,32 @@ class BoardWindow {
     return this.alive() && this.win.webContents.getURL().startsWith(this.origin + "/");
   }
 
+  // show() makes the app the active one; showInactive() only puts the window up
+  present() {
+    if (this.background) this.win.showInactive();
+    else this.win.show();
+  }
+
+  // native full screen, except in a background run, where it is only noted
+  fullScreen(on, why) {
+    if (!this.alive()) return false;
+    if (this.background) {
+      this.log({ kind: "window", event: "full-screen-skipped", why, on });
+      return false;
+    }
+    this.win.setFullScreen(on);
+    return true;
+  }
+
   // shown once the status view has painted (or after a second at most)
   showFirst() {
     if (!this.alive() || this.win.isVisible()) return;
-    this.win.show();
+    this.present();
     const [w, h] = this.win.getContentSize();
-    this.log({ kind: "window", event: "shown", w, h, restored: this.restored });
+    this.log({ kind: "window", event: "shown", w, h, restored: this.restored, full_screen: this.startFullScreen });
     if (this.startFullScreen) {
       this.startFullScreen = false;
-      this.win.setFullScreen(true);
+      this.fullScreen(true, "first-launch");
     }
   }
 
@@ -188,10 +210,10 @@ class BoardWindow {
     const wasClosed = this.hiddenByClose;
     this.hiddenByClose = false;
     if (this.win.isMinimized()) this.win.restore();
-    this.win.show();
+    this.present();
     if (this.reenterFullScreen) {
       this.reenterFullScreen = false;
-      this.win.setFullScreen(true);
+      this.fullScreen(true, "reopen");
     }
     this.log({ kind: "window", event: "reopened", why });
     if (wasClosed) this.onReopen();   // root S13: the reopen clock starts at the showing

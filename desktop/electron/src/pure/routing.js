@@ -17,12 +17,13 @@ function boardNavigation(url, origin) {
 // a new window the board asks for (setWindowOpenHandler)
 function boardNewWindow(url, frameName, origin) {
   const u = parse(url);
-  // the spotify sign-in popup, recognised by its window name (index.html:6323) and
-  // an address on accounts.spotify.com or the board itself (its return, and 5.6)
+  // the spotify sign-in popup, recognised by its window name (app/index.html,
+  // "spotify-connect") and an address on accounts.spotify.com or the board itself
+  // (its return, and 5.6)
   if (frameName === "spotify-connect" && u &&
       (u.origin === "https://accounts.spotify.com" || u.origin === origin))
     return { action: "popup" };
-  // tab tear-out (index.html:4058-4059, page.html:1677-1678) is out of scope
+  // tab tear-out (app/index.html and app/page.html, a project dragged out) is out of scope
   if (u && u.origin === origin && (u.pathname === "/" || u.pathname === "/page") && u.searchParams.has("project"))
     return { action: "deny", why: "tear-out" };
   if (web(u)) return { action: "outside" };
@@ -42,11 +43,12 @@ function popupNewWindow(url) {
   return web(parse(url)) ? { action: "outside" } : { action: "deny", why: "scheme" };
 }
 
-// what a log line may say about a url: its scheme and host, nothing more (root S13)
+// what a log line may say about a url: its scheme, nothing more. which site someone
+// opened is theirs, so a host is never written (root S13; the board's own rule since
+// it writes website hosts as a type, a count or a fixed word)
 function describe(url) {
   const u = parse(url);
-  if (!u) return { scheme: null, host: null };
-  return { scheme: u.protocol.replace(/:$/, ""), host: u.hostname || null };
+  return { scheme: u ? u.protocol.replace(/:$/, "") : null };
 }
 
 module.exports = { boardNavigation, boardNewWindow, popupNavigation, popupNewWindow, describe };

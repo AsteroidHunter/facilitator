@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Find</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  body {
+    font: 13px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    color: #3b3a37; cursor: default; -webkit-user-select: none; user-select: none;
+  }
+  form {
+    box-sizing: border-box; height: 100%; display: flex; align-items: center; gap: 6px;
+    padding: 0 8px 0 10px; background: #F5F4F1; border: 1px solid #cbc7bf; border-radius: 10px;
+  }
+  input {
+    flex: 1; min-width: 0; font: inherit; padding: 4px 7px; border-radius: 6px;
+    border: 1px solid #cbc7bf; background: #fff; color: inherit; outline: none;
+  }
+  input:focus { border-color: #8a867e; }
+  #count { min-width: 4.5em; text-align: right; color: #77736c; font-variant-numeric: tabular-nums; }
+  button {
+    font: inherit; width: 24px; height: 24px; padding: 0; border-radius: 6px;
+    border: 1px solid transparent; background: transparent; color: inherit;
+  }
+  button:hover { border-color: #cbc7bf; background: #fff; }
+</style>
+</head>
+<body>
+<form id="bar" autocomplete="off">
+  <input id="text" type="search" spellcheck="false" aria-label="Find on the board" placeholder="Find">
+  <span id="count" aria-live="polite"></span>
+  <button id="previous" type="button" title="Previous match (Shift+Return)" aria-label="Previous match">&#x2191;</button>
+  <button id="next" type="button" title="Next match (Return)" aria-label="Next match">&#x2193;</button>
+  <button id="close" type="button" title="Close (Escape)" aria-label="Close">&#x2715;</button>
+</form>
+<script src="find.js"></script>
+</body>
+</html>

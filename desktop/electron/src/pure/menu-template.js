@@ -1,9 +1,11 @@
 // the app's menu as data (root S8), every accelerator written out so a check can
 // read each one back. roles where macOS's own action is wanted; the zoom items are
-// the app's own click handlers, because the roles step half a zoom level and bind
-// Zoom In to Shift-Command-= (electron issue 15496). every accelerator carries
-// Command, and none is a board key except the Edit items, which the page sees first.
-// the click handlers come from main.js, so this file stays free of electron
+// the app's own click handlers, because the roles step half a zoom level (electron
+// issue 15496). the zoom items carry no keys: the board cancels Command+0, = and -
+// itself, and Command+0 opens its home page (app/index.html, app/card-logic.js).
+// every accelerator carries Command, and none is a board key except the Edit items,
+// which the page sees first; Command+F is one the board leaves to the browser on
+// purpose. the click handlers come from main.js, so this file stays free of electron
 function buildMenuTemplate({ appName, fullScreen, on }) {
   return [
     {
@@ -31,6 +33,8 @@ function buildMenuTemplate({ appName, fullScreen, on }) {
         { role: "paste", accelerator: "CommandOrControl+V", registerAccelerator: false },
         { role: "pasteAndMatchStyle", accelerator: "Cmd+Option+Shift+V", registerAccelerator: false },
         { role: "selectAll", accelerator: "CommandOrControl+A" },
+        { type: "separator" },
+        { id: "find", label: "Find…", accelerator: "CommandOrControl+F", click: () => on.find() },
       ],
     },
     {
@@ -38,17 +42,15 @@ function buildMenuTemplate({ appName, fullScreen, on }) {
       submenu: [
         { role: "reload", id: "reload", accelerator: "CmdOrCtrl+R" },
         { type: "separator" },
-        { id: "reset-zoom", label: "Actual Size", accelerator: "CommandOrControl+0", click: () => on.zoom(0) },
-        { id: "zoom-in", label: "Zoom In", accelerator: "CommandOrControl+=", click: () => on.zoom(1) },
-        { id: "zoom-out", label: "Zoom Out", accelerator: "CommandOrControl+-", click: () => on.zoom(-1) },
+        { id: "reset-zoom", label: "Actual Size", click: () => on.zoom(0) },
+        { id: "zoom-in", label: "Zoom In", click: () => on.zoom(1) },
+        { id: "zoom-out", label: "Zoom Out", click: () => on.zoom(-1) },
         { type: "separator" },
         { role: "togglefullscreen", id: "fullscreen", label: fullScreen ? "Exit Full Screen" : "Enter Full Screen",
           accelerator: "Control+Command+F" },
         { type: "separator" },
         { id: "board", label: "Board", click: () => on.board() },
         { id: "page-view", label: "Page view", click: () => on.pageView() },
-        { type: "separator" },
-        { id: "import-layout", label: "Import board layout", click: () => on.importLayout() },
         { type: "separator" },
         { id: "devtools", label: "Developer Tools", click: () => on.devTools() },
       ],

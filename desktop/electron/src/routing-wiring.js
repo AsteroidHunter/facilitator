@@ -1,10 +1,12 @@
 // the routing table of root S9 attached to electron: the board window's new windows
 // and navigations, the spotify popup (a child window that keeps its opener), and
 // downloads. every other web address opens outside: in the default browser, or, in
-// agent runs, as a line in FACILITATOR_APP_OPEN_LOG and nothing else
+// agent runs, as a line in FACILITATOR_APP_OPEN_LOG and nothing else. a log line says
+// a url's scheme and why, never its host
 const fs = require("node:fs");
-const { Menu, clipboard, shell } = require("electron");
+const { Menu, app, clipboard, shell } = require("electron");
 const { boardNavigation, boardNewWindow, popupNavigation, popupNewWindow, describe } = require("./pure/routing");
+const { downloadVerdict, savePath } = require("./pure/downloads");
 const { popupOptions } = require("./pure/window-options");
 const { contextMenuItems } = require("./pure/context-menu");
 
@@ -12,7 +14,7 @@ function createOpenOutside({ openLog, log }) {
   return function openOutside(url, why, kind = "open-outside") {
     const d = describe(url);
     if (d.scheme !== "http" && d.scheme !== "https") return;   // only web addresses ever leave
-    log({ kind, why, scheme: d.scheme, host: d.host });
+    log({ kind, why, scheme: d.scheme });
     if (openLog) {
       try { fs.appendFileSync(openLog, url + "\n"); } catch (e) { /* the log is the test's */ }
     } else {
@@ -40,8 +42,7 @@ function denyNavigation(details, verdict, openOutside, log, why) {
 
 function wirePopup(popup, url, { origin, openOutside, log }) {
   const wc = popup.webContents;
-  const host = describe(url).host;
-  log({ kind: "popup", event: "opened", host });
+  log({ kind: "popup", event: "opened", why: "spotify" });
   const onNav = details => {
     if (!details.isMainFrame) return;
     denyNavigation(details, popupNavigation(details.url, origin), openOutside, log, "popup-navigation");
@@ -56,7 +57,7 @@ function wirePopup(popup, url, { origin, openOutside, log }) {
   });
   wc.on("render-process-gone", () => { if (!popup.isDestroyed()) popup.close(); });
   attachContextMenu(popup, wc);
-  popup.on("closed", () => log({ kind: "popup", event: "closed", host }));
+  popup.on("closed", () => log({ kind: "popup", event: "closed", why: "spotify" }));
 }
 
 function wireBoard(win, { origin, openOutside, log }) {
@@ -68,6 +69,8 @@ function wireBoard(win, { origin, openOutside, log }) {
     else log({ kind: "nav-denied", why: verdict.why, ...describe(details.url) });
     return { action: "deny" };
   });
+  // only the main frame's navigations are the board's: the magic box shows websites
+  // and the narrow phone view in frames, and those load where they are
   const onNav = details => {
     if (!details.isMainFrame) return;
     denyNavigation(details, boardNavigation(details.url, origin), openOutside, log, "navigation");
@@ -78,12 +81,33 @@ function wireBoard(win, { origin, openOutside, log }) {
   attachContextMenu(win, wc);
 }
 
-// a download is handed outside, so the default browser downloads it as it does today
-function wireDownloads(ses, openOutside) {
-  ses.on("will-download", (event, item) => {
+// a download the board makes itself (the token chart's picture) is saved into the
+// Downloads folder, or FACILITATOR_APP_DOWNLOAD_DIR in agent runs; a web address is
+// handed outside, so the default browser downloads it as it does today
+function wireDownloads(ses, { origin, openOutside, log, folder = "", isBoard = () => false }) {
+  ses.on("will-download", (event, item, wc) => {
     const url = item.getURL();
+    const { scheme } = describe(url);
+    const verdict = downloadVerdict(url, origin, isBoard(wc));
+    if (verdict.action === "save") {
+      let target;
+      try {
+        const dir = folder || app.getPath("downloads");
+        target = savePath(dir, item.getFilename());
+        item.setSavePath(target);
+      } catch (e) {
+        event.preventDefault();
+        log({ kind: "download", scheme, state: "unwritable", level: "error" });
+        return;
+      }
+      log({ kind: "download", scheme, state: "started" });
+      item.once("done", (e, state) => log({ kind: "download", scheme, state,
+                                             level: state === "completed" ? undefined : "error" }));
+      return;
+    }
     event.preventDefault();
-    openOutside(url, "download", "download");
+    if (verdict.action === "outside") openOutside(url, "download", "download");
+    else log({ kind: "download", scheme, state: "denied", why: verdict.why });
   });
 }
 

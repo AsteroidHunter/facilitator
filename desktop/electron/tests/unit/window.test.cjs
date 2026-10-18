@@ -73,6 +73,15 @@ test("saved bounds that stick out are moved inside; off-screen ones are dropped"
   assert.equal(chooseBounds(sliver, areas, areas[0]).restored, false, "less than 200 x 200 points on screen");
 });
 
+test("app_fullscreen opens only a launch with no saved place in full screen", () => {
+  const areas = [{ x: 0, y: 25, width: 1512, height: 945 }];
+  assert.equal(chooseBounds(null, areas, areas[0], true).fullScreen, true);
+  assert.equal(chooseBounds(null, areas, areas[0], false).fullScreen, false);
+  assert.equal(chooseBounds(null, areas, areas[0]).fullScreen, false);
+  const windowed = parseState(serializeState({ x: 100, y: 100, width: 1200, height: 800 }, false));
+  assert.equal(chooseBounds(windowed, areas, areas[0], true).fullScreen, false, "a saved window keeps its own choice");
+});
+
 test("a saved full screen is restored; a bad state file is ignored", () => {
   const areas = [{ x: 0, y: 25, width: 1512, height: 945 }];
   const full = parseState(serializeState({ x: 0, y: 25, width: 1512, height: 945 }, true));

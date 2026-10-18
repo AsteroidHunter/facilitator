@@ -1,16 +1,32 @@
-// step 4.14: the usable clock's triggers, the profile choice, the configuration,
-// the layout allowlist, the command parser, the permission allowlist and the log buffer
+// step 4.14: the usable clock's triggers, the profile choice, the configuration and
+// the board's port, the board's files, the command parser, the permission allowlist
+// and the log buffer
 const assert = require("node:assert/strict");
+const path = require("node:path");
 const { test } = require("node:test");
 const { triggerFor } = require("../../src/pure/clock");
 const { chooseProfile, bakedCheckoutOf } = require("../../src/pure/profile");
-const { resolveConfig, checkFiles, originOf, NO_FOLDER } = require("../../src/pure/config");
-const { filterLayout, importScript, isLayoutKey } = require("../../src/pure/layout");
+const { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, NO_FOLDER, NEEDED } =
+  require("../../src/pure/config");
 const { parseCommand } = require("../../src/pure/commands");
 const { allowed } = require("../../src/permissions");
 const { createLog } = require("../../src/log");
 
 const O = "http://127.0.0.1:38167";
+
+// a stand-in for reading files: the run config of each folder named here
+function configs(byFolder) {
+  return file => {
+    for (const [folder, text] of Object.entries(byFolder))
+      if (file === path.join(folder, "data", "run.config.json")) {
+        if (text === null) break;
+        return text;
+      }
+    const error = new Error("no such file");
+    error.code = "ENOENT";
+    throw error;
+  };
+}
 
 test("the usable clock's triggers", () => {
   assert.equal(triggerFor({ type: "commit", url: O + "/" }, { boardCommitted: false }, O), "launch");
@@ -32,62 +48,80 @@ test("the profile choice's four cases", () => {
   assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, bakedCheckout: null }), { kind: "scratch" });
   assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, bakedCheckout: "/Users/o/facilitator" }),
                    { kind: "default" });
+  assert.equal(bakedCheckoutOf('{"checkout": null}'), null);
   assert.equal(bakedCheckoutOf('{"checkout": null, "port": 8877}'), null);
-  assert.equal(bakedCheckoutOf('{"checkout": "/Users/o/f", "port": 8877}'), "/Users/o/f");
+  assert.equal(bakedCheckoutOf('{"checkout": "/Users/o/f"}'), "/Users/o/f");
   assert.equal(bakedCheckoutOf(null), null);
   assert.equal(bakedCheckoutOf("broken"), null);
 });
 
 test("the configuration: the environment before the file, then nothing", () => {
   const same = p => p;
+  const read = configs({ "/tmp/a/board": '{"port": 8879}', "/Users/o/f": '{"port": 8881, "lanes": []}' });
   const fromEnv = resolveConfig({ FACILITATOR_APP_CHECKOUT: "/tmp/a/board", FACILITATOR_APP_PORT: "38167" },
-                                { checkout: "/Users/o/f", port: 8877, env: { CODEX_HOME: "/x" } }, same);
+                                { checkout: "/Users/o/f", env: { CODEX_HOME: "/x" } }, same, read);
   assert.deepEqual(fromEnv, { folder: "/tmp/a/board", port: 38167, source: "env", env: {} });
-  const fromFile = resolveConfig({}, { checkout: "/Users/o/f", port: 8877, env: { CODEX_HOME: "/x", BAD: 3 } }, same);
-  assert.deepEqual(fromFile, { folder: "/Users/o/f", port: 8877, source: "file", env: { CODEX_HOME: "/x" } });
-  assert.deepEqual(resolveConfig({}, { checkout: null, port: 8877 }, same), { error: NO_FOLDER, source: "file" });
-  assert.deepEqual(resolveConfig({}, null, same), { error: NO_FOLDER, source: "none" });
+  const fromFile = resolveConfig({}, { checkout: "/Users/o/f", env: { CODEX_HOME: "/x", BAD: 3 } }, same, read);
+  assert.deepEqual(fromFile, { folder: "/Users/o/f", port: 8881, source: "file", env: { CODEX_HOME: "/x" } });
+  assert.deepEqual(resolveConfig({}, { checkout: null }, same, read), { error: NO_FOLDER, source: "file" });
+  assert.deepEqual(resolveConfig({}, null, same, read), { error: NO_FOLDER, source: "none" });
   assert.equal(NO_FOLDER, "No board folder is set for this app.");
-  assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b" }, null, same).port, 8877);
-  assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b", FACILITATOR_APP_PORT: "8877" }, null, same).port, 8877);
-  assert.ok(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b", FACILITATOR_APP_PORT: "65535" }, null, same).error);
-  assert.ok(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b", FACILITATOR_APP_PORT: "80" }, null, same).error);
-  assert.ok(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b", FACILITATOR_APP_PORT: "12x" }, null, same).error);
-  assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "relative/board" }, null, same).error, NO_FOLDER);
+  assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b" }, null, same, read).port, 8877);
+  assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/tmp/a/board" }, null, same, read).port, 8879);
+  assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b", FACILITATOR_APP_PORT: "8877" }, null, same, read).port, 8877);
+  assert.ok(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b", FACILITATOR_APP_PORT: "65535" }, null, same, read).error);
+  assert.ok(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b", FACILITATOR_APP_PORT: "80" }, null, same, read).error);
+  assert.ok(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b", FACILITATOR_APP_PORT: "12x" }, null, same, read).error);
+  assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "relative/board" }, null, same, read).error, NO_FOLDER);
+  assert.equal(resolveConfig({}, { checkout: "relative" }, same, read).error, NO_FOLDER);
+  // a bundle built before the port moved into the config still carries one; the config wins
+  assert.equal(resolveConfig({}, { checkout: "/Users/o/f", port: 8877 }, same, read).port, 8881);
   assert.equal(originOf(8877), "http://127.0.0.1:8877");
 });
 
-test("the three files, with S2's sentence naming the first missing one", () => {
-  const has = names => p => names.some(n => p.endsWith("/" + n));
-  assert.equal(checkFiles("/b", has(["server.py", "facilitator", ".venv/bin/python3"])), null);
-  assert.deepEqual(checkFiles("/b", has(["facilitator", ".venv/bin/python3"])),
-                   { missing: "server.py", text: "The board folder /b has no server.py." });
-  assert.deepEqual(checkFiles("/b", has(["server.py", ".venv/bin/python3"])),
-                   { missing: "facilitator", text: "The board folder /b has no facilitator." });
-  assert.deepEqual(checkFiles("/b", has(["server.py", "facilitator"])),
-                   { missing: ".venv/bin/python3", text: "The board folder /b has no .venv/bin/python3." });
+test("the board's port is read from data/run.config.json the way the server reads it", () => {
+  const cases = [
+    ['{"port": 8879}', 8879], ['{"port": "8879"}', 8879], ['{"port": " 8879 "}', 8879], ['{"port": "+8879"}', 8879],
+    ['{"port": "8_879"}', 8879], ['{"port": 8879.7}', 8879], ['{"port": true}', 8877], ['{"port": false}', 8877],
+    ['{"port": null}', 8877], ['{"port": "88x"}', 8877], ['{"port": [8879]}', 8877], ['{"port": 0}', 8877],
+    ['{"port": 65534}', 65534], ['{"port": 65535}', 8877], ['{"port": -5}', 8877], ['{"lanes": []}', 8877],
+    ["[8879]", 8877], ["not json", 8877], [null, 8877],
+  ];
+  for (const [text, want] of cases) {
+    const got = configuredPort(readRunConfig("/b", configs({ "/b": text })));
+    assert.equal(got, want, String(text));
+  }
+  // a port the server would take but the app cannot use is said, not guessed
+  const low = resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b" }, null, p => p, configs({ "/b": '{"port": 80}' }));
+  assert.equal(low.error, "The board port 80 is not one this app can use.");
 });
 
-test("the layout allowlist keeps S15's keys and nothing else", () => {
-  const input = {
-    "pos.alpha.main": "1,2", "size.alpha.magic2": "3", "hide.alpha.magic3": "1", "show.alpha.magic2": "1",
-    "pane.alpha": "1", "activepage.alpha": "p1", "tikview.alpha": "doing", "minibox.x": "1", bgcolor: "#fff",
-    tocw: "200", "composer.right": "1", composeformat: "1", homeopen: "1", activeproj: "alpha",
-    "magicrename.1": "1", "layoutsync.1": "1", "hideseed.1": "1", "layoutvisibility.1": "1",
-    "spot.access": "token", "spot.refresh": "token", c3out: "draft", "quicknote.current": "text",
-    selbox: "m1", "posx.alpha": "x", number: 5,
-  };
-  const kept = filterLayout(JSON.stringify(input));
-  assert.equal(Object.keys(kept.keys).length, 18);
-  for (const k of ["spot.access", "spot.refresh", "c3out", "quicknote.current", "selbox", "posx.alpha", "number"])
-    assert.ok(!(k in kept.keys), k);
-  assert.deepEqual(filterLayout("not json"), { error: "not-json" });
-  assert.deepEqual(filterLayout("[1,2]"), { error: "not-an-object" });
-  assert.deepEqual(filterLayout('{"spot.access": "x"}'), { error: "no-layout" });
-  assert.ok(isLayoutKey("pos.") && !isLayoutKey("po.s"));
-  const script = importScript({ "pos.a": "1" });
-  assert.match(script, /localStorage\.removeItem/);
-  assert.match(script, /"pos\.a":"1"/);
+test("app_fullscreen opens a first launch in full screen only when it is true", () => {
+  assert.equal(firstFullScreen({ app_fullscreen: true }), true);
+  for (const value of [false, "true", 1, null, undefined]) assert.equal(firstFullScreen({ app_fullscreen: value }), false);
+  assert.equal(firstFullScreen(null), false);
+});
+
+test("the board's files: app/ and data/, with S2's sentence naming the first missing one", () => {
+  assert.deepEqual(NEEDED, ["app/server.py", "app/facilitator", "data/.venv/bin/python3"]);
+  const has = names => p => names.some(n => p === path.join("/b", n));
+  assert.equal(checkFiles("/b", has(["data", "app/server.py", "app/facilitator", "data/.venv/bin/python3"])), null);
+  assert.deepEqual(checkFiles("/b", has(["data", "app/facilitator", "data/.venv/bin/python3"])),
+                   { missing: "app/server.py", text: "The board folder /b has no app/server.py." });
+  assert.deepEqual(checkFiles("/b", has(["data", "app/server.py", "data/.venv/bin/python3"])),
+                   { missing: "app/facilitator", text: "The board folder /b has no app/facilitator." });
+  assert.deepEqual(checkFiles("/b", has(["data", "app/server.py", "app/facilitator"])),
+                   { missing: "data/.venv/bin/python3", text: "The board folder /b has no data/.venv/bin/python3." });
+  // the top-level facilitator alone is not the board's command
+  assert.equal(checkFiles("/b", has(["data", "facilitator", "data/.venv/bin/python3", "app/server.py"])).missing,
+               "app/facilitator");
+  // a checkout that has not moved its files into data/ yet is told how to
+  for (const top of [".venv", "state.json"])
+    assert.deepEqual(checkFiles("/b", has([top, "server.py", "facilitator", "app/server.py"])),
+                     { missing: "data", text: "Run facilitator update in /b first." }, top);
+  // with data/ there, an old .venv beside it is only what the update has not removed yet
+  assert.equal(checkFiles("/b", has([".venv", "data", "app/server.py", "app/facilitator", "data/.venv/bin/python3"])),
+               null);
 });
 
 test("the command parser refuses unknown verbs and relative paths", () => {
@@ -95,15 +129,19 @@ test("the command parser refuses unknown verbs and relative paths", () => {
   assert.ok(parseCommand('{"do": "probe", "file": "probes/usable.js"}').error);
   assert.ok(parseCommand('{"do": "probe", "file": "/abs/usable.txt"}').error);
   assert.ok(parseCommand('{"do": "format-disk"}').error);
+  assert.ok(parseCommand('{"do": "import-layout"}').error);
   assert.ok(parseCommand("not json").error);
   assert.deepEqual(parseCommand('{"do": "capture", "path": "/abs/a.png"}'), { verb: "capture", path: "/abs/a.png" });
   assert.ok(parseCommand('{"do": "capture", "path": "a.png"}').error);
-  for (const verb of ["close-window", "reopen", "reload", "quit-menu"])
+  for (const verb of ["close-window", "reopen", "reload", "quit-menu", "window"])
     assert.deepEqual(parseCommand(JSON.stringify({ do: verb })), { verb });
   assert.deepEqual(parseCommand('{"do": "full-screen", "on": true}'), { verb: "full-screen", on: true });
   assert.deepEqual(parseCommand('{"do": "full-screen", "on": false}'), { verb: "full-screen", on: false });
   assert.ok(parseCommand('{"do": "full-screen", "on": "yes"}').error);
   assert.ok(parseCommand('{"do": "full-screen"}').error);
+  assert.deepEqual(parseCommand('{"do": "find", "text": "standing"}'), { verb: "find", text: "standing" });
+  assert.ok(parseCommand('{"do": "find", "text": ""}').error);
+  assert.ok(parseCommand('{"do": "find"}').error);
 });
 
 test("the permission allowlist: two permissions, the board's origin only", () => {
@@ -113,6 +151,8 @@ test("the permission allowlist: two permissions, the board's origin only", () =>
   assert.equal(allowed("media", O + "/", O), false);
   assert.equal(allowed("clipboard-read", O + "/", O), false);
   assert.equal(allowed("clipboard-sanitized-write", "https://accounts.spotify.com/", O), false);
+  // a website in a magic box frame asks as itself, and is refused
+  assert.equal(allowed("clipboard-sanitized-write", "https://example.com/", O), false);
   assert.equal(allowed("fullscreen", "not a url", O), false);
 });
 

@@ -1,6 +1,7 @@
 // the window's saved place (root S7): <userData>/window-state.json holds the normal,
 // not full-screen, bounds and whether the window was in full screen. the first
-// launch fills the work area of the display under the pointer; a later one takes
+// launch fills the work area of the display under the pointer, in full screen when
+// the board's run.config.json says app_fullscreen: true; a later one takes
 // the saved bounds when they overlap some display's work area by at least 200 by
 // 200 points, moved inside that work area if they stick out
 const { insideWorkArea } = require("./floor");
@@ -30,8 +31,10 @@ function overlap(a, b) {
 }
 
 // saved: parseState's answer or null; workAreas: every display's work area;
-// pointerWorkArea: the work area of the display under the mouse pointer
-function chooseBounds(saved, workAreas, pointerWorkArea) {
+// pointerWorkArea: the work area of the display under the mouse pointer;
+// firstFullScreen: the board's app_fullscreen (facilitator run opens its window full
+// screen with it), which only a launch with no saved place follows
+function chooseBounds(saved, workAreas, pointerWorkArea, firstFullScreen = false) {
   if (saved) {
     let best = null, bestArea = 0;
     for (const wa of workAreas) {
@@ -44,7 +47,8 @@ function chooseBounds(saved, workAreas, pointerWorkArea) {
     if (best) return { bounds: insideWorkArea(saved.bounds, best), fullScreen: saved.fullScreen, restored: true };
   }
   const wa = pointerWorkArea;
-  return { bounds: { x: wa.x, y: wa.y, width: wa.width, height: wa.height }, fullScreen: false, restored: false };
+  return { bounds: { x: wa.x, y: wa.y, width: wa.width, height: wa.height }, fullScreen: !!firstFullScreen,
+           restored: false };
 }
 
 module.exports = { parseState, serializeState, chooseBounds, MIN_OVERLAP };

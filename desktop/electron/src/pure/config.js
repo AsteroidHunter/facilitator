@@ -1,10 +1,17 @@
-// the board folder and port (root S2): the environment first, then the file baked
-// into the bundle, then nothing. the words are the root's own
+// the board folder and port (root S2): the folder from the environment first, then
+// the file baked into the bundle, then nothing; the port from the environment, else
+// the board's own data/run.config.json read the way the server reads it, else 8877.
+// the words are the root's own
 const fs = require("node:fs");
 const path = require("node:path");
 
 const NO_FOLDER = "No board folder is set for this app.";
-const NEEDED = ["server.py", "facilitator", ".venv/bin/python3"];
+// the board's checkout: the program in app/, everything it writes in data/ beside it
+const NEEDED = ["app/server.py", "app/facilitator", "data/.venv/bin/python3"];
+// what a checkout keeps at its top until facilitator update has moved it into data/
+const UNMOVED = [".venv", "state.json"];
+const RUN_CONFIG = path.join("data", "run.config.json");
+const DEFAULT_PORT = 8877;
 const PORT_MIN = 1024;
 const PORT_MAX = 65534;   // so that port + 1, the phone bridge's, is a port too
 
@@ -14,6 +21,33 @@ function realOrSame(folder, realpath) {
   } catch (e) {
     return folder;   // a folder that is not there is reported by checkFiles
   }
+}
+
+// the board's data/run.config.json as an object, or null when it is missing,
+// unreadable or not one json object
+function readRunConfig(folder, readFile = fs.readFileSync) {
+  try {
+    const value = JSON.parse(readFile(path.join(folder, RUN_CONFIG), "utf8"));
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// the port in a run config as the server reads it (app/server.py, _configured_port):
+// python's int() of the value, true and false refused, 1 to 65534, else the default
+function configuredPort(config) {
+  const value = config ? config.port : undefined;
+  let number = null;
+  if (typeof value === "number" && Number.isFinite(value)) number = Math.trunc(value);
+  else if (typeof value === "string" && /^\s*[+-]?\d+(_\d+)*\s*$/.test(value)) number = Number(value.replace(/_/g, ""));
+  return number !== null && number >= 1 && number <= PORT_MAX ? number : DEFAULT_PORT;
+}
+
+// whether a first launch opens in full screen: app_fullscreen, as facilitator run
+// reads it (app/facilitator, open_app): only the value true
+function firstFullScreen(config) {
+  return !!config && config.app_fullscreen === true;
 }
 
 function settle(folder, portText, source, env, realpath) {
@@ -28,16 +62,32 @@ function settle(folder, portText, source, env, realpath) {
   return { folder: realOrSame(folder, realpath), port, source, env: kept };
 }
 
-function resolveConfig(env, baked, realpath = fs.realpathSync) {
-  if (env.FACILITATOR_APP_CHECKOUT)
-    return settle(env.FACILITATOR_APP_CHECKOUT, env.FACILITATOR_APP_PORT ?? "8877", "env", {}, realpath);
-  if (baked && baked.checkout)
-    return settle(baked.checkout, String(baked.port ?? 8877), "file", baked.env ?? {}, realpath);
-  return { error: NO_FOLDER, source: baked ? "file" : "none" };
+function resolveConfig(env, baked, realpath = fs.realpathSync, readFile = fs.readFileSync) {
+  let folder = null;
+  let source = baked ? "file" : "none";
+  let extra = {};
+  if (env.FACILITATOR_APP_CHECKOUT) {
+    folder = env.FACILITATOR_APP_CHECKOUT;
+    source = "env";
+  } else if (baked && baked.checkout) {
+    folder = baked.checkout;
+    extra = baked.env ?? {};
+  } else {
+    return { error: NO_FOLDER, source };
+  }
+  if (typeof folder !== "string" || !path.isAbsolute(folder)) return { error: NO_FOLDER, source };
+  // facilitator run moves a board to a free pair and writes the new port into the
+  // config, so the config is read at every launch; agent runs name their own port
+  const port = env.FACILITATOR_APP_PORT ?? String(configuredPort(readRunConfig(folder, readFile)));
+  return settle(folder, port, source, extra, realpath);
 }
 
-// the first of the three files the folder lacks, as the error page's sentence, or null
+// the first of the three files the folder lacks, as the error page's sentence, or
+// null. a checkout whose board files are still at its top, with no data/ yet, is
+// told to run the update that moves them
 function checkFiles(folder, exists = fs.existsSync) {
+  if (!exists(path.join(folder, "data")) && UNMOVED.some(name => exists(path.join(folder, name))))
+    return { missing: "data", text: `Run facilitator update in ${folder} first.` };
   for (const name of NEEDED)
     if (!exists(path.join(folder, name))) return { missing: name, text: `The board folder ${folder} has no ${name}.` };
   return null;
@@ -48,4 +98,5 @@ function originOf(port) {
   return `http://127.0.0.1:${port}`;
 }
 
-module.exports = { resolveConfig, checkFiles, originOf, NO_FOLDER, NEEDED, PORT_MIN, PORT_MAX };
+module.exports = { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf,
+                   NO_FOLDER, NEEDED, DEFAULT_PORT, PORT_MIN, PORT_MAX };

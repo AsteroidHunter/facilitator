@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { boardNavigation, boardNewWindow, popupNavigation, popupNewWindow, describe } = require("../../src/pure/routing");
+const { downloadVerdict, savePath, safeName } = require("../../src/pure/downloads");
 
 const O = "http://127.0.0.1:38167";
 
@@ -55,8 +56,35 @@ test("the popup may move over https and back to the board; plain http elsewhere 
   assert.deepEqual(popupNewWindow("javascript:1"), { action: "deny", why: "scheme" });
 });
 
-test("a log line learns only the scheme and the host", () => {
-  assert.deepEqual(describe("https://example.com/private/path?token=x#y"), { scheme: "https", host: "example.com" });
-  assert.deepEqual(describe("file:///Users/someone/secret"), { scheme: "file", host: null });
-  assert.deepEqual(describe("nonsense"), { scheme: null, host: null });
+test("a log line learns only the scheme, never the host", () => {
+  assert.deepEqual(describe("https://example.com/private/path?token=x#y"), { scheme: "https" });
+  assert.deepEqual(describe("file:///Users/someone/secret"), { scheme: "file" });
+  assert.deepEqual(describe("blob:" + O + "/0b4f"), { scheme: "blob" });
+  assert.deepEqual(describe("nonsense"), { scheme: null });
+});
+
+test("the board's own blob: and data: downloads are saved; web downloads go outside; others nowhere", () => {
+  // the token chart's picture: a blob: address the board made (app/home-widgets.js)
+  assert.deepEqual(downloadVerdict("blob:" + O + "/6f1c-41", O, true), { action: "save" });
+  assert.deepEqual(downloadVerdict("blob:" + O + "/6f1c-41", O, false), { action: "save" });
+  assert.deepEqual(downloadVerdict("blob:https://example.com/6f1c", O, false), { action: "deny", why: "origin" });
+  assert.deepEqual(downloadVerdict("blob:http://127.0.0.1:8877/6f1c", O, true), { action: "deny", why: "origin" });
+  assert.deepEqual(downloadVerdict("data:image/png;base64,iVBORw0KGgo=", O, true), { action: "save" });
+  assert.deepEqual(downloadVerdict("data:image/png;base64,iVBORw0KGgo=", O, false), { action: "deny", why: "origin" });
+  assert.deepEqual(downloadVerdict(O + "/uploads/report.pdf", O, true), { action: "outside" });
+  assert.deepEqual(downloadVerdict("https://example.com/a.zip", O, false), { action: "outside" });
+  assert.deepEqual(downloadVerdict("file:///etc/hosts", O, true), { action: "deny", why: "scheme" });
+  assert.deepEqual(downloadVerdict("nonsense", O, true), { action: "deny", why: "scheme" });
+});
+
+test("a saved download takes chrome's numbering when its name is taken, and stays in its folder", () => {
+  const taken = new Set(["/d/facilitator-tokens-daily-2026-10-18.png", "/d/facilitator-tokens-daily-2026-10-18 (1).png"]);
+  const exists = p => taken.has(p);
+  assert.equal(savePath("/d", "facilitator-tokens-daily-2026-10-18.png", exists),
+               "/d/facilitator-tokens-daily-2026-10-18 (2).png");
+  assert.equal(savePath("/d", "fresh.png", exists), "/d/fresh.png");
+  assert.equal(savePath("/d", "../../etc/passwd", exists), "/d/passwd");
+  assert.equal(savePath("/d", ".hidden", exists), "/d/hidden");
+  assert.equal(savePath("/d", "", exists), "/d/download");
+  assert.equal(safeName("a/b/c.txt"), "c.txt");
 });

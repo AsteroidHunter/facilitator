@@ -35,22 +35,25 @@ if (profile.kind === "refuse") {
 
 function run() {
   const { Menu, session } = require("electron");
-  const { resolveConfig, checkFiles, originOf } = require("./pure/config");
+  const { resolveConfig, readRunConfig, firstFullScreen, checkFiles, originOf } = require("./pure/config");
   const { buildMenuTemplate } = require("./pure/menu-template");
   const { triggerFor } = require("./pure/clock");
   const { createLog } = require("./log");
   const { GuardClient } = require("./guard");
   const { BoardWindow } = require("./board-window");
   const { StatusView } = require("./status-view");
+  const { FindBar } = require("./find-bar");
   const { createOpenOutside, wireBoard, wireDownloads } = require("./routing-wiring");
   const { installPermissions } = require("./permissions");
   const { createClock } = require("./usable");
-  const { importFromText, importFromClipboard } = require("./layout-import");
 
   const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT
   const UNLOAD_WAIT_MS = 1500;      // root S3: UNLOAD_WAIT
   const SHOW_AFTER_MS = 1000;
   const testRun = !!process.env.FACILITATOR_APP_PROFILE;
+  // a test run never makes the app the active one or takes the keyboard focus,
+  // unless it asks to (FACILITATOR_APP_FOREGROUND=1): someone else is using the Mac
+  const background = testRun && process.env.FACILITATOR_APP_FOREGROUND !== "1";
   const shared = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, "..", "..", "shared");
   const guardScript = path.join(shared, "board_guard.py");
   const usableFile = app.isPackaged ? path.join(process.resourcesPath, "usable.js")
@@ -63,12 +66,15 @@ function run() {
   try { baked = bakedText ? JSON.parse(bakedText) : null; } catch (e) { baked = null; }
   const config = resolveConfig(process.env, baked);
   const origin = config.error ? null : originOf(config.port);
+  const runConfig = config.error ? null : readRunConfig(config.folder);
 
   log({ kind: "launch", pid: process.pid, engine: "electron", version: app.getVersion(),
-        electron: process.versions.electron, chrome: process.versions.chrome, packaged: app.isPackaged });
+        electron: process.versions.electron, chrome: process.versions.chrome, packaged: app.isPackaged,
+        background: background || undefined });
 
   let boardWindow = null;
   let status = null;
+  let findBar = null;
   let guard = null;
   let clock = null;
   let hooks = null;                 // the test-only hooks, while FACILITATOR_APP_PROFILE is set
@@ -76,6 +82,7 @@ function run() {
   let boardRequested = false;       // the board has been asked for once
   let boardCommitted = false;       // the board's / has committed once
   let loadRetried = false;
+  const focusSeen = { appActive: 0, windowFocus: 0 };   // what a test run reads back
 
   const win = () => boardWindow && boardWindow.win;
 
@@ -87,7 +94,7 @@ function run() {
         zoom: direction => boardWindow && boardWindow.zoom(direction),
         board: () => { if (origin && boardWindow.alive()) win().loadURL(origin + "/").catch(() => {}); },
         pageView: () => { if (origin && boardWindow.alive()) win().loadURL(origin + "/page").catch(() => {}); },
-        importLayout: () => { if (boardWindow.boardLoaded()) importFromClipboard(win(), log).catch(() => {}); },
+        find: () => { if (findBar && boardWindow.boardLoaded()) findBar.open().catch(() => {}); },
         devTools: () => { if (boardWindow.alive()) win().webContents.toggleDevTools(); },
       },
     })));
@@ -98,7 +105,9 @@ function run() {
     win().loadURL(origin + "/").catch(() => {});
   }
 
-  // the guard's events (root S3 to S6); the page's own banner covers a lost board
+  // the guard's events (root S3 to S6); the page's own banner covers a lost board.
+  // over a board that has loaded, a ready takes the status view away, whether it
+  // shows a refusal or the "Starting the board" that Try again put up
   function onGuardEvent(event) {
     if (hooks) hooks.note({ event: event.event, mode: event.mode, reason: event.reason });
     if (event.event === "ready") {
@@ -107,7 +116,7 @@ function run() {
         loadBoard();
       } else if (!boardCommitted) {
         loadBoard();
-      } else if (status.state === "error") {
+      } else if (status.state !== "none") {
         status.hide();
       }
     } else if (event.event === "refused") {
@@ -130,7 +139,7 @@ function run() {
     }
     if (guard && guard.alive()) return;
     guard = new GuardClient({
-      argv: [path.join(config.folder, ".venv", "bin", "python3"), guardScript,
+      argv: [path.join(config.folder, "data", ".venv", "bin", "python3"), guardScript,
              "--checkout", config.folder, "--port", String(config.port), "--engine", "electron"],
       cwd: config.folder,
       env: { ...process.env, ...config.env },
@@ -181,12 +190,22 @@ function run() {
     log({ kind: "window", event: "second-instance" });
     if (boardWindow && boardWindow.alive()) {
       boardWindow.reopen("second-instance");
-      app.focus({ steal: true });
+      if (!background) app.focus({ steal: true });
     }
   });
 
+  // a test run notes it if the app was ever made the active one, or its window took
+  // the focus, so a run can show it left the Mac's front app alone
+  if (testRun) {
+    app.on("did-become-active", () => {
+      focusSeen.appActive += 1;
+      log({ kind: "window", event: "app-active" });
+    });
+  }
+
   // quit (root S12): a blank page for at most UNLOAD_WAIT, then quit to the guard,
-  // then its bye, all within APP_QUIT_WAIT; nothing else waits
+  // then its bye, all within APP_QUIT_WAIT; nothing else waits. the blank page is
+  // also what lets the board's own pagehide flush its layout settings first
   app.on("before-quit", event => {
     if (quitState === "done") return;
     if (!guard || !guard.alive()) {
@@ -211,6 +230,7 @@ function run() {
     const deadline = Date.now() + APP_QUIT_WAIT_MS;
     log({ kind: "quit", stage: "unload" });
     if (clock) clock.cancel();
+    if (findBar) findBar.close();
     if (boardWindow && boardWindow.alive())
       await Promise.race([win().webContents.loadURL("about:blank").catch(() => {}), delay(UNLOAD_WAIT_MS)]);
     const waiting = guard.quit(Math.max(0, deadline - Date.now()));
@@ -230,23 +250,30 @@ function run() {
       log,
       onFullScreenChange: fullScreen => setMenu(fullScreen),
       onReopen: () => clock.start("reopen"),
+      firstFullScreen: firstFullScreen(runConfig),
+      background,
     });
     const w = boardWindow.create();
+    if (testRun) w.on("focus", () => { focusSeen.windowFocus += 1; });
     status = new StatusView(w);
+    findBar = new FindBar(w, { log, focus: !background });
     clock = createClock({
       frame: () => (boardWindow.alive() && !w.webContents.isDestroyed() ? w.webContents.mainFrame : null),
       probe: () => usableText,
       log,
       onUsable: () => {
         if (status.state === "starting") status.hide();
-        if (w.isVisible()) w.webContents.focus();
+        // focusing the page focuses its window, which can make the app the active one
+        if (w.isVisible() && !background) w.webContents.focus();
       },
       onGiveUp: () => { if (status.state === "starting") status.hide(); },
     });
     if (origin) {
       const openOutside = createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log });
       wireBoard(w, { origin, openOutside, log });
-      wireDownloads(session.defaultSession, openOutside);
+      wireDownloads(session.defaultSession, { origin, openOutside, log,
+                                              folder: process.env.FACILITATOR_APP_DOWNLOAD_DIR || "",
+                                              isBoard: wc => !!wc && wc === w.webContents });
       wireBoardPage(w);
     }
     status.show("starting", "Starting the board").then(() => boardWindow.showFirst());
@@ -258,18 +285,29 @@ function run() {
         profile: profile.dir,
         log,
         test: {
-          importLayoutFromText: text => importFromText(w, text, log),
           boardWindow: () => w,
           statusState: () => status.state,
           guardPid: () => (guard && guard.alive() ? guard.pid : null),
           origin: () => origin,
+          background: () => background,
+          focusSeen: () => ({ ...focusSeen }),
+          findBar: () => findBar,
         },
         actions: {
           probe: ({ file }) => w.webContents.mainFrame.executeJavaScript(fs.readFileSync(file, "utf8")),
           "close-window": () => { const t = Date.now(); w.close(); return { ok: true, t }; },
           reopen: () => { const t = Date.now(); boardWindow.reopen("test"); return { ok: true, t }; },
           reload: () => { const t = Date.now(); w.webContents.reload(); return { ok: true, t }; },
-          "full-screen": ({ on }) => { const t = Date.now(); w.setFullScreen(on); return { ok: true, t, on }; },
+          "full-screen": ({ on }) => {
+            const t = Date.now();
+            if (!boardWindow.fullScreen(on, "test")) throw new Error("full screen is not entered in a background run");
+            return { ok: true, t, on };
+          },
+          find: ({ text }) => findBar.measure(text),
+          window: () => ({ id: Number((/^window:(\d+):/.exec(w.getMediaSourceId()) || [])[1]) || null,
+                           bounds: w.getBounds(), content: w.getContentSize(), min: w.getMinimumSize(),
+                           visible: w.isVisible(), background, focusSeen: { ...focusSeen },
+                           url: w.webContents.getURL() }),
           quitMenu: () => Menu.sendActionToFirstResponder("terminate:"),
           capture: async ({ path: png }) => {
             const wc = status.webContents() || w.webContents;
