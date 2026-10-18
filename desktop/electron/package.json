@@ -8,7 +8,7 @@
   "scripts": {
     "fetch-electron": "node scripts/fetch-electron.mjs",
     "dev": "node scripts/dev.mjs",
-    "test:unit": "node --test --test-concurrency=1 \"tests/unit/*.test.cjs\"",
+    "test:unit": "node scripts/pty.mjs && node --test --test-concurrency=1 \"tests/unit/*.test.cjs\"",
     "test": "node scripts/run-tests.mjs",
     "test:dev": "node scripts/run-tests.mjs --dev",
     "build:test": "node scripts/build.mjs test",
@@ -19,5 +19,8 @@
     "@electron/packager": "20.3.0",
     "electron": "44.4.5",
     "playwright-core": "1.63.0"
+  },
+  "dependencies": {
+    "node-pty": "1.1.0"
   }
 }
