@@ -1,0 +1,40 @@
+/* the terminal panel: the board's paper, ink and edge grey (app/card-tokens.css),
+   its sans for the tab bar and its mono for the shell. a hairline on top, which is
+   also the handle that drags the panel taller or shorter */
+:root{
+  --paper:#F5F4F1; --card:#FFFFFF; --ink:#211D17; --sub:#75695A; --line:#CACACA;
+  --sans:"IBM Plex Sans", -apple-system, sans-serif;
+  --bar-h:30px;
+}
+html, body{margin:0; height:100%; overflow:hidden; background:var(--paper); color:var(--ink)}
+body{display:flex; flex-direction:column; font:12px/1 var(--sans); -webkit-user-select:none; user-select:none;
+     cursor:default; border-top:1px solid var(--line); box-sizing:border-box}
+#edge{position:absolute; left:0; right:0; top:0; height:5px; cursor:ns-resize; z-index:3}
+#edge.off{display:none}
+#bar{flex:none; height:var(--bar-h); display:flex; align-items:stretch; border-bottom:1px solid var(--line);
+     background:color-mix(in srgb, var(--paper) 92%, #fff 8%)}
+#tabs{flex:1; min-width:0; display:flex; align-items:stretch}
+.tab{flex:1 1 0; min-width:70px; max-width:260px; display:flex; align-items:center; gap:6px; padding:0 6px 0 10px;
+     border-right:1px solid var(--line); color:var(--sub); position:relative}
+.tab[aria-selected="true"]{background:var(--paper); color:var(--ink)}
+.tab[aria-selected="true"]::after{content:""; position:absolute; left:0; right:0; bottom:-1px; height:1px;
+     background:var(--paper)}
+.tab .name{font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+.tab .what{color:var(--sub); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1}
+.tab .x{flex:none; width:18px; height:18px; padding:0; border:0; border-radius:4px; background:transparent;
+        color:var(--sub); font:13px/18px var(--sans); visibility:hidden}
+.tab:hover .x, .tab[aria-selected="true"] .x{visibility:visible}
+.tab .x:hover{background:var(--line); color:var(--ink)}
+.tab.ended .what{font-style:italic}
+#bar > button{flex:none; width:30px; border:0; border-left:1px solid var(--line); background:transparent;
+              color:var(--sub); font:15px/1 var(--sans); padding:0}
+#bar > button:hover{color:var(--ink); background:var(--paper)}
+#hide{font-size:13px}
+#screens{flex:1; min-height:0; position:relative}
+.screen{position:absolute; inset:6px 4px 4px 10px; display:none}
+.screen.shown{display:block}
+.screen .xterm{height:100%}
+.screen .xterm-viewport{background-color:var(--paper) !important}
+.screen .xterm-viewport::-webkit-scrollbar{width:8px}
+.screen .xterm-viewport::-webkit-scrollbar-thumb{background:var(--line); border-radius:4px}
+.note{position:absolute; inset:0; display:grid; place-items:center; color:var(--sub); font:13px var(--sans)}

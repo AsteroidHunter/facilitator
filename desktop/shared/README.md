@@ -15,6 +15,7 @@ S17, the isolation rules, and the Testing Strategy).
 | `probes/*.js` | the page probes and the scripted session |
 | `measure/*.py` | the measurement scripts for J2, J3, J4, J6, J9 and J11, their shared helpers, and the runner of step 7.2 |
 | `icon/make_icns.py` | builds the app icon from the board's mark into `build/facilitator.icns` |
+| `terminal/` | the terminal panel's page: tabs of real shells per project, drawn by xterm.js (`vendor/`), and its key table |
 | `write_manifest.py` | writes `MANIFEST.sha256` |
 | `MANIFEST.sha256` | the hash of every file here except `build/`, `__pycache__/` and itself |
 
@@ -405,6 +406,52 @@ the board's own mark, `app/assets/m-icon-512.png`, into `build/facilitator.icons
 and `iconutil` makes `build/facilitator.icns`. The 1024 px slot is scaled up from the
 512 px mark. `build/` is never committed, so a changed mark needs `build/` removed and
 the icon made again before a build.
+
+## The terminal
+
+A real shell per project inside the app, never in Chrome or on the phone: the board's
+pages and its server are not changed, and nothing listens on a port. The page here
+draws the tabs and the shells' screens; each engine starts the shells (the account's
+login shell, `-l`, in the project's folder) in pseudo terminals, lays the page over
+its window and carries every message between them over its own internal channel.
+
+| File | What it is |
+| --- | --- |
+| `terminal/terminal.html`, `terminal.css`, `terminal.js` | the page: a tab bar (the project's tabs, `+`, hide), one xterm per tab, the drag edge on top |
+| `terminal/keys.js` | the terminal's keys, one table for the page (`facilitatorTerminalKeys`) and for an engine that takes keys first (`require`) |
+| `terminal/vendor/` | xterm.js 6.0.0 (`xterm.js`, `xterm.css`) and its fit addon 0.11.0 (`addon-fit.js`), as published on npm, MIT (`LICENSE-xterm.txt`) |
+
+The engine loads `terminal.html` from files beside its app and defines
+`window.facilitatorTerminal` before the page's scripts run:
+
+| Call | What the engine does |
+| --- | --- |
+| `start({lane, cols, rows})` | starts a shell in that lane's folder (the engine resolves the folder from the board's own `GET /state` `pwds`, never from the page) and answers `{id, lane, folder, shell}` |
+| `write(id, text)` | types into that shell |
+| `resize(id, cols, rows)` | resizes its pseudo terminal |
+| `close(id)` | ends it (SIGHUP), asking first when a job runs in it; answers `true`, or `false` when the person keeps it |
+| `hide()` | takes the panel away; the shells keep running |
+| `resizePanel(dy)` | optional: the top edge was dragged `dy` points down |
+| `bell()` | optional: the shell rang the bell |
+| `on(listener)` | one listener for every message below |
+
+Messages to the page: `{type: "data", id, data}`, `{type: "exit", id, code, signal}`,
+`{type: "project", lane, name, folder, visible}` (the board's shown lane, sent when it
+changes and whenever the panel shows; `visible` starts the lane's first shell),
+`{type: "title", id, process}` (the shell's foreground process) and
+`{type: "command", name}` with a name from `keys.js` or `shown` (the panel was just
+shown: the shown lane gets a shell if it has none, and the active tab is fitted and
+focused).
+
+What the page does: a tab per shell; a shell that exits with status 0 closes its tab,
+any other exit leaves "[Process completed]"; the last tab of the shown project closing
+hides the panel. Command+T new tab, Command+W close tab, Command+K clear to start,
+Command+A select all, Shift+Command+] and [ or Control+Tab and Control+Shift+Tab step
+tabs, Command+1 to 8 pick a tab and Command+9 the last, Command+= and - and 0 the text
+size, Command+J hide. Copy and paste are the browser's own copy and paste events on
+xterm's field (the app's Edit menu). The page answers tests through
+`window.facilitatorTerminalPage` (`state()`, `lines({id, count})`, `type(text)`,
+`selection()`, `run(name)`), which can do nothing a person at the panel cannot.
 
 ## The manifest
 

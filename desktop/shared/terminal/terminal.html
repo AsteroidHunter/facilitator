@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Terminal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="terminal.css">
+</head>
+<body>
+<div id="edge" aria-hidden="true"></div>
+<header id="bar">
+  <div id="tabs" role="tablist" aria-label="Terminal tabs"></div>
+  <button id="add" type="button" title="New Tab (&#x2318;T)" aria-label="New tab">+</button>
+  <button id="hide" type="button" title="Hide Terminal (&#x2318;J)" aria-label="Hide terminal">&#x2304;</button>
+</header>
+<main id="screens"></main>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="keys.js"></script>
+<script src="terminal.js"></script>
+</body>
+</html>
