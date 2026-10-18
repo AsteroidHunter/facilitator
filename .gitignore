@@ -1,37 +1,65 @@
-# runtime discussion data: the owner's live board, not source
-/state.json
-/state.json.bak-*
-/state.tmp
-/transcript.jsonl
+# everything the board writes, in one folder at the top of the checkout:
+# cards, history, settings, profile, run.config.json, seed.json, attachments,
+# logs, magic boxes, the push key, phone sign-in, caches, records, the lock,
+# backups and the server's .venv. Never source, never committed
+/data/
 
-# the phone page's push signing key pair: made by openssl on first need, private
-/vapid-key.pem
-/bridge-auth.json
-/bridge-auth.lock
+# the packages only the tests need, installed by ./install.sh --dev
+/app/tests/node_modules/
 
-# machine-local lane config: names real project directories
-/run.config.json
+# a lane whose folder is this checkout keeps its panel and navigator notes here
+/facilitator-internal/
+/facilitator-wiki/
 
-# the home page's token counts, per log file, made by tokens.py on first need
-/tokens-cache.json
-/tokens-cache.json.tmp
-
-# real seed content: private discussion topics, never committed
-/seed.json
-
-# dropped images: runtime discussion content, never committed
-/uploads/
-
-# probe tooling deps, if ever installed beside probe3.js
+# probe tooling deps, if ever installed at the top
 /node_modules/
 /package.json
 /package-lock.json
 
-# the server's libraries, installed beside it from requirements.txt
+.DS_Store
+__pycache__/
+
+# Where the board kept its files before they moved into data/. A checkout that
+# has pulled but not yet run facilitator update still has them at its top, and
+# they must never show up as new files there.
+/state.json
+/state.json.bak-*
+/state.tmp
+/transcript.jsonl
+/server.lock
+/settings.json
+/settings.json.tmp
+/settings.json.bad-*
+/vapid-key.pem
+/bridge-auth.json
+/bridge-auth.lock
+/.bridge-auth-*
+/run.config.json
+/run.config.json.tmp
+/tokens-cache.json
+/tokens-cache.json.tmp
+/claude-limits.json
+/claude-limits.json.tmp
+/usage-counts.json
+/usage-counts.json.tmp
+/usage-install.json
+/usage-install.json.tmp
+/usage-phone.json
+/usage-phone.json.tmp
+/profile.json
+/profile.json.tmp
+/seed.json
+/uploads/
+/magic-boxes/
+/tests/node_modules/
 /.venv/
 /.facilitator-install.json
 /.facilitator-skills.json
 /.facilitator-skills.tmp
+/.facilitator-statusline.json
+/.facilitator-statusline.tmp
+/.facilitator-updates.json
+/.facilitator-updates.tmp
 
 # the Electron app: its packages, the Electron download cache and build output
 /desktop/electron/node_modules/
@@ -39,6 +67,3 @@
 /desktop/electron/out/
 # the shared icon build
 /desktop/shared/build/
-
-.DS_Store
-__pycache__/

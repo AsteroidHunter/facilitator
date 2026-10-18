@@ -1,50 +1,306 @@
 #!/usr/bin/env bash
 # Install this checkout and expose the facilitator command.
 set -euo pipefail
-REPO="$(cd "$(dirname "$0")" && pwd)"
+# the checkout this script is in; the program is in app/ inside it, and what
+# the board writes goes into data/ beside that
+CLONE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$CLONE/app"
 
-if [ "$#" -gt 0 ]; then
-  if [ "$#" -eq 1 ] && { [ "$1" = "--help" ] || [ "$1" = "-h" ]; }; then
-    printf 'usage: ./install.sh\n\nSet up this checkout, create a phone app password, and register the command and shared agent skill.\n'
-    exit 0
-  fi
-  printf 'install: unknown option or argument: %s\nusage: ./install.sh\n' "$*" >&2
+CLAUDE_URL='https://code.claude.com/docs/en/overview'
+CODEX_URL='https://developers.openai.com/codex/cli'
+CHROME_URL='https://www.google.com/chrome/'
+# uv's own installer, locked to one release and run only when what comes back
+# has exactly this fingerprint; keep both in step with UV_PIN and
+# UV_INSTALL_SHA256 in app/facilitator.
+UV_PIN='0.12.22'
+UV_INSTALL_URL="https://astral.sh/uv/$UV_PIN/install.sh"
+UV_INSTALL_SHA256='58488ae8dbd0773134c92c85e901430e33f99d975bd7f929d26aa9ab0c2f9390'
+MIN_PYTHON='3.9'      # runs the setup and the command; keep in step with MIN_PYTHON in app/facilitator
+MANAGED_PYTHON='3.14' # the Python data/.venv is built on; keep in step with APP_PYTHON in app/facilitator
+UV_MIN='0.9.0'        # the first uv that installs Python 3.14.0; keep in step with UV_MIN in app/facilitator
+HELD_LINES=10         # how many of a failed step's own last lines are shown; keep in step with app/facilitator
+
+DEV_FLAG=''
+if [ "$#" -eq 1 ] && { [ "$1" = "--help" ] || [ "$1" = "-h" ]; }; then
+  printf 'usage: ./install.sh [--dev]\n\n'
+  printf 'Check for Claude Code or Codex and Chrome, set up a private Python\n'
+  printf 'environment for this checkout, offer the phone client (Tailscale and\n'
+  printf 'an app password), and register the command and shared agent skill.\n'
+  printf -- '--dev also installs the packages only the tests need, locked to the\n'
+  printf 'versions in app/tests/package-lock.json; it needs node and npm.\n'
+  exit 0
+elif [ "$#" -eq 1 ] && [ "$1" = "--dev" ]; then
+  DEV_FLAG=1
+elif [ "$#" -gt 0 ]; then
+  printf '\n⚠ Unknown option or argument: %s.\n  usage: ./install.sh [--dev]\n' "$*" >&2
   exit 2
 fi
 
-banner() {
-  python3 - <<'PY'
-import sys
-word = 'FACILITATOR'
-glyphs = {
-'F':['█████','█    ','████ ','█    ','█    '],
-'A':['█████','█   █','█████','█   █','█   █'],
-'C':['█████','█    ','█    ','█    ','█████'],
-'I':['█████','  █  ','  █  ','  █  ','█████'],
-'L':['█    ','█    ','█    ','█    ','█████'],
-'T':['█████','  █  ','  █  ','  █  ','  █  '],
-'O':['█████','█   █','█   █','█   █','█████'],
-'R':['████ ','█   █','████ ','█  █ ','█   █']}
-rows = [' '.join(glyphs[c][n] for c in word) for n in range(5)]
-for row in rows:
-    out = ''
-    for i, ch in enumerate(row):
-        t = i/max(len(row)-1, 1)
-        r,g,b = int(190+55*t),int(55+91*t),int(30+45*t)
-        out += f'\033[38;2;{r};{g};{b}m{ch}' if ch != ' ' and sys.stdout.isatty() else ch
-    print(out + ('\033[0m' if sys.stdout.isatty() else ''))
-print(' ' * (len(rows[0])-9) + 'installer')
-PY
+# The colours, banner, section titles, questions and the "Mobile app" step are
+# shared with `facilitator bridge setup`, so they live in one file.
+. "$REPO/installer-lib.sh"
+
+# stop <headline> [next step ...]: the problem, then each next step indented.
+stop() {
+  local headline="$1" line
+  shift
+  if [ "$FRESH" -eq 0 ]; then printf '\n' >&2; fi
+  printf '⚠ %s\n' "$headline" >&2
+  for line in "$@"; do
+    printf '  %s\n' "$line" >&2
+  done
+  exit 1
 }
-step() { printf '\n%s\n%s\n' "$1" '────────────────────────────────────────'; }
+
+# stop_plain <headline> [line ...]: like stop, but each line is flush left and
+# an empty one is a blank line, which splits the lines into groups.
+stop_plain() {
+  local headline="$1" line
+  shift
+  if [ "$FRESH" -eq 0 ]; then printf '\n' >&2; fi
+  printf '⚠ %s\n' "$headline" >&2
+  for line in "$@"; do
+    printf '%s\n' "$line" >&2
+  done
+  exit 1
+}
+
+# held <who> <output>: the output a failed step held back, cut to its last
+# HELD_LINES lines with colour codes, progress redraws and blank lines taken
+# out, put in HELD as lines for stop to show under the headline: one naming
+# whose they are, then each one indented. HELD is empty when it printed nothing.
+held() {
+  local line
+  HELD=()
+  while IFS= read -r line; do
+    HELD+=("  $line")
+  done < <(printf '%s\n' "$2" \
+    | LC_ALL=C sed -e $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' -e $'s/\r$//' -e $'s/.*\r//' -e '/^[[:space:]]*$/d' \
+    | tail -n "$HELD_LINES")
+  if [ "${#HELD[@]}" -gt 0 ]; then
+    HELD=("Last lines from $1:" "${HELD[@]}")
+  fi
+}
+
+# Chrome is looked up by asking macOS, never by reading the Applications
+# folder. Spotlight answers first; Launch Services answers when Spotlight does
+# not know, and only a Chrome that Spotlight missed can make it reveal itself
+# in Finder.
+chrome_known() {
+  local found
+  found="$(mdfind "kMDItemCFBundleIdentifier == 'com.google.Chrome'" 2>/dev/null)" || found=''
+  if [ -n "$found" ]; then
+    return 0
+  fi
+  open -Ra 'Google Chrome' >/dev/null 2>&1
+}
+
+# python3 on PATH that is new enough to run the setup, which the Python Apple
+# ships is. The board itself and its app password run on the Python
+# $MANAGED_PYTHON in .venv, which uv provides. The stub macOS keeps in
+# /usr/bin opens a dialog asking to install developer tools when it is run
+# without them, so it is not run in that case.
+usable_python3() {
+  local found
+  found="$(command -v python3)" || return 1
+  if [ "$found" = /usr/bin/python3 ] && [ "$(uname -s)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then
+    return 1
+  fi
+  "$found" -c "import sys; sys.exit(0 if sys.version_info >= (${MIN_PYTHON/./, }) else 1)" >/dev/null 2>&1
+}
+
+find_uv() {
+  local candidate
+  if command -v uv >/dev/null 2>&1; then
+    command -v uv
+    return 0
+  fi
+  for candidate in "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# sha256_of <file>: the file's SHA-256 as lowercase hex, from shasum (macOS)
+# or sha256sum; fails when neither is here.
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    return 1
+  fi
+}
+
+# Install uv with uv's own installer from astral.sh, the only way this setup
+# installs it, for exactly UV_PIN and told not to touch any shell profile.
+# That installer runs only when the file that came back has UV_INSTALL_SHA256.
+# It checks what it downloads against the fingerprints it carries only when a
+# sha256sum command exists, and macOS has shasum instead, so one is put first
+# on PATH for it. Under Rosetta it asks the Mac, not uname, and installs the
+# uv built for Apple silicon.
+install_uv() {
+  local dir file got out status=0
+  command -v curl >/dev/null 2>&1 || stop 'curl is needed to fetch the uv installer.' 'Install uv yourself, then run ./install.sh again.'
+  if ! command -v shasum >/dev/null 2>&1 && ! command -v sha256sum >/dev/null 2>&1; then
+    stop 'Cannot check what the uv installer downloads: neither sha256sum nor shasum is here.' 'Nothing was run. Install uv yourself, then run ./install.sh again.'
+  fi
+  say 'uv is not installed. Installing it with the astral.sh installer'
+  say 'into your home.'
+  dir="$(mktemp -d 2>/dev/null)" || stop 'Could not make a folder for the uv installer.' 'Install uv yourself, then run ./install.sh again.'
+  file="$dir/install.sh"
+  # curl's own error is held back and shown only if it fails
+  if ! out="$(curl --proto '=https' --tlsv1.2 -LsSf "$UV_INSTALL_URL" -o "$file" 2>&1)" || [ ! -s "$file" ]; then
+    rm -rf "$dir"
+    held curl "$out"
+    stop 'Could not download the uv installer.' ${HELD[@]+"${HELD[@]}"} 'Check the internet connection, then run ./install.sh again.'
+  fi
+  got="$(sha256_of "$file")" || got=''
+  if [ "$got" != "$UV_INSTALL_SHA256" ]; then
+    rm -rf "$dir"
+    stop 'The uv installer from astral.sh is not the one this checkout expects.' 'Nothing was run. Install uv yourself, then run ./install.sh again.'
+  fi
+  mkdir "$dir/bin"
+  if ! command -v sha256sum >/dev/null 2>&1; then
+    printf '#!/bin/sh\nexec %q -a 256 "$@"\n' "$(command -v shasum)" > "$dir/bin/sha256sum"
+    chmod +x "$dir/bin/sha256sum"
+  fi
+  # its own progress lines are held back and shown only if it fails
+  out="$(PATH="$dir/bin:$PATH" UV_NO_MODIFY_PATH=1 sh "$file" 2>&1)" || status=$?
+  rm -rf "$dir"
+  if [ "$status" -ne 0 ]; then
+    held 'the uv installer' "$out"
+    stop 'The uv installer did not finish.' ${HELD[@]+"${HELD[@]}"} 'Install uv yourself, then run ./install.sh again.'
+  fi
+}
+
+# uv_new_enough <uv>: whether that uv is UV_MIN or newer, which it has to be to
+# install Python $MANAGED_PYTHON. UV_VERSION ends up naming what it said.
+uv_new_enough() {
+  local have want i
+  read -r _ UV_VERSION _ <<< "$("$1" --version 2>/dev/null)" || UV_VERSION=''
+  IFS=. read -r -a have <<< "$UV_VERSION"
+  IFS=. read -r -a want <<< "$UV_MIN"
+  for i in 0 1 2; do
+    have[i]="${have[i]:-}"
+    have[i]="${have[i]%%[!0-9]*}"
+    [ -n "${have[i]}" ] || return 1
+    if (( 10#${have[i]} > 10#${want[i]} )); then return 0; fi
+    if (( 10#${have[i]} < 10#${want[i]} )); then return 1; fi
+  done
+  return 0
+}
+
+# No python3 that is new enough: get uv, then a Python of uv's own. PY ends up
+# naming it. Nothing goes into the user's Python.
+bootstrap_python() {
+  local uv out found=1
+  say "No Python this setup can use was found (it needs $MIN_PYTHON or newer)."
+  say 'uv will provide one for the private environment.'
+  if ! uv="$(find_uv)"; then
+    found=0
+    install_uv
+    uv="$(find_uv)" || stop 'uv is installed but still not found.' 'Open a new shell so it is on PATH, then run ./install.sh again.'
+  fi
+  if ! uv_new_enough "$uv"; then
+    local which="uv $UV_VERSION"
+    [ -n "$UV_VERSION" ] || which="The uv at $uv, whose version could not be read,"
+    stop "$which is too old to install Python $MANAGED_PYTHON: upgrade it to $UV_MIN or newer (uv self update), then run ./install.sh again."
+  fi
+  if [ "$found" -eq 0 ]; then
+    ok 'uv installed.'
+    export FACILITATOR_UV_REPORTED=1
+  fi
+  # uv's own progress lines are held back and shown only if it fails
+  if ! out="$("$uv" python install --no-bin "$MANAGED_PYTHON" 2>&1)"; then
+    held uv "$out"
+    stop 'uv could not install Python.' ${HELD[@]+"${HELD[@]}"} 'See the output above, then run ./install.sh again.'
+  fi
+  PY="$("$uv" python find --managed-python "$MANAGED_PYTHON" 2>/dev/null)" || PY=''
+  [ -n "$PY" ] && [ -x "$PY" ] || stop 'uv installed Python but it was not found.' 'Run ./install.sh again.'
+}
+
+# Fails, and says so, before anything is changed, when the command or a skill
+# location is already taken by something else.
+preflight() {
+  local out
+  if ! out="$("$PY" "$REPO/shell_integration.py" preflight 2>&1)"; then
+    printf '\n%s\n' "$out" >&2
+    exit 1
+  fi
+}
 
 banner
-step '1. Check the command and skill locations'
-python3 "$REPO/shell_integration.py" preflight
-step '2. Set up the board and dependencies'
-FACILITATOR_INTERNAL_INSTALL=1 python3 "$REPO/facilitator" _install
-step '3. Create the phone app password'
-FACILITATOR_INTERNAL_INSTALL=1 python3 "$REPO/facilitator" _password-setup
-step '4. Add the facilitator command and agent skill'
-python3 "$REPO/shell_integration.py" install
-printf '\nInstalled. Run: facilitator run\nAgent onboarding: /facilitator onboard (Claude Code) or $facilitator onboard (Codex)\n'
+
+section '1. Claude Code or Codex'
+agent_found=0
+if command -v claude >/dev/null 2>&1; then
+  ok 'Claude Code found.'
+  agent_found=1
+fi
+if command -v codex >/dev/null 2>&1; then
+  ok 'Codex found.'
+  agent_found=1
+fi
+if [ "$agent_found" -eq 0 ]; then
+  stop_plain 'Neither Claude Code nor Codex was found.' \
+    '' \
+    'Facilitator needs at least one of them. Install one:' \
+    "Claude Code: $CLAUDE_URL" \
+    "Codex: $CODEX_URL" \
+    '' \
+    'Then run ./install.sh again. Nothing was changed.'
+fi
+
+section '2. Chrome'
+if chrome_known; then
+  ok 'Chrome found.'
+else
+  stop_plain 'Chrome was not found.' \
+    '' \
+    'Facilitator is meant to run as its own Chrome app window, not in a' \
+    'browser tab. Install Chrome:' \
+    "$CHROME_URL" \
+    '' \
+    'Then run ./install.sh again. Nothing was changed.'
+fi
+
+PY=''
+if usable_python3; then
+  PY=python3
+  preflight
+fi
+
+section '3. Python'
+say 'Setup installs what Facilitator needs when it is missing.'
+printf '\n'
+FRESH=1
+if [ -z "$PY" ]; then
+  bootstrap_python
+  preflight
+fi
+FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install ${DEV_FLAG:+--dev}
+
+mobile_app
+
+# Says Chrome's graphics acceleration is on, or when it is off offers to turn
+# it on. Leaving it as it is never stops the install.
+FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _chrome-acceleration || true
+
+printf '\n'
+if out="$("$PY" "$REPO/shell_integration.py" install --quiet 2>&1)"; then
+  ok 'facilitator command and agent skill installed'
+  if [ -n "$out" ]; then printf '%s\n' "$out"; fi
+else
+  printf '%s\n' "$out" >&2
+  exit 1
+fi
+
+printf '\n%s✦%s Facilitator is installed!\n\n' "$GREEN" "$RESET"
+printf '%sNext steps:%s\n\n' "$BOLD" "$RESET"
+printf '%s1.%s Start the board: facilitator run\n' "$BOLD" "$RESET"
+printf '%s2.%s Complete the quick onboarding to start using the Facilitator!\n\n' "$BOLD" "$RESET"

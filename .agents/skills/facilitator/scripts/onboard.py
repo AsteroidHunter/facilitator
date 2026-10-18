@@ -12,16 +12,25 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[4]
-RUNBOOK = REPO / "RUNBOOK.md"
+RUNBOOK = REPO / "app" / "RUNBOOK.md"
+LISTEN_SECONDS = 420
+CLIENT_SLACK = 10
 
 
 def output(status, **fields):
     print(json.dumps({"status": status, **fields}, ensure_ascii=False))
 
 
+def config_file():
+    """data/run.config.json; the checkout's top until the update has moved
+    the board's files into data/."""
+    moved = REPO / "data" / "run.config.json"
+    return moved if moved.exists() else REPO / "run.config.json"
+
+
 def port():
     try:
-        value = json.loads((REPO / "run.config.json").read_text()).get("port", 8877)
+        value = json.loads(config_file().read_text()).get("port", 8877)
         number = int(value)
         if 1 <= number <= 65535:
             return number
@@ -121,10 +130,6 @@ def inspect(args):
         output("claim_held", box=state["busy"][owner], **common)
     elif state["listening"].get(owner) or state["listenerGap"].get(owner, 1e9) < 60:
         output("listener_present", **common)
-    elif state.get("end"):
-        output("ended", **common)
-    elif state.get("paused"):
-        output("paused", **common)
     else:
         output("ready", **common)
 
@@ -146,7 +151,7 @@ def wait(args):
         return
     query = urllib.parse.urlencode({"owner": owner, "timeout": args.timeout, "agent": args.agent})
     try:
-        claim = request("GET", f"/wait?{query}", timeout=args.timeout + 10)
+        claim = request("GET", f"/wait?{query}", timeout=args.timeout + CLIENT_SLACK)
         if not isinstance(claim, dict):
             output("protocol_error", detail="invalid wait response")
             return
@@ -159,8 +164,8 @@ def wait(args):
                 return
             claim.pop("ack", None)
             output("claim", owner=owner, **claim)
-        elif claim.get("idle") or claim.get("paused") or claim.get("end"):
-            output("idle" if claim.get("idle") else "paused" if claim.get("paused") else "ended", owner=owner)
+        elif claim.get("idle"):
+            output("idle", owner=owner)
         else:
             output("protocol_error", detail="wait response has no claim or state")
     except (OSError, ValueError, urllib.error.HTTPError) as problem:
@@ -177,8 +182,10 @@ def main():
     wait_parser = commands.add_parser("wait", help="receive and immediately confirm one claim")
     wait_parser.add_argument("--owner", required=True)
     wait_parser.add_argument("--agent", default="agent")
-    wait_parser.add_argument("--timeout", type=int, choices=range(1, 541), default=50,
-                             metavar="SECONDS")
+    wait_parser.add_argument("--timeout", type=int, choices=range(1, 541), default=LISTEN_SECONDS,
+                             metavar="SECONDS",
+                             help=f"seconds to listen in one request, 1 to 540 (default {LISTEN_SECONDS}, "
+                                  f"7 minutes); the client deadline is {CLIENT_SLACK} seconds longer")
     args = parser.parse_args()
     (inspect if args.command == "inspect" else wait)(args)
 
