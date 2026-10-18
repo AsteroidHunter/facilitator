@@ -124,6 +124,29 @@
     }
   }
 
+  // the panel's new size from the engine, for a page that nobody sees: such a page
+  // is not told its size until it is drawn again, so the screen's box is taken to
+  // grow by what the panel grew (the tab bar and the margins stay put), and the
+  // cells are counted as the fit addon counts them. a page on screen fits itself
+  function fitTo(tab, width, height) {
+    if (!tab || !tab.opened || tab.lane !== shown || !tab.el.classList.contains("shown")) return;
+    if (!(width > 0 && height > 0) || (width === innerWidth && height === innerHeight)) {
+      refit(tab);
+      return;
+    }
+    const cell = tab.term._core._renderService.dimensions.css.cell;   // what the fit addon reads
+    if (!cell.width || !cell.height) return;
+    const box = getComputedStyle(tab.el);
+    const ruler = tab.term.options.scrollback === 0 ? 0 : (tab.term.options.overviewRuler || {}).width || 14;
+    const cols = Math.max(2, Math.floor((parseInt(box.width) + width - innerWidth - ruler) / cell.width));
+    const rows = Math.max(1, Math.floor((parseInt(box.height) + height - innerHeight) / cell.height));
+    if (cols === tab.term.cols && rows === tab.term.rows) return;
+    tab.term.resize(cols, rows);
+    tab.cols = cols;
+    tab.rows = rows;
+    if (tab.id !== null && !tab.ended) bridge.resize(tab.id, cols, rows);
+  }
+
   function select(tab) {
     const g = groups.get(tab.lane);
     if (!g || !g.tabs.includes(tab)) return;
@@ -280,7 +303,7 @@
     else if (g.active) select(g.active);
   }
 
-  function run(name) {
+  function run(name, message = {}) {
     const g = shown ? groups.get(shown) : null;
     const tab = g ? g.active : null;
     if (name === "new-tab") newTab(shown);
@@ -294,6 +317,9 @@
     else if (name === "font-reset") setFont(FONT_SIZE);
     else if (name === "toggle") bridge.hide();   // drawn only while shown, so here the key hides it
     else if (name === "shown") ensureTab();
+    // the engine moved or sized the panel: a page nobody sees draws no frames, so its
+    // resize observer waits, while the shell should have its new size at once
+    else if (name === "fit") fitTo(activeTab(), message.width, message.height);
     else if (/^select-[1-9]$/.test(name) && g && g.tabs.length) {
       // Command+9 is the last tab, as in Safari and Terminal
       const n = Number(name.slice(7));
@@ -332,7 +358,7 @@
         label(tab);
       }
     } else if (message.type === "command" && typeof message.name === "string") {
-      run(message.name);
+      run(message.name, message);
     }
   });
 
@@ -380,7 +406,7 @@
   };
   window.facilitatorTerminalPage = {
     state: () => ({
-      shown, fontSize, fontFamily,
+      shown, fontSize, fontFamily, viewport: [innerWidth, innerHeight], visibility: document.visibilityState,
       groups: [...groups.values()].map(g => ({
         lane: g.lane, name: g.name, folder: g.folder,
         tabs: g.tabs.map(t => ({ id: t.id, folder: t.folder, process: t.process, active: t === g.active,

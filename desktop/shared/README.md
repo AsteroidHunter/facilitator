@@ -439,9 +439,12 @@ Messages to the page: `{type: "data", id, data}`, `{type: "exit", id, code, sign
 `{type: "project", lane, name, folder, visible}` (the board's shown lane, sent when it
 changes and whenever the panel shows; `visible` starts the lane's first shell),
 `{type: "title", id, process}` (the shell's foreground process) and
-`{type: "command", name}` with a name from `keys.js` or `shown` (the panel was just
+`{type: "command", name}` with a name from `keys.js`, `shown` (the panel was just
 shown: the shown lane gets a shell if it has none, and the active tab is fitted and
-focused).
+focused) or `fit` with the panel's new `width` and `height` in points (the engine
+moved or sized the panel: the active tab is fitted at once, since a page nobody sees
+is not told its new size and its resize observer waits; without the two numbers the
+page measures itself).
 
 What the page does: a tab per shell; a shell that exits with status 0 closes its tab,
 any other exit leaves "[Process completed]"; the last tab of the shown project closing
