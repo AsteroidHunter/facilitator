@@ -12,7 +12,10 @@ A fixture is <system temp>/facilitator-app-fixture-XXXXXXXX/ and holds:
                             app/tools/, desktop/, .github/ and .agents/) with the
                             Tailscale app fallback of app/server.py and of
                             app/facilitator pointed at a path that does not exist,
-                            and data/ beside app/ holding a synthetic run.config.json,
+                            the board's Open in browser writing to the open log
+                            instead of opening Chrome, the command never opening
+                            or asking Chrome, and data/ beside app/ holding a
+                            synthetic run.config.json,
                             seed.json and profile.json, and .venv linked to the
                             worktree's own data/.venv
     fakebin/tailscale       the fake of app/tests/resp-harness.cjs, which also notes each call
@@ -70,6 +73,18 @@ TOKEN_DAYS = 30
 
 TS_ANCHOR = 'TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"'
 TS_PATCH = 'TAILSCALE_APP = os.environ.get("FACILITATOR_FAKE_TAILSCALE_APP", "/nonexistent/tailscale")'
+# no fixture ever opens or asks Chrome. the board's Open in browser (the link menu,
+# the magic box's open-the-site square) writes its address to the run's open log
+# instead, as the apps' own open outside does, and fails when there is no such log;
+# the fixture's command never starts a Chrome window nor asks Chrome which it shows
+OPEN_ANCHOR = '["/usr/bin/open", "-na", "Google Chrome", "--args",'
+OPEN_PATCH = ('["/bin/sh", "-c", \'printf "%s\\\\n" "$3" >> "$FACILITATOR_APP_OPEN_LOG"\', '
+              '"open-in-browser", "--args",')
+APP_ANCHOR = 'command = ["open", "-na", "Google Chrome", "--args", f"--app={url}"]'
+APP_PATCH = ('command = ["/bin/sh", "-c", \'printf "%s\\\\n" "$2" >> "$FACILITATOR_APP_OPEN_LOG"\', '
+             '"open-app", "--args", f"--app={url}"]')
+ASK_ANCHOR = 'osascript = shutil.which("osascript")'
+ASK_PATCH = 'osascript = None   # a fixture never asks Chrome'
 
 # the stub of app/tests/resp-harness.cjs, plus one line per call into the fixture's
 # own marker, so a run can show the fake was what the server reached
@@ -209,6 +224,16 @@ def patch_once(text, anchor, patch, what):
     return patched
 
 
+def patch_all(text, anchor, patch, what):
+    """Every occurrence of the anchor, which must be there at least once."""
+    if anchor not in text:
+        raise FixtureError(f"{what}: the anchor {anchor!r} moved; the fixture cannot be made safely")
+    patched = text.replace(anchor, patch)
+    if anchor in patched:
+        raise FixtureError(f"{what}: the patch did not take")
+    return patched
+
+
 def build(port=None):
     """Make one fixture and return its description (the printed JSON)."""
     venv = WORKTREE / "data" / ".venv"
@@ -237,9 +262,13 @@ def _fill(root, port, venv):
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
 
-    for name in ("server.py", "facilitator"):
-        code = board / "app" / name
-        code.write_text(patch_once(code.read_text(), TS_ANCHOR, TS_PATCH, f"app/{name}"))
+    server = board / "app" / "server.py"
+    text = patch_once(server.read_text(), TS_ANCHOR, TS_PATCH, "app/server.py")
+    server.write_text(patch_once(text, OPEN_ANCHOR, OPEN_PATCH, "app/server.py"))
+    cli = board / "app" / "facilitator"
+    text = patch_once(cli.read_text(), TS_ANCHOR, TS_PATCH, "app/facilitator")
+    text = patch_once(text, APP_ANCHOR, APP_PATCH, "app/facilitator")
+    cli.write_text(patch_all(text, ASK_ANCHOR, ASK_PATCH, "app/facilitator"))
     # data/ is private to this account, as the server makes it (app/server.py)
     data = board / "data"
     data.mkdir(mode=0o700)

@@ -1,6 +1,7 @@
-"""The board guard's cases G1 to G20 (root plan, Testing Strategy), and G21 to G28 for
+"""The board guard's cases G1 to G20 (root plan, Testing Strategy), G21 to G28 for
 what the board learned since: its folder layout, a stop someone asked for, a board
-on another pair, its own log folder and level, and the phone link.
+on another pair, its own log folder and level, and the phone link; and G29 for the
+fixture's own promise that nothing in it opens or asks Chrome.
 
 Each case builds its own fixture board on a free port pair (never 8877), starts the
 guard the way an app does, reads its events, and removes the fixture afterwards.
@@ -26,6 +27,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
@@ -909,6 +911,38 @@ class BoardGuardCases(Case):
         self.assertIsNotNone(get_state(info["port"]))
         run.send("quit")
         self.expect_graceful_stop(info, run, pid)
+
+    def test_g29_fixture_never_opens_chrome(self):
+        # the fixture's own safety, not the guard's: the board's Open in browser
+        # writes to the run's open log, and fails without one; the command neither
+        # opens a Chrome window nor asks Chrome which pages it shows
+        info = self.fixture()
+        server = fixtures.start_server(info)
+        self.popens.append(server)
+        origin = f"http://127.0.0.1:{info['port']}"
+        req = urllib.request.Request(origin + "/open-in-browser", data=b"https://example.com/fixture-open",
+                                     method="POST", headers={"Origin": origin, "Content-Type": "text/plain"})
+        with urllib.request.urlopen(req, timeout=10) as got:
+            self.assertEqual(got.status, 200)
+        open_log = Path(info["fixture"]) / "open-log.txt"
+        self.assertEqual(open_log.read_text().splitlines(), ["https://example.com/fixture-open"])
+        said = self.run_cli(info, [
+            f"cli.open_app({{'port': {info['port']}}}, False)",
+            "print(json.dumps({'pages': cli.chrome_page_urls(), 'windows': cli.chrome_windows()}))",
+        ])
+        self.assertEqual(said, {"pages": None, "windows": None})
+        self.assertEqual(open_log.read_text().splitlines()[-1], f"--app={origin}")
+        self.assertTrue(fixtures.stop_server(server, info["port"]))
+        env = fixtures.server_env(info)
+        del env["FACILITATOR_APP_OPEN_LOG"]
+        server = fixtures.start_server(info, env)
+        self.popens.append(server)
+        req = urllib.request.Request(origin + "/open-in-browser", data=b"https://example.com/no-log",
+                                     method="POST", headers={"Origin": origin, "Content-Type": "text/plain"})
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(refused.exception.code, 502)
+        self.assertNotIn("no-log", open_log.read_text())
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ S17, the isolation rules, and the Testing Strategy).
 | --- | --- |
 | `board_guard.py` | the board guard: the small program each app starts, which finds, starts, joins, watches and stops the board's server |
 | `fixtures/make_fixture.py` | builds a throwaway fixture board for a test run, or the judging board, and removes it |
-| `tests/test_board_guard.py` | the guard's cases G1 to G28 and G8b |
+| `tests/test_board_guard.py` | the guard's cases G1 to G29 and G8b |
 | `probes/*.js` | the page probes and the scripted session |
 | `measure/*.py` | the measurement scripts for J2, J3, J4, J6, J9 and J11, their shared helpers, and the runner of step 7.2 |
 | `icon/make_icns.py` | builds the app icon from the board's mark into `build/facilitator.icns` |
@@ -221,8 +221,13 @@ board). Inside it:
 - `board/`: a checkout laid out as the board's own: the worktree's product files
   (what `git ls-files` lists, less `app/tests/`, `app/tools/`, `desktop/`, `.github/`
   and `.agents/`), with the `TAILSCALE_APP` line of `app/server.py` and of
-  `app/facilitator` pointed at a path that does not exist (the build fails if the
-  anchor moved), and `data/` beside `app/` holding a synthetic `run.config.json` (two
+  `app/facilitator` pointed at a path that does not exist, the board's Open in
+  browser (`/open-in-browser`, from the link menu and the magic box's open-the-site
+  square) writing its address to `FACILITATOR_APP_OPEN_LOG` instead of starting
+  Chrome, and failing when that is not set, and the command's Chrome window
+  (`open_app`) written there too and its AppleScript reads of Chrome switched off
+  (the build fails if an anchor moved), and `data/` beside `app/` holding a
+  synthetic `run.config.json` (two
   lanes, `alpha` and `beta`, whose folders are inside the fixture; `alpha` carries the
   file navigator and `beta` the image panel; `token_logs` inside the fixture;
   `log_level` info), `seed.json` (title "Fixture board", one standing card per lane),
@@ -263,13 +268,14 @@ and the measurement scripts.
 
     <worktree>/data/.venv/bin/python3 -m unittest discover -s desktop/shared/tests
 
-Twenty-nine cases, each on its own fixture, never on 8877, in about three minutes:
+Thirty cases, each on its own fixture, never on 8877, in about three minutes:
 G1 to G20 and G8b of the root's Testing Strategy (a crash, in G12 and G13, is now a SIGKILL,
 since a SIGTERM is a stop someone asked for), and G21 `facilitator stop` on a board the
 guard started, G22 a board the guard joined stopped and then Try again, G23 the board
 running on another pair, G24 the log in `data/logs` when no folder is named, owner-only,
 G25 the `error` log level, G26 a board whose files have not moved (C1), G27 the phone
-link put on through a stand-in Tailscale, and G28 the phone link that cannot go on.
+link put on through a stand-in Tailscale, G28 the phone link that cannot go on, and
+G29 the fixture's own promise that nothing in it opens or asks Chrome.
 Every case also checks that nothing but event lines reached the guard's output.
 Stand-in servers are small Python files written over the fixture's `app/server.py`.
 A case stops only what it started.
