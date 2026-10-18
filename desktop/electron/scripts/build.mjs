@@ -12,6 +12,7 @@ import { packager } from "@electron/packager";
 import { flipFuses, getCurrentFuseWire, FuseVersion, FuseV1Options } from "@electron/fuses";
 import { listPackage } from "@electron/asar";
 import { CACHE, ELECTRON_VERSION, PROJECT, WORKTREE } from "./env.mjs";
+import { stagePty } from "./pty.mjs";
 
 const NAME = "Facilitator Electron";
 const BUNDLE_ID = "local.facilitator.electron";
@@ -37,6 +38,15 @@ const VERSION = (() => {
 // pages read by chromium's own file loader, beside the archive (deviation 15)
 const PAGES = [["status", "status.html"], ["status", "status.js"], ["find", "find.html"], ["find", "find.js"]];
 const PAGE_NAMES = PAGES.map(([, name]) => name);
+// the terminal's page, the shared folder whole (terminal/ beside the archive), and
+// node-pty's runtime files (node-pty/ beside it), whose spawn-helper must stay
+// executable and whose pty.node is loaded by the main process
+const TERMINAL = path.join(SHARED, "terminal");
+const TERMINAL_FILES = ["terminal.html", "terminal.css", "terminal.js", "keys.js", "vendor/xterm.js",
+                        "vendor/xterm.css", "vendor/addon-fit.js", "vendor/LICENSE-xterm.txt"];
+const PTY_STAGE = path.join(OUT, "staging", "node-pty");
+const PTY_FILES = ["package.json", "LICENSE", "lib/index.js", "lib/unixTerminal.js", "prebuilds/darwin-arm64/pty.node",
+                   "prebuilds/darwin-arm64/spawn-helper"];
 // what the board writes in data/, never part of an app (app/data_folder.py TOP_FILES,
 // and what lives beside them)
 const BOARD_DATA = ["state.json", "transcript.jsonl", "settings.json", "profile.json", "run.config.json",
@@ -127,7 +137,8 @@ async function check(app, inspect) {
   const entries = listPackage(asar, {});
   results.asar = entries.every(e => e === "/package.json" || e === "/src" || e.startsWith("/src/")) &&
                  !entries.some(e => PAGES.some(([dir, name]) => e === `/src/${dir}/${name}`)) &&
-                 entries.includes("/src/find/find-preload.js") && entries.includes("/src/status/status-preload.js");
+                 entries.includes("/src/find/find-preload.js") && entries.includes("/src/status/status-preload.js") &&
+                 entries.includes("/src/terminal/terminal-preload.js");
   say("app.asar", { entries, only_package_json_and_src: results.asar });
   const resources = path.join(app, "Contents", "Resources");
   const baked = JSON.parse(fs.readFileSync(path.join(resources, "facilitator-app.json"), "utf8"));
@@ -136,6 +147,18 @@ async function check(app, inspect) {
   const present = Object.fromEntries(beside.map(name => [name, fs.existsSync(path.join(resources, name))]));
   results.resources = Object.values(present).every(Boolean);
   say("resources", { "facilitator-app.json": baked, port_baked: "port" in baked, ...present });
+  // the terminal's page byte for byte the shared folder's; node-pty's files there,
+  // with spawn-helper executable
+  const terminalSame = Object.fromEntries(TERMINAL_FILES.map(name => {
+    const inApp = path.join(resources, "terminal", name);
+    return [name, fs.existsSync(inApp) && sha256(fs.readFileSync(inApp)) === sha256(fs.readFileSync(path.join(TERMINAL, name)))];
+  }));
+  const ptyPresent = Object.fromEntries(PTY_FILES.map(name => [name, fs.existsSync(path.join(resources, "node-pty", name))]));
+  const helper = path.join(resources, "node-pty", "prebuilds", "darwin-arm64", "spawn-helper");
+  const helperExecutable = fs.existsSync(helper) && (fs.statSync(helper).mode & 0o111) === 0o111;
+  results.terminal = Object.values(terminalSame).every(Boolean) && Object.values(ptyPresent).every(Boolean) &&
+                     helperExecutable;
+  say("terminal", { page_same_as_shared: terminalSame, node_pty: ptyPresent, spawn_helper_executable: helperExecutable });
   // no file the board writes may travel inside an app
   const data = [];
   const walk = dir => {
@@ -187,6 +210,8 @@ async function buildTest() {
     say("make_icns.py", { status: icon.status, out: icon.out.trim() });
     if (icon.status !== 0) throw new Error("the icon could not be made");
   }
+  const pty = stagePty(PTY_STAGE, "arm64");
+  say("node-pty staged", pty);
   fs.rmSync(path.join(OUT, "packager"), { recursive: true, force: true });
   const [appDir] = await packager({
     dir: PROJECT,
@@ -203,7 +228,7 @@ async function buildTest() {
     // extra privileges fused off (E1), file:// pages are read by chromium's own file
     // loader, which cannot look inside app.asar
     extraResource: [path.join(SHARED, "board_guard.py"), path.join(SHARED, "probes", "usable.js"), bakedFile,
-                    ...PAGES.map(([dir, name]) => path.join(PROJECT, "src", dir, name))],
+                    ...PAGES.map(([dir, name]) => path.join(PROJECT, "src", dir, name)), TERMINAL, PTY_STAGE],
     extendInfo: path.join(PROJECT, "scripts", "Info.extra.plist"),
     asar: true,
     prune: true,

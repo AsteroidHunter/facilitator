@@ -5,8 +5,14 @@
 // itself, and Command+0 opens its home page (app/index.html, app/card-logic.js).
 // every accelerator carries Command, and none is a board key except the Edit items,
 // which the page sees first; Command+F is one the board leaves to the browser on
-// purpose. the click handlers come from main.js, so this file stays free of electron
-function buildMenuTemplate({ appName, fullScreen, on }) {
+// purpose. the terminal's own keys (Command+T, W, K and the tab steps) are shown on
+// the Shell menu but not registered: the terminal takes them before the page or the
+// menu sees them (terminal-panel.js), and on the board they stay the board's. View >
+// Show Terminal is Command+J, which the board leaves alone. the click handlers come
+// from main.js, so this file stays free of electron
+function buildMenuTemplate({ appName, fullScreen, terminalShown = false, on }) {
+  const shellItem = (id, label, accelerator, name, enabled = terminalShown) =>
+    ({ id, label, accelerator, registerAccelerator: false, enabled, click: () => on.terminal(name) });
   return [
     {
       label: appName,
@@ -20,6 +26,18 @@ function buildMenuTemplate({ appName, fullScreen, on }) {
         { role: "unhide" },
         { type: "separator" },
         { role: "quit", id: "quit", label: `Quit ${appName}`, accelerator: "CommandOrControl+Q" },
+      ],
+    },
+    {
+      label: "Shell",
+      submenu: [
+        shellItem("terminal-new-tab", "New Tab", "Command+T", "new-tab", true),
+        shellItem("terminal-close-tab", "Close Tab", "Command+W", "close-tab"),
+        { type: "separator" },
+        shellItem("terminal-next-tab", "Select Next Tab", "Shift+Command+]", "next-tab"),
+        shellItem("terminal-previous-tab", "Select Previous Tab", "Shift+Command+[", "previous-tab"),
+        { type: "separator" },
+        shellItem("terminal-clear", "Clear to Start", "Command+K", "clear"),
       ],
     },
     {
@@ -51,6 +69,9 @@ function buildMenuTemplate({ appName, fullScreen, on }) {
         { type: "separator" },
         { id: "board", label: "Board", click: () => on.board() },
         { id: "page-view", label: "Page view", click: () => on.pageView() },
+        { type: "separator" },
+        { id: "terminal", label: terminalShown ? "Hide Terminal" : "Show Terminal", accelerator: "Command+J",
+          click: () => on.terminal("toggle") },
         { type: "separator" },
         { id: "devtools", label: "Developer Tools", click: () => on.devTools() },
       ],

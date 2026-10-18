@@ -1,7 +1,7 @@
 // the main process of Facilitator Electron. first the browser profile, before
 // anything reads a path (root S15, S16); then the one-instance lock, which follows
-// that profile; then the menu, the board window, the board guard, the routing, the
-// permissions, the usable clock and the quit sequence
+// that profile; then the menu, the board window, the terminal panel, the board
+// guard, the routing, the permissions, the usable clock and the quit sequence
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -43,7 +43,8 @@ function run() {
   const { BoardWindow } = require("./board-window");
   const { StatusView } = require("./status-view");
   const { FindBar } = require("./find-bar");
-  const { createOpenOutside, wireBoard, wireDownloads } = require("./routing-wiring");
+  const { TerminalPanel } = require("./terminal-panel");
+  const { createOpenOutside, wireBoard, wireDownloads, attachContextMenu } = require("./routing-wiring");
   const { installPermissions } = require("./permissions");
   const { createClock } = require("./usable");
 
@@ -75,6 +76,11 @@ function run() {
   let boardWindow = null;
   let status = null;
   let findBar = null;
+  let terminal = null;
+  let terminalShown = false;
+  let lastFullScreen = false;
+  let quitConfirmed = false;        // the terminal's question before quit was answered Terminate
+  let quitAsking = false;
   let guard = null;
   let clock = null;
   let hooks = null;                 // the test-only hooks, while FACILITATOR_APP_PROFILE is set
@@ -87,10 +93,13 @@ function run() {
   const win = () => boardWindow && boardWindow.win;
 
   function setMenu(fullScreen) {
+    lastFullScreen = fullScreen;
     Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate({
       appName: app.name,
       fullScreen,
+      terminalShown,
       on: {
+        terminal: name => { if (terminal) terminal.command(name); },
         zoom: direction => boardWindow && boardWindow.zoom(direction),
         board: () => { if (origin && boardWindow.alive()) win().loadURL(origin + "/").catch(() => {}); },
         pageView: () => { if (origin && boardWindow.alive()) win().loadURL(origin + "/page").catch(() => {}); },
@@ -205,11 +214,29 @@ function run() {
 
   // quit (root S12): a blank page for at most UNLOAD_WAIT, then quit to the guard,
   // then its bye, all within APP_QUIT_WAIT; nothing else waits. the blank page is
-  // also what lets the board's own pagehide flush its layout settings first
+  // also what lets the board's own pagehide flush its layout settings first. while a
+  // terminal shell has a job running the app asks first, as Terminal.app does, and
+  // Cancel keeps it running; quitting ends every shell
   app.on("before-quit", event => {
     if (quitState === "done") return;
+    if (quitState === "running" && !quitConfirmed && terminal && terminal.shells.sessions.size) {
+      event.preventDefault();
+      if (quitAsking) return;
+      quitAsking = true;
+      terminal.confirmQuit().then(ok => {
+        quitAsking = false;
+        if (!ok) {
+          log({ kind: "quit", stage: "kept" });
+          return;
+        }
+        quitConfirmed = true;
+        app.quit();
+      }, () => { quitAsking = false; });
+      return;
+    }
     if (!guard || !guard.alive()) {
       quitState = "done";
+      if (terminal) terminal.endAllNow();
       if (boardWindow) {
         boardWindow.allowClose = true;
         boardWindow.saveNow();
@@ -231,16 +258,72 @@ function run() {
     log({ kind: "quit", stage: "unload" });
     if (clock) clock.cancel();
     if (findBar) findBar.close();
+    // noted as soon as known: the log is written by the guard, which is quitting too
+    const shellsEnded = (terminal ? terminal.endAll(deadline) : Promise.resolve(null)).then(shells => {
+      if (shells && shells.ended) log({ kind: "quit", stage: "shells", ended: shells.ended, left: shells.left });
+      return shells;
+    });
     if (boardWindow && boardWindow.alive())
       await Promise.race([win().webContents.loadURL("about:blank").catch(() => {}), delay(UNLOAD_WAIT_MS)]);
     const waiting = guard.quit(Math.max(0, deadline - Date.now()));
     if (boardWindow) boardWindow.saveNow();
+    if (terminal) terminal.save();
     session.defaultSession.flushStorageData();
-    const ended = await waiting;
+    const [ended] = await Promise.all([waiting, shellsEnded]);
     if (hooks) hooks.note({ quit: ended.bye ? "bye" : ended.exited ? "guard-exit" : ended.timedOut ? "timed-out" : "none" });
   }
 
+  // whatever ended the app, its shells are told to hang up
+  app.on("will-quit", () => { if (terminal) terminal.endAllNow(); });
+
+  // a signal is someone's own word to end the app, so the terminal does not ask, as
+  // a Mac app sent one does not; the quit sequence is the same. installed once the
+  // app is ready, after electron's own handlers, which it then stands in for
+  function takeSignals() {
+    for (const signal of ["SIGTERM", "SIGINT"]) {
+      process.on(signal, () => {
+        log({ kind: "quit", stage: "signal", signal });
+        quitConfirmed = true;
+        app.quit();
+      });
+    }
+  }
+
+  // the test channel's pictures: a page's own capture, tried again a few times when
+  // a covered window's page has no frame to give for a moment
+  async function captureOf(wc, tries) {
+    for (;;) {
+      tries.attempts += 1;
+      try {
+        return await wc.capturePage();
+      } catch (error) {
+        if (tries.attempts >= 4 || !/surface|viz/i.test(String(error && error.message))) throw error;
+        wc.invalidate();
+        await delay(250);
+      }
+    }
+  }
+
+  // pictures of views laid over a picture of the board's page, at their bounds
+  function layOver(base, over, contentWidth) {
+    const { nativeImage } = require("electron");
+    const size = base.getSize();
+    const scale = size.width / contentWidth;
+    const pixels = Buffer.from(base.toBitmap());
+    for (const { image, bounds } of over) {
+      const part = image.toBitmap();
+      const at = image.getSize();
+      const x0 = Math.round(bounds.x * scale);
+      const y0 = Math.round(bounds.y * scale);
+      const width = Math.min(at.width, size.width - x0);
+      for (let row = 0; row < at.height && y0 + row < size.height; row++)
+        part.copy(pixels, ((y0 + row) * size.width + x0) * 4, row * at.width * 4, (row * at.width + width) * 4);
+    }
+    return nativeImage.createFromBitmap(pixels, { width: size.width, height: size.height, scaleFactor: scale });
+  }
+
   app.whenReady().then(() => {
+    takeSignals();
     if (origin) installPermissions(session.defaultSession, origin);
     setMenu(false);
     boardWindow = new BoardWindow({
@@ -257,6 +340,21 @@ function run() {
     if (testRun) w.on("focus", () => { focusSeen.windowFocus += 1; });
     status = new StatusView(w);
     findBar = new FindBar(w, { log, focus: !background });
+    terminal = new TerminalPanel(w, {
+      origin: origin || "http://127.0.0.1:0",
+      log,
+      stateFile: path.join(app.getPath("userData"), "terminal-state.json"),
+      version: app.getVersion(),
+      focus: !background,
+      // a test run is answered through its test channel, never by a sheet
+      answers: testRun ? [] : null,
+      present: () => boardWindow.reopen("terminal"),
+      contextMenu: wc => attachContextMenu(w, wc),
+      onChange: shown => {
+        terminalShown = shown;
+        setMenu(lastFullScreen);
+      },
+    });
     clock = createClock({
       frame: () => (boardWindow.alive() && !w.webContents.isDestroyed() ? w.webContents.mainFrame : null),
       probe: () => usableText,
@@ -292,6 +390,7 @@ function run() {
           background: () => background,
           focusSeen: () => ({ ...focusSeen }),
           findBar: () => findBar,
+          terminal: () => terminal,
         },
         actions: {
           probe: ({ file }) => w.webContents.mainFrame.executeJavaScript(fs.readFileSync(file, "utf8")),
@@ -304,11 +403,28 @@ function run() {
             return { ok: true, t, on };
           },
           find: ({ text }) => findBar.measure(text),
-          window: ({ op }) => {
+          // the terminal panel as a person drives it: shown or hidden, a key's or a Shell
+          // item's command, words typed into the shown tab, its screen read back, the
+          // panel's height, the jobs under the shells, and an answer for the next
+          // question before a job is ended
+          terminal: async ({ op, text, name, answer, height, id, count }) => {
+            const t = Date.now();
+            if (op === "open") await terminal.show();
+            else if (op === "hide") terminal.hide();
+            else if (op === "command") await terminal.command(name);
+            else if (op === "type") return { t, typed: await terminal.pageCall("type", text) };
+            else if (op === "lines") return { t, lines: await terminal.pageCall("lines", { id: id === undefined ? null : id,
+                                                                                            count: count || 40 }) };
+            else if (op === "answer") terminal.answers.push(answer);
+            else if (op === "height") terminal.setHeight(height);
+            else if (op === "jobs") return { t, jobs: terminal.shells.runningJobs() };
+            return { t, ...(await terminal.facts()) };
+          },
+          window: ({ op, width, height }) => {
             const t = Date.now();
             // show is showInactive: a test never makes the app the active one
             if (op) ({ minimize: () => w.minimize(), restore: () => w.restore(), hide: () => w.hide(),
-                       show: () => w.showInactive() })[op]();
+                       show: () => w.showInactive(), size: () => w.setContentSize(width, height) })[op]();
             return { t, op: op || null, id: Number((/^window:(\d+):/.exec(w.getMediaSourceId()) || [])[1]) || null,
                      bounds: w.getBounds(), content: w.getContentSize(), min: w.getMinimumSize(),
                      visible: w.isVisible(), minimized: w.isMinimized(), background, focusSeen: { ...focusSeen },
@@ -316,13 +432,22 @@ function run() {
                      frames: w.webContents.mainFrame.framesInSubtree.slice(1).map(f => f.url) };
           },
           quitMenu: () => Menu.sendActionToFirstResponder("terminate:"),
+          // view: find or terminal for that page alone; window for the board's page with
+          // the terminal laid over it where it lies, as the window shows them
           capture: async ({ path: png, view }) => {
-            const found = view === "find" ? findBar.webContents() : null;
-            if (view === "find" && !found) throw new Error("the find field is not open");
-            const wc = found || status.webContents() || w.webContents;
-            const image = await wc.capturePage();
+            const tries = { attempts: 0 };
+            if (view === "window") {
+              const image = await captureOf(w.webContents, tries);
+              const shown = terminal.visible ? terminal.webContents() : null;
+              const over = shown ? [{ image: await captureOf(shown, tries), bounds: terminal.view.getBounds() }] : [];
+              fs.writeFileSync(png, layOver(image, over, w.getContentSize()[0]).toPNG());
+              return { ok: true, path: png, attempts: tries.attempts, terminal: !!shown };
+            }
+            const found = view === "find" ? findBar.webContents() : view === "terminal" ? terminal.webContents() : null;
+            if (view && !found) throw new Error(`the ${view === "find" ? "find field" : "terminal"} is not open`);
+            const image = await captureOf(found || status.webContents() || w.webContents, tries);
             fs.writeFileSync(png, image.toPNG());
-            return { ok: true, path: png };
+            return { ok: true, path: png, attempts: tries.attempts };
           },
         },
       });

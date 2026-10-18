@@ -8,12 +8,44 @@
 // whether the app or the window ever took the focus, after an op when one is named:
 // minimize, restore, hide or show (shown without activating the app). the driver
 // cannot read a page's visibility: once attached it emulates a focused page, which
-// chromium keeps counted as shown, so visibility is read through this channel
+// chromium keeps counted as shown, so visibility is read through this channel.
+// terminal drives the terminal panel as a person would (terminal-panel.js), and
+// answers its facts: the panel, its shells and the page's tabs
 const path = require("node:path");
 
 const VERBS = new Set(["probe", "close-window", "reopen", "reload", "quit-menu", "capture", "full-screen", "find",
-                       "window"]);
-const WINDOW_OPS = new Set(["minimize", "restore", "hide", "show"]);
+                       "window", "terminal"]);
+const WINDOW_OPS = new Set(["minimize", "restore", "hide", "show", "size"]);
+const TERMINAL_OPS = new Set(["state", "open", "hide", "command", "type", "lines", "answer", "height", "jobs"]);
+const TERMINAL_COMMANDS = new Set(["toggle", "new-tab", "close-tab", "clear", "select-all", "next-tab",
+  "previous-tab", "font-bigger", "font-smaller", "font-reset", "select-1", "select-2", "select-3", "select-4",
+  "select-5", "select-6", "select-7", "select-8", "select-9"]);
+const TYPE_MAX = 4096;
+const whole = (n, least, most) => Number.isInteger(n) && n >= least && n <= most;
+
+function parseTerminal(c) {
+  if (!TERMINAL_OPS.has(c.op)) return { error: "terminal's op is " + [...TERMINAL_OPS].join(", ") };
+  const out = { verb: "terminal", op: c.op };
+  if (c.op === "command") {
+    if (!TERMINAL_COMMANDS.has(c.name)) return { error: "terminal command needs a known name" };
+    out.name = c.name;
+  } else if (c.op === "type") {
+    if (typeof c.text !== "string" || !c.text || c.text.length > TYPE_MAX) return { error: "terminal type needs text" };
+    out.text = c.text;
+  } else if (c.op === "lines") {
+    if (c.id !== undefined && !whole(c.id, 1, 1e9)) return { error: "terminal lines' id is a shell's" };
+    if (c.count !== undefined && !whole(c.count, 1, 10000)) return { error: "terminal lines' count is 1 to 10000" };
+    if (c.id !== undefined) out.id = c.id;
+    if (c.count !== undefined) out.count = c.count;
+  } else if (c.op === "answer") {
+    if (c.answer !== "terminate" && c.answer !== "cancel") return { error: "terminal answer is terminate or cancel" };
+    out.answer = c.answer;
+  } else if (c.op === "height") {
+    if (!whole(c.height, 1, 10000)) return { error: "terminal height needs points" };
+    out.height = c.height;
+  }
+  return out;
+}
 
 function parseCommand(text) {
   let c;
@@ -31,8 +63,10 @@ function parseCommand(text) {
   if (c.do === "capture") {
     if (typeof c.path !== "string" || !path.isAbsolute(c.path) || !c.path.endsWith(".png"))
       return { error: "capture needs an absolute .png path" };
-    // which page: the one on top (the default), or the find field's own
-    if (c.view !== undefined && c.view !== "find") return { error: "capture's view is find or none" };
+    // which page: the one on top (the default), the find field's own, the terminal's,
+    // or the window's (the board's with the terminal laid over it)
+    if (c.view !== undefined && !["find", "terminal", "window"].includes(c.view))
+      return { error: "capture's view is find, terminal, window or none" };
     return c.view ? { verb: "capture", path: c.path, view: c.view } : { verb: "capture", path: c.path };
   }
   if (c.do === "full-screen") {
@@ -45,10 +79,15 @@ function parseCommand(text) {
   }
   if (c.do === "window") {
     if (c.op === undefined) return { verb: "window" };
-    if (!WINDOW_OPS.has(c.op)) return { error: "window's op is minimize, restore, hide or show" };
+    if (!WINDOW_OPS.has(c.op)) return { error: "window's op is minimize, restore, hide, show or size" };
+    if (c.op === "size") {
+      if (!whole(c.width, 1, 20000) || !whole(c.height, 1, 20000)) return { error: "window size needs a width and height" };
+      return { verb: "window", op: "size", width: c.width, height: c.height };
+    }
     return { verb: "window", op: c.op };
   }
+  if (c.do === "terminal") return parseTerminal(c);
   return { verb: c.do };
 }
 
-module.exports = { parseCommand, VERBS, WINDOW_OPS };
+module.exports = { parseCommand, VERBS, WINDOW_OPS, TERMINAL_OPS, TERMINAL_COMMANDS };

@@ -1,13 +1,15 @@
 // step 4.14: the menu is exactly E8's items and accelerators, as the board's own
-// keys left them, every accelerator carries Command, the zoom items are the app's
-// own and keyless, and no accelerator is a board key except the Edit items S8
-// allows; the right-click menu's shapes
+// keys left them, with the terminal's (View > Show Terminal and the Shell menu),
+// every accelerator carries Command, the zoom items are the app's own and keyless,
+// and no registered accelerator is a board key except the Edit items S8 allows: the
+// Shell menu's keys are shown only, since the terminal takes them itself; the
+// right-click menu's shapes
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { buildMenuTemplate, flatten } = require("../../src/pure/menu-template");
 const { contextMenuItems } = require("../../src/pure/context-menu");
 
-const on = { zoom: () => {}, board: () => {}, pageView: () => {}, find: () => {}, devTools: () => {} };
+const on = { zoom: () => {}, board: () => {}, pageView: () => {}, find: () => {}, devTools: () => {}, terminal: () => {} };
 const template = buildMenuTemplate({ appName: "Facilitator Electron", fullScreen: false, on });
 const items = flatten(template);
 
@@ -43,6 +45,11 @@ test("the menu holds exactly E8's items and accelerators", () => {
     ["Facilitator Electron", "hideOthers", "Command+Alt+H"],
     ["Facilitator Electron", "unhide", null],
     ["Facilitator Electron", "quit", "CommandOrControl+Q"],
+    ["Shell", "New Tab", "Command+T"],
+    ["Shell", "Close Tab", "Command+W"],
+    ["Shell", "Select Next Tab", "Shift+Command+]"],
+    ["Shell", "Select Previous Tab", "Shift+Command+["],
+    ["Shell", "Clear to Start", "Command+K"],
     ["Edit", "undo", "CommandOrControl+Z"],
     ["Edit", "redo", "Shift+CommandOrControl+Z"],
     ["Edit", "cut", "CommandOrControl+X"],
@@ -58,14 +65,34 @@ test("the menu holds exactly E8's items and accelerators", () => {
     ["View", "togglefullscreen", "Control+Command+F"],
     ["View", "Board", null],
     ["View", "Page view", null],
+    ["View", "Show Terminal", "Command+J"],
     ["View", "Developer Tools", null],
     ["Window", "minimize", "CommandOrControl+M"],
     ["Window", "zoom", null],
     ["Window", "close", "CommandOrControl+W"],
     ["Window", "front", null],
   ]);
-  assert.deepEqual(template.map(m => m.label), ["Facilitator Electron", "Edit", "View", "Window"]);
-  assert.equal(template[3].role, "window");
+  assert.deepEqual(template.map(m => m.label), ["Facilitator Electron", "Shell", "Edit", "View", "Window"]);
+  assert.equal(template[4].role, "window");
+});
+
+test("the terminal's items: Show or Hide Terminal, and the Shell menu, its keys shown and not registered", () => {
+  const asked = [];
+  const shown = flatten(buildMenuTemplate({ appName: "X", fullScreen: false, terminalShown: true,
+                                            on: { ...on, terminal: name => asked.push(name) } }));
+  assert.equal(items.find(i => i.id === "terminal").label, "Show Terminal");
+  assert.equal(shown.find(i => i.id === "terminal").label, "Hide Terminal");
+  assert.equal(shown.find(i => i.id === "terminal").registerAccelerator, undefined, "Command+J is registered");
+  const shell = shown.filter(i => i.menu === "Shell");
+  for (const i of shell) {
+    assert.equal(i.registerAccelerator, false, i.label);
+    assert.equal(i.enabled, true, i.label);
+    i.click();
+  }
+  shown.find(i => i.id === "terminal").click();
+  assert.deepEqual(asked, ["new-tab", "close-tab", "next-tab", "previous-tab", "clear", "toggle"]);
+  // with the panel hidden only New Tab, which shows it, is on
+  assert.deepEqual(items.filter(i => i.menu === "Shell").map(i => i.enabled), [true, false, false, false, false]);
 });
 
 test("every accelerator carries Command, and the zoom items are keyless, not roles", () => {
@@ -87,20 +114,23 @@ test("every accelerator carries Command, and the zoom items are keyless, not rol
     assert.equal(items.find(i => i.role === role).registerAccelerator, false, role);
 });
 
-test("no accelerator is a board key, apart from the Edit items S8 allows", () => {
+test("no registered accelerator is a board key, apart from the Edit items S8 allows", () => {
   const board = new Set(BOARD_KEYS.map(norm));
-  for (const i of items.filter(i => i.accelerator)) {
+  for (const i of items.filter(i => i.accelerator && i.registerAccelerator !== false)) {
     if (EDIT_ALLOWED.has(i.accelerator)) continue;
     assert.ok(!board.has(norm(i.accelerator)), `${i.accelerator} is a board key`);
   }
+  // the keys shown and not registered are the Edit items' and the Shell menu's only
+  for (const i of items.filter(i => i.registerAccelerator === false))
+    assert.ok(i.menu === "Shell" || EDIT_ALLOWED.has(i.accelerator), i.label || i.role);
 });
 
-test("no File, Print, Save, tab or layout items; Find is the one search item", () => {
-  const labels = items.map(i => (i.label || i.role || "").toLowerCase());
+test("no File, Print, Save or layout items, tab items only on the Shell menu; Find is the one search item", () => {
+  const labels = items.filter(i => i.menu !== "Shell").map(i => (i.label || i.role || "").toLowerCase());
   for (const word of ["file", "print", "save", "tab", "new", "import", "layout"])
     assert.ok(!labels.some(l => l.includes(word)), word);
-  assert.deepEqual(labels.filter(l => l.includes("find")), ["find…"]);
-  assert.equal(buildMenuTemplate({ appName: "X", fullScreen: true, on })[2].submenu
+  assert.deepEqual(items.map(i => (i.label || i.role || "").toLowerCase()).filter(l => l.includes("find")), ["find…"]);
+  assert.equal(buildMenuTemplate({ appName: "X", fullScreen: true, on })[3].submenu
     .find(i => i.role === "togglefullscreen").label, "Exit Full Screen");
 });
 

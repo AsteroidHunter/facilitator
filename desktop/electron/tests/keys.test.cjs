@@ -18,7 +18,8 @@ after(() => {
   owner.check();
 });
 
-// E8's table: menu, item (role or label), accelerator
+// E8's table, with the terminal's items: menu, item (role or label), accelerator. the
+// Shell menu's keys are shown, not registered (the terminal takes them itself)
 const E8 = [
   ["Facilitator Electron", "about", null],
   ["Facilitator Electron", "services", null],
@@ -26,6 +27,11 @@ const E8 = [
   ["Facilitator Electron", "hideothers", "Command+Alt+H"],
   ["Facilitator Electron", "unhide", null],
   ["Facilitator Electron", "quit", "CommandOrControl+Q"],
+  ["Shell", "New Tab", "Command+T"],
+  ["Shell", "Close Tab", "Command+W"],
+  ["Shell", "Select Next Tab", "Shift+Command+]"],
+  ["Shell", "Select Previous Tab", "Shift+Command+["],
+  ["Shell", "Clear to Start", "Command+K"],
   ["Edit", "undo", "CommandOrControl+Z"],
   ["Edit", "redo", "Shift+CommandOrControl+Z"],
   ["Edit", "cut", "CommandOrControl+X"],
@@ -41,6 +47,7 @@ const E8 = [
   ["View", "togglefullscreen", "Control+Command+F"],
   ["View", "Board", null],
   ["View", "Page view", null],
+  ["View", "Show Terminal", "Command+J"],
   ["View", "Developer Tools", null],
   ["Window", "minimize", "CommandOrControl+M"],
   ["Window", "zoom", null],
@@ -63,9 +70,10 @@ const BOARD_KEYS = ["Command+T", "Command+1", "Command+2", "Command+3", "Command
 // Command+F, which the board leaves to the browser on purpose
 const EDIT_ALLOWED = new Set(["CommandOrControl+Z", "Shift+CommandOrControl+Z", "CommandOrControl+X",
   "CommandOrControl+C", "CommandOrControl+V", "Cmd+Option+Shift+V", "CommandOrControl+A", "CommandOrControl+F"]);
-// the menu's own keys root S8 names, less the zoom keys the board took
+// the menu's own keys root S8 names, less the zoom keys the board took, and the
+// terminal's Command+J, which the board leaves alone
 const MENU_OWN = ["Command+Q", "Command+W", "Command+H", "Command+M", "Command+R", "Command+Alt+H",
-  "Control+Command+F"];
+  "Control+Command+F", "Command+J"];
 
 function norm(acc) {
   const parts = acc.split("+").map(p => ({ CommandOrControl: "Command", CmdOrCtrl: "Command", Cmd: "Command",
@@ -92,15 +100,24 @@ test("the running app's menu is exactly E8's, and takes no board key but the Edi
     }), 5000, "the menu");
     found.menu = menu;
     const top = menu.items.map(m => m.label);
-    assert.deepEqual(top, ["Facilitator Electron", "Edit", "View", "Window"]);
+    assert.deepEqual(top, ["Facilitator Electron", "Shell", "Edit", "View", "Window"]);
     const rows = [];
+    const shownOnly = [];
     for (const m of menu.items)
       for (const i of m.submenu || [])
-        if (i.type !== "separator") rows.push([m.label, i.role ? i.role.toLowerCase() : i.label, i.accelerator]);
+        if (i.type !== "separator") {
+          rows.push([m.label, i.role ? i.role.toLowerCase() : i.label, i.accelerator]);
+          if (i.registerAccelerator === false) shownOnly.push([m.label, i.role ? i.role.toLowerCase() : i.label]);
+        }
     found.rows = rows;
     assert.deepEqual(rows, E8);
+    // the keys only shown are the Edit items' and the Shell menu's, which the terminal
+    // takes before the menu could; on the board they stay the board's
+    found.shownOnly = shownOnly;
+    assert.ok(shownOnly.every(([m, item]) => m === "Shell" || ["cut", "copy", "paste", "pasteandmatchstyle"].includes(item)));
+    assert.equal(shownOnly.filter(([m]) => m === "Shell").length, 5);
 
-    const accels = rows.filter(r => r[2]);
+    const accels = rows.filter(r => r[2] && !shownOnly.some(([m, item]) => m === r[0] && item === r[1] && m === "Shell"));
     for (const [, item, acc] of accels) assert.match(acc, /Command|Cmd|CmdOrCtrl/, `${item} ${acc} carries no Command`);
     const board = new Set(BOARD_KEYS.map(norm));
     const taken = accels.filter(([, , acc]) => !EDIT_ALLOWED.has(acc) && board.has(norm(acc)));
@@ -110,8 +127,8 @@ test("the running app's menu is exactly E8's, and takes no board key but the Edi
     const others = accels.filter(([, , acc]) => !EDIT_ALLOWED.has(acc) && !own.has(norm(acc)));
     found.beyondS8 = others;
     assert.deepEqual(others, [], "an accelerator beyond S8's menu keys");
-    const view = menu.items[2].submenu.filter(i => i.type !== "separator").map(i => i.label);
-    const windowMenu = menu.items[3].submenu.filter(i => i.type !== "separator").map(i => i.label);
+    const view = menu.items[3].submenu.filter(i => i.type !== "separator").map(i => i.label);
+    const windowMenu = menu.items[4].submenu.filter(i => i.type !== "separator").map(i => i.label);
     found.viewLabels = view;
     found.windowLabels = windowMenu;
     assert.ok(![...view, ...windowMenu].some(l => /tab/i.test(l)), "a tab item in View or Window");
