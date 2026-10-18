@@ -15,16 +15,33 @@ import { CACHE, ELECTRON_VERSION, PROJECT, WORKTREE } from "./env.mjs";
 
 const NAME = "Facilitator Electron";
 const BUNDLE_ID = "local.facilitator.electron";
-const VERSION = "0.2.246";
 const OUT = path.join(PROJECT, "out");
 const TEST_APP = path.join(OUT, "test", `${NAME}.app`);
 const OWNER_APP = path.join(OUT, "owner", `${NAME}.app`);
 const CHECKED = path.join(OUT, "test", "checked.json");
 const SHARED = path.join(WORKTREE, "desktop", "shared");
 const ICNS = path.join(SHARED, "build", "facilitator.icns");
-const PYTHON = path.join(WORKTREE, ".venv", "bin", "python3");
+const MARK = path.join(WORKTREE, "app", "assets", "m-icon-512.png");
+const PYTHON = path.join(WORKTREE, "data", ".venv", "bin", "python3");
+// the folder that was cloned, beside this worktree; the board's port is its own
+// data/run.config.json's, read at every launch, so no port is baked
 const OWNER_CHECKOUT = path.join(path.dirname(WORKTREE), "facilitator");
-const STATUS_PAGE = ["status.html", "status.js"];
+// the app's version is the board's it was built from: the label on the board's home
+// page, which the board's usage counts read the same way (app/usage_counts.py)
+const VERSION = (() => {
+  const label = /id="npversion">v([0-9]+\.[0-9]+\.[0-9]+)</.exec(
+    fs.readFileSync(path.join(WORKTREE, "app", "index.html"), "utf8"));
+  if (!label) throw new Error("app/index.html carries no version label");
+  return label[1];
+})();
+// pages read by chromium's own file loader, beside the archive (deviation 15)
+const PAGES = [["status", "status.html"], ["status", "status.js"], ["find", "find.html"], ["find", "find.js"]];
+const PAGE_NAMES = PAGES.map(([, name]) => name);
+// what the board writes in data/, never part of an app (app/data_folder.py TOP_FILES,
+// and what lives beside them)
+const BOARD_DATA = ["state.json", "transcript.jsonl", "settings.json", "profile.json", "run.config.json",
+  "seed.json", "vapid-key.pem", "bridge-auth.json", "bridge-auth.lock", "server.lock", "tokens-cache.json",
+  "claude-limits.json", "usage-counts.json", "usage-install.json", "usage-phone.json"];
 const FUSE_NAMES = ["RunAsNode", "EnableCookieEncryption", "EnableNodeOptionsEnvironmentVariable",
   "EnableNodeCliInspectArguments", "EnableEmbeddedAsarIntegrityValidation", "OnlyLoadAppFromAsar",
   "LoadBrowserProcessSpecificV8Snapshot", "GrantFileProtocolExtraPrivileges", "WasmTrapHandlers"];
@@ -109,14 +126,29 @@ async function check(app, inspect) {
   const asar = path.join(app, "Contents", "Resources", "app.asar");
   const entries = listPackage(asar, {});
   results.asar = entries.every(e => e === "/package.json" || e === "/src" || e.startsWith("/src/")) &&
-                 !entries.some(e => STATUS_PAGE.some(name => e === "/src/status/" + name));
+                 !entries.some(e => PAGES.some(([dir, name]) => e === `/src/${dir}/${name}`)) &&
+                 entries.includes("/src/find/find-preload.js") && entries.includes("/src/status/status-preload.js");
   say("app.asar", { entries, only_package_json_and_src: results.asar });
   const resources = path.join(app, "Contents", "Resources");
   const baked = JSON.parse(fs.readFileSync(path.join(resources, "facilitator-app.json"), "utf8"));
-  const beside = ["board_guard.py", "usable.js", ...STATUS_PAGE];
+  results.baked = !("port" in baked) && (baked.checkout === null || path.isAbsolute(baked.checkout));
+  const beside = ["board_guard.py", "usable.js", ...PAGE_NAMES];
   const present = Object.fromEntries(beside.map(name => [name, fs.existsSync(path.join(resources, name))]));
   results.resources = Object.values(present).every(Boolean);
-  say("resources", { "facilitator-app.json": baked, ...present });
+  say("resources", { "facilitator-app.json": baked, port_baked: "port" in baked, ...present });
+  // no file the board writes may travel inside an app
+  const data = [];
+  const walk = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) walk(full);
+      else if (BOARD_DATA.includes(entry.name) || /^usage-.*\.json$/.test(entry.name) || entry.name === "uploads")
+        data.push(path.relative(app, full));
+    }
+  };
+  walk(app);
+  results.noBoardData = data.length === 0;
+  say("board data files", { found: data });
   const du = run("/usr/bin/du", ["-sk", app]);
   say("du -sk", { kb: Number(du.out.trim().split(/\s+/)[0]) });
   const ok = Object.values(results).every(Boolean);
@@ -148,10 +180,12 @@ async function buildTest() {
   const staging = path.join(OUT, "staging");
   fs.mkdirSync(staging, { recursive: true });
   const bakedFile = path.join(staging, "facilitator-app.json");
-  fs.writeFileSync(bakedFile, JSON.stringify({ checkout: null, port: 8877 }) + "\n");
-  if (!fs.existsSync(ICNS)) {
+  fs.writeFileSync(bakedFile, JSON.stringify({ checkout: null }) + "\n");
+  // the icon is made again whenever the board's mark is newer than it
+  if (!fs.existsSync(ICNS) || fs.statSync(ICNS).mtimeMs < fs.statSync(MARK).mtimeMs) {
     const icon = run(PYTHON, [path.join(SHARED, "icon", "make_icns.py")]);
     say("make_icns.py", { status: icon.status, out: icon.out.trim() });
+    if (icon.status !== 0) throw new Error("the icon could not be made");
   }
   fs.rmSync(path.join(OUT, "packager"), { recursive: true, force: true });
   const [appDir] = await packager({
@@ -169,7 +203,7 @@ async function buildTest() {
     // extra privileges fused off (E1), file:// pages are read by chromium's own file
     // loader, which cannot look inside app.asar
     extraResource: [path.join(SHARED, "board_guard.py"), path.join(SHARED, "probes", "usable.js"), bakedFile,
-                    ...STATUS_PAGE.map(name => path.join(PROJECT, "src", "status", name))],
+                    ...PAGES.map(([dir, name]) => path.join(PROJECT, "src", dir, name))],
     extendInfo: path.join(PROJECT, "scripts", "Info.extra.plist"),
     asar: true,
     prune: true,
@@ -178,7 +212,7 @@ async function buildTest() {
     // the app has no runtime packages: pruning alone leaves empty scope folders and
     // npm's hidden lockfile in the archive, so node_modules is left out whole
     ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules)(\/|$)/, /^\/hook\.json$/,
-             /^\/src\/status\/status\.(html|js)$/],
+             /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/],
     download: { cacheRoot: CACHE },
     out: path.join(OUT, "packager"),
   });
@@ -202,7 +236,7 @@ async function buildOwner() {
   fs.mkdirSync(path.join(OUT, "owner"), { recursive: true });
   const copied = run("/usr/bin/ditto", [TEST_APP, OWNER_APP]);
   if (copied.status !== 0) throw new Error("ditto failed: " + copied.out);
-  const baked = { checkout: OWNER_CHECKOUT, port: 8877 };
+  const baked = { checkout: OWNER_CHECKOUT };
   // the owner's CLAUDE_CONFIG_DIR or CODEX_HOME would go into baked.env only from the
   // owner's own answer (root Q6), never from this session's environment
   fs.writeFileSync(path.join(OWNER_APP, "Contents", "Resources", "facilitator-app.json"), JSON.stringify(baked) + "\n");
