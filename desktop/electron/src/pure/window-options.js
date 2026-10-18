@@ -23,9 +23,12 @@ function boardWindowOptions(bounds, title) {
   };
 }
 
-function popupOptions(parent) {
+// background: a test run's popup, made hidden and then shown without activating the
+// app, since electron's own showing of a new window makes the app the active one
+function popupOptions(parent, background = false) {
   return {
     parent,
+    show: !background,
     backgroundColor: "#FFFFFF",
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   };

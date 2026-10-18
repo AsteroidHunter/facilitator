@@ -129,6 +129,8 @@ test("4.15 and 5.12 (a) to (d), (g): no powers in the pages, prompts refused, th
       assert.equal(out.popup.afterWeb, out.popup.url);
       await popup.evaluate(() => window.close());
       await h.waitFor(() => windowCount(app), n => n === windows, 5000);
+      out.popup.focus = await h.focusSeen(app);
+      assert.deepEqual(out.popup.focus, { appActive: 0, windowFocus: 0 }, "the popup took the focus");
 
       // the fuses the test build carries (E1's test column)
       if (!h.DEV) {

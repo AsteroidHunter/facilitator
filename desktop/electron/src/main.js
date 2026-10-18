@@ -270,7 +270,7 @@ function run() {
     });
     if (origin) {
       const openOutside = createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log });
-      wireBoard(w, { origin, openOutside, log });
+      wireBoard(w, { origin, openOutside, log, background });
       wireDownloads(session.defaultSession, { origin, openOutside, log,
                                               folder: process.env.FACILITATOR_APP_DOWNLOAD_DIR || "",
                                               isBoard: wc => !!wc && wc === w.webContents });

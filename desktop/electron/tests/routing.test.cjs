@@ -129,6 +129,9 @@ test("the routing cases of root 5.6 on today's board", { timeout: 240000 }, asyn
     assert.equal(out.popup.lines[0].event, "opened");
     assert.equal(out.popup.lines[0].why, "spotify");
     assert.equal(out.popup.openedOutside, false);
+    // a background run's popup is shown without making the app the active one
+    out.popup.focus = await h.focusSeen(app);
+    assert.deepEqual(out.popup.focus, { appActive: 0, windowFocus: 0 }, "the popup took the focus");
 
     // 6. a script moving the board to another web address is cancelled and handed outside
     since = h.logLines(info).length;

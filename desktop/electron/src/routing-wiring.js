@@ -60,11 +60,12 @@ function wirePopup(popup, url, { origin, openOutside, log }) {
   popup.on("closed", () => log({ kind: "popup", event: "closed", why: "spotify" }));
 }
 
-function wireBoard(win, { origin, openOutside, log }) {
+function wireBoard(win, { origin, openOutside, log, background = false }) {
   const wc = win.webContents;
   wc.setWindowOpenHandler(details => {
     const verdict = boardNewWindow(details.url, details.frameName, origin);
-    if (verdict.action === "popup") return { action: "allow", overrideBrowserWindowOptions: popupOptions(win) };
+    if (verdict.action === "popup")
+      return { action: "allow", overrideBrowserWindowOptions: popupOptions(win, background) };
     if (verdict.action === "outside") openOutside(details.url, "new-window");
     else log({ kind: "nav-denied", why: verdict.why, ...describe(details.url) });
     return { action: "deny" };
@@ -77,7 +78,10 @@ function wireBoard(win, { origin, openOutside, log }) {
   };
   wc.on("will-navigate", onNav);
   wc.on("will-redirect", onNav);
-  wc.on("did-create-window", (popup, details) => wirePopup(popup, details.url, { origin, openOutside, log }));
+  wc.on("did-create-window", (popup, details) => {
+    wirePopup(popup, details.url, { origin, openOutside, log });
+    if (background && !popup.isDestroyed()) popup.showInactive();
+  });
   attachContextMenu(win, wc);
 }
 

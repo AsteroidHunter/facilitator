@@ -109,6 +109,8 @@ test("the board window is sandboxed, isolated, without node or preload, throttle
   assert.equal(o.minWidth, undefined);
   const p = popupOptions("parent");
   assert.equal(p.parent, "parent");
+  assert.equal(p.show, true);
+  assert.equal(popupOptions("parent", true).show, false, "a background run's popup is shown without activating");
   assert.equal(p.webPreferences.sandbox, true);
   assert.equal(p.webPreferences.nodeIntegration, false);
   assert.equal(p.webPreferences.preload, undefined);
