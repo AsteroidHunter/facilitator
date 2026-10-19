@@ -7,7 +7,7 @@ Once a day the board sends one message of counts about the day before to the Fac
 What leaves the Mac, exactly:
 
 - Every used day, unless the switch is off: one message of counts, the app version and the main macOS version number, under the install id. Never a word anybody typed, a name, a card title, a folder or a path.
-- Only after a yes to feedback emails (an email given, in the onboarding or in Settings, Profile; there is no switch for it), and only while the "Share daily usage counts" switch is on: your email, name, what you will mostly use Facilitator for, your main agent and your time zone, each only if given. They go once, at the yes; after that, an answer you change goes again on its own, and one you clear is removed there.
+- Only after a yes to feedback emails (an email given, in the onboarding or in Settings, Profile; there is no switch for it), and only while the "Share daily usage counts" switch is on: your email, name, what you will mostly use Facilitator for and your time zone, each only if given. They go once, at the yes; after that, an answer you change goes again on its own, and one you clear is removed there.
 - Taking the yes back, by clearing the email in Settings, Profile, sends nothing more, and the Mac forgets your email and answers; what PostHog already holds stays there. A later yes sends them all again.
 - With the switch off nothing leaves, the profile included, except a message you write in the feedback box and send.
 - Without the yes, the profile never leaves the Mac.
@@ -15,7 +15,11 @@ What leaves the Mac, exactly:
 
 ## Who can reach the board
 
-Only your own Mac can use the board: its address works only on this Mac, and it refuses any request another website sets off. Another site may open the board's page but cannot change anything or show the board inside its own page. The phone reaches the board only through the phone link, which needs the phone password. A magic box can be filled only from the Mac itself; a signed-in phone can see one and close it. The files the board keeps about your work, attachments and logs included, can be read only by your Mac account.
+Only your own Mac can use the board: its address works only on this Mac, and it refuses any request another website sets off. Another site may open the board's page but cannot change anything or show the board inside its own page. The phone reaches the board only through the phone link, which needs the phone password. A magic box can be filled only from the Mac itself; a signed-in phone can see one and close it. An agent on one of your own servers reaches the board only by connecting out to its agent door, which listens on the Mac's Tailscale addresses alone, and only with its own key, which opens its own project's cards and nothing else; the board never logs in to a server (see [Agents on your own servers](servers.md)). The files the board keeps about your work, attachments and logs included, can be read only by your Mac account.
+
+## Search
+
+The search index (`data/search-index.sqlite`) holds the words of your cards so the board can search them, and it never leaves the Mac. The model that searches by meaning, once you set one up, runs on this Mac too: the board sends text only to a model at a `127.0.0.1` or `localhost` address. See [Searching cards and messages](search.md).
 
 ## The log
 

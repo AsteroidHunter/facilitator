@@ -79,7 +79,7 @@ const dom = { active: null };
 const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
 
 function fixture(over = {}) {
-  const ids = {}, windowListeners = {}, docListeners = {}, writes = [], opens = [], fetches = [], calls = [];
+  const ids = {}, windowListeners = {}, docListeners = {}, writes = [], opens = [], fetches = [], calls = [], pickers = [];
   const make = (id, tag = "div", cls = "") => { const el = element(tag, cls); el.id = id; ids[id] = el; return el; };
   const body = make("body", "body", "focus");
   for (const id of ["homeico", "projpill", "chimebtn", "setbtn"]) body.appendChild(make(id, "button", "qn-glass"));
@@ -125,11 +125,12 @@ function fixture(over = {}) {
     fetch: async (url, options) => {
       fetches.push({ url, method: options?.method || "GET", body: options?.body });
       if (url === "/tabs") { writes.push(JSON.parse(options.body)); return { json: async () => ({}) }; }
-      if (url === "/pickdir") return { status: 200, json: async () => ({ path: "/Users/me/garden/" }) };
       if (url.startsWith("/project?")) return { ok: true, json: async () => ({ id: "garden" }) };
       throw new Error("unexpected fetch " + url);
     },
     open: (...args) => { opens.push(args); },
+    // the board's folder picker (folder-picker.js), answering with the folder chosen in it
+    FolderPicker: { open: async opts => { pickers.push(opts); return { machine: "this", path: "/Users/me/garden", name: "garden", short: "~/garden" }; } },
     browse(id) { context.selectedId = id; context.browsing = true; },
     deselect() { context.selectedId = null; },
     unselectShown() { calls.push("unselect"); context.browsing = true; },
@@ -143,6 +144,7 @@ function fixture(over = {}) {
   });
   const run = source => vm.runInContext(source, context);
   run(logic);
+  context.folderPickerBundle = async () => true;   // the picker and its sheet, as if fetched
   run(between("function setTab(owner){", "// clear the selection entirely:"));
   run(between("function tabClosed(ow, st){", "// ---- the one-time carry-over"));
   run(between("function rowsOf(state){", "function nav("));
@@ -156,7 +158,7 @@ function fixture(over = {}) {
   const place = () => rows().forEach((r, i) => { r.rect = () => box(54, 51 + 32 * i, 208, 32); });
   place();
   const win = (type, extra = {}) => { for (const fn of windowListeners[type] || []) fn({ buttons: 1, button: 0, preventDefault() {}, stopImmediatePropagation() {}, ...extra }); };
-  return { context, state, ids, body, menu, list, fresh, writes, opens, fetches, calls, store, rows, row, place, win,
+  return { context, state, ids, body, menu, list, fresh, writes, opens, fetches, calls, pickers, store, rows, row, place, win,
     get: code => vm.runInContext(code, context),
     open: () => ids.projpill.fire("click"),
     isOpen: () => body.classes.has("projopen"),
@@ -337,15 +339,15 @@ test("the round glass Home button is back at the bar's left as it was, pressed w
   const list = html.slice(html.indexOf('<div id="projmenu"'), html.indexOf("</div>\n", html.indexOf('<button id="projnew"')) + 7);
   assert.deepEqual([...list.matchAll(/id="(\w+)"/g)].map(m => m[1]), ["projmenu", "projlist", "projsep", "projnew"]);
   // its look: the 32px glass circle, the sub ink and the full ink under a pointer, 11px of glass gap to the pill
-  const c = rule(sheet, "body.focus :is(#homeico, #chimebtn, #feedbackbtn, #setbtn)");
+  const c = rule(sheet, "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn)");
   assert.equal(decl(c, "width"), "32px"); assert.equal(decl(c, "height"), "32px"); assert.equal(decl(c, "border-radius"), "50%");
   assert.equal(decl(c, "color"), "var(--sub)");
-  assert.equal(decl(rule(sheet, "body.focus :is(#homeico, #chimebtn, #feedbackbtn, #setbtn):hover"), "color"), "var(--ink)");
+  assert.equal(decl(rule(sheet, "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn):hover"), "color"), "var(--ink)");
   assert.equal(parseFloat(decl(rule(sheet, "body.focus #tabrow"), "gap")), 11);
   // the press, and stays pressed while Home is up
-  assert.match(sheet, /body\.focus :is\(#homeico, #chimebtn, #feedbackbtn, #setbtn, #projpill, #npstart\)\.pressed\{transform:scale\(1\.06\)/);
+  assert.match(sheet, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn, #projpill, #npstart\)\.pressed\{transform:scale\(1\.06\)/);
   assert.match(sheet, /body\.focus\.home #homeico\{color:var\(--ink\); --qn-tint:\.95; --qn-edge:3\}/);
-  assert.match(html, /for \(const btn of \["homeico", "projpill", "chimebtn", "feedbackbtn", "setbtn", "npstart"\]/);
+  assert.match(html, /for \(const btn of \["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "setbtn", "npstart"\]/);
   assert.match(html, /document\.getElementById\("homeico"\)\.setAttribute\("aria-pressed", String\(homeOpen\)\)/);
   // Command + 0 clicks it, and a press on it opens Home
   assert.match(html, /if \(!homeOpen\) document\.getElementById\("homeico"\)\.click\(\)/);
@@ -500,20 +502,24 @@ test("a row dragged out of the list opens its project in a window of its own; ba
   assert.equal(g.opens.length, 0); assert.equal(g.get("projCarry"), null);
 });
 
-test("\"Open a new folder\" opens the Mac's folder chooser and lands on the new project, from Home too", async () => {
+test("\"Open a new folder\" opens the board's folder picker and lands on the new project, from Home too", async () => {
   const f = fixture({ homeOpen: true });
   f.open(); f.fresh.fire("click");
   assert.equal(f.isOpen(), false);
   for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r));
-  assert.deepEqual(f.fetches.map(x => x.url), ["/pickdir", "/project?name=garden"]);
-  assert.equal(f.fetches[1].body, "/Users/me/garden");
+  assert.equal(f.pickers.length, 1);
+  assert.equal(f.pickers[0].kind, "panel");
+  assert.equal(f.pickers[0].back, f.ids.projpill, "the focus goes back to the pill once the list has shut");
+  assert.deepEqual(f.fetches.map(x => x.url), ["/project?name=garden"]);
+  assert.equal(f.fetches[0].body, "/Users/me/garden");
+  assert.doesNotMatch(html, /\/pickdir/);
   assert.equal(f.context.activeOwner, "garden"); assert.equal(f.store.get("activeproj"), "garden");
   assert.equal(f.context.homeOpen, false); assert.equal(f.store.get("projleft"), "marlow");
 });
 
 test("the house, the pill and the right-hand circles keep their places: no plus, no lens, no row of names", () => {
   const bar = html.slice(html.indexOf('<div class="bar">'), html.indexOf("<!-- the pill's list"));
-  const order = ["homeico", "projpill", "tabbar", "chimebtn", "feedbackbtn", "setbtn"].map(id => bar.indexOf('id="' + id + '"'));
+  const order = ["homeico", "projpill", "tabbar", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"].map(id => bar.indexOf('id="' + id + '"'));
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "the bar's order changed");
   assert.doesNotMatch(html, /installbtn|beforeinstallprompt|Install app/, "the install button is gone for good");
   assert.doesNotMatch(html, /ptabplus|class="ptab"|"ptab"\)|tabKillMark|function placeSeat/);
@@ -685,18 +691,20 @@ test("unread names are Plex's 600 and the rest its 400, in the pill, the faint n
 });
 
 // ---- round 5 (20261010): the right-hand pair ------------------------------------
-test("the speaker, the bug and the squid stand the house's gap to the pill apart, and the squid the house's inset from its edge", () => {
+test("the magnifier, the speaker, the bug and the squid stand the house's gap to the pill apart, and the squid the house's inset from its edge", () => {
   const houseToPill = parseFloat(decl(rule(sheet, "body.focus #tabrow"), "gap"));
   const barGap = parseFloat(decl(rule(sheet, "body.focus .bar"), "gap"));
-  const squid = parseFloat(decl(rule(sheet, "body.focus .bar :is(#feedbackbtn, #setbtn)"), "margin-left"));
-  assert.equal(barGap + squid, houseToPill, "speaker to bug to squid is not house to pill");
+  const squid = parseFloat(decl(rule(sheet, "body.focus .bar :is(#chimebtn, #feedbackbtn, #setbtn)"), "margin-left"));
+  assert.equal(barGap + squid, houseToPill, "magnifier to speaker to bug to squid is not house to pill");
   assert.equal(houseToPill, 11);
   // the bar is inset the same on both sides and has no side padding, so the squid is as far from the right
   // edge as the house is from the left
   assert.match(sheet, /body\.focus \.bar\{\s*margin:var\(--app-inset\) var\(--app-inset\) 0;/);
   assert.equal(decl(rule(sheet, "body.focus .bar"), "padding"), "1px 0 6px");
-  // the squid is the bar's last piece, and the speaker still holds the right end with an auto margin
+  // the squid is the bar's last piece, and the magnifier, just before the speaker, holds the right end's
+  // run with an auto margin
   const bar = html.slice(html.indexOf('<div class="bar">'), html.indexOf("<!-- the pill's list"));
   assert.ok(bar.lastIndexOf('id="setbtn"') > bar.lastIndexOf('id="chimebtn"'));
-  assert.equal(decl(rule(sheet, "body.focus .bar #chimebtn"), "margin-left"), "auto");
+  assert.ok(bar.lastIndexOf('id="chimebtn"') > bar.lastIndexOf('id="searchbtn"'));
+  assert.equal(decl(rule(sheet, "body.focus .bar #searchbtn"), "margin-left"), "auto");
 });
