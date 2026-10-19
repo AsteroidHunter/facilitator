@@ -25,9 +25,11 @@
       for lanes with no reachable one. --force ignores the lane-covered guard.
       --dry-run names the bridge step too.
   facilitator restart [--dry-run]
-      while the Facilitator app runs, ask it to restart the board (its helper
-      stops the board and starts it again as the app's own) and wait for it.
-      Otherwise:
+      with the Facilitator app installed, first bring in a change to the app's
+      own code (desktop/electron, desktop/shared) as facilitator app restart
+      does, only when there is one. Then, while the app runs, ask it to restart
+      the board (its helper stops the board and starts it again as the app's
+      own) and wait for it. Otherwise:
       stop this board's server and start it again on the same port. One
       process is stopped: the one holding the listening socket, read back as
       this folder's server.py first, by SIGTERM and never by SIGKILL, and the
@@ -71,6 +73,12 @@
       put it in ~/Applications; facilitator run opens it from then on. The app
       owns the board: it keeps it running with its window closed and stops it
       at Quit. Needs node and npm.
+  facilitator app restart [--dry-run]
+      build the app again when its code here changed since your copy was
+      built, close the running copy with the board left running, put the new
+      copy in place and open it in the background, where it takes the board
+      over; with no change, open it again as it is. Refused in the app's own
+      terminal, which closing the app would end.
   facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE]
   facilitator magic CARD close|reopen|show
       fill a card's magic box, the box beside the card on the Mac
@@ -831,12 +839,13 @@ def signal_app_guard(app, sig):
     return True
 
 
-def open_desktop_app(bundle, dry):
-    """Open the app: a launch, or its window shown when it runs already."""
+def open_desktop_app(bundle, dry, background=False):
+    """Open the app: a launch, or its window shown when it runs already. In the
+    background (-g), the app is not made the active one."""
     if dry:
         print(f"app: would open the Facilitator app at {bundle}")
         return
-    command = ["open", "-a", str(bundle)]
+    command = ["open", "-g", "-a", str(bundle)] if background else ["open", "-a", str(bundle)]
     opened = subprocess.run(command, capture_output=True, text=True, check=False)
     if opened.returncode != 0:
         said = (opened.stderr or "").strip().splitlines()
@@ -858,6 +867,200 @@ def app_board_port(wait):
         if time.monotonic() >= deadline:
             return None
         time.sleep(0.25)
+
+
+# --- a new copy of the app, with the board left running -----------------------
+#
+# Every build of the app bakes into its Contents/Resources/facilitator-app.json the
+# fingerprints of what it was built from: the app's own code in desktop/electron and
+# desktop/shared, the terminal's page among it (desktop/electron/scripts/source.mjs
+# names the files). restart compares them with this checkout's files. When they
+# differ it builds the person's copy again and stages it beside the installed one,
+# asks the running copy to close and leave the board running (SIGINFO to its guard;
+# the app detaches the guard, which leaves the board as an app's death does), puts
+# the new copy in place, and opens it in the background, where it takes the running
+# board over. The board, the phone link and listening agents keep running through
+# it. A change only to the terminal's page goes the same way: the page is sealed in
+# the app's signature, so it cannot be swapped in place, and a reload would clear
+# the terminal's screens.
+APP_PROJECT = CLONE / "desktop" / "electron"
+
+
+def app_fingerprints_now():
+    """(fingerprints, why not): this checkout's, read by the app's own
+    source.mjs, or None and the reason."""
+    script = APP_PROJECT / "scripts" / "source.mjs"
+    node = shutil.which("node")
+    if not script.is_file():
+        return None, "this checkout has no desktop/electron"
+    if not node:
+        return None, "node was not found"
+    try:
+        done = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=60, check=False)
+        got = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None, "the app's files could not be read"
+    if not isinstance(got, dict) or not isinstance(got.get("source"), str):
+        return None, "the app's files could not be read"
+    return got, None
+
+
+def app_fingerprints_built(bundle):
+    """The fingerprints the installed copy was built with; {} for one built
+    before they were baked, which then counts as changed."""
+    try:
+        baked = json.loads((Path(bundle) / "Contents" / "Resources" / "facilitator-app.json").read_text())
+    except (OSError, ValueError, TypeError):
+        return {}
+    return baked if isinstance(baked, dict) else {}
+
+
+def app_change(app):
+    """(changed, packages changed): whether this checkout's app code, and its
+    packages, differ from what the installed copy was built from; (None, the
+    reason) when that cannot be told."""
+    now, why = app_fingerprints_now()
+    if now is None:
+        return None, why
+    built = app_fingerprints_built(app["bundle"])
+    return built.get("source") != now["source"], (built.get("packages") != now.get("packages"))
+
+
+def build_new_copy(packages_changed):
+    """The person's copy built again from this checkout, as facilitator app
+    install builds it, without installing it: npm ci and the Electron download
+    first only when the app's packages changed or were never installed. None
+    once built, else the lines that say why not."""
+    npm = find_node_tools()
+    if not npm:
+        return ["node and npm were not found."]
+    project = str(APP_PROJECT)
+    steps = []
+    if packages_changed or not (APP_PROJECT / "node_modules").is_dir():
+        steps += [[npm, "--prefix", project, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+                  [npm, "--prefix", project, "run", "fetch-electron"]]
+    steps += [[npm, "--prefix", project, "run", "build:test"],
+              [npm, "--prefix", project, "run", "build:owner", "--", "--checkout", str(CLONE)]]
+    for argv in steps:
+        done = run_held(argv, CLONE)
+        if done.returncode != 0:
+            return held_lines("npm", done.stdout, done.stderr)
+    return None
+
+
+def app_install_step(verb, folder):
+    """stage or switch (desktop/electron/scripts/build.mjs): None once done, else
+    the lines that say why not."""
+    node = shutil.which("node")
+    if not node:
+        return ["node was not found."]
+    done = run_held([node, str(APP_PROJECT / "scripts" / "build.mjs"), verb, str(folder)], CLONE)
+    return None if done.returncode == 0 else held_lines("build", done.stdout, done.stderr)
+
+
+def close_for_new_copy(app):
+    """SIGINFO to the running app's guard, read back first: the app asks what a
+    quit asks (a job in its terminal, unsaved file work), then closes and leaves
+    the board running. True once its process is gone."""
+    if not signal_app_guard(app, signal.SIGINFO):
+        return False
+    deadline = time.monotonic() + APP_QUIT_WAIT
+    while pid_alive(app["app_pid"]):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(POLL_EVERY)
+    return True
+
+
+def wait_for_new_copy(old_pid, port):
+    """The app's record once a copy other than old_pid runs, its guard has the
+    board ready, and the board answers; None when that does not happen within
+    APP_WAIT."""
+    deadline = time.monotonic() + APP_WAIT
+    while time.monotonic() < deadline:
+        app = desktop_app()
+        record = read_desktop_app() or {}
+        if app["running"] and app["app_pid"] != old_pid and record.get("board_pid") \
+                and this_board(board_state(port)):
+            return app
+        time.sleep(0.25)
+    return None
+
+
+def bring_in_new_copy(app, port, dry, always=False):
+    """restart's step for the app (and facilitator app restart, with always): when
+    this checkout's app code changed since the installed copy was built, build it
+    again and put the new copy in place of the old, closing the running one
+    without stopping the board and opening the new one in the background, which
+    takes the board over; with always, the app is opened again even when nothing
+    changed. Returns the app as it is afterwards, or exits with a sentence when
+    the app could not be brought back; the board keeps running either way."""
+    changed, packages = app_change(app)
+    if changed is None:
+        if always:
+            sys.exit(f"app restart: {packages}, so nothing was done.")
+        if APP_PROJECT.is_dir():
+            print(f"app: could not tell whether Facilitator changed ({packages}); it was left as it is.")
+        return app
+    if not changed and not always:
+        if dry:
+            print("app: Facilitator is up to date with this folder; nothing to rebuild")
+        return app
+    bundle = Path(app["bundle"])
+    folder = bundle.parent
+    if dry:
+        if changed:
+            print("app: Facilitator's code changed since it was built; would build it again, "
+                  f"stage it beside {bundle}, close the running copy with the board left running, "
+                  "put the new copy in place and open it in the background")
+        else:
+            print("app: Facilitator is up to date; would close it with the board left running "
+                  "and open it again in the background")
+        return app
+    # from the app's own terminal, closing the app would end this very command
+    if app["running"] and os.environ.get("TERM_PROGRAM") == "Facilitator":
+        said = ("This is Facilitator's own terminal, which closing the app would end: run facilitator "
+                "app restart in another terminal" + (" to bring in its new code." if changed else "."))
+        if always:
+            sys.exit(said)
+        print("app: " + said)
+        return app
+    if changed:
+        print("app: Facilitator's code changed since it was built; building the new copy.")
+        failed = build_new_copy(packages) or app_install_step("stage", folder)
+        if failed:
+            print(problem("Facilitator was not rebuilt, so the copy you have was left as it is.", *failed))
+            if always:
+                sys.exit(1)
+            return app
+    # an app that is not running is only replaced on disk by restart; restart's own
+    # steps open it when nothing shows the board, as before
+    if not app["running"] and not always:
+        failed = app_install_step("switch", folder)
+        if failed:
+            print(problem("The new copy could not be put in place, so the old one stays.", *failed))
+        else:
+            print("app: Facilitator rebuilt; the next time it opens, it is the new copy.")
+        return desktop_app()
+    old_pid = app["app_pid"] if app["running"] else None
+    if app["running"]:
+        print("app: closing Facilitator; the board keeps running.")
+        if not close_for_new_copy(app):
+            sys.exit("Facilitator is still open: it may be asking something before it closes; answer it "
+                     "there, then run facilitator app restart. The board keeps running.")
+    if changed:
+        failed = app_install_step("switch", folder)
+        if failed:
+            print(problem("The new copy could not be put in place; opening the old one again.", *failed))
+    open_desktop_app(bundle, False, background=True)
+    now = wait_for_new_copy(old_pid, port)
+    board = "the board keeps running" if this_board(board_state(port)) else "the board is not running"
+    if now is None:
+        sys.exit(f"The new Facilitator did not open within {APP_WAIT:.0f} s, so no app shows the board; "
+                 f"{board} on port {port}. Open Facilitator ({bundle}) to try again, or see the board "
+                 "in Chrome with: facilitator run --chrome")
+    print("app: Facilitator " + ("rebuilt and " if changed else "") + "opened again; it took the running board over.")
+    return now
 
 
 def lane_covered(st, owner):
@@ -1931,9 +2134,13 @@ def cmd_restart(args):
     dry = "--dry-run" in args
     url = window_url(cfg)
 
-    # while the app runs, its guard restarts the board, which comes back as the
-    # app's own; Chrome is never asked, since it does not show the board
+    # a change to the app's own code first: the new copy takes the board over as it
+    # runs, and nothing happens when the app did not change. then, while the app
+    # runs, its guard restarts the board, which comes back as the app's own; Chrome
+    # is never asked, since it does not show the board
     app = desktop_app()
+    if app["installed"]:
+        app = bring_in_new_copy(app, int(port), dry)
     if app["running"]:
         restart_through_app(app, int(port), dry)
         return
@@ -3437,17 +3644,32 @@ def cmd_install(args):
 
 
 APP_HELP = """usage: facilitator app install
+       facilitator app restart [--dry-run]
 
-Build the Facilitator Mac app from this checkout's desktop/electron and put it in
-~/Applications as Facilitator, then note it in data/desktop-app.json so
+install: build the Facilitator Mac app from this checkout's desktop/electron and
+put it in ~/Applications as Facilitator, then note it in data/desktop-app.json so
 facilitator run opens it. Needs node and npm. Open it once while the board runs
-and it takes the board over; from then on Quit stops the board."""
+and it takes the board over; from then on Quit stops the board.
+
+restart: build the app again when its code here changed since your copy was
+built, close the running copy with the board left running, put the new copy in
+place and open it in the background, where it takes the board over. With no
+change it is opened again as it is. facilitator restart does the same, only when
+the app changed, before it restarts the board."""
 
 
 def cmd_app(args):
     """The Mac app (C4): opt-in, built here from the checkout's own desktop/electron,
     each step through run_held as the test packages are, installed into
-    ~/Applications by the build itself, which refuses while it runs from there."""
+    ~/Applications by the build itself, which refuses while it runs from there.
+    restart puts a new copy in place of the running one with the board left
+    running (bring_in_new_copy)."""
+    if args[1:2] == ["restart"] and all(a == "--dry-run" for a in args[2:]):
+        app = desktop_app()
+        if not app["installed"]:
+            sys.exit("Facilitator is not installed for this folder; run facilitator app install first.")
+        bring_in_new_copy(app, int(load_config()["port"]), "--dry-run" in args, always=True)
+        return
     if args[1:] != ["install"]:
         sys.exit(APP_HELP)
     npm = find_node_tools()
