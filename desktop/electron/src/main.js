@@ -606,8 +606,14 @@ function run() {
     setTimeout(() => boardWindow.showFirst(), SHOW_AFTER_MS);
     // the menu bar item (C2): the board's mark beside the archive, or the shared build
     // folder's in a development launch. a test run makes one only when asked, so
-    // agent runs never leave an icon on the menu bar
-    if (!testRun || process.env.FACILITATOR_APP_TRAY === "1") {
+    // agent runs never leave an icon on the menu bar; asked for its menu alone, it
+    // gets that menu with no item, which the test channel reads and clicks
+    if (testRun && process.env.FACILITATOR_APP_TRAY === "menu") {
+      const { BoardTray } = require("./tray");
+      tray = new BoardTray(null);
+      updateTray();
+      log({ kind: "tray", event: "menu-only" });
+    } else if (!testRun || process.env.FACILITATOR_APP_TRAY === "1") {
       const image = app.isPackaged ? path.join(process.resourcesPath, "trayTemplate.png")
                                    : path.join(shared, "build", "trayTemplate.png");
       if (fs.existsSync(image)) {
@@ -669,8 +675,6 @@ function run() {
             if (answer) leave.answers.push(answer);
             return { t: Date.now(), queued: leave.answers.length, count: leave.count, last: leave.last };
           },
-          // an answer for the next "Quit Facilitator?" asked while agents listen, and
-          // the one asked last, with whether Don't ask again is kept
           // the menu bar item's menu read back, and one of its items clicked through the
           // menu object; the menu is never popped up
           tray: ({ click }) => {
@@ -681,6 +685,8 @@ function run() {
           // the Open at Login item as the app menu shows it, and what macOS says
           login: () => ({ t: Date.now(), item: loginItem(loginSettingsNow(), profile.kind), startedHidden,
                           settings: loginSettingsNow() }),
+          // an answer for the next "Quit Facilitator?" asked while agents listen, and
+          // the one asked last, with whether Don't ask again is kept
           "quit-question": ({ answer, dontAsk }) => {
             if (answer) quitAnswers.push({ answer, dontAsk: !!dontAsk });
             return { t: Date.now(), queued: quitAnswers.length, last: lastQuitQuestion,

@@ -3,19 +3,20 @@
 // again whenever the board's state or the login setting changes. its menu is only
 // ever popped up by a click on the item; a test reads it and clicks its items
 // through the menu object. trayTemplate.png and its @2x sit side by side, which
-// electron picks between by itself
+// electron picks between by itself. with no image there is no item at all, only the
+// menu, for a test run that must leave the Mac's menu bar alone
 const { Menu, Tray, nativeImage } = require("electron");
 
 class BoardTray {
   constructor(image) {
-    this.tray = new Tray(nativeImage.createFromPath(image));
-    this.tray.setToolTip("Facilitator");
+    this.tray = image ? new Tray(nativeImage.createFromPath(image)) : null;
+    if (this.tray) this.tray.setToolTip("Facilitator");
     this.menu = null;
   }
 
   update(template) {
     this.menu = Menu.buildFromTemplate(template);
-    this.tray.setContextMenu(this.menu);
+    if (this.tray) this.tray.setContextMenu(this.menu);
   }
 
   // the items as a test reads them back
@@ -31,7 +32,7 @@ class BoardTray {
   }
 
   destroy() {
-    if (!this.tray.isDestroyed()) this.tray.destroy();
+    if (this.tray && !this.tray.isDestroyed()) this.tray.destroy();
   }
 }
 
