@@ -339,6 +339,14 @@ class NotHttpHandler(socketserver.BaseRequestHandler):
         self.request.sendall(b"not a board\n")
 
 
+def listening_ports(pid):
+    """The TCP ports one process listens on (lsof)."""
+    seen = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"],
+                          capture_output=True, text=True)
+    return {int(line.rsplit(":", 1)[1]) for line in seen.stdout.splitlines()
+            if line.startswith("n") and line.rsplit(":", 1)[-1].isdigit()}
+
+
 def listen_plain(port):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -447,8 +455,35 @@ class BoardGuardCases(Case):
         self.assertEqual(os.getsid(pid), pid, "the server does not lead its own session")
         self.assertEqual(cli.listener_pids(info["port"]), {pid})
         self.assertEqual(cli.listener_pids(info["port"] + 1), {pid})
+        # the server listens on the fixture's pair and nothing else: the agent door
+        # (app/server.py, _door_port) opens only for a paired server, and a fixture
+        # names no FACILITATOR_TEST_AGENT_PORT
+        self.assertEqual(listening_ports(pid), {info["port"], info["port"] + 1})
         run.send("quit")
         self.expect_graceful_stop(info, run, pid)
+
+    def test_g02b_warmup_child_not_counted(self):
+        # card search's warm-up child (app/card_search.py, _warm) is the board's own
+        # python with no server.py in its arguments: the guard's look for a board
+        # server starting or stopping never counts it, beside a server or alone
+        info = self.fixture()
+        run, pid = self.owned(info)
+        board = Path(info["board"])
+        child = subprocess.Popen([python_of(info), "-B", "-c", "import sys, time; time.sleep(60)",
+                                  str(board / "data" / "search-packages")], cwd=str(board / "app"),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.popens.append(child)
+        target = guard_module.ere_escape(str(board / "app" / "server.py"))
+        seen = subprocess.run(["/usr/bin/pgrep", "-f", target], capture_output=True, text=True)
+        matched = {int(w) for w in seen.stdout.split() if w.isdigit()}
+        self.assertIn(pid, matched)
+        self.assertNotIn(child.pid, matched, "the guard's pgrep counts the warm-up child")
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
+        self.assertIsNone(child.poll(), "the stand-in child ended with the server")
+        look = guard_module.Guard(str(board), info["port"], "electron")
+        self.assertIsNone(look.load_cli())
+        self.assertIs(look.board_process_alive(), False, "a lone warm-up child reads as a board server")
 
     def test_g03_quit(self):
         info = self.fixture()

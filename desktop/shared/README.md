@@ -11,7 +11,7 @@ S17, the isolation rules, and the Testing Strategy).
 | --- | --- |
 | `board_guard.py` | the board guard: the small program each app starts, which finds, starts, joins, watches and stops the board's server |
 | `fixtures/make_fixture.py` | builds a throwaway fixture board for a test run, or the judging board, and removes it |
-| `tests/test_board_guard.py` | the guard's cases G1 to G29 and G8b |
+| `tests/test_board_guard.py` | the guard's cases G1 to G29, G2b and G8b |
 | `probes/*.js` | the page probes and the scripted session |
 | `measure/*.py` | the measurement scripts for J2, J3, J4, J6, J9 and J11, their shared helpers, and the runner of step 7.2 |
 | `icon/make_icns.py` | builds the app icon from the board's mark into `build/facilitator.icns` |
@@ -269,9 +269,12 @@ and the measurement scripts.
 
     <worktree>/data/.venv/bin/python3 -m unittest discover -s desktop/shared/tests
 
-Thirty cases, each on its own fixture, never on 8877, in about three minutes:
+Thirty-one cases, each on its own fixture, never on 8877, in about three minutes:
 G1 to G20 and G8b of the root's Testing Strategy (a crash, in G12 and G13, is now a SIGKILL,
-since a SIGTERM is a stop someone asked for), and G21 `facilitator stop` on a board the
+since a SIGTERM is a stop someone asked for; G2 also checks the server listens on the
+fixture's pair and nothing else, so no agent door), G2b card search's warm-up child,
+the board's own Python with no `server.py` in its arguments, never counted as a board
+server, and G21 `facilitator stop` on a board the
 guard started, G22 a board the guard joined stopped and then Try again, G23 the board
 running on another pair, G24 the log in `data/logs` when no folder is named, owner-only,
 G25 the `error` log level, G26 a board whose files have not moved (C1), G27 the phone
