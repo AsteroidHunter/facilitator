@@ -218,7 +218,19 @@ test('an active waiter is detected, and a stopped board is reported without star
       await once(waiter, 'exit');
     }
     await f.stop();
-    assert.equal((await f.run(f.project, 'inspect')).status, 'down');
+    const down = await f.run(f.project, 'inspect');
+    assert.equal(down.status, 'down');
+    // the words that start it: facilitator run, or the Facilitator app once this
+    // checkout's app is installed (its record names a bundle that is there)
+    assert.equal(down.start, 'Run facilitator run.');
+    const record = path.join(dataOf(f.app), 'desktop-app.json');
+    await fs.writeFile(record, JSON.stringify({ engine: 'electron', bundle: path.join(f.outer, 'gone', 'Facilitator.app') }));
+    assert.equal((await f.run(f.project, 'inspect')).start, 'Run facilitator run.', 'a bundle that is not there');
+    await fs.mkdir(path.join(f.outer, 'Facilitator.app'));
+    await fs.writeFile(record, JSON.stringify({ engine: 'electron', bundle: path.join(f.outer, 'Facilitator.app') }));
+    const app = await f.run(f.project, 'inspect');
+    assert.deepEqual([app.status, app.start], ['down', 'Open the Facilitator app.']);
+    assert.equal((await f.run(f.project, 'wait', '--owner', 'garden', '--timeout', '1')).start, 'Open the Facilitator app.');
   } finally { await f.close(); }
 });
 

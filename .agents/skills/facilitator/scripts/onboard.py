@@ -66,6 +66,26 @@ def request(method, route, *, timeout=3):
         return json.load(response)
 
 
+def start_words():
+    """What a down answer tells the owner to do: open the Facilitator app when
+    this checkout's app is installed (data/desktop-app.json names a bundle that
+    is there), else facilitator run. An agent never starts the board itself."""
+    try:
+        record = json.loads((REPO / "data" / "desktop-app.json").read_text())
+        bundle = record.get("bundle") if isinstance(record, dict) else None
+    except (OSError, ValueError):
+        bundle = None
+    if isinstance(bundle, str) and bundle and Path(bundle).is_dir():
+        return "Open the Facilitator app."
+    return "Run facilitator run."
+
+
+def problem_fields(problem):
+    """The fields a board problem is said with: its port, and for a board that is
+    down, the words that start it."""
+    return {"port": port(), **({"start": start_words()} if problem == "down" else {})}
+
+
 def board():
     try:
         state = request("GET", "/state")
@@ -386,7 +406,7 @@ def inspect(args):
         return
     state, problem = board()
     if problem:
-        output(problem, port=port())
+        output(problem, **problem_fields(problem))
         return
     if args.board is not None:
         matches, problem = resolve_board(state, args.board), "project_unknown"
@@ -415,7 +435,7 @@ def wait(args):
         return
     state, problem = board()
     if problem:
-        output(problem, port=port())
+        output(problem, **problem_fields(problem))
         return
     owner = args.owner
     if owner not in state["busy"]:
