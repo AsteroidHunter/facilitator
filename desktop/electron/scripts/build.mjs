@@ -6,8 +6,12 @@
 // signed again, checked and compared file by file with the test build, and with
 // --install <folder> copied there with ditto and compared again. each build is
 // signed ad hoc, or with the identity FACILITATOR_SIGN_IDENTITY names (a local
-// certificate, so macOS keeps its answers across rebuilds). nothing here ever opens
-// either app
+// certificate, so macOS keeps its answers across rebuilds). every build bakes the
+// fingerprints of what it was built from (source.mjs), which facilitator restart
+// compares with the checkout to tell whether the app changed. an install is two
+// steps, which facilitator restart runs apart, with the running copy closed between
+// them: stage <folder> copies the checked owner copy in beside the installed one,
+// and switch <folder> puts it in its place. nothing here ever opens either app
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -18,6 +22,7 @@ import { extractFile, listPackage } from "@electron/asar";
 import { CACHE, ELECTRON_VERSION, PROJECT, WORKTREE } from "./env.mjs";
 import { stagePty } from "./pty.mjs";
 import { boardDataIn } from "./board-data.mjs";
+import { fingerprint } from "./source.mjs";
 
 const NAME = "Facilitator";
 const BUNDLE_ID = "local.facilitator.app";
@@ -25,6 +30,7 @@ const OUT = path.join(PROJECT, "out");
 const TEST_APP = path.join(OUT, "test", `${NAME}.app`);
 const OWNER_APP = path.join(OUT, "owner", `${NAME}.app`);
 const CHECKED = path.join(OUT, "test", "checked.json");
+const OWNER_CHECKED = path.join(OUT, "owner", "checked.json");
 const SHARED = path.join(WORKTREE, "desktop", "shared");
 const ICNS = path.join(SHARED, "build", "facilitator.icns");
 const MARK = path.join(WORKTREE, "app", "assets", "m-icon-512.png");
@@ -166,7 +172,8 @@ async function check(app, inspect) {
   say("version", { board: VERSION, package_json: packaged, same: results.version });
   const resources = path.join(app, "Contents", "Resources");
   const baked = JSON.parse(fs.readFileSync(path.join(resources, "facilitator-app.json"), "utf8"));
-  results.baked = !("port" in baked) && (baked.checkout === null || path.isAbsolute(baked.checkout));
+  results.baked = !("port" in baked) && (baked.checkout === null || path.isAbsolute(baked.checkout)) &&
+                  /^[0-9a-f]{64}$/.test(baked.source || "");
   const beside = ["board_guard.py", "usable.js", ...PAGE_NAMES, ...TRAY.map(file => path.basename(file))];
   const present = Object.fromEntries(beside.map(name => [name, fs.existsSync(path.join(resources, name))]));
   results.resources = Object.values(present).every(Boolean);
@@ -218,7 +225,9 @@ async function buildTest() {
   const staging = path.join(OUT, "staging");
   fs.mkdirSync(staging, { recursive: true });
   const bakedFile = path.join(staging, "facilitator-app.json");
-  fs.writeFileSync(bakedFile, JSON.stringify({ checkout: null }) + "\n");
+  const built = fingerprint();
+  say("fingerprints", built);
+  fs.writeFileSync(bakedFile, JSON.stringify({ checkout: null, ...built }) + "\n");
   // the icon is made again whenever the board's mark is newer than it
   if (!fs.existsSync(ICNS) || fs.statSync(ICNS).mtimeMs < fs.statSync(MARK).mtimeMs) {
     const icon = run(PYTHON, [path.join(SHARED, "icon", "make_icns.py")]);
@@ -286,23 +295,60 @@ function ownerOptions(argv) {
   return { checkout: fs.realpathSync(checkout), install };
 }
 
-// the checked owner copy into a folder of the person's (~/Applications), never over a
-// copy that runs: removed first, copied whole with ditto, then compared file by file
-function install(folder) {
-  const target = path.join(folder, `${NAME}.app`);
-  const running = run("/usr/bin/pgrep", ["-f", path.join(target, "Contents", "MacOS") + "/"]);
-  if (running.status === 0) throw new Error(`${NAME} is running from ${folder}; quit it first`);
+// the checked owner copy into a folder of the person's (~/Applications), in two steps
+// so the copy that runs is closed only for the moment of the second: stage copies it
+// whole with ditto beside the installed one (.Facilitator.app.new, which is no
+// bundle) and compares it file by file; switch, once nothing runs from the installed
+// copy, renames it aside, renames the staged one into its place and removes the old
+const installedIn = folder => path.join(folder, `${NAME}.app`);
+const stagedIn = folder => path.join(folder, `.${NAME}.app.new`);
+const runningFrom = target => run("/usr/bin/pgrep", ["-f", path.join(target, "Contents", "MacOS") + "/"]).status === 0;
+
+function stage(folder) {
+  if (!fs.existsSync(OWNER_CHECKED)) throw new Error("build and check the owner copy first");
+  const staged = stagedIn(folder);
   fs.mkdirSync(folder, { recursive: true });
-  fs.rmSync(target, { recursive: true, force: true });
-  const copied = run("/usr/bin/ditto", [OWNER_APP, target]);
+  fs.rmSync(staged, { recursive: true, force: true });
+  const copied = run("/usr/bin/ditto", [OWNER_APP, staged]);
   if (copied.status !== 0) throw new Error("ditto failed: " + copied.out);
   const a = inventory(OWNER_APP);
-  const b = inventory(target);
+  const b = inventory(staged);
   const differ = [...new Set([...a.keys(), ...b.keys()])].filter(k => a.get(k) !== b.get(k));
+  const verify = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged]);
+  say("stage", { app: staged, same_as_checked: differ.length === 0, differing: differ, verify: verify.status === 0 });
+  if (differ.length || verify.status !== 0) {
+    fs.rmSync(staged, { recursive: true, force: true });
+    throw new Error("the staged copy differs from the checked one");
+  }
+  return staged;
+}
+
+// a copy that has just quit can leave a helper behind for a moment, so the check
+// that nothing runs from the installed copy waits a few seconds before it refuses
+async function switchIn(folder) {
+  const target = installedIn(folder);
+  const staged = stagedIn(folder);
+  if (!fs.existsSync(staged)) throw new Error("nothing is staged in " + folder);
+  const deadline = Date.now() + 5000;
+  while (runningFrom(target)) {
+    if (Date.now() > deadline) throw new Error(`${NAME} is running from ${folder}; quit it first`);
+    await new Promise(done => setTimeout(done, 200));
+  }
+  const old = path.join(folder, `.${NAME}.app.old`);
+  fs.rmSync(old, { recursive: true, force: true });
+  if (fs.existsSync(target)) fs.renameSync(target, old);
+  fs.renameSync(staged, target);
+  fs.rmSync(old, { recursive: true, force: true });
   const verify = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", target]);
-  say("install", { app: target, same_as_checked: differ.length === 0, differing: differ, verify: verify.status === 0 });
-  if (differ.length || verify.status !== 0) throw new Error("the installed copy differs from the checked one");
+  say("install", { app: target, verify: verify.status === 0 });
+  if (verify.status !== 0) throw new Error("the installed copy's signature does not verify");
   return target;
+}
+
+async function install(folder) {
+  if (runningFrom(installedIn(folder))) throw new Error(`${NAME} is running from ${folder}; quit it first`);
+  stage(folder);
+  return switchIn(folder);
 }
 
 async function buildOwner(argv) {
@@ -312,7 +358,9 @@ async function buildOwner(argv) {
   fs.mkdirSync(path.join(OUT, "owner"), { recursive: true });
   const copied = run("/usr/bin/ditto", [TEST_APP, OWNER_APP]);
   if (copied.status !== 0) throw new Error("ditto failed: " + copied.out);
-  const baked = { checkout: options.checkout };
+  // the test build's fingerprints stay: the owner copy is built from the same files
+  const fromTest = JSON.parse(fs.readFileSync(path.join(TEST_APP, "Contents", "Resources", "facilitator-app.json"), "utf8"));
+  const baked = { checkout: options.checkout, source: fromTest.source, packages: fromTest.packages };
   // the owner's CLAUDE_CONFIG_DIR or CODEX_HOME would go into baked.env only from the
   // owner's own answer (root Q6), never from this session's environment
   fs.writeFileSync(path.join(OWNER_APP, "Contents", "Resources", "facilitator-app.json"), JSON.stringify(baked) + "\n");
@@ -326,15 +374,25 @@ async function buildOwner(argv) {
   const lines = [...b.entries()].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([k, v]) => `${v}  ${k}`);
   say("owner build", { app: OWNER_APP, sha256: sha256(Buffer.from(lines.join("\n") + "\n")), files: lines.length });
   if (!checked.ok) throw new Error("the owner build's checks did not all pass");
-  const installed = options.install ? install(options.install) : null;
+  fs.writeFileSync(OWNER_CHECKED, JSON.stringify({ checked: new Date().toISOString(), results: checked.results }) + "\n");
+  const installed = options.install ? await install(options.install) : null;
   say("done", { app: OWNER_APP, installed });
+}
+
+// stage and switch name the folder the installed copy is in
+function folderArg() {
+  const folder = process.argv[3];
+  if (!folder) throw new Error("name the folder the app is installed in");
+  return path.resolve(folder);
 }
 
 const which = process.argv[2];
 try {
   if (which === "test") await buildTest();
   else if (which === "owner") await buildOwner(process.argv.slice(3));
-  else throw new Error("say test or owner");
+  else if (which === "stage") say("done", { staged: stage(folderArg()) });
+  else if (which === "switch") say("done", { installed: await switchIn(folderArg()) });
+  else throw new Error("say test, owner, stage or switch");
 } catch (error) {
   say("error", { error: String((error && error.message) || error) });
   process.exit(1);
