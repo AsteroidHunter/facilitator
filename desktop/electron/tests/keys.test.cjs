@@ -541,6 +541,82 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
     }
   });
 
+// an input method's Enter and Escape (v0.2.449) belong to the method: a real
+// composition through the driver's CDP session, as the board's own tests make one
+// (app/tests/box-ime-enter-browser.test.cjs). Enter while composing sends nothing and
+// the words land once the composition ends; Escape while composing in Settings'
+// name field leaves Settings open
+test("an input method's Enter sends nothing and its Escape leaves Settings open", { timeout: 180000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out = (found.ime = {});
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    const problems = h.watchProblems(board);
+    await h.usable(info, "launch", began, 60000);
+    const sends = [];
+    board.on("request", r => { if (r.method() === "POST" && new URL(r.url()).pathname === "/send") sends.push(r.url()); });
+    const cdp = await board.context().newCDPSession(board);
+    const made = await h.api(info, "POST", "/create?owner=facilitator", "Input method card");
+    await boardCards.pick(board, made.id);
+    await board.evaluate(id => els[id].ta.focus(), made.id);
+    await board.keyboard.type("half ");
+    await cdp.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
+    await h.sleep(60);
+    await board.keyboard.press("Enter");
+    await h.sleep(300);
+    out.whileComposing = { sends: sends.length };
+    await cdp.send("Input.insertText", { text: "日本" });
+    await h.sleep(300);
+    out.row = await pageValue(board, id => els[id].field.text(), made.id);
+    out.afterComposition = { sends: sends.length };
+    assert.equal(out.whileComposing.sends, 0, "an input method's Enter sent the row");
+    assert.ok(out.row.startsWith("half ") && out.row.includes("日本"), "the composed words did not land: " + out.row);
+    await board.keyboard.press("Meta+a");
+    await board.keyboard.press("Backspace");
+
+    // Settings reads the profile as it opens and writes the name field from it, which
+    // would end a composition begun before the answer came
+    const profileRead = board.waitForResponse(r => new URL(r.url()).pathname === "/profile", { timeout: 10000 });
+    await board.locator("#setbtn").click();
+    await profileRead;
+    await h.sleep(300);
+    await h.waitFor(() => pageValue(board, () => document.body.classList.contains("setopen")), ok => ok, 8000);
+    await h.waitFor(() => pageValue(board, () => {
+      const field = document.getElementById("setname");
+      if (document.activeElement !== field) field.focus();
+      return document.activeElement === field;
+    }), ok => ok, 8000);
+    await board.evaluate(() => {
+      window.__imeEscape = [];
+      const where = t => t && t.id ? "#" + t.id : t && t.tagName;
+      for (const type of ["compositionstart", "compositionupdate", "compositionend", "input"])
+        addEventListener(type, e => window.__imeEscape.push({ type, data: e.data, at: where(e.target),
+                                                              active: where(document.activeElement) }), true);
+      addEventListener("keydown", e => window.__imeEscape.push({ type: "keydown", key: e.key, composing: e.isComposing,
+                                                                 keyCode: e.keyCode, at: where(e.target) }), true);
+    });
+    await cdp.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
+    out.fieldWhileComposing = await h.waitFor(() => pageValue(board, () => document.getElementById("setname").value),
+                                              v => v.includes("にほ"), 5000).catch(e => e.message);
+    await board.keyboard.press("Escape");
+    await h.sleep(300);
+    out.settingsAfterEscape = await pageValue(board, () => document.body.classList.contains("setopen"));
+    out.escapeEvents = await pageValue(board, () => window.__imeEscape);
+    await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+    await cdp.detach();
+    assert.equal(out.settingsAfterEscape, true, "an input method's Escape closed Settings");
+    out.problems = problems;
+    assert.deepEqual(problems.filter(p => p.startsWith("pageerror")), []);
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "keys-ime");
+    removeFixture(info);
+  }
+});
+
 test("in the page view, Down and Up walk the sections; Option-Shift-Right reaches the page and widens a region if one is drawn",
   { timeout: 180000 }, async () => {
     const info = makeFixture();

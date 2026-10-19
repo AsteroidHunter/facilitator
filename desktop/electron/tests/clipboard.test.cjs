@@ -65,3 +65,41 @@ test("the copy button hands the block's words to the page's clipboard call", { t
     removeFixture(info);
   }
 });
+
+// words pasted from a web page keep their formatting, as Markdown (v0.2.461,
+// app/compose-format.js pasteMarkdown): the paste the app's Edit > Paste hands the
+// page is the page's own paste event, so one made inside the page, holding HTML in
+// its own DataTransfer, stands for it without the Mac's clipboard
+test("with formatting on, a paste holding HTML lands in the row as Markdown", { timeout: 120000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out = (found.pasteMarkdown = {});
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    await h.usable(info, "launch", began, 60000);
+    const made = await h.api(info, "POST", "/create?owner=facilitator", "Paste card");
+    await h.waitFor(() => board.evaluate(id => typeof els !== "undefined" && !!els[id], made.id), ok => ok, 15000);
+    await board.evaluate(id => select(id), made.id);
+    await board.evaluate(() => ComposeFormat.setEnabled(true));
+    await h.waitFor(() => board.evaluate(id => { const f = ComposeFormat.fieldOf(els[id].ta); return !!f && f.formatted(); },
+                                         made.id), ok => ok, 20000);
+    await board.evaluate(id => els[id].ta.focus(), made.id);
+    out.pasted = await board.evaluate(id => {
+      const data = new DataTransfer();
+      data.setData("text/html", "<b>bold</b>");
+      data.setData("text/plain", "bold");
+      const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+      document.querySelector("#box-" + id + " .cm-content").dispatchEvent(event);
+      return { taken: event.defaultPrevented };
+    }, made.id);
+    out.row = await h.waitFor(() => board.evaluate(id => ComposeFormat.fieldOf(els[id].ta).view.state.doc.toString(), made.id),
+                              text => text === "**bold**", 5000).catch(e => e.message);
+    assert.equal(out.row, "**bold**", "the pasted HTML did not land as Markdown");
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "clipboard-paste");
+    removeFixture(info);
+  }
+});
