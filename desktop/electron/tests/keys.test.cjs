@@ -10,6 +10,7 @@ const path = require("node:path");
 const { after, test } = require("node:test");
 const h = require("./helpers/app.cjs");
 const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const boardCards = require("./helpers/cards.cjs");
 
 const owner = h.ownerProfileWatch();
 const found = {};
@@ -357,6 +358,188 @@ test("Command-S saves the file open in the file navigator", { timeout: 180000 },
     removeFixture(info);
   }
 });
+
+// a keydown recorder put in before any of the page's own scripts (the driver's init
+// script, then a reload), so it hears every key first: the search panel, open,
+// stops each key's propagation, and keys-probe, installed later, would hear nothing
+const EARLY_KEYS = `(() => {
+  const keys = (window.__earlyKeys = []);
+  addEventListener("keydown", e => {
+    const r = { key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey,
+                trusted: e.isTrusted, defaultPrevented: null };
+    keys.push(r);
+    setTimeout(() => { r.defaultPrevented = e.defaultPrevented; }, 0);
+  }, true);
+})()`;
+
+// a driver key, and what the page made of it: seen, trusted, cancelled or not
+async function pressed(board, key) {
+  const before = await pageValue(board, () => window.__earlyKeys.length);
+  await board.keyboard.press(key);
+  await h.sleep(250);
+  const got = await pageValue(board, n => window.__earlyKeys.slice(n), before);
+  const last = got.filter(k => !["Meta", "Control", "Alt", "Shift"].includes(k.key)).pop() || null;
+  return last ? { seen: true, trusted: last.trusted, defaultPrevented: last.defaultPrevented } : { seen: false };
+}
+
+test("the board's newer keys reach the page; Find and the terminal's key pass its panels; Command-A keeps to its words",
+  { timeout: 300000 }, async () => {
+    const info = makeFixture();
+    let app;
+    const out = (found.newer = {});
+    try {
+      const began = Date.now();
+      app = await h.launchApp(info);
+      const board = await h.boardPage(app, info.origin, 60000);
+      const problems = h.watchProblems(board);
+      await h.usable(info, "launch", began, 60000);
+      await board.addInitScript(EARLY_KEYS);
+      const t = Date.now();
+      await board.reload();
+      await h.usable(info, "reload", t, 60000);
+      await h.waitFor(() => pageValue(board, () => Array.isArray(window.__earlyKeys)), ok => ok, 5000);
+
+      // 1. Control+Shift+W and S on a card with folded bubbles: the page's own
+      const bubbles = await boardCards.bubbleCard(info);
+      await boardCards.pick(board, bubbles);
+      await h.waitFor(() => pageValue(board, id => !!els[id].answ && !!els[id].sent &&
+        els[id].answ.classList.contains("more") && els[id].sent.classList.contains("more"), bubbles), ok => ok, 15000);
+      await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+      const w = await pressed(board, "Control+Shift+KeyW");
+      const wOpen = await pageValue(board, id => els[id].answ.classList.contains("open"), bubbles);
+      const s = await pressed(board, "Control+Shift+KeyS");
+      const sOpen = await pageValue(board, id => els[id].sent.classList.contains("open"), bubbles);
+      out.bubbleKeys = { w: { ...w, topOpen: wOpen }, s: { ...s, bottomOpen: sOpen } };
+      assert.ok(w.seen && w.defaultPrevented === true && wOpen, JSON.stringify(out.bubbleKeys));
+      assert.ok(s.seen && s.defaultPrevented === true && sOpen, JSON.stringify(out.bubbleKeys));
+
+      // 2. with "Format text while typing" on, the typing walk's keys in the row
+      const plain = await h.api(info, "POST", "/create?owner=facilitator", "Typing walk card");
+      await boardCards.pick(board, plain.id);
+      await board.evaluate(() => ComposeFormat.setEnabled(true));
+      await h.waitFor(() => pageValue(board, id => { const f = ComposeFormat.fieldOf(els[id].ta); return !!f && f.formatted(); },
+                                      plain.id), ok => ok, 20000);
+      await board.evaluate(id => els[id].ta.focus(), plain.id);
+      const doc = () => pageValue(board, id => ComposeFormat.fieldOf(els[id].ta).view.state.doc.toString(), plain.id);
+      const head = () => pageValue(board, id => ComposeFormat.fieldOf(els[id].ta).view.state.selection.main.head, plain.id);
+      const walk = {};
+      await board.keyboard.type("words that go");
+      walk.commandDelete = { ...(await pressed(board, "Meta+Backspace")), after: await doc() };
+      assert.equal(walk.commandDelete.after, "", "Command-Delete left words before the caret");
+      await board.keyboard.type("- one");
+      await board.keyboard.press("Shift+Enter");
+      await board.keyboard.type("two");
+      const list = await doc();
+      walk.tab = { ...(await pressed(board, "Tab")), before: list, after: await doc() };
+      walk.shiftTab = { ...(await pressed(board, "Shift+Tab")), after: await doc() };
+      assert.equal(list, "- one\n- two");
+      assert.match(walk.tab.after, /^- one\n\s+- two$/, "Tab did not nest the item");
+      assert.equal(walk.shiftTab.after, "- one\n- two", "Shift-Tab did not bring it back out");
+      await board.keyboard.press("Meta+a");
+      await board.keyboard.press("Backspace");
+      // each line is a paragraph, as in a Mac's own text
+      await board.keyboard.type("first paragraph words");
+      await board.keyboard.press("Shift+Enter");
+      await board.keyboard.type("second paragraph words");
+      const text = await doc();
+      walk.optionUp = { ...(await pressed(board, "Alt+ArrowUp")), head: await head(), want: text.indexOf("second") };
+      const up2 = await pressed(board, "Alt+ArrowUp");
+      walk.optionUpAgain = { ...up2, head: await head(), want: 0 };
+      walk.optionDown = { ...(await pressed(board, "Alt+ArrowDown")), head: await head(),
+                          want: text.indexOf("first paragraph words") + "first paragraph words".length };
+      out.walk = walk;
+      assert.equal(walk.optionUp.head, walk.optionUp.want, "Option-Up did not go to the paragraph's start");
+      assert.equal(walk.optionUpAgain.head, 0);
+      assert.equal(walk.optionDown.head, walk.optionDown.want, "Option-Down did not go to the paragraph's end");
+      for (const [name, k] of Object.entries(walk)) assert.ok(k.seen && k.trusted, name + " never reached the page");
+      await board.keyboard.press("Meta+a");
+      await board.keyboard.press("Backspace");
+      await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+
+      // 3. the app's Command+F (Find) and Command+J (the terminal) are left to the app
+      // while the search panel, the links sheet and the folder picker are open
+      const panels = {};
+      const both = async () => ({ commandF: await pressed(board, "Meta+f"), commandJ: await pressed(board, "Meta+j") });
+      await board.locator("#searchbtn").click();
+      await h.waitFor(() => pageValue(board, () => searchOpen), ok => ok, 5000);
+      panels.search = await both();
+      await board.keyboard.press("Escape");
+      await h.waitFor(() => pageValue(board, () => !searchOpen), ok => ok, 5000);
+      const boxes = (await h.api(info, "GET", "/state")).boxes;
+      await h.api(info, "POST", `/link?from=${encodeURIComponent(boxes.find(b => b.title === "Alpha standing card").id)}` +
+                  `&to=${encodeURIComponent(boxes.find(b => b.title === "Beta standing card").id)}&agent=test`);
+      await board.locator("#graphbtn").click();
+      await h.waitFor(() => pageValue(board, () => typeof LinkGraph === "object" && LinkGraph.isOpen()), ok => ok, 15000);
+      panels.links = await both();
+      await board.keyboard.press("Escape");
+      await h.waitFor(() => pageValue(board, () => !LinkGraph.isOpen()), ok => ok, 5000);
+      await board.evaluate(() => setHome(true));
+      await board.locator("#npstart").click();
+      await h.waitFor(() => pageValue(board, () => !!document.querySelector(".fp-panel")), ok => ok, 15000);
+      panels.folderPicker = await both();
+      await board.keyboard.press("Escape");
+      await h.waitFor(() => pageValue(board, () => !document.querySelector(".fp-panel")), ok => ok, 5000);
+      await board.evaluate(() => setHome(false));
+      out.panels = panels;
+      for (const [name, keys] of Object.entries(panels))
+        for (const [key, k] of Object.entries(keys))
+          assert.ok(k.seen && k.defaultPrevented === false, `${key} was cancelled by the ${name}: ${JSON.stringify(k)}`);
+
+      // 4. Command+A in the answer's caret (Control+Option+Up from the typing row) and
+      // in the response piped out beside a long reply: the words of that answer alone.
+      // the answer's caret first: once the caret has been in a piped response that has
+      // gone back into its card, the page's own replyCaretOff throws on the next one
+      // (app/card-logic.js), in Chrome as here
+      const answered = await boardCards.answered(info, "facilitator", "Answer caret card", "A question.",
+                                                 "The first answer line.\n\nThe second answer line.\n");
+      await boardCards.pick(board, answered);
+      await h.waitFor(() => pageValue(board, id => els[id].reply.textContent.includes("The second answer line") &&
+        !document.body.classList.contains("boardswap"), answered), ok => ok, 10000);
+      await board.evaluate(id => els[id].ta.focus(), answered);
+      const up = await pressed(board, "Control+Alt+ArrowUp");
+      const inAnswer = await h.waitFor(() => pageValue(board, id => document.activeElement === els[id].reply, answered),
+                                       ok => ok, 5000).catch(() => false);
+      const a = await pressed(board, "Meta+a");
+      const sel = await pageValue(board, id => {
+        const s = getSelection(), reply = els[id].reply, flat = t => t.replace(/\s+/g, " ").trim();
+        return { inside: s.rangeCount > 0 && reply.contains(s.getRangeAt(0).commonAncestorContainer),
+                 same: flat(s.toString()) === flat(reply.innerText), text: s.toString().slice(0, 80) };
+      }, answered);
+      out.answerCaretCommandA = { up, inAnswer, ...a, selection: sel };
+      assert.ok(up.seen && inAnswer, "Control-Option-Up did not put the caret in the answer");
+      // the answer's caret is an editable the page leaves Command+A to: the browser's
+      // own select-all, which in an editable takes its words alone (the app's Edit >
+      // Select All does the same there)
+      assert.ok(a.seen, "Command-A never reached the answer");
+      assert.ok(sel.inside && sel.same, "Command-A in the answer's caret selected more or less than the answer");
+      await board.keyboard.press("Escape");
+
+      const long = await boardCards.longAnswerCard(info, "beta");
+      await boardCards.pick(board, long);
+      const took = await boardCards.typeUntilPiped(board, long);
+      if (took === null) {
+        out.pipedCommandA = { reached: false, why: "the row never reached its second step in this window" };
+      } else {
+        await board.keyboard.press("Control+Alt+ArrowUp");
+        await h.waitFor(() => pageValue(board, () => pipeHeld()), ok => ok, 5000);
+        const pa = await pressed(board, "Meta+a");
+        const psel = await pageValue(board, () => {
+          const s = getSelection(), words = PIPE.part.reply, flat = t => t.replace(/\s+/g, " ").trim();
+          return { inside: s.rangeCount > 0 && words.contains(s.getRangeAt(0).commonAncestorContainer),
+                   same: flat(s.toString()) === flat(words.innerText), length: s.toString().length };
+        });
+        out.pipedCommandA = { reached: true, lines: took, ...pa, selection: psel };
+        assert.ok(pa.seen && pa.defaultPrevented === true, "Command-A in the piped response was not the page's");
+        assert.ok(psel.inside && psel.same, "Command-A in the piped response selected more or less than its words");
+      }
+      out.problems = problems;
+      assert.deepEqual(problems.filter(p => p.startsWith("pageerror")), []);
+    } finally {
+      await h.closeApp(app, info);
+      h.copyEvidence(info, "keys-newer");
+      removeFixture(info);
+    }
+  });
 
 test("in the page view, Down and Up walk the sections; Option-Shift-Right reaches the page and widens a region if one is drawn",
   { timeout: 180000 }, async () => {

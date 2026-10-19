@@ -14,6 +14,7 @@ const zlib = require("node:zlib");
 const { after, test } = require("node:test");
 const h = require("./helpers/app.cjs");
 const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const boardCards = require("./helpers/cards.cjs");
 
 const owner = h.ownerProfileWatch();
 const found = { items: {} };
@@ -229,6 +230,97 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
       await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("board").click()), 5000);
       await h.usable(info, "reload", t, 30000);
       return { pageView: true, backToBoard: board.url() };
+    });
+
+    // card search (v0.2.453): the magnifier opens the panel once the index is built,
+    // the words find the card, Enter opens it, and Escape puts the panel away
+    await item("card search: the magnifier, a card found, Enter and Escape", async () => {
+      const ready = await h.waitFor(() => h.api(info, "GET", "/search/status"), s => s && s.ready === true, 20000);
+      const alpha = (await h.api(info, "GET", "/state")).boxes.find(b => b.title === "Alpha standing card");
+      await board.locator("#searchbtn").click();
+      await until(() => document.body.classList.contains("searchopen") && document.activeElement === searchField);
+      await board.keyboard.type("Alpha standing");
+      const found = await until(id => boardSearch.rows.some(r => r.card === id) ? boardSearch.rows.map(r => r.card) : null,
+                                alpha.id, 10000);
+      await h.capture(app, path.join(shots, "search.png"));
+      await board.keyboard.press("Enter");
+      await until(id => !searchOpen && selectedId === id && activeOwner === "alpha", alpha.id, 10000);
+      await board.locator("#searchbtn").click();
+      await until(() => searchOpen);
+      await board.keyboard.press("Escape");
+      await until(() => !searchOpen && !document.body.classList.contains("searchopen"));
+      return { index: { ready: ready.ready, keyword: ready.keyword, cards: ready.cards }, found, opened: alpha.id };
+    });
+
+    // the links sheet (v0.2.457): a link between two cards, made as an agent makes
+    // it, drawn as two dots; Escape closes the sheet
+    await item("the links sheet: two linked cards, then Escape", async () => {
+      const boxes = (await h.api(info, "GET", "/state")).boxes;
+      const from = boxes.find(b => b.title === "Alpha standing card").id;
+      const to = boxes.find(b => b.title === "Beta standing card").id;
+      const made = await h.api(info, "POST", `/link?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&agent=test`);
+      await board.locator("#graphbtn").click();
+      const peek = await until(() => typeof LinkGraph === "object" && LinkGraph.isOpen() && LinkGraph.peek(), undefined, 15000);
+      await h.sleep(800);
+      await h.capture(app, path.join(shots, "links.png"));
+      if (peek.cards !== 2) throw new Error("the sheet holds " + peek.cards + " cards");
+      await board.keyboard.press("Escape");
+      await until(() => !LinkGraph.isOpen() && !document.body.classList.contains("setopen"));
+      return { link: { added: made.added }, view: peek.view, scope: peek.scope, cards: peek.cards, steps: peek.steps };
+    });
+
+    // Control+Shift+W and S (v0.2.444): the card's top and bottom message bubbles
+    await item("Control-Shift-W and S open and close a card's top and bottom bubbles", async () => {
+      const id = await boardCards.bubbleCard(info);
+      await boardCards.pick(board, id);
+      await until(cardId => !!els[cardId].answ && !!els[cardId].sent && els[cardId].answ.classList.contains("more") &&
+                            els[cardId].sent.classList.contains("more"), id, 15000);
+      const bubbles = () => read(cardId => [els[cardId].answ.classList.contains("open"),
+                                            els[cardId].sent.classList.contains("open")], id);
+      await blur();
+      const seen = [await bubbles()];
+      for (const key of ["Control+Shift+KeyW", "Control+Shift+KeyW", "Control+Shift+KeyS", "Control+Shift+KeyS"]) {
+        await board.keyboard.press(key);
+        await h.sleep(500);
+        seen.push(await bubbles());
+      }
+      const want = [[false, false], [true, false], [false, false], [false, true], [false, false]];
+      if (JSON.stringify(seen) !== JSON.stringify(want)) throw new Error("the bubbles went " + JSON.stringify(seen));
+      return { card: id, topThenBottom: seen };
+    });
+
+    // the response piped out beside a long reply (v0.2.448, 452, 460): typed past
+    // the first step, the box rises and the answer stands beside the card
+    await item("the response piped out beside a long reply, where the window allows it", async () => {
+      const id = await boardCards.longAnswerCard(info);
+      await boardCards.pick(board, id);
+      const took = await boardCards.typeUntilPiped(board, id);
+      const facts = await h.windowFacts(app);
+      if (took === null) {
+        const room = await read(() => ({ inner: [innerWidth, innerHeight], scale: stageScale }));
+        return { piped: false, why: "the row never reached its second step in this window", window: facts.content, room };
+      }
+      // it rises on animation frames, which a window other windows cover may not get
+      const risen = await until(() => PIPE.rise.t >= 1 && !PIPE.el.classList.contains("rising"), undefined, 5000)
+        .catch(() => false);
+      await h.sleep(300);
+      const place = await read(cardId => {
+        const card = els[cardId].box.getBoundingClientRect(), pipe = document.getElementById("pipebox").getBoundingClientRect();
+        return { card: { left: card.left, right: card.right, top: card.top, bottom: card.bottom },
+                 pipe: { left: pipe.left, right: pipe.right, top: pipe.top, bottom: pipe.bottom, width: pipe.width },
+                 side: PIPE.side, visibility: PIPE.el.style.visibility || "visible", rise: PIPE.rise.t,
+                 words: (PIPE.part.reply?.textContent || "").slice(0, 40) };
+      }, id);
+      await h.capture(app, path.join(shots, "piped.png"));
+      const beside = place.pipe.width > 0 && (place.pipe.left >= place.card.right - 1 || place.pipe.right <= place.card.left + 1);
+      if (!beside || place.visibility === "hidden")
+        throw new Error("the piped response does not stand beside the card: " + JSON.stringify(place));
+      place.risen = risen;
+      // the reply is taken back, never sent, and the response goes back into the card
+      await board.keyboard.press("Meta+a");
+      await board.keyboard.press("Backspace");
+      const back = await until(cardId => !els[cardId].box.classList.contains("piped"), id, 10000).catch(() => false);
+      return { lines: took, window: facts.content, ...place, backIntoTheCard: back };
     });
 
     // the board draws its own folder picker (app/folder-picker.js), fed by its own

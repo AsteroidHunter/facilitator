@@ -80,7 +80,13 @@ The unit tests need nothing running. The driver tests run the packaged test buil
 `smoke`, `startup`, `lifecycle` (L1 to L8, L11, L12, and L14: `facilitator stop`
 leaves the board down, says so, and Try again brings it back), `lifecycle-front` (L9
 and L10), `lifecycle-l13` (about twelve minutes), `roundtrip`, `floor-fit`, `zoom`,
-`keys`, `routing`, `uploads`, `clipboard`, `tour`, `today` (what the board learned
+`keys` (with the board's newer keys: Control+Shift+W and S, the typing row's Tab,
+Option+Up and Down and Command+Delete, Command+F and J left to the app while the
+search panel, the links sheet and the folder picker are open, and Command+A keeping
+to the answer's words, read by a recorder put in before the page's own scripts),
+`routing`, `uploads`, `clipboard`, `tour` (with card search, the links sheet, the
+bubble keys, the response piped out beside a long reply and the board's own folder
+picker), `today` (what the board learned
 since the first build: the chart's picture, Find, the magic box's frames, the port
 from the board's config, unmoved and half-moved boards, the first full screen, the
 onboarding, the chime, the settings kept at Quit), `phone`, `electron-only`,
