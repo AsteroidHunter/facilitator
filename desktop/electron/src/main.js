@@ -47,6 +47,8 @@ function run() {
   const { createOpenOutside, wireBoard, wireDownloads, attachContextMenu } = require("./routing-wiring");
   const { installPermissions } = require("./permissions");
   const { createClock } = require("./usable");
+  const { LeaveQuestion } = require("./leave-question");
+  const { quitQuestions } = require("./pure/quit-order");
 
   const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT
   const UNLOAD_WAIT_MS = 1500;      // root S3: UNLOAD_WAIT
@@ -81,6 +83,9 @@ function run() {
   let lastFullScreen = false;
   let quitConfirmed = false;        // the terminal's question before quit was answered Terminate
   let quitAsking = false;
+  let quitStart = "menu";           // how the quit started: menu (any of the app's own) or signal
+  let leave = null;                 // the page's "Leave site?" (leave-question.js)
+  let leaving = false;              // the app's own load of another address, for the question's why
   let guard = null;
   let clock = null;
   let hooks = null;                 // the test-only hooks, while FACILITATOR_APP_PROFILE is set
@@ -101,17 +106,32 @@ function run() {
       on: {
         terminal: name => { if (terminal) terminal.command(name); },
         zoom: direction => boardWindow && boardWindow.zoom(direction),
-        board: () => { if (origin && boardWindow.alive()) win().loadURL(origin + "/").catch(() => {}); },
-        pageView: () => { if (origin && boardWindow.alive()) win().loadURL(origin + "/page").catch(() => {}); },
+        board: () => { if (origin && boardWindow.alive()) load(origin + "/"); },
+        pageView: () => { if (origin && boardWindow.alive()) load(origin + "/page"); },
         find: () => { if (findBar && boardWindow.boardLoaded()) findBar.open().catch(() => {}); },
         devTools: () => { if (boardWindow.alive()) win().webContents.toggleDevTools(); },
       },
     })));
   }
 
+  // the app's own load of an address, which the page's question names as navigate
+  function load(url) {
+    leaving = true;
+    win().loadURL(url).catch(() => {});
+  }
+
   function loadBoard() {
     boardRequested = true;
-    win().loadURL(origin + "/").catch(() => {});
+    load(origin + "/");
+  }
+
+  // why the page is being left, asked once per question: the quit's blank page, the
+  // app's own load of another address that has not committed yet, or else a reload
+  function leaveWhy() {
+    if (quitState === "quitting") return "quit";
+    const why = leaving ? "navigate" : "reload";
+    leaving = false;
+    return why;
   }
 
   // the guard's events (root S3 to S6); the page's own banner covers a lost board.
@@ -161,7 +181,9 @@ function run() {
 
   function wireBoardPage(w) {
     const wc = w.webContents;
+    leave.wire(wc);
     wc.on("did-navigate", (event, url) => {
+      leaving = false;
       const trigger = triggerFor({ type: "commit", url }, { boardCommitted }, origin);
       if (trigger) {
         boardCommitted = true;
@@ -170,6 +192,7 @@ function run() {
       }
     });
     wc.on("did-fail-load", (event, code, description, url, isMainFrame) => {
+      if (isMainFrame) leaving = false;
       if (!isMainFrame || code === -3 || !origin || !String(url).startsWith(origin + "/")) return;
       log({ kind: "window", event: "load-failed", code, level: "error" });
       if (!loadRetried) {
@@ -212,21 +235,32 @@ function run() {
     });
   }
 
-  // quit (root S12): a blank page for at most UNLOAD_WAIT, then quit to the guard,
-  // then its bye, all within APP_QUIT_WAIT; nothing else waits. the blank page is
-  // also what lets the board's own pagehide flush its layout settings first. while a
-  // terminal shell has a job running the app asks first, as Terminal.app does, and
-  // Cancel keeps it running; quitting ends every shell
+  // a quit someone took back: nothing was ended, and the next quit asks again
+  function keepRunning(why) {
+    quitState = "running";
+    quitConfirmed = false;
+    quitStart = "menu";
+    log({ kind: "quit", stage: "kept", why });
+  }
+
+  // quit (root S12, src/pure/quit-order.js): while a terminal shell has a job running
+  // the app asks first, as Terminal.app does; then a blank page for at most
+  // UNLOAD_WAIT, which is where the page's own "Leave site?" is asked; then, with the
+  // page gone, the shells are ended and the guard told to quit, and its bye awaited,
+  // all within APP_QUIT_WAIT; nothing else waits. the blank page is also what lets the
+  // board's own pagehide flush its layout settings first. any Cancel keeps the app,
+  // its shells, the guard and the board as they were
   app.on("before-quit", event => {
     if (quitState === "done") return;
-    if (quitState === "running" && !quitConfirmed && terminal && terminal.shells.sessions.size) {
-      event.preventDefault();
+    event.preventDefault();
+    const asks = quitQuestions(quitStart);
+    if (quitState === "running" && asks.terminal && !quitConfirmed && terminal && terminal.shells.sessions.size) {
       if (quitAsking) return;
       quitAsking = true;
       terminal.confirmQuit().then(ok => {
         quitAsking = false;
         if (!ok) {
-          log({ kind: "quit", stage: "kept" });
+          keepRunning("terminal");
           return;
         }
         quitConfirmed = true;
@@ -234,19 +268,17 @@ function run() {
       }, () => { quitAsking = false; });
       return;
     }
-    if (!guard || !guard.alive()) {
-      quitState = "done";
-      if (terminal) terminal.endAllNow();
-      if (boardWindow) {
-        boardWindow.allowClose = true;
-        boardWindow.saveNow();
-      }
-      return;
-    }
-    event.preventDefault();
     if (quitState === "quitting") return;
     quitState = "quitting";
-    quitSequence().finally(() => {
+    quitSequence().then(result => {
+      if (result.kept) {
+        keepRunning("unsaved");
+        return;
+      }
+      quitState = "done";
+      if (boardWindow) boardWindow.allowClose = true;
+      app.quit();
+    }, () => {
       quitState = "done";
       if (boardWindow) boardWindow.allowClose = true;
       app.quit();
@@ -254,36 +286,43 @@ function run() {
   });
 
   async function quitSequence() {
-    const deadline = Date.now() + APP_QUIT_WAIT_MS;
     log({ kind: "quit", stage: "unload" });
     if (clock) clock.cancel();
     if (findBar) findBar.close();
+    // the page first. its question holds the main process while it is up, so the
+    // timer can fire late and win a race it would have lost: the answer is read from
+    // the question itself, never from which side won
+    const asked = leave ? leave.count : 0;
+    if (boardWindow && boardWindow.alive())
+      await Promise.race([win().webContents.loadURL("about:blank").catch(() => {}), delay(UNLOAD_WAIT_MS)]);
+    if (leave && leave.count > asked && leave.last.answer === "stay") return { kept: true };
+    const deadline = Date.now() + APP_QUIT_WAIT_MS;
     // noted as soon as known: the log is written by the guard, which is quitting too
     const shellsEnded = (terminal ? terminal.endAll(deadline) : Promise.resolve(null)).then(shells => {
       if (shells && shells.ended) log({ kind: "quit", stage: "shells", ended: shells.ended, left: shells.left });
       return shells;
     });
-    if (boardWindow && boardWindow.alive())
-      await Promise.race([win().webContents.loadURL("about:blank").catch(() => {}), delay(UNLOAD_WAIT_MS)]);
-    const waiting = guard.quit(Math.max(0, deadline - Date.now()));
+    const waiting = guard && guard.alive() ? guard.quit(Math.max(0, deadline - Date.now())) : Promise.resolve({ none: true });
     if (boardWindow) boardWindow.saveNow();
     if (terminal) terminal.save();
     session.defaultSession.flushStorageData();
     const [ended] = await Promise.all([waiting, shellsEnded]);
     if (hooks) hooks.note({ quit: ended.bye ? "bye" : ended.exited ? "guard-exit" : ended.timedOut ? "timed-out" : "none" });
+    return { kept: false };
   }
 
   // whatever ended the app, its shells are told to hang up
   app.on("will-quit", () => { if (terminal) terminal.endAllNow(); });
 
-  // a signal is someone's own word to end the app, so the terminal does not ask, as
-  // a Mac app sent one does not; the quit sequence is the same. installed once the
-  // app is ready, after electron's own handlers, which it then stands in for
+  // a signal is someone's own word to end the app, so neither the terminal nor the
+  // page asks, as a Mac app sent one does not; the quit sequence is the same.
+  // installed once the app is ready, after electron's own handlers, which it then
+  // stands in for
   function takeSignals() {
     for (const signal of ["SIGTERM", "SIGINT"]) {
       process.on(signal, () => {
         log({ kind: "quit", stage: "signal", signal });
-        quitConfirmed = true;
+        quitStart = "signal";
         app.quit();
       });
     }
@@ -338,6 +377,14 @@ function run() {
     });
     const w = boardWindow.create();
     if (testRun) w.on("focus", () => { focusSeen.windowFocus += 1; });
+    leave = new LeaveQuestion(w, {
+      log,
+      // a test run is answered through its test channel, never by a sheet
+      answers: testRun ? [] : null,
+      present: () => boardWindow.reopen("leave"),
+      why: leaveWhy,
+      ask: () => quitQuestions(quitStart).leave,
+    });
     status = new StatusView(w);
     findBar = new FindBar(w, { log, focus: !background });
     terminal = new TerminalPanel(w, {
@@ -419,6 +466,12 @@ function run() {
             else if (op === "height") terminal.setHeight(height);
             else if (op === "jobs") return { t, jobs: terminal.shells.runningJobs() };
             return { t, ...(await terminal.facts()) };
+          },
+          // an answer for the page's next "Leave site?", which a test run never shows,
+          // and the questions asked so far
+          leave: ({ answer }) => {
+            if (answer) leave.answers.push(answer);
+            return { t: Date.now(), queued: leave.answers.length, count: leave.count, last: leave.last };
           },
           window: ({ op, width, height }) => {
             const t = Date.now();

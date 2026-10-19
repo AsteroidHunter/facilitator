@@ -10,11 +10,13 @@
 // cannot read a page's visibility: once attached it emulates a focused page, which
 // chromium keeps counted as shown, so visibility is read through this channel.
 // terminal drives the terminal panel as a person would (terminal-panel.js), and
-// answers its facts: the panel, its shells and the page's tabs
+// answers its facts: the panel, its shells and the page's tabs. leave queues the
+// answer, leave or stay, for the page's next "Leave site?" (leave-question.js), and
+// answers the questions asked so far
 const path = require("node:path");
 
 const VERBS = new Set(["probe", "close-window", "reopen", "reload", "quit-menu", "capture", "full-screen", "find",
-                       "window", "terminal"]);
+                       "window", "terminal", "leave"]);
 const WINDOW_OPS = new Set(["minimize", "restore", "hide", "show", "size"]);
 const TERMINAL_OPS = new Set(["state", "open", "hide", "command", "type", "lines", "answer", "height", "jobs"]);
 const TERMINAL_COMMANDS = new Set(["toggle", "new-tab", "close-tab", "clear", "select-all", "next-tab",
@@ -87,6 +89,11 @@ function parseCommand(text) {
     return { verb: "window", op: c.op };
   }
   if (c.do === "terminal") return parseTerminal(c);
+  if (c.do === "leave") {
+    if (c.answer === undefined) return { verb: "leave" };
+    if (c.answer !== "leave" && c.answer !== "stay") return { error: "leave's answer is leave or stay" };
+    return { verb: "leave", answer: c.answer };
+  }
   return { verb: c.do };
 }
 

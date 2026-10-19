@@ -79,8 +79,9 @@ from the board's config, unmoved and half-moved boards, the first full screen, t
 onboarding, the chime, the settings kept at Quit), `phone`, `electron-only`,
 `onscreen`, `visibility`, `terminal` (the shells per project, tabs, resizes, a
 shell's exit, the questions before a job is ended, quit, no port and no route, the
-channel taking only the terminal's page, its keys, copy and paste) and, last,
-`errors-log`. The terminal's shells in tests run in the fixture's fake home with
+channel taking only the terminal's page, its keys, copy and paste), `unsaved` (the
+page's "Leave site?" for unsaved file work at a reload, View > Board and Quit, each
+kept and let go, and a SIGTERM leaving without asking) and, last, `errors-log`. The terminal's shells in tests run in the fixture's fake home with
 harmless commands only.
 
 Every test run is a background run: the window shows without making the app the
@@ -119,7 +120,10 @@ bounds, least size, frames' addresses and focus counts, after an optional `op` o
 `text` for the shown tab, `lines` of a tab's screen, `height` for the panel, `jobs`,
 `answer` with `terminate` or `cancel` for the next question before a job is ended,
 which a test run never shows, or `state`; each answers the panel, its shells and the
-page's tabs) and `capture` with `view: "find"` or `"terminal"` for that page alone, or
+page's tabs), `leave` (an `answer` of `leave` or `stay` queued for the page's next
+"Leave site?", which a test run never shows and answers `stay` when nothing is
+queued; it answers the questions asked so far) and `capture` with `view: "find"` or
+`"terminal"` for that page alone, or
 `"window"` for the board's page with the terminal laid over it. A covered window's
 views can have no frame to give, so a run with no driver may not get the terminal's
 picture; the board's own page always gives one.

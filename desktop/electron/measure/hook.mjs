@@ -211,6 +211,7 @@ export async function main(argv) {
     case "quit-menu": return command(profile, { do: "quit-menu" });
     case "find": return command(profile, { do: "find", text: a.text || a.rest.join(" ") });
     case "window": return command(profile, a.op ? { do: "window", op: a.op } : { do: "window" });
+    case "leave": return command(profile, a.answer ? { do: "leave", answer: a.answer } : { do: "leave" });
     case "reopen": return reopen({ profile, bundle: a.bundle });
     case "kill": return kill({ profile });
     default: throw new Error("unknown verb");
