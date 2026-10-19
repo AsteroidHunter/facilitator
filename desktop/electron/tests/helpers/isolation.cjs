@@ -11,7 +11,7 @@ const PROJECT = path.resolve(__dirname, "..", "..");
 const WORKTREE = path.resolve(PROJECT, "..", "..");
 const LIVE_PORTS = new Set(["8877", "8878"]);
 const INSIDE_FIXTURE = ["FACILITATOR_APP_PROFILE", "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_LOG_DIR",
-  "FACILITATOR_PICKDIR_STUB", "FACILITATOR_APP_PATH_PREFIX"];
+  "FACILITATOR_APP_PATH_PREFIX"];
 // the owner build's own profile folder, under the real home as the system reports
 // it (os.userInfo, unlike os.homedir, ignores HOME)
 const OWNER_PROFILE = path.join(os.userInfo().homedir, "Library", "Application Support", "Facilitator Electron");

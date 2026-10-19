@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Facilitator Electron runs the board's folder picker, which asks System Events to show a folder chooser.</string>
+  <string>Programs you run in Facilitator's terminal may ask to control other apps.</string>
 </dict>
 </plist>

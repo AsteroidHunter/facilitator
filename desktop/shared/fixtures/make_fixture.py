@@ -19,7 +19,8 @@ A fixture is <system temp>/facilitator-app-fixture-XXXXXXXX/ and holds:
                             seed.json and profile.json, and .venv linked to the
                             worktree's own data/.venv
     fakebin/tailscale       the fake of app/tests/resp-harness.cjs, which also notes each call
-    home/                   a fake home; home/projects/picked is the folder picker's answer
+    home/                   a fake home; home/projects/picked is the folder the tour picks
+                            in the board's own folder picker
     logs/                   the log folder every launch uses (FACILITATOR_LOG_DIR)
     lanes/alpha, lanes/beta the two synthetic lanes' folders
     tokens/                 the folders the home page's token counts read: a month of
@@ -361,7 +362,6 @@ def _fill(root, port, venv):
         "FACILITATOR_APP_OPEN_LOG": str(open_log),
         "FACILITATOR_APP_DOWNLOAD_DIR": str(downloads),
         "FACILITATOR_LOG_DIR": str(logs),
-        "FACILITATOR_PICKDIR_STUB": str(picked),
         "FACILITATOR_APP_PATH_PREFIX": str(fakebin),
         "FACILITATOR_TEST_PORT": str(port),
         "FACILITATOR_FAKE_TAILSCALE_APP": FAKE_TAILSCALE_APP,

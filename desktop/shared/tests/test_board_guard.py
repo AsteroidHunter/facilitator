@@ -363,7 +363,7 @@ while True:
 """
 
 STANDIN_ENV = """import json, os
-keys = ("PATH", "FACILITATOR_LOG_DIR", "HOME", "FACILITATOR_TEST_PORT", "FACILITATOR_PICKDIR_STUB",
+keys = ("PATH", "FACILITATOR_LOG_DIR", "HOME", "FACILITATOR_TEST_PORT",
         "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP", "FACILITATOR_POSTHOG_ENDPOINT")
 seen = {k: os.environ.get(k) for k in keys}
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "env-seen.json"), "w") as out:
@@ -634,7 +634,7 @@ class BoardGuardCases(Case):
         seen = json.loads((Path(info["board"]) / "app" / "env-seen.json").read_text())
         env = json.loads(Path(info["env_file"]).read_text())
         self.assertEqual(seen["PATH"], env["FACILITATOR_APP_PATH_PREFIX"] + ":" + FIXED_PATH)
-        for key in ("FACILITATOR_LOG_DIR", "HOME", "FACILITATOR_TEST_PORT", "FACILITATOR_PICKDIR_STUB",
+        for key in ("FACILITATOR_LOG_DIR", "HOME", "FACILITATOR_TEST_PORT",
                     "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP", "FACILITATOR_POSTHOG_ENDPOINT"):
             self.assertEqual(seen[key], env[key], key)
 

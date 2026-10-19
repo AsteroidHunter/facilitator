@@ -193,7 +193,6 @@ shown again with no reload) it starts when the window is shown.
 | `FACILITATOR_APP_PATH_PREFIX` | tests | put first on the server's PATH, and the guard's (the fixture's fake `tailscale`) |
 | `FACILITATOR_LOG_DIR` | every agent run | where the server's logs and the app log go |
 | `FACILITATOR_LOG_LEVEL` | a run that wants it | `error` writes error lines only, in the server's logs and the app log |
-| `FACILITATOR_PICKDIR_STUB` | every agent run | the folder picker answers with this and never opens |
 | `FACILITATOR_TEST_PORT` | fixtures | the server's own test port, which wins over `run.config.json` |
 | `FACILITATOR_FAKE_TAILSCALE_APP` | fixtures | a Tailscale app path that does not exist, for the patched fallbacks |
 | `FACILITATOR_POSTHOG_ENDPOINT` | fixtures | usage counts and feedback go to a closed port on this Mac, never to PostHog |
@@ -238,7 +237,8 @@ board). Inside it:
   line of it is patched for the port;
 - `fakebin/tailscale` (the fake of `app/tests/resp-harness.cjs`, which also writes one
   line per call to `tailscale-calls.txt`), `home/` (a fake home;
-  `home/projects/picked` is the folder picker's answer), `logs/`, `lanes/`, `tokens/`
+  `home/projects/picked` is the folder the tour picks in the board's own folder
+  picker), `logs/`, `lanes/`, `tokens/`
   (a month of made-up Claude Code usage, so the home page's token chart has bars, and
   an empty Codex folder), `downloads/`, `profile/`, `open-log.txt`;
 - `env.json`: exactly one app launch's environment, built here from nothing: `HOME`

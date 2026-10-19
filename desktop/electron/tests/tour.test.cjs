@@ -231,19 +231,33 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
       return { pageView: true, backToBoard: board.url() };
     });
 
-    await item("the new-folder chooser on the home page, answered by the stub", async () => {
+    // the board draws its own folder picker (app/folder-picker.js), fed by its own
+    // /machines and /dirs and fenced to the home folder, the fixture's fake one here
+    await item("the board's folder picker on the home page: Go to, then Choose", async () => {
       await board.evaluate(() => setHome(true));
       await until(() => document.body.classList.contains("home"));
-      const picked = board.waitForResponse(r => new URL(r.url()).pathname === "/pickdir", { timeout: 10000 });
-      const project = board.waitForResponse(r => new URL(r.url()).pathname === "/project", { timeout: 10000 });
       await board.locator("#npstart").click();
-      const pickStatus = (await picked).status();
+      await until(() => !!document.querySelector(".fp-panel #fp-goto") && !document.querySelector(".fp-panel .fp-ld"),
+                  undefined, 15000);
+      await h.sleep(300);
+      await h.capture(app, path.join(shots, "folder-picker.png"));
+      await board.locator("#fp-goto").fill("~/projects/picked");
+      await board.locator("#fp-goto").press("Enter");
+      const shown = await until(() => {
+        const name = document.querySelector(".fp-panel .fp-loc .fp-nm");
+        return name && name.textContent === "picked" && !document.querySelector(".fp-panel .fp-ld") ? name.textContent : null;
+      }, undefined, 10000);
+      const project = board.waitForResponse(r => new URL(r.url()).pathname === "/project", { timeout: 10000 });
+      await board.locator(".fp-panel [data-a=choose]").click();
       const projectStatus = (await project).status();
-      const lane = await until(stub => lastState && lastState.pwds &&
-        Object.keys(lastState.pwds).find(ow => lastState.pwds[ow] === stub), info.env.FACILITATOR_PICKDIR_STUB, 10000)
-        .catch(() => null);
-      if (!lane) throw new Error("no lane names the stub's folder: " + JSON.stringify(await read(() => lastState.pwds || {})));
-      return { pickStatus, projectStatus, lane };
+      if (projectStatus !== 200) throw new Error("/project answered " + projectStatus);
+      // the fixture lives in the temporary folder, which the server reads through its links
+      const want = fs.realpathSync(path.join(info.env.HOME, "projects", "picked"));
+      const lane = await until(folder => lastState && lastState.pwds &&
+        Object.keys(lastState.pwds).find(ow => lastState.pwds[ow] === folder), want, 10000).catch(() => null);
+      if (!lane) throw new Error("no lane names the picked folder: " + JSON.stringify(await read(() => lastState.pwds || {})));
+      const closed = await until(() => !document.querySelector(".fp-panel"), undefined, 5000).catch(() => false);
+      return { shown, projectStatus, lane, pickerClosed: closed };
     });
 
     await item("the Spotify player's stub", async () => {
