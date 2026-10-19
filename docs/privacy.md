@@ -26,3 +26,5 @@ The search index (`data/search-index.sqlite`) holds the words of your cards so t
 The board writes its own dated log files into `data/logs`, which never goes into the repository, and they record only what the board did, never anyone's words, keys, file paths or email addresses.
 
 A new install logs errors only (`"log_level": "error"` in `run.config.example.json`), so for the server, bridge and phone logs the folder gains a file only when something goes wrong; a `run.config.json` with no `log_level` keeps logging at info, and `FACILITATOR_LOG_LEVEL` or `"log_level": "debug"` turns on full diagnostics.
+
+The [Facilitator app](app.md) writes its own log, `desktop-electron-YYYYMMDD.log`, beside the server's, at the same log level. While the app runs the board, the server's own error output goes to a private temporary file on the Mac, readable only by you, which the app reads only to show why a start failed.

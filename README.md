@@ -36,7 +36,7 @@ cd facilitator
 **Once installed**
 
 1. On your favorite terminal:
-`facilitator run`
+`facilitator run` (or open the [Facilitator app](docs/app.md), once `facilitator app install` has put it on your Mac)
 2. Start a Claude or Codex session, and run `/facilitator onboard` in Claude Code and `$facilitator onboard` in Codex
 3. Open a project on the facilitator, press `command + T` to open a new card, and start shipping!
 
