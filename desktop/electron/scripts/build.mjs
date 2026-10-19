@@ -13,6 +13,7 @@ import { flipFuses, getCurrentFuseWire, FuseVersion, FuseV1Options } from "@elec
 import { extractFile, listPackage } from "@electron/asar";
 import { CACHE, ELECTRON_VERSION, PROJECT, WORKTREE } from "./env.mjs";
 import { stagePty } from "./pty.mjs";
+import { boardDataIn } from "./board-data.mjs";
 
 const NAME = "Facilitator Electron";
 const BUNDLE_ID = "local.facilitator.electron";
@@ -47,11 +48,6 @@ const TERMINAL_FILES = ["terminal.html", "terminal.css", "terminal.js", "keys.js
 const PTY_STAGE = path.join(OUT, "staging", "node-pty");
 const PTY_FILES = ["package.json", "LICENSE", "lib/index.js", "lib/unixTerminal.js", "prebuilds/darwin-arm64/pty.node",
                    "prebuilds/darwin-arm64/spawn-helper"];
-// what the board writes in data/, never part of an app (app/data_folder.py TOP_FILES,
-// and what lives beside them)
-const BOARD_DATA = ["state.json", "transcript.jsonl", "settings.json", "profile.json", "run.config.json",
-  "seed.json", "vapid-key.pem", "bridge-auth.json", "bridge-auth.lock", "server.lock", "tokens-cache.json",
-  "claude-limits.json", "usage-counts.json", "usage-install.json", "usage-phone.json"];
 // what macOS shows when the app asks: programs in its terminal sending Apple Events,
 // and the board's folder picker listing the person's protected folders (the server
 // the app starts asks in the app's name)
@@ -170,17 +166,8 @@ async function check(app, inspect) {
   results.terminal = Object.values(terminalSame).every(Boolean) && Object.values(ptyPresent).every(Boolean) &&
                      helperExecutable;
   say("terminal", { page_same_as_shared: terminalSame, node_pty: ptyPresent, spawn_helper_executable: helperExecutable });
-  // no file the board writes may travel inside an app
-  const data = [];
-  const walk = dir => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory() && !entry.isSymbolicLink()) walk(full);
-      else if (BOARD_DATA.includes(entry.name) || /^usage-.*\.json$/.test(entry.name) || entry.name === "uploads")
-        data.push(path.relative(app, full));
-    }
-  };
-  walk(app);
+  // no file the board writes may travel inside an app (board-data.mjs)
+  const data = boardDataIn(app);
   results.noBoardData = data.length === 0;
   say("board data files", { found: data });
   const du = run("/usr/bin/du", ["-sk", app]);
