@@ -445,9 +445,10 @@ test("a card's unsent words come back after Quit, a reload, and a force quit", {
     process.kill(killed, "SIGKILL");
     await h.waitFor(() => !h.alive(killed), ok => ok, 10000);
     app = null;
-    // the board the dead app left is stopped before the next launch starts its own
-    await h.waitFor(() => h.listenerPids(info.port).length === 0, ok => ok, 20000).catch(() => null);
+    // the board the dead app left keeps running, and the next launch adopts it
+    const since = h.logLines(info).length;
     board = await open("launch");
+    out.adopted = (h.logLines(info).slice(since).find(l => l.kind === "ready" && l.src === "guard") || {}).mode;
     const after = await h.waitFor(() => words(board), w => w.includes(FIRST), 10000).catch(e => e.message);
     out.afterForceQuit = after;
     out.forceQuitKeptAll = typeof after === "string" && after.includes(FIRST + MORE);
@@ -456,6 +457,7 @@ test("a card's unsent words come back after Quit, a reload, and a force quit", {
     assert.ok(String(out.afterReload).includes(FIRST), "the draft was lost at a reload: " + out.afterReload);
     assert.ok(String(after).includes(FIRST), "the draft was lost at a force quit: " + after);
     assert.equal(out.forceQuitKeptAll, true, "the last words before the force quit were lost");
+    assert.equal(out.adopted, "adopted", "the board the force quit left was not adopted");
   } finally {
     await h.closeApp(app, info);
     h.copyEvidence(info, "today-drafts");

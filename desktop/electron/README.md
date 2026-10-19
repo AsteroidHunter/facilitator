@@ -145,9 +145,18 @@ first), and the build sets it in the bundle.
 
 The unit tests need nothing running. The driver tests run the packaged test build
 (or `--dev`, Electron from `node_modules`) on fixtures, one file at a time:
-`smoke`, `startup`, `lifecycle` (L1 to L8, L11, L12, and L14: `facilitator stop`
-leaves the board down, says so, and Try again brings it back), `lifecycle-front` (L9
-and L10), `lifecycle-l13` (about twelve minutes), `roundtrip`, `floor-fit`, `zoom`,
+`smoke`, `startup`, `lifecycle` (L1 to L8, L11, L12 and L14, with the app owning
+the board: a board already running is adopted and Quit stops it, a SIGKILL leaves it
+running for the next launch to adopt, `facilitator restart` through the app and as an
+older CLI does it, a foreign listener moving the board when launched on its config,
+and `facilitator stop` quitting the app, while an older CLI's stop leaves "The board
+was stopped." with Start the board), `ownership` (a board started the old way
+adopted and the record read by the CLI; the board, an agent's `/wait` and the phone
+port answering with the window closed; a login start with no window; a board on
+another pair adopted and the config brought to it; "Quit Facilitator?" while an agent
+listens, with Cancel, Quit and Don't ask again, and none for a SIGTERM or
+`facilitator stop`; the menu bar item's menu), `lifecycle-front` (L9 and L10),
+`lifecycle-l13` (about an hour), `roundtrip`, `floor-fit`, `zoom`,
 `keys` (with the board's newer keys: Control+Shift+W and S, the typing row's Tab,
 Option+Up and Down and Command+Delete, Command+F and J left to the app while the
 search panel, the links sheet and the folder picker are open, and Command+A keeping
@@ -157,7 +166,8 @@ bubble keys, the response piped out beside a long reply and the board's own fold
 picker), `today` (what the board learned
 since the first build: the chart's picture, Find, the magic box's frames, the port
 from the board's config, unmoved and half-moved boards, the first full screen, the
-onboarding, the chime, the settings kept at Quit), `phone`, `electron-only`,
+onboarding, the chime, the settings kept at Quit, and a card's unsent words after
+Quit, a reload and a force quit, whose board the next launch adopts), `phone`, `electron-only`,
 `onscreen`, `visibility`, `terminal` (the shells per project, tabs, resizes, a
 shell's exit, the questions before a job is ended, quit, no port and no route, the
 channel taking only the terminal's page, its keys, copy and paste), `unsaved` (the
@@ -188,7 +198,7 @@ that another app's window covers reads hidden.
 | `FACILITATOR_EVIDENCE_DIR` | where runs, captures and the ledgers go (default `../facilitator-internal/desktop-electron-evidence`) |
 | `FACILITATOR_FIXTURE_PORTS` | `first-last`: the range fixtures pick their pair from (`../shared/README.md`) |
 | `FACILITATOR_APP_AS_LOGIN` | `1`, read only in a test run: start as macOS starts the app at login, with no window |
-| `FACILITATOR_APP_TRAY` | `1`: a test run makes the menu bar item, which test runs otherwise never do |
+| `FACILITATOR_APP_TRAY` | `1`: a test run makes the menu bar item, which test runs otherwise never do; `menu`: only its menu, with no item on the menu bar, for the `tray` verb |
 | `FACILITATOR_SIGN_IDENTITY` | a build signs with this code signing identity instead of ad hoc |
 
 ## The test channel

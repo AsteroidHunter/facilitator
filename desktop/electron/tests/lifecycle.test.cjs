@@ -1,13 +1,16 @@
 // step 5.1, and 4.10's L3 and L6: the lifecycle cases that bring no window forward,
-// L1 to L8, L11 and L12, as the Testing Strategy's Electron table sets them up. L9
-// and L10 are in lifecycle-front.test.cjs (screen turn), L13 in lifecycle-l13.test.cjs
+// L1 to L8, L11, L12 and L14, as the Testing Strategy's Electron table sets them up,
+// with the app owning the board: a board already running is adopted, Quit stops it
+// whoever started it, and a crash of the app leaves it running. L9 and L10 are in
+// lifecycle-front.test.cjs (screen turn), L13 in lifecycle-l13.test.cjs
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
-const { spawn, spawnSync } = require("node:child_process");
+const { spawnSync } = require("node:child_process");
 const { after, test } = require("node:test");
 const h = require("./helpers/app.cjs");
+const { cli, record } = require("./helpers/board_cli.cjs");
 const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
 
 const owner = h.ownerProfileWatch();
@@ -18,7 +21,6 @@ after(() => {
 });
 
 const STOP_WAIT_MS = 10000;   // root S3: STOP_WAIT
-const HELPER = path.join(__dirname, "helpers", "cli_board.py");
 
 function processes() {
   const got = spawnSync("/bin/ps", ["-A", "-ww", "-o", "pid=,args="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -42,21 +44,10 @@ function serverLog(info) {
   return lines;
 }
 
-// the fixture board's own cli, with the fixture's environment (tests/helpers/cli_board.py)
-function cli(info, verb) {
-  const child = spawn(path.join(info.board, "data", ".venv", "bin", "python3"), [HELPER, verb, info.env_file],
-                      { cwd: info.board, env: { ...info.env }, stdio: ["ignore", "pipe", "pipe"] });
-  let out = "";
-  let err = "";
-  child.stdout.on("data", d => { out += d; });
-  child.stderr.on("data", d => { err += d; });
-  const done = new Promise(resolve => child.on("exit", status => {
-    const last = out.trim().split("\n").pop();
-    let value = null;
-    try { value = JSON.parse(last); } catch (e) { value = null; }
-    resolve({ status, value, err: err.slice(-2000) });
-  }));
-  return { child, done };
+async function quitApp(app) {
+  const proc = app.process();
+  await h.within(app.evaluate(({ app: a }) => { a.quit(); }), 5000, "app.quit").catch(() => {});
+  return exited(proc, 20000);
 }
 
 function exited(proc, timeoutMs) {
@@ -141,7 +132,7 @@ test("L6: SIGTERM to the app quits it the same way", { timeout: 120000 }, async 
   }
 });
 
-test("L2 and L4: the app attaches to a board already running, and Quit leaves it running", { timeout: 120000 }, async () => {
+test("L2 and L4: the app adopts a board already running, and Quit stops it", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
   let serverPid = null;
@@ -156,19 +147,25 @@ test("L2 and L4: the app attaches to a board already running, and Quit leaves it
     app = run.app;
     const ready = h.logLines(info).find(l => l.kind === "ready" && l.src === "guard");
     out.L2 = { cliPid: serverPid, listener: before, ready, after: h.listenerPids(info.port),
+               started: h.logLines(info).filter(l => l.kind === "start" || l.kind === "auto-start"),
                usableMs: run.usable.epoch_ms - run.began };
-    assert.equal(ready.mode, "attached");
+    assert.equal(ready.mode, "adopted");
     assert.equal(ready.verified, true);
     assert.equal(ready.pid, before);
     assert.deepEqual(out.L2.after, [before], "the listener's pid changed");
+    assert.deepEqual(out.L2.started, [], "the guard started a server of its own");
 
-    await h.within(app.evaluate(({ app: a }) => { a.quit(); }), 5000, "app.quit").catch(() => {});
-    const exit = await exited(app.process(), 20000);
+    const t = Date.now();
+    const freed = h.waitFor(() => bothFree(info), ok => ok, STOP_WAIT_MS + 5000, 50).then(() => Date.now() - t);
+    const exit = await quitApp(app);
     app = null;
-    const state = await fetch(info.origin + "/state", { signal: AbortSignal.timeout(5000) });
-    out.L4 = { exit, stateStatus: state.status, listener: h.listenerPids(info.port), guard: guardLines(info) };
-    assert.equal(state.status, 200);
-    assert.deepEqual(out.L4.listener, [before]);
+    out.L4 = { exit, freeMs: await freed, servers: serverPids(info), lastServerLine: serverLog(info).pop(),
+               guard: guardLines(info) };
+    assert.ok(exit, "the app did not exit");
+    assert.ok(out.L4.freeMs <= STOP_WAIT_MS, `ports free after ${out.L4.freeMs} ms`);
+    assert.deepEqual(out.L4.servers, [], "the adopted board kept running");
+    assert.equal(out.L4.lastServerLine.kind, "stop");
+    assert.equal(out.L4.lastServerLine.reason, "SIGTERM");
   } finally {
     await h.closeApp(app, info);
     if (serverPid && serverPids(info).includes(serverPid)) {
@@ -180,63 +177,126 @@ test("L2 and L4: the app attaches to a board already running, and Quit leaves it
   }
 });
 
-test("L5: SIGKILL to the app leaves no server behind", { timeout: 120000 }, async () => {
-  const info = makeFixture();
-  let app;
-  const out = (found.L5 = {});
-  try {
-    app = (await launch(info)).app;
-    const appPid = app.process().pid;
-    const t = Date.now();
-    process.kill(appPid, "SIGKILL");
-    await exited(app.process(), 10000);
-    app = null;
-    await h.waitFor(() => bothFree(info) && serverPids(info).length === 0, ok => ok, STOP_WAIT_MS + 5000, 50);
-    Object.assign(out, { goneMs: Date.now() - t, lastServerLine: serverLog(info).pop(), guard: guardLines(info) });
-    assert.ok(out.goneMs <= STOP_WAIT_MS + 5000);
-  } finally {
-    await h.closeApp(app, info);
-    h.copyEvidence(info, "lifecycle-L5");
-    removeFixture(info);
-  }
-});
-
-test("L7: facilitator restart while the app owns the server; the app attaches to the replacement", { timeout: 180000 },
+test("L5: SIGKILL to the app leaves the board running; the next launch adopts it and Quit stops it", { timeout: 180000 },
   async () => {
+    const info = makeFixture();
+    let app;
+    const out = (found.L5 = {});
+    try {
+      app = (await launch(info)).app;
+      const appPid = app.process().pid;
+      const server = h.listenerPids(info.port)[0];
+      process.kill(appPid, "SIGKILL");
+      await exited(app.process(), 10000);
+      app = null;
+      // the guard reads the end of its input as the app gone, and goes alone
+      await h.waitFor(() => guardPids(info), pids => pids.length === 0, 15000);
+      await h.sleep(2000);
+      const state = await fetch(info.origin + "/state", { signal: AbortSignal.timeout(5000) });
+      const phone = await fetch(`http://127.0.0.1:${info.port + 1}/auth/check`, { signal: AbortSignal.timeout(5000) });
+      out.killed = { server, listener: h.listenerPids(info.port), bridge: h.listenerPids(info.port + 1),
+                     state: state.status, phone: phone.status, record: record(info),
+                     orphaned: h.logLines(info).find(l => l.kind === "orphaned") || null };
+      assert.deepEqual(out.killed.listener, [server], "the board went with the app");
+      assert.deepEqual(out.killed.bridge, [server]);
+      assert.equal(out.killed.state, 200);
+      assert.equal(out.killed.phone, 200);
+      assert.equal(out.killed.orphaned && out.killed.orphaned.mode, "owned");
+      assert.equal(out.killed.record.app_pid, undefined, "the record still names the dead app");
+
+      const since = h.logLines(info).length;
+      app = (await launch(info)).app;
+      const ready = h.logLines(info).slice(since).find(l => l.kind === "ready" && l.src === "guard");
+      out.next = { ready, listener: h.listenerPids(info.port),
+                   started: h.logLines(info).slice(since).filter(l => l.kind === "start" || l.kind === "auto-start") };
+      assert.equal(ready.mode, "adopted");
+      assert.equal(ready.pid, server);
+      assert.deepEqual(out.next.started, []);
+
+      const t = Date.now();
+      const freed = h.waitFor(() => bothFree(info), ok => ok, STOP_WAIT_MS + 5000, 50).then(() => Date.now() - t);
+      const exit = await quitApp(app);
+      app = null;
+      out.quit = { exit, freeMs: await freed, servers: serverPids(info), guard: guardLines(info, since) };
+      assert.ok(exit, "the app did not exit");
+      assert.ok(out.quit.freeMs <= STOP_WAIT_MS, `ports free after ${out.quit.freeMs} ms`);
+      assert.deepEqual(out.quit.servers, []);
+    } finally {
+      await h.closeApp(app, info);
+      h.copyEvidence(info, "lifecycle-L5");
+      removeFixture(info);
+    }
+  });
+
+// a cli verb run while the board's servers are counted every 100 ms, and a second
+// after: the most seen at one sample
+async function counted(info, verb) {
+  const run = cli(info, verb);
+  let most = 0;
+  let running = true;
+  run.done.then(() => { running = false; });
+  while (running) {
+    most = Math.max(most, serverPids(info).length);
+    await h.sleep(100);
+  }
+  for (let i = 0; i < 10; i++) {
+    most = Math.max(most, serverPids(info).length);
+    await h.sleep(100);
+  }
+  return { done: await run.done, most };
+}
+
+test("L7: facilitator restart through the app brings the board back as its own; an older cli's restart is adopted",
+  { timeout: 240000 }, async () => {
     const info = makeFixture();
     let app;
     const out = (found.L7 = {});
     try {
       app = (await launch(info)).app;
+
+      // through the app: SIGUSR1 to its guard, which stops the board and starts it again
       const first = h.listenerPids(info.port)[0];
-      const since = h.logLines(info).length;
-      const restart = cli(info, "restart");
-      let most = 0;
-      let running = true;
-      restart.done.then(() => { running = false; });
-      while (running) {
-        most = Math.max(most, serverPids(info).length);
-        await h.sleep(100);
-      }
-      const done = await restart.done;
-      for (let i = 0; i < 10; i++) {
-        most = Math.max(most, serverPids(info).length);
-        await h.sleep(100);
-      }
-      assert.equal(done.status, 0, done.err);
+      let since = h.logLines(info).length;
+      const viaApp = await counted(info, "restart");
+      assert.equal(viaApp.done.status, 0, viaApp.done.err);
+      const ready = await h.waitForLog(info, l => l.kind === "ready" && l.src === "guard", 40000, since);
+      out.app = { first, cli: viaApp.done.value, said: viaApp.done.said, ready, mostServers: viaApp.most,
+                  listener: h.listenerPids(info.port), guard: guardLines(info, since) };
+      assert.deepEqual(viaApp.done.value.opened, [], "the cli would have opened a window");
+      assert.ok(out.app.said.includes("Board restarted."), JSON.stringify(out.app.said));
+      assert.ok(out.app.guard.some(l => l.kind === "restart"), "the guard was not asked to restart");
+      assert.equal(ready.mode, "owned");
+      assert.notEqual(ready.pid, first);
+      assert.deepEqual(out.app.listener, [ready.pid]);
+      assert.ok(viaApp.most <= 1, `${viaApp.most} board servers at one sample`);
+
+      // as an older cli does it, knowing no app: the cli stops the board and starts its
+      // own, which the guard adopts and starts nothing
+      const second = ready.pid;
+      since = h.logLines(info).length;
+      const old = await counted(info, "restart-old");
+      assert.equal(old.done.status, 0, old.done.err);
       const lost = await h.waitForLog(info, l => l.kind === "lost", 15000, since);
       const lostAt = since + h.logLines(info).slice(since).findIndex(l => l.kind === "lost");
-      const ready = await h.waitForLog(info, l => l.kind === "ready" && l.mode === "attached", 40000, lostAt);
+      const adopted = await h.waitForLog(info, l => l.kind === "ready" && l.src === "guard", 40000, lostAt);
       const after = h.logLines(info).slice(lostAt);
-      Object.assign(out, { first, cli: done.value, lost, ready, mostServers: most, listener: h.listenerPids(info.port),
-                           startedAfterLost: after.filter(l => l.kind === "start" || l.kind === "auto-start"),
-                           guard: guardLines(info, since) });
-      assert.deepEqual(done.value.opened, [], "the cli would have opened chrome");
-      assert.equal(ready.verified, true);
-      assert.notEqual(ready.pid, first);
-      assert.deepEqual(out.listener, [ready.pid]);
-      assert.deepEqual(out.startedAfterLost, [], "the guard started a server after the cli's restart");
-      assert.ok(most <= 1, `${most} board servers at one sample`);
+      out.old = { cli: old.done.value, lost, ready: adopted, mostServers: old.most, listener: h.listenerPids(info.port),
+                  startedAfterLost: after.filter(l => l.kind === "start" || l.kind === "auto-start"),
+                  guard: guardLines(info, since) };
+      assert.deepEqual(old.done.value.opened, [], "the cli would have opened chrome");
+      assert.equal(adopted.mode, "adopted");
+      assert.equal(adopted.verified, true);
+      assert.notEqual(adopted.pid, second);
+      assert.deepEqual(out.old.listener, [adopted.pid]);
+      assert.deepEqual(out.old.startedAfterLost, [], "the guard started a server after the cli's restart");
+      assert.ok(old.most <= 1, `${old.most} board servers at one sample`);
+
+      // Quit stops the board the older cli started
+      const exit = await quitApp(app);
+      app = null;
+      await h.waitFor(() => bothFree(info), ok => ok, STOP_WAIT_MS + 5000, 50);
+      out.quit = { exit, servers: serverPids(info) };
+      assert.deepEqual(out.quit.servers, []);
     } finally {
       await h.closeApp(app, info);
       h.copyEvidence(info, "lifecycle-L7");
@@ -244,7 +304,55 @@ test("L7: facilitator restart while the app owns the server; the app attaches to
     }
   });
 
-test("L8: a foreign listener on the port is refused, untouched, and nothing starts", { timeout: 120000 }, async () => {
+test("L8: launched on the board's config, a foreign listener on the port moves the board, and the page follows",
+  { timeout: 120000 }, async () => {
+    const info = makeFixture();
+    let app;
+    const foreign = http.createServer((req, res) => { res.writeHead(404); res.end("not a board"); });
+    const out = (found.L8_moved = {});
+    let moved = null;
+    try {
+      await new Promise((resolve, reject) => { foreign.once("error", reject); foreign.listen(info.port, "127.0.0.1", resolve); });
+      const began = Date.now();
+      app = await h.launchApp(info, { omit: ["FACILITATOR_APP_PORT"] });
+      const line = await h.waitForLog(info, l => l.kind === "moved" && l.src === "guard", 30000);
+      moved = line.to;
+      const origin = `http://127.0.0.1:${moved}`;
+      const ready = await h.waitForLog(info, l => l.kind === "ready" && l.src === "guard", 40000);
+      const board = await h.boardPage(app, origin, 60000);
+      await h.usable(info, "launch", began, 60000);
+      const config = JSON.parse(fs.readFileSync(path.join(info.board, "data", "run.config.json"), "utf8"));
+      Object.assign(out, { line, ready, url: board.url(), config: { port: config.port, moved_from: config.moved_from },
+                           appOrigin: await h.within(app.evaluate(() => globalThis.facilitatorTest.origin()), 5000),
+                           foreign: h.listenerPids(info.port), me: process.pid, listener: h.listenerPids(moved),
+                           bridge: h.listenerPids(moved + 1), record: record(info) });
+      assert.equal(line.from, info.port);
+      assert.notEqual(moved, info.port);
+      assert.equal(ready.mode, "owned");
+      assert.equal(out.appOrigin, origin);
+      assert.ok(out.url.startsWith(origin + "/"), out.url);
+      assert.equal(config.port, moved, "the config still names the old port");
+      assert.deepEqual(out.foreign, [process.pid], "the foreign listener was disturbed");
+      assert.deepEqual(out.listener, [ready.pid]);
+      assert.deepEqual(out.bridge, [ready.pid]);
+      assert.equal(out.record.port, moved);
+      await h.capture(app, path.join(h.evidenceDir("lifecycle"), "L8-moved.png"));
+
+      const exit = await quitApp(app);
+      app = null;
+      await h.waitFor(() => h.listenerPids(moved).length === 0 && h.listenerPids(moved + 1).length === 0,
+                      ok => ok, STOP_WAIT_MS + 5000, 50);
+      out.quit = { exit, servers: serverPids(info) };
+      assert.deepEqual(out.quit.servers, []);
+    } finally {
+      await h.closeApp(app, info);
+      await new Promise(resolve => { foreign.closeAllConnections(); foreign.close(() => resolve()); setTimeout(resolve, 2000); });
+      h.copyEvidence(info, "lifecycle-L8-moved");
+      removeFixture(info);
+    }
+  });
+
+test("L8: a foreign listener on the port a run names is refused, untouched, and nothing starts", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
   const foreign = http.createServer((req, res) => { res.writeHead(404); res.end("not a board"); });
@@ -268,7 +376,7 @@ test("L8: a foreign listener on the port is refused, untouched, and nothing star
   }
 });
 
-test("L11: a killed guard is started once more and attaches to the server still running", { timeout: 120000 }, async () => {
+test("L11: a killed guard is started once more and adopts the server still running", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
   const out = (found.L11 = {});
@@ -278,7 +386,7 @@ test("L11: a killed guard is started once more and attaches to the server still 
     const server = h.listenerPids(info.port)[0];
     const since = h.logLines(info).length;
     process.kill(guardPid, "SIGKILL");
-    const ready = await h.waitForLog(info, l => l.kind === "ready" && l.mode === "attached", 30000, since);
+    const ready = await h.waitForLog(info, l => l.kind === "ready" && l.mode === "adopted", 30000, since);
     const next = await h.within(app.evaluate(() => globalThis.facilitatorTest.guardPid()), 5000);
     Object.assign(out, { guardPid, next, server, ready, guard: guardLines(info, since), guards: guardPids(info) });
     assert.ok(next && next !== guardPid, "no new guard");
@@ -286,6 +394,13 @@ test("L11: a killed guard is started once more and attaches to the server still 
     assert.equal(ready.verified, true);
     assert.ok(out.guard.some(l => l.kind === "guard-exit"), "the unexpected exit was not logged");
     assert.deepEqual(out.guards, [next]);
+
+    // the adopted board is the app's to stop
+    const exit = await quitApp(app);
+    app = null;
+    await h.waitFor(() => bothFree(info), ok => ok, STOP_WAIT_MS + 5000, 50);
+    out.quit = { exit, servers: serverPids(info) };
+    assert.deepEqual(out.quit.servers, []);
   } finally {
     await h.closeApp(app, info);
     h.copyEvidence(info, "lifecycle-L11");
@@ -315,7 +430,7 @@ test("L12: a board folder without data/.venv/bin/python3 shows S2's sentence and
     }
   });
 
-test("L14: facilitator stop while the app owns the board; the app starts nothing, says so, and Try again brings it back",
+test("L14: an older cli's stop leaves the app saying so, with Start the board; facilitator stop quits the app",
   { timeout: 180000 }, async () => {
     const info = makeFixture();
     let app;
@@ -324,22 +439,26 @@ test("L14: facilitator stop while the app owns the board; the app starts nothing
       const run = await launch(info);
       app = run.app;
       await h.within(run.board.evaluate(() => { window.__loadedOnce = 1; }), 5000);
+
+      // an older cli, knowing no app, stops the board itself: the app starts nothing
       const first = h.listenerPids(info.port)[0];
-      const since = h.logLines(info).length;
-      const stop = await cli(info, "stop").done;
-      assert.equal(stop.status, 0, stop.err);
+      let since = h.logLines(info).length;
+      const old = await cli(info, "stop-old").done;
+      assert.equal(old.status, 0, old.err);
       const lost = await h.waitForLog(info, l => l.kind === "lost" && l.stopped === true, 15000, since);
       const view = await h.waitFor(() => h.statusView(app), v => v.state === "error" && !!v.text, 40000);
       const refused = h.logLines(info).slice(since).find(l => l.kind === "refused");
       const startedAfterStop = h.logLines(info).slice(since).filter(l => l.kind === "start" || l.kind === "auto-start");
-      Object.assign(out, { first, lost, view, refused, startedAfterStop, listener: h.listenerPids(info.port) });
+      const button = await h.within(h.statusPage(app).locator("#retry").textContent(), 5000, "the button");
+      Object.assign(out, { first, lost, view, refused, button, startedAfterStop, listener: h.listenerPids(info.port) });
       assert.equal(view.text, "The board was stopped.");
+      assert.equal(button, "Start the board");
       assert.equal(refused.reason, "board-stopped");
       assert.deepEqual(startedAfterStop, [], "the guard started the board again after facilitator stop");
       assert.deepEqual(out.listener, [], "something answers on the board's port after the stop");
       await h.capture(app, path.join(h.evidenceDir("lifecycle"), "L14-stopped.png"), true);
 
-      // Try again, the status page's own button, starts the board, and the page it
+      // Start the board, the status page's own button, starts it, and the page it
       // still shows comes back without a reload
       const again = h.logLines(info).length;
       await h.statusPage(app).locator("#retry").click();
@@ -349,6 +468,26 @@ test("L14: facilitator stop while the app owns the board; the app starts nothing
                        listener: h.listenerPids(info.port) };
       assert.equal(out.tryAgain.sameDocument, 1, "the board was reloaded");
       assert.deepEqual(out.tryAgain.listener, [ready.pid]);
+
+      // facilitator stop asks the app to quit, which stops the board and frees both ports
+      since = h.logLines(info).length;
+      const t = Date.now();
+      const proc = app.process();
+      const stop = await cli(info, "stop").done;
+      const exit = await exited(proc, 20000);
+      app = null;
+      out.stop = { status: stop.status, said: stop.said, exit, ms: Date.now() - t, free: bothFree(info),
+                   servers: serverPids(info), guards: guardPids(info), record: record(info),
+                   guard: guardLines(info, since), asked: h.logLines(info).slice(since).filter(l => l.kind === "quit") };
+      assert.equal(stop.status, 0, stop.err);
+      assert.ok(stop.said.includes("Board stopped. Facilitator quit."), JSON.stringify(stop.said));
+      assert.ok(exit, "the app did not exit");
+      assert.equal(out.stop.free, true, "a port is still held");
+      assert.deepEqual(out.stop.servers, []);
+      assert.deepEqual(out.stop.guards, []);
+      assert.equal(out.stop.record.app_pid, undefined, "the record still names the app");
+      assert.ok(out.stop.asked.some(l => l.stage === "asked"), "the app was not asked to quit");
+      assert.ok(!out.stop.asked.some(l => l.stage === "agents"), "facilitator stop asked the agents question");
     } finally {
       await h.closeApp(app, info);
       h.copyEvidence(info, "lifecycle-L14");

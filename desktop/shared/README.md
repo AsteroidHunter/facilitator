@@ -311,6 +311,11 @@ board). Inside it:
   `FACILITATOR_APP_DOWNLOAD_DIR`, `FACILITATOR_TEST_PORT`,
   `FACILITATOR_FAKE_TAILSCALE_APP` and `FACILITATOR_POSTHOG_ENDPOINT`.
 
+After a guard moves the board (`--may-move`), the fixture's `run.config.json` names
+the new port, and the launch's isolation check refuses a `FACILITATOR_TEST_PORT` that
+differs from it: a test that launches again after a move puts the new port in its
+environment first.
+
 The port pair is free and adjacent, never 8876, 8877 or 8878, and picked from 20000
 to 39999, below macOS's ephemeral range (49152 and up), so no listener that asks for
 port 0 (the app's inspector under a test driver, for one) can take the bridge port a

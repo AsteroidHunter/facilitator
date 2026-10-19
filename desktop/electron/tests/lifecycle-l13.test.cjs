@@ -1,8 +1,9 @@
 // step 5.1's L13 (root S7, hidden all day): with the app owning the server, /state
-// (20 requests) and a /wait round trip timed with the window shown, then again after
-// the window has been closed for 10 minutes. the closed-window medians must stay
-// within twice the shown ones, or the case reads "throttled" (E7's remedy, then a
-// rerun). about 12 minutes: run with --detach --out
+// (20 requests), the phone port's /auth/check (20 requests) and a /wait round trip
+// timed with the window shown, then again after the window has been closed for 60
+// minutes; the server the app started shares the app's App Nap. the closed-window
+// medians must stay within twice the shown ones, or the case reads "throttled" (E7's
+// remedy, then a rerun). about 62 minutes: run with --detach --out
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,8 +18,9 @@ after(() => {
   owner.check();
 });
 
-const CLOSED_FOR_MS = 10 * 60 * 1000;
+const CLOSED_FOR_MS = 60 * 60 * 1000;
 const STATE_REQUESTS = 20;
+const AUTH_REQUESTS = 20;
 const WAIT_ROUNDS = 5;
 
 const median = xs => {
@@ -32,6 +34,19 @@ async function timeState(info) {
     const t = performance.now();
     const got = await fetch(info.origin + "/state", { signal: AbortSignal.timeout(10000) });
     await got.arrayBuffer();
+    samples.push(performance.now() - t);
+  }
+  return samples;
+}
+
+// the phone port's sign-in check, which the phone page asks first
+async function timeAuth(info) {
+  const samples = [];
+  for (let i = 0; i < AUTH_REQUESTS; i++) {
+    const t = performance.now();
+    const got = await fetch(`http://127.0.0.1:${info.port + 1}/auth/check`, { signal: AbortSignal.timeout(10000) });
+    await got.arrayBuffer();
+    assert.equal(got.status, 200);
     samples.push(performance.now() - t);
   }
   return samples;
@@ -57,7 +72,7 @@ async function timeWait(info, box, label) {
   return samples;
 }
 
-test("L13: the server answers as fast with the window closed for 10 minutes as with it shown", { timeout: 20 * 60 * 1000 },
+test("L13: the server answers as fast with the window closed for 60 minutes as with it shown", { timeout: 75 * 60 * 1000 },
   async () => {
     const info = makeFixture();
     let app;
@@ -68,18 +83,21 @@ test("L13: the server answers as fast with the window closed for 10 minutes as w
       await h.usable(info, "launch", began, 60000);
       const made = await h.api(info, "POST", "/create?owner=facilitator", "Hidden all day card");
       await timeState(info);   // warm
+      await timeAuth(info);
       found.session = await h.sessionState(app);
-      const shown = { state: await timeState(info), wait: await timeWait(info, made.id, "shown") };
+      const shown = { state: await timeState(info), auth: await timeAuth(info), wait: await timeWait(info, made.id, "shown") };
       await h.within(app.evaluate(() => globalThis.facilitatorTest.boardWindow().close()), 5000);
       found.closedAt = new Date().toISOString();
       await h.sleep(CLOSED_FOR_MS);
       found.sessionAfter = await h.sessionState(app);
-      const closed = { state: await timeState(info), wait: await timeWait(info, made.id, "closed") };
-      found.shown = { samples: shown, medians: { state: median(shown.state), wait: median(shown.wait) } };
-      found.closed = { samples: closed, medians: { state: median(closed.state), wait: median(closed.wait) } };
+      const closed = { state: await timeState(info), auth: await timeAuth(info), wait: await timeWait(info, made.id, "closed") };
+      const medians = s => ({ state: median(s.state), auth: median(s.auth), wait: median(s.wait) });
+      found.shown = { samples: shown, medians: medians(shown) };
+      found.closed = { samples: closed, medians: medians(closed) };
       found.ratio = { state: found.closed.medians.state / found.shown.medians.state,
+                      auth: found.closed.medians.auth / found.shown.medians.auth,
                       wait: found.closed.medians.wait / found.shown.medians.wait };
-      found.verdict = found.ratio.state <= 2 && found.ratio.wait <= 2 ? "within twice" : "throttled";
+      found.verdict = Object.values(found.ratio).every(r => r <= 2) ? "within twice" : "throttled";
       found.window = await h.windowFacts(app);
       assert.equal(found.window.visible, false, "the window was not closed");
       assert.equal(found.verdict, "within twice", JSON.stringify(found.ratio));
