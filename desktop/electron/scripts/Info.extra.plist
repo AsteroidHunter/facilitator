@@ -4,5 +4,11 @@
 <dict>
   <key>NSAppleEventsUsageDescription</key>
   <string>Programs you run in Facilitator's terminal may ask to control other apps.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>The board's folder picker lists the folders in your Desktop folder when you open it there.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>The board's folder picker lists the folders in your Documents folder when you open it there.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>The board's folder picker lists the folders in your Downloads folder when you open it there, and the token chart's picture is saved there.</string>
 </dict>
 </plist>

@@ -52,6 +52,11 @@ const PTY_FILES = ["package.json", "LICENSE", "lib/index.js", "lib/unixTerminal.
 const BOARD_DATA = ["state.json", "transcript.jsonl", "settings.json", "profile.json", "run.config.json",
   "seed.json", "vapid-key.pem", "bridge-auth.json", "bridge-auth.lock", "server.lock", "tokens-cache.json",
   "claude-limits.json", "usage-counts.json", "usage-install.json", "usage-phone.json"];
+// what macOS shows when the app asks: programs in its terminal sending Apple Events,
+// and the board's folder picker listing the person's protected folders (the server
+// the app starts asks in the app's name)
+const USAGE_KEYS = ["NSAppleEventsUsageDescription", "NSDesktopFolderUsageDescription",
+                    "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription"];
 const FUSE_NAMES = ["RunAsNode", "EnableCookieEncryption", "EnableNodeOptionsEnvironmentVariable",
   "EnableNodeCliInspectArguments", "EnableEmbeddedAsarIntegrityValidation", "OnlyLoadAppFromAsar",
   "LoadBrowserProcessSpecificV8Snapshot", "GrantFileProtocolExtraPrivileges", "WasmTrapHandlers"];
@@ -121,10 +126,10 @@ async function check(app, inspect) {
   const info = {};
   for (const key of ["CFBundleName", "CFBundleDisplayName", "CFBundleExecutable", "CFBundleIdentifier",
                      "CFBundleShortVersionString", "CFBundleVersion", "CFBundleIconFile", "LSMinimumSystemVersion",
-                     "NSAppleEventsUsageDescription", "LSApplicationCategoryType"])
+                     ...USAGE_KEYS, "LSApplicationCategoryType"])
     info[key] = plist(app, key);
   results.info = info.CFBundleName === NAME && info.CFBundleIdentifier === BUNDLE_ID &&
-                 info.CFBundleShortVersionString === VERSION && !!info.NSAppleEventsUsageDescription;
+                 info.CFBundleShortVersionString === VERSION && USAGE_KEYS.every(key => !!info[key]);
   say("Info.plist", { info });
   const helperPlist = path.join(app, "Contents", "Frameworks", `${NAME} Helper (Renderer).app`, "Contents", "Info.plist");
   say("a helper's Info.plist", { CFBundleIdentifier: plist(app, "CFBundleIdentifier", helperPlist),

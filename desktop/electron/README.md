@@ -22,7 +22,9 @@ test build, bakes `{"checkout": "<the folder beside this worktree>/facilitator"}
 turns the node inspect fuse off. No build bakes a port: the app reads the board's
 `data/run.config.json` at every launch, as `facilitator run` leaves it. Each build is
 checked: the ad hoc signature, no hardened runtime, no quarantine, the fuses, the
-plist, the icon (made again from `app/assets/m-icon-512.png` when that is newer), the
+plist (with the texts macOS shows for Apple Events from the terminal's programs and
+for the Desktop, Documents and Downloads folders), the version Electron reports
+(the archive's `package.json`) against the board's, the icon (made again from `app/assets/m-icon-512.png` when that is newer), the
 archive holding only `package.json` and `src/`, the status and find pages beside it,
 the terminal's page (`Resources/terminal/`, byte for byte `../shared/terminal`) and
 node-pty's runtime files (`Resources/node-pty/`: `lib/`, the darwin-arm64 prebuild,
@@ -57,6 +59,11 @@ first), and the build sets it in the bundle.
 - A download the board makes itself (the token chart's picture, a `blob:` address)
   is saved into the Downloads folder under Chrome's " (1)" numbering; a web download
   goes to the default browser. macOS may ask once before an app writes there.
+- The board's folder picker ("Open a new folder") is the board's own, drawn in the
+  page and fed by the board's server, which the app starts: the first time it opens
+  Desktop, Documents or Downloads, macOS may ask once, in Facilitator's name, whether
+  it may read that folder. With the ad hoc signature macOS forgets the answer at
+  every rebuild; a board started from Terminal asks in Terminal's name instead.
 - View > Actual Size, Zoom In and Zoom Out are the menu's own items with no keys: the
   board cancels Command+0, = and -, and Command+0 opens its home page.
 - A first launch, with no saved place, opens in full screen when the board's
