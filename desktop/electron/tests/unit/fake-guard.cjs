@@ -26,6 +26,10 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
     say({ event: "stopped", ms: 7 });
     say({ event: "bye" });
     setTimeout(() => process.exit(0), 20);
+  } else if (line === "detach") {
+    // the board is left running: no stopping, no stopped, only bye
+    say({ event: "bye" });
+    setTimeout(() => process.exit(0), 20);
   }
 }).on("close", () => {
   if (mode !== "hang") process.exit(0);

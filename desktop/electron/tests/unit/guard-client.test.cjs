@@ -73,6 +73,19 @@ test("quit waits for bye, or the guard's exit, or its time", async () => {
   hang.g.current.end();
 });
 
+test("detach is sent as itself and waits for bye, and the guard is not started again", async () => {
+  const c = client("normal");
+  c.g.start();
+  assert.ok(await until(() => c.events.some(e => e.event === "ready")));
+  const done = await c.g.detach(2000);
+  assert.deepEqual(done, { bye: true });
+  assert.match(c.input(), /^detach$/m);
+  assert.doesNotMatch(c.input(), /^quit$/m);
+  assert.ok(!c.events.some(e => e.event === "stopping"));
+  await sleep(300);
+  assert.equal(c.events.filter(e => e.event === "hello").length, 1, "the guard was started again");
+});
+
 test("an unexpected exit starts the guard once more; a second within a minute is fatal", async () => {
   let now = 1000;
   const c = client("crash", { now: () => now });

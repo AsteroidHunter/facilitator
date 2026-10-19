@@ -4,7 +4,8 @@
 // the only copy of the write end of the guard's input, so when the app dies for any
 // reason the guard reads end of input; with --own-board, which this app passes, it
 // then leaves the board running for the phone and the agents, and the app's next
-// launch adopts it. only a quit the app sends stops the board
+// launch adopts it. only a quit the app sends stops the board; a detach, sent when a
+// new copy of the app is to take over, leaves it running as a death does
 const { spawn } = require("node:child_process");
 const readline = require("node:readline");
 
@@ -99,15 +100,20 @@ class GuardClient {
   }
 
   // quit: send `quit` and resolve on `bye`, on the guard's exit, or after timeoutMs,
-  // whichever comes first (root S12, step 3)
-  quit(timeoutMs) {
+  // whichever comes first (root S12, step 3). detach is the same with `detach`, which
+  // leaves the board running for a new copy of the app (facilitator restart)
+  quit(timeoutMs, command = "quit") {
     this.quitting = true;
     if (!this.alive()) return Promise.resolve({ none: true });
     return new Promise(resolve => {
       const timer = setTimeout(() => resolve({ timedOut: true }), Math.max(0, timeoutMs));
       this.waiters.push(result => { clearTimeout(timer); resolve(result); });
-      this.current.send("quit");
+      this.current.send(command);
     });
+  }
+
+  detach(timeoutMs) {
+    return this.quit(timeoutMs, "detach");
   }
 
   _settle(result) {

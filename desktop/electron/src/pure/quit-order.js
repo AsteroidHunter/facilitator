@@ -9,13 +9,19 @@
 //   quit-asked  facilitator stop, which the person typed: no agents question
 //   shutdown    the Mac logging out, restarting or shutting down: no agents
 //               question, so it never holds that up
-const STARTS = new Set(["menu", "signal", "quit-asked", "shutdown"]);
+//   replace     facilitator restart bringing in a new copy of the app: the board
+//               keeps running for the new copy, so no agents question, and the
+//               guard is told to detach instead of quit
+const STARTS = new Set(["menu", "signal", "quit-asked", "shutdown", "replace"]);
 
 function quitQuestions(start) {
   const how = STARTS.has(start) ? start : "menu";
   const asks = how !== "signal";
   return { terminal: asks, agents: how === "menu", leave: asks };
 }
+
+// whether this quit leaves the board running for a new copy of the app
+const keepsBoard = start => start === "replace";
 
 // the projects whose agents would lose the board: an agent listening on it, or a
 // card of it claimed, from the board's own /state
@@ -39,4 +45,20 @@ function agentsQuestion(n) {
   };
 }
 
-module.exports = { quitQuestions, lanesAtStake, agentsQuestion, STARTS };
+// a launch right after a replace: the closing copy notes in the profile whether its
+// window was shown, and the new copy, opened within REPLACED_MS, starts the same way
+// without making itself the active app. anything older or unreadable is no replace
+const REPLACED_MS = 120000;
+
+function replacedLaunch(text, now) {
+  if (typeof text !== "string") return null;
+  try {
+    const note = JSON.parse(text);
+    if (!note || !Number.isFinite(note.t) || now - note.t < 0 || now - note.t > REPLACED_MS) return null;
+    return { hidden: note.hidden === true };
+  } catch (e) {
+    return null;
+  }
+}
+
+module.exports = { quitQuestions, lanesAtStake, agentsQuestion, keepsBoard, replacedLaunch, REPLACED_MS, STARTS };

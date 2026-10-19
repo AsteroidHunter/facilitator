@@ -32,10 +32,13 @@ class BoardWindow {
   // firstFullScreen: the board's app_fullscreen, for a launch with no saved place;
   // background: a test run's window, shown without activating the app; startHidden:
   // a launch macOS made at login, whose window is made and loaded but counts as
-  // closed, so a Dock click, open -a or the menu bar item shows it
+  // closed, so a Dock click, open -a or the menu bar item shows it; quietFirst: a copy
+  // opened in place of one that closed for it, whose first showing neither activates
+  // the app nor goes full screen
   constructor({ stateFile, title, origin, log, onFullScreenChange, onReopen, firstFullScreen = false,
-                background = false, startHidden = false }) {
-    Object.assign(this, { stateFile, title, origin, log, onFullScreenChange, onReopen, firstFullScreen, background });
+                background = false, startHidden = false, quietFirst = false }) {
+    Object.assign(this, { stateFile, title, origin, log, onFullScreenChange, onReopen, firstFullScreen, background,
+                          quietFirst });
     this.win = null;
     this.frame = { w: 0, h: 28 };
     this.floor = null;
@@ -123,7 +126,12 @@ class BoardWindow {
   // closed before then, or one that starts closed at login, stays as it is
   showFirst() {
     if (!this.alive() || this.win.isVisible() || this.hiddenByClose) return;
-    this.present();
+    if (this.quietFirst) {
+      this.win.showInactive();
+      this.startFullScreen = false;
+    } else {
+      this.present();
+    }
     const [w, h] = this.win.getContentSize();
     this.log({ kind: "window", event: "shown", w, h, restored: this.restored, full_screen: this.startFullScreen });
     if (this.startFullScreen) {

@@ -8,6 +8,15 @@ const path = require("node:path");
 const { app } = require("electron");
 const { chooseProfile, bakedCheckoutOf } = require("./pure/profile");
 
+// a test run never puts electron's error box up for an uncaught error: it says it
+// on standard error and ends, so nothing appears on the Mac's screen
+if (process.env.FACILITATOR_APP_PROFILE) {
+  process.on("uncaughtException", error => {
+    process.stderr.write(`uncaught: ${(error && error.stack) || error}\n`);
+    app.exit(70);
+  });
+}
+
 function readOr(file) {
   try { return fs.readFileSync(file, "utf8"); } catch (e) { return null; }
 }
@@ -49,7 +58,7 @@ function run() {
   const { installPermissions } = require("./permissions");
   const { createClock } = require("./usable");
   const { LeaveQuestion } = require("./leave-question");
-  const { quitQuestions, lanesAtStake, agentsQuestion } = require("./pure/quit-order");
+  const { quitQuestions, lanesAtStake, agentsQuestion, keepsBoard, replacedLaunch } = require("./pure/quit-order");
   const { readSettings, writeSettings } = require("./app-settings");
   const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem, SETTINGS_PANE } = require("./pure/login");
   const { trayTemplate, boardStateAfter } = require("./pure/tray-menu");
@@ -108,6 +117,7 @@ function run() {
   let boardState = { state: "starting", port: config.error ? null : config.port };   // for the menu bar item
   let tray = null;
   let startedHidden = false;        // macOS opened the app at login: no window until asked
+  let quietStart = false;           // a copy opened in place of one that closed for it
   let readyAt = 0;
   let leave = null;                 // the page's "Leave site?" (leave-question.js)
   let leaving = false;              // the app's own load of another address, for the question's why
@@ -235,6 +245,10 @@ function run() {
     } else if (event.event === "quit-asked") {
       log({ kind: "quit", stage: "asked" });
       if (quitState === "running") quitStart = "quit-asked";
+      app.quit();
+    } else if (event.event === "replace-asked") {
+      log({ kind: "quit", stage: "replace-asked" });
+      if (quitState === "running") quitStart = "replace";
       app.quit();
     } else if (event.event === "refused") {
       status.show("error", event.text || "The board could not start.", () => guard.retry(),
@@ -389,7 +403,10 @@ function run() {
   // page gone, the shells are ended and the guard told to quit, and its bye awaited,
   // all within APP_QUIT_WAIT; nothing else waits. the blank page is also what lets the
   // board's own pagehide flush its layout settings first. any Cancel keeps the app,
-  // its shells, the guard and the board as they were
+  // its shells, the guard and the board as they were. a quit facilitator restart asked
+  // for, to bring in a new copy of the app, tells the guard to detach instead, which
+  // leaves the board running for the new copy, and notes for it whether the window
+  // was shown
   app.on("before-quit", event => {
     if (quitState === "done") return;
     event.preventDefault();
@@ -460,7 +477,16 @@ function run() {
       if (shells && shells.ended) log({ kind: "quit", stage: "shells", ended: shells.ended, left: shells.left });
       return shells;
     });
-    const waiting = guard && guard.alive() ? guard.quit(Math.max(0, deadline - Date.now())) : Promise.resolve({ none: true });
+    const replacing = keepsBoard(quitStart);
+    if (replacing) {
+      const hidden = !(boardWindow && boardWindow.alive() && win().isVisible());
+      try {
+        fs.writeFileSync(path.join(app.getPath("userData"), "replaced.json"), JSON.stringify({ t: Date.now(), hidden }) + "\n");
+      } catch (e) { /* the new copy then shows its window as any launch does */ }
+      log({ kind: "quit", stage: "detach", hidden });
+    }
+    const left = Math.max(0, deadline - Date.now());
+    const waiting = guard && guard.alive() ? (replacing ? guard.detach(left) : guard.quit(left)) : Promise.resolve({ none: true });
     if (boardWindow) boardWindow.saveNow();
     if (terminal) terminal.save();
     session.defaultSession.flushStorageData();
@@ -541,8 +567,16 @@ function run() {
     } else if (!mayRegister(profile.kind)) {
       log({ kind: "login-item", event: "skipped" });
     }
+    // a copy facilitator restart opened in place of one that closed for it starts as
+    // the old window was, shown or closed, without making itself the active app
+    const replacedFile = path.join(app.getPath("userData"), "replaced.json");
+    const replaced = replacedLaunch(readOr(replacedFile), Date.now());
+    fs.rmSync(replacedFile, { force: true });
+    if (replaced) log({ kind: "window", event: "replaced", hidden: replaced.hidden });
+    quietStart = !!replaced;
     startedHidden = openedAtLogin(loginSettingsNow(), process.env, testRun);
     if (startedHidden) log({ kind: "window", event: "opened-at-login" });
+    startedHidden = startedHidden || !!(replaced && replaced.hidden);
     if (origin) installPermissions(session.defaultSession, boardOrigin);
     setMenu(false);
     boardWindow = new BoardWindow({
@@ -555,6 +589,7 @@ function run() {
       firstFullScreen: firstFullScreen(runConfig),
       background,
       startHidden: startedHidden,
+      quietFirst: quietStart,
     });
     const w = boardWindow.create();
     if (testRun) w.on("focus", () => { focusSeen.windowFocus += 1; });
@@ -590,7 +625,8 @@ function run() {
       onUsable: () => {
         if (status.state === "starting") status.hide();
         // focusing the page focuses its window, which can make the app the active one
-        if (w.isVisible() && !background) w.webContents.focus();
+        if (w.isVisible() && !background && !quietStart) w.webContents.focus();
+        quietStart = false;
       },
       onGiveUp: () => { if (status.state === "starting") status.hide(); },
     });

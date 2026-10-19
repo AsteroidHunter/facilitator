@@ -3,7 +3,8 @@
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { test } = require("node:test");
-const { quitQuestions, lanesAtStake, agentsQuestion } = require("../../src/pure/quit-order");
+const { quitQuestions, lanesAtStake, agentsQuestion, keepsBoard, replacedLaunch, REPLACED_MS } =
+  require("../../src/pure/quit-order");
 const { LeaveQuestion, QUESTION } = require("../../src/leave-question");
 const { parseCommand } = require("../../src/pure/commands");
 
@@ -16,6 +17,24 @@ test("which questions each way of quitting asks", () => {
   assert.deepEqual(quitQuestions("quit-asked"), { terminal: true, agents: false, leave: true });
   assert.deepEqual(quitQuestions("shutdown"), { terminal: true, agents: false, leave: true });
   assert.deepEqual(quitQuestions("anything else"), quitQuestions("menu"));
+  // facilitator restart bringing in a new copy: the board keeps running, so no agents one
+  assert.deepEqual(quitQuestions("replace"), { terminal: true, agents: false, leave: true });
+});
+
+test("only a quit for a new copy of the app leaves the board running", () => {
+  assert.equal(keepsBoard("replace"), true);
+  for (const start of ["menu", "signal", "quit-asked", "shutdown", "anything else"]) assert.equal(keepsBoard(start), false);
+});
+
+test("a launch right after a replace starts as the old window was, and only then", () => {
+  const now = 1_000_000_000;
+  assert.deepEqual(replacedLaunch(JSON.stringify({ t: now - 5000, hidden: true }), now), { hidden: true });
+  assert.deepEqual(replacedLaunch(JSON.stringify({ t: now - 5000, hidden: false }), now), { hidden: false });
+  assert.deepEqual(replacedLaunch(JSON.stringify({ t: now - 5000 }), now), { hidden: false });
+  assert.equal(replacedLaunch(JSON.stringify({ t: now - REPLACED_MS - 1, hidden: true }), now), null, "too old");
+  assert.equal(replacedLaunch(JSON.stringify({ t: now + 60000, hidden: true }), now), null, "from the future");
+  for (const text of [null, "", "{", "[]", JSON.stringify({ hidden: true }), JSON.stringify({ t: "soon" })])
+    assert.equal(replacedLaunch(text, now), null, String(text));
 });
 
 test("the agents question counts the projects an agent listens on or holds a card of", () => {
