@@ -312,5 +312,16 @@ fi
 
 printf '\n%s✦%s Facilitator is installed!\n\n' "$GREEN" "$RESET"
 printf '%sNext steps:%s\n\n' "$BOLD" "$RESET"
-printf '%s1.%s Start the board: facilitator run\n' "$BOLD" "$RESET"
+# with this checkout's Facilitator app installed (facilitator app install), the
+# board is opened through the app; its record names a bundle that is there
+if "$PY" -c 'import json, os, sys
+try:
+    bundle = json.load(open(sys.argv[1])).get("bundle")
+except Exception:
+    bundle = None
+sys.exit(0 if isinstance(bundle, str) and os.path.isdir(bundle) else 1)' "$CLONE/data/desktop-app.json" 2>/dev/null; then
+  printf '%s1.%s Open the Facilitator app, or run: facilitator run\n' "$BOLD" "$RESET"
+else
+  printf '%s1.%s Start the board: facilitator run\n' "$BOLD" "$RESET"
+fi
 printf '%s2.%s Complete the quick onboarding to start using the Facilitator!\n\n' "$BOLD" "$RESET"

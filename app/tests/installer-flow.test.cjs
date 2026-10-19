@@ -563,6 +563,29 @@ test("--dev adds the test packages from the lockfile in tests/, after the board'
   });
 });
 
+test("the first next step opens the Facilitator app once this checkout's app is installed", async () => {
+  await using({}, async f => {
+    // the record facilitator app install writes, naming a bundle that is there
+    const bundle = path.join(f.dir, "Facilitator.app");
+    await fs.mkdir(bundle, { recursive: true });
+    await fs.mkdir(f.data, { recursive: true });
+    await fs.writeFile(path.join(f.data, "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+    const { code, text } = await f.piped();
+    assert.equal(code, 0, text);
+    assert.ok(text.includes("Next steps:\n\n1. Open the Facilitator app, or run: facilitator run\n"
+      + "2. Complete the quick onboarding to start using the Facilitator!"), text);
+  });
+  // a record whose bundle is gone keeps the usual step
+  await using({}, async f => {
+    await fs.mkdir(f.data, { recursive: true });
+    await fs.writeFile(path.join(f.data, "desktop-app.json"),
+                       JSON.stringify({ engine: "electron", bundle: path.join(f.dir, "gone", "Facilitator.app") }));
+    const { code, text } = await f.piped();
+    assert.equal(code, 0, text);
+    assert.ok(text.includes(CLOSING), text);
+  });
+});
+
 test("--dev without node stops with the reason before the environment is made", async () => {
   await using({}, async f => {
     const { code, text } = await f.piped(["--dev"]);
