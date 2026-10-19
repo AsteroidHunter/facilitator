@@ -7,21 +7,29 @@ and prints the new server's pid; `restart` runs `facilitator restart` and `stop`
 neither reads nor closes a window of anyone's, and with the Facilitator app's opening
 stubbed too (the fixture also writes it to its open log). `restart-old` and
 `stop-old` are the same commands as an older CLI runs them, one that knows no app:
-the record of a running app is never read. `status` prints the status line. The
-command is the board's real one, app/facilitator: the top-level file only hands over
-to it. The environment is the fixture's env.json with the server's PATH (root S4),
-never this process's own.
+the record of a running app is never read. `status` prints the status line.
+`restart-swap` and `app-restart` are facilitator restart and facilitator app
+restart on a fixture made with --app-source, where a change to the app's code
+brings in a new copy: the command's opening of that copy in the background is done
+by the engine hook's launch (measure/hook.mjs), with this fixture's environment,
+in place of LaunchServices, which would not carry it. The command is the board's
+real one, app/facilitator: the top-level file only hands over to it. The
+environment is the fixture's env.json with the server's PATH (root S4), never this
+process's own.
 
-usage: <board>/data/.venv/bin/python3 cli_board.py ensure|restart|stop|restart-old|stop-old|status <fixture env.json>
+usage: <board>/data/.venv/bin/python3 cli_board.py ensure|restart|stop|restart-old|stop-old|status|restart-swap|app-restart <fixture env.json>
 """
 import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True
 FIXED_PATH = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "measure", "hook.mjs")
 
 
 def load_cli(board):
@@ -35,9 +43,14 @@ def load_cli(board):
 def main(verb, env_file):
     with open(env_file) as f:
         env = json.load(f)
+    # the node the tests run on, which a person's shell would have on its PATH; the
+    # app's build and the hook need it
+    node = os.environ.get("FACILITATOR_TEST_NODE")
     os.environ.clear()
     os.environ.update(env)
     os.environ["PATH"] = env["FACILITATOR_APP_PATH_PREFIX"] + ":" + FIXED_PATH
+    if node and verb in ("restart-swap", "app-restart"):
+        os.environ["PATH"] = os.path.dirname(node) + ":" + os.environ["PATH"]
     board = env["FACILITATOR_APP_CHECKOUT"]
     os.chdir(board)
     cli = load_cli(board)
@@ -54,7 +67,28 @@ def main(verb, env_file):
         cli.ensure_server(int(env["FACILITATOR_APP_PORT"]), False)
         return started
     opened = []
-    cli.open_desktop_app = lambda bundle, dry: opened.append("desktop-app")
+    cli.open_desktop_app = lambda bundle, dry, background=False: opened.append("desktop-app")
+    if verb in ("restart-swap", "app-restart"):
+        def launch(bundle, dry, background=False):
+            opened.append({"bundle": str(bundle), "background": background})
+            if dry or not background:
+                return
+            got = subprocess.run([shutil.which("node"), HOOK, "launch", "--bundle", str(bundle), "--env-file",
+                                  env_file, "--profile", env["FACILITATOR_APP_PROFILE"]],
+                                 capture_output=True, text=True, check=False)
+            opened[-1]["hook"] = (got.stdout or got.stderr).strip()[-300:]
+        cli.open_desktop_app = launch
+        cli.chrome_page_urls = lambda: None
+        cli.open_app = lambda cfg, dry: opened.append(dry)
+        code = None
+        try:
+            if verb == "restart-swap":
+                cli.cmd_restart(["restart"])
+            else:
+                cli.cmd_app(["app", "restart"])
+        except SystemExit as stop:
+            code = stop.code if isinstance(stop.code, (int, type(None))) else str(stop.code)
+        return {"opened": opened, "exit": code}
     if verb.endswith("-old"):
         cli.desktop_app = lambda: {"installed": False, "running": False, "bundle": None, "app_pid": None,
                                    "guard_pid": None}

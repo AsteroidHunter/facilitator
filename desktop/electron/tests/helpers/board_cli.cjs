@@ -9,7 +9,7 @@ const HELPER = path.join(__dirname, "cli_board.py");
 // one verb: its exit status, the lines it printed, and the JSON of its last line.
 // envFile names another environment than the fixture's own (a board on another pair)
 function cli(info, verb, envFile = info.env_file) {
-  const env = JSON.parse(fs.readFileSync(envFile, "utf8"));
+  const env = { ...JSON.parse(fs.readFileSync(envFile, "utf8")), FACILITATOR_TEST_NODE: process.execPath };
   const child = spawn(path.join(info.board, "data", ".venv", "bin", "python3"), [HELPER, verb, envFile],
                       { cwd: info.board, env, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
