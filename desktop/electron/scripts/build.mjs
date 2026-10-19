@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { packager } from "@electron/packager";
 import { flipFuses, getCurrentFuseWire, FuseVersion, FuseV1Options } from "@electron/fuses";
-import { listPackage } from "@electron/asar";
+import { extractFile, listPackage } from "@electron/asar";
 import { CACHE, ELECTRON_VERSION, PROJECT, WORKTREE } from "./env.mjs";
 import { stagePty } from "./pty.mjs";
 
@@ -140,6 +140,12 @@ async function check(app, inspect) {
                  entries.includes("/src/find/find-preload.js") && entries.includes("/src/status/status-preload.js") &&
                  entries.includes("/src/terminal/terminal-preload.js");
   say("app.asar", { entries, only_package_json_and_src: results.asar });
+  // electron's app.getVersion() reads the archive's package.json, not the plist: the
+  // launch line and the terminal's TERM_PROGRAM_VERSION carry it, so it is the board's too
+  let packaged = null;
+  try { packaged = JSON.parse(extractFile(asar, "package.json").toString("utf8")).version; } catch (e) { packaged = null; }
+  results.version = packaged === VERSION;
+  say("version", { board: VERSION, package_json: packaged, same: results.version });
   const resources = path.join(app, "Contents", "Resources");
   const baked = JSON.parse(fs.readFileSync(path.join(resources, "facilitator-app.json"), "utf8"));
   results.baked = !("port" in baked) && (baked.checkout === null || path.isAbsolute(baked.checkout));
