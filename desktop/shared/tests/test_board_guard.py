@@ -1018,6 +1018,9 @@ class BoardGuardCases(Case):
         ])
         self.assertEqual(said, {"pages": None, "windows": None})
         self.assertEqual(open_log.read_text().splitlines()[-1], f"--app={origin}")
+        # nor does it open the Facilitator app: that is written to the open log too
+        self.run_cli(info, ["cli.open_desktop_app('/nonexistent/Facilitator.app', False)", "print('{}')"])
+        self.assertEqual(open_log.read_text().splitlines()[-1], "desktop-app=/nonexistent/Facilitator.app")
         self.assertTrue(fixtures.stop_server(server, info["port"]))
         env = fixtures.server_env(info)
         del env["FACILITATOR_APP_OPEN_LOG"]

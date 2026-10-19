@@ -287,8 +287,9 @@ board). Inside it:
   `app/facilitator` pointed at a path that does not exist, the board's Open in
   browser (`/open-in-browser`, from the link menu and the magic box's open-the-site
   square) writing its address to `FACILITATOR_APP_OPEN_LOG` instead of starting
-  Chrome, and failing when that is not set, and the command's Chrome window
-  (`open_app`) written there too and its AppleScript reads of Chrome switched off
+  Chrome, and failing when that is not set, the command's Chrome window
+  (`open_app`) and its opening of the Facilitator app (`open_desktop_app`, a line
+  `desktop-app=<bundle>`) written there too, and its AppleScript reads of Chrome switched off
   (the build fails if an anchor moved), and `data/` beside `app/` holding a
   synthetic `run.config.json` (two
   lanes, `alpha` and `beta`, whose folders are inside the fixture; `alpha` carries the

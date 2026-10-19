@@ -182,8 +182,10 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   const panel = fs.readFileSync(path.join(PROJECT, "src", "terminal-panel.js"), "utf8");
   assert.deepEqual(panel.match(/fetch\(.*$/gm), ['fetch(this.origin() + "/state", { signal: AbortSignal.timeout(STATE_WAIT_MS) });']);
   assert.ok(!/fetch\(/.test(fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.js"), "utf8")));
-  // the board's server has no terminal route, and nothing under app/ changed on this
-  // branch since the board it last took in
+  // the board's server has no terminal route, and since the board this branch last
+  // took in nothing under app/ changed but the command (which goes through the app
+  // that owns the board), its runbook and their tests: never the server, the pages
+  // or the page scripts
   const server = fs.readFileSync(path.join(WORKTREE, "app", "server.py"), "utf8");
   assert.ok(!/Route\("\/(terminal|pty|shell)/.test(server));
   const base = spawnSync("git", ["-C", WORKTREE, "merge-base", "HEAD", "premain"], { encoding: "utf8" });
@@ -191,6 +193,8 @@ test("no terminal file opens a port, serves a page or names a route; the board's
     const changed = spawnSync("git", ["-C", WORKTREE, "diff", "--name-only", base.stdout.trim(), "--", "app", "data"],
                               { encoding: "utf8" });
     assert.equal(changed.status, 0);
-    assert.equal(changed.stdout.trim(), "", "the board's files changed on this branch: " + changed.stdout);
+    const allowed = name => name === "app/facilitator" || name === "app/RUNBOOK.md" || name.startsWith("app/tests/");
+    const others = changed.stdout.split("\n").filter(Boolean).filter(name => !allowed(name));
+    assert.deepEqual(others, [], "the board's server or pages changed on this branch");
   }
 });

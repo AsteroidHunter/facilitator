@@ -4,11 +4,15 @@ stop someone asks for.
 `ensure` starts the board as `facilitator run` does (app/tests/cli-launch.test.cjs)
 and prints the new server's pid; `restart` runs `facilitator restart` and `stop` runs
 `facilitator stop`, each with Chrome stubbed out (app/tests/cli-restart.test.cjs), so
-neither reads nor closes a window of anyone's. The command is the board's real one,
-app/facilitator: the top-level file only hands over to it. The environment is the
-fixture's env.json with the server's PATH (root S4), never this process's own.
+neither reads nor closes a window of anyone's, and with the Facilitator app's opening
+stubbed too (the fixture also writes it to its open log). `restart-old` and
+`stop-old` are the same commands as an older CLI runs them, one that knows no app:
+the record of a running app is never read. `status` prints the status line. The
+command is the board's real one, app/facilitator: the top-level file only hands over
+to it. The environment is the fixture's env.json with the server's PATH (root S4),
+never this process's own.
 
-usage: <board>/data/.venv/bin/python3 cli_board.py ensure|restart|stop <fixture env.json>
+usage: <board>/data/.venv/bin/python3 cli_board.py ensure|restart|stop|restart-old|stop-old|status <fixture env.json>
 """
 import importlib.machinery
 import importlib.util
@@ -49,17 +53,28 @@ def main(verb, env_file):
         cli.subprocess.Popen = popen
         cli.ensure_server(int(env["FACILITATOR_APP_PORT"]), False)
         return started
-    if verb == "restart":
+    opened = []
+    cli.open_desktop_app = lambda bundle, dry: opened.append("desktop-app")
+    if verb.endswith("-old"):
+        cli.desktop_app = lambda: {"installed": False, "running": False, "bundle": None, "app_pid": None,
+                                   "guard_pid": None}
+    if verb in ("restart", "restart-old"):
         cli.chrome_page_urls = lambda: None
-        opened = []
         cli.open_app = lambda cfg, dry: opened.append(dry)
         cli.cmd_restart(["restart"])
         return {"opened": opened}
-    if verb == "stop":
+    if verb in ("stop", "stop-old"):
         cli.chrome_windows = lambda: None
         cli.close_board_windows = lambda cfg, port: []
         cli.cmd_stop(["stop"])
         return {"stopped": True}
+    if verb == "status":
+        import io
+        import contextlib
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            cli.cmd_status()
+        return {"status": said.getvalue().strip()}
     raise SystemExit("unknown verb: " + verb)
 
 

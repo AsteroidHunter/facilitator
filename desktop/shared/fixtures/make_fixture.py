@@ -14,7 +14,8 @@ A fixture is <system temp>/facilitator-app-fixture-XXXXXXXX/ and holds:
                             app/facilitator pointed at a path that does not exist,
                             the board's Open in browser writing to the open log
                             instead of opening Chrome, the command never opening
-                            or asking Chrome, and data/ beside app/ holding a
+                            or asking Chrome nor opening the Facilitator app (its
+                            opening written to the open log too), and data/ beside app/ holding a
                             synthetic run.config.json,
                             seed.json and profile.json, and .venv linked to the
                             worktree's own data/.venv
@@ -86,6 +87,11 @@ APP_PATCH = ('command = ["/bin/sh", "-c", \'printf "%s\\\\n" "$2" >> "$FACILITAT
              '"open-app", "--args", f"--app={url}"]')
 ASK_ANCHOR = 'osascript = shutil.which("osascript")'
 ASK_PATCH = 'osascript = None   # a fixture never asks Chrome'
+# nor opens the Facilitator app: the command's opening of it is written to the run's
+# open log as well
+DESKTOP_ANCHOR = 'command = ["open", "-a", str(bundle)]'
+DESKTOP_PATCH = ('command = ["/bin/sh", "-c", \'printf "%s\\\\n" "$2" >> "$FACILITATOR_APP_OPEN_LOG"\', '
+                 '"open-desktop-app", "-a", "desktop-app=" + str(bundle)]')
 
 # the stub of app/tests/resp-harness.cjs, plus one line per call into the fixture's
 # own marker, so a run can show the fake was what the server reached
@@ -269,6 +275,7 @@ def _fill(root, port, venv):
     cli = board / "app" / "facilitator"
     text = patch_once(cli.read_text(), TS_ANCHOR, TS_PATCH, "app/facilitator")
     text = patch_once(text, APP_ANCHOR, APP_PATCH, "app/facilitator")
+    text = patch_once(text, DESKTOP_ANCHOR, DESKTOP_PATCH, "app/facilitator")
     cli.write_text(patch_all(text, ASK_ANCHOR, ASK_PATCH, "app/facilitator"))
     # data/ is private to this account, as the server makes it (app/server.py)
     data = board / "data"
