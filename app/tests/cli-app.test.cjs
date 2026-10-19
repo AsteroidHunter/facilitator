@@ -1,0 +1,426 @@
+// run, restart, stop, status, uninstall and app install on a Mac with the
+// Facilitator app (desktop/electron), which owns the board while it runs.
+//
+// The app is found through data/desktop-app.json, which its board guard writes,
+// and believed only once both pids read back: the guard by its command line naming
+// this checkout, the app by an executable inside the bundle, each by its start
+// time. These tests run a copy of the CLI in a nested temporary folder against
+// stand-ins that are real processes: a guard script that answers SIGUSR1 by
+// starting the board again and SIGUSR2 by quitting the app, a board server that
+// answers /state as this folder's board on an ephemeral pair of ports, and an app
+// whose executable lies inside a bundle. Opening the app, Chrome and the phone link
+// are stubbed, so nothing outside the folder is opened, asked or changed; each test
+// stops only what it started.
+const assert = require("node:assert/strict");
+const { after, afterEach, before, test } = require("node:test");
+const { execFile, spawn } = require("node:child_process");
+const { createServer } = require("node:net");
+const { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile, chmod } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const path = require("node:path");
+const { promisify } = require("node:util");
+
+const execFileAsync = promisify(execFile);
+const ROOT = path.resolve(__dirname, "..");
+const DARWIN = process.platform === "darwin";
+
+let nest;        // everything here lives inside this folder
+let clone;       // the checkout: app/facilitator copied, app/server.py a stand-in, data/
+let cli;
+let bundle;      // a stand-in app: its executable is a copy of /bin/sleep
+let port;
+const started = [];   // every process these tests spawned
+
+function listenOn(number) {
+  const server = createServer();
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(number, "127.0.0.1", () => resolve(server));
+  });
+}
+
+async function canBind(number) {
+  try {
+    const server = await listenOn(number);
+    await new Promise(resolve => server.close(resolve));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function freePair() {
+  for (let tries = 0; tries < 50; tries += 1) {
+    const probeServer = await listenOn(0);
+    const chosen = probeServer.address().port;
+    await new Promise(resolve => probeServer.close(resolve));
+    if (chosen < 65000 && await canBind(chosen + 1)) return chosen;
+  }
+  throw new Error("no free pair of ports");
+}
+
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+async function until(check, ms, what) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const got = await check();
+    if (got) return got;
+    if (Date.now() > deadline) throw new Error("timed out waiting for " + what);
+    await sleep(50);
+  }
+}
+
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
+
+// a board server that answers /state as this checkout's board on both ports, and
+// ends with status 0 on SIGTERM, as the real one does
+const STANDIN_SERVER = String.raw`import json, os, signal, threading, time
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+port = int(os.environ["STANDIN_PORT"])
+checkout = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BODY = json.dumps({"boxes": [], "queued": 0, "listening": {}, "busy": {}, "listenerGap": {},
+                   "pwd": checkout}).encode()
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(BODY)))
+        self.end_headers()
+        self.wfile.write(BODY)
+    def log_message(self, *args):
+        pass
+servers = [ThreadingHTTPServer(("127.0.0.1", p), H) for p in (port, port + 1)]
+for s in servers:
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+signal.signal(signal.SIGTERM, lambda *a: os._exit(0))
+while True:
+    time.sleep(1)
+`;
+
+// the app's board guard, as far as the CLI sees it: started with --checkout naming
+// the checkout, it starts the server; SIGUSR1 starts it again; SIGUSR2 quits the
+// app, stopping the server first unless STANDIN_MODE says the stop was refused
+const STANDIN_GUARD = String.raw`import os, signal, subprocess, sys, time
+args = sys.argv[1:]
+checkout = args[args.index("--checkout") + 1]
+marker = os.environ["STANDIN_MARKER"]
+mode = os.environ.get("STANDIN_MODE", "normal")
+app_pid = int(os.environ["STANDIN_APP_PID"])
+server = os.path.join(checkout, "app", "server.py")
+def start():
+    return subprocess.Popen([sys.executable, server], cwd=os.path.join(checkout, "app"), start_new_session=True,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+child = start()
+def note(word):
+    with open(marker, "a") as f:
+        f.write(word + "\n")
+def restart(signum, frame):
+    global child
+    note("usr1")
+    child.send_signal(signal.SIGTERM)
+    child.wait()
+    child = start()
+def quit_asked(signum, frame):
+    note("usr2")
+    if mode != "keep-board":
+        child.send_signal(signal.SIGTERM)
+        child.wait()
+    os.kill(app_pid, signal.SIGKILL)
+    os._exit(0)
+signal.signal(signal.SIGUSR1, restart)
+signal.signal(signal.SIGUSR2, quit_asked)
+signal.signal(signal.SIGTERM, lambda *a: (child.send_signal(signal.SIGTERM), os._exit(0)))
+while True:
+    time.sleep(0.1)
+`;
+
+function loadCli() {
+  return [
+    "import importlib.machinery, importlib.util, json, os, pathlib, signal, subprocess, sys, time",
+    `loader = importlib.machinery.SourceFileLoader("facilitator_cli", ${JSON.stringify(cli)})`,
+    "spec = importlib.util.spec_from_loader(loader.name, loader)",
+    "cli = importlib.util.module_from_spec(spec)",
+    "loader.exec_module(cli)",
+    // nothing outside the nest is opened or asked: the app, Chrome, the phone link
+    "def _never(*a, **k):",
+    "    raise AssertionError('Chrome was asked')",
+    "cli.chrome_page_urls = _never",
+    "cli.chrome_windows = _never",
+    "cli.open_app = _never",
+    "cli.close_board_windows = lambda cfg, port: []",
+    "cli.bridge_set_up = lambda: False",
+    "cli.bridge_note = lambda port: None",
+    "OPENED = []",
+    "cli.open_desktop_app = lambda bundle, dry: OPENED.append(str(bundle))",
+    `cli.APP_FOLDER = pathlib.Path(${JSON.stringify(nest)}) / "Applications"`,
+  ].join("\n");
+}
+
+// a CLI command in a python of its own: its printed lines and exit status, and the
+// JSON the last code line prints
+async function py(code, env = {}) {
+  try {
+    const got = await execFileAsync("python3", ["-c", `${loadCli()}\n${code}`],
+      { cwd: clone, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(nest, "logs"), ...env }, timeout: 90000 });
+    return { status: 0, out: got.stdout, err: got.stderr };
+  } catch (error) {
+    return { status: error.code, out: error.stdout || "", err: error.stderr || "" };
+  }
+}
+// a command run as main() would, catching its exit
+const command = (call, after = "") => [
+  "try:",
+  `    ${call}`,
+  "    code = 0",
+  "except SystemExit as stop:",
+  "    code = stop.code",
+  after,
+  "print(json.dumps({'exit': code if isinstance(code, (int, type(None))) else str(code), 'opened': OPENED}))",
+].join("\n");
+const lastJson = out => JSON.parse(String(out).trim().split("\n").at(-1));
+
+function spawnTracked(argv, env = {}) {
+  const child = spawn(argv[0], argv.slice(1), { env: { ...process.env, ...env }, stdio: "ignore", detached: true });
+  child.unref();
+  started.push(child.pid);
+  return child;
+}
+
+// the app and its guard running, with the record the guard would have written
+async function appRunning({ mode = "normal" } = {}) {
+  const marker = path.join(nest, `marker-${Date.now()}.txt`);
+  const app = spawnTracked([path.join(bundle, "Contents", "MacOS", "Facilitator"), "600"]);
+  const guard = spawnTracked(["python3", path.join(nest, "guard", "board_guard.py"), "--checkout", clone,
+                              "--port", String(port), "--engine", "electron", "--own-board"],
+                             { STANDIN_MARKER: marker, STANDIN_MODE: mode, STANDIN_APP_PID: String(app.pid),
+                               STANDIN_PORT: String(port) });
+  await until(() => fetch(`http://127.0.0.1:${port}/state`).then(r => r.ok, () => false), 15000, "the stand-in board");
+  const wrote = await py([
+    `rec = {'engine': 'electron', 'bundle': ${JSON.stringify(bundle)}, 'app_pid': ${app.pid},`,
+    `       'app_started': list(cli.process_started(${app.pid})), 'guard_pid': ${guard.pid},`,
+    `       'guard_started': list(cli.process_started(${guard.pid})), 'port': ${port}}`,
+    "cli.DESKTOP_APP.write_text(json.dumps(rec))",
+    "print(json.dumps(cli.desktop_app()))",
+  ].join("\n"));
+  assert.equal(wrote.status, 0, wrote.err);
+  return { app, guard, marker, seen: lastJson(wrote.out) };
+}
+
+async function marks(marker) {
+  try { return (await readFile(marker, "utf8")).split("\n").filter(Boolean); } catch { return []; }
+}
+
+async function stopAll() {
+  while (started.length) {
+    const pid = started.pop();
+    try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  }
+  // servers the stand-in guards started are in sessions of their own: stopped by port
+  const pids = await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])
+    .then(r => r.stdout.split(/\s+/).filter(Boolean).map(Number), () => []);
+  for (const pid of pids) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+  await until(async () => (await canBind(port)) && (await canBind(port + 1)), 10000, "the ports to be free");
+}
+
+before(async () => {
+  if (!DARWIN) return;
+  nest = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-cli-app-")));
+  clone = path.join(nest, "clone");
+  await mkdir(path.join(clone, "app"), { recursive: true });
+  await mkdir(path.join(clone, "data"), { recursive: true });
+  await mkdir(path.join(nest, "logs"));
+  await mkdir(path.join(nest, "guard"));
+  cli = path.join(clone, "app", "facilitator");
+  await copyFile(path.join(ROOT, "facilitator"), cli);
+  await writeFile(path.join(clone, "app", "server.py"), STANDIN_SERVER);
+  await writeFile(path.join(nest, "guard", "board_guard.py"), STANDIN_GUARD);
+  bundle = path.join(nest, "Facilitator.app");
+  await mkdir(path.join(bundle, "Contents", "MacOS"), { recursive: true });
+  // macOS keeps a bundle whose executable has run from being added to, so what the
+  // uninstall case reads is put in first: this app was built for another checkout
+  await mkdir(path.join(bundle, "Contents", "Resources"), { recursive: true });
+  await writeFile(path.join(bundle, "Contents", "Resources", "facilitator-app.json"),
+                  JSON.stringify({ checkout: "/somewhere/else/facilitator" }));
+  await copyFile("/bin/sleep", path.join(bundle, "Contents", "MacOS", "Facilitator"));
+  await chmod(path.join(bundle, "Contents", "MacOS", "Facilitator"), 0o755);
+  port = await freePair();
+  await writeFile(path.join(clone, "data", "run.config.json"), JSON.stringify({ port, lanes: [] }));
+});
+
+afterEach(async () => {
+  if (!DARWIN) return;
+  await stopAll();
+  await rm(path.join(clone, "data", "desktop-app.json"), { force: true });
+});
+
+after(async () => {
+  if (nest) await rm(nest, { recursive: true, force: true });
+});
+
+test("run opens the app and waits for the board it brings up; no Chrome, no server of its own",
+  { skip: !DARWIN }, async () => {
+    await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+    // the app brings the board up: here a stand-in started a moment after the open
+    const board = spawnTracked(["python3", path.join(clone, "app", "server.py")], { STANDIN_PORT: String(port) });
+    const got = await py(command("cli.cmd_run(['run'])"));
+    assert.equal(got.status, 0, got.err);
+    const said = lastJson(got.out);
+    assert.equal(said.exit, 0, got.out);
+    assert.deepEqual(said.opened, [bundle]);
+    assert.match(got.out, new RegExp(`Board up on http://127\\.0\\.0\\.1:${port}`));
+    assert.match(got.out, /Facilitator is live!/);
+    assert.ok(alive(board.pid));
+    // a dry run says what it would open, and opens nothing
+    const dry = await py(command("cli.cmd_run(['run', '--dry-run'])"));
+    assert.deepEqual(lastJson(dry.out).opened, [bundle], "the dry run reached the opener, which says it");
+  });
+
+test("run times out with its sentence when the app brings no board up", { skip: !DARWIN }, async () => {
+  await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+  const got = await py(command("cli.APP_WAIT = 1.0\n    cli.cmd_run(['run'])"));
+  const said = lastJson(got.out);
+  assert.equal(said.exit, "The Facilitator app did not bring the board up within 1 s; see its window.");
+  assert.deepEqual(said.opened, [bundle]);
+});
+
+test("restart signals the app's guard, reports the new server, and never asks Chrome", { skip: !DARWIN }, async () => {
+  const running = await appRunning();
+  assert.equal(running.seen.running, true, JSON.stringify(running.seen));
+  const before = (await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])).stdout.trim();
+  const got = await py(command("cli.cmd_restart(['restart'])"));
+  const said = lastJson(got.out);
+  assert.equal(said.exit, 0, got.out + got.err);
+  assert.match(got.out, /Board restarted\./);
+  assert.match(got.out, /Reload the board \(command \+ R\)\./);
+  assert.deepEqual(said.opened, []);
+  assert.deepEqual(await marks(running.marker), ["usr1"]);
+  const after = (await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])).stdout.trim();
+  assert.notEqual(after, before, "the server was not replaced");
+  const dry = await py(command("cli.cmd_restart(['restart', '--dry-run'])"));
+  assert.match(dry.out, /restart: would ask the Facilitator app to restart the board/);
+  assert.deepEqual(await marks(running.marker), ["usr1"], "a dry run signalled the guard");
+});
+
+test("stop asks the app to quit, waits for it and both ports, and says so", { skip: !DARWIN }, async () => {
+  const running = await appRunning();
+  const got = await py(command("cli.cmd_stop(['stop'])"));
+  const said = lastJson(got.out);
+  assert.equal(said.exit, 0, got.out + got.err);
+  assert.match(got.out, /Board stopped\. Facilitator quit\./);
+  assert.deepEqual(await marks(running.marker), ["usr2"]);
+  assert.equal(alive(running.app.pid), false);
+  assert.ok(await canBind(port) && await canBind(port + 1));
+});
+
+test("stop falls back to the direct stop when the app quit and the board kept its port", { skip: !DARWIN }, async () => {
+  const running = await appRunning({ mode: "keep-board" });
+  const got = await py(command("cli.cmd_stop(['stop'])"));
+  const said = lastJson(got.out);
+  assert.equal(said.exit, 0, got.out + got.err);
+  assert.match(got.out, /Facilitator quit, but the board is still running; stopping it directly\./);
+  assert.match(got.out, /Board stopped\./);
+  assert.deepEqual(await marks(running.marker), ["usr2"]);
+  assert.ok(await canBind(port) && await canBind(port + 1));
+});
+
+test("in the app's own terminal stop refuses and signals nothing", { skip: !DARWIN }, async () => {
+  const running = await appRunning();
+  const got = await py(command("cli.cmd_stop(['stop'])"), { TERM_PROGRAM: "Facilitator" });
+  assert.equal(lastJson(got.out).exit,
+               "This is Facilitator's own terminal: quit Facilitator (Command + Q) to stop the board.");
+  assert.deepEqual(await marks(running.marker), []);
+  assert.ok(alive(running.app.pid));
+});
+
+test("status says the app runs the board", { skip: !DARWIN }, async () => {
+  await appRunning();
+  const got = await py(command("cli.cmd_status()"));
+  assert.match(got.out, /server up, 0 boxes, 0 queued \| .*\| run by the Facilitator app/);
+});
+
+test("a stale record is not believed: dead pids, or a pid whose start time differs", { skip: !DARWIN }, async () => {
+  const running = await appRunning();
+  const got = await py([
+    "rec = json.loads(cli.DESKTOP_APP.read_text())",
+    "fresh = cli.desktop_app()",
+    "rec['guard_started'] = [rec['guard_started'][0] - 5, 0]",
+    "cli.DESKTOP_APP.write_text(json.dumps(rec))",
+    "moved = cli.desktop_app()",
+    "rec = json.loads(cli.DESKTOP_APP.read_text())",
+    "rec['guard_started'] = list(cli.process_started(rec['guard_pid']))",
+    "rec['app_pid'] = os.getpid()",
+    "cli.DESKTOP_APP.write_text(json.dumps(rec))",
+    "not_app = cli.desktop_app()",
+    "print(json.dumps({'fresh': fresh['running'], 'moved': moved['running'], 'not_app': not_app['running'],",
+    "                  'installed': not_app['installed']}))",
+  ].join("\n"));
+  assert.deepEqual(lastJson(got.out), { fresh: true, moved: false, not_app: false, installed: true });
+  // and once the processes are gone the record still names them, and is not believed
+  process.kill(running.guard.pid, "SIGKILL");
+  process.kill(running.app.pid, "SIGKILL");
+  await until(() => !alive(running.guard.pid) && !alive(running.app.pid), 5000, "the stand-ins to go");
+  const gone = await py("print(json.dumps(cli.desktop_app()))");
+  assert.equal(lastJson(gone.out).running, false);
+});
+
+test("app install builds, installs and writes the record that run then honours", { skip: !DARWIN }, async () => {
+  await mkdir(path.join(clone, "desktop", "electron"), { recursive: true });
+  await writeFile(path.join(clone, "desktop", "electron", "package.json"), "{}");
+  const got = await py(command([
+    "RAN = []",
+    "    cli.find_node_tools = lambda: '/usr/bin/npm-stand-in'",
+    "    cli.run_held = lambda argv, cwd=None: (RAN.append([str(a) for a in argv]),",
+    "                                           subprocess.CompletedProcess(argv, 0, '', None))[1]",
+    "    cli.cmd_app(['app', 'install'])",
+  ].join("\n"), [
+    "rec = json.loads(cli.DESKTOP_APP.read_text())",
+    "mode = cli.DESKTOP_APP.stat().st_mode & 0o777",
+    "print(json.dumps({'ran': RAN, 'record': rec, 'mode': mode}))",
+  ].join("\n")));
+  const lines = String(got.out).trim().split("\n");
+  const facts = JSON.parse(lines.at(-2));
+  assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
+  const project = path.join(clone, "desktop", "electron");
+  const apps = path.join(nest, "Applications");
+  assert.deepEqual(facts.ran, [
+    ["/usr/bin/npm-stand-in", "--prefix", project, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+    ["/usr/bin/npm-stand-in", "--prefix", project, "run", "fetch-electron"],
+    ["/usr/bin/npm-stand-in", "--prefix", project, "run", "build:test"],
+    ["/usr/bin/npm-stand-in", "--prefix", project, "run", "build:owner", "--", "--checkout", clone, "--install", apps],
+  ]);
+  assert.deepEqual(facts.record, { engine: "electron", bundle: path.join(apps, "Facilitator.app") });
+  assert.equal(facts.mode, 0o600);
+  // the app is installed once its bundle is there, and run opens it
+  await mkdir(path.join(apps, "Facilitator.app", "Contents", "MacOS"), { recursive: true });
+  const seen = await py("print(json.dumps(cli.desktop_app()))");
+  assert.deepEqual(lastJson(seen.out), { installed: true, running: false, bundle: path.join(apps, "Facilitator.app"),
+                                         app_pid: null, guard_pid: null });
+  const run = await py(command("cli.APP_WAIT = 0.5\n    cli.cmd_run(['run'])"));
+  assert.deepEqual(lastJson(run.out).opened, [path.join(apps, "Facilitator.app")]);
+  await rm(path.join(clone, "desktop"), { recursive: true, force: true });
+});
+
+test("uninstall refuses while the app runs, and keeps an app built for another checkout", { skip: !DARWIN }, async () => {
+  await appRunning();
+  const refused = await py(command("cli.cmd_uninstall(['uninstall'])"));
+  assert.match(lastJson(refused.out).exit, /run by the Facilitator app\.\n.*Quit Facilitator first, then run uninstall again\./s);
+  await stopAll();
+  // an app whose baked checkout is another folder is kept and said where it is
+  await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+  const kept = await py("cli.remove_desktop_app(cli.desktop_app())\nprint(json.dumps({'record': cli.DESKTOP_APP.exists()}))");
+  assert.equal(lastJson(kept.out).record, false, "the record was kept");
+  assert.match(kept.out, /Kept the Facilitator app at .*it was built for another checkout\./);
+  assert.match(kept.out, /System Settings > General > Login Items/);
+  assert.ok((await stat(bundle)).isDirectory(), "the other checkout's app was removed");
+  // one built for this checkout, and not running, goes
+  const other = path.join(nest, "Here.app");
+  await mkdir(path.join(other, "Contents", "Resources"), { recursive: true });
+  await mkdir(path.join(other, "Contents", "MacOS"), { recursive: true });
+  await writeFile(path.join(other, "Contents", "Resources", "facilitator-app.json"), JSON.stringify({ checkout: clone }));
+  await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle: other }));
+  const gone = await py("cli.remove_desktop_app(cli.desktop_app())");
+  assert.match(gone.out, /Removed the Facilitator app at /);
+  await assert.rejects(stat(other));
+});

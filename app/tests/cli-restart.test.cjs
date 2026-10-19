@@ -887,8 +887,13 @@ test("the only signals the CLI can send are one SIGTERM, one liveness probe and,
   async () => {
     const source = await readFile(cliPath, "utf8");
     const calls = [...source.matchAll(/os\.kill\(([^)]*)\)/g)].map(m => m[1].trim()).sort();
-    assert.deepEqual(calls, ["pid, 0", "pid, signal.SIGKILL", "pid, signal.SIGTERM"],
+    // two liveness probes (pid_alive, and its twin by Chrome's acceleration step),
+    // and one signal to the Facilitator app's guard, read back first
+    assert.deepEqual(calls, ['app["guard_pid"], sig', "pid, 0", "pid, 0", "pid, signal.SIGKILL", "pid, signal.SIGTERM"],
       `the CLI signals something else now: ${calls.join(" | ")}`);
+    // that guard is only ever asked to restart the board (SIGUSR1) or to quit the app (SIGUSR2)
+    const asks = [...source.matchAll(/(?<!def )signal_app_guard\(app, ([^)]*)\)/g)].map(m => m[1].trim()).sort();
+    assert.deepEqual(asks, ["signal.SIGUSR1", "signal.SIGUSR2"]);
     assert.doesNotMatch(source, /killpg|getpgid|pkill|killall/,
       "the CLI can now reach a whole process group");
 

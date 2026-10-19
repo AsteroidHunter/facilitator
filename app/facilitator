@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """facilitator: board CLI.
 
-  facilitator run [--attach] [--spawn] [--force] [--dry-run]
+  facilitator run [--attach] [--spawn] [--force] [--dry-run] [--chrome]
+      on a Mac with this checkout's Facilitator app installed (facilitator app
+      install), open the app, which starts the board or takes over the one
+      running, and wait up to 40 s for the board wherever the app put it; no
+      Chrome window, no server of run's own. --chrome, or no app, keeps the
+      way below. Otherwise:
       start the server and the app window. That is all it touches by default:
       it says the board is up and nothing more. The board listens on the port
       in run.config.json and the one above it; when something else holds that
@@ -20,6 +25,9 @@
       for lanes with no reachable one. --force ignores the lane-covered guard.
       --dry-run names the bridge step too.
   facilitator restart [--dry-run]
+      while the Facilitator app runs, ask it to restart the board (its helper
+      stops the board and starts it again as the app's own) and wait for it.
+      Otherwise:
       stop this board's server and start it again on the same port. One
       process is stopped: the one holding the listening socket, read back as
       this folder's server.py first, by SIGTERM and never by SIGKILL, and the
@@ -31,6 +39,11 @@
       Touches no lane, no tmux session and no bridge, and never moves the
       board to another port. --dry-run says what it would do and does nothing.
   facilitator stop [--dry-run] [--force]
+      while the Facilitator app runs, ask it to quit, which stops the board,
+      wait up to 15 s, then take the phone link off as below; an app still
+      asking something is said, and an app that quit leaving the board up is
+      followed by the stop below. Refused in the app's own terminal, which
+      Quit would end. Otherwise:
       end this board's server and close the board's own Chrome window. The
       server is found and stopped the way restart does it: the one process
       holding the listening socket, read back as this folder's server.py
@@ -52,7 +65,12 @@
       session and no saved file. --dry-run says what it would do and does
       nothing.
   facilitator status
-      one-line board state
+      one-line board state, saying when the Facilitator app runs it
+  facilitator app install
+      build the Facilitator Mac app from this checkout's desktop/electron and
+      put it in ~/Applications; facilitator run opens it from then on. The app
+      owns the board: it keeps it running with its window closed and stops it
+      at Quit. Needs node and npm.
   facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE]
   facilitator magic CARD close|reopen|show
       fill a card's magic box, the box beside the card on the Mac
@@ -122,7 +140,8 @@
       bridge credentials, vapid-key.pem and the backups).
       After its banner it asks whether to keep the card
       attachments; Enter, an unclear answer or no terminal keeps them, and the
-      two flags answer without asking.
+      two flags answer without asking. Removes data/desktop-app.json, and the
+      Facilitator app when it was built for this checkout and is not running.
       Never removes this folder or stops a running server.
   facilitator password set
       prompt twice for the phone bridge password; replacing it signs out every
@@ -726,6 +745,119 @@ def open_app(cfg, dry):
         said = (opened.stderr or "").strip().splitlines()
         detail = f" ({said[0]})" if said else ""
         print(f"could not open Chrome{detail}; open {url} yourself")
+
+
+# --- the Facilitator app: the Mac app that owns the board while it runs ------
+#
+# On a Mac where this checkout's app is installed (facilitator app install), the
+# app starts the board or takes over the one running, keeps it through a closed
+# window and a crash, and stops it only at Quit. Its board guard writes
+# data/desktop-app.json, which run, restart, stop and status read to go through
+# the app. A record is believed only once each pid in it reads back as what it
+# names, start time and all: the guard by its command line naming this checkout,
+# the app by an executable inside the bundle. A stale record, from a crash or a
+# guard killed outright, counts as the app not running.
+DESKTOP_APP = DATA / "desktop-app.json"
+APP_WAIT = 40.0          # seconds run gives the app to bring the board up
+APP_QUIT_WAIT = 15.0     # seconds stop gives the app to quit and free both ports
+APP_FOLDER = Path.home() / "Applications"
+
+
+def read_desktop_app():
+    try:
+        record = json.loads(DESKTOP_APP.read_text())
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def pid_reads_back(pid, started, check):
+    """Whether that pid is running now, started when the record says, and its
+    executable and arguments pass check(executable, argv)."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if not isinstance(started, list) or process_started(pid) != tuple(started):
+        return False
+    read = process_argv(pid)
+    return read is not None and check(read[0], list(read[1]))
+
+
+def is_app_guard(executable, argv):
+    """The board guard of this checkout: board_guard.py with --checkout naming it."""
+    if not any(str(a).endswith("board_guard.py") for a in argv) or "--checkout" not in argv:
+        return False
+    at = argv.index("--checkout")
+    return at + 1 < len(argv) and os.path.realpath(argv[at + 1]) == os.path.realpath(CLONE)
+
+
+def desktop_app():
+    """{installed, running, bundle, app_pid, guard_pid}: installed when the record
+    names a bundle that is there; running when both pids read back."""
+    record = read_desktop_app() or {}
+    bundle = record.get("bundle") if isinstance(record.get("bundle"), str) and record.get("bundle") else None
+    installed = bool(bundle) and os.path.isdir(os.path.join(bundle, "Contents", "MacOS"))
+    inside = os.path.join(os.path.realpath(bundle), "Contents", "MacOS") + os.sep if bundle else None
+    running = bool(inside) and (
+        pid_reads_back(record.get("guard_pid"), record.get("guard_started"), is_app_guard)
+        and pid_reads_back(record.get("app_pid"), record.get("app_started"),
+                           lambda exe, argv: os.path.realpath(exe).startswith(inside)))
+    return {"installed": installed, "running": running, "bundle": bundle,
+            "app_pid": record.get("app_pid") if running else None,
+            "guard_pid": record.get("guard_pid") if running else None}
+
+
+def write_desktop_app(bundle):
+    """The record's half that outlives the app, {engine, bundle}, owner-only and
+    replaced whole, so run finds the app before its first launch."""
+    tmp = DESKTOP_APP.with_name(DESKTOP_APP.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps({"engine": "electron", "bundle": str(bundle)}) + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, DESKTOP_APP)
+
+
+def signal_app_guard(app, sig):
+    """One signal to the app's board guard, read back again in the moment before:
+    SIGUSR1 restarts the board, SIGUSR2 asks the app to quit. False when the
+    guard is no longer the one the record names."""
+    fresh = desktop_app()
+    if not fresh["running"] or fresh["guard_pid"] != app["guard_pid"]:
+        return False
+    try:
+        os.kill(app["guard_pid"], sig)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
+def open_desktop_app(bundle, dry):
+    """Open the app: a launch, or its window shown when it runs already."""
+    if dry:
+        print(f"app: would open the Facilitator app at {bundle}")
+        return
+    command = ["open", "-a", str(bundle)]
+    opened = subprocess.run(command, capture_output=True, text=True, check=False)
+    if opened.returncode != 0:
+        said = (opened.stderr or "").strip().splitlines()
+        print(f"could not open the Facilitator app{' (' + said[0] + ')' if said else ''}")
+
+
+def app_board_port(wait):
+    """The port this folder's board answers on once the app has it up, reading
+    the config again each look since the app may have moved it; None when it
+    did not within wait seconds."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            port = int(load_config()["port"])
+        except (SystemExit, Exception):
+            port = None
+        if port is not None and this_board(board_state(port)):
+            return port
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.25)
 
 
 def lane_covered(st, owner):
@@ -1688,6 +1820,15 @@ def cmd_run(args):
     force = "--force" in args
     do_spawn = "--spawn" in args
     do_attach = "--attach" in args or do_spawn
+    # on a Mac with this checkout's app installed, the app runs the board; --chrome
+    # keeps the old way, for an app that will not start
+    if "--chrome" not in args:
+        app = desktop_app()
+        if app["installed"]:
+            run_through_app(cfg, app, dry, force, do_attach, do_spawn)
+            return
+        if app["bundle"]:
+            print(f"The Facilitator app is not at {app['bundle']} any more; the board opens in Chrome.")
     port, moved_from = place_board(int(cfg["port"]), dry)
     link_said = False
     if not dry:
@@ -1709,6 +1850,38 @@ def cmd_run(args):
             said = follow_bridge("on", port)
             if said:
                 print(said)
+    follow_lanes(cfg, port, dry, force, do_attach, do_spawn)
+
+
+def run_through_app(cfg, app, dry, force, do_attach, do_spawn):
+    """run on a Mac with the app: open it (a launch, or its window), with no
+    Chrome window and no server of run's own, and wait for this folder's board,
+    wherever the app put it. A fresh launch's guard leaves the phone link on
+    itself, and two at once race on tailscale serve, so run does that only for
+    an app already running. Then --attach and --spawn as always."""
+    was_running = app["running"]
+    open_desktop_app(app["bundle"], dry)
+    if dry:
+        port = int(cfg["port"])
+    else:
+        port = app_board_port(APP_WAIT)
+        if port is None:
+            sys.exit(f"The Facilitator app did not bring the board up within {APP_WAIT:.0f} s; see its window.")
+        print(f"Board up on http://127.0.0.1:{port}")
+        print("Facilitator is live!")
+    if was_running and bridge_set_up():
+        if dry:
+            print("bridge: would leave the phone link on, as facilitator bridge on does; "
+                  "nothing changes when it already is")
+        else:
+            said = follow_bridge("on", port)
+            if said:
+                print(said)
+    follow_lanes({**cfg, "port": port}, port, dry, force, do_attach, do_spawn)
+
+
+def follow_lanes(cfg, port, dry, force, do_attach, do_spawn):
+    """--attach and --spawn for each lane the config names, after the board is up."""
     st = state(port)
     for lane in cfg["lanes"]:
         ow = lane["owner"]
@@ -1757,6 +1930,13 @@ def cmd_restart(args):
     port = cfg["port"]
     dry = "--dry-run" in args
     url = window_url(cfg)
+
+    # while the app runs, its guard restarts the board, which comes back as the
+    # app's own; Chrome is never asked, since it does not show the board
+    app = desktop_app()
+    if app["running"]:
+        restart_through_app(app, int(port), dry)
+        return
 
     owner, refusal = server_process(port)
     if refusal:
@@ -1815,7 +1995,33 @@ def cmd_restart(args):
     if showing:
         print("Reload the board (command + R).")
     elif showing is False:
-        open_app(cfg, False)
+        app = desktop_app()
+        if app["installed"]:
+            open_desktop_app(app["bundle"], False)
+        else:
+            open_app(cfg, False)
+
+
+def restart_through_app(app, port, dry):
+    """restart while the app runs: SIGUSR1 to its guard, read back first, then up
+    to STOP_WAIT + START_WAIT for a new server on the board's port, read back as
+    this folder's, answering as this board."""
+    if dry:
+        print("restart: would ask the Facilitator app to restart the board")
+        return
+    before = listener_pids(port) or set()
+    if not signal_app_guard(app, signal.SIGUSR1):
+        sys.exit("restart: the Facilitator app's helper could not be read back; nothing was restarted")
+    deadline = time.monotonic() + STOP_WAIT + START_WAIT + 2
+    while time.monotonic() < deadline:
+        pids = listener_pids(port) or set()
+        if len(pids) == 1 and not pids & before and server_identity(next(iter(pids))) is not None \
+                and this_board(board_state(port)):
+            print("Board restarted.")
+            print("Reload the board (command + R).")
+            return
+        time.sleep(POLL_EVERY)
+    sys.exit("restart: the Facilitator app did not bring the board back; see its window.")
 
 
 def stop_target(port):
@@ -1896,6 +2102,61 @@ def cmd_stop(args):
     if extra:
         sys.exit("stop takes --dry-run, --force and nothing else; got " + " ".join(extra))
     cfg = load_config()
+    # while the app runs, stop asks it to quit, which stops the board (with the
+    # terminal's and the page's own questions, never the agents one); from the
+    # app's own terminal that would end the very shell, so it says how instead
+    app = desktop_app()
+    if app["running"]:
+        if os.environ.get("TERM_PROGRAM") == "Facilitator":
+            sys.exit("This is Facilitator's own terminal: quit Facilitator (Command + Q) to stop the board.")
+        if "--dry-run" in args:
+            print("stop (dry run): would ask the Facilitator app to quit, which stops the board"
+                  + (", then take the phone link off." if bridge_set_up() else "."))
+            return
+        if not stop_through_app(app, int(cfg["port"])):
+            # the app quit but its guard could not stop the board: the direct stop
+            print("Facilitator quit, but the board is still running; stopping it directly.")
+            cfg = load_config()
+            stop_directly(cfg, args)
+            return
+        print("Board stopped. Facilitator quit.")
+        if bridge_set_up():
+            said = follow_bridge("off", int(load_config()["port"]))
+            if said:
+                print(said)
+        return
+    stop_directly(cfg, args)
+
+
+def stop_through_app(app, port):
+    """SIGUSR2 to the app's guard, read back first, which asks the app to quit,
+    then up to APP_QUIT_WAIT for the app to be gone and both ports free. True
+    when they are; False when the app quit and the board kept its port, so the
+    caller stops it directly. An app still open is said and nothing more done."""
+    if not signal_app_guard(app, signal.SIGUSR2):
+        sys.exit("stop: the Facilitator app's helper could not be read back; nothing was stopped")
+    deadline = time.monotonic() + APP_QUIT_WAIT
+    gone_at = None
+    while time.monotonic() < deadline:
+        if pid_alive(app["app_pid"]):
+            gone_at = None
+        else:
+            # the app quits only after its guard stopped the board, so ports still
+            # held a moment after it went are a stop its guard could not make
+            if port_free(port) is True and port_free(port + 1) is True:
+                return True
+            gone_at = gone_at or time.monotonic()
+            if time.monotonic() - gone_at >= 2.0:
+                return False
+        time.sleep(POLL_EVERY)
+    if pid_alive(app["app_pid"]):
+        sys.exit("Facilitator is still open: it may be asking something before it quits; answer it there.")
+    return port_free(port) is True and port_free(port + 1) is True
+
+
+def stop_directly(cfg, args):
+    """The stop of a board no app holds: found, stopped, its windows closed and
+    the phone link taken off, as below."""
     port, owner, refusal = stop_target(int(cfg["port"]))
     if refusal:
         sys.exit(f"stop: {refusal}")
@@ -1935,7 +2196,8 @@ def cmd_status():
         f"{ow}: " + ("attached" if st["listening"][ow]
                      else f"last heard {round(st['listenerGap'][ow] / 60)}m ago")
         for ow in st["listening"])
-    print(f"server up, {len(st['boxes'])} boxes, {st['queued']} queued | {lanes}")
+    by_app = " | run by the Facilitator app" if desktop_app()["running"] else ""
+    print(f"server up, {len(st['boxes'])} boxes, {st['queued']} queued | {lanes}{by_app}")
 
 
 MAGIC_KINDS = ("text", "markdown", "html", "image", "url")
@@ -3174,6 +3436,52 @@ def cmd_install(args):
         INSTALL_RECORD.write_text(json.dumps(owned, indent=2) + "\n")
 
 
+APP_HELP = """usage: facilitator app install
+
+Build the Facilitator Mac app from this checkout's desktop/electron and put it in
+~/Applications as Facilitator, then note it in data/desktop-app.json so
+facilitator run opens it. Needs node and npm. Open it once while the board runs
+and it takes the board over; from then on Quit stops the board."""
+
+
+def cmd_app(args):
+    """The Mac app (C4): opt-in, built here from the checkout's own desktop/electron,
+    each step through run_held as the test packages are, installed into
+    ~/Applications by the build itself, which refuses while it runs from there."""
+    if args[1:] != ["install"]:
+        sys.exit(APP_HELP)
+    npm = find_node_tools()
+    if not npm:
+        sys.exit(problem("facilitator app install needs node and npm, and they were not found.",
+                         "Install Node.js, then run facilitator app install again."))
+    project = CLONE / "desktop" / "electron"
+    if not (project / "package.json").is_file():
+        sys.exit(problem("This checkout has no desktop/electron to build the app from.",
+                         "Run facilitator update, then try again."))
+    steps = [
+        ("Installing the app's packages.", [npm, "--prefix", str(project), "ci", "--ignore-scripts", "--no-audit", "--no-fund"]),
+        ("Fetching Electron.", [npm, "--prefix", str(project), "run", "fetch-electron"]),
+        ("Building and checking the app.", [npm, "--prefix", str(project), "run", "build:test"]),
+        ("Making your copy and putting it in Applications.",
+         [npm, "--prefix", str(project), "run", "build:owner", "--", "--checkout", str(CLONE),
+          "--install", str(APP_FOLDER)]),
+    ]
+    for said, argv in steps:
+        print(said)
+        done = run_held(argv, CLONE)
+        if done.returncode != 0:
+            sys.exit(problem("The app could not be built.", *held_lines("npm", done.stdout, done.stderr),
+                             "See the output above, then run facilitator app install again."))
+    bundle = APP_FOLDER / "Facilitator.app"
+    write_desktop_app(bundle)
+    ok(f"Facilitator is in {APP_FOLDER}.")
+    print("Open it once: it takes over the board that runs now, and facilitator run opens it from now on.")
+    left = [name for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME") if os.environ.get(name)]
+    if left:
+        print(f"{' and '.join(left)} {'is' if len(left) == 1 else 'are'} set in this shell, and the app does not "
+              "take it in: the board it starts reads the default folders for the token chart.")
+
+
 def board_running(port):
     """True when this board answers on the port right now. The board shape is
     checked, not a bare ping, so another service on the port is not mistaken for
@@ -3315,6 +3623,39 @@ def remove_attachments(path):
         ok(f"Removed card attachments folder {path}.")
 
 
+def bundle_checkout(bundle):
+    """The checkout an app bundle was built for, from the file baked into it, or None."""
+    try:
+        baked = json.loads((Path(bundle) / "Contents" / "Resources" / "facilitator-app.json").read_text())
+    except (OSError, ValueError):
+        return None
+    checkout = baked.get("checkout") if isinstance(baked, dict) else None
+    return checkout if isinstance(checkout, str) and checkout else None
+
+
+def remove_desktop_app(app):
+    """The app's record goes, and the app itself when it was built for this
+    checkout and nothing runs from it; otherwise where it is is said. macOS keeps
+    its own Login Items list, which only the person changes."""
+    bundle = app["bundle"]
+    if DESKTOP_APP.exists() or DESKTOP_APP.is_symlink():
+        DESKTOP_APP.unlink()
+        ok("Removed the Facilitator app's record.")
+    if not bundle or not os.path.isdir(bundle):
+        return
+    checkout = bundle_checkout(bundle)
+    built_here = bool(checkout) and os.path.realpath(checkout) == os.path.realpath(CLONE)
+    running = subprocess.run(["/usr/bin/pgrep", "-f", os.path.join(bundle, "Contents", "MacOS") + "/"],
+                             capture_output=True, text=True).returncode == 0
+    if built_here and not running:
+        remove_path(Path(bundle))
+        ok(f"Removed the Facilitator app at {bundle}.")
+    else:
+        skipped(f"Kept the Facilitator app at {bundle}: "
+                + ("it is running." if running else "it was built for another checkout."))
+    print("If Facilitator is still listed in System Settings > General > Login Items, remove it there.")
+
+
 def cmd_uninstall(args):
     """Take away exactly what install made, always keeping the board's data.
     Right after the banner, asks whether to keep the card attachments.
@@ -3336,6 +3677,10 @@ def cmd_uninstall(args):
 
     banner("uninstaller")
     port = board_port()
+    app = desktop_app()
+    if app["running"]:
+        sys.exit(problem(f"The board is up on port {port}, run by the Facilitator app.",
+                         "Quit Facilitator first, then run uninstall again."))
     if board_running(port):
         sys.exit(problem(f"The board is up on port {port}.",
                          "Stop that server first, then run uninstall again."))
@@ -3382,6 +3727,8 @@ def cmd_uninstall(args):
     if not keep:
         for path in attachments:
             remove_attachments(path)
+
+    remove_desktop_app(app)
 
     note = bridge_note(port)
     if note:
@@ -4165,7 +4512,7 @@ def installer_step(step, *args, **kwargs):
 # seed.json beside the real cards. Only update, which does the move, and help
 # go ahead.
 GUARDED = frozenset({"run", "restart", "stop", "status", "magic", "bridge", "password",
-                     "_password-setup", "_install", "uninstall", "remote"})
+                     "_password-setup", "_install", "uninstall", "remote", "app"})
 
 
 def refuse_unfinished_move():
@@ -4209,6 +4556,8 @@ def main():
         installer_step(cmd_chrome_acceleration)
     elif cmd == "uninstall":
         cmd_uninstall(args)
+    elif cmd == "app":
+        cmd_app(args)
     elif cmd == "update":
         cmd_update(args)
     elif cmd == "_update-steps" and os.environ.get("FACILITATOR_INTERNAL_UPDATE") == "1":

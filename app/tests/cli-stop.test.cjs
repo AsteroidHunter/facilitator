@@ -1060,7 +1060,7 @@ test("a phone-link check that fails never fails the stop or holds up the windows
   assert.equal(kinds(refused.events).includes("bridge_note"), false);
 });
 
-test("no saved file is opened, written or changed, and only the config and the lock are read", async () => {
+test("no saved file is opened, written or changed, and only the config, the lock and the app's record are read", async () => {
   const dir = await checkout("trap-board");
   const trapCli = path.join(dir, "facilitator");
   await writeFile(path.join(dataOf(dir), "run.config.json"), JSON.stringify({ port, lanes: [] }));
@@ -1081,7 +1081,8 @@ test("no saved file is opened, written or changed, and only the config and the l
   for (const [name, text] of Object.entries(saved)) await writeFile(path.join(dataOf(dir), name), text);
   const before = await snapshot();
 
-  const readers = ["run.config.json", "server.lock"];
+  // and the Facilitator app's record, which says whether the app runs the board
+  const readers = ["run.config.json", "server.lock", "desktop-app.json"];
   const forbidden = /write|touch|unlink|rename|replace|mkdir|rmdir/;
   for (const options of [
     { trap: true, chrome: [[1, [boardAt(port)]]] },
