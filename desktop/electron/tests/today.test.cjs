@@ -16,6 +16,7 @@ const { after, test } = require("node:test");
 const h = require("./helpers/app.cjs");
 const hooked = require("./helpers/hooked.cjs");
 const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const boardCards = require("./helpers/cards.cjs");
 
 const owner = h.ownerProfileWatch();
 const found = {};
@@ -387,6 +388,77 @@ test("a board with no profile opens on its onboarding", { timeout: 120000 }, asy
   } finally {
     await h.closeApp(app, info);
     h.copyEvidence(info, "today-onboarding");
+    removeFixture(info);
+  }
+});
+
+// a card's unsent words are kept in the page's own storage as they are typed (v0.2.441,
+// v0.2.449), which lives in the app's profile: they come back after Quit and a launch,
+// after a reload, and after a force quit, for which chromium's few seconds of batched
+// writes are waited out first. a background run never focuses the page, so the words
+// are read, never the caret
+test("a card's unsent words come back after Quit, a reload, and a force quit", { timeout: 300000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out = (found.drafts = {});
+  const FIRST = "A draft kept across quitting";
+  const MORE = " and words typed before a force quit";
+  try {
+    const open = async trigger => {
+      const began = Date.now();
+      app = await h.launchApp(info);
+      const board = await h.boardPage(app, info.origin, 60000);
+      await h.usable(info, trigger, began, 60000);
+      return board;
+    };
+    let board = await open("launch");
+    const id = (await h.api(info, "GET", "/state")).boxes.find(b => b.title === "Alpha standing card").id;
+    const words = async page => {
+      await boardCards.pick(page, id);
+      return h.within(page.evaluate(cardId => els[cardId].field.text(), id), 5000, "the row's words");
+    };
+    await boardCards.pick(board, id);
+    await board.evaluate(cardId => els[cardId].ta.focus(), id);
+    await board.keyboard.type(FIRST);
+    await h.sleep(1000);
+    const first = app.process().pid;
+    await h.within(app.evaluate(({ app: a }) => { a.quit(); }), 5000, "app.quit").catch(() => {});
+    await h.waitFor(() => !h.alive(first), ok => ok, 20000);
+    app = null;
+
+    board = await open("launch");
+    out.afterQuit = await h.waitFor(() => words(board), w => w.includes(FIRST), 10000).catch(e => e.message);
+    const t = Date.now();
+    await board.reload();
+    await h.usable(info, "reload", t, 30000);
+    out.afterReload = await h.waitFor(() => words(board), w => w.includes(FIRST), 10000).catch(e => e.message);
+
+    await board.evaluate(cardId => els[cardId].ta.focus(), id);
+    await board.evaluate(cardId => {
+      const v = ComposeFormat.fieldOf(els[cardId].ta)?.view;
+      if (v) v.dispatch({ selection: { anchor: v.state.doc.length } });
+      else els[cardId].ta.setSelectionRange(els[cardId].ta.value.length, els[cardId].ta.value.length);
+    }, id);
+    await board.keyboard.type(MORE);
+    await h.sleep(6000);
+    const killed = app.process().pid;
+    process.kill(killed, "SIGKILL");
+    await h.waitFor(() => !h.alive(killed), ok => ok, 10000);
+    app = null;
+    // the board the dead app left is stopped before the next launch starts its own
+    await h.waitFor(() => h.listenerPids(info.port).length === 0, ok => ok, 20000).catch(() => null);
+    board = await open("launch");
+    const after = await h.waitFor(() => words(board), w => w.includes(FIRST), 10000).catch(e => e.message);
+    out.afterForceQuit = after;
+    out.forceQuitKeptAll = typeof after === "string" && after.includes(FIRST + MORE);
+    if (!out.forceQuitKeptAll) out.forceQuitLost = MORE.length - (after.length - after.indexOf(FIRST) - FIRST.length);
+    assert.ok(String(out.afterQuit).includes(FIRST), "the draft was lost at Quit: " + out.afterQuit);
+    assert.ok(String(out.afterReload).includes(FIRST), "the draft was lost at a reload: " + out.afterReload);
+    assert.ok(String(after).includes(FIRST), "the draft was lost at a force quit: " + after);
+    assert.equal(out.forceQuitKeptAll, true, "the last words before the force quit were lost");
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "today-drafts");
     removeFixture(info);
   }
 });
