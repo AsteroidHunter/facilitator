@@ -15,6 +15,7 @@ S17, the isolation rules, and the Testing Strategy).
 | `probes/*.js` | the page probes and the scripted session |
 | `measure/*.py` | the measurement scripts for J2, J3, J4, J6, J9 and J11, their shared helpers, and the runner of step 7.2 |
 | `icon/make_icns.py` | builds the app icon from the board's mark into `build/facilitator.icns` |
+| `icon/make_tray.py` | builds the menu bar item's template images from the board's squid into `build/` |
 | `terminal/` | the terminal panel's page: tabs of real shells per project, drawn by xterm.js (`vendor/`), and its key table |
 | `write_manifest.py` | writes `MANIFEST.sha256` |
 | `MANIFEST.sha256` | the hash of every file here except `build/`, `__pycache__/` and itself |
@@ -484,6 +485,14 @@ the board's own mark, `app/assets/m-icon-512.png`, into `build/facilitator.icons
 and `iconutil` makes `build/facilitator.icns`. The 1024 px slot is scaled up from the
 512 px mark. `build/` is never committed, so a changed mark needs `build/` removed and
 the icon made again before a build.
+
+    <worktree>/data/.venv/bin/python3 desktop/shared/icon/make_tray.py
+
+`sips` scales the board's squid, `app/assets/m-splash-squid.png`, to
+`build/trayTemplate.png` (18 pixels, the menu bar's height in points) and
+`build/trayTemplate@2x.png` (36 pixels) for an app's menu bar item. The squid is RGBA
+with real transparency, and macOS draws an image whose name ends in `Template` from
+its alpha alone, in the menu bar's own colour.
 
 ## The terminal
 
