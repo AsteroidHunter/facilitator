@@ -72,6 +72,9 @@ LOST_AFTER = 3              # missed polls in a row before an attached board is 
 FREE_BEFORE_START = 10.0    # both ports free this long after a loss before starting again
 AUTO_START_LIMIT = 3        # starts after a loss allowed within AUTO_START_WINDOW
 AUTO_START_WINDOW = 600.0
+RETRY_GAP = 3.0             # a Try again sooner than this after the last start waits until then
+AGAIN_FIRST = 30.0          # a server that stopped while starting is tried again by the guard after
+AGAIN_MAX = 600.0           # this, and after twice as long each time that fails, up to AGAIN_MAX
 STDERR_TAIL = 4096          # bytes of the server's standard error kept for the error page
 PROTOCOL = 1
 FIXED_PATH = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -288,6 +291,9 @@ class Guard:
         self.next_attach_poll = 0.0
         self.watching = False      # refused as stopped, and still looking for the board
         self.bridge_due = True     # the phone link is looked after at the next ready
+        self.retry_at = None       # when a Try again that came too soon runs
+        self.again_at = None       # when the guard tries a server that stopped while starting again
+        self.again_wait = None     # the wait before that try
 
     # ---- speaking -----------------------------------------------------------
     def emit(self, event, **fields):
@@ -516,6 +522,8 @@ class Guard:
         self.stopped = stopped
         self.asked_elsewhere = False
         self.watching = False
+        self.retry_at = None
+        self.again_at = None
         self.free_since = None
         self.wait_since = None
         self.wait_reason = None
@@ -650,15 +658,27 @@ class Guard:
         self.after_ready()
 
     def refuse(self, reason, text=None, watch=False):
+        """The error page's refusal. A server that stopped while starting is tried
+        again by the guard itself, AGAIN_FIRST later, and twice as long after each of
+        its own tries that fails, so a cause that clears (Tailscale still starting at
+        login) brings the board up without a press, and one that does not is never
+        hammered. The event says in how many seconds (again_in)."""
+        now = time.monotonic()
         self.state = "refused"
         self.watching = watch
-        self.next_attach_poll = time.monotonic() + ATTACH_POLL
+        self.next_attach_poll = now + ATTACH_POLL
         if text is None:
             text = TEXTS[reason].format(port=self.port, bridge=self.port + 1, wait=START_WAIT,
                                         limit=AUTO_START_LIMIT + 1, window=AUTO_START_WINDOW / 60,
                                         detail="", status="unknown")
-        self.log("refused", level="error", reason=reason)
-        self.emit("refused", reason=reason, text=text)
+        again_in = None
+        if reason == "server-exited":
+            calm = self.look_why == "again" and self.again_wait is not None
+            self.again_wait = min(self.again_wait * 2, AGAIN_MAX) if calm else AGAIN_FIRST
+            self.again_at = now + self.again_wait
+            again_in = int(self.again_wait)
+        self.log("refused", level="error", reason=reason, again_in=again_in)
+        self.emit("refused", reason=reason, text=text, again_in=again_in)
 
     def watch_tick(self):
         """Refused as stopped: a board that comes back (facilitator run, restart or
@@ -681,8 +701,10 @@ class Guard:
         phone password, the phone link is left on, through the board's own command
         and its checks. Once a launch and once after each Try again, on a thread of
         its own, since Tailscale can be slow and quitting must not wait for it. The
-        record is written again first, now naming the board's pid."""
+        record is written again first, now naming the board's pid, and the guard's
+        own tries start from AGAIN_FIRST again."""
         self.write_record()
+        self.again_wait = None
         if not self.bridge_due:
             return
         self.bridge_due = False
@@ -1012,15 +1034,37 @@ class Guard:
             self.write_record()
         self.begin_look("retry", after_lost=False)
 
+    def ask_retry(self):
+        """Try again. One sooner than RETRY_GAP after the last start waits until then,
+        and more while it waits join it, so a server that stops at once is not
+        started over as fast as the button can be pressed."""
+        due = self.child_began + RETRY_GAP
+        if self.child_began and time.monotonic() < due:
+            if self.retry_at is None:
+                self.log("retry", held_ms=int((due - time.monotonic()) * 1000))
+            self.retry_at = due
+            return
+        self.do_retry()
+
     # ---- the loop -----------------------------------------------------------
     def timeout(self):
         if self.state in ("looking", "starting"):
             return POLL
+        due = [t for t in (self.retry_at, self.again_at) if t is not None]
         if self.state == "attached" or (self.state == "refused" and self.watching):
-            return max(0.0, self.next_attach_poll - time.monotonic())
+            due.append(self.next_attach_poll)
+        if due:
+            return max(0.0, min(due) - time.monotonic())
         return 1.0   # owned and refused wait on the waiter and the app
 
     def tick(self):
+        now = time.monotonic()
+        if self.retry_at is not None and now >= self.retry_at:
+            self.do_retry()
+            return
+        if self.state == "refused" and self.again_at is not None and now >= self.again_at:
+            self.begin_look("again", after_lost=False)
+            return
         if self.state == "looking":
             self.look_tick()
         elif self.state == "starting":
@@ -1045,6 +1089,12 @@ class Guard:
         # the guard looks things up on the server's own PATH, so the board's
         # command finds the same tailscale the server does
         os.environ["PATH"] = server_path()
+        # Tailscale's Mac app is also its command, and acts as the command only when
+        # it sees a terminal's variables (TERM, SHLVL, TERM_PROGRAM, PS1). an app
+        # opened from Finder or at login has none, so without this every tailscale
+        # call of the server's and the command's runs as the app instead and
+        # answers nothing. Tailscale's own switch for this says it outright
+        os.environ["TAILSCALE_BE_CLI"] = "1"
         self.emit("hello", protocol=PROTOCOL)
         threading.Thread(target=self.read_input, daemon=True).start()
         detail = self.load_cli()
@@ -1069,7 +1119,7 @@ class Guard:
                 self.do_detach()
                 return 0
             if kind == "retry":
-                self.do_retry()
+                self.ask_retry()
                 continue
             if kind == "restart":
                 self.do_restart()

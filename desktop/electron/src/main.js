@@ -62,6 +62,7 @@ function run() {
   const { readSettings, writeSettings } = require("./app-settings");
   const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem, SETTINGS_PANE } = require("./pure/login");
   const { trayTemplate, boardStateAfter } = require("./pure/tray-menu");
+  const { refusalWords } = require("./pure/refusal");
 
   const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT
   const UNLOAD_WAIT_MS = 1500;      // root S3: UNLOAD_WAIT
@@ -128,6 +129,7 @@ function run() {
   let boardRequested = false;       // the board has been asked for once
   let boardCommitted = false;       // the board's / has committed once
   let loadRetried = false;
+  let lastRefusal = null;           // the text of the refusal the error page shows, until a ready
   const focusSeen = { appActive: 0, windowFocus: 0 };   // what a test run reads back
 
   const win = () => boardWindow && boardWindow.win;
@@ -218,13 +220,15 @@ function run() {
   // shows a refusal or the "Starting the board" that Try again put up. a ready on
   // another address than the page's (the board moved) loads the board there, where
   // the page's own question about unsaved file work is asked as for any load.
-  // quit-asked is facilitator stop asking the app to quit
+  // quit-asked is facilitator stop asking the app to quit. a refusal says its text
+  // once, and when it comes back the same, when it was tried (pure/refusal.js)
   function onGuardEvent(event) {
     if (hooks) hooks.note({ event: event.event, mode: event.mode, reason: event.reason });
     const before = boardState;
     boardState = boardStateAfter(boardState, event);
     if (boardState !== before) updateTray();
     if (event.event === "ready") {
+      lastRefusal = null;
       const now = originFromReady(event.url);
       const moved = !!now && now !== origin;
       if (moved) {
@@ -251,8 +255,10 @@ function run() {
       if (quitState === "running") quitStart = "replace";
       app.quit();
     } else if (event.event === "refused") {
-      status.show("error", event.text || "The board could not start.", () => guard.retry(),
-                  event.reason === "board-stopped" ? "Start the board" : "Try again");
+      const words = refusalWords(event, lastRefusal, new Date(),
+                                 d => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }));
+      lastRefusal = event.text || "The board could not start.";
+      status.show("error", words, () => guard.retry(), event.reason === "board-stopped" ? "Start the board" : "Try again");
     }
   }
 

@@ -39,4 +39,4 @@ Agents never start the board; when it is down, they tell you to open the app.
 
 ## If it will not start
 
-The app shows what stops the board in its window, with Try again (or Start the board, when someone stopped it). If the app itself will not open, run `facilitator run --chrome`, and see the app's log, `desktop-electron-YYYYMMDD.log` in `data/logs`.
+The app shows what stops the board in its window, with Try again (or Start the board, when someone stopped it). When the board's server stopped while starting, the app also tries again by itself, after 30 seconds and then less and less often, and the window says when; a Try again that ends the same way says when it was tried. If the app itself will not open, run `facilitator run --chrome`, and see the app's log, `desktop-electron-YYYYMMDD.log` in `data/logs`.

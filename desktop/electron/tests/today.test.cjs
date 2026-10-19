@@ -329,8 +329,19 @@ test("a board half moved into data/ stays down, and the server's own sentence is
       assert.equal(out.refused.reason, "server-exited");
       assert.match(out.view.text, /still in their old place/);
       assert.match(out.view.text, /Run facilitator update/);
+      assert.match(out.view.text, /The app tries again by itself at /);
       assert.deepEqual(h.listenerPids(info.port), []);
       await h.capture(app, path.join(h.evidenceDir("today"), "half-moved.png"), true);
+      // Try again that ends the same way: the server's sentence once, and when it was tried
+      const since = h.logLines(info).length;
+      await h.statusPage(app).locator("#retry").click();
+      await h.waitForLog(info, l => l.kind === "refused", 20000, since);
+      out.again = await h.waitFor(() => h.statusView(app), v => v.state === "error" && /Tried again at /.test(v.text || ""),
+                                  10000);
+      assert.equal(out.again.text.split("still in their old place").length, 2, "the sentence is said more than once");
+      assert.match(out.again.text, /Tried again at .+, with the same result\.\n\nThe app tries again by itself at /);
+      assert.deepEqual(h.listenerPids(info.port), []);
+      await h.capture(app, path.join(h.evidenceDir("today"), "half-moved-again.png"), true);
     } finally {
       await h.closeApp(app, info);
       h.copyEvidence(info, "today-half-moved");

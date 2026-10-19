@@ -382,7 +382,8 @@ while True:
 
 STANDIN_ENV = """import json, os
 keys = ("PATH", "FACILITATOR_LOG_DIR", "HOME", "FACILITATOR_TEST_PORT",
-        "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP", "FACILITATOR_POSTHOG_ENDPOINT")
+        "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP", "FACILITATOR_POSTHOG_ENDPOINT",
+        "TAILSCALE_BE_CLI")
 seen = {k: os.environ.get(k) for k in keys}
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "env-seen.json"), "w") as out:
     json.dump(seen, out)
@@ -679,6 +680,10 @@ class BoardGuardCases(Case):
         seen = json.loads((Path(info["board"]) / "app" / "env-seen.json").read_text())
         env = json.loads(Path(info["env_file"]).read_text())
         self.assertEqual(seen["PATH"], env["FACILITATOR_APP_PATH_PREFIX"] + ":" + FIXED_PATH)
+        # an app opened from Finder has no terminal variables, so Tailscale is told
+        # it runs as a command (the launch environment here has no such variable)
+        self.assertNotIn("TAILSCALE_BE_CLI", env)
+        self.assertEqual(seen["TAILSCALE_BE_CLI"], "1")
         for key in ("FACILITATOR_LOG_DIR", "HOME", "FACILITATOR_TEST_PORT",
                     "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP", "FACILITATOR_POSTHOG_ENDPOINT"):
             self.assertEqual(seen[key], env[key], key)
@@ -1275,6 +1280,45 @@ class BoardGuardCases(Case):
         plain, pid = self.owned(info)
         plain.send("detach")
         self.expect_graceful_stop(info, plain, pid)
+
+    def test_g41_calm_tries_after_a_server_that_stops(self):
+        # a server that stops while starting: Try again pressed five times at once
+        # starts it once, no sooner than RETRY_GAP after the last start; the guard
+        # tries again by itself AGAIN_FIRST after a refusal, and twice as long after
+        # its own try fails. the refusal says when (again_in), and so does the log
+        info = self.fixture()
+        self.standin(info, "import sys\nsys.stderr.write('Cannot inspect Tailscale Serve.\\n')\nsys.exit(1)\n")
+        run = self.guard(info)
+        i_first, first = run.wait_event("starting", 10)
+        self.pids.append(first["pid"])
+        i_refused, refused = run.wait_event("refused", 10, after=i_first, reason="server-exited")
+        self.assertEqual(refused["again_in"], guard_module.AGAIN_FIRST)
+        self.assertIn("Cannot inspect Tailscale Serve.", refused["text"])
+        for _ in range(5):
+            run.send("retry")
+        i_start, starting = run.wait_event("starting", guard_module.RETRY_GAP + 5, after=i_refused)
+        self.pids.append(starting["pid"])
+        self.assertGreaterEqual(run.at(i_start)[0] - run.at(i_first)[0], guard_module.RETRY_GAP - 0.3,
+                                "Try again started the server sooner than RETRY_GAP after the last start")
+        i_asked, asked = run.wait_event("refused", 10, after=i_start, reason="server-exited")
+        self.assertEqual(asked["again_in"], guard_module.AGAIN_FIRST)
+        time.sleep(guard_module.RETRY_GAP + 1)
+        self.assertEqual(run.names().count("starting"), 2, "the held presses started the server more than once")
+        i_calm, calm = run.wait_event("starting", guard_module.AGAIN_FIRST + 5, after=i_asked)
+        self.pids.append(calm["pid"])
+        waited = run.at(i_calm)[0] - run.at(i_asked)[0]
+        self.assertGreaterEqual(waited, guard_module.AGAIN_FIRST - 0.5, "the guard's own try came too soon")
+        _, again = run.wait_event("refused", 10, after=i_calm, reason="server-exited")
+        self.assertEqual(again["again_in"], guard_module.AGAIN_FIRST * 2)
+        run.send("quit")
+        run.wait_event("bye", 5)
+        lines = self.app_log(info)
+        self.assertEqual([line["why"] for line in lines if line["kind"] == "probe"], ["launch", "retry", "again"])
+        held = [line for line in lines if line["kind"] == "retry"]
+        self.assertEqual(len(held), 1)
+        self.assertLessEqual(held[0]["held_ms"], guard_module.RETRY_GAP * 1000)
+        self.assertEqual([line.get("again_in") for line in lines if line["kind"] == "refused"],
+                         [guard_module.AGAIN_FIRST, guard_module.AGAIN_FIRST, guard_module.AGAIN_FIRST * 2])
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ S17, the isolation rules, and the Testing Strategy).
 | --- | --- |
 | `board_guard.py` | the board guard: the small program each app starts, which finds, starts, joins, watches and stops the board's server |
 | `fixtures/make_fixture.py` | builds a throwaway fixture board for a test run, or the judging board, and removes it |
-| `tests/test_board_guard.py` | the guard's cases G1 to G40, G2b and G8b |
+| `tests/test_board_guard.py` | the guard's cases G1 to G41, G2b and G8b |
 | `probes/*.js` | the page probes and the scripted session |
 | `measure/*.py` | the measurement scripts for J2, J3, J4, J6, J9 and J11, their shared helpers, and the runner of step 7.2 |
 | `icon/make_icns.py` | builds the app icon from the board's mark into `build/facilitator.icns` |
@@ -70,7 +70,13 @@ not the folder (and `HERE` not its `app/`), is refused as `incompatible-board`. 
 the command also has `board_elsewhere`, `bridge_set_up` and `follow_bridge`, the
 guard uses them as described below. Standard output carries the events and nothing
 else: the module's own prints go to `/dev/null`. The guard looks things up on the
-PATH it gives the server (below), so the board's command finds the same `tailscale`.
+PATH it gives the server (below), so the board's command finds the same `tailscale`,
+and sets `TAILSCALE_BE_CLI=1` for itself and the server: Tailscale's Mac app is also
+its command, and acts as the command only when it sees a terminal's variables
+(`TERM`, `SHLVL`, `TERM_PROGRAM`, `PS1`). An app opened from Finder or at login has
+none, so without it `tailscale serve status --json` exits 0 with nothing on its
+output, and the server stopped at its Serve check ("Cannot inspect Tailscale
+Serve").
 
 **Output**: one JSON object per line on standard output, flushed after each line,
 `{"event": <name>, ...fields}`:
@@ -82,7 +88,7 @@ PATH it gives the server (below), so the board's command finds the same `tailsca
 | `starting` | `pid` | an owned server was spawned |
 | `ready` | `mode` (`owned`, `adopted` or `attached`), `url`, `pid`, `verified` (adopted and attached only), `ms` | the board answers |
 | `lost` | `mode` | the board stopped answering, or the owned server ended without being asked |
-| `refused` | `reason`, `text` | nothing usable; `text` is the error page's sentence |
+| `refused` | `reason`, `text`, `again_in` (`server-exited` only) | nothing usable; `text` is the error page's sentence; `again_in` is the seconds until the guard tries again by itself |
 | `moved` | `from`, `to`, `why` (`elsewhere` only) | with `--may-move`: the board's pair is now `to`, written into the config |
 | `quit-asked` | | with `--own-board`: `facilitator stop` asks the app to quit (SIGUSR2) |
 | `replace-asked` | | with `--own-board`: `facilitator restart` asks the app to close and leave the board running for a new copy (SIGINFO) |
@@ -114,6 +120,9 @@ the app (below).
 - `retry`: the error page's Try again. Stop the owned child if there is one, reset
   the automatic-start count, look at once, and start without waiting
   FREE_BEFORE_START when both ports are free and no board-server process is alive.
+  A `retry` sooner than RETRY_GAP after the last start waits until then (one `retry`
+  line with `held_ms`), and more while it waits join it, so a server that stops at
+  once is not started over as fast as the button can be pressed.
 - `log {...}`: one of the app's own log lines. The app sends `kind` and that kind's
   fields; the guard adds `ts`, `level` (`error` when the object carries
   `"level": "error"`, otherwise `info`) and `src: "shell"`, and writes the line.
@@ -127,12 +136,18 @@ there), `start-timeout`, `keeps-exiting`, `board-stopped` ("The board was stoppe
 this app looks for it. Run facilitator stop, then try again.") and
 `restart-unreadable` ("The board could not be restarted: this app cannot tell that
 the program on port N is this board."). Each `text` is a plain sentence for the error
-page; none is ever logged.
+page; none is ever logged. After `server-exited` the guard tries again by itself
+(a look with `why: again`, which never moves the board) AGAIN_FIRST later, and twice
+as long after each of its own tries that fails, up to AGAIN_MAX; Try again and a
+ready start that wait from AGAIN_FIRST again. The `refused` line in the log carries
+`again_in` too. A cause that clears (Tailscale still starting at login, a board
+started from Terminal meanwhile) brings the board up without a press, and one that
+does not is tried a few times an hour at most.
 
 **The constants**, the same in both builds: POLL 0.1 s, START_WAIT 20 s and STOP_WAIT
 10 s (read from the board's own `facilitator`), ATTACH_POLL 2 s, LOST_AFTER 3 missed
-polls, FREE_BEFORE_START 10 s, AUTO_START_LIMIT 3 starts in 600 s, and a 4 KB tail of
-the server's standard error. The engine side holds APP_QUIT_WAIT 12 s, UNLOAD_WAIT
+polls, FREE_BEFORE_START 10 s, AUTO_START_LIMIT 3 starts in 600 s, RETRY_GAP 3 s,
+AGAIN_FIRST 30 s and AGAIN_MAX 600 s, and a 4 KB tail of the server's standard error. The engine side holds APP_QUIT_WAIT 12 s, UNLOAD_WAIT
 1.5 s and USABLE_POLL 50 ms for up to 60 s.
 
 **Starting** (S4): only when neither port has a listener, both bind, and no live
@@ -150,7 +165,8 @@ that outlives the guard can still write there; the error page's `server-exited` 
 is its last 4 KB. It is never in the log folder: a traceback or a start refusal names
 file paths, and the logs promise none. The environment is the guard's own with PATH set to
 `FACILITATOR_APP_PATH_PREFIX` (tests only) followed by
-`/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`.
+`/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+and `TAILSCALE_BE_CLI=1` (above).
 The server is ready when `board_state` answers and one listener, the child, holds
 both ports.
 
@@ -357,8 +373,9 @@ and the measurement scripts.
 
     <worktree>/data/.venv/bin/python3 -m unittest discover -s desktop/shared/tests
 
-Forty-two cases, each on its own fixture, never on 8877, in about three minutes:
-G1 to G20 and G8b of the root's Testing Strategy (a crash, in G12 and G13, is now a SIGKILL,
+Forty-three cases, each on its own fixture, never on 8877, in about three minutes:
+G1 to G20 and G8b of the root's Testing Strategy (G15 also checks `TAILSCALE_BE_CLI=1`
+reaches the server; a crash, in G12 and G13, is now a SIGKILL,
 since a SIGTERM is a stop someone asked for; G2 also checks the server listens on the
 fixture's pair and nothing else, so no agent door; G20 the server's standard error
 written to its private file, 1 MB while the guard runs and 1 MB after it has gone,
@@ -383,7 +400,10 @@ config says so, and G38 the board running on the pair `server.lock` names is
 adopted there and the config brought to it; G39 SIGINFO (`replace-asked`, nothing
 stopped); G40 `detach` (bye with no stop, the board running on both ports, the record
 without its running part, the next guard adopting the same board, and `detach`
-without `--own-board` stopping it as `quit` does).
+without `--own-board` stopping it as `quit` does); G41 a server that stops while
+starting (five presses of Try again at once start it once, no sooner than RETRY_GAP
+after the last start; the guard's own try AGAIN_FIRST later, and `again_in` doubled
+after that try fails).
 Every case also checks that nothing but event lines reached the guard's output.
 Stand-in servers are small Python files written over the fixture's `app/server.py`.
 A case stops only what it started.
