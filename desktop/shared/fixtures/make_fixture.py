@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build a throwaway fixture board for one app run, the judging board, or remove one.
 
-    make_fixture.py [--port N] [--judging]       build one and print one JSON line:
+    make_fixture.py [--port N] [--judging] [--app-source]
+                                                 build one and print one JSON line:
                                                  {"fixture", "board", "profile", "env_file", "port"}
     make_fixture.py --remove <fixture folder>    delete one
 
@@ -18,7 +19,8 @@ A fixture is <system temp>/facilitator-app-fixture-XXXXXXXX/ and holds:
                             opening written to the open log too), and data/ beside app/ holding a
                             synthetic run.config.json,
                             seed.json and profile.json, and .venv linked to the
-                            worktree's own data/.venv
+                            worktree's own data/.venv; with --app-source also the
+                            app's own source under desktop/ (add_app_source)
     fakebin/tailscale       the fake of app/tests/resp-harness.cjs, which also notes each call
     home/                   a fake home; home/projects/picked is the folder the tour picks
                             in the board's own folder picker
@@ -89,9 +91,14 @@ ASK_ANCHOR = 'osascript = shutil.which("osascript")'
 ASK_PATCH = 'osascript = None   # a fixture never asks Chrome'
 # nor opens the Facilitator app: the command's opening of it is written to the run's
 # open log as well
-DESKTOP_ANCHOR = 'command = ["open", "-a", str(bundle)]'
+DESKTOP_ANCHOR = 'command = ["open", "-g", "-a", str(bundle)] if background else ["open", "-a", str(bundle)]'
 DESKTOP_PATCH = ('command = ["/bin/sh", "-c", \'printf "%s\\\\n" "$2" >> "$FACILITATOR_APP_OPEN_LOG"\', '
-                 '"open-desktop-app", "-a", "desktop-app=" + str(bundle)]')
+                 '"open-desktop-app", "-a", ("desktop-app-background=" if background else "desktop-app=") + str(bundle)]')
+# with --app-source, the app's own source beside the board's, as a checkout carries
+# it, for a run that builds the app from the fixture's checkout (facilitator restart)
+APP_SOURCE = ("desktop/electron/package.json", "desktop/electron/package-lock.json", "desktop/electron/src/",
+              "desktop/electron/scripts/", "desktop/shared/board_guard.py", "desktop/shared/probes/usable.js",
+              "desktop/shared/terminal/", "desktop/shared/icon/")
 
 # the stub of app/tests/resp-harness.cjs, plus one line per call into the fixture's
 # own marker, so a run can show the fake was what the server reached
@@ -122,6 +129,29 @@ def product_files():
                          capture_output=True, check=True).stdout.decode()
     return [name for name in out.split("\0")
             if name and not name.startswith(EXCLUDED_TOPS)]
+
+
+def add_app_source(board):
+    """The app's source in the fixture's checkout (--app-source): the worktree's
+    files the app is built from, as they are on disk, the shared build folder (the
+    icon and the menu bar item's images, already made, their times kept so they are
+    not made again), and links to the worktree's node_modules and Electron download,
+    which the build only reads."""
+    for name in APP_SOURCE:
+        src = WORKTREE / name
+        if src.is_dir():
+            shutil.copytree(src, board / name, ignore=shutil.ignore_patterns(".*", "__pycache__"))
+        elif src.is_file():
+            (board / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, board / name)
+    built = WORKTREE / "desktop" / "shared" / "build"
+    if built.is_dir():
+        shutil.copytree(built, board / "desktop" / "shared" / "build")
+    electron = WORKTREE / "desktop" / "electron"
+    for name in ("node_modules", ".cache"):
+        if not (electron / name).is_dir():
+            raise FixtureError(f"the worktree's desktop/electron has no {name} to link into the fixture")
+        os.symlink(str(electron / name), str(board / "desktop" / "electron" / name))
 
 
 def port_free(port):
@@ -241,7 +271,7 @@ def patch_all(text, anchor, patch, what):
     return patched
 
 
-def build(port=None):
+def build(port=None, app_source=False):
     """Make one fixture and return its description (the printed JSON)."""
     venv = WORKTREE / "data" / ".venv"
     if not os.access(venv / "bin" / "python3", os.X_OK):
@@ -252,7 +282,10 @@ def build(port=None):
         raise FixtureError(f"port {port} is not allowed for a fixture")
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix=PREFIX, dir=str(temp_root()))))
     try:
-        return _fill(root, port, venv)
+        info = _fill(root, port, venv)
+        if app_source:
+            add_app_source(Path(info["board"]))
+        return info
     except BaseException:
         shutil.rmtree(root, ignore_errors=True)
         raise
@@ -359,6 +392,10 @@ def _fill(root, port, venv):
     user = pwd.getpwuid(os.getuid()).pw_name
     env = {
         "HOME": str(home),
+        # macOS's own idea of the home folder (Library, caches, saved window state),
+        # which HOME does not change, points into the fake home too, so an app that
+        # fails before it picks its profile still writes nothing into the account's
+        "CFFIXED_USER_HOME": str(home),
         "USER": user,
         "LOGNAME": user,
         "TMPDIR": os.environ.get("TMPDIR") or (str(temp_root()) + "/"),
@@ -584,17 +621,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="build or remove a fixture board")
     parser.add_argument("--port", type=int)
     parser.add_argument("--judging", action="store_true")
+    parser.add_argument("--app-source", action="store_true")
     parser.add_argument("--remove", metavar="FOLDER")
     args = parser.parse_args(argv)
     try:
         if args.remove:
             out = remove(args.remove)
         elif args.judging:
-            if args.port:
-                raise FixtureError("--judging picks its own port")
+            if args.port or args.app_source:
+                raise FixtureError("--judging takes neither --port nor --app-source")
             out = build_judging()
         else:
-            out = build(args.port)
+            out = build(args.port, args.app_source)
     except (FixtureError, OSError, subprocess.CalledProcessError, urllib.error.URLError) as error:
         print(json.dumps({"error": str(error)}))
         return 1

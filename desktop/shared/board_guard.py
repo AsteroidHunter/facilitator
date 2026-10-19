@@ -11,12 +11,14 @@ app/ and everything the board writes in data/ beside it.
 
 Output: one JSON object per line, {"event": <name>, ...fields}, flushed after each
 line: hello, probing, starting, ready, lost, refused, stopping, stopped,
-stop-refused, bye, and with --own-board moved and quit-asked. Nothing else ever
-reaches standard output: what the board's own module might print goes nowhere.
+stop-refused, bye, and with --own-board moved, quit-asked and replace-asked.
+Nothing else ever reaches standard output: what the board's own module might print
+goes nowhere.
 
 Input: one command per line. `quit` stops a server this guard started and ends;
-`retry` is the error page's Try again; `log {...}` is one of the app's own log
-lines. The end of input means quit, and so do SIGINT, SIGTERM and SIGHUP, which is
+`retry` is the error page's Try again; `detach`, with --own-board, ends the guard
+and leaves the board running for a new copy of the app (without the flag it is
+quit); `log {...}` is one of the app's own log lines. The end of input means quit, and so do SIGINT, SIGTERM and SIGHUP, which is
 how a crashed or force-quit app still stops the server it owned: its end of the
 pipe closes.
 
@@ -33,7 +35,9 @@ through the board's own server_process and stop_server, never SIGKILL). The end 
 input with no quit before it means the app died: the guard leaves the board
 running and ends, so a crash never cuts the phone and the agents off, and the next
 launch adopts it. SIGUSR1 (facilitator restart) stops the board and starts it again
-as the guard's own; SIGUSR2 (facilitator stop) asks the app to quit. The guard
+as the guard's own; SIGUSR2 (facilitator stop) asks the app to quit; SIGINFO
+(facilitator restart with a new copy of the app) asks the app to close and leave
+the board running, which it does by sending detach. The guard
 writes data/desktop-app.json, which the CLI reads to find the app. With
 --may-move, a pair something else holds moves the board to the next free pair, as
 facilitator run does, and a board of this folder's on another pair is adopted where
@@ -318,6 +322,8 @@ class Guard:
                     self.inbox.put(("quit", "command"))
                 elif line == "retry":
                     self.inbox.put(("retry", None))
+                elif line == "detach":
+                    self.inbox.put(("detach", None))
                 elif line.startswith("log "):
                     try:
                         self.engine_log(json.loads(line[4:]))
@@ -331,16 +337,20 @@ class Guard:
         self.inbox.put(("quit", signal.Signals(signum).name))
 
     def on_ask(self, signum, frame):
-        """With --own-board: SIGUSR1 is facilitator restart, SIGUSR2 facilitator stop."""
-        self.inbox.put(("restart" if signum == signal.SIGUSR1 else "quit-asked", None))
+        """With --own-board: SIGUSR1 is facilitator restart, SIGUSR2 facilitator stop,
+        and SIGINFO facilitator restart bringing in a new copy of the app, which asks
+        the app to close and leave the board running for the new copy to take over."""
+        kind = {signal.SIGUSR1: "restart", signal.SIGUSR2: "quit-asked"}.get(signum, "replace-asked")
+        self.inbox.put((kind, None))
 
     # ---- the record the CLI reads (data/desktop-app.json) -------------------
     def write_record(self, running=True):
         """{"engine", "bundle"} and, while the app runs, the app's and this guard's
         pids, each with the start time the kernel gives it (the CLI's
-        process_started), and the board's port: what facilitator run, restart, stop
-        and status read to find the app, and read back by pid and start time before
-        anything is signalled. Owner-only, replaced whole. Only with --own-board."""
+        process_started), and the board's port, and once the board is ready its pid:
+        what facilitator run, restart, stop and status read to find the app, and read
+        back by pid and start time before anything is signalled. Owner-only, replaced
+        whole. Only with --own-board."""
         if not self.own_board or self.cli is None:
             return
         record = {"engine": self.engine, "bundle": self.bundle}
@@ -353,6 +363,9 @@ class Guard:
             app, me = os.getppid(), os.getpid()
             record.update({"app_pid": app, "app_started": when(app), "guard_pid": me, "guard_started": when(me),
                            "port": self.port})
+            board = self.child.pid if self.child is not None else self.attached_pid if self.state == "attached" else None
+            if board is not None:
+                record["board_pid"] = board
         path = Path(self.cli.DATA) / RECORD
         tmp = path.with_name(RECORD + ".tmp")
         try:
@@ -667,7 +680,9 @@ class Guard:
         """What facilitator run does once the board is up: on a checkout with a
         phone password, the phone link is left on, through the board's own command
         and its checks. Once a launch and once after each Try again, on a thread of
-        its own, since Tailscale can be slow and quitting must not wait for it."""
+        its own, since Tailscale can be slow and quitting must not wait for it. The
+        record is written again first, now naming the board's pid."""
+        self.write_record()
         if not self.bridge_due:
             return
         self.bridge_due = False
@@ -933,6 +948,16 @@ class Guard:
         self.write_record(running=False)
         self.emit("bye")
 
+    def do_detach(self):
+        """With --own-board, `detach`: the app is closing so a new copy of it can take
+        the board over (facilitator restart, SIGINFO). The board is left running as
+        an app's death leaves it, the record says the app is not running, and the
+        guard ends with bye."""
+        self.log("detached", mode=self.mode_now(),
+                 pid=self.child.pid if self.child is not None else self.attached_pid)
+        self.write_record(running=False)
+        self.emit("bye")
+
     def do_orphan(self):
         """With --own-board, the end of input with no quit before it: the app died
         (a crash, Force Quit, SIGKILL). The board is left running for the phone and
@@ -1011,7 +1036,7 @@ class Guard:
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(signum, self.on_signal)
         if self.own_board:
-            for signum in (signal.SIGUSR1, signal.SIGUSR2):
+            for signum in (signal.SIGUSR1, signal.SIGUSR2, signal.SIGINFO):
                 signal.signal(signum, self.on_ask)
         # standard output is the app's event channel and nothing else's: the
         # board's module is told it is printing to nowhere
@@ -1037,8 +1062,11 @@ class Guard:
             if kind == "quit" and value == "end-of-input" and self.own_board:
                 self.do_orphan()
                 return 0
-            if kind == "quit":
-                self.do_quit(value)
+            if kind == "quit" or (kind == "detach" and not self.own_board):
+                self.do_quit(value or "command")
+                return 0
+            if kind == "detach":
+                self.do_detach()
                 return 0
             if kind == "retry":
                 self.do_retry()
@@ -1046,9 +1074,9 @@ class Guard:
             if kind == "restart":
                 self.do_restart()
                 continue
-            if kind == "quit-asked":
-                self.log("quit-asked")
-                self.emit("quit-asked")
+            if kind in ("quit-asked", "replace-asked"):
+                self.log(kind)
+                self.emit(kind)
                 continue
             if kind == "exit":
                 if value is self.child and self.state == "owned":

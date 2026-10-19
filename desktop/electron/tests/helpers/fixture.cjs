@@ -33,8 +33,9 @@ function note(event, info) {
   } catch (e) { /* the ledger is a convenience */ }
 }
 
-function makeFixture({ judging = false, port } = {}) {
-  const info = run(judging ? ["--judging"] : port ? ["--port", String(port)] : []);
+function makeFixture({ judging = false, port, appSource = false } = {}) {
+  const info = run(judging ? ["--judging"]
+                           : [...(port ? ["--port", String(port)] : []), ...(appSource ? ["--app-source"] : [])]);
   info.env = JSON.parse(fs.readFileSync(info.env_file, "utf8"));
   info.origin = `http://127.0.0.1:${info.port}`;
   note("made", info);

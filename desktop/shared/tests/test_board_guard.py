@@ -1158,8 +1158,10 @@ class BoardGuardCases(Case):
         cli = self.cli(info)
         record, mode = self.record(info)
         self.assertEqual(mode, 0o600)
-        self.assertEqual(set(record), {"engine", "bundle", "app_pid", "app_started", "guard_pid", "guard_started", "port"})
+        self.assertEqual(set(record), {"engine", "bundle", "app_pid", "app_started", "guard_pid", "guard_started", "port",
+                                       "board_pid"})
         self.assertEqual((record["engine"], record["bundle"], record["port"]), ("electron", bundle, info["port"]))
+        self.assertEqual(record["board_pid"], pid, "the ready board's pid is not in the record")
         self.assertEqual(record["app_pid"], os.getpid())
         self.assertEqual(record["guard_pid"], run.proc.pid)
         self.assertEqual(tuple(record["app_started"]), cli.process_started(os.getpid()))
@@ -1231,6 +1233,48 @@ class BoardGuardCases(Case):
         run.wait_event("stopped", STOP_WAIT + 2)
         run.wait_event("bye", 5)
         self.assertFalse(pid_alive(pid))
+
+    def test_g39_replace_asked_signal(self):
+        # SIGINFO, facilitator restart bringing in a new copy of the app: the guard
+        # asks the app to close and stops nothing
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board",))
+        run.proc.send_signal(signal.SIGINFO)
+        run.wait_event("replace-asked", 5)
+        time.sleep(1)
+        self.assertTrue(pid_alive(pid))
+        self.assertIsNotNone(get_state(info["port"]))
+        self.assertNotIn("stopping", run.names())
+        self.assertTrue(any(line.get("kind") == "replace-asked" for line in self.app_log(info)))
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
+
+    def test_g40_detach_leaves_the_board_for_a_new_copy(self):
+        # detach, as the app closes for a new copy of itself: bye with no stop, exit
+        # 0, the board running on both ports, the record naming no app; the next
+        # guard adopts the same board. without --own-board, detach is quit
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board",))
+        before = len(run.names())
+        run.send("detach")
+        run.wait_event("bye", 5)
+        self.assertEqual(run.wait_exit(10), 0)
+        self.assertEqual(run.names()[before:], ["bye"])
+        self.assertTrue(any(line.get("kind") == "detached" and line.get("pid") == pid for line in self.app_log(info)))
+        self.assertTrue(pid_alive(pid))
+        self.assertIsNotNone(get_state(info["port"]))
+        self.assertEqual(self.cli(info).listener_pids(info["port"] + 1), {pid})
+        record, _ = self.record(info)
+        self.assertEqual(record, {"engine": "electron", "bundle": None})
+        later = self.guard(info, flags=("--own-board",))
+        _, ready = later.wait_event("ready", START_WAIT, mode="adopted")
+        self.assertEqual(ready["pid"], pid)
+        self.assertEqual(self.record(info)[0]["board_pid"], pid)
+        later.send("quit")
+        self.expect_graceful_stop(info, later, pid)
+        plain, pid = self.owned(info)
+        plain.send("detach")
+        self.expect_graceful_stop(info, plain, pid)
 
 
 if __name__ == "__main__":

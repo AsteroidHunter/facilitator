@@ -11,7 +11,7 @@ S17, the isolation rules, and the Testing Strategy).
 | --- | --- |
 | `board_guard.py` | the board guard: the small program each app starts, which finds, starts, joins, watches and stops the board's server |
 | `fixtures/make_fixture.py` | builds a throwaway fixture board for a test run, or the judging board, and removes it |
-| `tests/test_board_guard.py` | the guard's cases G1 to G38, G2b and G8b |
+| `tests/test_board_guard.py` | the guard's cases G1 to G40, G2b and G8b |
 | `probes/*.js` | the page probes and the scripted session |
 | `measure/*.py` | the measurement scripts for J2, J3, J4, J6, J9 and J11, their shared helpers, and the runner of step 7.2 |
 | `icon/make_icns.py` | builds the app icon from the board's mark into `build/facilitator.icns` |
@@ -85,6 +85,7 @@ PATH it gives the server (below), so the board's command finds the same `tailsca
 | `refused` | `reason`, `text` | nothing usable; `text` is the error page's sentence |
 | `moved` | `from`, `to`, `why` (`elsewhere` only) | with `--may-move`: the board's pair is now `to`, written into the config |
 | `quit-asked` | | with `--own-board`: `facilitator stop` asks the app to quit (SIGUSR2) |
+| `replace-asked` | | with `--own-board`: `facilitator restart` asks the app to close and leave the board running for a new copy (SIGINFO) |
 | `stopping` | | a quit started on an owned or adopted server |
 | `stopped` | `ms` | that server is gone and both ports are free |
 | `stop-refused` | `text` | the server still ran after STOP_WAIT and was left alone |
@@ -98,13 +99,18 @@ so do SIGINT, SIGTERM and SIGHUP. With `--own-board` the end of input with no `q
 before it means the app died (a crash, Force Quit, SIGKILL): the guard writes one
 `orphaned` line, rewrites the record without its running part, says nothing more and
 exits 0, leaving the board running, so the phone and the agents keep it; the app's
-next launch adopts it. With `--own-board`, SIGUSR1 is `facilitator restart` and
-SIGUSR2 is `facilitator stop` (below).
+next launch adopts it. With `--own-board`, SIGUSR1 is `facilitator restart`, SIGUSR2
+is `facilitator stop`, and SIGINFO is `facilitator restart` bringing in a new copy of
+the app (below).
 
 - `quit`: stop an owned server (one SIGTERM through the guard's own process handle,
   up to STOP_WAIT for it to end and both ports to be free, never SIGKILL, never a
   process group), or an adopted one (below), emit `bye`, exit 0. An attached board is
   never signalled.
+- `detach`: with `--own-board`, the app is closing so a new copy of it can take the
+  board over. One `detached` line, the record rewritten without its running part,
+  `bye`, exit 0, and the board left running as an app's death leaves it. Without the
+  flag it is `quit`.
 - `retry`: the error page's Try again. Stop the owned child if there is one, reset
   the automatic-start count, look at once, and start without waiting
   FREE_BEFORE_START when both ports are free and no board-server process is alive.
@@ -187,6 +193,10 @@ background server owns it.
   refused as `restart-unreadable` and never signalled. One `restart` line.
 - SIGUSR2, `facilitator stop` while the app runs: `quit-asked`, and nothing is
   stopped until the app's `quit`. One `quit-asked` line.
+- SIGINFO, `facilitator restart` when the app's own code changed: `replace-asked`, and
+  nothing is stopped. The app asks what a quit asks it (a job in its terminal,
+  unsaved file work, never the agents question), then sends `detach`, and the new
+  copy's guard adopts the board. One `replace-asked` line.
 - With `--may-move`, at a launch or after Try again, a pair held by something else
   (`port-foreign`, `bridge-port-held`, `other-board`, `port-ambiguous`) moves the
   board as `facilitator run` does: the command's `pick_pair` from port + 2, its
@@ -201,8 +211,9 @@ background server owns it.
   skill helper read to find the app: `{"engine", "bundle", "app_pid", "app_started",
   "guard_pid", "guard_started", "port"}` while the app runs (the start times are the
   command's `process_started`, `[seconds, microseconds]`, the app being the guard's
-  parent), written once the command has loaded and after a move; only
-  `{"engine", "bundle"}` after `bye` and when orphaned. A guard killed outright leaves
+  parent), and `"board_pid"` once the board is ready; written once the command has
+  loaded, after a move and at each `ready`; only `{"engine", "bundle"}` after `bye`,
+  when detached and when orphaned. A guard killed outright leaves
   the dead pids in it, so a reader checks each pid's command line and start time
   before believing it. One `record` line each time.
 
@@ -231,7 +242,8 @@ the guard's own lines, `shell` for the app's), then that kind's fields. 5 MB per
 and 30 files kept, as the server's own logs. The guard's own kinds are `probe`,
 `start`, `auto-start`, `attach`, `adopt`, `ready`, `lost` (with `stopped` for a stop
 someone asked for), `refused`, `bridge`, `moved`, `restart`, `quit-asked`,
-`orphaned`, `record`, `quit`, `stopped` and `stop-refused`; the app sends `launch`,
+`replace-asked`, `detached`, `orphaned`, `record`, `quit`, `stopped` and
+`stop-refused`; the app sends `launch`,
 `config`, `usable`, `window`, `floor`, `fullscreen`, `nav-denied`, `popup`,
 `open-outside`, `download`, `terminal`, `leave`, `board`, `login-item`, `tray`,
 `quit` and `guard-exit`. Never logged: message or title
@@ -267,7 +279,7 @@ without starting a guard.
 
 ## Fixtures
 
-    <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py [--port N]
+    <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py [--port N] [--app-source]
     <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py --judging
     <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py --remove <fixture folder>
 
@@ -289,7 +301,8 @@ board). Inside it:
   square) writing its address to `FACILITATOR_APP_OPEN_LOG` instead of starting
   Chrome, and failing when that is not set, the command's Chrome window
   (`open_app`) and its opening of the Facilitator app (`open_desktop_app`, a line
-  `desktop-app=<bundle>`) written there too, and its AppleScript reads of Chrome switched off
+  `desktop-app=<bundle>`, or `desktop-app-background=<bundle>` for one in the
+  background) written there too, and its AppleScript reads of Chrome switched off
   (the build fails if an anchor moved), and `data/` beside `app/` holding a
   synthetic `run.config.json` (two
   lanes, `alpha` and `beta`, whose folders are inside the fixture; `alpha` carries the
@@ -298,7 +311,11 @@ board). Inside it:
   `profile.json` (`{"name": "Fixture"}`, so the board is past its onboarding), and
   `.venv` linked to the worktree's `data/.venv`. Uploads land in `data/uploads`. The
   server takes its port from `FACILITATOR_TEST_PORT`, which it reads itself, so no
-  line of it is patched for the port;
+  line of it is patched for the port. With `--app-source` the checkout also carries
+  the app's own source under `desktop/` (the files `desktop/electron/scripts/source.mjs`
+  fingerprints, as they are on disk, the shared `build/` folder, and links to the
+  worktree's `node_modules` and Electron download), so a run can build the app from
+  the fixture's checkout as `facilitator restart` does;
 - `fakebin/tailscale` (the fake of `app/tests/resp-harness.cjs`, which also writes one
   line per call to `tailscale-calls.txt`), `home/` (a fake home;
   `home/projects/picked` is the folder the tour picks in the board's own folder
@@ -306,7 +323,9 @@ board). Inside it:
   (a month of made-up Claude Code usage, so the home page's token chart has bars, and
   an empty Codex folder), `downloads/`, `profile/`, `open-log.txt`;
 - `env.json`: exactly one app launch's environment, built here from nothing: `HOME`
-  (the fake home), `USER`, `LOGNAME`, `TMPDIR`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`
+  and `CFFIXED_USER_HOME` (the fake home; the second is what macOS itself reads for
+  the home's Library, so even an app that fails before it picks its profile writes
+  nothing into the account's), `USER`, `LOGNAME`, `TMPDIR`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`
   (what a Finder launch gets), the variables of isolation rule 3,
   `FACILITATOR_APP_DOWNLOAD_DIR`, `FACILITATOR_TEST_PORT`,
   `FACILITATOR_FAKE_TAILSCALE_APP` and `FACILITATOR_POSTHOG_ENDPOINT`.
@@ -338,7 +357,7 @@ and the measurement scripts.
 
     <worktree>/data/.venv/bin/python3 -m unittest discover -s desktop/shared/tests
 
-Forty cases, each on its own fixture, never on 8877, in about three minutes:
+Forty-two cases, each on its own fixture, never on 8877, in about three minutes:
 G1 to G20 and G8b of the root's Testing Strategy (a crash, in G12 and G13, is now a SIGKILL,
 since a SIGTERM is a stop someone asked for; G2 also checks the server listens on the
 fixture's pair and nothing else, so no agent door; G20 the server's standard error
@@ -357,11 +376,14 @@ back is only attached and outlives Quit; G32 the end of input with no quit leave
 board running and the record without its running part, and the next guard adopts it;
 G33 SIGUSR1 while owned (a new server, never two listeners); G34 SIGUSR1 while
 adopted (stopped, and an owned one in its place); G35 SIGUSR2 (`quit-asked`, nothing
-stopped until quit); G36 the record (0600, the fields and start times, none after
-`bye`, the dead pids after a guard is killed); with `--may-move`, G37 a foreign
-listener moves the board to the next free pair and the config says so, and G38 the
-board running on the pair `server.lock` names is adopted there and the config
-brought to it.
+stopped until quit); G36 the record (0600, the fields and start times, the board's
+pid once ready, none after `bye`, the dead pids after a guard is killed); with
+`--may-move`, G37 a foreign listener moves the board to the next free pair and the
+config says so, and G38 the board running on the pair `server.lock` names is
+adopted there and the config brought to it; G39 SIGINFO (`replace-asked`, nothing
+stopped); G40 `detach` (bye with no stop, the board running on both ports, the record
+without its running part, the next guard adopting the same board, and `detach`
+without `--own-board` stopping it as `quit` does).
 Every case also checks that nothing but event lines reached the guard's output.
 Stand-in servers are small Python files written over the fixture's `app/server.py`.
 A case stops only what it started.
