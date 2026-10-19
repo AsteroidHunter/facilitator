@@ -16,6 +16,9 @@ port, the guard, the fixtures and the probes, is in `../shared/README.md`.
     npm --prefix desktop/electron run build:test         # out/test/Facilitator.app
     npm --prefix desktop/electron run build:owner [-- --checkout <folder>] [--install <folder>]
                                                          # out/owner/Facilitator.app
+    node desktop/electron/scripts/build.mjs stage|switch <folder>
+                                                         # the two halves of --install
+    node desktop/electron/scripts/source.mjs             # this checkout's fingerprints
 
 The worktree needs its own `data/.venv` first (`../shared/README.md`, Fixtures). The
 app's version is the board's: the label on its home page (`app/index.html`,
@@ -24,9 +27,17 @@ app's version is the board's: the label on its home page (`app/index.html`,
 test build, bakes `{"checkout": <folder>}`, the board checkout `--checkout` names
 (else the folder `facilitator` beside this worktree), and turns the node inspect fuse
 off. `--install <folder>` (`~/Applications` for a person's own Mac; `facilitator app
-install` passes it) then copies the checked owner copy there whole with `ditto`, after
-the copy there is removed, and refuses while a Facilitator runs from that folder; the
-installed copy is compared file by file with the checked one. No build bakes a port:
+install` passes it) then installs the checked owner copy there, and refuses while a
+Facilitator runs from that folder. The install is two steps: `stage` copies the
+copy whole with `ditto` beside the installed one (`.Facilitator.app.new`, which is no
+bundle) and compares it file by file with the checked one; `switch`, once nothing
+runs from the installed copy, renames that aside, renames the staged one into its
+place and removes the old. Every build bakes into `facilitator-app.json` the
+fingerprints of what it was built from (`scripts/source.mjs`): `source`, one sha256
+over the archive's `package.json` and `src/`, the build scripts, the guard, the
+terminal's page, the usable probe, the icon scripts and the board's two images the
+icon and the menu bar item are made from; and `packages`, the lockfile's. The board's
+version label is left out, so a board that only changed brings no rebuild. No build bakes a port:
 the app reads the board's `data/run.config.json` at every launch, as `facilitator run`
 leaves it. Each build is signed ad hoc, or, when `FACILITATOR_SIGN_IDENTITY` names a
 code signing certificate (a self-signed "Facilitator Local" in the login keychain,
@@ -72,7 +83,26 @@ first), and the build sets it in the bundle.
 - The app dying (a crash, Force Quit, SIGKILL) leaves the board running, so the
   phone and the agents keep it; the next launch adopts it.
 - `facilitator restart` while the app runs asks the app's guard to restart the board,
-  which comes back as the app's own; `facilitator stop` asks the app to quit
+  which comes back as the app's own. Before that, when the app's own code in this
+  checkout (the fingerprinted files) differs from what the installed copy was built
+  from, it builds the person's copy again (`npm ci` and the Electron download first
+  only when the lockfile changed), stages it beside the installed one, asks the
+  running copy to close and leave the board running (SIGINFO to its guard; the app
+  asks what a quit asks, a job in its terminal or unsaved file work, never the agents
+  question, then detaches the guard, which leaves the board as a crash does), puts
+  the new copy in place and opens it in the background (`open -g`), where it takes
+  the running board over. The new copy starts as the old window was, shown or
+  closed, without making itself the active app (the old copy notes it in the
+  profile's `replaced.json`); a window that was in full screen comes back out of it.
+  The board, the phone link and listening agents keep running through it; the app is
+  gone for a second or two. Nothing is rebuilt or relaunched when the app did not
+  change. A change only to the terminal's page goes the same way: the page is sealed
+  in the app's signature, so changing it in place would make macOS see a damaged
+  app, and a reload would clear the terminal's screens and their scrollback. If the
+  new copy does not open, the board keeps running and the command says how to open
+  the app. `facilitator app restart` does the same by hand, and opens the app again
+  even when nothing changed; both refuse in the app's own terminal, which closing
+  the app would end. `facilitator stop` asks the app to quit
   (`facilitator stop` in the app's own terminal refuses, since it would end that
   shell). A board an older `facilitator stop` stopped shows "The board was stopped."
   with Start the board.
@@ -155,7 +185,12 @@ adopted and the record read by the CLI; the board, an agent's `/wait` and the ph
 port answering with the window closed; a login start with no window; a board on
 another pair adopted and the config brought to it; "Quit Facilitator?" while an agent
 listens, with Cancel, Quit and Don't ask again, and none for a SIGTERM or
-`facilitator stop`; the menu bar item's menu), `lifecycle-front` (L9 and L10),
+`facilitator stop`; the menu bar item's menu), `swap` (on a fixture whose checkout
+carries the app's source: `facilitator restart` and `facilitator app restart`
+bringing in a rebuilt copy with the board answering throughout and keeping its pid,
+an agent's `/wait` held through the swap, nothing done when the app did not change,
+and a new copy that fails to open; every copy starts windowless, as at login),
+`lifecycle-front` (L9 and L10),
 `lifecycle-l13` (about an hour), `roundtrip`, `floor-fit`, `zoom`,
 `keys` (with the board's newer keys: Control+Shift+W and S, the typing row's Tab,
 Option+Up and Down and Command+Delete, Command+F and J left to the app while the
@@ -178,7 +213,11 @@ harmless commands only.
 Every test run is a background run: the window shows without making the app the
 active one (`showInactive`), the page and the window never take the keyboard focus,
 the hook reopens with `open -g -a`, and native full screen, which moves the Mac to a
-space of its own, is never entered, so its cases are skipped.
+space of its own, is never entered, so its cases are skipped. A test run never puts
+Electron's error box up for an uncaught error in the main process: it writes it to
+standard error and ends (exit 70). A fixture's `CFFIXED_USER_HOME` points macOS's own
+home lookups (the profile Electron would fall back to, caches, saved window state)
+into the fixture's fake home.
 `FACILITATOR_APP_FOREGROUND=1` asks for the front instead, for a run at a Mac nobody
 else is using. The app counts whether it ever became active, and `closeApp` writes
 the counts to `runs/focus-ledger.jsonl` in the evidence folder. No test reads or
