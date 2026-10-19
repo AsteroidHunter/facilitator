@@ -37,8 +37,10 @@ class StatusView {
     this.view.setBounds({ x: 0, y: 0, width, height });
   }
 
-  // state is starting or error; the promise settles once the page has loaded
-  show(state, text, onRetry = null) {
+  // state is starting or error; button is the error's button words (Try again, or
+  // Start the board for a board someone stopped); the promise settles once the page
+  // has loaded
+  show(state, text, onRetry = null, button = "Try again") {
     this.state = state;
     this.onRetry = state === "error" ? onRetry : null;
     if (!this.view) {
@@ -53,7 +55,7 @@ class StatusView {
       this.win.contentView.addChildView(this.view);
       this._fit();
     }
-    return this.view.webContents.loadFile(PAGE, { query: { state, text } }).catch(() => {});
+    return this.view.webContents.loadFile(PAGE, { query: { state, text, button } }).catch(() => {});
   }
 
   hide() {

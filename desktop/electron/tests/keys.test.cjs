@@ -22,12 +22,13 @@ after(() => {
 // E8's table, with the terminal's items: menu, item (role or label), accelerator. the
 // Shell menu's keys are shown, not registered (the terminal takes them itself)
 const E8 = [
-  ["Facilitator Electron", "about", null],
-  ["Facilitator Electron", "services", null],
-  ["Facilitator Electron", "hide", "Command+H"],
-  ["Facilitator Electron", "hideothers", "Command+Alt+H"],
-  ["Facilitator Electron", "unhide", null],
-  ["Facilitator Electron", "quit", "CommandOrControl+Q"],
+  ["Facilitator", "about", null],
+  ["Facilitator", "Open at Login", null],
+  ["Facilitator", "services", null],
+  ["Facilitator", "hide", "Command+H"],
+  ["Facilitator", "hideothers", "Command+Alt+H"],
+  ["Facilitator", "unhide", null],
+  ["Facilitator", "quit", "CommandOrControl+Q"],
   ["Shell", "New Tab", "Command+T"],
   ["Shell", "Close Tab", "Command+W"],
   ["Shell", "Select Next Tab", "Shift+Command+]"],
@@ -101,7 +102,7 @@ test("the running app's menu is exactly E8's, and takes no board key but the Edi
     }), 5000, "the menu");
     found.menu = menu;
     const top = menu.items.map(m => m.label);
-    assert.deepEqual(top, ["Facilitator Electron", "Shell", "Edit", "View", "Window"]);
+    assert.deepEqual(top, ["Facilitator", "Shell", "Edit", "View", "Window"]);
     const rows = [];
     const shownOnly = [];
     for (const m of menu.items)

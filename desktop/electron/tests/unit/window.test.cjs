@@ -92,7 +92,7 @@ test("a saved full screen is restored; a bad state file is ignored", () => {
 });
 
 test("the board window is sandboxed, isolated, without node or preload, throttled, and drops never navigate", () => {
-  const o = boardWindowOptions({ x: 1, y: 2, width: 3, height: 4 }, "Facilitator Electron");
+  const o = boardWindowOptions({ x: 1, y: 2, width: 3, height: 4 }, "Facilitator");
   assert.equal(o.show, false);
   assert.equal(o.backgroundColor, PAPER);
   assert.equal(o.backgroundColor, "#F5F4F1");

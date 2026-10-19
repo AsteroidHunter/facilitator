@@ -1,0 +1,38 @@
+// the menu bar item (C2): the board's mark as a template image, which macOS draws
+// from its alpha in the menu bar's own colour, and a menu (pure/tray-menu.js) built
+// again whenever the board's state or the login setting changes. its menu is only
+// ever popped up by a click on the item; a test reads it and clicks its items
+// through the menu object. trayTemplate.png and its @2x sit side by side, which
+// electron picks between by itself
+const { Menu, Tray, nativeImage } = require("electron");
+
+class BoardTray {
+  constructor(image) {
+    this.tray = new Tray(nativeImage.createFromPath(image));
+    this.tray.setToolTip("Facilitator");
+    this.menu = null;
+  }
+
+  update(template) {
+    this.menu = Menu.buildFromTemplate(template);
+    this.tray.setContextMenu(this.menu);
+  }
+
+  // the items as a test reads them back
+  items() {
+    return this.menu ? this.menu.items.filter(i => i.type !== "separator")
+      .map(i => ({ id: i.id, label: i.label, enabled: i.enabled, type: i.type, checked: i.checked })) : [];
+  }
+
+  click(id) {
+    const item = this.menu && this.menu.getMenuItemById(id);
+    if (!item) throw new Error("no such item in the menu bar item's menu");
+    item.click();
+  }
+
+  destroy() {
+    if (!this.tray.isDestroyed()) this.tray.destroy();
+  }
+}
+
+module.exports = { BoardTray };

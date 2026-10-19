@@ -98,5 +98,25 @@ function originOf(port) {
   return `http://127.0.0.1:${port}`;
 }
 
-module.exports = { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf,
-                   NO_FOLDER, NEEDED, DEFAULT_PORT, PORT_MIN, PORT_MAX };
+// the board's address from a ready event's url, only when it is exactly the loopback
+// root on a port this app can use; null for anything else, which is never loaded
+function originFromReady(url) {
+  const m = /^http:\/\/127\.0\.0\.1:(\d+)\/$/.exec(typeof url === "string" ? url : "");
+  const port = m ? Number(m[1]) : NaN;
+  return Number.isInteger(port) && port >= PORT_MIN && port <= PORT_MAX ? originOf(port) : null;
+}
+
+// the guard's flags beyond its folder, port and engine: the app owns the board it
+// starts or finds (--own-board); it may move the board to a free pair, as facilitator
+// run does, only when the port came from the board's own config, so a run that
+// names its port (FACILITATOR_APP_PORT) is refused as before; and a packaged app
+// names its bundle for the record the CLI reads (--bundle)
+function guardFlags(env, bundle) {
+  const flags = ["--own-board"];
+  if (env.FACILITATOR_APP_PORT === undefined || env.FACILITATOR_APP_PORT === "") flags.push("--may-move");
+  if (bundle) flags.push("--bundle", bundle);
+  return flags;
+}
+
+module.exports = { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady,
+                   guardFlags, NO_FOLDER, NEEDED, DEFAULT_PORT, PORT_MIN, PORT_MAX };

@@ -2,7 +2,9 @@
 // events read one JSON line at a time, commands written to its input, started once
 // more after an exit nobody asked for, and told to quit at the end. the app holds
 // the only copy of the write end of the guard's input, so when the app dies for any
-// reason the guard reads end of input and stops the server it owns
+// reason the guard reads end of input; with --own-board, which this app passes, it
+// then leaves the board running for the phone and the agents, and the app's next
+// launch adopts it. only a quit the app sends stops the board
 const { spawn } = require("node:child_process");
 const readline = require("node:readline");
 

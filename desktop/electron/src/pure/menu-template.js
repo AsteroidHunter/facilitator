@@ -8,16 +8,21 @@
 // purpose. the terminal's own keys (Command+T, W, K and the tab steps) are shown on
 // the Shell menu but not registered: the terminal takes them before the page or the
 // menu sees them (terminal-panel.js), and on the board they stay the board's. View >
-// Show Terminal is Command+J, which the board leaves alone. the click handlers come
-// from main.js, so this file stays free of electron
-function buildMenuTemplate({ appName, fullScreen, terminalShown = false, on }) {
+// Show Terminal is Command+J, which the board leaves alone. Open at Login carries no
+// key (pure/login.js says what it shows). the click handlers come from main.js, so
+// this file stays free of electron
+function buildMenuTemplate({ appName, fullScreen, terminalShown = false, login = null, on }) {
   const shellItem = (id, label, accelerator, name, enabled = terminalShown) =>
     ({ id, label, accelerator, registerAccelerator: false, enabled, click: () => on.terminal(name) });
+  const loginItem = login || { label: "Open at Login", checked: false, action: "skip" };
   return [
     {
       label: appName,
       submenu: [
         { role: "about", label: `About ${appName}` },
+        { type: "separator" },
+        { id: "open-at-login", label: loginItem.label, type: loginItem.action === "settings" ? "normal" : "checkbox",
+          checked: loginItem.checked, click: () => on.login() },
         { type: "separator" },
         { role: "services" },
         { type: "separator" },

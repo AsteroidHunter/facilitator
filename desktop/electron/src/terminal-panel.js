@@ -44,7 +44,8 @@ class TerminalPanel {
   // focus: whether showing and hiding move the keyboard focus, which test runs never
   // do; answers: a test run's queue of answers for the question before ending a job,
   // asked of nobody; present: puts the board window up, for a question asked while
-  // it is closed; contextMenu(wc): the app's right-click menu; onChange(shown)
+  // it is closed; contextMenu(wc): the app's right-click menu; onChange(shown);
+  // origin: a function, the board's address now, which a move to another pair changes
   constructor(win, { origin, log, stateFile, version = "", focus = true, answers = null, present = () => {},
                      contextMenu = () => {}, onChange = () => {} }) {
     Object.assign(this, { win, origin, log, stateFile, focus, answers, present, contextMenu, onChange });
@@ -193,7 +194,7 @@ class TerminalPanel {
   async folders(fresh) {
     if (this.known && !fresh) return this.known;
     try {
-      const got = await fetch(this.origin + "/state", { signal: AbortSignal.timeout(STATE_WAIT_MS) });
+      const got = await fetch(this.origin() + "/state", { signal: AbortSignal.timeout(STATE_WAIT_MS) });
       this.known = readLanes(await got.json());
     } catch (e) {
       this.log({ kind: "terminal", event: "folders-unread", level: "error" });
@@ -210,7 +211,7 @@ class TerminalPanel {
 
   async readLane() {
     const wc = this.win.isDestroyed() ? null : this.win.webContents;
-    if (!wc || wc.isDestroyed() || !wc.getURL().startsWith(this.origin + "/")) return this.lane;
+    if (!wc || wc.isDestroyed() || !wc.getURL().startsWith(this.origin() + "/")) return this.lane;
     try {
       const lane = await wc.mainFrame.executeJavaScript(LANE_SCRIPT);
       return typeof lane === "string" && lane ? lane : this.lane;

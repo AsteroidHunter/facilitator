@@ -6,10 +6,11 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { triggerFor } = require("../../src/pure/clock");
 const { chooseProfile, bakedCheckoutOf } = require("../../src/pure/profile");
-const { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, NO_FOLDER, NEEDED } =
-  require("../../src/pure/config");
+const { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, guardFlags,
+        NO_FOLDER, NEEDED } = require("../../src/pure/config");
 const { parseCommand } = require("../../src/pure/commands");
-const { allowed } = require("../../src/permissions");
+const { allowed, installPermissions } = require("../../src/permissions");
+const { boardNavigation } = require("../../src/pure/routing");
 const { createLog } = require("../../src/log");
 
 const O = "http://127.0.0.1:38167";
@@ -160,6 +161,38 @@ test("the permission allowlist: two permissions, the board's origin only", () =>
   // a website in a magic box frame asks as itself, and is refused
   assert.equal(allowed("clipboard-sanitized-write", "https://example.com/", O), false);
   assert.equal(allowed("fullscreen", "not a url", O), false);
+});
+
+test("the permissions and the routing follow the board's address when the board moves", () => {
+  let now = O;
+  const ses = { setPermissionRequestHandler: fn => { ses.request = fn; }, setPermissionCheckHandler: fn => { ses.check = fn; } };
+  installPermissions(ses, () => now);
+  assert.equal(ses.check(null, "fullscreen", O), true);
+  const moved = "http://127.0.0.1:38169";
+  now = moved;
+  assert.equal(ses.check(null, "fullscreen", O), false, "the old address is denied after a move");
+  assert.equal(ses.check(null, "fullscreen", moved), true);
+  const answers = [];
+  ses.request(null, "clipboard-sanitized-write", ok => answers.push(ok), { requestingUrl: moved + "/" });
+  ses.request(null, "clipboard-sanitized-write", ok => answers.push(ok), { requestingUrl: O + "/" });
+  assert.deepEqual(answers, [true, false]);
+  now = null;
+  assert.equal(ses.check(null, "fullscreen", moved), false, "no board, no permission");
+  // the routing verdicts take the address they are asked with
+  assert.deepEqual(boardNavigation(moved + "/page", moved), { action: "allow" });
+  assert.deepEqual(boardNavigation(O + "/page", moved), { action: "outside" });
+});
+
+test("the guard's flags: the app owns the board, and may move it only when the port is the config's", () => {
+  assert.deepEqual(guardFlags({ FACILITATOR_APP_CHECKOUT: "/tmp/f/board" }, null), ["--own-board", "--may-move"]);
+  assert.deepEqual(guardFlags({ FACILITATOR_APP_CHECKOUT: "/tmp/f/board", FACILITATOR_APP_PORT: "38167" }, null),
+                   ["--own-board"]);
+  assert.deepEqual(guardFlags({}, "/Users/o/Applications/Facilitator.app"),
+                   ["--own-board", "--may-move", "--bundle", "/Users/o/Applications/Facilitator.app"]);
+  assert.equal(originFromReady("http://127.0.0.1:38169/"), "http://127.0.0.1:38169");
+  for (const url of ["http://localhost:38169/", "http://127.0.0.1:38169", "http://127.0.0.1:80/", "https://127.0.0.1:38169/",
+                     "http://127.0.0.1:38169/page", "http://127.0.0.2:38169/", null, 7])
+    assert.equal(originFromReady(url), null, String(url));
 });
 
 test("log lines wait for the guard's hello, then go in order", () => {

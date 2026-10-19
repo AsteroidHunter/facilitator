@@ -30,14 +30,16 @@ function refitScript(wantHeight) {
 
 class BoardWindow {
   // firstFullScreen: the board's app_fullscreen, for a launch with no saved place;
-  // background: a test run's window, shown without activating the app
+  // background: a test run's window, shown without activating the app; startHidden:
+  // a launch macOS made at login, whose window is made and loaded but counts as
+  // closed, so a Dock click, open -a or the menu bar item shows it
   constructor({ stateFile, title, origin, log, onFullScreenChange, onReopen, firstFullScreen = false,
-                background = false }) {
+                background = false, startHidden = false }) {
     Object.assign(this, { stateFile, title, origin, log, onFullScreenChange, onReopen, firstFullScreen, background });
     this.win = null;
     this.frame = { w: 0, h: 28 };
     this.floor = null;
-    this.hiddenByClose = false;
+    this.hiddenByClose = startHidden;
     this.reenterFullScreen = false;
     this.htmlFullScreen = false;
     this.allowClose = false;
@@ -94,8 +96,10 @@ class BoardWindow {
     return !!this.win && !this.win.isDestroyed();
   }
 
+  // origin is a function: the board's address now, which a move to another pair changes
   boardLoaded() {
-    return this.alive() && this.win.webContents.getURL().startsWith(this.origin + "/");
+    const origin = this.origin();
+    return this.alive() && !!origin && this.win.webContents.getURL().startsWith(origin + "/");
   }
 
   // show() makes the app the active one; showInactive() only puts the window up
@@ -115,9 +119,10 @@ class BoardWindow {
     return true;
   }
 
-  // shown once the status view has painted (or after a second at most)
+  // shown once the status view has painted (or after a second at most); a window
+  // closed before then, or one that starts closed at login, stays as it is
   showFirst() {
-    if (!this.alive() || this.win.isVisible()) return;
+    if (!this.alive() || this.win.isVisible() || this.hiddenByClose) return;
     this.present();
     const [w, h] = this.win.getContentSize();
     this.log({ kind: "window", event: "shown", w, h, restored: this.restored, full_screen: this.startFullScreen });

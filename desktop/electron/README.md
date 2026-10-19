@@ -1,37 +1,92 @@
-# desktop/electron: Facilitator Electron
+# desktop/electron: Facilitator
 
-The board in a Mac app of its own, drawn by Electron (Chromium). The app starts the
-board guard (`../shared/board_guard.py`) with the board folder's own
-`data/.venv/bin/python3`, shows "Starting the board" until the board is usable, then
-the board's own pages from the board's own server at `http://127.0.0.1:<port>/`.
-What both apps share, the board folder, the port, the guard, the fixtures and the
-probes, is in `../shared/README.md`.
+The board in a Mac app of its own, drawn by Electron (Chromium), named Facilitator
+(`local.facilitator.app`). The app owns the board, as an app that needs a background
+server owns it: it starts the board's server through the board guard
+(`../shared/board_guard.py`, with `--own-board`) using the board folder's own
+`data/.venv/bin/python3`, or takes over a board already running, shows "Starting the
+board" until the board is usable, then the board's own pages from the board's own
+server at `http://127.0.0.1:<port>/`. What both apps share, the board folder, the
+port, the guard, the fixtures and the probes, is in `../shared/README.md`.
 
 ## Building
 
     npm --prefix desktop/electron ci --ignore-scripts
     npm --prefix desktop/electron run fetch-electron     # the pinned Electron, into .cache/electron
-    npm --prefix desktop/electron run build:test         # out/test/Facilitator Electron.app
-    npm --prefix desktop/electron run build:owner        # out/owner/Facilitator Electron.app
+    npm --prefix desktop/electron run build:test         # out/test/Facilitator.app
+    npm --prefix desktop/electron run build:owner [-- --checkout <folder>] [--install <folder>]
+                                                         # out/owner/Facilitator.app
 
 The worktree needs its own `data/.venv` first (`../shared/README.md`, Fixtures). The
 app's version is the board's: the label on its home page (`app/index.html`,
 `npversion`). The test build bakes `{"checkout": null}` into
 `Contents/Resources/facilitator-app.json`; the owner build, a copy of the checked
-test build, bakes `{"checkout": "<the folder beside this worktree>/facilitator"}` and
-turns the node inspect fuse off. No build bakes a port: the app reads the board's
-`data/run.config.json` at every launch, as `facilitator run` leaves it. Each build is
-checked: the ad hoc signature, no hardened runtime, no quarantine, the fuses, the
+test build, bakes `{"checkout": <folder>}`, the board checkout `--checkout` names
+(else the folder `facilitator` beside this worktree), and turns the node inspect fuse
+off. `--install <folder>` (`~/Applications` for a person's own Mac; `facilitator app
+install` passes it) then copies the checked owner copy there whole with `ditto`, after
+the copy there is removed, and refuses while a Facilitator runs from that folder; the
+installed copy is compared file by file with the checked one. No build bakes a port:
+the app reads the board's `data/run.config.json` at every launch, as `facilitator run`
+leaves it. Each build is signed ad hoc, or, when `FACILITATOR_SIGN_IDENTITY` names a
+code signing certificate (a self-signed "Facilitator Local" in the login keychain,
+made once in Keychain Access), with that identity, so macOS keeps its answers (the
+folders, the login item) across rebuilds; nothing depends on it. Each build is
+checked: the signature (ad hoc, or by that identity), no hardened runtime, no quarantine, the fuses, the
 plist (with the texts macOS shows for Apple Events from the terminal's programs and
 for the Desktop, Documents and Downloads folders), the version Electron reports
-(the archive's `package.json`) against the board's, the icon (made again from `app/assets/m-icon-512.png` when that is newer), the
-archive holding only `package.json` and `src/`, the status and find pages beside it,
+(the archive's `package.json`) against the board's, the icon (made again from
+`app/assets/m-icon-512.png` when that is newer), the menu bar item's two template
+images beside the archive (`trayTemplate.png` and `@2x`, made by
+`../shared/icon/make_tray.py` from `app/assets/m-splash-squid.png` when that is
+newer), the archive holding only `package.json` and `src/`, the status and find pages beside it,
 the terminal's page (`Resources/terminal/`, byte for byte `../shared/terminal`) and
 node-pty's runtime files (`Resources/node-pty/`: `lib/`, the darwin-arm64 prebuild,
 its license) beside it with `spawn-helper` executable, and no file the board writes
 anywhere in the bundle. node-pty 1.1.0 is published with `spawn-helper` lacking its
 execute bit; `node scripts/pty.mjs` sets it in `node_modules` (the unit tests run it
 first), and the build sets it in the bundle.
+
+## Owning the board
+
+- Opening the app brings the board up: the guard starts it, or adopts the one already
+  running from this folder (`facilitator run` and Chrome, a Terminal start, or an
+  earlier launch that crashed) as it is, with no restart, no claim dropped and no
+  message sent twice. When the board's pair is held by another program or another
+  folder's board, the board moves to the next free pair and `run.config.json` says
+  so, as `facilitator run` does, and the window follows it; a board of this folder's
+  running on another pair is adopted there. A run that names its port
+  (`FACILITATOR_APP_PORT`, agent runs) is refused instead, as before.
+- Closing the window (Command+W, the red button) hides it and keeps the page; the
+  board, the phone link, the agent door and listening agents are untouched.
+- Quit (the app menu, the Dock, the menu bar item, or a logout, restart or shutdown)
+  stops the board, adopted or started, with one SIGTERM, and frees both ports. Before
+  that it may ask, in this order: the terminal's "terminate running processes?";
+  "Quit Facilitator?" when an agent listens on a project or holds a card ("The board
+  stops: the agents listening on N projects lose it, and your phone cannot reach it
+  until you open Facilitator again.", Quit or Cancel, with "Don't ask again", which
+  the profile keeps); and the page's "Leave site?". `facilitator stop` asks the first
+  and the last, never the agents one; a logout, restart or shutdown never asks the
+  agents one; a SIGTERM or SIGINT asks none. Any Cancel keeps everything running.
+  The phone link is left as it is.
+- The app dying (a crash, Force Quit, SIGKILL) leaves the board running, so the
+  phone and the agents keep it; the next launch adopts it.
+- `facilitator restart` while the app runs asks the app's guard to restart the board,
+  which comes back as the app's own; `facilitator stop` asks the app to quit
+  (`facilitator stop` in the app's own terminal refuses, since it would end that
+  shell). A board an older `facilitator stop` stopped shows "The board was stopped."
+  with Start the board.
+- Open at Login, in the app menu and the menu bar item: the person's own copy turns
+  it on once, at its first launch, and starts without a window when macOS opened it
+  at login; a Dock click, `open -a` or the menu bar item's Open Facilitator shows it.
+  While macOS waits for approval the item reads "Allow Facilitator in System
+  Settings" and opens the Login Items pane. Test and scratch runs never register.
+- The Dock icon stays, and a menu bar item, the board's squid, shows the board's
+  state ("Board running on port N", "Starting the board", "The board was stopped",
+  "The board could not start") with Open Facilitator, Open at Login and Quit
+  Facilitator.
+- The guard writes `data/desktop-app.json`, which `facilitator run`, `restart`,
+  `stop` and `status` and the agents' skill helper read to find the app.
 
 ## What the app does beyond showing the board
 
@@ -132,6 +187,9 @@ that another app's window covers reads hidden.
 | `FACILITATOR_APP_FOREGROUND` | `1`: show the window as a person's launch does, activating the app |
 | `FACILITATOR_EVIDENCE_DIR` | where runs, captures and the ledgers go (default `../facilitator-internal/desktop-electron-evidence`) |
 | `FACILITATOR_FIXTURE_PORTS` | `first-last`: the range fixtures pick their pair from (`../shared/README.md`) |
+| `FACILITATOR_APP_AS_LOGIN` | `1`, read only in a test run: start as macOS starts the app at login, with no window |
+| `FACILITATOR_APP_TRAY` | `1`: a test run makes the menu bar item, which test runs otherwise never do |
+| `FACILITATOR_SIGN_IDENTITY` | a build signs with this code signing identity instead of ad hoc |
 
 ## The test channel
 
@@ -148,8 +206,14 @@ bounds, least size, frames' addresses and focus counts, after an optional `op` o
 which a test run never shows, or `state`; each answers the panel, its shells and the
 page's tabs), `leave` (an `answer` of `leave` or `stay` queued for the page's next
 "Leave site?", which a test run never shows and answers `stay` when nothing is
-queued; it answers the questions asked so far) and `capture` with `view: "find"` or
-`"terminal"` for that page alone, or
+queued; it answers the questions asked so far), `quit-question` (an `answer` of
+`quit` or `cancel`, with `dontAsk`, queued for the next "Quit Facilitator?", which a
+test run never shows and answers `cancel` when nothing is queued; it answers the one
+asked last and whether the profile still asks), `tray` (the menu bar item's menu read
+back, after an optional `click` of `tray-open`, `tray-login` or `tray-quit` through
+the menu object; the menu is never popped up), `login` (the Open at Login item as the
+menu shows it, what macOS says, and whether this launch started without a window)
+and `capture` with `view: "find"` or `"terminal"` for that page alone, or
 `"window"` for the board's page with the terminal laid over it. A covered window's
 views can have no frame to give, so a run with no driver may not get the terminal's
 picture; the board's own page always gives one.

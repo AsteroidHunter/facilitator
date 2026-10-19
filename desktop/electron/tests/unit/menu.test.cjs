@@ -8,9 +8,12 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { buildMenuTemplate, flatten } = require("../../src/pure/menu-template");
 const { contextMenuItems } = require("../../src/pure/context-menu");
+const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem } = require("../../src/pure/login");
+const { trayTemplate, stateLine, boardStateAfter } = require("../../src/pure/tray-menu");
 
-const on = { zoom: () => {}, board: () => {}, pageView: () => {}, find: () => {}, devTools: () => {}, terminal: () => {} };
-const template = buildMenuTemplate({ appName: "Facilitator Electron", fullScreen: false, on });
+const on = { zoom: () => {}, board: () => {}, pageView: () => {}, find: () => {}, devTools: () => {}, terminal: () => {},
+             login: () => {} };
+const template = buildMenuTemplate({ appName: "Facilitator", fullScreen: false, on });
 const items = flatten(template);
 
 // the board's own chords (root S8's key table, and the Mac page's own since: Command+0
@@ -39,12 +42,13 @@ function norm(acc) {
 test("the menu holds exactly E8's items and accelerators", () => {
   const got = items.map(i => [i.menu, i.role || i.label, i.accelerator || null]);
   assert.deepEqual(got, [
-    ["Facilitator Electron", "about", null],
-    ["Facilitator Electron", "services", null],
-    ["Facilitator Electron", "hide", "Command+H"],
-    ["Facilitator Electron", "hideOthers", "Command+Alt+H"],
-    ["Facilitator Electron", "unhide", null],
-    ["Facilitator Electron", "quit", "CommandOrControl+Q"],
+    ["Facilitator", "about", null],
+    ["Facilitator", "Open at Login", null],
+    ["Facilitator", "services", null],
+    ["Facilitator", "hide", "Command+H"],
+    ["Facilitator", "hideOthers", "Command+Alt+H"],
+    ["Facilitator", "unhide", null],
+    ["Facilitator", "quit", "CommandOrControl+Q"],
     ["Shell", "New Tab", "Command+T"],
     ["Shell", "Close Tab", "Command+W"],
     ["Shell", "Select Next Tab", "Shift+Command+]"],
@@ -72,7 +76,7 @@ test("the menu holds exactly E8's items and accelerators", () => {
     ["Window", "close", "CommandOrControl+W"],
     ["Window", "front", null],
   ]);
-  assert.deepEqual(template.map(m => m.label), ["Facilitator Electron", "Shell", "Edit", "View", "Window"]);
+  assert.deepEqual(template.map(m => m.label), ["Facilitator", "Shell", "Edit", "View", "Window"]);
   assert.equal(template[4].role, "window");
 });
 
@@ -132,6 +136,54 @@ test("no File, Print, Save or layout items, tab items only on the Shell menu; Fi
   assert.deepEqual(items.map(i => (i.label || i.role || "").toLowerCase()).filter(l => l.includes("find")), ["find…"]);
   assert.equal(buildMenuTemplate({ appName: "X", fullScreen: true, on })[3].submenu
     .find(i => i.role === "togglefullscreen").label, "Exit Full Screen");
+});
+
+test("Open at Login: a checkbox with no key, only the person's own copy registers, and a login launch starts closed", () => {
+  const item = items.find(i => i.id === "open-at-login");
+  assert.equal(item.type, "checkbox");
+  assert.equal(item.accelerator, undefined, "Open at Login carries a key");
+  assert.equal(mayRegister("default"), true);
+  for (const kind of ["test", "scratch", "refuse"]) assert.equal(mayRegister(kind), false, kind);
+  assert.equal(turnOnAtFirstLaunch("default", {}), true, "the first launch of the person's copy turns it on");
+  assert.equal(turnOnAtFirstLaunch("default", { loginTurnedOn: true }), false, "once, so turning it off sticks");
+  assert.equal(turnOnAtFirstLaunch("test", {}), false);
+  assert.equal(openedAtLogin({ wasOpenedAtLogin: true }, {}, false), true);
+  assert.equal(openedAtLogin({ wasOpenedAtLogin: false }, { FACILITATOR_APP_AS_LOGIN: "1" }, false), false,
+               "the stand-in is read only in a test run");
+  assert.equal(openedAtLogin({ wasOpenedAtLogin: true }, {}, true), false, "a test run reads only its stand-in");
+  assert.equal(openedAtLogin({}, { FACILITATOR_APP_AS_LOGIN: "1" }, true), true);
+  assert.deepEqual(loginItem({ openAtLogin: false, status: "not-registered" }, "default"),
+                   { label: "Open at Login", checked: false, action: "toggle" });
+  assert.deepEqual(loginItem({ status: "enabled" }, "default"), { label: "Open at Login", checked: true, action: "toggle" });
+  assert.deepEqual(loginItem({ status: "enabled" }, "test"), { label: "Open at Login", checked: true, action: "skip" });
+  assert.deepEqual(loginItem({ status: "requires-approval" }, "default"),
+                   { label: "Allow Facilitator in System Settings", checked: false, action: "settings" });
+  const approval = flatten(buildMenuTemplate({ appName: "X", fullScreen: false, on,
+    login: loginItem({ status: "requires-approval" }, "default") })).find(i => i.id === "open-at-login");
+  assert.equal(approval.type, "normal");
+});
+
+test("the menu bar item's menu for each of the board's states", () => {
+  const clicked = [];
+  const make = board => trayTemplate({ board, login: { label: "Open at Login", checked: true, action: "toggle" },
+    on: { open: () => clicked.push("open"), login: () => clicked.push("login"), quit: () => clicked.push("quit") } });
+  const menu = make({ state: "running", port: 8877 });
+  assert.deepEqual(menu.filter(i => i.type !== "separator").map(i => i.label),
+                   ["Board running on port 8877", "Open Facilitator", "Open at Login", "Quit Facilitator"]);
+  assert.equal(menu[0].enabled, false);
+  assert.ok(menu.every(i => i.accelerator === undefined), "a menu bar item key");
+  for (const i of menu.filter(x => x.click)) i.click();
+  assert.deepEqual(clicked, ["open", "login", "quit"]);
+  assert.equal(stateLine({ state: "starting" }), "Starting the board");
+  assert.equal(stateLine({ state: "stopped" }), "The board was stopped");
+  assert.equal(stateLine({ state: "failed" }), "The board could not start");
+  let board = { state: "starting", port: 38167 };
+  board = boardStateAfter(board, { event: "ready", url: "http://127.0.0.1:38169/" });
+  assert.deepEqual(board, { state: "running", port: 38169 });
+  assert.deepEqual(boardStateAfter(board, { event: "refused", reason: "board-stopped" }), { state: "stopped", port: 38169 });
+  assert.deepEqual(boardStateAfter(board, { event: "refused", reason: "port-foreign" }), { state: "failed", port: 38169 });
+  assert.deepEqual(boardStateAfter(board, { event: "lost" }), { state: "starting", port: 38169 });
+  assert.equal(boardStateAfter(board, { event: "bye" }), board);
 });
 
 test("right-click in a field with a misspelled word: suggestions, then editing", () => {

@@ -3,14 +3,33 @@
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { test } = require("node:test");
-const { quitQuestions } = require("../../src/pure/quit-order");
+const { quitQuestions, lanesAtStake, agentsQuestion } = require("../../src/pure/quit-order");
 const { LeaveQuestion, QUESTION } = require("../../src/leave-question");
 const { parseCommand } = require("../../src/pure/commands");
 
-test("a quit from the app asks the terminal's and the page's questions; a signal asks none", () => {
-  assert.deepEqual(quitQuestions("menu"), { terminal: true, leave: true });
-  assert.deepEqual(quitQuestions("signal"), { terminal: false, leave: false });
+test("which questions each way of quitting asks", () => {
+  // the app's own Quit, from its menu, the Dock or the menu bar item: all three
+  assert.deepEqual(quitQuestions("menu"), { terminal: true, agents: true, leave: true });
+  // a signal: none
+  assert.deepEqual(quitQuestions("signal"), { terminal: false, agents: false, leave: false });
+  // facilitator stop, which the person typed, and the Mac ending its session: not the agents one
+  assert.deepEqual(quitQuestions("quit-asked"), { terminal: true, agents: false, leave: true });
+  assert.deepEqual(quitQuestions("shutdown"), { terminal: true, agents: false, leave: true });
   assert.deepEqual(quitQuestions("anything else"), quitQuestions("menu"));
+});
+
+test("the agents question counts the projects an agent listens on or holds a card of", () => {
+  assert.equal(lanesAtStake(null), 0);
+  assert.equal(lanesAtStake({ listening: { alpha: false }, busy: { alpha: null } }), 0);
+  assert.equal(lanesAtStake({ listening: { alpha: true, beta: false }, busy: { beta: "m4", gamma: null } }), 2);
+  assert.equal(lanesAtStake({ listening: { alpha: true }, busy: { alpha: "m1" } }), 1);
+  const one = agentsQuestion(1);
+  assert.equal(one.message, "Quit Facilitator?");
+  assert.equal(one.detail, "The board stops: the agents listening on 1 project lose it, and your phone cannot reach it " +
+                           "until you open Facilitator again.");
+  assert.match(agentsQuestion(3).detail, /on 3 projects lose it/);
+  assert.deepEqual(one.buttons, ["Quit", "Cancel"]);
+  assert.equal(one.checkboxLabel, "Don't ask again");
 });
 
 test("the page's question: Chrome's words, Cancel the default", () => {
@@ -62,4 +81,10 @@ test("the test channel's leave verb", () => {
   assert.deepEqual(p({ do: "leave", answer: "stay" }), { verb: "leave", answer: "stay" });
   assert.deepEqual(p({ do: "leave", answer: "leave" }), { verb: "leave", answer: "leave" });
   assert.ok(p({ do: "leave", answer: "cancel" }).error);
+  assert.deepEqual(p({ do: "quit-question" }), { verb: "quit-question" });
+  assert.deepEqual(p({ do: "quit-question", answer: "quit", dontAsk: true }),
+                   { verb: "quit-question", answer: "quit", dontAsk: true });
+  assert.deepEqual(p({ do: "quit-question", answer: "cancel" }), { verb: "quit-question", answer: "cancel", dontAsk: false });
+  assert.ok(p({ do: "quit-question", answer: "stay" }).error);
+  assert.ok(p({ do: "quit-question", answer: "quit", dontAsk: "yes" }).error);
 });

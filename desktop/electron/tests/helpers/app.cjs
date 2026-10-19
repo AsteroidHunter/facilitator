@@ -16,7 +16,7 @@ const DEV = process.env.APP_UNDER_TEST === "dev";
 const BACKGROUND = process.env.FACILITATOR_APP_FOREGROUND !== "1";
 const FULL_SCREEN_SKIP = BACKGROUND &&
   "native full screen moves the Mac to a space of its own, so a background run never enters it";
-const TEST_APP = path.join(PROJECT, "out", "test", "Facilitator Electron.app");
+const TEST_APP = path.join(PROJECT, "out", "test", "Facilitator.app");
 const DEV_APP = path.join(PROJECT, "node_modules", "electron", "dist", "Electron.app");
 const EVIDENCE = process.env.FACILITATOR_EVIDENCE_DIR ||
   path.join(WORKTREE, "..", "facilitator-internal", "desktop-electron-evidence");
@@ -34,7 +34,7 @@ function within(promise, ms, what = "a driver call") {
 
 function executable() {
   return DEV ? path.join(DEV_APP, "Contents", "MacOS", "Electron")
-             : path.join(TEST_APP, "Contents", "MacOS", "Facilitator Electron");
+             : path.join(TEST_APP, "Contents", "MacOS", "Facilitator");
 }
 
 function bundle() {

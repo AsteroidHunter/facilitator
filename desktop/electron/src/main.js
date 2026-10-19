@@ -1,4 +1,4 @@
-// the main process of Facilitator Electron. first the browser profile, before
+// the main process of Facilitator. first the browser profile, before
 // anything reads a path (root S15, S16); then the one-instance lock, which follows
 // that profile; then the menu, the board window, the terminal panel, the board
 // guard, the routing, the permissions, the usable clock and the quit sequence
@@ -35,7 +35,8 @@ if (profile.kind === "refuse") {
 
 function run() {
   const { Menu, session } = require("electron");
-  const { resolveConfig, readRunConfig, firstFullScreen, checkFiles, originOf } = require("./pure/config");
+  const { resolveConfig, readRunConfig, firstFullScreen, checkFiles, originOf, originFromReady, guardFlags } =
+    require("./pure/config");
   const { buildMenuTemplate } = require("./pure/menu-template");
   const { triggerFor } = require("./pure/clock");
   const { createLog } = require("./log");
@@ -48,11 +49,18 @@ function run() {
   const { installPermissions } = require("./permissions");
   const { createClock } = require("./usable");
   const { LeaveQuestion } = require("./leave-question");
-  const { quitQuestions } = require("./pure/quit-order");
+  const { quitQuestions, lanesAtStake, agentsQuestion } = require("./pure/quit-order");
+  const { readSettings, writeSettings } = require("./app-settings");
+  const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem, SETTINGS_PANE } = require("./pure/login");
+  const { trayTemplate, boardStateAfter } = require("./pure/tray-menu");
 
   const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT
   const UNLOAD_WAIT_MS = 1500;      // root S3: UNLOAD_WAIT
   const SHOW_AFTER_MS = 1000;
+  const STATE_ASK_MS = 1500;        // the agents question's read of /state; a board that is slower asks nothing
+  // the activate macOS may send as it opens the app at login is not a person's
+  // click, so the window it would show stays closed this long after launch
+  const LOGIN_ACTIVATE_MS = 3000;
   const testRun = !!process.env.FACILITATOR_APP_PROFILE;
   // a test run never makes the app the active one or takes the keyboard focus,
   // unless it asks to (FACILITATOR_APP_FOREGROUND=1): someone else is using the Mac
@@ -68,8 +76,15 @@ function run() {
   let baked = null;
   try { baked = bakedText ? JSON.parse(bakedText) : null; } catch (e) { baked = null; }
   const config = resolveConfig(process.env, baked);
-  const origin = config.error ? null : originOf(config.port);
+  // the board's address: one live value, set again from each ready, since the guard
+  // may move the board to a free pair (as facilitator run does), and read at use
+  // everywhere through boardOrigin
+  let origin = config.error ? null : originOf(config.port);
+  const boardOrigin = () => origin;
   const runConfig = config.error ? null : readRunConfig(config.folder);
+  // the bundle a packaged app runs from, which the guard writes into the record the
+  // CLI reads (data/desktop-app.json)
+  const bundle = app.isPackaged ? path.resolve(process.execPath, "..", "..", "..") : null;
 
   log({ kind: "launch", pid: process.pid, engine: "electron", version: app.getVersion(),
         electron: process.versions.electron, chrome: process.versions.chrome, packaged: app.isPackaged,
@@ -82,8 +97,18 @@ function run() {
   let terminalShown = false;
   let lastFullScreen = false;
   let quitConfirmed = false;        // the terminal's question before quit was answered Terminate
+  let agentsConfirmed = false;      // the agents question was answered Quit, or had nothing to ask
   let quitAsking = false;
-  let quitStart = "menu";           // how the quit started: menu (any of the app's own) or signal
+  let quitStart = "menu";           // how the quit started (src/pure/quit-order.js)
+  let lastQuitQuestion = null;      // the agents question last asked, for a test run to read
+  const settingsFile = path.join(app.getPath("userData"), "app-settings.json");
+  const settings = readSettings(settingsFile);
+  // a test run is answered through its test channel, never by a sheet
+  const quitAnswers = testRun ? [] : null;
+  let boardState = { state: "starting", port: config.error ? null : config.port };   // for the menu bar item
+  let tray = null;
+  let startedHidden = false;        // macOS opened the app at login: no window until asked
+  let readyAt = 0;
   let leave = null;                 // the page's "Leave site?" (leave-question.js)
   let leaving = false;              // the app's own load of another address, for the question's why
   let guard = null;
@@ -97,13 +122,57 @@ function run() {
 
   const win = () => boardWindow && boardWindow.win;
 
+  function loginSettingsNow() {
+    try { return app.getLoginItemSettings(); } catch (e) { return {}; }
+  }
+
+  // Open at Login, from the app menu or the menu bar item: only the person's own
+  // copy registers with macOS (pure/login.js); while macOS waits for approval the
+  // item opens the Login Items pane instead
+  function toggleLogin() {
+    const item = loginItem(loginSettingsNow(), profile.kind);
+    if (item.action === "settings") {
+      require("electron").shell.openExternal(SETTINGS_PANE).catch(() => {});
+      log({ kind: "login-item", event: "settings" });
+    } else if (item.action === "skip") {
+      log({ kind: "login-item", event: "skipped" });
+    } else {
+      app.setLoginItemSettings({ openAtLogin: !item.checked });
+      settings.loginTurnedOn = true;
+      writeSettings(settingsFile, settings);
+      log({ kind: "login-item", event: item.checked ? "off" : "on" });
+    }
+    setMenu(lastFullScreen);
+    updateTray();
+  }
+
+  // the menu bar item's menu, built again from the board's state and the login setting
+  function updateTray() {
+    if (!tray) return;
+    tray.update(trayTemplate({
+      board: boardState,
+      login: loginItem(loginSettingsNow(), profile.kind),
+      on: {
+        open: () => {
+          if (!boardWindow || !boardWindow.alive()) return;
+          boardWindow.reopen("tray");
+          if (!background) app.focus({ steal: true });
+        },
+        login: toggleLogin,
+        quit: () => app.quit(),
+      },
+    }));
+  }
+
   function setMenu(fullScreen) {
     lastFullScreen = fullScreen;
     Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate({
       appName: app.name,
       fullScreen,
       terminalShown,
+      login: loginItem(loginSettingsNow(), profile.kind),
       on: {
+        login: toggleLogin,
         terminal: name => { if (terminal) terminal.command(name); },
         zoom: direction => boardWindow && boardWindow.zoom(direction),
         board: () => { if (origin && boardWindow.alive()) load(origin + "/"); },
@@ -136,20 +205,40 @@ function run() {
 
   // the guard's events (root S3 to S6); the page's own banner covers a lost board.
   // over a board that has loaded, a ready takes the status view away, whether it
-  // shows a refusal or the "Starting the board" that Try again put up
+  // shows a refusal or the "Starting the board" that Try again put up. a ready on
+  // another address than the page's (the board moved) loads the board there, where
+  // the page's own question about unsaved file work is asked as for any load.
+  // quit-asked is facilitator stop asking the app to quit
   function onGuardEvent(event) {
     if (hooks) hooks.note({ event: event.event, mode: event.mode, reason: event.reason });
+    const before = boardState;
+    boardState = boardStateAfter(boardState, event);
+    if (boardState !== before) updateTray();
     if (event.event === "ready") {
+      const now = originFromReady(event.url);
+      const moved = !!now && now !== origin;
+      if (moved) {
+        origin = now;
+        log({ kind: "window", event: "address", port: Number(now.split(":").pop()) });
+      }
       if (!boardRequested) {
         if (status.state === "error") status.show("starting", "Starting the board");
         loadBoard();
-      } else if (!boardCommitted) {
+      } else if (!boardCommitted || moved) {
+        if (status.state === "error") status.show("starting", "Starting the board");
         loadBoard();
       } else if (status.state !== "none") {
         status.hide();
       }
+    } else if (event.event === "moved") {
+      log({ kind: "board", event: "moved", from: event.from, to: event.to, why: event.why });
+    } else if (event.event === "quit-asked") {
+      log({ kind: "quit", stage: "asked" });
+      if (quitState === "running") quitStart = "quit-asked";
+      app.quit();
     } else if (event.event === "refused") {
-      status.show("error", event.text || "The board could not start.", () => guard.retry());
+      status.show("error", event.text || "The board could not start.", () => guard.retry(),
+                  event.reason === "board-stopped" ? "Start the board" : "Try again");
     }
   }
 
@@ -169,7 +258,8 @@ function run() {
     if (guard && guard.alive()) return;
     guard = new GuardClient({
       argv: [path.join(config.folder, "data", ".venv", "bin", "python3"), guardScript,
-             "--checkout", config.folder, "--port", String(config.port), "--engine", "electron"],
+             "--checkout", config.folder, "--port", String(config.port), "--engine", "electron",
+             ...guardFlags(process.env, bundle)],
       cwd: config.folder,
       env: { ...process.env, ...config.env },
       log,
@@ -215,6 +305,10 @@ function run() {
   app.on("window-all-closed", () => { /* closing hides; the app stays until quit */ });
 
   app.on("activate", () => {
+    if (startedHidden && Date.now() - readyAt < LOGIN_ACTIVATE_MS) {
+      log({ kind: "window", event: "activate-at-login" });
+      return;
+    }
     if (boardWindow && boardWindow.needsReopen()) boardWindow.reopen("activate");
   });
 
@@ -239,12 +333,58 @@ function run() {
   function keepRunning(why) {
     quitState = "running";
     quitConfirmed = false;
+    agentsConfirmed = false;
     quitStart = "menu";
     log({ kind: "quit", stage: "kept", why });
   }
 
+  // "Quit Facilitator?" while an agent listens on a project or holds a card of it:
+  // Quit stops the board for them all, and they do not come back by themselves.
+  // true to go on quitting. the board's /state is read with a short wait; a board
+  // that does not answer in time, or names none, asks nothing. "Don't ask again"
+  // is kept in the profile
+  async function askAgents() {
+    let state = null;
+    if (origin) {
+      try {
+        const got = await fetch(origin + "/state", { signal: AbortSignal.timeout(STATE_ASK_MS) });
+        state = await got.json();
+      } catch (e) {
+        state = null;
+      }
+    }
+    const lanes = lanesAtStake(state);
+    if (!lanes) return true;
+    const words = agentsQuestion(lanes);
+    let answer;
+    let dontAsk = false;
+    if (quitAnswers) {
+      const next = quitAnswers.shift();
+      answer = next ? next.answer : "cancel";
+      dontAsk = !!(next && next.dontAsk);
+    } else {
+      const { dialog } = require("electron");
+      if (boardWindow && boardWindow.alive() && !win().isVisible()) boardWindow.reopen("quit");
+      const options = { type: "question", message: words.message, detail: words.detail, buttons: words.buttons,
+                        defaultId: 0, cancelId: 1, noLink: true, checkboxLabel: words.checkboxLabel,
+                        checkboxChecked: false };
+      const got = boardWindow && boardWindow.alive() ? await dialog.showMessageBox(win(), options)
+                                                     : await dialog.showMessageBox(options);
+      answer = got.response === 0 ? "quit" : "cancel";
+      dontAsk = !!got.checkboxChecked;
+    }
+    if (dontAsk) {
+      settings.askBeforeQuit = false;
+      writeSettings(settingsFile, settings);
+    }
+    lastQuitQuestion = { lanes, answer, dontAsk, t: Date.now() };
+    log({ kind: "quit", stage: "agents", lanes, answer, dont_ask: dontAsk || undefined });
+    return answer === "quit";
+  }
+
   // quit (root S12, src/pure/quit-order.js): while a terminal shell has a job running
-  // the app asks first, as Terminal.app does; then a blank page for at most
+  // the app asks first, as Terminal.app does; then, from the app's own Quit while an
+  // agent listens, whether to stop the board for them (askAgents); then a blank page for at most
   // UNLOAD_WAIT, which is where the page's own "Leave site?" is asked; then, with the
   // page gone, the shells are ended and the guard told to quit, and its bye awaited,
   // all within APP_QUIT_WAIT; nothing else waits. the blank page is also what lets the
@@ -266,6 +406,24 @@ function run() {
         quitConfirmed = true;
         app.quit();
       }, () => { quitAsking = false; });
+      return;
+    }
+    if (quitState === "running" && asks.agents && !agentsConfirmed && settings.askBeforeQuit !== false) {
+      if (quitAsking) return;
+      quitAsking = true;
+      askAgents().then(ok => {
+        quitAsking = false;
+        if (!ok) {
+          keepRunning("agents");
+          return;
+        }
+        agentsConfirmed = true;
+        app.quit();
+      }, () => {
+        quitAsking = false;
+        agentsConfirmed = true;
+        app.quit();
+      });
       return;
     }
     if (quitState === "quitting") return;
@@ -311,8 +469,11 @@ function run() {
     return { kept: false };
   }
 
-  // whatever ended the app, its shells are told to hang up
-  app.on("will-quit", () => { if (terminal) terminal.endAllNow(); });
+  // whatever ended the app, its shells are told to hang up and its menu bar item goes
+  app.on("will-quit", () => {
+    if (terminal) terminal.endAllNow();
+    if (tray) tray.destroy();
+  });
 
   // a signal is someone's own word to end the app, so neither the terminal nor the
   // page asks, as a Mac app sent one does not; the quit sequence is the same.
@@ -363,17 +524,37 @@ function run() {
 
   app.whenReady().then(() => {
     takeSignals();
-    if (origin) installPermissions(session.defaultSession, origin);
+    // the Mac logging out, restarting or shutting down: its quit comes next, and asks
+    // no agents question, so it never holds that up
+    require("electron").powerMonitor.on("shutdown", () => {
+      log({ kind: "quit", stage: "shutdown" });
+      if (quitState === "running") quitStart = "shutdown";
+    });
+    readyAt = Date.now();
+    // Open at Login (C1): the person's own copy turns it on once, at its first launch;
+    // nothing else registers. a launch macOS made at login starts with no window
+    if (turnOnAtFirstLaunch(profile.kind, settings)) {
+      app.setLoginItemSettings({ openAtLogin: true });
+      settings.loginTurnedOn = true;
+      writeSettings(settingsFile, settings);
+      log({ kind: "login-item", event: "on", why: "first-launch" });
+    } else if (!mayRegister(profile.kind)) {
+      log({ kind: "login-item", event: "skipped" });
+    }
+    startedHidden = openedAtLogin(loginSettingsNow(), process.env, testRun);
+    if (startedHidden) log({ kind: "window", event: "opened-at-login" });
+    if (origin) installPermissions(session.defaultSession, boardOrigin);
     setMenu(false);
     boardWindow = new BoardWindow({
       stateFile: path.join(app.getPath("userData"), "window-state.json"),
       title: app.name,
-      origin: origin || "http://127.0.0.1:0",
+      origin: boardOrigin,
       log,
       onFullScreenChange: fullScreen => setMenu(fullScreen),
       onReopen: () => clock.start("reopen"),
       firstFullScreen: firstFullScreen(runConfig),
       background,
+      startHidden: startedHidden,
     });
     const w = boardWindow.create();
     if (testRun) w.on("focus", () => { focusSeen.windowFocus += 1; });
@@ -388,7 +569,7 @@ function run() {
     status = new StatusView(w);
     findBar = new FindBar(w, { log, focus: !background });
     terminal = new TerminalPanel(w, {
-      origin: origin || "http://127.0.0.1:0",
+      origin: () => origin || "http://127.0.0.1:0",
       log,
       stateFile: path.join(app.getPath("userData"), "terminal-state.json"),
       version: app.getVersion(),
@@ -415,14 +596,29 @@ function run() {
     });
     if (origin) {
       const openOutside = createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log });
-      wireBoard(w, { origin, openOutside, log, background });
-      wireDownloads(session.defaultSession, { origin, openOutside, log,
+      wireBoard(w, { origin: boardOrigin, openOutside, log, background });
+      wireDownloads(session.defaultSession, { origin: boardOrigin, openOutside, log,
                                               folder: process.env.FACILITATOR_APP_DOWNLOAD_DIR || "",
                                               isBoard: wc => !!wc && wc === w.webContents });
       wireBoardPage(w);
     }
     status.show("starting", "Starting the board").then(() => boardWindow.showFirst());
     setTimeout(() => boardWindow.showFirst(), SHOW_AFTER_MS);
+    // the menu bar item (C2): the board's mark beside the archive, or the shared build
+    // folder's in a development launch. a test run makes one only when asked, so
+    // agent runs never leave an icon on the menu bar
+    if (!testRun || process.env.FACILITATOR_APP_TRAY === "1") {
+      const image = app.isPackaged ? path.join(process.resourcesPath, "trayTemplate.png")
+                                   : path.join(shared, "build", "trayTemplate.png");
+      if (fs.existsSync(image)) {
+        const { BoardTray } = require("./tray");
+        tray = new BoardTray(image);
+        updateTray();
+        log({ kind: "tray", event: "shown" });
+      } else {
+        log({ kind: "tray", event: "no-image", level: "error" });
+      }
+    }
 
     if (testRun) {
       const { installTestHooks } = require("./test-hooks");
@@ -472,6 +668,23 @@ function run() {
           leave: ({ answer }) => {
             if (answer) leave.answers.push(answer);
             return { t: Date.now(), queued: leave.answers.length, count: leave.count, last: leave.last };
+          },
+          // an answer for the next "Quit Facilitator?" asked while agents listen, and
+          // the one asked last, with whether Don't ask again is kept
+          // the menu bar item's menu read back, and one of its items clicked through the
+          // menu object; the menu is never popped up
+          tray: ({ click }) => {
+            if (!tray) throw new Error("this run has no menu bar item");
+            if (click) tray.click(click);
+            return { t: Date.now(), items: tray.items() };
+          },
+          // the Open at Login item as the app menu shows it, and what macOS says
+          login: () => ({ t: Date.now(), item: loginItem(loginSettingsNow(), profile.kind), startedHidden,
+                          settings: loginSettingsNow() }),
+          "quit-question": ({ answer, dontAsk }) => {
+            if (answer) quitAnswers.push({ answer, dontAsk: !!dontAsk });
+            return { t: Date.now(), queued: quitAnswers.length, last: lastQuitQuestion,
+                     askBeforeQuit: settings.askBeforeQuit !== false };
           },
           window: ({ op, width, height }) => {
             const t = Date.now();

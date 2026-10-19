@@ -180,7 +180,7 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   // the one request the terminal makes is the board's own GET /state, for the lanes'
   // folders; the page makes none of its own
   const panel = fs.readFileSync(path.join(PROJECT, "src", "terminal-panel.js"), "utf8");
-  assert.deepEqual(panel.match(/fetch\(.*$/gm), ['fetch(this.origin + "/state", { signal: AbortSignal.timeout(STATE_WAIT_MS) });']);
+  assert.deepEqual(panel.match(/fetch\(.*$/gm), ['fetch(this.origin() + "/state", { signal: AbortSignal.timeout(STATE_WAIT_MS) });']);
   assert.ok(!/fetch\(/.test(fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.js"), "utf8")));
   // the board's server has no terminal route, and nothing under app/ changed on this
   // branch since the board it last took in

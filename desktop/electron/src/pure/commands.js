@@ -12,11 +12,14 @@
 // terminal drives the terminal panel as a person would (terminal-panel.js), and
 // answers its facts: the panel, its shells and the page's tabs. leave queues the
 // answer, leave or stay, for the page's next "Leave site?" (leave-question.js), and
-// answers the questions asked so far
+// answers the questions asked so far. quit-question queues quit or cancel, with
+// dontAsk, for the next "Quit Facilitator?" asked while agents listen
 const path = require("node:path");
 
 const VERBS = new Set(["probe", "close-window", "reopen", "reload", "quit-menu", "capture", "full-screen", "find",
-                       "window", "terminal", "leave"]);
+                       "window", "terminal", "leave", "quit-question", "tray", "login"]);
+// the menu bar item's items a test may click (pure/tray-menu.js)
+const TRAY_ITEMS = new Set(["tray-open", "tray-login", "tray-quit"]);
 const WINDOW_OPS = new Set(["minimize", "restore", "hide", "show", "size"]);
 const TERMINAL_OPS = new Set(["state", "open", "hide", "command", "type", "lines", "answer", "height", "jobs"]);
 const TERMINAL_COMMANDS = new Set(["toggle", "new-tab", "close-tab", "clear", "select-all", "next-tab",
@@ -93,6 +96,17 @@ function parseCommand(text) {
     if (c.answer === undefined) return { verb: "leave" };
     if (c.answer !== "leave" && c.answer !== "stay") return { error: "leave's answer is leave or stay" };
     return { verb: "leave", answer: c.answer };
+  }
+  if (c.do === "tray") {
+    if (c.click === undefined) return { verb: "tray" };
+    if (!TRAY_ITEMS.has(c.click)) return { error: "tray's click is " + [...TRAY_ITEMS].join(", ") };
+    return { verb: "tray", click: c.click };
+  }
+  if (c.do === "quit-question") {
+    if (c.answer === undefined) return { verb: "quit-question" };
+    if (c.answer !== "quit" && c.answer !== "cancel") return { error: "quit-question's answer is quit or cancel" };
+    if (c.dontAsk !== undefined && typeof c.dontAsk !== "boolean") return { error: "quit-question's dontAsk is true or false" };
+    return { verb: "quit-question", answer: c.answer, dontAsk: c.dontAsk === true };
   }
   return { verb: c.do };
 }

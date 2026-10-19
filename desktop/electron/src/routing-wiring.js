@@ -2,7 +2,8 @@
 // and navigations, the spotify popup (a child window that keeps its opener), and
 // downloads. every other web address opens outside: in the default browser, or, in
 // agent runs, as a line in FACILITATOR_APP_OPEN_LOG and nothing else. a log line says
-// a url's scheme and why, never its host
+// a url's scheme and why, never its host. origin is a function, the board's address
+// at the moment a verdict is asked, which a board moved to another pair changes
 const fs = require("node:fs");
 const { Menu, app, clipboard, shell } = require("electron");
 const { boardNavigation, boardNewWindow, popupNavigation, popupNewWindow, describe } = require("./pure/routing");
@@ -45,7 +46,7 @@ function wirePopup(popup, url, { origin, openOutside, log }) {
   log({ kind: "popup", event: "opened", why: "spotify" });
   const onNav = details => {
     if (!details.isMainFrame) return;
-    denyNavigation(details, popupNavigation(details.url, origin), openOutside, log, "popup-navigation");
+    denyNavigation(details, popupNavigation(details.url, origin()), openOutside, log, "popup-navigation");
   };
   wc.on("will-navigate", onNav);
   wc.on("will-redirect", onNav);
@@ -63,7 +64,7 @@ function wirePopup(popup, url, { origin, openOutside, log }) {
 function wireBoard(win, { origin, openOutside, log, background = false }) {
   const wc = win.webContents;
   wc.setWindowOpenHandler(details => {
-    const verdict = boardNewWindow(details.url, details.frameName, origin);
+    const verdict = boardNewWindow(details.url, details.frameName, origin());
     if (verdict.action === "popup")
       return { action: "allow", overrideBrowserWindowOptions: popupOptions(win, background) };
     if (verdict.action === "outside") openOutside(details.url, "new-window");
@@ -74,7 +75,7 @@ function wireBoard(win, { origin, openOutside, log, background = false }) {
   // and the narrow phone view in frames, and those load where they are
   const onNav = details => {
     if (!details.isMainFrame) return;
-    denyNavigation(details, boardNavigation(details.url, origin), openOutside, log, "navigation");
+    denyNavigation(details, boardNavigation(details.url, origin()), openOutside, log, "navigation");
   };
   wc.on("will-navigate", onNav);
   wc.on("will-redirect", onNav);
@@ -92,7 +93,7 @@ function wireDownloads(ses, { origin, openOutside, log, folder = "", isBoard = (
   ses.on("will-download", (event, item, wc) => {
     const url = item.getURL();
     const { scheme } = describe(url);
-    const verdict = downloadVerdict(url, origin, isBoard(wc));
+    const verdict = downloadVerdict(url, origin(), isBoard(wc));
     if (verdict.action === "save") {
       let target;
       try {

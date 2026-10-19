@@ -1,6 +1,6 @@
 {
   "name": "facilitator-electron",
-  "productName": "Facilitator Electron",
+  "productName": "Facilitator",
   "version": "0.2.461",
   "description": "The Facilitator board in a Mac app of its own, drawn by Electron.",
   "private": true,

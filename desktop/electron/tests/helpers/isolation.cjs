@@ -14,7 +14,7 @@ const INSIDE_FIXTURE = ["FACILITATOR_APP_PROFILE", "FACILITATOR_APP_OPEN_LOG", "
   "FACILITATOR_APP_PATH_PREFIX"];
 // the owner build's own profile folder, under the real home as the system reports
 // it (os.userInfo, unlike os.homedir, ignores HOME)
-const OWNER_PROFILE = path.join(os.userInfo().homedir, "Library", "Application Support", "Facilitator Electron");
+const OWNER_PROFILE = path.join(os.userInfo().homedir, "Library", "Application Support", "Facilitator");
 
 function real(p) {
   try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); }
