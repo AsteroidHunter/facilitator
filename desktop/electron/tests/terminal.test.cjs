@@ -341,6 +341,68 @@ test("SIGTERM with a job running quits without asking, and the shells and their 
   }
 });
 
+// a project made on one of the person's servers: its dir is a path on that server,
+// here one that also exists on this Mac (alpha's folder), which the shell must not
+// take. the record and the server are written into a stopped board, as the board
+// itself writes them (app/server.py _post_project, app/remote_link.py Store)
+test("a project whose folder is on a server: its shell runs in this Mac's home folder, and the page says so",
+  { timeout: 240000 }, async () => {
+    const info = makeFixture();
+    prepareHome(info);
+    let launched = null;
+    const out = (found.serverProject = {});
+    try {
+      launched = await hooked.launch(info);
+      await h.usable(info, "launch", launched.t0, 60000);
+      const first = await hooked.quit(info, launched);
+      launched = null;
+      assert.ok(first.gone && first.free, JSON.stringify(first));
+      const data = path.join(info.board, "data");
+      const saved = JSON.parse(fs.readFileSync(path.join(data, "state.json"), "utf8"));
+      saved.projects = [...(saved.projects || []),
+                        { id: "lab-work", name: "Lab work", dir: path.join(lanesOf(info), "alpha"), server: "lab" }];
+      fs.writeFileSync(path.join(data, "state.json"), JSON.stringify(saved));
+      fs.mkdirSync(path.join(data, "remote"), { mode: 0o700 });
+      fs.writeFileSync(path.join(data, "remote", "servers.json"), JSON.stringify({ servers: [
+        { id: "lab", name: "Lab", home: "/home/lab", top: "/home/lab", key: "a".repeat(64) }] }), { mode: 0o600 });
+
+      launched = await hooked.launch(info);
+      await h.usable(info, "launch", launched.t0, 60000);
+      await hooked.evaluate(info, `setTab("lab-work"), true`);
+      await h.waitFor(() => hooked.evaluate(info, "activeOwner"), v => v === "lab-work", 10000);
+      await terminal(info, { op: "open" });
+      const st = await h.waitFor(() => state(info), s => s.visible && s.sessions.length === 1 && s.page &&
+                                 s.page.shown === "lab-work" && activeTab(s, "lab-work") && activeTab(s, "lab-work").id !== null,
+                                 20000);
+      const shown = await run(info, "pwd; echo lab-$((6*7))", "lab-42");
+      out.session = st.sessions[0];
+      out.where = st.page.where;
+      out.group = lane(st, "lab-work");
+      out.lines = shown;
+      assert.equal(st.sessions[0].folder, info.env.HOME, "the shell's folder is this Mac's home folder");
+      assert.ok(shown.includes(info.env.HOME), JSON.stringify(shown));
+      assert.ok(!shown.includes(path.join(lanesOf(info), "alpha")), "the shell took the server's path");
+      assert.equal(out.group.server, "Lab");
+      assert.equal(out.where, "Lab work's folder is on Lab. This shell runs on this Mac.");
+      await snap(info, out, "4-server-project", "window");
+      // a project on this Mac shows no such line
+      await hooked.evaluate(info, `setTab("alpha"), true`);
+      const back = await h.waitFor(() => state(info), s => s.page.shown === "alpha", 10000);
+      assert.equal(back.page.where, "");
+      const log = h.logLines(info);
+      out.projectLines = log.filter(l => l.kind === "terminal" && l.event === "project");
+      assert.ok(out.projectLines.some(l => l.on_server === true));
+      assert.ok(!JSON.stringify(log).includes("/home/lab"), "the server's path in the log");
+      const q = await hooked.quit(info, launched);
+      assert.ok(q.gone && q.free, JSON.stringify(q));
+      launched = null;
+    } finally {
+      if (launched) await hooked.quit(info, launched).catch(() => null);
+      h.copyEvidence(info, "terminal-server-project");
+      removeFixture(info);
+    }
+  });
+
 test("with the driver: only the terminal's page reaches the shells, its keys reach the terminal, copy and paste are xterm's",
   { timeout: 240000 }, async () => {
     const info = makeFixture();

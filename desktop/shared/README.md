@@ -426,7 +426,7 @@ The engine loads `terminal.html` from files beside its app and defines
 
 | Call | What the engine does |
 | --- | --- |
-| `start({lane, cols, rows})` | starts a shell in that lane's folder (the engine resolves the folder from the board's own `GET /state` `pwds`, never from the page) and answers `{id, lane, folder, shell}` |
+| `start({lane, cols, rows})` | starts a shell in that lane's folder (the engine resolves the folder from the board's own `GET /state` `pwds`, never from the page; a project whose folder is on a server starts in this Mac's home folder) and answers `{id, lane, folder, shell}` |
 | `write(id, text)` | types into that shell |
 | `resize(id, cols, rows)` | resizes its pseudo terminal |
 | `close(id)` | ends it (SIGHUP), asking first when a job runs in it; answers `true`, or `false` when the person keeps it |
@@ -436,8 +436,13 @@ The engine loads `terminal.html` from files beside its app and defines
 | `on(listener)` | one listener for every message below |
 
 Messages to the page: `{type: "data", id, data}`, `{type: "exit", id, code, signal}`,
-`{type: "project", lane, name, folder, visible}` (the board's shown lane, sent when it
-changes and whenever the panel shows; `visible` starts the lane's first shell),
+`{type: "project", lane, name, folder, server, visible}` (the board's shown lane, sent
+when it changes and whenever the panel shows; `visible` starts the lane's first shell;
+`server`, only for a project made on one of the person's servers, is that server's
+name from `/state`'s `remote`: the project's `dir` is a path on that server, which the
+board never follows on this Mac, so `folder` is this Mac's home folder, the page shows
+"<project>'s folder is on <server>. This shell runs on this Mac." above the tabs'
+screens, and nothing logs in to the server),
 `{type: "title", id, process}` (the shell's foreground process) and
 `{type: "command", name}` with a name from `keys.js`, `shown` (the panel was just
 shown: the shown lane gets a shell if it has none, and the active tab is fitted and

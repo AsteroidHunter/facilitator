@@ -2,7 +2,9 @@
 // project, each drawn by xterm.js. it speaks only to window.facilitatorTerminal, the
 // bridge its engine provides before this script runs (desktop/shared/README.md, The
 // terminal); it starts nothing itself and reaches no server. the engine tells it
-// which project is shown, and the page keeps that project's tabs on screen
+// which project is shown, and the page keeps that project's tabs on screen. a
+// project whose folder is on one of the person's servers gets a line saying so: its
+// shells run on this Mac
 (() => {
   "use strict";
   const bridge = window.facilitatorTerminal;
@@ -26,7 +28,8 @@
 
   const tabsEl = document.getElementById("tabs");
   const screens = document.getElementById("screens");
-  const groups = new Map();   // lane -> { lane, name, folder, tabs, active }
+  const where = document.getElementById("where");
+  const groups = new Map();   // lane -> { lane, name, folder, server, tabs, active }
   const byId = new Map();     // shell id -> tab
   const early = new Map();    // shell id -> output that came before its start was answered
   let shown = null;           // the lane on screen
@@ -65,10 +68,15 @@
   function groupFor(lane) {
     let g = groups.get(lane);
     if (!g) {
-      g = { lane, name: lane, folder: "", tabs: [], active: null };
+      g = { lane, name: lane, folder: "", server: "", tabs: [], active: null };
       groups.set(lane, g);
     }
     return g;
+  }
+
+  // the shown project's line: where its folder is, when that is a server
+  function whereLine(g) {
+    return g && g.server ? `${g.name}'s folder is on ${g.server}. This shell runs on this Mac.` : "";
   }
 
   function activeTab() {
@@ -111,6 +119,12 @@
     const want = g ? g.tabs.map(t => t.button || makeButton(t)) : [];
     tabsEl.replaceChildren(...want);
     if (g) for (const t of g.tabs) t.button.setAttribute("aria-selected", String(t === g.active));
+    const line = whereLine(g);
+    if (where.textContent !== line) where.textContent = line;
+    if (where.hidden !== !line) {
+      where.hidden = !line;
+      refit(activeTab());
+    }
   }
 
   // the cols and rows that fit, told to the shell when they change
@@ -162,6 +176,7 @@
     const g = groupFor(project.lane);
     g.name = project.name || project.lane;
     if (project.folder) g.folder = project.folder;
+    g.server = typeof project.server === "string" ? project.server : "";
     shown = project.lane;
     for (const el of screens.querySelectorAll(".screen")) el.classList.remove("shown");
     if (g.active) {
@@ -407,8 +422,9 @@
   window.facilitatorTerminalPage = {
     state: () => ({
       shown, fontSize, fontFamily, viewport: [innerWidth, innerHeight], visibility: document.visibilityState,
+      where: where.hidden ? "" : where.textContent,
       groups: [...groups.values()].map(g => ({
-        lane: g.lane, name: g.name, folder: g.folder,
+        lane: g.lane, name: g.name, folder: g.folder, server: g.server,
         tabs: g.tabs.map(t => ({ id: t.id, folder: t.folder, process: t.process, active: t === g.active,
                                  ended: t.ended, cols: t.term ? t.term.cols : 0, rows: t.term ? t.term.rows : 0 })),
       })),

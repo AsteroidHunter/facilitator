@@ -30,6 +30,9 @@ body{display:flex; flex-direction:column; font:12px/1 var(--sans); -webkit-user-
               color:var(--sub); font:15px/1 var(--sans); padding:0}
 #bar > button:hover{color:var(--ink); background:var(--paper)}
 #hide{font-size:13px}
+#where{flex:none; padding:6px 10px; border-bottom:1px solid var(--line); color:var(--sub); white-space:nowrap;
+       overflow:hidden; text-overflow:ellipsis}
+#where[hidden]{display:none}
 #screens{flex:1; min-height:0; position:relative}
 .screen{position:absolute; inset:6px 4px 4px 10px; display:none}
 .screen.shown{display:block}

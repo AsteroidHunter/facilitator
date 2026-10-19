@@ -4,16 +4,19 @@
 // every message between them and the page goes over electron's own ipc and is taken
 // only from this view: no port, no route, nothing on the board's server. the panel
 // follows the project the board shows, read from the board page once a second while
-// the panel shows, and takes that project's folder from the board's own /state.
+// the panel shows, and takes that project's folder from the board's own /state; a
+// project whose folder is on a server gets a shell in this Mac's home folder.
 // the terminal's keys are taken before the page or the menu sees them, so the menu's
 // Command+W, which closes the window, never closes it from the terminal
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { WebContentsView, app, dialog, ipcMain, shell } = require("electron");
 const { Shells } = require("./shells");
 const { PAPER } = require("./pure/window-options");
 const { panelBounds, panelHeight, dragged, parsePanelState } = require("./pure/panel");
 const { describeJobs } = require("./pure/jobs");
+const { readLanes, projectFor } = require("./pure/projects");
 
 // beside the archive in a packaged app, as the status page is (status-view.js); the
 // key table is the page's own, read here too
@@ -185,19 +188,16 @@ class TerminalPanel {
   }
 
   // the board's lanes and their folders, from its own /state: the checkout for the
-  // built-in lanes, run.config.json's lanes, and the projects it keeps
+  // built-in lanes, run.config.json's lanes, and the projects it keeps, with the
+  // server a project's folder is on (pure/projects.js)
   async folders(fresh) {
     if (this.known && !fresh) return this.known;
     try {
       const got = await fetch(this.origin + "/state", { signal: AbortSignal.timeout(STATE_WAIT_MS) });
-      const state = await got.json();
-      const names = {};
-      for (const p of Array.isArray(state.projects) ? state.projects : [])
-        if (p && typeof p.id === "string") names[p.id] = typeof p.name === "string" && p.name ? p.name : p.id;
-      this.known = { pwds: state.pwds && typeof state.pwds === "object" ? state.pwds : {}, names };
+      this.known = readLanes(await got.json());
     } catch (e) {
       this.log({ kind: "terminal", event: "folders-unread", level: "error" });
-      if (!this.known) return { pwds: {}, names: {} };
+      if (!this.known) return readLanes({});
     }
     return this.known;
   }
@@ -205,8 +205,7 @@ class TerminalPanel {
   async project(lane, fresh) {
     let known = await this.folders(fresh);
     if (!fresh && !(lane in known.pwds)) known = await this.folders(true);
-    const folder = typeof known.pwds[lane] === "string" ? known.pwds[lane] : "";
-    return { lane, name: known.names[lane] || lane, folder };
+    return projectFor(known, lane, os.homedir());
   }
 
   async readLane() {
@@ -231,7 +230,8 @@ class TerminalPanel {
         this.lane = lane;
         const project = await this.project(lane, true);
         this.send({ type: "project", ...project, visible: this.visible });
-        this.log({ kind: "terminal", event: "project", folder_known: !!project.folder });
+        this.log({ kind: "terminal", event: "project", folder_known: !!project.folder,
+                   on_server: project.server ? true : undefined });
       }
       for (const t of this.shells.titles()) this.send({ type: "title", ...t });
     } finally {

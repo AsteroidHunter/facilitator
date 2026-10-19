@@ -13,6 +13,7 @@ const { loginShell, shellArgs, shellEnv, langFor, FALLBACK_SHELL } = require("..
 const { parsePs, jobsUnder, describeJobs, commandName } = require("../../src/pure/jobs");
 const { panelBounds, panelHeight, dragged, parsePanelState, MIN_HEIGHT, BOARD_LEFT } = require("../../src/pure/panel");
 const { parseCommand } = require("../../src/pure/commands");
+const { readLanes, projectFor } = require("../../src/pure/projects");
 
 const PROJECT = path.resolve(__dirname, "..", "..");
 const WORKTREE = path.resolve(PROJECT, "..", "..");
@@ -107,6 +108,28 @@ test("a running job is any process under the shell but screen and tmux", () => {
   assert.equal(describeJobs([{ lane: "alpha", names: ["sleep"] }], false), "sleep");
 });
 
+test("a project whose folder is on a server gets a shell in this Mac's home folder, and its message names the server", () => {
+  const os = require("node:os");
+  // the server project's dir is a folder that exists on this Mac too: it must not be used
+  const here = os.tmpdir();
+  const state = {
+    pwds: { facilitator: "/Users/x/facilitator", alpha: "/Users/x/alpha", lab: here, gone: "/srv/gone" },
+    projects: [{ id: "alpha", name: "Alpha", dir: "/Users/x/alpha" },
+               { id: "lab", name: "Lab work", dir: here, server: "lab-1" },
+               { id: "gone", name: "Gone", dir: "/srv/gone", server: "unknown-server" }],
+    remote: { servers: { "lab-1": { name: "Lab box", up: true, faded: false } } },
+  };
+  const lanes = readLanes(state);
+  assert.deepEqual(projectFor(lanes, "lab", "/Users/fake"),
+                   { lane: "lab", name: "Lab work", folder: "/Users/fake", server: "Lab box" });
+  assert.deepEqual(projectFor(lanes, "gone", "/Users/fake"),
+                   { lane: "gone", name: "Gone", folder: "/Users/fake", server: "unknown-server" });
+  assert.deepEqual(projectFor(lanes, "alpha", "/Users/fake"), { lane: "alpha", name: "Alpha", folder: "/Users/x/alpha" });
+  assert.deepEqual(projectFor(lanes, "facilitator", "/Users/fake"),
+                   { lane: "facilitator", name: "facilitator", folder: "/Users/x/facilitator" });
+  assert.deepEqual(projectFor(readLanes(null), "alpha", "/h"), { lane: "alpha", name: "alpha", folder: "" });
+});
+
 test("the panel lies across the bottom, between a few lines and the window less a strip of board", () => {
   assert.deepEqual(panelBounds([1000, 900], null), { x: 0, y: 540, width: 1000, height: 360 });
   assert.deepEqual(panelBounds([1200, 900], 500), { x: 0, y: 400, width: 1200, height: 500 });
@@ -146,7 +169,7 @@ test("the test channel's terminal verb, the window's size and the terminal's cap
 
 test("no terminal file opens a port, serves a page or names a route; the board's files are the board's", () => {
   const files = [path.join(PROJECT, "src", "terminal-panel.js"), path.join(PROJECT, "src", "shells.js"),
-                 path.join(PROJECT, "src", "terminal", "terminal-preload.js"),
+                 path.join(PROJECT, "src", "terminal", "terminal-preload.js"), path.join(PROJECT, "src", "pure", "projects.js"),
                  ...["terminal.js", "keys.js", "terminal.html"].map(n => path.join(SHARED_TERMINAL, n))];
   const forbidden = [/createServer/, /\.listen\(/, /require\(["'](node:)?(http|https|net|dgram|http2|tls)["']\)/,
                      /WebSocket/, /EventSource/, /XMLHttpRequest/, /protocol\.handle/, /registerFileProtocol/];
