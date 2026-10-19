@@ -52,10 +52,23 @@ first), and the build sets it in the bundle.
   SIGKILL after 2 s), and a SIGTERM or SIGINT sent to the app quits it without
   asking, as a Mac app sent one does. The shells live in the main process and speak to the page
   only over Electron's IPC from that one view: no port, no route, nothing on the
-  board's server; the folders come from the board's own `GET /state` `pwds`.
+  board's server; the folders come from the board's own `GET /state` `pwds`. A
+  project made on one of your servers keeps a folder on that server, so its shells
+  run in this Mac's home folder, under a line saying where the project's folder is;
+  the app never logs in to the server.
+- The page's own question before it is left with unsaved work in the file
+  navigator's editor: a reload, View > Board or Page view, and Quit ask "Leave
+  site? Changes you made may not be saved." with Leave and Cancel, as Chrome asks.
+  Cancel keeps the page and its words, and at Quit keeps everything running (the
+  shells, the board). The question is a sheet that holds the app until it is
+  answered. Closing the window (Command+W) only hides it and keeps the page, so it
+  asks nothing; a SIGTERM or SIGINT leaves without asking.
 - Edit > Find (Command+F, which the board leaves to the browser): a small field over
   the window's top right corner; Return and Shift+Return step through the matches,
-  since the board keeps Command+G; Escape closes it.
+  since the board keeps Command+G; Escape closes it. The board's own card search has
+  no key (its magnifier opens it), so Command+F stays Find in page, as in Chrome, and
+  the search panel, the links sheet and the folder picker leave Command+F and J to
+  the app.
 - A download the board makes itself (the token chart's picture, a `blob:` address)
   is saved into the Downloads folder under Chrome's " (1)" numbering; a web download
   goes to the default browser. macOS may ask once before an app writes there.
