@@ -1,7 +1,9 @@
 """The board guard's cases G1 to G20 (root plan, Testing Strategy), G21 to G28 for
 what the board learned since: its folder layout, a stop someone asked for, a board
-on another pair, its own log folder and level, and the phone link; and G29 for the
-fixture's own promise that nothing in it opens or asks Chrome.
+on another pair, its own log folder and level, and the phone link; G29 for the
+fixture's own promise that nothing in it opens or asks Chrome; and G30 to G38 for
+the app owning the board (--own-board, --may-move): adoption and a stop at Quit,
+the app's death, restart and stop through signals, the record, and moves.
 
 Each case builds its own fixture board on a free port pair (never 8877), starts the
 guard the way an app does, reads its events, and removes the fixture afterwards.
@@ -102,13 +104,13 @@ class GuardRun:
     the guard script, the S3 arguments, and exactly the fixture's launch environment
     (or the one a case gives it)."""
 
-    def __init__(self, info, engine="electron", env=None):
+    def __init__(self, info, engine="electron", env=None, flags=()):
         self.info = info
         env = json.loads(Path(info["env_file"]).read_text()) if env is None else env
         board = Path(info["board"])
         self.proc = subprocess.Popen(
             [python_of(info), str(GUARD), "--checkout", str(board),
-             "--port", str(info["port"]), "--engine", engine],
+             "--port", str(info["port"]), "--engine", engine, *flags],
             cwd=str(board), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE)
         self.events = []
@@ -235,8 +237,8 @@ class Case(unittest.TestCase):
         self.infos.append(info)
         return info
 
-    def guard(self, info, env=None):
-        run = GuardRun(info, env=env)
+    def guard(self, info, env=None, flags=()):
+        run = GuardRun(info, env=env, flags=flags)
         self.guards.append(run)
         return run
 
@@ -251,6 +253,11 @@ class Case(unittest.TestCase):
         target = guard_module.ere_escape(str(Path(info["board"]) / "app" / "server.py"))
         seen = subprocess.run(["/usr/bin/pgrep", "-f", target], capture_output=True, text=True)
         return [int(w) for w in seen.stdout.split() if w.isdigit() and cli.server_identity(int(w))]
+
+    def record(self, info):
+        """The board's data/desktop-app.json, read back, with its mode."""
+        path = Path(info["board"]) / "data" / guard_module.RECORD
+        return json.loads(path.read_text()), path.stat().st_mode & 0o777
 
     def server_log(self, info):
         logs = Path(info["fixture"]) / "logs"
@@ -277,8 +284,8 @@ class Case(unittest.TestCase):
         self.assertEqual(last["kind"], "stop")
         self.assertEqual(last["reason"], "SIGTERM")
 
-    def owned(self, info, env=None):
-        run = self.guard(info, env=env)
+    def owned(self, info, env=None, flags=()):
+        run = self.guard(info, env=env, flags=flags)
         run.wait_event("hello", 5, protocol=1)
         _, starting = run.wait_event("starting", 10)
         self.pids.append(starting["pid"])
@@ -304,9 +311,12 @@ class Case(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout.strip().splitlines()[-1])
 
-    def cli_launch(self, info):
+    def cli_launch(self, info, port=None, env=None):
         """A server started through the fixture CLI's own ensure_server, as
-        app/tests/cli-launch.test.cjs does; returns its pid."""
+        app/tests/cli-launch.test.cjs does; returns its pid. The CLI runs in a
+        python of its own, so the server is never this process's child, and a
+        stop of it is seen whole (no zombie left for this process to reap)."""
+        port = info["port"] if port is None else port
         started = self.run_cli(info, [
             "started = {}",
             "real_popen = cli.subprocess.Popen",
@@ -315,9 +325,9 @@ class Case(unittest.TestCase):
             "    started['pid'] = child.pid",
             "    return child",
             "cli.subprocess.Popen = popen",
-            f"cli.ensure_server({info['port']}, False)",
+            f"cli.ensure_server({port}, False)",
             "print(json.dumps(started))",
-        ])
+        ], env=env)
         self.pids.append(started["pid"])
         return started["pid"]
 
@@ -754,29 +764,70 @@ class BoardGuardCases(Case):
         self.expect_graceful_stop(info, run, ready["pid"])
 
     def test_g20_stderr_drained(self):
+        # the server's standard error is a private file of the guard's (B2), so a
+        # server can write there whether the guard is reading or long gone: 1 MB
+        # while the guard runs and 1 MB after it has gone, and it keeps answering.
+        # the error page's text is the file's tail, and the file goes once the guard
+        # is done with that server
         info = self.fixture()
-        flooded = Path(info["board"]) / "flooded.txt"
+        board = Path(info["board"])
+        err = guard_module.server_error_file(info["port"])
+        flooded, again, again_done = board / "flooded.txt", board / "again.txt", board / "again-done.txt"
         after = "\n".join([
             "def stop(signum, frame):",
             "    sys.stderr.write('stand-in stopping: tail marker\\n'); sys.stderr.flush(); os._exit(3)",
             "signal.signal(signal.SIGTERM, stop)",
             "line = ('x' * 1023 + '\\n').encode()",
-            "for _ in range(1024):",
-            "    sys.stderr.buffer.write(line)",
-            "sys.stderr.buffer.flush()",
+            "def flood():",
+            "    for _ in range(1024):",
+            "        sys.stderr.buffer.write(line)",
+            "    sys.stderr.buffer.flush()",
+            "flood()",
             f"open({str(flooded)!r}, 'w').write('done')",
+            f"while not os.path.exists({str(again)!r}):",
+            "    time.sleep(0.1)",
+            "flood()",
+            f"open({str(again_done)!r}, 'w').write('done')",
         ])
+        # a server that ends while starting: its words come from the file's tail
         self.standin(info, STANDIN_BOARD_HTTP.format(prelude="", body='{"stand-in": True}', after=after))
-        run = self.guard(info)
+        run = self.guard(info, flags=("--own-board",))
         _, starting = run.wait_event("starting", 10)
         pid = starting["pid"]
         self.pids.append(pid)
         self.assertTrue(wait_until(flooded.exists, 10), "the 1 MB write to standard error did not finish")
         self.assertIsNotNone(get_state(info["port"]), "the stand-in stopped answering after the write")
+        self.assertTrue(err.exists())
+        self.assertEqual(err.stat().st_mode & 0o777, 0o600)
         os.kill(pid, signal.SIGTERM)
         _, refused = run.wait_event("refused", 10, reason="server-exited")
         self.assertLessEqual(len(refused["text"].encode()), 4096)
         self.assertIn("tail marker", refused["text"])
+        run.send("quit")
+        run.wait_event("bye", 5)
+        self.assertFalse(err.exists(), "the error file outlived its server")
+        logs = "".join(p.read_text() for p in (Path(info["fixture"]) / "logs").glob("*.log"))
+        self.assertNotIn("tail marker", logs, "the server's standard error reached a log")
+
+        # a server that outlives its guard writes on, and a later guard stops it
+        flooded.unlink()
+        self.standin(info, STANDIN_BOARD_HTTP.format(prelude="", body=BOARD_BODY, after=after))
+        run, pid = self.owned(info, flags=("--own-board",))
+        self.assertTrue(wait_until(flooded.exists, 10))
+        run.close_input()
+        self.assertEqual(run.wait_exit(10), 0)
+        self.assertTrue(pid_alive(pid), "the server went with its guard")
+        again.write_text("go")
+        self.assertTrue(wait_until(again_done.exists, 10), "the 1 MB written after the guard had gone did not finish")
+        self.assertIsNotNone(get_state(info["port"]), "the server stopped answering once its guard had gone")
+        later = self.guard(info, flags=("--own-board",))
+        _, ready = later.wait_event("ready", START_WAIT, mode="adopted")
+        self.assertEqual(ready["pid"], pid)
+        later.send("quit")
+        later.wait_event("stopped", STOP_WAIT + 5)
+        later.wait_event("bye", 5)
+        self.assertFalse(pid_alive(pid))
+        self.assertFalse(err.exists(), "the error file outlived its server")
 
     def test_g21_cli_stop_while_owned(self):
         # facilitator stop on a board the guard started: the guard starts nothing,
@@ -978,6 +1029,205 @@ class BoardGuardCases(Case):
             urllib.request.urlopen(req, timeout=10)
         self.assertEqual(refused.exception.code, 502)
         self.assertNotIn("no-log", open_log.read_text())
+
+    # ---- the app owns the board (--own-board, --may-move) ---------------------
+
+    def test_g30_adopt_and_stop_at_quit(self):
+        # a board started the old way (facilitator run) is adopted as it is, the
+        # same process, and Quit stops it as the CLI would: one SIGTERM
+        info = self.fixture()
+        pid = self.cli_launch(info)
+        run = self.guard(info, flags=("--own-board",))
+        _, ready = run.wait_event("ready", START_WAIT, mode="adopted")
+        self.assertEqual(ready["pid"], pid)
+        self.assertTrue(ready["verified"])
+        self.assertNotIn("starting", run.names())
+        self.assertTrue(any(line.get("kind") == "adopt" for line in self.app_log(info)))
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
+
+    def test_g31_unreadable_listener_attached_not_adopted(self):
+        # a listener answering as a board whose process cannot be read back (the
+        # command's process_identity answers None, as G1 edits the command) is only
+        # attached, and survives Quit
+        info = self.fixture()
+        pid = self.cli_launch(info)
+        path = cli_path(info)
+        path.write_text(path.read_text().replace("def process_identity(pid):",
+                                                 "def process_identity(pid):\n    return None\n\n\n"
+                                                 "def process_identity_unread(pid):", 1))
+        run = self.guard(info, flags=("--own-board",))
+        _, ready = run.wait_event("ready", START_WAIT, mode="attached")
+        self.assertFalse(ready["verified"])
+        run.send("quit")
+        run.wait_event("bye", 5)
+        self.assertEqual(run.wait_exit(5), 0)
+        self.assertNotIn("stopping", run.names())
+        self.assertTrue(pid_alive(pid))
+        self.assertIsNotNone(get_state(info["port"]), "the attached board stopped answering after quit")
+
+    def test_g32_app_dies_board_stays(self):
+        # the end of input with no quit: the app died. the guard says nothing more,
+        # ends with 0, leaves the board running, and the record names no app; the
+        # next guard adopts the same board
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board",))
+        before = len(run.names())
+        run.close_input()
+        self.assertEqual(run.wait_exit(10), 0)
+        self.assertEqual(run.names()[before:], [], "the guard spoke after its app was gone")
+        self.assertTrue(any(line.get("kind") == "orphaned" for line in self.app_log(info)))
+        self.assertTrue(pid_alive(pid))
+        self.assertIsNotNone(get_state(info["port"]))
+        record, mode = self.record(info)
+        self.assertEqual(record, {"engine": "electron", "bundle": None})
+        self.assertEqual(mode, 0o600)
+        later = self.guard(info, flags=("--own-board",))
+        _, ready = later.wait_event("ready", START_WAIT, mode="adopted")
+        self.assertEqual(ready["pid"], pid)
+        later.send("quit")
+        self.expect_graceful_stop(info, later, pid)
+
+    def test_g33_restart_signal_while_owned(self):
+        # SIGUSR1, facilitator restart through the app: a new server, the guard's
+        # own, and never two listeners on the port
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board",))
+        cli = self.cli(info)
+        before = len(run.names())
+        run.proc.send_signal(signal.SIGUSR1)
+        most = 0
+        deadline = time.monotonic() + STOP_WAIT + START_WAIT
+        ready = None
+        while time.monotonic() < deadline:
+            most = max(most, len(cli.listener_pids(info["port"]) or ()))
+            found = [e for _, e in run.events[before:] if e["event"] == "ready"]
+            if found:
+                ready = found[0]
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(ready, f"no ready after SIGUSR1: {run.names()[before:]}")
+        self.assertEqual(ready["mode"], "owned")
+        self.assertNotEqual(ready["pid"], pid)
+        self.pids.append(ready["pid"])
+        self.assertFalse(pid_alive(pid))
+        self.assertLessEqual(most, 1, "two listeners on the port at one sample")
+        self.assertTrue(any(line.get("kind") == "restart" for line in self.app_log(info)))
+        run.send("quit")
+        self.expect_graceful_stop(info, run, ready["pid"])
+
+    def test_g34_restart_signal_while_adopted(self):
+        # SIGUSR1 on an adopted board: it is stopped, and one of the guard's own
+        # comes up in its place
+        info = self.fixture()
+        pid = self.cli_launch(info)
+        run = self.guard(info, flags=("--own-board",))
+        i_ready, _ = run.wait_event("ready", START_WAIT, mode="adopted")
+        run.proc.send_signal(signal.SIGUSR1)
+        _, ready = run.wait_event("ready", STOP_WAIT + START_WAIT + 2, after=i_ready + 1, mode="owned")
+        self.pids.append(ready["pid"])
+        self.assertNotEqual(ready["pid"], pid)
+        self.assertFalse(pid_alive(pid), "the adopted board was not stopped")
+        run.send("quit")
+        self.expect_graceful_stop(info, run, ready["pid"])
+
+    def test_g35_quit_asked_signal(self):
+        # SIGUSR2, facilitator stop through the app: the guard asks the app to quit
+        # and stops nothing until the app's quit
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board",))
+        run.proc.send_signal(signal.SIGUSR2)
+        run.wait_event("quit-asked", 5)
+        time.sleep(1)
+        self.assertTrue(pid_alive(pid))
+        self.assertIsNotNone(get_state(info["port"]))
+        self.assertNotIn("stopping", run.names())
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
+
+    def test_g36_record(self):
+        # data/desktop-app.json: owner-only, the app's and the guard's pids with their
+        # start times while it runs, none after bye, and the dead ones still named
+        # after the guard is killed, which the CLI must read back before believing
+        info = self.fixture()
+        bundle = str(Path(info["fixture"]) / "Facilitator.app")
+        run, pid = self.owned(info, flags=("--own-board", "--bundle", bundle))
+        cli = self.cli(info)
+        record, mode = self.record(info)
+        self.assertEqual(mode, 0o600)
+        self.assertEqual(set(record), {"engine", "bundle", "app_pid", "app_started", "guard_pid", "guard_started", "port"})
+        self.assertEqual((record["engine"], record["bundle"], record["port"]), ("electron", bundle, info["port"]))
+        self.assertEqual(record["app_pid"], os.getpid())
+        self.assertEqual(record["guard_pid"], run.proc.pid)
+        self.assertEqual(tuple(record["app_started"]), cli.process_started(os.getpid()))
+        self.assertEqual(tuple(record["guard_started"]), cli.process_started(run.proc.pid))
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
+        record, mode = self.record(info)
+        self.assertEqual(record, {"engine": "electron", "bundle": bundle})
+        self.assertEqual(mode, 0o600)
+        # a guard killed outright leaves the record naming it
+        run, pid = self.owned(info, flags=("--own-board", "--bundle", bundle))
+        guard_pid = run.proc.pid
+        run.proc.kill()
+        run.proc.wait(timeout=5)
+        record, _ = self.record(info)
+        self.assertEqual(record["guard_pid"], guard_pid)
+        self.assertFalse(pid_alive(guard_pid))
+
+    def test_g37_moved_off_a_held_pair(self):
+        # with --may-move, something else on the pair moves the board to the next
+        # free pair, as facilitator run does: the config says so, the server answers
+        # there, and ready names it. without the flag, G8's refusal stands
+        info = self.fixture()
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", info["port"]), ForeignHandler)
+        self.http.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        run = self.guard(info, flags=("--own-board", "--may-move"))
+        _, moved = run.wait_event("moved", START_WAIT + 5)
+        new = moved["to"]
+        self.ports.append(new)
+        self.assertEqual(moved["from"], info["port"])
+        self.assertGreaterEqual(new, info["port"] + 2)
+        self.assertNotIn("why", moved)
+        config = json.loads((Path(info["board"]) / "data" / "run.config.json").read_text())
+        self.assertEqual(config["port"], new)
+        _, ready = run.wait_event("ready", START_WAIT, mode="owned")
+        self.pids.append(ready["pid"])
+        self.assertEqual(ready["url"], f"http://127.0.0.1:{new}/")
+        self.assertIsNotNone(get_state(new))
+        self.assertEqual(self.cli(info).listener_pids(new + 1), {ready["pid"]})
+        record, _ = self.record(info)
+        self.assertEqual(record["port"], new)
+        run.send("quit")
+        run.wait_event("stopped", STOP_WAIT + 2)
+        run.wait_event("bye", 5)
+        self.assertFalse(pid_alive(ready["pid"]))
+
+    def test_g38_board_elsewhere_adopted(self):
+        # this folder's board on the pair server.lock names: adopted there, and the
+        # config brought to it
+        info = self.fixture()
+        other = fixtures.free_port_pair()
+        while other in (info["port"] - 1, info["port"], info["port"] + 1):
+            other = fixtures.free_port_pair()
+        env = fixtures.server_env(info)
+        env["FACILITATOR_TEST_PORT"] = str(other)
+        pid = self.cli_launch(info, port=other, env=env)
+        self.ports.append(other)
+        run = self.guard(info, flags=("--own-board", "--may-move"))
+        _, moved = run.wait_event("moved", START_WAIT)
+        self.assertEqual((moved["from"], moved["to"], moved["why"]), (info["port"], other, "elsewhere"))
+        _, ready = run.wait_event("ready", START_WAIT, mode="adopted")
+        self.assertEqual(ready["pid"], pid)
+        self.assertEqual(ready["url"], f"http://127.0.0.1:{other}/")
+        config = json.loads((Path(info["board"]) / "data" / "run.config.json").read_text())
+        self.assertEqual(config["port"], other)
+        self.assertNotIn("starting", run.names())
+        run.send("quit")
+        run.wait_event("stopped", STOP_WAIT + 2)
+        run.wait_event("bye", 5)
+        self.assertFalse(pid_alive(pid))
 
 
 if __name__ == "__main__":

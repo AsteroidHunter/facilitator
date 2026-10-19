@@ -4,14 +4,15 @@ joins, watches and stops the board's server, and talks to the app over its
 standard input and output (root plan, Architecture S3 to S6, S12 and S13).
 
     <folder>/data/.venv/bin/python3 board_guard.py --checkout <folder> --port <port> --engine electron|tauri
+        [--own-board [--may-move] [--bundle <app>]]
 
 <folder> is the board's checkout, the folder that was cloned: the program in
 app/ and everything the board writes in data/ beside it.
 
 Output: one JSON object per line, {"event": <name>, ...fields}, flushed after each
 line: hello, probing, starting, ready, lost, refused, stopping, stopped,
-stop-refused, bye. Nothing else ever reaches standard output: what the board's
-own module might print goes nowhere.
+stop-refused, bye, and with --own-board moved and quit-asked. Nothing else ever
+reaches standard output: what the board's own module might print goes nowhere.
 
 Input: one command per line. `quit` stops a server this guard started and ends;
 `retry` is the error page's Try again; `log {...}` is one of the app's own log
@@ -24,6 +25,19 @@ only with SIGTERM. A server it did not start is never signalled. A server that
 someone else stopped (facilitator stop, restart or update) is joined again when it
 comes back and never started again unasked. It is the only writer of
 desktop-<engine>-YYYYMMDD.log. Standard library only.
+
+With --own-board the app owns the board, as an app that needs a background server
+owns it: a board already running that reads back as this folder's server is
+adopted as it is, and Quit stops it as it stops one the guard started (one SIGTERM
+through the board's own server_process and stop_server, never SIGKILL). The end of
+input with no quit before it means the app died: the guard leaves the board
+running and ends, so a crash never cuts the phone and the agents off, and the next
+launch adopts it. SIGUSR1 (facilitator restart) stops the board and starts it again
+as the guard's own; SIGUSR2 (facilitator stop) asks the app to quit. The guard
+writes data/desktop-app.json, which the CLI reads to find the app. With
+--may-move, a pair something else holds moves the board to the next free pair, as
+facilitator run does, and a board of this folder's on another pair is adopted where
+it is; the config is written either way.
 """
 
 import argparse
@@ -36,6 +50,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -60,6 +75,10 @@ LOG_MAX_BYTES = 5 * 1024 * 1024   # the server's own limits (app/server.py, LOG_
 LOG_KEEP = 30
 LOG_WAITING = 500           # lines held in memory until the log folder is known
 STOP_SIGNALS = ("SIGTERM", "SIGINT", "SIGHUP")   # a server's stop line naming one of these was asked to stop
+MOVE_TRIES = 3              # moves to a free pair at one launch or Try again, as the CLI's MOVE_TRIES
+# the verdicts that move a board with --may-move: the pair is held by something else
+MOVE_REASONS = ("port-foreign", "bridge-port-held", "other-board", "port-ambiguous")
+RECORD = "desktop-app.json" # in the board's data/: where the CLI finds the app
 
 # what the board's facilitator module must offer (root S3)
 NEEDED = ("HERE", "CLONE", "DATA", "CONFIG", "LOG_DIR", "server_python", "listener_pids",
@@ -83,6 +102,8 @@ TEXTS = {
     "board-stopped": "The board was stopped.",
     "board-elsewhere": "This board is already running on port {found}, not on port {port}, where this "
                        "app looks for it. Run facilitator stop, then try again.",
+    "restart-unreadable": "The board could not be restarted: this app cannot tell that the program on port "
+                          "{port} is this board.",
 }
 STOP_REFUSED_TEXT = "The board server did not stop within {wait:.0f} seconds, so it was left running."
 
@@ -220,12 +241,28 @@ def last_line(path, size=16384):
     return lines[-1].decode("utf-8", "replace") if lines else None
 
 
+def server_error_file(port):
+    """Where a server the guard starts writes its standard error: a private file
+    in the guard's own temporary folder, never the log folder, since a traceback or
+    a start refusal names file paths and the board's logs promise none. Read only
+    for the error page's last 4 KB when a start fails."""
+    return Path(tempfile.gettempdir()) / f"facilitator-server-{port}.err"
+
+
 class Guard:
-    def __init__(self, checkout, port, engine):
+    def __init__(self, checkout, port, engine, own_board=False, may_move=False, bundle=None):
         self.checkout = Path(os.path.realpath(checkout))
         self.port = port
         self.engine = engine
+        self.own_board = own_board
+        self.may_move = may_move
+        self.bundle = bundle
         self.url = f"http://127.0.0.1:{port}/"
+        self.adopted = None        # (pid, identity) of the board adopted, while it is attached
+        self.look_why = "launch"   # what began the look: launch, retry, lost, stopped, restart
+        self.moves = 0             # moves to a free pair since launch or Try again
+        self.moved_from = None     # the pair a move left, for the phone link at the next ready
+        self.err_path = None       # the running server's standard error file
         self.logs = LogWriter(engine)
         self.out = sys.stdout
         self.out_lock = threading.Lock()
@@ -234,9 +271,6 @@ class Guard:
         self.state = "idle"        # looking, starting, owned, attached, refused
         self.child = None          # the server this guard started, while it is ours
         self.child_began = 0.0
-        self.tail = b""
-        self.tail_lock = threading.Lock()
-        self.drainer = None
         self.look_began = 0.0
         self.after_lost = False
         self.stopped = False       # the look follows a stop someone asked for
@@ -295,6 +329,46 @@ class Guard:
 
     def on_signal(self, signum, frame):
         self.inbox.put(("quit", signal.Signals(signum).name))
+
+    def on_ask(self, signum, frame):
+        """With --own-board: SIGUSR1 is facilitator restart, SIGUSR2 facilitator stop."""
+        self.inbox.put(("restart" if signum == signal.SIGUSR1 else "quit-asked", None))
+
+    # ---- the record the CLI reads (data/desktop-app.json) -------------------
+    def write_record(self, running=True):
+        """{"engine", "bundle"} and, while the app runs, the app's and this guard's
+        pids, each with the start time the kernel gives it (the CLI's
+        process_started), and the board's port: what facilitator run, restart, stop
+        and status read to find the app, and read back by pid and start time before
+        anything is signalled. Owner-only, replaced whole. Only with --own-board."""
+        if not self.own_board or self.cli is None:
+            return
+        record = {"engine": self.engine, "bundle": self.bundle}
+        if running:
+            started = getattr(self.cli, "process_started", None)
+
+            def when(pid):
+                got = started(pid) if started else None
+                return list(got) if got else None
+            app, me = os.getppid(), os.getpid()
+            record.update({"app_pid": app, "app_started": when(app), "guard_pid": me, "guard_started": when(me),
+                           "port": self.port})
+        path = Path(self.cli.DATA) / RECORD
+        tmp = path.with_name(RECORD + ".tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as out:
+                os.fchmod(fd, 0o600)
+                out.write(json.dumps(record) + "\n")
+            os.replace(tmp, path)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            self.log("record", level="error", running=running)
+            return
+        self.log("record", running=running)
 
     # ---- the board's own module ---------------------------------------------
     def load_cli(self):
@@ -402,7 +476,7 @@ class Guard:
             board = self.is_board()
             if ours is not None:
                 if board:
-                    return "attach", {"pid": pid, "verified": True, "bridge": bridge == {pid}}
+                    return "attach", {"pid": pid, "verified": True, "bridge": bridge == {pid}, "owner": ours}
                 return "wait", "start-timeout"          # this board's server, still loading
             if not readable:
                 if board:
@@ -422,6 +496,8 @@ class Guard:
 
     def begin_look(self, why, after_lost, stopped=False):
         self.state = "looking"
+        if why != "moved":
+            self.look_why = why
         self.look_began = time.monotonic()
         self.after_lost = after_lost
         self.stopped = stopped
@@ -441,6 +517,11 @@ class Guard:
             self.asked_elsewhere = True
             found = self.board_elsewhere()
             if found is not None:
+                # with --may-move the board is adopted where it is and the config
+                # brought to it, as facilitator run does (place_board)
+                if self.may_move and self.write_port(found):
+                    self.moved(found, "elsewhere")
+                    return
                 self.refuse("board-elsewhere", TEXTS["board-elsewhere"].format(found=found, port=self.port))
                 return
         try:
@@ -451,7 +532,8 @@ class Guard:
             self.attach(detail)
             return
         if verdict == "refuse":
-            self.refuse(detail)
+            if not self.move_on(detail):
+                self.refuse(detail)
             return
         if verdict == "free":
             self.wait_since = None
@@ -480,19 +562,78 @@ class Guard:
             self.wait_since = now
         self.wait_reason = detail
         if now - self.wait_since >= START_WAIT:
-            self.refuse(detail)
+            if not self.move_on(detail):
+                self.refuse(detail)
+
+    # ---- moving to a free pair (--may-move), as facilitator run does --------
+    def write_port(self, port):
+        """The board's port into its run.config.json through the CLI's own
+        write_config_port, which exits when it cannot; False then, and for a
+        command too old to have it."""
+        write = getattr(self.cli, "write_config_port", None)
+        if write is None:
+            return False
+        try:
+            write(port)
+        except (Exception, SystemExit):
+            self.log("moved", level="error", outcome="config-unwritten")
+            return False
+        return True
+
+    def move_on(self, reason):
+        """A pair held by something else, at a launch or after Try again, with
+        --may-move: the next free pair from port + 2 (the CLI's pick_pair), written
+        into the config, and the board started there. False when this guard does
+        not move it, and the refusal stands."""
+        pick = getattr(self.cli, "pick_pair", None)
+        if (not self.may_move or reason not in MOVE_REASONS or self.look_why not in ("launch", "retry")
+                or self.moves >= MOVE_TRIES or pick is None or getattr(self.cli, "repoint_bridge", None) is None):
+            return False
+        try:
+            new = pick(self.port + 2)
+        except Exception:
+            new = None
+        if new is None or not self.write_port(new):
+            return False
+        self.moves += 1
+        self.moved(new, reason)
+        return True
+
+    def moved(self, new, why):
+        """The board's pair is now new: said to the app, logged, the record
+        rewritten, and looked for there. A fixture's server reads its port from
+        FACILITATOR_TEST_PORT before the config, so the child's is set too."""
+        old = self.port
+        self.port = new
+        self.url = f"http://127.0.0.1:{new}/"
+        if "FACILITATOR_TEST_PORT" in os.environ:
+            os.environ["FACILITATOR_TEST_PORT"] = str(new)
+        if why != "elsewhere":
+            self.moved_from = old
+        self.log("moved", why=why, **{"from": old, "to": new})
+        self.emit("moved", why=why if why == "elsewhere" else None, **{"from": old, "to": new})
+        self.write_record()
+        self.begin_look("moved", after_lost=False)
 
     def attach(self, detail):
+        """A board answering on the pair: with --own-board one that reads back as
+        this folder's server is adopted, which Quit then stops; one that cannot be
+        read back is only attached, and never signalled."""
+        cli = self.cli
+        adopt = (self.own_board and detail["verified"] and detail.get("owner") is not None
+                 and hasattr(cli, "server_process") and hasattr(cli, "stop_server"))
+        mode = "adopted" if adopt else "attached"
+        self.adopted = detail["owner"] if adopt else None
         self.state = "attached"
         self.watching = False
         self.attached_pid = detail["pid"]
         self.misses = 0
         self.next_attach_poll = time.monotonic() + ATTACH_POLL
         ms = int((time.monotonic() - self.look_began) * 1000)
-        self.log("attach", pid=detail["pid"], verified=detail["verified"],
+        self.log("adopt" if adopt else "attach", pid=detail["pid"], verified=detail["verified"],
                  bridge=None if detail["bridge"] else "not-owned")
-        self.log("ready", mode="attached", pid=detail["pid"], verified=detail["verified"], ms=ms)
-        self.emit("ready", mode="attached", url=self.url, pid=detail["pid"], verified=detail["verified"], ms=ms)
+        self.log("ready", mode=mode, pid=detail["pid"], verified=detail["verified"], ms=ms)
+        self.emit("ready", mode=mode, url=self.url, pid=detail["pid"], verified=detail["verified"], ms=ms)
         self.after_ready()
 
     def refuse(self, reason, text=None, watch=False):
@@ -533,12 +674,22 @@ class Guard:
         cli = self.cli
         if not (hasattr(cli, "bridge_set_up") and hasattr(cli, "follow_bridge")):
             return
-        threading.Thread(target=self.follow_bridge, args=(cli, self.port), daemon=True).start()
+        moved_from, self.moved_from = self.moved_from, None
+        threading.Thread(target=self.follow_bridge, args=(cli, self.port, moved_from), daemon=True).start()
 
-    def follow_bridge(self, cli, port):
+    def follow_bridge(self, cli, port, moved_from=None):
         """One bridge line with an outcome word; never the tailnet's name, which the
-        board's own bridge file leaves out too."""
+        board's own bridge file leaves out too. After a move, the phone's rule is
+        first pointed at the new pair, as facilitator run does (repoint_bridge); a
+        repoint that says why it could not leaves the link as it is."""
         try:
+            if moved_from is not None:
+                linked, problem = cli.repoint_bridge(moved_from, port)
+                if problem:
+                    self.log("bridge", level="error", outcome="not-moved")
+                    return
+                if linked:
+                    self.log("bridge", outcome="moved")
             if not cli.bridge_set_up():
                 self.log("bridge", outcome="not-set-up")
                 return
@@ -557,24 +708,6 @@ class Guard:
         env["PATH"] = server_path()
         return env
 
-    def drain(self, stream):
-        """Read the server's standard error for its whole life, keeping the tail: a
-        pipe nobody reads would block the server once its buffer filled (root S4)."""
-        try:
-            while True:
-                chunk = stream.read1(65536)
-                if not chunk:
-                    break
-                with self.tail_lock:
-                    self.tail = (self.tail + chunk)[-STDERR_TAIL:]
-        except (OSError, ValueError):
-            pass
-        finally:
-            try:
-                stream.close()
-            except OSError:
-                pass
-
     def watch(self, child):
         """The waiter: tells the main loop when this child has ended."""
         try:
@@ -583,27 +716,66 @@ class Guard:
             pass
         self.inbox.put(("exit", child))
 
+    def open_error_file(self):
+        """The server's standard error: a fresh private file (server_error_file),
+        not a pipe, so a server that outlives this guard can still write there.
+        Never through a link. None when it cannot be made, and the error page then
+        says the exit status alone."""
+        path = server_error_file(self.port)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        except OSError:
+            self.err_path = None
+            return None
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        self.err_path = path
+        return fd
+
+    def drop_error_file(self, port=None):
+        """The file goes once the guard is done with that server."""
+        path = server_error_file(port) if port is not None else self.err_path
+        if port is None:
+            self.err_path = None
+        if path is None:
+            return
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
     def tail_text(self):
-        with self.tail_lock:
-            raw = self.tail
+        """The last 4 KB of the server's standard error, from its file."""
+        if self.err_path is None:
+            return ""
+        try:
+            with open(self.err_path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - STDERR_TAIL))
+                raw = f.read()
+        except OSError:
+            return ""
         text = raw.decode("utf-8", "replace").strip()
         return text.encode("utf-8")[-STDERR_TAIL:].decode("utf-8", "ignore").strip()
 
     def start(self, auto):
         argv = [self.cli.server_python(), str(self.cli.HERE / "server.py")]
-        with self.tail_lock:
-            self.tail = b""
+        err = self.open_error_file()
         try:
             child = subprocess.Popen(argv, cwd=str(self.cli.HERE), env=self.server_env(),
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.PIPE, start_new_session=True)
+                                     stderr=err if err is not None else subprocess.DEVNULL, start_new_session=True)
         except OSError:
+            self.drop_error_file()
             self.refuse("server-exited", "The board server could not be started.")
             return
+        finally:
+            if err is not None:
+                os.close(err)
         self.child = child
         self.child_began = time.monotonic()
-        self.drainer = threading.Thread(target=self.drain, args=(child.stderr,), daemon=True)
-        self.drainer.start()
         threading.Thread(target=self.watch, args=(child,), daemon=True).start()
         self.state = "starting"
         self.log("auto-start" if auto else "start", pid=child.pid,
@@ -616,10 +788,9 @@ class Guard:
     def start_tick(self):
         child = self.child
         if child.poll() is not None:
-            if self.drainer is not None:
-                self.drainer.join(timeout=2.0)
             text = self.tail_text() or TEXTS["server-exited"].format(status=child.returncode)
             self.child = None
+            self.drop_error_file()
             self.refuse("server-exited", text)
             return
         cli = self.cli
@@ -644,9 +815,8 @@ class Guard:
     # ---- watching (root S6) -------------------------------------------------
     def on_owned_exit(self):
         code = self.child.returncode
-        if self.drainer is not None:
-            self.drainer.join(timeout=2.0)
         self.child = None
+        self.drop_error_file()
         # the server's ordinary end, 0, comes only from a signal the guard did not
         # send (facilitator stop, restart or update); anything else is a crash
         stopped = code == 0
@@ -665,8 +835,10 @@ class Guard:
         self.misses += 1
         if self.misses >= LOST_AFTER:
             stopped = self.server_said_stop()
-            self.log("lost", mode="attached", stopped=True if stopped else None)
-            self.emit("lost", mode="attached")
+            mode = "adopted" if self.adopted is not None else "attached"
+            self.adopted = None
+            self.log("lost", mode=mode, stopped=True if stopped else None)
+            self.emit("lost", mode=mode)
             self.begin_look("stopped" if stopped else "lost", after_lost=True, stopped=stopped)
 
     # ---- stopping (root S12) ------------------------------------------------
@@ -693,24 +865,107 @@ class Guard:
                     return False, int((time.monotonic() - began) * 1000)
                 break
             time.sleep(POLL)
-        if self.drainer is not None:
-            self.drainer.join(timeout=2.0)
         self.child = None
+        self.drop_error_file()
         return True, int((time.monotonic() - began) * 1000)
 
-    def do_quit(self, why):
-        self.log("quit", why=why, mode=("owned" if self.child is not None else
-                                        "attached" if self.state == "attached" else "none"))
+    def stop_adopted(self):
+        """An adopted board stopped as the CLI stops one (B1): the listener read
+        back as this folder's server by its server_process, which must still be the
+        process adopted, then its stop_server, which reads the identity again in the
+        moment before one SIGTERM and waits for the port; then the phone's port must
+        come free too. (stopped, ms). Never SIGKILL."""
+        cli = self.cli
+        began = time.monotonic()
+
+        def ms():
+            return int((time.monotonic() - began) * 1000)
+        try:
+            owner, refusal = cli.server_process(self.port)
+        except Exception:
+            owner, refusal = None, "unreadable"
+        if owner is None and refusal is None:
+            self.adopted = None   # nothing listens any more: it is already gone
+            return True, ms()
+        if owner is None or owner != self.adopted:
+            return False, ms()
+        try:
+            said = cli.stop_server(owner, self.port, STOP_WAIT)
+        except Exception:
+            said = "failed"
+        if said:
+            return False, ms()
+        deadline = time.monotonic() + 2.0
+        while cli.listener_pids(self.port + 1) != set() and time.monotonic() < deadline:
+            time.sleep(POLL)
+        if cli.listener_pids(self.port + 1) != set():
+            return False, ms()
+        self.adopted = None
+        self.drop_error_file(self.port)   # one an earlier guard of this app opened for it
+        return True, ms()
+
+    def mode_now(self):
         if self.child is not None:
+            return "owned"
+        if self.state == "attached":
+            return "adopted" if self.adopted is not None else "attached"
+        return "none"
+
+    def stop_board(self):
+        """The owned child, or the adopted board: (tried, stopped, ms)."""
+        if self.child is not None:
+            return (True,) + self.stop_child()
+        if self.state == "attached" and self.adopted is not None:
+            return (True,) + self.stop_adopted()
+        return False, True, 0
+
+    def do_quit(self, why):
+        self.log("quit", why=why, mode=self.mode_now())
+        if self.child is not None or (self.state == "attached" and self.adopted is not None):
             self.emit("stopping")
-            stopped, ms = self.stop_child()
+            _, stopped, ms = self.stop_board()
             if stopped:
                 self.log("stopped", ms=ms)
                 self.emit("stopped", ms=ms)
             else:
                 self.log("stop-refused", level="error", waited_ms=ms)
                 self.emit("stop-refused", text=STOP_REFUSED_TEXT.format(wait=STOP_WAIT))
+        self.write_record(running=False)
         self.emit("bye")
+
+    def do_orphan(self):
+        """With --own-board, the end of input with no quit before it: the app died
+        (a crash, Force Quit, SIGKILL). The board is left running for the phone and
+        the agents, the record says the app is not running, and the guard ends
+        without a word more; the next launch adopts the board."""
+        self.log("orphaned", mode=self.mode_now(), pid=self.child.pid if self.child is not None else self.attached_pid)
+        self.write_record(running=False)
+
+    def do_restart(self):
+        """SIGUSR1, facilitator restart while the app runs (B3): the board stopped,
+        owned or adopted, the board's command loaded again so an update's rules
+        apply, and a server started as this guard's own. In the refused or stopped
+        states it starts one, as Try again does. A board that cannot be read back is
+        never signalled."""
+        self.log("restart", mode=self.mode_now())
+        if self.state == "attached" and self.adopted is None:
+            self.refuse("restart-unreadable", TEXTS["restart-unreadable"].format(port=self.port))
+            return
+        tried, stopped, ms = self.stop_board()
+        if not stopped:
+            self.log("stop-refused", level="error", waited_ms=ms)
+            self.emit("stop-refused", text=STOP_REFUSED_TEXT.format(wait=STOP_WAIT))
+            self.refuse("start-timeout")
+            return
+        if tried:
+            self.log("stopped", ms=ms)
+        detail = self.load_cli()
+        if detail is not None:
+            self.cli = None
+            self.refuse("incompatible-board", TEXTS["incompatible-board"].format(detail=detail))
+            return
+        self.auto_starts = []
+        self.begin_look("restart", after_lost=False)
 
     def do_retry(self):
         if self.child is not None:
@@ -722,12 +977,14 @@ class Guard:
                 return
             self.log("stopped", ms=ms)
         self.auto_starts = []
+        self.moves = 0
         self.bridge_due = True
         if self.cli is None:
             detail = self.load_cli()
             if detail is not None:
                 self.refuse("incompatible-board", TEXTS["incompatible-board"].format(detail=detail))
                 return
+            self.write_record()
         self.begin_look("retry", after_lost=False)
 
     # ---- the loop -----------------------------------------------------------
@@ -753,6 +1010,9 @@ class Guard:
     def run(self):
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(signum, self.on_signal)
+        if self.own_board:
+            for signum in (signal.SIGUSR1, signal.SIGUSR2):
+                signal.signal(signum, self.on_ask)
         # standard output is the app's event channel and nothing else's: the
         # board's module is told it is printing to nowhere
         self.out = sys.stdout
@@ -767,17 +1027,28 @@ class Guard:
             self.place_logs_without_cli()
             self.refuse("incompatible-board", TEXTS["incompatible-board"].format(detail=detail))
         else:
+            self.write_record()
             self.begin_look("launch", after_lost=False)
         while True:
             try:
                 kind, value = self.inbox.get(timeout=self.timeout())
             except queue.Empty:
                 kind, value = None, None
+            if kind == "quit" and value == "end-of-input" and self.own_board:
+                self.do_orphan()
+                return 0
             if kind == "quit":
                 self.do_quit(value)
                 return 0
             if kind == "retry":
                 self.do_retry()
+                continue
+            if kind == "restart":
+                self.do_restart()
+                continue
+            if kind == "quit-asked":
+                self.log("quit-asked")
+                self.emit("quit-asked")
                 continue
             if kind == "exit":
                 if value is self.child and self.state == "owned":
@@ -791,10 +1062,16 @@ def main(argv=None):
     parser.add_argument("--checkout", required=True)
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--engine", required=True, choices=("electron", "tauri"))
+    parser.add_argument("--own-board", action="store_true")
+    parser.add_argument("--may-move", action="store_true")
+    parser.add_argument("--bundle")
     args = parser.parse_args(argv)
     if not 1024 <= args.port <= 65534:
         parser.error("the port must be from 1024 to 65534")
-    return Guard(args.checkout, args.port, args.engine).run()
+    if (args.may_move or args.bundle) and not args.own_board:
+        parser.error("--may-move and --bundle go with --own-board")
+    return Guard(args.checkout, args.port, args.engine, own_board=args.own_board, may_move=args.may_move,
+                 bundle=args.bundle).run()
 
 
 if __name__ == "__main__":

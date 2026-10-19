@@ -11,7 +11,7 @@ S17, the isolation rules, and the Testing Strategy).
 | --- | --- |
 | `board_guard.py` | the board guard: the small program each app starts, which finds, starts, joins, watches and stops the board's server |
 | `fixtures/make_fixture.py` | builds a throwaway fixture board for a test run, or the judging board, and removes it |
-| `tests/test_board_guard.py` | the guard's cases G1 to G29, G2b and G8b |
+| `tests/test_board_guard.py` | the guard's cases G1 to G38, G2b and G8b |
 | `probes/*.js` | the page probes and the scripted session |
 | `measure/*.py` | the measurement scripts for J2, J3, J4, J6, J9 and J11, their shared helpers, and the runner of step 7.2 |
 | `icon/make_icns.py` | builds the app icon from the board's mark into `build/facilitator.icns` |
@@ -52,8 +52,12 @@ top (a `.venv` or `state.json` there and no `data/`) shows "Run facilitator upda
 ## The board guard (root S3 to S6, S12, S13)
 
     <folder>/data/.venv/bin/python3 <bundle>/Contents/Resources/board_guard.py --checkout <folder> --port <port> --engine electron|tauri
+        [--own-board [--may-move] [--bundle <app>]]
 
-In development the engine runs this folder's `board_guard.py` instead.
+In development the engine runs this folder's `board_guard.py` instead. The Electron
+app always passes `--own-board`, with `--may-move` exactly when its port came from the
+board's config (no `FACILITATOR_APP_PORT`) and `--bundle` when it is packaged; without
+`--own-board` the guard behaves as it always has (the Tauri app's copy).
 
 It sets `sys.dont_write_bytecode`, then loads the board's own command,
 `app/facilitator`, as a module (as `app/tests/cli-launch.test.cjs` does) and uses its
@@ -75,23 +79,31 @@ PATH it gives the server (below), so the board's command finds the same `tailsca
 | `hello` | `protocol: 1` | the guard is running |
 | `probing` | | looking at the two ports |
 | `starting` | `pid` | an owned server was spawned |
-| `ready` | `mode` (`owned` or `attached`), `url`, `pid`, `verified` (attached only), `ms` | the board answers |
+| `ready` | `mode` (`owned`, `adopted` or `attached`), `url`, `pid`, `verified` (adopted and attached only), `ms` | the board answers |
 | `lost` | `mode` | the board stopped answering, or the owned server ended without being asked |
 | `refused` | `reason`, `text` | nothing usable; `text` is the error page's sentence |
-| `stopping` | | a quit started on an owned server |
-| `stopped` | `ms` | the owned server is gone and both ports are free |
-| `stop-refused` | `text` | the owned server still ran after STOP_WAIT and was left alone |
+| `moved` | `from`, `to`, `why` (`elsewhere` only) | with `--may-move`: the board's pair is now `to`, written into the config |
+| `quit-asked` | | with `--own-board`: `facilitator stop` asks the app to quit (SIGUSR2) |
+| `stopping` | | a quit started on an owned or adopted server |
+| `stopped` | `ms` | that server is gone and both ports are free |
+| `stop-refused` | `text` | the server still ran after STOP_WAIT and was left alone |
 | `bye` | | the guard is exiting |
 
 `ready` carries `pid` for an attached board too; `verified` says whether its
 listener read back as this board's `server.py`.
 
 **Input**: one command per line on standard input; the end of input means `quit`, and
-so do SIGINT, SIGTERM and SIGHUP.
+so do SIGINT, SIGTERM and SIGHUP. With `--own-board` the end of input with no `quit`
+before it means the app died (a crash, Force Quit, SIGKILL): the guard writes one
+`orphaned` line, rewrites the record without its running part, says nothing more and
+exits 0, leaving the board running, so the phone and the agents keep it; the app's
+next launch adopts it. With `--own-board`, SIGUSR1 is `facilitator restart` and
+SIGUSR2 is `facilitator stop` (below).
 
 - `quit`: stop an owned server (one SIGTERM through the guard's own process handle,
   up to STOP_WAIT for it to end and both ports to be free, never SIGKILL, never a
-  process group), emit `bye`, exit 0. An attached board is never signalled.
+  process group), or an adopted one (below), emit `bye`, exit 0. An attached board is
+  never signalled.
 - `retry`: the error page's Try again. Stop the owned child if there is one, reset
   the automatic-start count, look at once, and start without waiting
   FREE_BEFORE_START when both ports are free and no board-server process is alive.
@@ -103,10 +115,12 @@ so do SIGINT, SIGTERM and SIGHUP.
 `other-board`, `port-ambiguous`, `bridge-port-held`, `server-exited` (the text is the
 last 4 KB of the server's own standard error, or a sentence with its exit status;
 a board whose files have not moved into `data/` yet says "Run facilitator update"
-there), `start-timeout`, `keeps-exiting`, `board-stopped` ("The board was stopped.")
-and `board-elsewhere` ("This board is already running on port N, not on port P, where
-this app looks for it. Run facilitator stop, then try again."). Each `text` is a plain
-sentence for the error page; none is ever logged.
+there), `start-timeout`, `keeps-exiting`, `board-stopped` ("The board was stopped."),
+`board-elsewhere` ("This board is already running on port N, not on port P, where
+this app looks for it. Run facilitator stop, then try again.") and
+`restart-unreadable` ("The board could not be restarted: this app cannot tell that
+the program on port N is this board."). Each `text` is a plain sentence for the error
+page; none is ever logged.
 
 **The constants**, the same in both builds: POLL 0.1 s, START_WAIT 20 s and STOP_WAIT
 10 s (read from the board's own `facilitator`), ATTACH_POLL 2 s, LOST_AFTER 3 missed
@@ -122,16 +136,21 @@ answers on the pair `data/server.lock` names, when that is not the guard's pair,
 refused as `board-elsewhere`, since a second server would stop at the folder's lock.
 The argv is exactly `[server_python(), <folder>/app/server.py]` (`server_python()` is
 `data/.venv/bin/python3`), the working folder is `app/`, a new session, standard
-input and output to `/dev/null`, standard error to a pipe that a thread of the guard
-reads for the child's whole life. The environment is the guard's own with PATH set to
+input and output to `/dev/null`, standard error to a private file in the guard's own
+temporary folder, `facilitator-server-<port>.err` (0600, made fresh at each start,
+never through a link, gone once the guard is done with that server), so a server
+that outlives the guard can still write there; the error page's `server-exited` text
+is its last 4 KB. It is never in the log folder: a traceback or a start refusal names
+file paths, and the logs promise none. The environment is the guard's own with PATH set to
 `FACILITATOR_APP_PATH_PREFIX` (tests only) followed by
 `/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`.
 The server is ready when `board_state` answers and one listener, the child, holds
 both ports.
 
 **Joining and watching** (S5, S6): a listener that reads back as this board's server
-and answers `/state` is attached, verified; one that cannot be read but answers as a
-board is attached, unverified; anything else is refused. An attached board is asked
+and answers `/state` is attached, verified (with `--own-board`, adopted: below); one
+that cannot be read but answers as a board is attached, unverified, and never
+signalled; anything else is refused. An attached board is asked
 for its state every ATTACH_POLL and is `lost` after LOST_AFTER misses; an owned
 server that ends unasked is `lost` at once. After a loss the guard joins whatever
 board answers. A board someone stopped (`facilitator stop`, or `restart` and `update`
@@ -145,7 +164,46 @@ board that logs errors only writes no `stop` line, so a stop of a board the guar
 joined reads as a crash there. After a crash the guard starts a server again only
 after both ports stay free for FREE_BEFORE_START, at most AUTO_START_LIMIT times in
 600 s (then `keeps-exiting`). The app never reloads the page on `lost` or a later
-`ready`.
+`ready` on the same address.
+
+**Owning the board** (`--own-board`): the app owns the board, as an app that needs a
+background server owns it.
+
+- A board already running that reads back as this folder's server (started by
+  `facilitator run`, from Terminal, or by an earlier launch that crashed) is adopted
+  as it is: `ready` with `mode: "adopted"`, polled like an attached board, one
+  `adopt` line. Quit stops it as `facilitator stop` would: the command's
+  `server_process` must still name the very process adopted, then its `stop_server`
+  reads the identity again in the moment before one SIGTERM and waits for the port,
+  and the phone's port must come free too. `server_process` and `stop_server` are
+  optional names; a command without them is only attached.
+- The app dying leaves the board running (Input, above). The board a crash left is
+  adopted at the next launch.
+- SIGUSR1, `facilitator restart` while the app runs: the owned or adopted board is
+  stopped, the board's command loaded again (an update's rules apply), and a server
+  started as the guard's own (`ready` `owned`); in the refused or stopped states it
+  starts one, as Try again does. An attached board that cannot be read back is
+  refused as `restart-unreadable` and never signalled. One `restart` line.
+- SIGUSR2, `facilitator stop` while the app runs: `quit-asked`, and nothing is
+  stopped until the app's `quit`. One `quit-asked` line.
+- With `--may-move`, at a launch or after Try again, a pair held by something else
+  (`port-foreign`, `bridge-port-held`, `other-board`, `port-ambiguous`) moves the
+  board as `facilitator run` does: the command's `pick_pair` from port + 2, its
+  `write_config_port`, `moved` with `from` and `to`, and a server started there (a
+  fixture's `FACILITATOR_TEST_PORT` set to the new port for the child), at most three
+  moves; after its `ready` the phone's rule is pointed at the new pair
+  (`repoint_bridge`) before the phone link is looked after. A board of this folder's
+  on the pair `server.lock` names is adopted there, with the config brought to it
+  (`moved` with `why: "elsewhere"`). `pick_pair`, `write_config_port` and
+  `repoint_bridge` are optional names; without them the refusal stands.
+- The record `data/desktop-app.json` (0600, replaced whole), which the CLI and the
+  skill helper read to find the app: `{"engine", "bundle", "app_pid", "app_started",
+  "guard_pid", "guard_started", "port"}` while the app runs (the start times are the
+  command's `process_started`, `[seconds, microseconds]`, the app being the guard's
+  parent), written once the command has loaded and after a move; only
+  `{"engine", "bundle"}` after `bye` and when orphaned. A guard killed outright leaves
+  the dead pids in it, so a reader checks each pid's command line and start time
+  before believing it. One `record` line each time.
 
 **The phone link** (root M6): `facilitator run` leaves the phone link on, on a
 checkout with a phone password, and `facilitator stop` takes it off. The guard does
@@ -154,7 +212,9 @@ follows each Try again, whether it started the board or joined it, it asks the
 command's `bridge_set_up()` and then `follow_bridge("on", port)`, on a thread of its
 own, the same code and checks as `facilitator bridge on`. It writes one `bridge` line
 with an `outcome` of `on`, `off` (an error line: the link could not be put on),
-`failed` or `not-set-up`, never the tailnet's name. Quitting never touches the link
+`failed` or `not-set-up`, never the tailnet's name; after a move, `moved` when the
+phone's rule was pointed at the new pair, or `not-moved` (an error line) when it
+could not be. Quitting never touches the link
 (root Q1: quitting is about the server only).
 
 **The app log** (S13): the guard is the only writer of `desktop-<engine>-YYYYMMDD.log`
@@ -168,10 +228,12 @@ only error lines are written, the server's own rule. One JSON object per line, t
 server's shape: `ts` (UTC, to the millisecond), `level`, `kind`, `src` (`guard` for
 the guard's own lines, `shell` for the app's), then that kind's fields. 5 MB per file
 and 30 files kept, as the server's own logs. The guard's own kinds are `probe`,
-`start`, `auto-start`, `attach`, `ready`, `lost` (with `stopped` for a stop someone
-asked for), `refused`, `bridge`, `quit`, `stopped` and `stop-refused`; the app sends
-`launch`, `config`, `usable`, `window`, `floor`, `fullscreen`, `nav-denied`, `popup`,
-`open-outside`, `download`, `quit` and `guard-exit`. Never logged: message or title
+`start`, `auto-start`, `attach`, `adopt`, `ready`, `lost` (with `stopped` for a stop
+someone asked for), `refused`, `bridge`, `moved`, `restart`, `quit-asked`,
+`orphaned`, `record`, `quit`, `stopped` and `stop-refused`; the app sends `launch`,
+`config`, `usable`, `window`, `floor`, `fullscreen`, `nav-denied`, `popup`,
+`open-outside`, `download`, `terminal`, `leave`, `board`, `login-item`, `tray`,
+`quit` and `guard-exit`. Never logged: message or title
 text, keys and tokens, whole push endpoints, file paths, email addresses, and which
 site someone opened: a URL appears as its scheme and a fixed word, never its host.
 
@@ -269,17 +331,30 @@ and the measurement scripts.
 
     <worktree>/data/.venv/bin/python3 -m unittest discover -s desktop/shared/tests
 
-Thirty-one cases, each on its own fixture, never on 8877, in about three minutes:
+Forty cases, each on its own fixture, never on 8877, in about three minutes:
 G1 to G20 and G8b of the root's Testing Strategy (a crash, in G12 and G13, is now a SIGKILL,
 since a SIGTERM is a stop someone asked for; G2 also checks the server listens on the
-fixture's pair and nothing else, so no agent door), G2b card search's warm-up child,
-the board's own Python with no `server.py` in its arguments, never counted as a board
-server, and G21 `facilitator stop` on a board the
-guard started, G22 a board the guard joined stopped and then Try again, G23 the board
-running on another pair, G24 the log in `data/logs` when no folder is named, owner-only,
-G25 the `error` log level, G26 a board whose files have not moved (C1), G27 the phone
-link put on through a stand-in Tailscale, G28 the phone link that cannot go on, and
-G29 the fixture's own promise that nothing in it opens or asks Chrome.
+fixture's pair and nothing else, so no agent door; G20 the server's standard error
+written to its private file, 1 MB while the guard runs and 1 MB after it has gone,
+the error page's words from the file's tail, and the file gone once the guard is done
+with that server), G2b card search's warm-up child, the board's own Python with no
+`server.py` in its arguments, never counted as a board server, and G21 `facilitator
+stop` on a board the guard started, G22 a board the guard joined stopped and then Try
+again, G23 the board running on another pair, G24 the log in `data/logs` when no
+folder is named, owner-only, G25 the `error` log level, G26 a board whose files have
+not moved (C1), G27 the phone link put on through a stand-in Tailscale, G28 the phone
+link that cannot go on, and G29 the fixture's own promise that nothing in it opens or
+asks Chrome. With `--own-board`: G30 a board `facilitator run` started is adopted, the
+same process, and Quit stops it with one SIGTERM; G31 a listener that cannot be read
+back is only attached and outlives Quit; G32 the end of input with no quit leaves the
+board running and the record without its running part, and the next guard adopts it;
+G33 SIGUSR1 while owned (a new server, never two listeners); G34 SIGUSR1 while
+adopted (stopped, and an owned one in its place); G35 SIGUSR2 (`quit-asked`, nothing
+stopped until quit); G36 the record (0600, the fields and start times, none after
+`bye`, the dead pids after a guard is killed); with `--may-move`, G37 a foreign
+listener moves the board to the next free pair and the config says so, and G38 the
+board running on the pair `server.lock` names is adopted there and the config
+brought to it.
 Every case also checks that nothing but event lines reached the guard's output.
 Stand-in servers are small Python files written over the fixture's `app/server.py`.
 A case stops only what it started.
