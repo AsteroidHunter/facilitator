@@ -8,14 +8,14 @@
 // stand-ins that are real processes: a guard script that answers SIGUSR1 by
 // starting the board again and SIGUSR2 by quitting the app, a board server that
 // answers /state as this folder's board on an ephemeral pair of ports, and an app
-// whose executable lies inside a bundle. Opening the app, Chrome and the phone link
+// read back as running from inside a bundle. Opening the app, Chrome and the phone link
 // are stubbed, so nothing outside the folder is opened, asked or changed; each test
 // stops only what it started.
 const assert = require("node:assert/strict");
 const { after, afterEach, before, test } = require("node:test");
 const { execFile, spawn } = require("node:child_process");
 const { createServer } = require("node:net");
-const { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile, chmod } = require("node:fs/promises");
+const { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
@@ -27,9 +27,10 @@ const DARWIN = process.platform === "darwin";
 let nest;        // everything here lives inside this folder
 let clone;       // the checkout: app/facilitator copied, app/server.py a stand-in, data/
 let cli;
-let bundle;      // a stand-in app: its executable is a copy of /bin/sleep
+let bundle;      // a stand-in app's bundle; the app itself is /bin/sleep (appRunning)
 let port;
 const started = [];   // every process these tests spawned
+const appPids = [];   // the stand-in apps among them
 
 function listenOn(number) {
   const server = createServer();
@@ -155,6 +156,17 @@ function loadCli() {
     "OPENED = []",
     "cli.open_desktop_app = lambda bundle, dry: OPENED.append(str(bundle))",
     `cli.APP_FOLDER = pathlib.Path(${JSON.stringify(nest)}) / "Applications"`,
+    // the stand-in app is /bin/sleep where it lies: a copy of a system binary run
+    // from a bundle is refused by Gatekeeper, which says on the Mac's screen that
+    // Facilitator is damaged. the kernel's path for its pid is read as the bundle's
+    // executable, as for the real app; its start time is read for real
+    "_kernel_argv = cli.process_argv",
+    "def _standin_argv(pid):",
+    "    read = _kernel_argv(pid)",
+    "    if read is not None and str(pid) in os.environ.get('STANDIN_APP_PIDS', '').split():",
+    `        return ${JSON.stringify(path.join(bundle || "", "Contents", "MacOS", "Facilitator"))}, read[1]`,
+    "    return read",
+    "cli.process_argv = _standin_argv",
   ].join("\n");
 }
 
@@ -163,7 +175,8 @@ function loadCli() {
 async function py(code, env = {}) {
   try {
     const got = await execFileAsync("python3", ["-c", `${loadCli()}\n${code}`],
-      { cwd: clone, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(nest, "logs"), ...env }, timeout: 90000 });
+      { cwd: clone, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(nest, "logs"),
+                           STANDIN_APP_PIDS: appPids.join(" "), ...env }, timeout: 90000 });
     return { status: 0, out: got.stdout, err: got.stderr };
   } catch (error) {
     return { status: error.code, out: error.stdout || "", err: error.stderr || "" };
@@ -191,7 +204,8 @@ function spawnTracked(argv, env = {}) {
 // the app and its guard running, with the record the guard would have written
 async function appRunning({ mode = "normal" } = {}) {
   const marker = path.join(nest, `marker-${Date.now()}.txt`);
-  const app = spawnTracked([path.join(bundle, "Contents", "MacOS", "Facilitator"), "600"]);
+  const app = spawnTracked(["/bin/sleep", "600"]);
+  appPids.push(app.pid);
   const guard = spawnTracked(["python3", path.join(nest, "guard", "board_guard.py"), "--checkout", clone,
                               "--port", String(port), "--engine", "electron", "--own-board"],
                              { STANDIN_MARKER: marker, STANDIN_MODE: mode, STANDIN_APP_PID: String(app.pid),
@@ -238,13 +252,10 @@ before(async () => {
   await writeFile(path.join(nest, "guard", "board_guard.py"), STANDIN_GUARD);
   bundle = path.join(nest, "Facilitator.app");
   await mkdir(path.join(bundle, "Contents", "MacOS"), { recursive: true });
-  // macOS keeps a bundle whose executable has run from being added to, so what the
-  // uninstall case reads is put in first: this app was built for another checkout
+  // this app was built for another checkout, which the uninstall case reads
   await mkdir(path.join(bundle, "Contents", "Resources"), { recursive: true });
   await writeFile(path.join(bundle, "Contents", "Resources", "facilitator-app.json"),
                   JSON.stringify({ checkout: "/somewhere/else/facilitator" }));
-  await copyFile("/bin/sleep", path.join(bundle, "Contents", "MacOS", "Facilitator"));
-  await chmod(path.join(bundle, "Contents", "MacOS", "Facilitator"), 0o755);
   port = await freePair();
   await writeFile(path.join(clone, "data", "run.config.json"), JSON.stringify({ port, lanes: [] }));
 });
