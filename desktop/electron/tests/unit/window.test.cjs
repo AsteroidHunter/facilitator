@@ -91,8 +91,8 @@ test("a saved full screen is restored; a bad state file is ignored", () => {
   assert.equal(parseState('{"bounds": {"x": 0, "y": 0, "width": -5, "height": 10}}'), null);
 });
 
-test("the board window is sandboxed, isolated, without node or preload, throttled, and drops never navigate", () => {
-  const o = boardWindowOptions({ x: 1, y: 2, width: 3, height: 4 }, "Facilitator");
+test("the board window is sandboxed, isolated, without node, with its one preload, throttled, and drops never navigate", () => {
+  const o = boardWindowOptions({ x: 1, y: 2, width: 3, height: 4 }, "Facilitator", "/app/src/board/board-preload.js");
   assert.equal(o.show, false);
   assert.equal(o.backgroundColor, PAPER);
   assert.equal(o.backgroundColor, "#F5F4F1");
@@ -101,7 +101,7 @@ test("the board window is sandboxed, isolated, without node or preload, throttle
   assert.equal(w.sandbox, true);
   assert.equal(w.contextIsolation, true);
   assert.equal(w.nodeIntegration, false);
-  assert.equal(w.preload, undefined);
+  assert.equal(w.preload, "/app/src/board/board-preload.js");
   assert.equal(w.backgroundThrottling, true);
   assert.equal(w.navigateOnDragDrop, false);
   assert.equal(o.tabbingIdentifier, undefined);

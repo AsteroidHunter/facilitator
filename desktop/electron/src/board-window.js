@@ -4,12 +4,15 @@
 // test run the window is shown without making the app the active one, and never
 // goes full screen, which would move the Mac to a space of its own
 const fs = require("node:fs");
+const path = require("node:path");
 const { BrowserWindow, screen } = require("electron");
 const { boardWindowOptions } = require("./pure/window-options");
 const { parseState, serializeState, chooseBounds } = require("./pure/window-state");
 const { floorFor, insideWorkArea } = require("./pure/floor");
 const { zoomStep } = require("./pure/zoom");
 
+// the page's navigator.share, which electron leaves out (share.js)
+const PRELOAD = path.join(__dirname, "board", "board-preload.js");
 const REFIT_CAP_MS = 1200;     // the page's own cap for a full-screen settle (app/index.html)
 const HIDE_FROM_FULL_MS = 2000;
 
@@ -57,7 +60,7 @@ class BoardWindow {
     const workAreas = screen.getAllDisplays().map(d => d.workArea);
     const pointer = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     const choice = chooseBounds(saved, workAreas, pointer, this.firstFullScreen);
-    const win = new BrowserWindow(boardWindowOptions(choice.bounds, this.title));
+    const win = new BrowserWindow(boardWindowOptions(choice.bounds, this.title, PRELOAD));
     this.win = win;
     this.startFullScreen = choice.fullScreen;
     this.restored = choice.restored;

@@ -155,8 +155,16 @@ first), and the build sets it in the bundle.
   the search panel, the links sheet and the folder picker leave Command+F and J to
   the app.
 - A download the board makes itself (the token chart's picture, a `blob:` address)
-  is saved into the Downloads folder under Chrome's " (1)" numbering; a web download
-  goes to the default browser. macOS may ask once before an app writes there.
+  is saved into the Downloads folder under the name the board gives it, with Chrome's
+  " (1)" added when that name is taken; a web download goes to the default browser.
+  macOS may ask once before an app writes there.
+- Share in the chart picture's pop-up opens the Mac's share menu with the picture, as
+  Chrome on the Mac does. Electron leaves `navigator.share` out, so the board window's
+  one preload (`src/board/board-preload.js`, its own page only, not the frames in it)
+  gives the page `navigator.share` and `navigator.canShare` for pictures; the app
+  writes the picture into the profile's `shared/` folder, kept until the next share
+  or launch since the service picked may still be reading it, and pops the menu up at
+  the pointer. A test run never pops it up: it notes the share instead.
 - The board's folder picker ("Open a new folder") is the board's own, drawn in the
   page and fed by the board's server, which the app starts: the first time it opens
   Desktop, Documents or Downloads, macOS may ask once, in Facilitator's name, whether

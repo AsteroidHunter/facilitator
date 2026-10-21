@@ -162,7 +162,7 @@ async function check(app, inspect) {
   results.asar = entries.every(e => e === "/package.json" || e === "/src" || e.startsWith("/src/")) &&
                  !entries.some(e => PAGES.some(([dir, name]) => e === `/src/${dir}/${name}`)) &&
                  entries.includes("/src/find/find-preload.js") && entries.includes("/src/status/status-preload.js") &&
-                 entries.includes("/src/terminal/terminal-preload.js");
+                 entries.includes("/src/terminal/terminal-preload.js") && entries.includes("/src/board/board-preload.js");
   say("app.asar", { entries, only_package_json_and_src: results.asar });
   // electron's app.getVersion() reads the archive's package.json, not the plist: the
   // launch line and the terminal's TERM_PROGRAM_VERSION carry it, so it is the board's too

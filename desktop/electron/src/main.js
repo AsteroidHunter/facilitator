@@ -1,7 +1,8 @@
 // the main process of Facilitator. first the browser profile, before
 // anything reads a path (root S15, S16); then the one-instance lock, which follows
 // that profile; then the menu, the board window, the terminal panel, the board
-// guard, the routing, the permissions, the usable clock and the quit sequence
+// guard, the routing, the share menu, the permissions, the usable clock and the quit
+// sequence
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -55,6 +56,7 @@ function run() {
   const { FindBar } = require("./find-bar");
   const { TerminalPanel } = require("./terminal-panel");
   const { createOpenOutside, wireBoard, wireDownloads, attachContextMenu } = require("./routing-wiring");
+  const { Share } = require("./share");
   const { installPermissions } = require("./permissions");
   const { createClock } = require("./usable");
   const { LeaveQuestion } = require("./leave-question");
@@ -103,6 +105,7 @@ function run() {
   let boardWindow = null;
   let status = null;
   let findBar = null;
+  let share = null;
   let terminal = null;
   let terminalShown = false;
   let lastFullScreen = false;
@@ -609,6 +612,10 @@ function run() {
     });
     status = new StatusView(w);
     findBar = new FindBar(w, { log, focus: !background });
+    // the page's Share (the token chart's pop-up) opens the Mac's share menu; a test
+    // run never pops it up
+    share = new Share(w, { folder: path.join(app.getPath("userData"), "shared"), origin: boardOrigin, log,
+                           show: !testRun });
     terminal = new TerminalPanel(w, {
       origin: () => origin || "http://127.0.0.1:0",
       log,
@@ -682,6 +689,9 @@ function run() {
           focusSeen: () => ({ ...focusSeen }),
           findBar: () => findBar,
           terminal: () => terminal,
+          // the share the page asked for last, which a test run notes instead of
+          // popping the menu up
+          share: () => (share ? share.last : null),
         },
         actions: {
           probe: ({ file }) => w.webContents.mainFrame.executeJavaScript(fs.readFileSync(file, "utf8")),

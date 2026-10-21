@@ -1,10 +1,12 @@
 // the board window's and the spotify popup's options (root S7, S16): sandboxed,
-// isolated, no node and no preload; throttling stays on so the page's visibility is
-// honest (card-logic.js:1070-1077 marks replies read only while visible); a stray
-// file drop never navigates. no tabbing identifier, so macOS tabbing stays off
+// isolated and no node; the board window's one preload gives its page what Chrome
+// gives it and electron does not (board/board-preload.js), and the popup has none;
+// throttling stays on so the page's visibility is honest (card-logic.js:1070-1077
+// marks replies read only while visible); a stray file drop never navigates. no
+// tabbing identifier, so macOS tabbing stays off
 const PAPER = "#F5F4F1";   // the board's paper, manifest.json:9
 
-function boardWindowOptions(bounds, title) {
+function boardWindowOptions(bounds, title, preload) {
   return {
     x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
     show: false,
@@ -15,6 +17,7 @@ function boardWindowOptions(bounds, title) {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      preload,
       webSecurity: true,
       spellcheck: true,
       backgroundThrottling: true,
