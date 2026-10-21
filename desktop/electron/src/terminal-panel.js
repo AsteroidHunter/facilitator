@@ -13,14 +13,21 @@
 // told the panel's place whenever it moves. it slides up from below the window's foot
 // as it opens and back down as it closes, its own foot always out of view, and its
 // green button expands it and puts it back, each on the magic box's zoom
-// (pure/panel.js); with Reduce motion it fades where it stands instead of sliding
+// (pure/panel.js); with Reduce motion it fades where it stands instead of sliding.
+// while it is up the board behind it is dimmed as the expanded magic box dims it
+// (#mbshade in app/index.html: the board's ink at 24%, by its strength), the shade
+// coming up as the panel slides up and going as it slides down, set at every frame
+// from the same point of the curve. the shade is a clear view of its own between the
+// board's page and the panel's, so the board never hears a press on it, and a click
+// on it closes the panel and leaves its shells running, as a click on the box's
+// shade puts the box back
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { WebContentsView, app, dialog, ipcMain, shell, systemPreferences } = require("electron");
 const { Shells } = require("./shells");
-const { panelBounds, belowBounds, panelHeight, dragged, between, turnShare, parsePanelState, BIG_MS, FADE_MS,
-        ROUND, BELOW } = require("./pure/panel");
+const { panelBounds, belowBounds, panelHeight, dragged, between, bezier, turnShare, parsePanelState, BIG_MS, BIG_EASE,
+        FADE_MS, ROUND, BELOW } = require("./pure/panel");
 const { describeJobs } = require("./pure/jobs");
 const { readLanes, projectFor } = require("./pure/projects");
 
@@ -31,6 +38,13 @@ const SHARED = app.isPackaged ? path.join(process.resourcesPath, "terminal")
 const PAGE = path.join(SHARED, "terminal.html");
 const { commandFor } = require(path.join(SHARED, "keys.js"));
 const PRELOAD = path.join(__dirname, "terminal", "terminal-preload.js");
+// the shade's page: nothing but the board's ink at 24%, at no strength until it is set
+const SHADE_PRELOAD = path.join(__dirname, "terminal", "shade-preload.js");
+const SHADE_PAGE = "data:text/html;charset=utf-8," + encodeURIComponent(
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shade</title><style>' +
+  "html{height:100%; margin:0; opacity:0; background:transparent}" +
+  "body{height:100%; margin:0; cursor:default; background-color:color-mix(in srgb, #211D17 24%, transparent)}" +
+  "</style></head><body></body></html>");
 // node-pty's runtime files beside the archive (scripts/build.mjs), node_modules in a
 // development launch; loaded at the first shell, so a launch never waits for it
 const PTY = app.isPackaged ? path.join(process.resourcesPath, "node-pty") : "node-pty";
@@ -80,6 +94,9 @@ class TerminalPanel {
     this.big = false;
     this.move = null;
     this.lastGlass = null;
+    this.shade = null;
+    this.shadeLoaded = null;
+    this.dimmed = 0;   // the shade's strength, 0 to 1
     let saved = null;
     try { saved = parsePanelState(fs.readFileSync(stateFile, "utf8")); } catch (e) { saved = null; }
     this.height = saved ? saved.height : null;
@@ -88,7 +105,10 @@ class TerminalPanel {
       onData: (id, data) => this.send({ type: "data", id, data }),
       onExit: (id, code, signal) => this.send({ type: "exit", id, code, signal }),
     });
-    win.on("resize", () => this.fit());
+    win.on("resize", () => {
+      this.fitShade();
+      this.fit();
+    });
     // a board page loaded again has lost the glass under the panel
     win.webContents.on("dom-ready", () => { if (this.drawn && this.view) this.glass(this.view.getBounds()); });
 
@@ -107,6 +127,12 @@ class TerminalPanel {
     });
     ipcMain.on("facilitator-terminal-hide", event => { if (mine(event)) this.hide(); });
     ipcMain.on("facilitator-terminal-expand", event => { if (mine(event)) this.expand(!this.big); });
+    ipcMain.on("facilitator-terminal-shade-click", event => {
+      if (this.shade && event.sender === this.shade.webContents && this.visible) {
+        this.log({ kind: "terminal", event: "shade-click" });
+        this.hide();
+      }
+    });
     ipcMain.on("facilitator-terminal-drag", (event, m) => {
       if (mine(event) && m && Number.isFinite(m.dy)) this.drag(m.dy);
     });
@@ -144,10 +170,53 @@ class TerminalPanel {
       try { this.win.contentView.removeChildView(view); } catch (e) { /* the window is gone */ }
     });
     this.contextMenu(wc);
+    this.createShade();
     this.win.contentView.addChildView(this.view);
     this.fit();
     this.loaded = wc.loadFile(PAGE).catch(() => {});
     this.log({ kind: "terminal", event: "page-opened" });
+  }
+
+  // the shade: over the whole window, under the panel, at no strength and put away
+  // until the panel comes up. a shade whose page goes is made again at the next showing
+  createShade() {
+    this.shade = new WebContentsView({
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: SHADE_PRELOAD,
+                        spellcheck: false, backgroundThrottling: false },
+    });
+    this.shade.setBackgroundColor(CLEAR);
+    const wc = this.shade.webContents;
+    wc.setWindowOpenHandler(() => ({ action: "deny" }));
+    wc.on("will-navigate", event => event.preventDefault());
+    wc.on("render-process-gone", () => {
+      const shade = this.shade;
+      this.shade = null;
+      try { this.win.contentView.removeChildView(shade); } catch (e) { /* the window is gone */ }
+    });
+    this.shade.setVisible(false);
+    this.win.contentView.addChildView(this.shade);
+    this.fitShade();
+    this.dimmed = 0;
+    this.shadeLoaded = wc.loadURL(SHADE_PAGE).catch(() => {});
+  }
+
+  fitShade() {
+    if (!this.shade || this.win.isDestroyed()) return;
+    const [width, height] = this.win.getContentSize();
+    this.shade.setBounds({ x: 0, y: 0, width, height });
+  }
+
+  // the shade's strength, at once or over ms on ease
+  dim(to, ms = 0) {
+    this.dimmed = to;
+    const wc = this.shade ? this.shade.webContents : null;
+    if (wc && !wc.isDestroyed()) wc.send("facilitator-terminal-shade", { to, ms });
+  }
+
+  // the shade put away with the panel
+  undim() {
+    this.dim(0);
+    if (this.shade) this.shade.setVisible(false);
   }
 
   // where the panel stands while it shows, at its own size or expanded, its foot below
@@ -202,11 +271,13 @@ class TerminalPanel {
   // a move of the panel, frame by frame from where it stands to where to() says, its
   // edges eased on the magic box's zoom (pure/panel.js, between). one that goes back
   // along the move before it sets off in the time that one had spent; one that sizes
-  // the panel holds the shells' size until it lands, so each is resized once. landed
-  // runs when it is there
-  moveTo(kind, to, landed) {
+  // the panel holds the shells' size until it lands, so each is resized once. a slide
+  // takes the shade with it to dimTo, from the strength it had, at the same point of
+  // the curve as the panel's edges. landed runs when it is there
+  moveTo(kind, to, landed, dimTo = null) {
     const spent = this.move && BACK[this.move.kind] === kind ? Date.now() - this.move.t0 : null;
     const from = this.view.getBounds();
+    const dimFrom = this.dimmed;
     this.stopMove();
     const sizes = kind === "expand" || kind === "reduce";
     if (sizes) this.send({ type: "command", name: "moving", on: true });
@@ -215,6 +286,7 @@ class TerminalPanel {
       if (this.move !== move || this.win.isDestroyed() || !this.view) return;
       const p = Math.min(1, (Date.now() - move.t0) / move.duration);
       this.place(between(from, to(), p));
+      if (dimTo !== null) this.dim(dimFrom + (dimTo - dimFrom) * bezier(BIG_EASE, p));
       if (p < 1) {
         move.timer = setTimeout(step, FRAME_MS);
         return;
@@ -252,32 +324,40 @@ class TerminalPanel {
     return on;
   }
 
-  // opening: the panel slides up from under the window's foot to its place, or with
-  // Reduce motion fades in there
+  // opening: the panel slides up from under the window's foot to its place as the
+  // board dims behind it, or with Reduce motion both fade in where they stand
   open() {
     const was = this.drawn;
     this.drawn = true;
+    if (!this.shade) this.createShade();
+    this.win.contentView.addChildView(this.shade);   // under the panel, over the rest
+    this.win.contentView.addChildView(this.view);
+    this.shade.setVisible(true);
     if (this.still()) {
       this.stopMove();
       this.fade(0, 0);
+      this.dim(0);
       this.place(this.target());
       this.view.setVisible(true);
       this.fade(1, FADE_MS);
+      this.dim(1, FADE_MS);
       this.fit();
       return;
     }
     if (!was) this.view.setBounds(this.below());
     this.fade(1, 0);
     this.view.setVisible(true);
-    this.moveTo("open", () => this.target(), () => this.fit());
+    this.moveTo("open", () => this.target(), () => this.fit(), 1);
   }
 
-  // closing: the panel slides back down under the window's foot, or with Reduce motion
-  // fades out where it stands; there it is put away, back at its own size, as the
-  // magic box goes back before it closes
+  // closing: the panel slides back down under the window's foot as the shade goes, or
+  // with Reduce motion both fade out where they stand; there it is put away, back at
+  // its own size, as the magic box goes back before it closes
   close() {
     const away = () => {
-      if (this.win.isDestroyed() || !this.view) return;
+      if (this.win.isDestroyed()) return;
+      this.undim();
+      if (!this.view) return;
       this.drawn = false;
       this.glass(null);
       this.view.setVisible(false);
@@ -291,6 +371,7 @@ class TerminalPanel {
     if (this.still()) {
       this.stopMove();
       this.fade(0, FADE_MS);
+      this.dim(0, FADE_MS);
       const move = this.move = { kind: "close", sizes: false, t0: Date.now(), timer: null };
       move.timer = setTimeout(() => {
         if (this.move !== move) return;
@@ -299,7 +380,7 @@ class TerminalPanel {
       }, FADE_MS);
       return;
     }
-    this.moveTo("close", () => this.below(), away);
+    this.moveTo("close", () => this.below(), away, 0);
   }
 
   // the page first, so nothing slides up empty; then up from under the foot, unless
@@ -311,7 +392,7 @@ class TerminalPanel {
     const was = this.visible;
     this.visible = true;
     if (!was) this.onChange(true);
-    await this.loaded;
+    await Promise.all([this.loaded, this.shadeLoaded]);
     if (!this.visible || !this.view) return;
     this.send({ type: "command", name: "below", points: BELOW });
     if (!this.drawn || (this.move && this.move.kind === "close")) this.open();
@@ -334,6 +415,7 @@ class TerminalPanel {
       this.stopMove();
       this.drawn = false;
       this.glass(null);
+      this.undim();
     }
     if (this.focus && !this.win.isDestroyed()) this.win.webContents.focus();
     this.onChange(false);
@@ -341,11 +423,14 @@ class TerminalPanel {
   }
 
   // the test channel's held frame: the panel where its opening slide has it ms into
-  // its time, left there until a fit or a move takes it on
+  // its time, with the shade as strong as the slide has it then, left there until a
+  // fit or a move takes it on
   hold(ms) {
     if (!this.visible || !this.view || !this.drawn) return;
     this.stopMove();
-    this.place(between(this.below(), this.target(), Math.max(0, Math.min(1, ms / BIG_MS))));
+    const p = Math.max(0, Math.min(1, ms / BIG_MS));
+    this.place(between(this.below(), this.target(), p));
+    this.dim(bezier(BIG_EASE, p));
   }
 
   toggle() {
@@ -520,7 +605,7 @@ class TerminalPanel {
       : null;
     return { visible: this.visible, bounds: this.view ? this.view.getBounds() : null, height: this.height,
              content: this.win.isDestroyed() ? null : this.win.getContentSize(), lane: this.lane,
-             big: this.big, drawn: this.drawn, moving: this.move ? this.move.kind : false, below: BELOW,
+             big: this.big, drawn: this.drawn, moving: this.move ? this.move.kind : false, below: BELOW, dim: this.dimmed,
              glass: this.lastGlass,
              sessions: this.shells.list(), page, lastAsk: this.lastAsk };
   }

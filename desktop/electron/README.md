@@ -137,7 +137,13 @@ first), and the build sets it in the bundle.
   up from under the window's foot; closing, it slides back down and is put away, each
   on the magic box's zoom (300 ms on `cubic-bezier(0.25, 1, 0.5, 1)`, turned round in
   the time it had spent), and with Reduce motion it fades in or out where it stands
-  over 160 ms instead, as the box does. Its view is clear: the page draws the glass's
+  over 160 ms instead, as the box does. While it is up the board behind it is dimmed
+  as the expanded magic box dims it (`#mbshade`: the board's ink at 24 percent, by its
+  strength), coming up as the panel slides up and going as it slides down, set at
+  every frame from the same point of the curve (a plain fade with Reduce motion). The
+  shade is a clear view of its own between the board's page and the panel's, so the
+  board never hears a press on it, and a click on it closes the panel and leaves its
+  shells running, as a click on the box's shade puts the box back. Its view is clear: the page draws the glass's
   white face, grain, lighting and rims, and the board's own page blurs what lies under
   the panel with the glass's blur, saturation and outer shadow, through the board
   window's preload (`src/board/board-preload.js`, one element of its own name outside
@@ -238,8 +244,8 @@ Quit, a reload and a force quit, whose board the next launch adopts), `phone`, `
 `onscreen`, `visibility`, `terminal` (the shells per project, tabs, resizes, a
 shell's exit, the questions before a job is ended, quit, no port and no route, the
 channel taking only the terminal's page, its keys, copy and paste, its place and
-look, the glass under it, its green button and red cross clicked, and its slide down
-and back up), `unsaved` (the
+look, the glass under it, its green button and red cross clicked, its slide down
+and back up, and the board dimmed behind it, with a click there closing it), `unsaved` (the
 page's "Leave site?" for unsaved file work at a reload, View > Board and Quit, each
 kept and let go, and a SIGTERM leaving without asking) and, last, `errors-log`. The terminal's shells in tests run in the fixture's fake home with
 harmless commands only.
@@ -300,7 +306,7 @@ back, after an optional `click` of `tray-open`, `tray-login` or `tray-quit` thro
 the menu object; the menu is never popped up), `login` (the Open at Login item as the
 menu shows it, what macOS says, and whether this launch started without a window)
 and `capture` with `view: "find"` or `"terminal"` for that page alone, or
-`"window"` for the board's page with the terminal laid over it by its own alpha, as
-the window shows its clear view. A covered window's
+`"window"` for the board's page with the terminal's shade and the terminal laid over
+it by their own alpha, as the window shows its clear views. A covered window's
 views can have no frame to give, so a run with no driver may not get the terminal's
 picture; the board's own page always gives one.

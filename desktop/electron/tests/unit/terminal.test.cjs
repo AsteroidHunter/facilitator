@@ -282,6 +282,20 @@ test("the terminal's look is the board's: its glass, the card's corner, the magi
   has(page, "panel.style.transition = ms > 0 ? `opacity ${ms}ms ease` : \"none\";", "the page's fade");
   has(preload, "piece.style.transition = at.fade > 0 ? `opacity ${at.fade}ms ease` : \"none\";", "the glass's fade");
   has(css, "margin:6px 0 var(--below, 0px)", "the screens stop above the window's foot");
+  // the shade behind it: the expanded box's, the board's ink at 24% by its strength,
+  // on the box's time and curve, a quick fade on ease with Reduce motion
+  const panelJs = fs.readFileSync(path.join(PROJECT, "src", "terminal-panel.js"), "utf8");
+  const shadePreload = fs.readFileSync(path.join(PROJECT, "src", "terminal", "shade-preload.js"), "utf8");
+  has(board, "background-color:color-mix(in srgb, var(--ink) 24%, transparent); opacity:0;", "the box's shade");
+  has(board, "transition:opacity .3s cubic-bezier(0.25, 1, 0.5, 1), visibility 0s linear .3s", "its time and curve");
+  has(board, "body.focus #mbshade{transition:opacity .16s ease, visibility 0s linear .16s !important}", "its quick fade");
+  has(board, 'MB.shade.addEventListener("click", () => magicSmall());', "a click puts the box back");
+  has(tokens, "--ink:#211D17;", "the ink");
+  has(panelJs, "background-color:color-mix(in srgb, #211D17 24%, transparent)", "the terminal's shade");
+  has(panelJs, "html{height:100%; margin:0; opacity:0; background:transparent}", "at no strength until set");
+  has(panelJs, "this.dim(dimFrom + (dimTo - dimFrom) * bezier(BIG_EASE, p));", "in step with the slide");
+  has(shadePreload, "root.style.transition = m.ms > 0 ? `opacity ${Number(m.ms)}ms ease` : \"none\";", "its fade");
+  has(shadePreload, 'addEventListener("click", () => ipcRenderer.send("facilitator-terminal-shade-click"), true);', "a click");
 
   // the bar's glass pill and circles: 32px, the pill's 16px corner, 14px in, its words
   has(board, "body.focus #projpill, body.focus #npstart.qn-glass{flex:none; position:relative; box-sizing:border-box; height:32px; max-width:260px;",
@@ -343,7 +357,8 @@ test("the test channel's terminal verb, the window's size and the terminal's cap
 
 test("no terminal file opens a port, serves a page or names a route; the board's files are the board's", () => {
   const files = [path.join(PROJECT, "src", "terminal-panel.js"), path.join(PROJECT, "src", "shells.js"),
-                 path.join(PROJECT, "src", "terminal", "terminal-preload.js"), path.join(PROJECT, "src", "pure", "projects.js"),
+                 path.join(PROJECT, "src", "terminal", "terminal-preload.js"), path.join(PROJECT, "src", "terminal", "shade-preload.js"),
+                 path.join(PROJECT, "src", "pure", "projects.js"),
                  ...["terminal.js", "keys.js", "terminal.html"].map(n => path.join(SHARED_TERMINAL, n))];
   const forbidden = [/createServer/, /\.listen\(/, /require\(["'](node:)?(http|https|net|dgram|http2|tls)["']\)/,
                      /WebSocket/, /EventSource/, /XMLHttpRequest/, /protocol\.handle/, /registerFileProtocol/];

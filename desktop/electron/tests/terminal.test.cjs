@@ -592,11 +592,29 @@ test("with the driver: only the terminal's page reaches the shells, its keys rea
       assert.equal(st.sessions.length, 2);
       assert.equal(out.crossed.glass.shown, false);
       assert.equal(st.bounds.y, st.content[1], "waiting under the window's foot");
-      // and Command+J's own action brings it back up to where it was
+      assert.equal(st.dim, 0, "the board no longer dimmed");
+      // and Command+J's own action brings it back up to where it was, the board dimmed
+      // behind it by the box's shade, the panel itself not
       await h.within(app.evaluate(() => globalThis.facilitatorTest.terminal().command("toggle")), 5000, "toggle");
       st = await h.waitFor(facts, s => s.visible && s.drawn && !s.moving, 5000);
       assert.deepEqual(st.bounds, small);
       assert.equal((await glassUnder()).shown, true);
+      const shadePage = app.windows().find(p => p.url().startsWith("data:text/html")) || null;
+      assert.ok(shadePage, "the shade's page");
+      out.shade = { dim: st.dim, strength: await shadePage.evaluate(() => getComputedStyle(document.documentElement).opacity),
+                    colour: await shadePage.evaluate(() => getComputedStyle(document.body).backgroundColor),
+                    panel: await page.evaluate(() => getComputedStyle(document.getElementById("panel")).opacity) };
+      assert.equal(out.shade.dim, 1);
+      assert.equal(out.shade.strength, "1");
+      assert.match(out.shade.colour, /^(color\(srgb 0\.129\d* 0\.113\d* 0\.090\d* \/ 0\.24\)|rgba\(33, 29, 23, 0\.24\))$/);
+      assert.equal(out.shade.panel, "1", "the panel is not dimmed");
+      // a click on the dimmed board closes the panel, as a click on the box's shade puts
+      // the box back; the shells keep running
+      await shadePage.mouse.click(200, 200);
+      st = await h.waitFor(facts, s => !s.visible && !s.moving && !s.drawn, 5000);
+      out.shadeClick = { visible: st.visible, dim: st.dim, sessions: st.sessions.length };
+      assert.equal(st.sessions.length, 2);
+      assert.equal(st.dim, 0);
       out.problems = problems;
       assert.deepEqual(problems, []);
     } finally {

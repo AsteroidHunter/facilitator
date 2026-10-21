@@ -781,15 +781,19 @@ function run() {
           },
           quitMenu: () => Menu.sendActionToFirstResponder("terminate:"),
           // view: find or terminal for that page alone; window for the board's page with
-          // the terminal laid over it where it lies, as the window shows them
+          // the terminal's shade and the terminal laid over it where they lie, as the
+          // window shows them
           capture: async ({ path: png, view }) => {
             const tries = { attempts: 0 };
             if (view === "window") {
               const image = await captureOf(w.webContents, tries);
               const shown = terminal.drawn ? terminal.webContents() : null;
-              const over = shown ? [{ image: await captureOf(shown, tries), bounds: terminal.view.getBounds() }] : [];
+              const shade = terminal.drawn && terminal.shade ? terminal.shade.webContents : null;
+              const over = [];
+              if (shade) over.push({ image: await captureOf(shade, tries), bounds: terminal.shade.getBounds() });
+              if (shown) over.push({ image: await captureOf(shown, tries), bounds: terminal.view.getBounds() });
               fs.writeFileSync(png, layOver(image, over, w.getContentSize()[0]).toPNG());
-              return { ok: true, path: png, attempts: tries.attempts, terminal: !!shown };
+              return { ok: true, path: png, attempts: tries.attempts, terminal: !!shown, shade: !!shade };
             }
             const found = view === "find" ? findBar.webContents() : view === "terminal" ? terminal.webContents() : null;
             if (view && !found) throw new Error(`the ${view === "find" ? "find field" : "terminal"} is not open`);
