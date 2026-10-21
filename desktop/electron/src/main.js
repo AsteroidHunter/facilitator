@@ -539,7 +539,11 @@ function run() {
     }
   }
 
-  // pictures of views laid over a picture of the board's page, at their bounds
+  // pictures of views laid over a picture of the board's page, at their bounds, each
+  // over what lies under it by its own alpha, as the window shows a clear view such as
+  // the terminal's. a capture's pixels are taken as premultiplied by their alpha, as
+  // chromium gives them, unless many are brighter than their alpha: a few are, by a
+  // step of rounding, in a premultiplied one
   function layOver(base, over, contentWidth) {
     const { nativeImage } = require("electron");
     const size = base.getSize();
@@ -551,8 +555,23 @@ function run() {
       const x0 = Math.round(bounds.x * scale);
       const y0 = Math.round(bounds.y * scale);
       const width = Math.min(at.width, size.width - x0);
-      for (let row = 0; row < at.height && y0 + row < size.height; row++)
-        part.copy(pixels, ((y0 + row) * size.width + x0) * 4, row * at.width * 4, (row * at.width + width) * 4);
+      let clear = 0, brighter = 0;
+      for (let i = 0; i < part.length; i += 4) {
+        if (part[i + 3] === 255) continue;
+        clear += 1;
+        if (Math.max(part[i], part[i + 1], part[i + 2]) > part[i + 3] + 2) brighter += 1;
+      }
+      const straight = brighter > clear / 100;
+      for (let row = 0; row < at.height && y0 + row < size.height; row++) {
+        for (let col = 0; col < width; col++) {
+          const from = (row * at.width + col) * 4;
+          const to = ((y0 + row) * size.width + x0 + col) * 4;
+          const alpha = part[from + 3] / 255;
+          for (let c = 0; c < 3; c++)
+            pixels[to + c] = Math.min(255, Math.round((straight ? part[from + c] * alpha : part[from + c]) +
+                                                      pixels[to + c] * (1 - alpha)));
+        }
+      }
     }
     return nativeImage.createFromBitmap(pixels, { width: size.width, height: size.height, scaleFactor: scale });
   }
@@ -706,12 +725,13 @@ function run() {
           find: ({ text }) => findBar.measure(text),
           // the terminal panel as a person drives it: shown or hidden, a key's or a Shell
           // item's command, words typed into the shown tab, its screen read back, the
-          // panel's height, the jobs under the shells, and an answer for the next
-          // question before a job is ended
-          terminal: async ({ op, text, name, answer, height, id, count }) => {
+          // panel's height, its green button expanding it or putting it back, the jobs
+          // under the shells, and an answer for the next question before a job is ended
+          terminal: async ({ op, text, name, answer, height, id, count, on }) => {
             const t = Date.now();
             if (op === "open") await terminal.show();
             else if (op === "hide") terminal.hide();
+            else if (op === "expand") terminal.expand(on);
             else if (op === "command") await terminal.command(name);
             else if (op === "type") return { t, typed: await terminal.pageCall("type", text) };
             else if (op === "lines") return { t, lines: await terminal.pageCall("lines", { id: id === undefined ? null : id,

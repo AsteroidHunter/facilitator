@@ -121,7 +121,7 @@ first), and the build sets it in the bundle.
 ## What the app does beyond showing the board
 
 - View > Show Terminal (Command+J, which the board leaves alone): a terminal panel
-  across the bottom of the window, over the board, with a real shell per project:
+  rising from the bottom of the window, over the board, with a real shell per project:
   the account's login shell (`-l`) in a pseudo terminal (node-pty), opened in the
   folder of the project the board shows, drawn by xterm.js
   (`../shared/terminal`). Showing a project for the first time with the panel up
@@ -130,7 +130,23 @@ first), and the build sets it in the bundle.
   clear to start, Shift+Command+] and [ or Control+Tab step tabs, Command+1 to 9 pick
   one, Command+= - 0 text size, Command+J hide; copy, paste and select as in any
   page; drag the panel's top edge to resize it (kept in the profile). The Shell menu
-  shows the same items. A shell that exits cleanly closes its tab, and the last tab
+  shows the same items.
+- The panel is the board's glass. It is 95 in a hundred of the window's width, in its
+  middle, standing as far up from the bottom as in from the sides, at the
+  conversation card's 7-point corner. Its view is clear: the page draws the glass's
+  white face, grain, lighting and rims, and the board's own page blurs what lies under
+  the panel with the glass's blur, saturation and outer shadow, through the board
+  window's preload (`src/board/board-preload.js`, one element of its own name outside
+  the page's body, which takes no pointer). There is no bar: the tabs are the
+  board's glass pills, the plus one of its glass circles. The magic box's red cross
+  at the top right hides the panel; its green button at the top left expands it to
+  nine tenths of the window's height at the same width and foot, and puts it back,
+  each on the magic box's zoom (300 ms on `cubic-bezier(0.25, 1, 0.5, 1)`, with no
+  travel under Reduce motion), the shells resized once as it lands. Hiding it puts it
+  back to its own height. The shells' text is Berkeley Mono where the Mac has it
+  installed (under its family name, `Berkeley Mono` or `TX-02`), else IBM Plex Mono,
+  the board's mono. No copy of Berkeley Mono is in the app: its maker's licences let
+  the person use an installed copy in their terminals and let no app carry it. A shell that exits cleanly closes its tab, and the last tab
   closing hides the panel. Closing a tab whose shell runs a job, or quitting while
   any does, asks first as Terminal.app does ("Do you want to terminate running
   processes...", Terminate or Cancel); quitting ends every shell (SIGHUP, then
@@ -216,7 +232,8 @@ the chime, the settings kept at Quit, and a card's unsent words after
 Quit, a reload and a force quit, whose board the next launch adopts), `phone`, `electron-only`,
 `onscreen`, `visibility`, `terminal` (the shells per project, tabs, resizes, a
 shell's exit, the questions before a job is ended, quit, no port and no route, the
-channel taking only the terminal's page, its keys, copy and paste), `unsaved` (the
+channel taking only the terminal's page, its keys, copy and paste, its place and
+look, the glass under it, and its green button and red cross clicked), `unsaved` (the
 page's "Leave site?" for unsaved file work at a reload, View > Board and Quit, each
 kept and let go, and a SIGTERM leaving without asking) and, last, `errors-log`. The terminal's shells in tests run in the fixture's fake home with
 harmless commands only.
@@ -261,7 +278,8 @@ The engine hook) it answers `full-screen` (refused in a background run), `find`
 bounds, least size, frames' addresses and focus counts, after an optional `op` of
 `minimize`, `restore`, `hide`, `show` or `size` with a content `width` and `height`),
 `terminal` (an `op` of `open`, `hide`, `command` with a key's `name`, `type` with
-`text` for the shown tab, `lines` of a tab's screen, `height` for the panel, `jobs`,
+`text` for the shown tab, `lines` of a tab's screen, `height` for the panel, `expand`
+with `on` as its green button does, `jobs`,
 `answer` with `terminate` or `cancel` for the next question before a job is ended,
 which a test run never shows, or `state`; each answers the panel, its shells and the
 page's tabs), `leave` (an `answer` of `leave` or `stay` queued for the page's next
@@ -274,6 +292,7 @@ back, after an optional `click` of `tray-open`, `tray-login` or `tray-quit` thro
 the menu object; the menu is never popped up), `login` (the Open at Login item as the
 menu shows it, what macOS says, and whether this launch started without a window)
 and `capture` with `view: "find"` or `"terminal"` for that page alone, or
-`"window"` for the board's page with the terminal laid over it. A covered window's
+`"window"` for the board's page with the terminal laid over it by its own alpha, as
+the window shows its clear view. A covered window's
 views can have no frame to give, so a run with no driver may not get the terminal's
 picture; the board's own page always gives one.

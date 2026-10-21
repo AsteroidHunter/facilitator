@@ -6,8 +6,50 @@
 // scripts run, for pictures alone (pure/share.js says which): share sends the files
 // to the app, which opens the share menu with them (share.js). as in Chrome, share
 // needs a press it is answering, takes one share at a time, and gives no answer
-// until the menu is put away
+// until the menu is put away. it also draws the terminal's glass under the panel
+// (below)
 const { contextBridge, ipcRenderer } = require("electron");
+
+// the terminal's glass (terminal-panel.js). the terminal is a page of its own on a
+// clear view laid over this one, and a page cannot blur what another page draws, so
+// this page blurs what lies under the panel itself: one piece at the panel's place,
+// over everything the page draws, that takes no pointer. it wears the board's glass
+// blur and saturation (.qn-glass in app/card-tokens.css) and the outer shadow of its
+// glass pages, at the card's corner; the terminal draws the rest of the glass over
+// it. the piece is an element of its own name outside the page's body, styled on
+// itself alone, so neither the page's scripts nor its sheets ever meet it. the
+// engine gives the panel's place in the window's points and the page's zoom
+const GLASS = { blur: "blur(15px) saturate(180%)",
+                shadow: "0 1px 2px -1px rgba(0,0,0,.18), 0 1px 3px rgba(0,0,0,.07), 0 8px 20px rgba(0,0,0,.06)" };
+const CLEAR = "(prefers-reduced-transparency: reduce)";
+let piece = null;
+let last = null;
+function terminalGlass(at) {
+  last = at;
+  if (!at || !at.shown) {
+    if (piece) piece.style.display = "none";
+    return;
+  }
+  if (!piece || !piece.isConnected) {
+    piece = document.createElement("facilitator-terminal-glass");
+    piece.setAttribute("aria-hidden", "true");
+    piece.style.cssText = "position:fixed; display:none; margin:0; padding:0; border:0; box-sizing:border-box; " +
+      "z-index:2147483647; pointer-events:none; background:none; box-shadow:" + GLASS.shadow;
+    document.documentElement.appendChild(piece);
+  }
+  const k = Number(at.zoom) > 0 ? 1 / Number(at.zoom) : 1;
+  Object.assign(piece.style, {
+    display: "block", left: at.x * k + "px", top: at.y * k + "px", width: at.width * k + "px",
+    height: at.height * k + "px", borderRadius: at.radius * k + "px",
+    // asked for less transparency, the board's glass blurs nothing (its white face
+    // is the terminal's)
+    backdropFilter: matchMedia(CLEAR).matches ? "none" : GLASS.blur,
+  });
+}
+ipcRenderer.on("facilitator-terminal-glass", (event, at) => {
+  if (document.documentElement) terminalGlass(at);
+});
+matchMedia(CLEAR).addEventListener("change", () => terminalGlass(last));
 
 contextBridge.executeInMainWorld({
   args: [request => ipcRenderer.invoke("facilitator-share", request)],

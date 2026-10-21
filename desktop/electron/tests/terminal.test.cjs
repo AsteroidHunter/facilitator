@@ -111,8 +111,10 @@ test("as Finder starts it: the terminal on the shown project, two tabs, a switch
       out.opened = { bounds: st.bounds, content: st.content, sessions: st.sessions, page: st.page };
       assert.equal(st.lane, "alpha");
       assert.equal(st.sessions[0].folder, path.join(lanesOf(info), "alpha"));
-      assert.equal(st.bounds.y + st.bounds.height, st.content[1], "the panel lies along the window's bottom");
-      assert.equal(st.bounds.width, st.content[0]);
+      assert.equal(st.content[1] - st.bounds.y - st.bounds.height, st.bounds.x,
+                   "the panel rises from the window's bottom, as far up from it as in from the sides");
+      assert.ok(Math.abs(st.bounds.width - st.content[0] * 0.95) <= 1, "95 in a hundred of the window's width");
+      assert.equal(2 * st.bounds.x + st.bounds.width, st.content[0], "in the window's middle");
 
       // the first tab: pwd and echo
       let shown = await run(info, "pwd; echo one-$((40+2))", "one-42");
@@ -521,7 +523,71 @@ test("with the driver: only the terminal's page reaches the shells, its keys rea
       await page.evaluate(() => window.facilitatorTerminal.resizePanel(-40));
       const dragged = await h.waitFor(facts, s => s.bounds.height === before.height + 40, 5000);
       out.dragged = { from: before.height, to: dragged.bounds.height, bottom: dragged.bounds.y + dragged.bounds.height };
-      assert.equal(out.dragged.bottom, dragged.content[1], "the panel stays on the window's bottom");
+      assert.equal(out.dragged.bottom, dragged.content[1] - dragged.bounds.x, "the panel stays where it rose to");
+
+      // the board's look: no bar, the tabs in glass pills, the panel at the card's
+      // corner, the board's page blurring what lies under it at the panel's place
+      const look = await page.evaluate(() => {
+        const css = el => getComputedStyle(el);
+        const pills = [...document.querySelectorAll("#tabs .tab")].map(t => ({ h: t.getBoundingClientRect().height,
+          round: css(t).borderTopLeftRadius, face: css(t).backgroundColor, selected: t.getAttribute("aria-selected") }));
+        const panel = document.getElementById("panel");
+        return { bar: !!document.getElementById("bar"), round: css(panel).borderTopLeftRadius,
+                 face: css(panel).backgroundColor, page: [css(document.documentElement).backgroundColor,
+                                                          css(document.body).backgroundColor], pills,
+                 grow: document.getElementById("grow").getBoundingClientRect().toJSON(),
+                 hide: document.getElementById("hide").getBoundingClientRect().toJSON(), width: innerWidth };
+      });
+      const glassUnder = () => board.evaluate(() => {
+        const g = document.querySelector("facilitator-terminal-glass");
+        if (!g) return null;
+        const r = g.getBoundingClientRect(), s = getComputedStyle(g);
+        return { x: r.x, y: r.y, width: r.width, height: r.height, round: s.borderTopLeftRadius, blur: s.backdropFilter,
+                 shown: s.display !== "none", card: getComputedStyle(document.querySelector("main")).borderTopLeftRadius };
+      });
+      out.look = { ...look, glass: await glassUnder() };
+      assert.equal(look.bar, false, "no bar");
+      assert.equal(look.round, "7px");
+      assert.deepEqual(look.page, ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"], "the page is clear round the panel");
+      assert.match(look.face, /^rgba\(255, 255, 255, 0\.77\)$/, "the glass's face");
+      assert.equal(out.look.glass.card, "7px", "the card's corner");
+      assert.deepEqual(look.pills.map(p => [p.h, p.round]), [[32, "16px"], [32, "16px"]], "two glass pills");
+      assert.deepEqual(look.pills.map(p => p.selected), ["false", "true"]);
+      assert.ok(look.grow.x < look.hide.x && look.grow.x < 30 && look.width - look.hide.right < 30,
+                "the green button at the top left, the red cross at the top right");
+      const atPanel = g => ({ x: g.x, y: g.y, width: g.width, height: g.height });
+      assert.deepEqual(atPanel(out.look.glass), dragged.bounds, "the glass lies under the panel");
+      assert.equal(out.look.glass.round, "7px");
+      assert.match(out.look.glass.blur, /^blur\(15px\) saturate\((180%|1\.8)\)$/);
+
+      // the green button, clicked: nine tenths of the window's height at the same width
+      // and foot, the shells given the rows, the glass following; clicked again, back
+      const small = dragged.bounds;
+      await page.locator("#grow").click();
+      let big = await h.waitFor(facts, s => s.big && !s.moving, 5000);
+      const wantBig = { x: small.x, width: small.width, height: Math.round(big.content[1] * 0.9) };
+      wantBig.y = small.y + small.height - wantBig.height;
+      assert.deepEqual(big.bounds, wantBig);
+      const tall = await h.waitFor(() => page.evaluate(() => window.facilitatorTerminalPage.state()),
+                                   s => s.big && s.groups[0].tabs[1].rows > sized.rows, 5000);
+      assert.equal(await page.locator("#grow").getAttribute("aria-label"), "Reduce the terminal");
+      await page.keyboard.type("stty size");
+      await page.keyboard.press("Enter");
+      await printed(`${tall.groups[0].tabs[1].rows} ${tall.groups[0].tabs[1].cols}`);
+      assert.deepEqual(atPanel(await glassUnder()), big.bounds, "the glass follows it");
+      await picture("7-expanded-window", "window");
+      out.expanded = { bounds: big.bounds, rows: tall.groups[0].tabs[1].rows };
+      await page.locator("#grow").click();
+      const back = await h.waitFor(facts, s => !s.big && !s.moving, 5000);
+      assert.deepEqual(back.bounds, small, "back at the height it had");
+      assert.equal(await page.locator("#grow").getAttribute("aria-label"), "Expand the terminal");
+      out.reduced = back.bounds;
+      // the red cross hides it, with the glass under it; the shells keep running
+      await page.locator("#hide").click();
+      st = await h.waitFor(facts, s => !s.visible, 5000);
+      out.crossed = { visible: st.visible, sessions: st.sessions.length, glass: await glassUnder() };
+      assert.equal(st.sessions.length, 2);
+      assert.equal(out.crossed.glass.shown, false);
       out.problems = problems;
       assert.deepEqual(problems, []);
     } finally {

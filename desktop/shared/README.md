@@ -552,7 +552,7 @@ its window and carries every message between them over its own internal channel.
 
 | File | What it is |
 | --- | --- |
-| `terminal/terminal.html`, `terminal.css`, `terminal.js` | the page: a tab bar (the project's tabs, `+`, hide), one xterm per tab, the drag edge on top |
+| `terminal/terminal.html`, `terminal.css`, `terminal.js` | the page, in the board's glass at the card's corner with no bar: the magic box's green button (expand) at the top left, the project's tabs as glass pills, a glass `+`, the magic box's red cross (hide) at the top right, one xterm per tab, the drag edge on top |
 | `terminal/keys.js` | the terminal's keys, one table for the page (`facilitatorTerminalKeys`) and for an engine that takes keys first (`require`) |
 | `terminal/vendor/` | xterm.js 6.0.0 (`xterm.js`, `xterm.css`) and its fit addon 0.11.0 (`addon-fit.js`), as published on npm, MIT (`LICENSE-xterm.txt`) |
 
@@ -566,6 +566,7 @@ The engine loads `terminal.html` from files beside its app and defines
 | `resize(id, cols, rows)` | resizes its pseudo terminal |
 | `close(id)` | ends it (SIGHUP), asking first when a job runs in it; answers `true`, or `false` when the person keeps it |
 | `hide()` | takes the panel away; the shells keep running |
+| `expand()` | optional: expands the panel, or puts it back; without it the page hides its green button |
 | `resizePanel(dy)` | optional: the top edge was dragged `dy` points down |
 | `bell()` | optional: the shell rang the bell |
 | `on(listener)` | one listener for every message below |
@@ -581,17 +582,30 @@ screens, and nothing logs in to the server),
 `{type: "title", id, process}` (the shell's foreground process) and
 `{type: "command", name}` with a name from `keys.js`, `shown` (the panel was just
 shown: the shown lane gets a shell if it has none, and the active tab is fitted and
-focused) or `fit` with the panel's new `width` and `height` in points (the engine
+focused), `fit` with the panel's new `width` and `height` in points (the engine
 moved or sized the panel: the active tab is fitted at once, since a page nobody sees
 is not told its new size and its resize observer waits; without the two numbers the
-page measures itself).
+page measures itself), `big` with `on` (the panel is expanded, or back: the green
+button's mark and words follow, as the magic box's do) or `moving` with `on` (the
+engine is moving the panel: the tabs keep their size until it lands, so a shell is
+resized once).
+
+The page draws the glass's face, grain, lighting and rims on a clear background
+(xterm's own background is the paper made clear), at the conversation card's 7px
+corner; an engine that can blurs what lies under the panel itself, as the page
+cannot. The shells' face is Berkeley Mono where the Mac has it installed, by either
+of its family names (`Berkeley Mono`, `TX-02`), else IBM Plex Mono, the board's mono.
+No font file is here: Berkeley Mono's licences let a person use their installed copy
+in a terminal and let no app carry it.
 
 What the page does: a tab per shell; a shell that exits with status 0 closes its tab,
 any other exit leaves "[Process completed]"; the last tab of the shown project closing
 hides the panel. Command+T new tab, Command+W close tab, Command+K clear to start,
 Command+A select all, Shift+Command+] and [ or Control+Tab and Control+Shift+Tab step
 tabs, Command+1 to 8 pick a tab and Command+9 the last, Command+= and - and 0 the text
-size, Command+J hide. Copy and paste are the browser's own copy and paste events on
+size, Command+J hide. The red cross hides the panel, the green button asks for it
+expanded or back (`expand()`), and a press on either, the plus or a tab leaves the
+keys in the shell. Copy and paste are the browser's own copy and paste events on
 xterm's field (the app's Edit menu). The page answers tests through
 `window.facilitatorTerminalPage` (`state()`, `lines({id, count})`, `type(text)`,
 `selection()`, `run(name)`), which can do nothing a person at the panel cannot.

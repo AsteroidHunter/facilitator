@@ -1,43 +1,142 @@
-/* the terminal panel: the board's paper, ink and edge grey (app/card-tokens.css),
-   its sans for the tab bar and its mono for the shell. a hairline on top, which is
-   also the handle that drags the panel taller or shorter */
+/* the terminal panel, drawn in the board's glass as the board draws its glass pages,
+   the project list and the settings page: the glass of .qn-glass
+   (app/card-tokens.css), with the one-line top rim those two wear, at the
+   conversation card's corner (body.focus main in app/index.html, 7px). the engine
+   lays this page over the board on a clear view and has the board's own page blur
+   what lies under it, with the glass's blur, saturation and outer shadow; this page
+   draws the rest of the glass, its white face, grain and lighting, its rims and the
+   text boost. no bar: the tabs are the board's glass pills (#projpill in
+   index.html), the plus is one of the bar's glass circles, and the green button
+   that expands the panel and the red cross that hides it are the magic box's
+   (.mbgrow and .mbclose in card-tokens.css), standing as far in from the panel's
+   sides as down from its top. every value is the board's own, and the unit tests
+   hold them to the board's sheets. a hairline on top is the handle that drags the
+   panel taller or shorter */
 :root{
-  --paper:#F5F4F1; --card:#FFFFFF; --ink:#211D17; --sub:#75695A; --line:#CACACA;
+  --paper:#F5F4F1; --ink:#211D17; --sub:#75695A; --line:#CACACA;
   --sans:"IBM Plex Sans", -apple-system, sans-serif;
-  --bar-h:30px;
+  --press:10%; --bar-mark:10px; --gentle:cubic-bezier(.42,.06,.38,1);
+  --round:7px;
+  --mb-x:17px; --mb-green:#8AD6A0; --mb-pink:#FF7A72;
+  /* the bar's glass pieces: 32px, 7px under its top and 11px of box apart
+     (#tabrow), a pill's word 14px in from its ends */
+  --pill-h:32px; --pill-top:7px; --pill-gap:11px; --pill-pad:14px;
+  /* the lights' seat: the middle of each stands as far in from the side as down
+     from the top, on the pills' middle line */
+  --side:calc(var(--pill-top) + (var(--pill-h) - var(--mb-x)) / 2);
 }
-html, body{margin:0; height:100%; overflow:hidden; background:var(--paper); color:var(--ink)}
-body{display:flex; flex-direction:column; font:12px/1 var(--sans); -webkit-user-select:none; user-select:none;
-     cursor:default; border-top:1px solid var(--line); box-sizing:border-box}
+/* the glass's numbers, registered as the board registers them, so a press eases
+   the face, its highlights and its shadows together */
+@property --qn-tint{syntax:"<number>"; inherits:true; initial-value:.77}
+@property --qn-edge{syntax:"<number>"; inherits:true; initial-value:2}
+/* the material, resolved on each piece that wears it as .qn-glass resolves it, so
+   a pressed piece recomputes its lighting */
+#panel, .glass, .tab{--qn-ring:#c7c7cc; --qn-tint:.77; --qn-edge:2;
+  --qn-face:rgba(255,255,255,var(--qn-tint));
+  --qn-light:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -.075 0 0 0 .0375'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"),
+    radial-gradient(13px at 0 0, rgba(255,255,255,calc(.60 * var(--qn-edge))), rgba(255,255,255,0)),
+    radial-gradient(13px at 100% 0, rgba(255,255,255,calc(.60 * var(--qn-edge))), rgba(255,255,255,0)),
+    radial-gradient(11px at 0 100%, rgba(255,255,255,calc(.32 * var(--qn-edge))), rgba(255,255,255,0)),
+    radial-gradient(11px at 100% 100%, rgba(255,255,255,calc(.32 * var(--qn-edge))), rgba(255,255,255,0)),
+    linear-gradient(145deg,
+      rgba(255,255,255,calc(.28 * var(--qn-edge))) 0%,
+      rgba(255,255,255,calc(.11 * var(--qn-edge))) 42%,
+      rgba(255,255,255,0) 84%);
+  --qn-rims:
+    inset 0 -1px 0 rgba(255,255,255,calc(.45 * var(--qn-edge))),
+    inset 0 0 0 1px var(--qn-ring),
+    inset 0 0 2px rgba(255,255,255,calc(.35 * var(--qn-edge))),
+    inset 0 12px 12px -6px rgba(255,255,255,calc(.55 * var(--qn-edge)));
+  --qn-shadow:
+    0 1px 2px -1px rgba(0,0,0,.18),
+    0 1px 3px rgba(0,0,0,.07),
+    0 8px 20px rgba(0,0,0,.06);
+  background-color:var(--qn-face); background-image:var(--qn-light)}
+/* the page itself is clear, so the view's corners are; the panel is the one piece
+   that fills it. the outer shadow is the board page's, under it */
+html, body{margin:0; height:100%; overflow:hidden; background:transparent}
+body{color:var(--ink); font:12px/1 var(--sans); -webkit-user-select:none; user-select:none; cursor:default}
+#panel{height:100%; overflow:hidden; position:relative; box-sizing:border-box;
+       display:flex; flex-direction:column; border-radius:var(--round); box-shadow:var(--qn-rims); --qn-boost:.22}
+/* the text boost of the board's glass pages (.sp-page::before): a little more
+   white behind the words, feathered, stopping short of the rim */
+#panel::before{content:""; position:absolute; inset:14px; border-radius:6px;
+  background:rgba(255,255,255,var(--qn-boost)); filter:blur(10px); pointer-events:none}
 #edge{position:absolute; left:0; right:0; top:0; height:5px; cursor:ns-resize; z-index:3}
-#edge.off{display:none}
-#bar{flex:none; height:var(--bar-h); display:flex; align-items:stretch; border-bottom:1px solid var(--line);
-     background:color-mix(in srgb, var(--paper) 92%, #fff 8%)}
-#tabs{flex:1; min-width:0; display:flex; align-items:stretch}
-.tab{flex:1 1 0; min-width:70px; max-width:260px; display:flex; align-items:center; gap:6px; padding:0 6px 0 10px;
-     border-right:1px solid var(--line); color:var(--sub); position:relative}
-.tab[aria-selected="true"]{background:var(--paper); color:var(--ink)}
-.tab[aria-selected="true"]::after{content:""; position:absolute; left:0; right:0; bottom:-1px; height:1px;
-     background:var(--paper)}
-.tab .name{font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
-.tab .what{color:var(--sub); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1}
-.tab .x{flex:none; width:18px; height:18px; padding:0; border:0; border-radius:4px; background:transparent;
-        color:var(--sub); font:13px/18px var(--sans); visibility:hidden}
-.tab:hover .x, .tab[aria-selected="true"] .x{visibility:visible}
-.tab .x:hover{background:var(--line); color:var(--ink)}
+#edge.off, body.big #edge{display:none}
+/* the row the pills stand in, on the glass itself */
+#top{flex:none; position:relative; display:flex; align-items:center; gap:var(--pill-gap);
+     height:var(--pill-h); padding:var(--pill-top) var(--side) 0}
+/* the magic box's two buttons: a 17px circle of soft green or soft red with the
+   mark at its middle in the box's ink, the one press shade under a pointer and a
+   press, and a finger's reach past it. the green one at the top left expands the
+   panel and puts it back, its mark swapped as the box's is, and an engine that
+   cannot leaves it out (hidden); the red one at the top right hides the panel */
+.light{position:relative; flex:none; display:grid; place-items:center; box-sizing:border-box;
+  width:var(--mb-x); height:var(--mb-x); margin:0; padding:0; border:none; border-radius:50%;
+  color:#1e1e1e; cursor:pointer}
+.light[hidden]{display:none}
+.light svg{width:var(--bar-mark); height:var(--bar-mark)}
+.light::after{content:""; position:absolute; inset:-8px}
+.light:focus-visible{outline:2px solid var(--line); outline-offset:1px}
+#grow{background:var(--mb-green)}
+#grow:hover, #grow:active{background:color-mix(in srgb, #000 var(--press), var(--mb-green))}
+#hide{margin-left:auto; background:var(--mb-pink)}
+#hide:hover, #hide:active{background:color-mix(in srgb, #000 var(--press), var(--mb-pink))}
+/* the glass pieces wear the bar's stack: the rims and the outer shadow, with the
+   top's white and dark pair left out so the ring is one line all round */
+.glass, .tab{box-shadow:var(--qn-rims), var(--qn-shadow);
+  transition:color .18s, transform .5s var(--gentle), --qn-tint .5s var(--gentle), --qn-edge .5s var(--gentle)}
+/* the glass's own press (the page's script holds .pressed long enough that a quick
+   click still shows it): a little larger and a whiter face, rising over .3s and
+   falling back over .5s. a pill grows across by the circle's few pixels */
+.glass.pressed, .tab.pressed{transform:scale(1.06); --qn-tint:.95; --qn-edge:3;
+  transition:color .18s, transform .3s cubic-bezier(.22,.7,.3,1), --qn-tint .3s cubic-bezier(.22,.7,.3,1), --qn-edge .3s cubic-bezier(.22,.7,.3,1)}
+.tab.pressed{transform:scale(var(--press-x, 1.06), 1.06)}
+/* the plus, one of the bar's glass circles: its mark in the sub ink, the full ink
+   under a pointer */
+#add{flex:none; position:relative; box-sizing:border-box; width:var(--pill-h); height:var(--pill-h);
+     margin:0; padding:0; border:none; border-radius:50%; display:flex; align-items:center; justify-content:center;
+     color:var(--sub); cursor:pointer}
+#add:hover{color:var(--ink)}
+#add svg{display:block; flex:none}
+/* the tabs: a pill each, the project pill's height, corner, padding and words.
+   the shown tab is held pressed, as the house is while Home is up, with its name
+   in the full ink; the others rest, in the sub ink and the full ink under a
+   pointer. a long name is cut short with an ellipsis */
+#tabs{flex:0 1 auto; min-width:0; display:flex; align-items:center; gap:var(--pill-gap)}
+.tab{flex:0 1 auto; position:relative; box-sizing:border-box; display:flex; align-items:center; gap:6px;
+     height:var(--pill-h); min-width:64px; max-width:260px; margin:0; padding:0 8px 0 var(--pill-pad);
+     border-radius:calc(var(--pill-h) / 2); font:400 14px/17px var(--sans); color:var(--sub); cursor:pointer}
+.tab:hover{color:var(--ink)}
+.tab[aria-selected="true"]{color:var(--ink); --qn-tint:.95; --qn-edge:3}
+.tab .name{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+.tab .what{color:color-mix(in srgb, var(--sub) 55%, transparent); white-space:nowrap; overflow:hidden;
+           text-overflow:ellipsis; min-width:0; flex:0 1 auto}
+.tab[aria-selected="true"] .what{color:var(--sub)}
 .tab.ended .what{font-style:italic}
-#bar > button{flex:none; width:30px; border:0; border-left:1px solid var(--line); background:transparent;
-              color:var(--sub); font:15px/1 var(--sans); padding:0}
-#bar > button:hover{color:var(--ink); background:var(--paper)}
-#hide{font-size:13px}
-#where{flex:none; padding:6px 10px; border-bottom:1px solid var(--line); color:var(--sub); white-space:nowrap;
-       overflow:hidden; text-overflow:ellipsis}
+/* a tab's cross: the card bar's mark in its seat, shown under a pointer and on the
+   shown tab, shaded by the one press shade */
+.tab .x{flex:none; display:grid; place-items:center; width:18px; height:18px; padding:0; border:0; border-radius:50%;
+        background:transparent; color:var(--sub); visibility:hidden; cursor:pointer}
+.tab .x svg{width:var(--bar-mark); height:var(--bar-mark)}
+.tab:hover .x, .tab[aria-selected="true"] .x{visibility:visible}
+.tab .x:hover{background:color-mix(in srgb, #000 var(--press), transparent); color:var(--ink)}
+#where{flex:none; position:relative; margin:8px 0 0; padding:0 var(--side); color:var(--sub); font:12px/1.4 var(--sans);
+       white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 #where[hidden]{display:none}
-#screens{flex:1; min-height:0; position:relative}
-.screen{position:absolute; inset:6px 4px 4px 10px; display:none}
+#screens{flex:1; min-height:0; position:relative; margin-top:6px}
+.screen{position:absolute; inset:4px 8px 8px var(--side); display:none; overflow:hidden; --vscode-scrollbar-shadow:transparent}
 .screen.shown{display:block}
 .screen .xterm{height:100%}
-.screen .xterm-viewport{background-color:var(--paper) !important}
+.screen :is(.xterm-viewport, .xterm-scrollable-element){background-color:transparent !important}
 .screen .xterm-viewport::-webkit-scrollbar{width:8px}
 .screen .xterm-viewport::-webkit-scrollbar-thumb{background:var(--line); border-radius:4px}
 .note{position:absolute; inset:0; display:grid; place-items:center; color:var(--sub); font:13px var(--sans)}
+/* asked for less transparency, the glass is solid white with the same rims and
+   shadow, as the board's is */
+@media (prefers-reduced-transparency: reduce){
+  #panel, .glass, .tab{background-color:#fff}
+  #panel::before{display:none}
+}

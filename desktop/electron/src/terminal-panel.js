@@ -7,14 +7,18 @@
 // the panel shows, and takes that project's folder from the board's own /state; a
 // project whose folder is on a server gets a shell in this Mac's home folder.
 // the terminal's keys are taken before the page or the menu sees them, so the menu's
-// Command+W, which closes the window, never closes it from the terminal
+// Command+W, which closes the window, never closes it from the terminal.
+// the panel is the board's glass: its view is clear, the page draws the glass's
+// face, and the board's own page blurs what lies under it (board/board-preload.js),
+// told the panel's place whenever it moves. its green button expands it and puts it
+// back on the magic box's zoom (pure/panel.js)
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { WebContentsView, app, dialog, ipcMain, shell } = require("electron");
+const { WebContentsView, app, dialog, ipcMain, shell, systemPreferences } = require("electron");
 const { Shells } = require("./shells");
-const { PAPER } = require("./pure/window-options");
-const { panelBounds, panelHeight, dragged, parsePanelState } = require("./pure/panel");
+const { panelBounds, panelRoom, panelHeight, dragged, between, turnShare, parsePanelState, BIG_MS,
+        ROUND } = require("./pure/panel");
 const { describeJobs } = require("./pure/jobs");
 const { readLanes, projectFor } = require("./pure/projects");
 
@@ -31,6 +35,8 @@ const PTY = app.isPackaged ? path.join(process.resourcesPath, "node-pty") : "nod
 const FOLLOW_MS = 1000;
 const FIT_AFTER_MS = 80;
 const STATE_WAIT_MS = 5000;
+const FRAME_MS = 1000 / 60;
+const CLEAR = "#00000000";
 // the lane the board shows: its own activeOwner, else the one it saved
 const LANE_SCRIPT = `(() => {
   try { if (typeof activeOwner === "string" && activeOwner) return activeOwner; } catch (e) {}
@@ -39,6 +45,12 @@ const LANE_SCRIPT = `(() => {
 
 let ptyModule = null;
 const pty = { spawn: (...args) => (ptyModule || (ptyModule = require(PTY))).spawn(...args) };
+
+// the Mac's Reduce motion: the panel then expands and comes back without travelling,
+// as the magic box does
+function stillMotion() {
+  try { return !!systemPreferences.getAnimationSettings().prefersReducedMotion; } catch (e) { return false; }
+}
 
 class TerminalPanel {
   // focus: whether showing and hiding move the keyboard focus, which test runs never
@@ -58,6 +70,9 @@ class TerminalPanel {
     this.following = false;
     this.saveTimer = null;
     this.lastAsk = null;
+    this.big = false;
+    this.move = null;
+    this.lastGlass = null;
     let saved = null;
     try { saved = parsePanelState(fs.readFileSync(stateFile, "utf8")); } catch (e) { saved = null; }
     this.height = saved ? saved.height : null;
@@ -67,6 +82,8 @@ class TerminalPanel {
       onExit: (id, code, signal) => this.send({ type: "exit", id, code, signal }),
     });
     win.on("resize", () => this.fit());
+    // a board page loaded again has lost the glass under the panel
+    win.webContents.on("dom-ready", () => { if (this.visible && this.view) this.glass(this.view.getBounds()); });
 
     const mine = event => !!this.view && event.sender === this.view.webContents;
     ipcMain.handle("facilitator-terminal-start", async (event, request) => {
@@ -82,6 +99,7 @@ class TerminalPanel {
       if (mine(event) && m) this.shells.resize(m.id, m.cols, m.rows);
     });
     ipcMain.on("facilitator-terminal-hide", event => { if (mine(event)) this.hide(); });
+    ipcMain.on("facilitator-terminal-expand", event => { if (mine(event)) this.expand(!this.big); });
     ipcMain.on("facilitator-terminal-drag", (event, m) => {
       if (mine(event) && m && Number.isFinite(m.dy)) this.drag(m.dy);
     });
@@ -97,7 +115,7 @@ class TerminalPanel {
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: PRELOAD,
                         spellcheck: false, backgroundThrottling: false },
     });
-    this.view.setBackgroundColor(PAPER);
+    this.view.setBackgroundColor(CLEAR);
     const wc = this.view.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
     wc.on("will-navigate", event => event.preventDefault());
@@ -125,26 +143,94 @@ class TerminalPanel {
     this.log({ kind: "terminal", event: "page-opened" });
   }
 
-  // the page is told its new size a moment after its bounds change: a window that
-  // other windows cover does not pass the size on to its pages until it is drawn
-  fit() {
-    if (!this.view || this.win.isDestroyed()) return;
-    const bounds = panelBounds(this.win.getContentSize(), this.height);
+  // where the panel stands now: at its own size, or expanded
+  target() {
+    return panelBounds(this.win.getContentSize(), this.height, this.big);
+  }
+
+  // the view at its place, and the board's glass under it while it shows
+  place(bounds) {
     this.view.setBounds(bounds);
+    if (this.visible) this.glass(bounds);
+  }
+
+  // the board's page blurs what lies under the panel (board/board-preload.js): the
+  // panel's place in the window's points, the card's corner, and the page's zoom, or
+  // nothing while the panel is hidden
+  glass(bounds) {
+    const wc = this.win.isDestroyed() ? null : this.win.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    const at = bounds && this.visible ? { shown: true, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
+                                          radius: ROUND, zoom: wc.getZoomFactor() }
+                                      : { shown: false };
+    this.lastGlass = at;
+    wc.send("facilitator-terminal-glass", at);
+  }
+
+  // the page is told its new size a moment after its bounds change: a window that
+  // other windows cover does not pass the size on to its pages until it is drawn.
+  // a panel on its way to a new size is placed by its move, which lands it here
+  fit() {
+    if (!this.view || this.win.isDestroyed() || this.move) return;
+    const bounds = this.target();
+    this.place(bounds);
     clearTimeout(this.fitTimer);
     this.fitTimer = setTimeout(() => {
       if (this.visible) this.send({ type: "command", name: "fit", width: bounds.width, height: bounds.height });
     }, FIT_AFTER_MS);
   }
 
+  // the green button: the panel expanded to nine tenths of the window's height at its
+  // own width and foot, or put back to its own height, on the magic box's zoom: its
+  // edges eased from where it stands to where it goes (pure/panel.js, between), the
+  // shells resized once as it lands. pressed again on its way, it goes back from
+  // where it has got to in the time it had spent; with Reduce motion it does not
+  // travel. answers whether it is now expanded
+  expand(on) {
+    if (!this.visible || !this.view || this.win.isDestroyed() || on === this.big) return this.big;
+    const spent = this.move ? Date.now() - this.move.t0 : null;
+    const from = this.view.getBounds();
+    this.stopMove();
+    this.big = on;
+    this.send({ type: "command", name: "big", on });
+    this.log({ kind: "terminal", event: on ? "expanded" : "reduced" });
+    if (stillMotion()) {
+      this.fit();
+      return on;
+    }
+    this.send({ type: "command", name: "moving", on: true });
+    const move = this.move = { t0: Date.now(), duration: BIG_MS * turnShare(spent), timer: null };
+    const step = () => {
+      if (this.move !== move || this.win.isDestroyed() || !this.view) return;
+      const p = Math.min(1, (Date.now() - move.t0) / move.duration);
+      this.place(between(from, this.target(), p));
+      if (p < 1) {
+        move.timer = setTimeout(step, FRAME_MS);
+        return;
+      }
+      this.move = null;
+      this.send({ type: "command", name: "moving", on: false });
+      this.fit();
+    };
+    step();
+    return on;
+  }
+
+  // a move stopped where it has got to
+  stopMove() {
+    if (!this.move) return;
+    clearTimeout(this.move.timer);
+    this.move = null;
+  }
+
   async show() {
     if (this.win.isDestroyed()) return;
     if (!this.view) this.create();
     else this.win.contentView.addChildView(this.view);   // above anything laid over since
-    this.view.setVisible(true);
     const was = this.visible;
     this.visible = true;
     this.fit();
+    this.view.setVisible(true);
     if (!was) this.onChange(true);
     await this.loaded;
     if (!this.visible || !this.view) return;
@@ -156,12 +242,22 @@ class TerminalPanel {
     if (!was) this.log({ kind: "terminal", event: "shown" });
   }
 
+  // hidden, the panel goes back to its own size, as the magic box goes back before
+  // it closes, and the board's glass under it goes
   hide() {
     clearInterval(this.timer);
     this.timer = null;
     if (!this.visible) return;
     this.visible = false;
     if (this.view) this.view.setVisible(false);
+    this.glass(null);
+    if (this.big || this.move) {
+      this.stopMove();
+      this.big = false;
+      this.send({ type: "command", name: "moving", on: false });
+      this.send({ type: "command", name: "big", on: false });
+      if (this.view && !this.win.isDestroyed()) this.view.setBounds(this.target());
+    }
     if (this.focus && !this.win.isDestroyed()) this.win.webContents.focus();
     this.onChange(false);
     this.log({ kind: "terminal", event: "hidden" });
@@ -221,7 +317,8 @@ class TerminalPanel {
   }
 
   // the shown project, sent when it changes (or always, when forced), and the tabs'
-  // foreground processes
+  // foreground processes; and the glass under the panel again, for a board page that
+  // was zoomed or loaded again meanwhile
   async follow(force) {
     if (this.following) return;
     this.following = true;
@@ -235,6 +332,7 @@ class TerminalPanel {
                    on_server: project.server ? true : undefined });
       }
       for (const t of this.shells.titles()) this.send({ type: "title", ...t });
+      if (this.visible && this.view && !this.move) this.glass(this.view.getBounds());
     } finally {
       this.following = false;
     }
@@ -296,17 +394,18 @@ class TerminalPanel {
     this.shells.endAllNow();
   }
 
+  // the top edge dragged: only at the panel's own size, which is what it sets
   drag(dy) {
-    if (this.win.isDestroyed()) return;
-    const [, contentHeight] = this.win.getContentSize();
-    const now = this.view ? this.view.getBounds().height : panelHeight(this.height, contentHeight);
-    this.setHeight(dragged(now, dy, contentHeight));
+    if (this.win.isDestroyed() || this.big || this.move) return;
+    const room = panelRoom(this.win.getContentSize());
+    const now = this.view ? this.view.getBounds().height : panelHeight(this.height, room);
+    this.setHeight(dragged(now, dy, room));
   }
 
+  // the panel's own height, kept while it is expanded for when it comes back
   setHeight(height) {
     if (this.win.isDestroyed()) return null;
-    const [, contentHeight] = this.win.getContentSize();
-    this.height = panelHeight(height, contentHeight);
+    this.height = panelHeight(height, panelRoom(this.win.getContentSize()));
     this.fit();
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.save(), 500);
@@ -334,6 +433,7 @@ class TerminalPanel {
       : null;
     return { visible: this.visible, bounds: this.view ? this.view.getBounds() : null, height: this.height,
              content: this.win.isDestroyed() ? null : this.win.getContentSize(), lane: this.lane,
+             big: this.big, moving: !!this.move, glass: this.lastGlass,
              sessions: this.shells.list(), page, lastAsk: this.lastAsk };
   }
 

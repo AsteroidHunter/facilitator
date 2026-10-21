@@ -1,8 +1,8 @@
 // the terminal's rules, with nothing running: the keys it takes (the shared table),
 // the login shell and the environment it starts with, which processes count as a
-// running job, the panel's place, the test channel's terminal verb, and that no
-// terminal file opens a port or names a route while the board's own files are as
-// the board left them
+// running job, the panel's place and its expanding, its look held to the board's own
+// sheets, the test channel's terminal verb, and that no terminal file opens a port or
+// names a route while the board's own files are as the board left them
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -11,7 +11,8 @@ const { test } = require("node:test");
 const { commandFor, TABLE } = require("../../../shared/terminal/keys.js");
 const { loginShell, shellArgs, shellEnv, langFor, FALLBACK_SHELL } = require("../../src/pure/shell-env");
 const { parsePs, jobsUnder, describeJobs, commandName } = require("../../src/pure/jobs");
-const { panelBounds, panelHeight, dragged, parsePanelState, MIN_HEIGHT, BOARD_LEFT } = require("../../src/pure/panel");
+const { panelBounds, panelRoom, panelHeight, dragged, parsePanelState, bezier, between, turnShare, sideGap,
+        MIN_HEIGHT, BOARD_LEFT, WIDTH_SHARE, BIG_SHARE, BIG_MS, BIG_EASE, ROUND } = require("../../src/pure/panel");
 const { parseCommand } = require("../../src/pure/commands");
 const { readLanes, projectFor } = require("../../src/pure/projects");
 
@@ -130,17 +131,160 @@ test("a project whose folder is on a server gets a shell in this Mac's home fold
   assert.deepEqual(projectFor(readLanes(null), "alpha", "/h"), { lane: "alpha", name: "alpha", folder: "" });
 });
 
-test("the panel lies across the bottom, between a few lines and the window less a strip of board", () => {
-  assert.deepEqual(panelBounds([1000, 900], null), { x: 0, y: 540, width: 1000, height: 360 });
-  assert.deepEqual(panelBounds([1200, 900], 500), { x: 0, y: 400, width: 1200, height: 500 });
-  assert.equal(panelHeight(10, 900), MIN_HEIGHT);
-  assert.equal(panelHeight(5000, 900), 900 - BOARD_LEFT);
-  assert.equal(dragged(400, 50, 900), 350, "dragged down is shorter");
-  assert.equal(dragged(400, -50, 900), 450);
-  assert.equal(panelBounds([800, 100], null).height, 100, "never taller than the window");
-  assert.deepEqual(parsePanelState('{"height":300}'), { height: 300 });
-  assert.equal(parsePanelState('{"height":-1}'), null);
-  assert.equal(parsePanelState("nonsense"), null);
+test("the panel lies across the bottom, 95 in a hundred of the window wide, as far up from the bottom as in from the sides",
+  () => {
+    // 25 points in from each side and up from the bottom; 40 in a hundred of the room over that
+    assert.deepEqual(panelBounds([1000, 900], null), { x: 25, y: 525, width: 950, height: 350 });
+    assert.deepEqual(panelBounds([1200, 900], 500), { x: 30, y: 370, width: 1140, height: 500 });
+    for (const [width, height] of [[1512, 982], [1440, 900], [1040, 700], [2560, 1415], [1001, 777]]) {
+      const b = panelBounds([width, height], null);
+      assert.ok(Math.abs(b.width - width * WIDTH_SHARE) <= 1, `${width}: ${b.width}`);
+      assert.equal(b.x, width - b.x - b.width, "in the window's middle");
+      assert.equal(height - b.y - b.height, b.x, "as far up from the bottom as in from the sides");
+      assert.equal(b.x, sideGap(width));
+    }
+    assert.equal(panelRoom([1000, 900]), 875);
+    assert.equal(panelHeight(10, 900), MIN_HEIGHT);
+    assert.equal(panelHeight(5000, 900), 900 - BOARD_LEFT);
+    assert.equal(panelBounds([1000, 900], 5000).y, BOARD_LEFT, "a strip of board is left above it");
+    assert.equal(dragged(400, 50, 900), 350, "dragged down is shorter");
+    assert.equal(dragged(400, -50, 900), 450);
+    assert.deepEqual(panelBounds([800, 100], null), { x: 20, y: 0, width: 760, height: 80 }, "never taller than its room");
+    assert.deepEqual(parsePanelState('{"height":300}'), { height: 300 });
+    assert.equal(parsePanelState('{"height":-1}'), null);
+    assert.equal(parsePanelState("nonsense"), null);
+  });
+
+test("expanded, the panel keeps its width and foot and takes nine tenths of the window's height, on the box's zoom",
+  () => {
+    // the window the magic box's own expand was measured in: 1360.8 by 883.8 there
+    assert.deepEqual(panelBounds([1512, 982], null, true), { x: 38, y: 60, width: 1436, height: 884 });
+    assert.deepEqual(panelBounds([1512, 982], 300, true), panelBounds([1512, 982], null, true), "whatever its own height");
+    assert.equal(BIG_SHARE, 0.9);
+    // never nearer the window's top than the gap under it
+    const wide = panelBounds([3000, 600], null, true);
+    assert.equal(wide.y, 600 - wide.y - wide.height);
+    // the card picture's curve, at the moments the box's report measured it: a quarter
+    // of the way at 20.6 ms, half at 47.1, three quarters at 87.1, nine tenths at 132.1
+    assert.equal(BIG_MS, 300);
+    assert.deepEqual(BIG_EASE, [0.25, 1, 0.5, 1]);
+    for (const [ms, share] of [[0, 0], [20.6, 0.25], [47.1, 0.5], [87.1, 0.75], [132.1, 0.9], [300, 1]])
+      assert.ok(Math.abs(bezier(BIG_EASE, ms / BIG_MS) - share) < 0.003, `${ms} ms: ${bezier(BIG_EASE, ms / BIG_MS)}`);
+    for (let t = 0; t < 1; t += 0.05) assert.ok(bezier(BIG_EASE, t + 0.05) >= bezier(BIG_EASE, t), "never back");
+    const from = panelBounds([1512, 982], null), to = panelBounds([1512, 982], null, true);
+    assert.deepEqual(between(from, to, 0), from);
+    assert.deepEqual(between(from, to, 1), to);
+    const half = between(from, to, 47.1 / BIG_MS);
+    assert.equal(half.width, from.width, "only its height and top move");
+    assert.equal(half.y + half.height, from.y + from.height, "its foot stays");
+    assert.ok(Math.abs(half.height - (from.height + to.height) / 2) <= 1, JSON.stringify(half));
+    // turned round, the time it had spent, never under 0.4 of the whole
+    assert.equal(turnShare(null), 1);
+    assert.equal(turnShare(60), 0.4);
+    assert.equal(turnShare(150), 0.5);
+    assert.equal(turnShare(900), 1);
+  });
+
+// the board's own sheets, read where the board keeps them, against the copies the
+// terminal's page and the board window's preload carry
+test("the terminal's look is the board's: its glass, the card's corner, the magic box's buttons, the bar's pills", () => {
+  const read = (...p) => fs.readFileSync(path.join(WORKTREE, ...p), "utf8");
+  const tokens = read("app", "card-tokens.css"), board = read("app", "index.html"), logic = read("app", "card-logic.js");
+  const box = read("app", "magic-box.js");
+  const css = fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.css"), "utf8");
+  const html = fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.html"), "utf8");
+  const page = fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.js"), "utf8");
+  const preload = fs.readFileSync(path.join(PROJECT, "src", "board", "board-preload.js"), "utf8");
+  const flat = s => s.replace(/\s+/g, " ").trim();
+  const has = (text, piece, why) => assert.ok(flat(text).includes(flat(piece)), why + ": " + piece);
+  const between2 = (text, start, end) => {
+    const at = text.indexOf(start);
+    assert.ok(at >= 0, start);
+    return text.slice(at + start.length, text.indexOf(end, at + start.length));
+  };
+
+  // the glass's material, value for value
+  has(tokens, ".qn-glass{--qn-ring:#c7c7cc; --qn-blur:15px; --qn-sat:180%; --qn-tint:.77; --qn-edge:2;", "the board's glass");
+  has(css, "--qn-ring:#c7c7cc; --qn-tint:.77; --qn-edge:2;", "the terminal's glass");
+  has(preload, 'blur: "blur(15px) saturate(180%)"', "the blur under the panel");
+  assert.equal(flat(between2(css, "--qn-light:", ";\n  --qn-rims")),
+               flat(between2(tokens, "--qn-light:", ";\n  --qn-edge-shadow")), "the grain and lighting");
+  has(css, "--qn-face:rgba(255,255,255,var(--qn-tint));", "the face");
+  for (const piece of ["@property --qn-tint{syntax:\"<number>\"; inherits:true; initial-value:.77}",
+                       "@property --qn-edge{syntax:\"<number>\"; inherits:true; initial-value:2}"]) {
+    has(board, piece, "the press's numbers");
+    has(css, piece, "the press's numbers");
+  }
+  // the settings page's and the project list's stack: the rims inside, the shadow outside
+  const stack = flat(between2(tokens, ".sp-veil .sp-page{position:absolute; inset:var(--sp-inset); border-radius:9px; overflow:hidden;\n  box-shadow:", "}"));
+  assert.equal(stack, flat(between2(css, "--qn-rims:", ";")) + ", " + flat(between2(css, "--qn-shadow:", ";")));
+  assert.equal(flat(between2(css, "--qn-shadow:", ";")), flat(between2(preload, 'shadow: "', '"')));
+  has(tokens, "background:rgba(255,255,255,var(--qn-boost)); filter:blur(10px)", "the text boost");
+  has(css, "background:rgba(255,255,255,var(--qn-boost)); filter:blur(10px)", "the text boost");
+  has(tokens, "--qn-boost:.22", "the boost's strength");
+  has(css, "--qn-boost:.22", "the boost's strength");
+  has(tokens, ".qn-glass, #tikhead .tik-page::after{background-color:#fff; backdrop-filter:none", "less transparency");
+  has(css, "#panel, .glass, .tab{background-color:#fff}", "less transparency");
+  // the face is the panel's and never the body's: a body's background with none on
+  // the root is the whole canvas's, which no corner would cut
+  has(css, "html, body{margin:0; height:100%; overflow:hidden; background:transparent}", "a clear page");
+  assert.ok(!/(^|[\s,}])body[^{]*\{[^}]*--qn-face/.test(css), "the body wears no glass");
+
+  // the conversation card's corner
+  has(board, "border:var(--edge) solid var(--line); background:#fff; border-radius:7px;", "the card");
+  assert.ok(/body\.focus main\{[^}]*border-radius:7px;/.test(board), "the card's rule");
+  assert.equal(ROUND, 7);
+  has(css, "--round:7px;", "the panel's corner");
+  has(css, "border-radius:var(--round)", "the panel's corner");
+
+  // the magic box's buttons: the seat, the two colours, the press shade, the marks
+  has(tokens, "--mb-x:17px;", "the box's seat");
+  has(tokens, "--mb-green:#8AD6A0; --mb-pink:#FF7A72", "the box's colours");
+  has(css, "--mb-x:17px; --mb-green:#8AD6A0; --mb-pink:#FF7A72;", "the terminal's lights");
+  has(tokens, "background:color-mix(in srgb, #000 var(--press), var(--mb-green))", "the green's shade");
+  has(css, "background:color-mix(in srgb, #000 var(--press), var(--mb-green))", "the green's shade");
+  has(css, "background:color-mix(in srgb, #000 var(--press), var(--mb-pink))", "the red's shade");
+  has(tokens, ".magicbox .mbgrow[hidden]{display:none}", "a green button left out");
+  has(css, ".light[hidden]{display:none}", "a green button left out");
+  has(tokens, "--press:10%", "the one press shade");
+  has(tokens, "--bar-mark:10px", "the mark's size");
+  has(css, "--press:10%; --bar-mark:10px;", "the terminal's press and mark");
+  for (const d of ["M1.8 1.8H6L1.8 6ZM8.2 8.2H4L8.2 4Z", "M4.2 4.2H0.8L4.2 0.8ZM5.8 5.8H9.2L5.8 9.2Z",
+                   "M1.936 1.936L8.064 8.064M8.064 1.936L1.936 8.064"]) {
+    assert.ok(logic.includes(d), "the box's mark " + d);
+    assert.ok(page.includes(d), "the terminal's mark " + d);
+  }
+  assert.ok(html.includes("M1.8 1.8H6L1.8 6ZM8.2 8.2H4L8.2 4Z") && html.includes("M1.936 1.936L8.064 8.064M8.064 1.936L1.936 8.064"));
+  assert.ok(/id="grow"[^>]*>[\s\S]*id="tabs"[\s\S]*id="add"[\s\S]*id="hide"/.test(html), "green, pills, plus, red");
+  has(logic, 'const CARD_PICTURE_MS = 300;', "the picture's time");
+  has(logic, 'const CARD_PICTURE_EASE = "cubic-bezier(0.25, 1, 0.5, 1)";', "the picture's curve");
+  has(box, "const BIG = { mac: 0.9, phone: 0.95 };", "the box's expanded share");
+
+  // the bar's glass pill and circles: 32px, the pill's 16px corner, 14px in, its words
+  has(board, "body.focus #projpill, body.focus #npstart.qn-glass{flex:none; position:relative; box-sizing:border-box; height:32px; max-width:260px;",
+      "the project pill");
+  has(board, "margin:0; padding:0 14px; border-radius:16px;", "the pill's corner");
+  has(board, "font:400 14px/17px var(--sans); color:var(--ink);", "the pill's words");
+  has(css, "--pill-h:32px; --pill-top:7px; --pill-gap:11px; --pill-pad:14px;", "the terminal's pills");
+  has(css, "border-radius:calc(var(--pill-h) / 2); font:400 14px/17px var(--sans)", "a tab's pill");
+  has(css, "max-width:260px", "a tab's pill");
+  has(board, "body.focus #tabrow{position:relative; display:flex; align-items:center; gap:11px; height:32px; flex:none}", "the bar's gap");
+  has(board, "body.focus.home #homeico{color:var(--ink); --qn-tint:.95; --qn-edge:3}", "the held press");
+  has(css, ".tab[aria-selected=\"true\"]{color:var(--ink); --qn-tint:.95; --qn-edge:3}", "the shown tab held");
+
+  // the board's colours and faces, and the mono after Berkeley Mono's two names
+  for (const piece of ["--paper:#F5F4F1;", "--ink:#211D17;", "--sub:#75695A;", "--line:#CACACA;",
+                       '--sans:"IBM Plex Sans", -apple-system, sans-serif;', "--gentle:cubic-bezier(.42,.06,.38,1);"]) {
+    has(tokens, piece, "the board's token");
+    has(css, piece, "the terminal's token");
+  }
+  has(tokens, '--mono:"IBM Plex Mono", ui-monospace, monospace;', "the board's mono");
+  has(page, `const MONO = '"Berkeley Mono", "TX-02", "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace';`, "the stack");
+  // no font file is carried: Berkeley Mono is used where the Mac has it installed
+  const files = fs.readdirSync(SHARED_TERMINAL, { recursive: true }).map(String);
+  assert.deepEqual(files.filter(f => /\.(otf|ttf|woff2?)$/i.test(f) || /berkeley|tx-?02/i.test(f)), []);
+  // and nothing purple
+  for (const text of [css, html, page, preload]) assert.ok(!/432BFF/i.test(text));
 });
 
 test("the test channel's terminal verb, the window's size and the terminal's capture", () => {
@@ -156,6 +300,10 @@ test("the test channel's terminal verb, the window's size and the terminal's cap
   assert.deepEqual(p({ do: "terminal", op: "answer", answer: "cancel" }), { verb: "terminal", op: "answer", answer: "cancel" });
   assert.ok(p({ do: "terminal", op: "answer", answer: "yes" }).error);
   assert.deepEqual(p({ do: "terminal", op: "height", height: 300 }), { verb: "terminal", op: "height", height: 300 });
+  assert.deepEqual(p({ do: "terminal", op: "expand", on: true }), { verb: "terminal", op: "expand", on: true });
+  assert.deepEqual(p({ do: "terminal", op: "expand", on: false }), { verb: "terminal", op: "expand", on: false });
+  assert.ok(p({ do: "terminal", op: "expand" }).error);
+  assert.ok(p({ do: "terminal", op: "expand", on: "yes" }).error);
   assert.ok(p({ do: "terminal", op: "eval" }).error);
   assert.deepEqual(p({ do: "window", op: "size", width: 1200, height: 860 }),
                    { verb: "window", op: "size", width: 1200, height: 860 });
