@@ -2,11 +2,12 @@
 // app had to learn with it. the first case starts the app as Finder does, through
 // the hook, and reads it only through its own test channel (no driver attached): the
 // board's server started by the app, the home page with the token chart and its
-// picture saved through a blob: download, Edit > Find, the magic box's picture,
-// sealed page and website in their frames, the phone bridge, the usable clock on the
-// home page, no host in the log, and a clean Quit. the rest use the driver: the port
-// from the board's own config, a board whose files have not moved, or moved half
-// way, a first launch the board wants in full screen, and the onboarding
+// picture saved through a blob: download and shown in the board's pop-up, Edit >
+// Find, the magic box's picture, sealed page and website in their frames, the phone
+// bridge, the usable clock on the home page, no host in the log, and a clean Quit.
+// the rest use the driver: the pop-up's Share, the port from the board's own config,
+// a board whose files have not moved, or moved half way, a first launch the board
+// wants in full screen, and the onboarding with its two chords
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -50,6 +51,14 @@ function png(width, height) {
   }
   return Buffer.concat([PNG_SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(Buffer.concat(rows))),
                         chunk("IEND", Buffer.alloc(0))]);
+}
+
+// the board's name for the day's nth chart picture on the fixture's profile, whose
+// name is Fixture (app/home-widgets.js, pictureName)
+function pictureName(day, n) {
+  const pad = v => String(v).padStart(2, "0");
+  return `facilitator_${day.getFullYear()}${pad(day.getMonth() + 1)}${pad(day.getDate())}_Fixture` +
+         (n > 1 ? `_${n}` : "") + ".png";
 }
 
 const listeners = port => h.listenerPids(port);
@@ -105,25 +114,38 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
       await h.sleep(800);
       await hooked.command(info, { do: "capture", path: path.join(shots, "home-chart.png") });
 
-      // the chart's download button: a picture painted in the page, handed over as a
-      // blob: download, saved in the run's downloads folder; a second one numbered
-      for (const round of [1, 2]) {
-        await hooked.evaluate(info, `document.querySelector(".tk-save").click(), true`);
-        await h.waitFor(() => fs.readdirSync(downloads).filter(n => n.endsWith(".png")).length, n => n >= round, 15000);
-        await h.waitFor(() => hooked.evaluate(info, `document.querySelector(".tk-save").dataset.state`),
-                        s => s === "idle", 15000).catch(() => null);
-      }
+      // the chart's download button (v0.2.481 to v0.2.499): a picture painted in the
+      // page, handed over as a blob: download under the board's own name, the day and
+      // the profile's first name, and saved in the run's downloads folder, where the
+      // app adds Chrome's " (1)" since a file of that name is there already; then the
+      // board's pop-up shows it, and its own download button saves it again under the
+      // board's next name. no driver is attached here: one takes the downloads over
+      const taken = pictureName(new Date(), 1);
+      fs.writeFileSync(path.join(downloads, taken), "an earlier file of the same name\n");
+      const pngs = () => fs.readdirSync(downloads).filter(n => n.endsWith(".png")).length;
+      await hooked.evaluate(info, `document.querySelector(".tk-save").click(), true`);
+      await h.waitFor(pngs, n => n >= 2, 15000);
+      out.chartPopup = await h.waitFor(() => hooked.evaluate(info, `(() => {
+        const title = document.querySelector(".tk-shot-veil.open .tk-shot-title");
+        return title ? { title: title.textContent, picture: !!document.querySelector(".tk-shot-pic") } : null;
+      })()`), p => !!p, 10000);
+      await h.sleep(800);
+      await hooked.command(info, { do: "capture", path: path.join(shots, "chart-popup.png") });
+      await hooked.evaluate(info, `document.querySelector(".tk-shot-keep").click(), true`);
+      await h.waitFor(pngs, n => n >= 3, 15000);
       const saved = fs.readdirSync(downloads).sort();
-      out.chartDownload = { files: saved.map(name => ({ name, bytes: fs.statSync(path.join(downloads, name)).size,
+      const pictures = saved.filter(name => name !== taken);
+      out.chartDownload = { files: pictures.map(name => ({ name, bytes: fs.statSync(path.join(downloads, name)).size,
                               png: fs.readFileSync(path.join(downloads, name)).subarray(0, 8).equals(PNG_SIGNATURE) })),
                             lines: h.logLines(info).filter(l => l.kind === "download"),
                             openLog: h.openLog(info) };
-      assert.equal(saved.length, 2, JSON.stringify(saved));
-      assert.match(saved[0], /^facilitator-tokens-[a-z]+-\d{4}-\d\d-\d\d \(1\)\.png$/);
-      assert.match(saved[1], /^facilitator-tokens-[a-z]+-\d{4}-\d\d-\d\d\.png$/);
+      assert.deepEqual(out.chartPopup, { title: "Chart downloaded!", picture: true });
+      assert.deepEqual(saved, [taken.replace(/\.png$/, " (1).png"), taken, pictureName(new Date(), 2)].sort());
       assert.ok(out.chartDownload.files.every(f => f.png && f.bytes > 1000), "a download is not a picture");
-      assert.ok(out.chartDownload.lines.some(l => l.scheme === "blob" && l.state === "completed"));
+      assert.equal(out.chartDownload.lines.filter(l => l.scheme === "blob" && l.state === "completed").length, 2);
       assert.deepEqual(out.chartDownload.openLog, [], "the picture was handed outside");
+      await hooked.evaluate(info, `document.querySelector(".tk-shot-x").click(), true`);
+      await h.waitFor(() => hooked.evaluate(info, `!document.querySelector(".tk-shot-veil")`), gone => gone === true, 5000);
       await hooked.evaluate(info, "setHome(false), true");
 
       // Edit > Find, through the test channel: the field over the board, the count
@@ -229,6 +251,64 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
     assert.deepEqual(out.quit, { answered: true, gone: true, free: true, left: [] }, JSON.stringify(out.quit));
     assert.equal(JSON.stringify(out.settingsAfterQuit).includes("#fbfaf7"), true, JSON.stringify(out.settingsAfterQuit));
   });
+
+// Share in the chart picture's pop-up (v0.2.481), from a real click, which Chrome on
+// the Mac answers with its share menu: the page finds navigator.share and canShare,
+// which the board window's preload gives it, and its picture goes to the app's share
+// menu (src/share.js) under the picture's own name, which a test run notes instead
+// of popping the menu up. the page copies nothing: its clipboard call is a stand-in
+// here, so the Mac's clipboard is never touched. with the driver attached the
+// download itself is the driver's, so the files are the Finder case's above
+test("Share in the chart's pop-up hands the picture to the app's share menu", { timeout: 120000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out = (found.chartShare = {});
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    const problems = h.watchProblems(board);
+    await h.usable(info, "launch", began, 60000);
+    out.page = await board.evaluate(() => ({ share: typeof navigator.share, canShare: typeof navigator.canShare,
+      picture: navigator.canShare({ files: [new File([new Uint8Array(8)], "a.png", { type: "image/png" })] }),
+      text: navigator.canShare({ text: "words" }) }));
+    assert.deepEqual(out.page, { share: "function", canShare: "function", picture: true, text: false });
+    await board.evaluate(() => {
+      window.copiedByPage = 0;
+      navigator.clipboard.write = async () => { window.copiedByPage += 1; };
+    });
+    await board.evaluate(() => setHome(true));
+    await h.waitFor(() => board.evaluate(() => document.querySelectorAll("#homeplot svg rect, #homeplot svg path").length),
+                    n => n > 0, 15000);
+    await board.locator(".tk-save").click();
+    await h.waitFor(() => board.evaluate(() => !!document.querySelector(".tk-shot-veil.open .tk-shot-share")), ok => ok, 10000);
+    await board.locator(".tk-shot-share").click();
+    out.share = await h.waitFor(() => h.within(app.evaluate(() => globalThis.facilitatorTest.share()), 5000),
+                                s => !!s, 10000);
+    await h.sleep(500);
+    out.after = await board.evaluate(() => ({ copied: window.copiedByPage,
+      note: document.querySelector(".tk-shot-note").textContent,
+      button: document.querySelector(".tk-shot-share").textContent }));
+    out.file = out.share.files.map(f => ({ name: f.name, bytes: f.bytes,
+      png: fs.readFileSync(f.path).subarray(0, 8).equals(PNG_SIGNATURE), private: (fs.statSync(f.path).mode & 0o077) === 0 }));
+    out.lines = h.logLines(info).filter(l => l.kind === "share");
+    await board.keyboard.press("Escape");
+    out.closed = await h.waitFor(() => board.evaluate(() => !document.querySelector(".tk-shot-veil.open")), ok => ok, 5000);
+    out.focus = await h.focusSeen(app);
+    assert.equal(out.share.shown, false, "a test run popped the share menu up");
+    assert.deepEqual(out.file.map(f => [f.name, f.png, f.private]), [[pictureName(new Date(), 1), true, true]]);
+    assert.ok(out.file[0].bytes > 1000);
+    assert.deepEqual(out.after, { copied: 0, note: "", button: "Share" });
+    assert.deepEqual(out.lines.map(l => [l.state, l.files, l.menu]), [["shown", 1, false]]);
+    assert.equal(JSON.stringify(out.lines).includes("Fixture"), false, "a share's file name went into the log");
+    assert.deepEqual(out.focus, { appActive: 0, windowFocus: 0 });
+    assert.deepEqual(problems.filter(p => p.startsWith("pageerror")), []);
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "today-chart-share");
+    removeFixture(info);
+  }
+});
 
 test("Edit > Find's field: typing finds, Return and Shift+Return step, Escape closes", { timeout: 120000 }, async () => {
   const info = makeFixture();
@@ -379,7 +459,14 @@ test("app_fullscreen: a first launch is to open in full screen, a later one keep
     }
   });
 
-test("a board with no profile opens on its onboarding", { timeout: 120000 }, async () => {
+// the onboarding is a frame the board lays over itself, so it opens in the app's own
+// window. its two chords (v0.2.493), Control+Shift+Backspace (the done chord) and
+// Command+Shift+Backspace (Chrome's Delete browsing data), are cancelled in its
+// frame on the page and in a field, and nothing else takes them: the board's page
+// never hears them, no menu item acts, the field keeps its words, and the frame, the
+// card on show and the window stay as they were
+test("a board with no profile opens on its onboarding, which keeps its two chords from anything else",
+  { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
   const out = (found.onboarding = {});
@@ -396,6 +483,49 @@ test("a board with no profile opens on its onboarding", { timeout: 120000 }, asy
     await h.sleep(800);
     await h.capture(app, path.join(h.evidenceDir("today"), "onboarding.png"));
     assert.ok(out.loaded.length >= 1, "the onboarding page did not load in its frame");
+    out.windows = (await h.windowFacts(app)).windows;
+    assert.equal(out.windows, 1, "the onboarding opened a window of its own");
+
+    const frame = board.frames().find(f => f.url().includes("/onboarding"));
+    const shown = () => frame.evaluate(() => {
+      const card = document.querySelector(".box.sel");
+      const ta = card && card.querySelector("textarea");
+      return { title: card ? card.querySelector(".title").textContent : null, words: ta ? ta.value : null };
+    });
+    await h.waitFor(shown, s => !!s.title, 15000);
+    // recorders put in after the page's own listeners: the onboarding's window hears
+    // each key last, and the board's page would hear any that reached it
+    await frame.evaluate(() => {
+      window.keysHeard = [];
+      addEventListener("keydown", e => keysHeard.push({ key: e.key, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey,
+                                                         cancelled: e.defaultPrevented }));
+    });
+    await board.evaluate(() => { window.keysHeard = []; addEventListener("keydown", e => keysHeard.push(e.key), true); });
+    const before = { board: board.url(), frame: frame.url(), zoom: (await h.windowFacts(app)).zoom };
+    const CHORDS = ["Control+Shift+Backspace", "Control+Shift+Delete", "Meta+Shift+Backspace"];
+    // on the welcome card, with the onboarding's page holding the keys
+    await frame.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); });
+    const welcome = await shown();
+    for (const chord of CHORDS) await board.keyboard.press(chord);
+    out.page = { before: welcome, after: await shown() };
+    // on the card that asks, in its typing box with words in it
+    await board.keyboard.press("Control+Shift+ArrowRight");
+    const asking = await h.waitFor(shown, s => s.title !== welcome.title && s.words !== null, 5000);
+    await frame.evaluate(() => document.querySelector(".box.sel textarea").focus());
+    await board.keyboard.type("Fixture words");
+    for (const chord of CHORDS) await board.keyboard.press(chord);
+    out.field = { title: asking.title, after: await shown() };
+    out.heard = await frame.evaluate(() => keysHeard.filter(k => k.key === "Backspace" || k.key === "Delete"));
+    out.boardHeard = await board.evaluate(() => keysHeard);
+    out.after = { board: board.url(), frame: frame.url(), zoom: (await h.windowFacts(app)).zoom,
+                  windows: (await h.windowFacts(app)).windows,
+                  find: await h.within(app.evaluate(() => globalThis.facilitatorTest.findBar().isOpen()), 5000),
+                  outside: h.openLog(info), denied: h.logLines(info).filter(l => l.kind === "nav-denied") };
+    assert.deepEqual(out.heard.map(k => k.cancelled), [true, true, true, true, true, true], JSON.stringify(out.heard));
+    assert.deepEqual(out.boardHeard, [], "a key reached the board's page");
+    assert.deepEqual(out.page.after, welcome, "the welcome card changed");
+    assert.deepEqual(out.field.after, { title: asking.title, words: "Fixture words" }, "the field lost words or the card moved");
+    assert.deepEqual(out.after, { ...before, windows: 1, find: false, outside: [], denied: [] });
   } finally {
     await h.closeApp(app, info);
     h.copyEvidence(info, "today-onboarding");

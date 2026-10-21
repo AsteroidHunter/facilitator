@@ -208,9 +208,11 @@ to the answer's words, read by a recorder put in before the page's own scripts),
 `routing`, `uploads`, `clipboard`, `tour` (with card search, the
 bubble keys, the response piped out beside a long reply and the board's own folder
 picker), `today` (what the board learned
-since the first build: the chart's picture, Find, the magic box's frames, the port
+since the first build: the chart's picture under the board's own names, its pop-up
+and the pop-up's Share handed to the share menu, Find, the magic box's frames, the port
 from the board's config, unmoved and half-moved boards, the first full screen, the
-onboarding, the chime, the settings kept at Quit, and a card's unsent words after
+onboarding in the window's own frame with its two chords kept from anything else,
+the chime, the settings kept at Quit, and a card's unsent words after
 Quit, a reload and a force quit, whose board the next launch adopts), `phone`, `electron-only`,
 `onscreen`, `visibility`, `terminal` (the shells per project, tabs, resizes, a
 shell's exit, the questions before a job is ended, quit, no port and no route, the
