@@ -114,10 +114,12 @@ test("View > Page view shows the page view, and View > Board brings the board ba
 
 // a trackpad pinch (v0.2.457): chromium hands it to the page as Control and the
 // wheel, and electron keeps its own pinch zoom off. a pinch made through the
-// driver's CDP session, as a trackpad's (gestureSourceType mouse), over the links
-// sheet's graph and over an open picture: the page zooms what it shows, and the
-// page's zoom and its visual scale stay at 1
-test("a pinch zooms the links sheet's graph and an open picture, never the page itself", { timeout: 180000 }, async () => {
+// driver's CDP session, as a trackpad's (gestureSourceType mouse), over a picture
+// in the magic box expanded by its green button (v0.2.483, v0.2.494) and over an
+// open picture in a card: the page zooms what it shows, and the page's zoom and its
+// visual scale stay at 1. the green button puts the box back
+test("a pinch zooms a picture in the expanded magic box and an open picture, never the page itself",
+  { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
   const out = (found.pinch = {});
@@ -132,27 +134,39 @@ test("a pinch zooms the links sheet's graph and an open picture, never the page 
       { x: at.x, y: at.y, scaleFactor: scale, relativeSpeed: 600, gestureSourceType: "mouse" });
     const pageScale = () => board.evaluate(() => visualViewport.scale);
 
-    const boxes = (await h.api(info, "GET", "/state")).boxes;
-    await h.api(info, "POST", `/link?from=${encodeURIComponent(boxes.find(b => b.title === "Alpha standing card").id)}` +
-                `&to=${encodeURIComponent(boxes.find(b => b.title === "Beta standing card").id)}&agent=test`);
-    await board.locator("#graphbtn").click();
-    await h.waitFor(() => board.evaluate(() => typeof LinkGraph === "object" && LinkGraph.isOpen() && !!LinkGraph.peek()),
+    // a picture in a card's magic box, the box expanded over the dimmed board
+    const boxed = await h.api(info, "POST", "/create?owner=facilitator", "Magic box picture card");
+    const put = await fetch(info.origin + `/magic?box=${encodeURIComponent(boxed.id)}&kind=image&title=picture`,
+                            { method: "POST", body: boardCards.picture(320, 200), signal: AbortSignal.timeout(30000) });
+    assert.equal(put.status, 200);
+    await h.waitFor(() => board.evaluate(id => typeof els !== "undefined" && !!els[id], boxed.id), ok => ok, 15000);
+    await board.evaluate(id => select(id), boxed.id);
+    await h.waitFor(() => board.evaluate(() => MB.el.classList.contains("on") && !!MB.view.body.querySelector(".mbimg")),
                     ok => ok, 15000);
-    await h.sleep(1500);   // the graph's first fit has played out
-    const canvas = await board.evaluate(() => {
-      const r = document.querySelector(".lg-canvas").getBoundingClientRect();
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    const small = await board.evaluate(() => { const r = MB.el.getBoundingClientRect(); return { w: r.width, h: r.height }; });
+    await board.locator("#magicbox .mbgrow").click();
+    await h.waitFor(() => board.evaluate(() => MB.view.big && !MB.move), ok => ok, 10000);
+    await h.sleep(300);
+    const big = await board.evaluate(() => {
+      const r = MB.el.getBoundingClientRect(), p = MB.view.body.querySelector(".mbimg").getBoundingClientRect();
+      return { w: r.width, h: r.height, window: [innerWidth, innerHeight],
+               picture: { x: Math.round(p.left + p.width / 2), y: Math.round(p.top + p.height / 2) } };
     });
-    const before = await board.evaluate(() => LinkGraph.peek().tf.k);
-    await pinch(canvas, 2);
+    await h.capture(app, path.join(h.evidenceDir("zoom"), "magic-box-expanded.png"));
+    await pinch(big.picture, 2);
     await h.sleep(500);
-    out.graph = { before, after: await board.evaluate(() => LinkGraph.peek().tf.k), zoom: await zoomOf(app),
-                  visualScale: await pageScale() };
-    await board.keyboard.press("Escape");
-    await h.waitFor(() => board.evaluate(() => !LinkGraph.isOpen()), ok => ok, 5000);
-    assert.ok(out.graph.after > out.graph.before * 1.2, "the pinch did not zoom the graph: " + JSON.stringify(out.graph));
-    assert.equal(out.graph.zoom, 1);
-    assert.equal(out.graph.visualScale, 1);
+    const scaled = await board.evaluate(() => {
+      const img = MB.view.body.querySelector(".mbimg"), m = /scale\(([\d.]+)\)/.exec(img.style.transform);
+      return { scale: m ? Number(m[1]) : 1, zoomed: img.classList.contains("zoomed") };
+    });
+    await h.capture(app, path.join(h.evidenceDir("zoom"), "magic-box-zoomed.png"));
+    out.box = { small, big, scaled, zoom: await zoomOf(app), visualScale: await pageScale() };
+    await board.locator("#magicbox .mbgrow").click();
+    out.box.reduced = await h.waitFor(() => board.evaluate(() => !MB.view.big && !MB.move), ok => ok, 10000);
+    assert.ok(big.w > small.w * 1.5 && big.w >= big.window[0] * 0.8, "the box did not expand: " + JSON.stringify(out.box));
+    assert.ok(scaled.scale > 1.2 && scaled.zoomed, "the pinch did not zoom the box's picture: " + JSON.stringify(out.box));
+    assert.equal(out.box.zoom, 1);
+    assert.equal(out.box.visualScale, 1);
 
     // an open picture in a card's reply
     const url = (await h.api(info, "POST", "/upload?name=pinch-picture.png", boardCards.picture(160, 100))).url;

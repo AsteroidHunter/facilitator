@@ -152,8 +152,7 @@ first), and the build sets it in the bundle.
   the window's top right corner; Return and Shift+Return step through the matches,
   since the board keeps Command+G; Escape closes it. The board's own card search has
   no key (its magnifier opens it), so Command+F stays Find in page, as in Chrome, and
-  the search panel, the links sheet and the folder picker leave Command+F and J to
-  the app.
+  the search panel and the folder picker leave Command+F and J to the app.
 - A download the board makes itself (the token chart's picture, a `blob:` address)
   is saved into the Downloads folder under the name the board gives it, with Chrome's
   " (1)" added when that name is taken; a web download goes to the default browser.
@@ -199,12 +198,14 @@ bringing in a rebuilt copy with the board answering throughout and keeping its p
 an agent's `/wait` held through the swap, nothing done when the app did not change,
 and a new copy that fails to open; every copy starts windowless, as at login),
 `lifecycle-front` (L9 and L10),
-`lifecycle-l13` (about an hour), `roundtrip`, `floor-fit`, `zoom`,
+`lifecycle-l13` (about an hour), `roundtrip`, `floor-fit`, `zoom` (with a trackpad
+pinch on a picture in the magic box its green button expanded, and on an open
+picture in a card),
 `keys` (with the board's newer keys: Control+Shift+W and S, the typing row's Tab,
 Option+Up and Down and Command+Delete, Command+F and J left to the app while the
-search panel, the links sheet and the folder picker are open, and Command+A keeping
+search panel and the folder picker are open, and Command+A keeping
 to the answer's words, read by a recorder put in before the page's own scripts),
-`routing`, `uploads`, `clipboard`, `tour` (with card search, the links sheet, the
+`routing`, `uploads`, `clipboard`, `tour` (with card search, the
 bubble keys, the response piped out beside a long reply and the board's own folder
 picker), `today` (what the board learned
 since the first build: the chart's picture, Find, the magic box's frames, the port

@@ -458,7 +458,8 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
 
       // 3. the app's Command+F (Find) and Command+J (the terminal) are left to the app
-      // while the search panel, the links sheet and the folder picker are open
+      // while the search panel and the folder picker are open (the links sheet has no
+      // way in since v0.2.464)
       const panels = {};
       const both = async () => ({ commandF: await pressed(board, "Meta+f"), commandJ: await pressed(board, "Meta+j") });
       await board.locator("#searchbtn").click();
@@ -466,14 +467,6 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       panels.search = await both();
       await board.keyboard.press("Escape");
       await h.waitFor(() => pageValue(board, () => !searchOpen), ok => ok, 5000);
-      const boxes = (await h.api(info, "GET", "/state")).boxes;
-      await h.api(info, "POST", `/link?from=${encodeURIComponent(boxes.find(b => b.title === "Alpha standing card").id)}` +
-                  `&to=${encodeURIComponent(boxes.find(b => b.title === "Beta standing card").id)}&agent=test`);
-      await board.locator("#graphbtn").click();
-      await h.waitFor(() => pageValue(board, () => typeof LinkGraph === "object" && LinkGraph.isOpen()), ok => ok, 15000);
-      panels.links = await both();
-      await board.keyboard.press("Escape");
-      await h.waitFor(() => pageValue(board, () => !LinkGraph.isOpen()), ok => ok, 5000);
       await board.evaluate(() => setHome(true));
       await board.locator("#npstart").click();
       await h.waitFor(() => pageValue(board, () => !!document.querySelector(".fp-panel")), ok => ok, 15000);

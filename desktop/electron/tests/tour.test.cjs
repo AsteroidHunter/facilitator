@@ -252,23 +252,6 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
       return { index: { ready: ready.ready, keyword: ready.keyword, cards: ready.cards }, found, opened: alpha.id };
     });
 
-    // the links sheet (v0.2.457): a link between two cards, made as an agent makes
-    // it, drawn as two dots; Escape closes the sheet
-    await item("the links sheet: two linked cards, then Escape", async () => {
-      const boxes = (await h.api(info, "GET", "/state")).boxes;
-      const from = boxes.find(b => b.title === "Alpha standing card").id;
-      const to = boxes.find(b => b.title === "Beta standing card").id;
-      const made = await h.api(info, "POST", `/link?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&agent=test`);
-      await board.locator("#graphbtn").click();
-      const peek = await until(() => typeof LinkGraph === "object" && LinkGraph.isOpen() && LinkGraph.peek(), undefined, 15000);
-      await h.sleep(800);
-      await h.capture(app, path.join(shots, "links.png"));
-      if (peek.cards !== 2) throw new Error("the sheet holds " + peek.cards + " cards");
-      await board.keyboard.press("Escape");
-      await until(() => !LinkGraph.isOpen() && !document.body.classList.contains("setopen"));
-      return { link: { added: made.added }, view: peek.view, scope: peek.scope, cards: peek.cards, steps: peek.steps };
-    });
-
     // Control+Shift+W and S (v0.2.444): the card's top and bottom message bubbles
     await item("Control-Shift-W and S open and close a card's top and bottom bubbles", async () => {
       const id = await boardCards.bubbleCard(info);

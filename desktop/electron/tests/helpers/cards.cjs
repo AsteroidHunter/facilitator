@@ -9,11 +9,13 @@ function lines(what, n) {
   return Array.from({ length: n }, (_, i) => `${what}, line ${i + 1}, long enough that the bubble folds.`).join("\n");
 }
 
-// a card in owner's lane whose message was claimed and answered with reply
+// a card in owner's lane whose message was claimed and answered with reply. a send
+// holds its card from agents for the board's typing hold (TYPING_HOLD, 7 s, in
+// app/server.py), so the claim waits past it
 async function answered(info, owner, title, message, reply) {
   const made = await h.api(info, "POST", `/create?owner=${encodeURIComponent(owner)}`, title);
   await h.api(info, "POST", "/send?box=" + encodeURIComponent(made.id), message);
-  const claim = await h.api(info, "GET", `/wait?owner=${encodeURIComponent(owner)}&timeout=5&agent=test`, undefined, 20000);
+  const claim = await h.api(info, "GET", `/wait?owner=${encodeURIComponent(owner)}&timeout=20&agent=test`, undefined, 30000);
   if (!claim || claim.box !== made.id) throw new Error("the claim was not for the new card: " + JSON.stringify(claim));
   await h.api(info, "POST", `/ack?owner=${encodeURIComponent(owner)}&token=${encodeURIComponent(claim.ack)}`);
   await h.api(info, "GET", `/fresh?owner=${encodeURIComponent(owner)}`);
