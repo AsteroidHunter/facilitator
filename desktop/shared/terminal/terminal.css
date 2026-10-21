@@ -126,7 +126,9 @@ body{color:var(--ink); font:12px/1 var(--sans); -webkit-user-select:none; user-s
 #where{flex:none; position:relative; margin:8px 0 0; padding:0 var(--side); color:var(--sub); font:12px/1.4 var(--sans);
        white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 #where[hidden]{display:none}
-#screens{flex:1; min-height:0; position:relative; margin-top:6px}
+/* an engine that runs the panel's foot on below the window's, out of view, says how
+   far (--below), and the screens stop that far up */
+#screens{flex:1; min-height:0; position:relative; margin:6px 0 var(--below, 0px)}
 .screen{position:absolute; inset:4px 8px 8px var(--side); display:none; overflow:hidden; --vscode-scrollbar-shadow:transparent}
 .screen.shown{display:block}
 .screen .xterm{height:100%}

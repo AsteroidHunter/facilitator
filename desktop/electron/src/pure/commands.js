@@ -10,8 +10,8 @@
 // cannot read a page's visibility: once attached it emulates a focused page, which
 // chromium keeps counted as shown, so visibility is read through this channel.
 // terminal drives the terminal panel as a person would (terminal-panel.js), its green
-// button too (expand, on), and answers its facts: the panel, its shells and the
-// page's tabs. leave queues the
+// button too (expand, on), holds a frame of its opening slide for a picture (hold,
+// ms), and answers its facts: the panel, its shells and the page's tabs. leave queues the
 // answer, leave or stay, for the page's next "Leave site?" (leave-question.js), and
 // answers the questions asked so far. quit-question queues quit or cancel, with
 // dontAsk, for the next "Quit Facilitator?" asked while agents listen
@@ -22,7 +22,8 @@ const VERBS = new Set(["probe", "close-window", "reopen", "reload", "quit-menu",
 // the menu bar item's items a test may click (pure/tray-menu.js)
 const TRAY_ITEMS = new Set(["tray-open", "tray-login", "tray-quit"]);
 const WINDOW_OPS = new Set(["minimize", "restore", "hide", "show", "size"]);
-const TERMINAL_OPS = new Set(["state", "open", "hide", "command", "type", "lines", "answer", "height", "jobs", "expand"]);
+const TERMINAL_OPS = new Set(["state", "open", "hide", "command", "type", "lines", "answer", "height", "jobs", "expand",
+                              "hold"]);
 const TERMINAL_COMMANDS = new Set(["toggle", "new-tab", "close-tab", "clear", "select-all", "next-tab",
   "previous-tab", "font-bigger", "font-smaller", "font-reset", "select-1", "select-2", "select-3", "select-4",
   "select-5", "select-6", "select-7", "select-8", "select-9"]);
@@ -52,6 +53,9 @@ function parseTerminal(c) {
   } else if (c.op === "expand") {
     if (typeof c.on !== "boolean") return { error: "terminal expand needs on: true or false" };
     out.on = c.on;
+  } else if (c.op === "hold") {
+    if (typeof c.ms !== "number" || !(c.ms >= 0 && c.ms <= 300)) return { error: "terminal hold needs ms, 0 to 300" };
+    out.ms = c.ms;
   }
   return out;
 }

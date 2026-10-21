@@ -11,8 +11,8 @@ const { test } = require("node:test");
 const { commandFor, TABLE } = require("../../../shared/terminal/keys.js");
 const { loginShell, shellArgs, shellEnv, langFor, FALLBACK_SHELL } = require("../../src/pure/shell-env");
 const { parsePs, jobsUnder, describeJobs, commandName } = require("../../src/pure/jobs");
-const { panelBounds, panelRoom, panelHeight, dragged, parsePanelState, bezier, between, turnShare, sideGap,
-        MIN_HEIGHT, BOARD_LEFT, WIDTH_SHARE, BIG_SHARE, BIG_MS, BIG_EASE, ROUND } = require("../../src/pure/panel");
+const { panelBounds, belowBounds, panelHeight, dragged, parsePanelState, bezier, between, turnShare, sideGap,
+        MIN_HEIGHT, BOARD_LEFT, WIDTH_SHARE, BIG_SHARE, BIG_MS, BIG_EASE, FADE_MS, ROUND, BELOW } = require("../../src/pure/panel");
 const { parseCommand } = require("../../src/pure/commands");
 const { readLanes, projectFor } = require("../../src/pure/projects");
 
@@ -131,39 +131,57 @@ test("a project whose folder is on a server gets a shell in this Mac's home fold
   assert.deepEqual(projectFor(readLanes(null), "alpha", "/h"), { lane: "alpha", name: "alpha", folder: "" });
 });
 
-test("the panel lies across the bottom, 95 in a hundred of the window wide, as far up from the bottom as in from the sides",
+test("the panel rises from below, 95 in a hundred of the window wide, its foot out of view under the window's",
   () => {
-    // 25 points in from each side and up from the bottom; 40 in a hundred of the room over that
-    assert.deepEqual(panelBounds([1000, 900], null), { x: 25, y: 525, width: 950, height: 350 });
-    assert.deepEqual(panelBounds([1200, 900], 500), { x: 30, y: 370, width: 1140, height: 500 });
+    // 25 points in from each side; 40 in a hundred of the window shows, and the foot
+    // runs on BELOW past the window's
+    assert.equal(BELOW, 2 * ROUND);
+    assert.deepEqual(panelBounds([1000, 900], null), { x: 25, y: 540, width: 950, height: 360 + BELOW });
+    assert.deepEqual(panelBounds([1200, 900], 500), { x: 30, y: 400, width: 1140, height: 500 + BELOW });
     for (const [width, height] of [[1512, 982], [1440, 900], [1040, 700], [2560, 1415], [1001, 777]]) {
       const b = panelBounds([width, height], null);
       assert.ok(Math.abs(b.width - width * WIDTH_SHARE) <= 1, `${width}: ${b.width}`);
       assert.equal(b.x, width - b.x - b.width, "in the window's middle");
-      assert.equal(height - b.y - b.height, b.x, "as far up from the bottom as in from the sides");
+      assert.equal(b.y + b.height - height, BELOW, "the foot out of view");
+      assert.ok(BELOW >= ROUND, "so the bottom corners never show");
       assert.equal(b.x, sideGap(width));
     }
-    assert.equal(panelRoom([1000, 900]), 875);
     assert.equal(panelHeight(10, 900), MIN_HEIGHT);
     assert.equal(panelHeight(5000, 900), 900 - BOARD_LEFT);
     assert.equal(panelBounds([1000, 900], 5000).y, BOARD_LEFT, "a strip of board is left above it");
     assert.equal(dragged(400, 50, 900), 350, "dragged down is shorter");
     assert.equal(dragged(400, -50, 900), 450);
-    assert.deepEqual(panelBounds([800, 100], null), { x: 20, y: 0, width: 760, height: 80 }, "never taller than its room");
+    assert.deepEqual(panelBounds([800, 100], null), { x: 20, y: 0, width: 760, height: 100 + BELOW },
+                     "never more shown than the window");
     assert.deepEqual(parsePanelState('{"height":300}'), { height: 300 });
     assert.equal(parsePanelState('{"height":-1}'), null);
     assert.equal(parsePanelState("nonsense"), null);
   });
 
-test("expanded, the panel keeps its width and foot and takes nine tenths of the window's height, on the box's zoom",
+test("it slides up from under the window's foot and back down, on the box's zoom; with Reduce motion it fades", () => {
+  const size = [1512, 863];
+  const at = panelBounds(size, null), from = belowBounds(size, null);
+  assert.deepEqual(from, { ...at, y: 863 }, "the same panel, its top on the window's foot");
+  // a slide moves the panel up and nothing else: its width, its height and its sides stay
+  for (const ms of [0, 20.6, 47.1, 87.1, 132.1, 300]) {
+    const b = between(from, at, ms / BIG_MS);
+    assert.deepEqual([b.x, b.width, b.height], [at.x, at.width, at.height], `${ms} ms`);
+    assert.ok(b.y <= from.y && b.y >= at.y);
+  }
+  assert.equal(between(from, at, 47.1 / BIG_MS).y, Math.round(from.y + (at.y - from.y) * bezier(BIG_EASE, 47.1 / BIG_MS)));
+  assert.deepEqual(between(from, at, 1), at);
+  assert.deepEqual(between(at, from, 1), from, "and back down");
+  assert.deepEqual(belowBounds(size, null, true), { ...panelBounds(size, null, true), y: 863 }, "expanded too");
+  // the magic box's quick fade with Reduce motion (BIG_FADE_MS in app/index.html)
+  assert.equal(FADE_MS, 160);
+});
+
+test("expanded, the panel keeps its width and takes nine tenths of the window's height, its foot still out of view",
   () => {
     // the window the magic box's own expand was measured in: 1360.8 by 883.8 there
-    assert.deepEqual(panelBounds([1512, 982], null, true), { x: 38, y: 60, width: 1436, height: 884 });
+    assert.deepEqual(panelBounds([1512, 982], null, true), { x: 38, y: 98, width: 1436, height: 884 + BELOW });
     assert.deepEqual(panelBounds([1512, 982], 300, true), panelBounds([1512, 982], null, true), "whatever its own height");
     assert.equal(BIG_SHARE, 0.9);
-    // never nearer the window's top than the gap under it
-    const wide = panelBounds([3000, 600], null, true);
-    assert.equal(wide.y, 600 - wide.y - wide.height);
     // the card picture's curve, at the moments the box's report measured it: a quarter
     // of the way at 20.6 ms, half at 47.1, three quarters at 87.1, nine tenths at 132.1
     assert.equal(BIG_MS, 300);
@@ -259,6 +277,11 @@ test("the terminal's look is the board's: its glass, the card's corner, the magi
   has(logic, 'const CARD_PICTURE_MS = 300;', "the picture's time");
   has(logic, 'const CARD_PICTURE_EASE = "cubic-bezier(0.25, 1, 0.5, 1)";', "the picture's curve");
   has(box, "const BIG = { mac: 0.9, phone: 0.95 };", "the box's expanded share");
+  has(board, "const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;", "the box's quick fade");
+  has(board, 'MB.el.animate([{ opacity: 0, offset: 0 }], { duration: BIG_FADE_MS, easing: "ease" });', "on ease");
+  has(page, "panel.style.transition = ms > 0 ? `opacity ${ms}ms ease` : \"none\";", "the page's fade");
+  has(preload, "piece.style.transition = at.fade > 0 ? `opacity ${at.fade}ms ease` : \"none\";", "the glass's fade");
+  has(css, "margin:6px 0 var(--below, 0px)", "the screens stop above the window's foot");
 
   // the bar's glass pill and circles: 32px, the pill's 16px corner, 14px in, its words
   has(board, "body.focus #projpill, body.focus #npstart.qn-glass{flex:none; position:relative; box-sizing:border-box; height:32px; max-width:260px;",
@@ -304,6 +327,9 @@ test("the test channel's terminal verb, the window's size and the terminal's cap
   assert.deepEqual(p({ do: "terminal", op: "expand", on: false }), { verb: "terminal", op: "expand", on: false });
   assert.ok(p({ do: "terminal", op: "expand" }).error);
   assert.ok(p({ do: "terminal", op: "expand", on: "yes" }).error);
+  assert.deepEqual(p({ do: "terminal", op: "hold", ms: 47.1 }), { verb: "terminal", op: "hold", ms: 47.1 });
+  assert.ok(p({ do: "terminal", op: "hold", ms: 301 }).error);
+  assert.ok(p({ do: "terminal", op: "hold" }).error);
   assert.ok(p({ do: "terminal", op: "eval" }).error);
   assert.deepEqual(p({ do: "window", op: "size", width: 1200, height: 860 }),
                    { verb: "window", op: "size", width: 1200, height: 860 });

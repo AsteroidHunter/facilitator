@@ -586,9 +586,12 @@ focused), `fit` with the panel's new `width` and `height` in points (the engine
 moved or sized the panel: the active tab is fitted at once, since a page nobody sees
 is not told its new size and its resize observer waits; without the two numbers the
 page measures itself), `big` with `on` (the panel is expanded, or back: the green
-button's mark and words follow, as the magic box's do) or `moving` with `on` (the
-engine is moving the panel: the tabs keep their size until it lands, so a shell is
-resized once).
+button's mark and words follow, as the magic box's do), `moving` with `on` (the
+engine is sizing the panel: the tabs keep their size until it lands, so a shell is
+resized once), `below` with `points` (how far the panel's foot runs on below the
+window's, out of view: the screens stop that far up) or `fade` with `to` and `ms`
+(the panel's strength, at once or over `ms` on ease: an engine fades the panel in and
+out with Reduce motion instead of sliding it).
 
 The page draws the glass's face, grain, lighting and rims on a clear background
 (xterm's own background is the paper made clear), at the conversation card's 7px

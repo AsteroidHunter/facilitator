@@ -649,6 +649,8 @@ function run() {
         terminalShown = shown;
         setMenu(lastFullScreen);
       },
+      // a test run may stand in for the Mac's Reduce motion, which it cannot set
+      still: testRun && process.env.FACILITATOR_APP_REDUCE_MOTION === "1",
     });
     clock = createClock({
       frame: () => (boardWindow.alive() && !w.webContents.isDestroyed() ? w.webContents.mainFrame : null),
@@ -725,13 +727,15 @@ function run() {
           find: ({ text }) => findBar.measure(text),
           // the terminal panel as a person drives it: shown or hidden, a key's or a Shell
           // item's command, words typed into the shown tab, its screen read back, the
-          // panel's height, its green button expanding it or putting it back, the jobs
-          // under the shells, and an answer for the next question before a job is ended
-          terminal: async ({ op, text, name, answer, height, id, count, on }) => {
+          // panel's height, its green button expanding it or putting it back, a frame of
+          // its opening slide held for a picture, the jobs under the shells, and an
+          // answer for the next question before a job is ended
+          terminal: async ({ op, text, name, answer, height, id, count, on, ms }) => {
             const t = Date.now();
             if (op === "open") await terminal.show();
             else if (op === "hide") terminal.hide();
             else if (op === "expand") terminal.expand(on);
+            else if (op === "hold") terminal.hold(ms);
             else if (op === "command") await terminal.command(name);
             else if (op === "type") return { t, typed: await terminal.pageCall("type", text) };
             else if (op === "lines") return { t, lines: await terminal.pageCall("lines", { id: id === undefined ? null : id,
@@ -782,7 +786,7 @@ function run() {
             const tries = { attempts: 0 };
             if (view === "window") {
               const image = await captureOf(w.webContents, tries);
-              const shown = terminal.visible ? terminal.webContents() : null;
+              const shown = terminal.drawn ? terminal.webContents() : null;
               const over = shown ? [{ image: await captureOf(shown, tries), bounds: terminal.view.getBounds() }] : [];
               fs.writeFileSync(png, layOver(image, over, w.getContentSize()[0]).toPNG());
               return { ok: true, path: png, attempts: tries.attempts, terminal: !!shown };

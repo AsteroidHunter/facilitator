@@ -18,7 +18,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 // glass pages, at the card's corner; the terminal draws the rest of the glass over
 // it. the piece is an element of its own name outside the page's body, styled on
 // itself alone, so neither the page's scripts nor its sheets ever meet it. the
-// engine gives the panel's place in the window's points and the page's zoom
+// engine gives the panel's place in the window's points and the page's zoom, and for
+// a fade (Reduce motion's opening and closing) the strength it goes to and over how
+// many ms, on ease as the magic box fades; put away, it is whole again for next time
 const GLASS = { blur: "blur(15px) saturate(180%)",
                 shadow: "0 1px 2px -1px rgba(0,0,0,.18), 0 1px 3px rgba(0,0,0,.07), 0 8px 20px rgba(0,0,0,.06)" };
 const CLEAR = "(prefers-reduced-transparency: reduce)";
@@ -27,7 +29,7 @@ let last = null;
 function terminalGlass(at) {
   last = at;
   if (!at || !at.shown) {
-    if (piece) piece.style.display = "none";
+    if (piece) Object.assign(piece.style, { display: "none", transition: "none", opacity: "1" });
     return;
   }
   if (!piece || !piece.isConnected) {
@@ -45,11 +47,16 @@ function terminalGlass(at) {
     // is the terminal's)
     backdropFilter: matchMedia(CLEAR).matches ? "none" : GLASS.blur,
   });
+  if (typeof at.opacity === "number") {
+    void piece.offsetWidth;   // the strength it has now is where a fade sets off from
+    piece.style.transition = at.fade > 0 ? `opacity ${at.fade}ms ease` : "none";
+    piece.style.opacity = String(at.opacity);
+  }
 }
 ipcRenderer.on("facilitator-terminal-glass", (event, at) => {
   if (document.documentElement) terminalGlass(at);
 });
-matchMedia(CLEAR).addEventListener("change", () => terminalGlass(last));
+matchMedia(CLEAR).addEventListener("change", () => terminalGlass(last && { ...last, opacity: undefined }));
 
 contextBridge.executeInMainWorld({
   args: [request => ipcRenderer.invoke("facilitator-share", request)],

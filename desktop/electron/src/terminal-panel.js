@@ -10,15 +10,17 @@
 // Command+W, which closes the window, never closes it from the terminal.
 // the panel is the board's glass: its view is clear, the page draws the glass's
 // face, and the board's own page blurs what lies under it (board/board-preload.js),
-// told the panel's place whenever it moves. its green button expands it and puts it
-// back on the magic box's zoom (pure/panel.js)
+// told the panel's place whenever it moves. it slides up from below the window's foot
+// as it opens and back down as it closes, its own foot always out of view, and its
+// green button expands it and puts it back, each on the magic box's zoom
+// (pure/panel.js); with Reduce motion it fades where it stands instead of sliding
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { WebContentsView, app, dialog, ipcMain, shell, systemPreferences } = require("electron");
 const { Shells } = require("./shells");
-const { panelBounds, panelRoom, panelHeight, dragged, between, turnShare, parsePanelState, BIG_MS,
-        ROUND } = require("./pure/panel");
+const { panelBounds, belowBounds, panelHeight, dragged, between, turnShare, parsePanelState, BIG_MS, FADE_MS,
+        ROUND, BELOW } = require("./pure/panel");
 const { describeJobs } = require("./pure/jobs");
 const { readLanes, projectFor } = require("./pure/projects");
 
@@ -46,24 +48,29 @@ const LANE_SCRIPT = `(() => {
 let ptyModule = null;
 const pty = { spawn: (...args) => (ptyModule || (ptyModule = require(PTY))).spawn(...args) };
 
-// the Mac's Reduce motion: the panel then expands and comes back without travelling,
-// as the magic box does
-function stillMotion() {
+// the Mac's Reduce motion: the panel then opens, closes, expands and comes back
+// without travelling, as the magic box does
+function reducedMotion() {
   try { return !!systemPreferences.getAnimationSettings().prefersReducedMotion; } catch (e) { return false; }
 }
+// a move and the one that goes back along its way
+const BACK = { open: "close", close: "open", expand: "reduce", reduce: "expand" };
 
 class TerminalPanel {
   // focus: whether showing and hiding move the keyboard focus, which test runs never
   // do; answers: a test run's queue of answers for the question before ending a job,
   // asked of nobody; present: puts the board window up, for a question asked while
   // it is closed; contextMenu(wc): the app's right-click menu; onChange(shown);
-  // origin: a function, the board's address now, which a move to another pair changes
+  // origin: a function, the board's address now, which a move to another pair changes;
+  // still: a test run's stand-in for the Mac's Reduce motion
   constructor(win, { origin, log, stateFile, version = "", focus = true, answers = null, present = () => {},
-                     contextMenu = () => {}, onChange = () => {} }) {
+                     contextMenu = () => {}, onChange = () => {}, still = false }) {
     Object.assign(this, { win, origin, log, stateFile, focus, answers, present, contextMenu, onChange });
+    this.still = () => still || reducedMotion();
     this.view = null;
     this.loaded = null;
-    this.visible = false;
+    this.visible = false;   // shown, as the menu and the keys have it
+    this.drawn = false;     // the view is up: from its opening until its closing has landed
     this.lane = null;
     this.known = null;
     this.timer = null;
@@ -83,7 +90,7 @@ class TerminalPanel {
     });
     win.on("resize", () => this.fit());
     // a board page loaded again has lost the glass under the panel
-    win.webContents.on("dom-ready", () => { if (this.visible && this.view) this.glass(this.view.getBounds()); });
+    win.webContents.on("dom-ready", () => { if (this.drawn && this.view) this.glass(this.view.getBounds()); });
 
     const mine = event => !!this.view && event.sender === this.view.webContents;
     ipcMain.handle("facilitator-terminal-start", async (event, request) => {
@@ -143,36 +150,48 @@ class TerminalPanel {
     this.log({ kind: "terminal", event: "page-opened" });
   }
 
-  // where the panel stands now: at its own size, or expanded
+  // where the panel stands while it shows, at its own size or expanded, its foot below
+  // the window's; and where it slides up from and back down to, under the window's foot
   target() {
     return panelBounds(this.win.getContentSize(), this.height, this.big);
   }
 
-  // the view at its place, and the board's glass under it while it shows
+  below() {
+    return belowBounds(this.win.getContentSize(), this.height, this.big);
+  }
+
+  // the view at its place, and the board's glass under it while it is up
   place(bounds) {
     this.view.setBounds(bounds);
-    if (this.visible) this.glass(bounds);
+    if (this.drawn) this.glass(bounds);
   }
 
   // the board's page blurs what lies under the panel (board/board-preload.js): the
-  // panel's place in the window's points, the card's corner, and the page's zoom, or
-  // nothing while the panel is hidden
-  glass(bounds) {
+  // panel's place in the window's points, the card's corner, the page's zoom and, for
+  // a fade, the strength it goes to and over how long; or nothing while it is away
+  glass(bounds, fade = {}) {
     const wc = this.win.isDestroyed() ? null : this.win.webContents;
     if (!wc || wc.isDestroyed()) return;
-    const at = bounds && this.visible ? { shown: true, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
-                                          radius: ROUND, zoom: wc.getZoomFactor() }
-                                      : { shown: false };
+    const at = bounds && this.drawn ? { shown: true, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
+                                        radius: ROUND, zoom: wc.getZoomFactor(), ...fade }
+                                    : { shown: false };
     this.lastGlass = at;
     wc.send("facilitator-terminal-glass", at);
   }
 
+  // the panel's strength, the page's and the glass's together: at once, or over ms
+  fade(to, ms) {
+    this.send({ type: "command", name: "fade", to, ms });
+    if (this.view) this.glass(this.view.getBounds(), { opacity: to, fade: ms });
+  }
+
   // the page is told its new size a moment after its bounds change: a window that
   // other windows cover does not pass the size on to its pages until it is drawn.
-  // a panel on its way to a new size is placed by its move, which lands it here
+  // a panel on its way is placed by its move, which lands it here; one put away
+  // waits under the window's foot
   fit() {
     if (!this.view || this.win.isDestroyed() || this.move) return;
-    const bounds = this.target();
+    const bounds = this.drawn ? this.target() : this.below();
     this.place(bounds);
     clearTimeout(this.fitTimer);
     this.fitTimer = setTimeout(() => {
@@ -180,61 +199,124 @@ class TerminalPanel {
     }, FIT_AFTER_MS);
   }
 
-  // the green button: the panel expanded to nine tenths of the window's height at its
-  // own width and foot, or put back to its own height, on the magic box's zoom: its
-  // edges eased from where it stands to where it goes (pure/panel.js, between), the
-  // shells resized once as it lands. pressed again on its way, it goes back from
-  // where it has got to in the time it had spent; with Reduce motion it does not
-  // travel. answers whether it is now expanded
-  expand(on) {
-    if (!this.visible || !this.view || this.win.isDestroyed() || on === this.big) return this.big;
-    const spent = this.move ? Date.now() - this.move.t0 : null;
+  // a move of the panel, frame by frame from where it stands to where to() says, its
+  // edges eased on the magic box's zoom (pure/panel.js, between). one that goes back
+  // along the move before it sets off in the time that one had spent; one that sizes
+  // the panel holds the shells' size until it lands, so each is resized once. landed
+  // runs when it is there
+  moveTo(kind, to, landed) {
+    const spent = this.move && BACK[this.move.kind] === kind ? Date.now() - this.move.t0 : null;
     const from = this.view.getBounds();
     this.stopMove();
-    this.big = on;
-    this.send({ type: "command", name: "big", on });
-    this.log({ kind: "terminal", event: on ? "expanded" : "reduced" });
-    if (stillMotion()) {
-      this.fit();
-      return on;
-    }
-    this.send({ type: "command", name: "moving", on: true });
-    const move = this.move = { t0: Date.now(), duration: BIG_MS * turnShare(spent), timer: null };
+    const sizes = kind === "expand" || kind === "reduce";
+    if (sizes) this.send({ type: "command", name: "moving", on: true });
+    const move = this.move = { kind, sizes, t0: Date.now(), duration: BIG_MS * turnShare(spent), timer: null };
     const step = () => {
       if (this.move !== move || this.win.isDestroyed() || !this.view) return;
       const p = Math.min(1, (Date.now() - move.t0) / move.duration);
-      this.place(between(from, this.target(), p));
+      this.place(between(from, to(), p));
       if (p < 1) {
         move.timer = setTimeout(step, FRAME_MS);
         return;
       }
       this.move = null;
-      this.send({ type: "command", name: "moving", on: false });
-      this.fit();
+      if (sizes) this.send({ type: "command", name: "moving", on: false });
+      landed();
     };
     step();
-    return on;
   }
 
   // a move stopped where it has got to
   stopMove() {
-    if (!this.move) return;
-    clearTimeout(this.move.timer);
+    const move = this.move;
+    if (!move) return;
+    clearTimeout(move.timer);
     this.move = null;
+    if (move.sizes) this.send({ type: "command", name: "moving", on: false });
   }
 
+  // the green button: the panel expanded to nine tenths of the window's height at its
+  // own width, its foot still out of view, or put back to its own height, on the box's
+  // zoom; with Reduce motion it does not travel. answers whether it is now expanded
+  expand(on) {
+    if (!this.visible || !this.view || this.win.isDestroyed() || on === this.big) return this.big;
+    this.big = on;
+    this.send({ type: "command", name: "big", on });
+    this.log({ kind: "terminal", event: on ? "expanded" : "reduced" });
+    if (this.still()) {
+      this.stopMove();
+      this.fit();
+      return on;
+    }
+    this.moveTo(on ? "expand" : "reduce", () => this.target(), () => this.fit());
+    return on;
+  }
+
+  // opening: the panel slides up from under the window's foot to its place, or with
+  // Reduce motion fades in there
+  open() {
+    const was = this.drawn;
+    this.drawn = true;
+    if (this.still()) {
+      this.stopMove();
+      this.fade(0, 0);
+      this.place(this.target());
+      this.view.setVisible(true);
+      this.fade(1, FADE_MS);
+      this.fit();
+      return;
+    }
+    if (!was) this.view.setBounds(this.below());
+    this.fade(1, 0);
+    this.view.setVisible(true);
+    this.moveTo("open", () => this.target(), () => this.fit());
+  }
+
+  // closing: the panel slides back down under the window's foot, or with Reduce motion
+  // fades out where it stands; there it is put away, back at its own size, as the
+  // magic box goes back before it closes
+  close() {
+    const away = () => {
+      if (this.win.isDestroyed() || !this.view) return;
+      this.drawn = false;
+      this.glass(null);
+      this.view.setVisible(false);
+      this.send({ type: "command", name: "fade", to: 1, ms: 0 });
+      if (this.big) {
+        this.big = false;
+        this.send({ type: "command", name: "big", on: false });
+      }
+      this.fit();
+    };
+    if (this.still()) {
+      this.stopMove();
+      this.fade(0, FADE_MS);
+      const move = this.move = { kind: "close", sizes: false, t0: Date.now(), timer: null };
+      move.timer = setTimeout(() => {
+        if (this.move !== move) return;
+        this.move = null;
+        away();
+      }, FADE_MS);
+      return;
+    }
+    this.moveTo("close", () => this.below(), away);
+  }
+
+  // the page first, so nothing slides up empty; then up from under the foot, unless
+  // it is up already or on its way
   async show() {
     if (this.win.isDestroyed()) return;
     if (!this.view) this.create();
     else this.win.contentView.addChildView(this.view);   // above anything laid over since
     const was = this.visible;
     this.visible = true;
-    this.fit();
-    this.view.setVisible(true);
     if (!was) this.onChange(true);
     await this.loaded;
     if (!this.visible || !this.view) return;
+    this.send({ type: "command", name: "below", points: BELOW });
+    if (!this.drawn || (this.move && this.move.kind === "close")) this.open();
     await this.follow(true);
+    if (!this.visible || !this.view) return;
     this.send({ type: "command", name: "shown" });
     if (this.focus) this.view.webContents.focus();
     clearInterval(this.timer);
@@ -242,25 +324,28 @@ class TerminalPanel {
     if (!was) this.log({ kind: "terminal", event: "shown" });
   }
 
-  // hidden, the panel goes back to its own size, as the magic box goes back before
-  // it closes, and the board's glass under it goes
   hide() {
     clearInterval(this.timer);
     this.timer = null;
     if (!this.visible) return;
     this.visible = false;
-    if (this.view) this.view.setVisible(false);
-    this.glass(null);
-    if (this.big || this.move) {
+    if (this.view) this.close();
+    else {
       this.stopMove();
-      this.big = false;
-      this.send({ type: "command", name: "moving", on: false });
-      this.send({ type: "command", name: "big", on: false });
-      if (this.view && !this.win.isDestroyed()) this.view.setBounds(this.target());
+      this.drawn = false;
+      this.glass(null);
     }
     if (this.focus && !this.win.isDestroyed()) this.win.webContents.focus();
     this.onChange(false);
     this.log({ kind: "terminal", event: "hidden" });
+  }
+
+  // the test channel's held frame: the panel where its opening slide has it ms into
+  // its time, left there until a fit or a move takes it on
+  hold(ms) {
+    if (!this.visible || !this.view || !this.drawn) return;
+    this.stopMove();
+    this.place(between(this.below(), this.target(), Math.max(0, Math.min(1, ms / BIG_MS))));
   }
 
   toggle() {
@@ -332,7 +417,7 @@ class TerminalPanel {
                    on_server: project.server ? true : undefined });
       }
       for (const t of this.shells.titles()) this.send({ type: "title", ...t });
-      if (this.visible && this.view && !this.move) this.glass(this.view.getBounds());
+      if (this.drawn && this.view && !this.move) this.glass(this.view.getBounds());
     } finally {
       this.following = false;
     }
@@ -394,18 +479,20 @@ class TerminalPanel {
     this.shells.endAllNow();
   }
 
-  // the top edge dragged: only at the panel's own size, which is what it sets
+  // the top edge dragged: only at the panel's own size, which is what it sets. the
+  // height is the part that shows, from the panel's top to the window's foot
   drag(dy) {
     if (this.win.isDestroyed() || this.big || this.move) return;
-    const room = panelRoom(this.win.getContentSize());
-    const now = this.view ? this.view.getBounds().height : panelHeight(this.height, room);
-    this.setHeight(dragged(now, dy, room));
+    const [, contentHeight] = this.win.getContentSize();
+    const now = this.view && this.drawn ? contentHeight - this.view.getBounds().y : panelHeight(this.height, contentHeight);
+    this.setHeight(dragged(now, dy, contentHeight));
   }
 
   // the panel's own height, kept while it is expanded for when it comes back
   setHeight(height) {
     if (this.win.isDestroyed()) return null;
-    this.height = panelHeight(height, panelRoom(this.win.getContentSize()));
+    const [, contentHeight] = this.win.getContentSize();
+    this.height = panelHeight(height, contentHeight);
     this.fit();
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.save(), 500);
@@ -433,7 +520,8 @@ class TerminalPanel {
       : null;
     return { visible: this.visible, bounds: this.view ? this.view.getBounds() : null, height: this.height,
              content: this.win.isDestroyed() ? null : this.win.getContentSize(), lane: this.lane,
-             big: this.big, moving: !!this.move, glass: this.lastGlass,
+             big: this.big, drawn: this.drawn, moving: this.move ? this.move.kind : false, below: BELOW,
+             glass: this.lastGlass,
              sessions: this.shells.list(), page, lastAsk: this.lastAsk };
   }
 

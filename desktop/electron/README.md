@@ -121,7 +121,7 @@ first), and the build sets it in the bundle.
 ## What the app does beyond showing the board
 
 - View > Show Terminal (Command+J, which the board leaves alone): a terminal panel
-  rising from the bottom of the window, over the board, with a real shell per project:
+  sliding up from under the bottom of the window, over the board, with a real shell per project:
   the account's login shell (`-l`) in a pseudo terminal (node-pty), opened in the
   folder of the project the board shows, drawn by xterm.js
   (`../shared/terminal`). Showing a project for the first time with the panel up
@@ -132,18 +132,23 @@ first), and the build sets it in the bundle.
   page; drag the panel's top edge to resize it (kept in the profile). The Shell menu
   shows the same items.
 - The panel is the board's glass. It is 95 in a hundred of the window's width, in its
-  middle, standing as far up from the bottom as in from the sides, at the
-  conversation card's 7-point corner. Its view is clear: the page draws the glass's
+  middle, at the conversation card's 7-point corner, and its foot runs on 14 points
+  below the window's, out of view, so only its top corners show. Opening, it slides
+  up from under the window's foot; closing, it slides back down and is put away, each
+  on the magic box's zoom (300 ms on `cubic-bezier(0.25, 1, 0.5, 1)`, turned round in
+  the time it had spent), and with Reduce motion it fades in or out where it stands
+  over 160 ms instead, as the box does. Its view is clear: the page draws the glass's
   white face, grain, lighting and rims, and the board's own page blurs what lies under
   the panel with the glass's blur, saturation and outer shadow, through the board
   window's preload (`src/board/board-preload.js`, one element of its own name outside
   the page's body, which takes no pointer). There is no bar: the tabs are the
   board's glass pills, the plus one of its glass circles. The magic box's red cross
   at the top right hides the panel; its green button at the top left expands it to
-  nine tenths of the window's height at the same width and foot, and puts it back,
-  each on the magic box's zoom (300 ms on `cubic-bezier(0.25, 1, 0.5, 1)`, with no
-  travel under Reduce motion), the shells resized once as it lands. Hiding it puts it
-  back to its own height. The shells' text is Berkeley Mono where the Mac has it
+  nine tenths of the window's height at the same width, its foot still out of view,
+  and puts it back, on the same zoom (with no travel under Reduce motion), the shells
+  resized once as it lands. Hiding it puts it back to its own height. The shells'
+  screens stop 14 points above the panel's foot, so no line runs under the window's.
+  The shells' text is Berkeley Mono where the Mac has it
   installed (under its family name, `Berkeley Mono` or `TX-02`), else IBM Plex Mono,
   the board's mono. No copy of Berkeley Mono is in the app: its maker's licences let
   the person use an installed copy in their terminals and let no app carry it. A shell that exits cleanly closes its tab, and the last tab
@@ -233,7 +238,8 @@ Quit, a reload and a force quit, whose board the next launch adopts), `phone`, `
 `onscreen`, `visibility`, `terminal` (the shells per project, tabs, resizes, a
 shell's exit, the questions before a job is ended, quit, no port and no route, the
 channel taking only the terminal's page, its keys, copy and paste, its place and
-look, the glass under it, and its green button and red cross clicked), `unsaved` (the
+look, the glass under it, its green button and red cross clicked, and its slide down
+and back up), `unsaved` (the
 page's "Leave site?" for unsaved file work at a reload, View > Board and Quit, each
 kept and let go, and a SIGTERM leaving without asking) and, last, `errors-log`. The terminal's shells in tests run in the fixture's fake home with
 harmless commands only.
@@ -265,6 +271,7 @@ that another app's window covers reads hidden.
 | `FACILITATOR_EVIDENCE_DIR` | where runs, captures and the ledgers go (default `../facilitator-internal/desktop-electron-evidence`) |
 | `FACILITATOR_FIXTURE_PORTS` | `first-last`: the range fixtures pick their pair from (`../shared/README.md`) |
 | `FACILITATOR_APP_AS_LOGIN` | `1`, read only in a test run: start as macOS starts the app at login, with no window |
+| `FACILITATOR_APP_REDUCE_MOTION` | `1`, read only in a test run: the terminal panel moves as under the Mac's Reduce motion, which a test cannot set |
 | `FACILITATOR_APP_TRAY` | `1`: a test run makes the menu bar item, which test runs otherwise never do; `menu`: only its menu, with no item on the menu bar, for the `tray` verb |
 | `FACILITATOR_SIGN_IDENTITY` | a build signs with this code signing identity instead of ad hoc |
 
@@ -279,7 +286,8 @@ bounds, least size, frames' addresses and focus counts, after an optional `op` o
 `minimize`, `restore`, `hide`, `show` or `size` with a content `width` and `height`),
 `terminal` (an `op` of `open`, `hide`, `command` with a key's `name`, `type` with
 `text` for the shown tab, `lines` of a tab's screen, `height` for the panel, `expand`
-with `on` as its green button does, `jobs`,
+with `on` as its green button does, `hold` with `ms` (0 to 300) to hold the panel
+where its opening slide has it that far into its time, for a picture, `jobs`,
 `answer` with `terminate` or `cancel` for the next question before a job is ended,
 which a test run never shows, or `state`; each answers the panel, its shells and the
 page's tabs), `leave` (an `answer` of `leave` or `stay` queued for the page's next

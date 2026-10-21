@@ -1,11 +1,13 @@
-// the terminal panel's place in the board window: across the bottom, 95 in a hundred
-// of the window's width in its middle, standing as far up from the bottom as in from
-// each side, as tall as the person last made it, never shorter than a few lines and
-// never so tall that no board is left above it. the first height is a share of the
-// room over that gap. expanded by its green button it keeps its width and its foot
-// and takes nine tenths of the window's height, the magic box's share of the window
-// when it expands (MagicBox.BIG.mac, app/magic-box.js), whose nine tenths across
-// would make the panel narrower than it already is
+// the terminal panel's place in the board window: 95 in a hundred of the window's
+// width in its middle, risen from below the window's foot, its own foot running on
+// past the window's out of view, so only its top corners show. the part that shows is
+// as tall as the person last made it, never shorter than a few lines and never so tall
+// that no board is left above it; the first height is a share of the window. expanded
+// by its green button it keeps its width and takes nine tenths of the window's height,
+// the magic box's share of the window when it expands (MagicBox.BIG.mac,
+// app/magic-box.js), whose nine tenths across would make the panel narrower than it
+// already is. it slides up from below the foot as it opens and back down as it
+// closes, and expands and comes back, on the box's zoom
 const MIN_HEIGHT = 120;
 const BOARD_LEFT = 120;
 const FIRST_SHARE = 0.4;
@@ -14,41 +16,45 @@ const BIG_SHARE = 0.9;
 // the box's zoom, which is a card picture's (CARD_PICTURE_MS and CARD_PICTURE_EASE in
 // app/card-logic.js): 300 ms, quick to set off and long to settle, with no overshoot.
 // turned round on its way, it goes back in the time it had spent, never under 0.4
-// of the whole (cardPictureTurn)
+// of the whole (cardPictureTurn). with Reduce motion nothing travels: the box fades
+// where it stands, quickly (BIG_FADE_MS in app/index.html, on ease)
 const BIG_MS = 300;
 const BIG_EASE = [0.25, 1, 0.5, 1];
 const TURN_LEAST = 0.4;
+const FADE_MS = 160;
 // the panel's corner: the conversation card's (body.focus main in app/index.html)
 const ROUND = 7;
+// how far the panel's foot runs on below the window's: twice its corner, so its
+// bottom corners, the glass's light in them (11px) and its bottom rim never show
+const BELOW = 2 * ROUND;
 
-// the gap between the panel and the window's sides, and under it
+// the gap between the panel and the window's sides
 function sideGap(width) {
   return Math.round(width * (1 - WIDTH_SHARE) / 2);
 }
 
-// the room for the panel: the window's height less the gap under it
-function panelRoom([width, height]) {
-  return Math.max(0, height - sideGap(width));
-}
-
-function panelHeight(wanted, roomHeight) {
-  const most = Math.max(MIN_HEIGHT, roomHeight - BOARD_LEFT);
-  const want = Number.isFinite(wanted) && wanted > 0 ? wanted : Math.round(roomHeight * FIRST_SHARE);
+// the height of the part that shows
+function panelHeight(wanted, contentHeight) {
+  const most = Math.max(MIN_HEIGHT, contentHeight - BOARD_LEFT);
+  const want = Number.isFinite(wanted) && wanted > 0 ? wanted : Math.round(contentHeight * FIRST_SHARE);
   return Math.round(Math.max(MIN_HEIGHT, Math.min(most, want)));
 }
 
-// expanded, never nearer the window's top than the gap under it
+// the panel's bounds, its foot BELOW under the window's
 function panelBounds([width, height], wanted, big = false) {
   const gap = sideGap(width);
-  const room = panelRoom([width, height]);
-  const h = big ? Math.min(Math.round(height * BIG_SHARE), Math.max(0, height - 2 * gap))
-                : Math.min(room, panelHeight(wanted, room));
-  return { x: gap, y: room - h, width: width - 2 * gap, height: h };
+  const shown = big ? Math.round(height * BIG_SHARE) : Math.min(height, panelHeight(wanted, height));
+  return { x: gap, y: height - shown, width: width - 2 * gap, height: shown + BELOW };
 }
 
-// a dragged edge: dy points down shortens the panel
-function dragged(height, dy, roomHeight) {
-  return panelHeight(height - dy, roomHeight);
+// where it slides up from and back down to: the same panel, its top on the window's foot
+function belowBounds([width, height], wanted, big = false) {
+  return { ...panelBounds([width, height], wanted, big), y: height };
+}
+
+// a dragged edge: dy points down shortens the part that shows
+function dragged(height, dy, contentHeight) {
+  return panelHeight(height - dy, contentHeight);
 }
 
 // cubic-bezier(x1, y1, x2, y2) at time t, as a page's own transition reads it: the
@@ -102,5 +108,6 @@ function parsePanelState(text) {
   }
 }
 
-module.exports = { MIN_HEIGHT, BOARD_LEFT, FIRST_SHARE, WIDTH_SHARE, BIG_SHARE, BIG_MS, BIG_EASE, TURN_LEAST, ROUND,
-                   sideGap, panelRoom, panelHeight, panelBounds, dragged, bezier, between, turnShare, parsePanelState };
+module.exports = { MIN_HEIGHT, BOARD_LEFT, FIRST_SHARE, WIDTH_SHARE, BIG_SHARE, BIG_MS, BIG_EASE, TURN_LEAST, FADE_MS,
+                   ROUND, BELOW, sideGap, panelHeight, panelBounds, belowBounds, dragged, bezier, between, turnShare,
+                   parsePanelState };

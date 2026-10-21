@@ -106,13 +106,15 @@ test("as Finder starts it: the terminal on the shown project, two tabs, a switch
 
       // View > Show Terminal's own action: the panel, and one shell in alpha's folder
       await terminal(info, { op: "command", name: "toggle" });
-      let st = await h.waitFor(() => state(info), s => s.visible && s.sessions.length === 1 &&
+      let st = await h.waitFor(() => state(info), s => s.visible && !s.moving && s.sessions.length === 1 &&
                                activeTab(s, "alpha") && activeTab(s, "alpha").id !== null, 20000);
       out.opened = { bounds: st.bounds, content: st.content, sessions: st.sessions, page: st.page };
       assert.equal(st.lane, "alpha");
       assert.equal(st.sessions[0].folder, path.join(lanesOf(info), "alpha"));
-      assert.equal(st.content[1] - st.bounds.y - st.bounds.height, st.bounds.x,
-                   "the panel rises from the window's bottom, as far up from it as in from the sides");
+      assert.equal(st.bounds.y + st.bounds.height - st.content[1], st.below,
+                   "the panel has risen from below, its foot out of view under the window's");
+      assert.ok(st.below >= 7, "deep enough that its bottom corners never show");
+      assert.equal(st.page.below, st.below + "px", "and its screens stop above the window's foot");
       assert.ok(Math.abs(st.bounds.width - st.content[0] * 0.95) <= 1, "95 in a hundred of the window's width");
       assert.equal(2 * st.bounds.x + st.bounds.width, st.content[0], "in the window's middle");
 
@@ -523,7 +525,7 @@ test("with the driver: only the terminal's page reaches the shells, its keys rea
       await page.evaluate(() => window.facilitatorTerminal.resizePanel(-40));
       const dragged = await h.waitFor(facts, s => s.bounds.height === before.height + 40, 5000);
       out.dragged = { from: before.height, to: dragged.bounds.height, bottom: dragged.bounds.y + dragged.bounds.height };
-      assert.equal(out.dragged.bottom, dragged.content[1] - dragged.bounds.x, "the panel stays where it rose to");
+      assert.equal(out.dragged.bottom, dragged.content[1] + dragged.below, "its foot stays out of view");
 
       // the board's look: no bar, the tabs in glass pills, the panel at the card's
       // corner, the board's page blurring what lies under it at the panel's place
@@ -560,14 +562,14 @@ test("with the driver: only the terminal's page reaches the shells, its keys rea
       assert.equal(out.look.glass.round, "7px");
       assert.match(out.look.glass.blur, /^blur\(15px\) saturate\((180%|1\.8)\)$/);
 
-      // the green button, clicked: nine tenths of the window's height at the same width
-      // and foot, the shells given the rows, the glass following; clicked again, back
+      // the green button, clicked: nine tenths of the window's height at the same width,
+      // the foot still out of view, the shells given the rows, the glass following;
+      // clicked again, back
       const small = dragged.bounds;
       await page.locator("#grow").click();
       let big = await h.waitFor(facts, s => s.big && !s.moving, 5000);
-      const wantBig = { x: small.x, width: small.width, height: Math.round(big.content[1] * 0.9) };
-      wantBig.y = small.y + small.height - wantBig.height;
-      assert.deepEqual(big.bounds, wantBig);
+      const shows = Math.round(big.content[1] * 0.9);
+      assert.deepEqual(big.bounds, { x: small.x, y: big.content[1] - shows, width: small.width, height: shows + big.below });
       const tall = await h.waitFor(() => page.evaluate(() => window.facilitatorTerminalPage.state()),
                                    s => s.big && s.groups[0].tabs[1].rows > sized.rows, 5000);
       assert.equal(await page.locator("#grow").getAttribute("aria-label"), "Reduce the terminal");
@@ -582,12 +584,19 @@ test("with the driver: only the terminal's page reaches the shells, its keys rea
       assert.deepEqual(back.bounds, small, "back at the height it had");
       assert.equal(await page.locator("#grow").getAttribute("aria-label"), "Expand the terminal");
       out.reduced = back.bounds;
-      // the red cross hides it, with the glass under it; the shells keep running
+      // the red cross hides it: it slides down under the window's foot, then it and the
+      // glass under it are put away; the shells keep running
       await page.locator("#hide").click();
-      st = await h.waitFor(facts, s => !s.visible, 5000);
-      out.crossed = { visible: st.visible, sessions: st.sessions.length, glass: await glassUnder() };
+      st = await h.waitFor(facts, s => !s.visible && !s.moving && !s.drawn, 5000);
+      out.crossed = { visible: st.visible, bounds: st.bounds, sessions: st.sessions.length, glass: await glassUnder() };
       assert.equal(st.sessions.length, 2);
       assert.equal(out.crossed.glass.shown, false);
+      assert.equal(st.bounds.y, st.content[1], "waiting under the window's foot");
+      // and Command+J's own action brings it back up to where it was
+      await h.within(app.evaluate(() => globalThis.facilitatorTest.terminal().command("toggle")), 5000, "toggle");
+      st = await h.waitFor(facts, s => s.visible && s.drawn && !s.moving, 5000);
+      assert.deepEqual(st.bounds, small);
+      assert.equal((await glassUnder()).shown, true);
       out.problems = problems;
       assert.deepEqual(problems, []);
     } finally {

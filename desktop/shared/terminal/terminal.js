@@ -45,6 +45,7 @@
   const screens = document.getElementById("screens");
   const where = document.getElementById("where");
   const grow = document.getElementById("grow");
+  const panel = document.getElementById("panel");
   const groups = new Map();   // lane -> { lane, name, folder, server, tabs, active }
   const byId = new Map();     // shell id -> tab
   const early = new Map();    // shell id -> output that came before its start was answered
@@ -371,6 +372,13 @@
     refit(activeTab());
   }
 
+  function fade(to, ms) {
+    if (!(to >= 0 && to <= 1)) return;
+    void panel.offsetWidth;   // the strength it has now is where a fade sets off from
+    panel.style.transition = ms > 0 ? `opacity ${ms}ms ease` : "none";
+    panel.style.opacity = String(to);
+  }
+
   function showBig(on) {
     big = on;
     document.body.classList.toggle("big", on);
@@ -408,6 +416,12 @@
     // words follow it, as the magic box's do), and is moving it or has landed it
     else if (name === "big") showBig(message.on === true);
     else if (name === "moving") moving = message.on === true;
+    // how far the panel's foot runs on below the window's, out of view: the screens
+    // stop that far up, so no line of a shell is ever under the foot
+    else if (name === "below") panel.style.setProperty("--below", Math.max(0, Number(message.points) || 0) + "px");
+    // the panel's strength, at once or over ms on ease, as the magic box fades where
+    // it stands with Reduce motion
+    else if (name === "fade") fade(Number(message.to), Number(message.ms));
     else if (/^select-[1-9]$/.test(name) && g && g.tabs.length) {
       // Command+9 is the last tab, as in Safari and Terminal
       const n = Number(name.slice(7));
@@ -503,7 +517,8 @@
   window.facilitatorTerminalPage = {
     state: () => ({
       shown, fontSize, fontFamily, face, big, moving, viewport: [innerWidth, innerHeight], visibility: document.visibilityState,
-      round: getComputedStyle(document.getElementById("panel")).borderTopLeftRadius,
+      round: getComputedStyle(panel).borderTopLeftRadius, below: getComputedStyle(panel).getPropertyValue("--below").trim(),
+      opacity: Number(getComputedStyle(panel).opacity),
       where: where.hidden ? "" : where.textContent,
       groups: [...groups.values()].map(g => ({
         lane: g.lane, name: g.name, folder: g.folder, server: g.server,
