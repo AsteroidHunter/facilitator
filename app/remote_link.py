@@ -80,18 +80,28 @@ SERVER_MARK = ("facilitator-remote", 0)
 # the setup program the door hands out, and what goes on a server with the key
 SETUP = ".agents/skills/facilitator/scripts/pair.py"
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
-          ".agents/skills/facilitator/scripts/link.py", SETUP, "app/RUNBOOK.md")
+          ".agents/skills/facilitator/scripts/link.py", ".agents/skills/facilitator/scripts/magic.py",
+          SETUP, "app/RUNBOOK.md")
 # the three questions a server's link answers
 OPS = frozenset({"dirs", "mkdir", "describe"})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
-# names is read: from owner=, from the card box= names, or the key's own lane
+# names is read: from owner=, from the card box= names, or the key's own lane.
+# /note and /progress only answer that they were removed and change nothing;
+# they are still let through so a stale agent on a server reads that answer,
+# which says what to do instead, rather than this door's bare refusal. The
+# magic box is filled, closed, reopened and read back on the lane's own cards
+# as on the Mac; its body goes to its route unread here, so the route's own
+# limits and refusals answer it, and what the page reads (/magic/body,
+# /magic/img) stays the Mac's
 AGENT_ROUTES = {
     ("GET", "/wait"): "owner", ("POST", "/ack"): "owner", ("GET", "/fresh"): "owner",
     ("GET", "/unread"): "owner", ("POST", "/create"): "owner",
     ("POST", "/reply"): "box", ("POST", "/note"): "box", ("POST", "/working"): "box",
     ("POST", "/ping"): "box", ("POST", "/title"): "box", ("POST", "/testing"): "box",
     ("POST", "/park"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
+    ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
+    ("GET", "/magic"): "box",
     ("GET", "/remote/lane"): "lane",
 }
 # the door's own routes, which the gate answers itself
@@ -885,7 +895,8 @@ class RemoteGate:
 
     board is the server's side of it: board.remote (the Remote, or None when
     the board keeps no servers), board.projects(server id), board.presence
-    (lane) and board.box_lane(box), each taking the board's lock itself, and
+    (lane), board.box_lane(box) and board.first_name() (the first word of the
+    profile's name, or None), each taking the board's lock itself, and
     board.log(kind, **fields). A line names a route and a reason, never a
     key, a code or an address."""
 
@@ -1033,4 +1044,9 @@ class RemoteGate:
             answer["box"] = presence.get("busy")
         if status == "ready":
             answer["key"] = remote.mint(lane, rec["id"])
+            # the first word of the name in the owner's profile, the one
+            # thing of it an agent here is given, and none for no name
+            name = await self._in_thread(self.board.first_name)
+            if name:
+                answer["name"] = name
         await _reply(send, 200, answer)

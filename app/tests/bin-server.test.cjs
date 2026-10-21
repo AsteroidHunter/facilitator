@@ -8,8 +8,18 @@ const { readFile, readdir, writeFile } = require("node:fs/promises");
 const path = require("node:path");
 const { startBoard } = require("./board-fixture.cjs");
 
+// these cases are about the Bin, not the typing hold (typing-hold.test.cjs), so
+// a message sent here is free to go out at once
+async function noTypingHold({ app }) {
+  const file = path.join(app, "server.py");
+  const source = await readFile(file, "utf8");
+  const patched = source.replace("TYPING_HOLD = 7.0", "TYPING_HOLD = 0.0");
+  assert.notEqual(patched, source, "test server typing hold was not patched");
+  await writeFile(file, patched);
+}
+
 let board;
-before(async () => { board = await startBoard(); });
+before(async () => { board = await startBoard({ prepare: noTypingHold }); });
 after(async () => { if (board) await board.stop(); });
 
 async function call(method, route, body) {
@@ -74,7 +84,11 @@ test("a deleted card leaves the board, the phone and the agents, and keeps every
   const state = await saved();
   assert.ok(!state.boxes.some(b => b.id === id));
   assert.ok(!state.inbox.includes(id));
-  assert.deepEqual(state.bin.find(e => e.card.id === id).card, before, "the whole record is kept as it was");
+  // going in the Bin is a change to the card, so only its last changed time moves
+  const { changed: binnedAt, ...inBin } = state.bin.find(e => e.card.id === id).card;
+  const { changed: beforeAt, ...rest } = before;
+  assert.deepEqual(inBin, rest, "the whole record is kept as it was");
+  assert.ok(binnedAt > beforeAt, "and it last changed when it went in");
   assert.deepEqual(await magicFiles(), files, "its magic box file is kept");
 
   const restored = await post(`/bin/restore?box=${id}`);
@@ -84,7 +98,9 @@ test("a deleted card leaves the board, the phone and the agents, and keeps every
   assert.equal(back.docked, true, "and in its own section");
   assert.equal(back.title, "Card to delete");
   assert.ok((await phoneIds()).includes(id));
-  assert.deepEqual((await saved()).boxes.find(b => b.id === id), before, "the record comes back whole");
+  const { changed: restoredAt, ...whole } = (await saved()).boxes.find(b => b.id === id);
+  assert.deepEqual(whole, rest, "the record comes back whole");
+  assert.ok(restoredAt > binnedAt, "last changed when it came back");
   assert.equal((await binList()).cards.length, 0);
   const body = await call("GET", `/magic/body?box=${id}`);
   assert.equal(body.status, 200);

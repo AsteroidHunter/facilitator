@@ -6,18 +6,19 @@
    length on the board is in the 1440 by 900 stage's own pixels. */
 (function (root) {
   "use strict";
-  // the box at full size, as shares of the card's height: an iPhone 13 mini
-  // screen's shape (375 by 812 points) as tall as the card, then 5% taken off
-  // its top and 5% off its foot, and 7% of its width added on each side. SHAPE
-  // is width over height. Shares only, so the box's size always comes from the
-  // card and the window
-  const TALL = 0.9;
-  const WIDE = 375 / 812 * 1.14;
+  // the box at full size, as shares of the card's height: the size the owner
+  // set in the layout mock (m1330), 67 by 125 edit steps (385.92 by 720)
+  // beside the starting card, 133 steps (766.08) tall. SHAPE is width over
+  // height. Shares only, so the box's size always comes from the card and the
+  // window
+  const TALL = 125 / 133;
+  const WIDE = 67 / 133;
   const SHAPE = WIDE / TALL;
   // the most the box stands from its card at the board's full size, as a share
   // of the card's width: the gap the Mac laptop's window gives the box, never
-  // more, so on a larger window it stays as near its card as it is there
-  const GAP = 0.0945;
+  // more, so on a larger window it stays as near its card as it is there. with
+  // the starting card that is 52.19, where the owner set it in the mock
+  const GAP = 0.1007;
   // card: the card's rectangle, {left, top, width, height}. fit: the stage's
   // transform and the workspace, {scale, tx, right, clear}, right the screen x
   // of the workspace's inner right edge and clear the room the fit keeps
@@ -86,6 +87,29 @@
     }
     return { width, height };
   }
+  // the box expanded over the dimmed board, by the green button at the other
+  // end of its bar from the cross: BIG of the room's width and of its height,
+  // centred in it. the room is the Mac's window and the phone's screen,
+  // {left, top, width, height}. inside: the part of the room it must keep to
+  // (the phone's screen inside its safe areas, clear of the notch and the home
+  // bar), whose edges cut it. square: a site that will not be framed, which
+  // stays a square, as large as the shorter side allows, in the middle
+  const BIG = { mac: 0.9, phone: 0.95 };
+  function grow(room, share, square, inside) {
+    let width = room.width * share, height = room.height * share;
+    let left = room.left + (room.width - width) / 2, top = room.top + (room.height - height) / 2;
+    if (inside) {
+      const right = Math.min(left + width, inside.left + inside.width), bottom = Math.min(top + height, inside.top + inside.height);
+      left = Math.max(left, inside.left); top = Math.max(top, inside.top);
+      width = Math.max(0, right - left); height = Math.max(0, bottom - top);
+    }
+    if (square) {
+      const side = Math.min(width, height);
+      left += (width - side) / 2; top += (height - side) / 2;
+      width = height = side;
+    }
+    return { left, top, width, height };
+  }
   // a page an agent wrote runs sealed off: its frame has scripts and nothing
   // else, so its origin is its own and never the board's (no same origin, no
   // forms, no popups, no way to the top window). Its buttons, fields and
@@ -131,6 +155,12 @@
   const PAGE_BACK = "addEventListener('keydown', e => {" +
     "if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft') {" +
     "e.preventDefault(); parent.postMessage(W + ' back', '*'); } }, true);";
+  // Escape typed in the page puts the expanded box back to its size, and it too
+  // never reaches the board from a sealed frame: the page says it, the word, a
+  // space and "escape". It is read once every listener has had the key, so a
+  // page that answers Escape itself (by preventDefault) keeps it
+  const PAGE_ESCAPE = "addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing)" +
+    " setTimeout(() => { if (!e.defaultPrevented) parent.postMessage(W + ' escape', '*'); }); }, true);";
   // command+T, the board's key for a new card, typed in the page would never
   // reach the board either, and Chrome would open a tab for it: the page stops
   // it and says it to the board, the word, a space and "create". Command alone,
@@ -184,26 +214,33 @@
   // has nothing to scroll and looks as it always did. It stands ahead of the
   // agent's own styles, which may still say otherwise
   const CALM = "<style>*{scrollbar-width:none}*::-webkit-scrollbar{display:none}html{overflow-x:auto}</style>";
+  // the phone's page takes a finger itself, and a quick second tap on one of
+  // its buttons would zoom the whole phone page: the phone's rule for every
+  // element (m.html), which its sheet does not reach in the frame, restated
+  // there. It stands ahead of the agent's own styles, which may still say
+  // otherwise
+  const TAPS = "<style>*{touch-action:manipulation}</style>";
   // word: when given, the page tells the board it is still itself each time it
   // finishes loading, by posting the word to it. A page that has sent its frame
   // elsewhere loads without saying it, and the board puts the page back.
   // sized: the page says its own height too (PAGE_HEIGHT), and relays the
-  // board's keys a sealed frame keeps (PAGE_BACK, PAGE_CREATE) and scrolls and
-  // says its keys for control+S (PAGE_SCROLL); the Mac's box asks for it.
-  // tall: the page says its height and nothing more, for the phone's drawer,
-  // which lays the page out that tall and scrolls the box
+  // board's keys a sealed frame keeps (PAGE_BACK, PAGE_CREATE, PAGE_ESCAPE) and
+  // scrolls and says its keys for control+S (PAGE_SCROLL); the Mac's box asks
+  // for it. tall: the page says its height and Escape and nothing more, for the
+  // phone's drawer, which lays the page out that tall and scrolls the box, and
+  // keeps a second tap from zooming (TAPS)
   function pageDoc(html, word, sized, tall) {
     const W = JSON.stringify(String(word)).replace(/</g, "\\u003c");
-    const told = sized ? PAGE_BACK + PAGE_CREATE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT : "";
+    const told = sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT + PAGE_ESCAPE : "";
     const hello = word ? '<script>addEventListener("load", () => parent.postMessage(' + W + ', "*"))' +
       (told ? ';(() => { const W = ' + W + '; ' + told + ' })()' : "") + '</script>' : "";
     return '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_POLICY + '">' +
-      '<meta name="referrer" content="no-referrer">' + (sized ? CALM : "") + '<script>' + KEYS_GUARD + '</script>' + hello +
+      '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS : "") + '<script>' + KEYS_GUARD + '</script>' + hello +
       String(html == null ? "" : html);
   }
   // a website runs as itself, on its own origin, which is never the board's;
   // its frame is credentialless, so the owner's cookies, storage and saved
   // passwords stay out of it, and it may not open windows or move the board
   const SITE_SANDBOX = "allow-scripts allow-same-origin allow-forms";
-  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, pageDoc, SITE_SANDBOX };
+  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, pageDoc, SITE_SANDBOX };
 })(globalThis);

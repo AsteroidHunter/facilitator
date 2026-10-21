@@ -4,9 +4,12 @@
 // makes the sample project in the home folder, takes the profile the closing
 // card saves, and from then on opens as a board. With an email given, the
 // email and the answers reach PostHog's capture API once, which here is a
-// listener on this machine: the copied usage_counts.py is pointed at it, so
-// nothing can reach the real PostHog. The page files are read for what the
-// onboarding and the Profile section say. Nothing here touches port 8877.
+// listener on this machine: the copied usage_counts.py and the board's
+// FACILITATOR_POSTHOG_ENDPOINT are pointed at it, so nothing can reach the
+// real PostHog. The save answers before PostHog does, however slow it is or
+// when it refuses, and the identify goes afterwards. The page files are read
+// for what the onboarding and the Profile section say. Nothing here touches
+// port 8877.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -21,17 +24,45 @@ const ONBOARDING = fs.readFileSync(path.join(ROOT, "onboarding.html"), "utf8");
 const MAC = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
 
-// PostHog's capture API, as far as the board's sender needs it: every body kept
-async function fakePostHog() {
-  const bodies = [];
+// PostHog's capture API, as far as the board's sender needs it: every body kept.
+// held: each answer waits until release(), as a slow PostHog's would
+async function fakePostHog({ held = false } = {}) {
+  const bodies = [], waiting = [];
+  let answered = 0;
   const server = http.createServer((req, res) => {
     let raw = "";
     req.on("data", chunk => { raw += chunk; });
-    req.on("end", () => { bodies.push({ path: req.url, body: JSON.parse(raw) }); res.end("{\"status\": 1}"); });
+    req.on("end", () => {
+      bodies.push({ path: req.url, body: JSON.parse(raw) });
+      const answer = () => { answered++; res.end("{\"status\": 1}"); };
+      if (held) waiting.push(answer);
+      else answer();
+    });
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  return { bodies, url: `http://127.0.0.1:${server.address().port}/i/v0/e/`, close: () => new Promise(r => server.close(r)) };
+  return { bodies, url: `http://127.0.0.1:${server.address().port}/i/v0/e/`, get answered() { return answered; },
+           release: () => { held = false; waiting.splice(0).forEach(answer => answer()); },
+           close: () => { held = false; waiting.splice(0).forEach(answer => answer()); return new Promise(r => server.close(r)); } };
 }
+
+// a port on this machine that nothing listens on: connections to it are refused
+async function refusingPort() {
+  const server = http.createServer();
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+
+async function until(check, what, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    assert.ok(Date.now() < end, "timed out waiting for " + what);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+const installOf = board => JSON.parse(fs.readFileSync(path.join(board.data, "usage-install.json"), "utf8"));
 
 // the sender copied beside the board with its endpoint on the fake
 function senderAt(app, url) {
@@ -65,8 +96,8 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
   const posthog = await fakePostHog();
   const board = await startBoard({
     seed: { title: "facilitator", items: [] },
-    extra: ["onboarding.html"],
-    env: { HOME: home },
+    extra: ["onboarding.html", "magic-box.js"],
+    env: { HOME: home, FACILITATOR_POSTHOG_ENDPOINT: posthog.url },
     prepare: ({ app }) => { noProfile(app); senderAt(app, posthog.url); },
   });
   t.after(async () => { await board.stop(); await posthog.close(); fs.rmSync(home, { recursive: true, force: true }); });
@@ -87,6 +118,16 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
   const version = /id="npversion">(v[0-9.]+)</.exec(MAC)[1];
   assert.ok(page.text.includes(`<meta name="facilitator-version" content="${version}">`));
   assert.equal((await board.call("GET", "/")).headers["x-frame-options"], "DENY", "the board itself became frameable");
+  // the picture on 101: Phone App is the file in assets/, served as WebP, and like the page never through the phone's port
+  const picture = await fetch(board.origin + "/assets/phone_app_on_stand.webp");
+  assert.equal(picture.status, 200);
+  assert.equal(picture.headers.get("content-type"), "image/webp");
+  assert.deepEqual(Buffer.from(await picture.arrayBuffer()), fs.readFileSync(path.join(ROOT, "assets", "phone_app_on_stand.webp")));
+  assert.equal((await fetch(`http://127.0.0.1:${board.port + 1}/assets/phone_app_on_stand.webp`)).status, 404);
+  // and the board serves the magic box's placing, which the page loads for the box the picture stands in
+  const placing = await board.call("GET", "/magic-box.js");
+  assert.equal(placing.status, 200);
+  assert.ok(placing.text.includes("root.MagicBox = {"));
 
   // the run's first move: the sample project, then its tab as "Open a new folder" makes one
   const made = json(await board.call("POST", "/onboarding/sample", ""));
@@ -106,7 +147,9 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
                     work: "A research tool for my lab", timeZone: "America/Phoenix" };
   const saved = await board.call("POST", "/profile", JSON.stringify(answers));
   assert.equal(saved.status, 200, saved.text);
-  assert.equal(json(saved).sent, true);
+  assert.equal("sent" in json(saved), false, "the save still says what PostHog did, so it waited on it");
+  // PostHog is told afterwards, on a thread of its own
+  await until(() => installOf(board).identify_done, "the identify");
   assert.equal(posthog.bodies.length, 1);
   const [identify] = posthog.bodies;
   assert.equal(identify.path, "/i/v0/e/");
@@ -114,7 +157,7 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
   assert.deepEqual(identify.body.properties, { $geoip_disable: true, $set: {
     email: "ada@example.org", name: "Ada Lovelace", work: "A research tool for my lab",
     time_zone: "America/Phoenix" } });
-  const install = JSON.parse(fs.readFileSync(path.join(board.data, "usage-install.json"), "utf8"));
+  const install = installOf(board);
   assert.equal(identify.body.distinct_id, install.install_id);
   const kept = JSON.parse(fs.readFileSync(path.join(board.data, "profile.json"), "utf8"));
   assert.deepEqual(kept, { name: "Ada Lovelace", email: "ada@example.org", email_yes: true,
@@ -127,6 +170,8 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
   const edited = await board.call("POST", "/profile", JSON.stringify({ work: "Teaching", agent: "Codex", timeZone: "America/Phoenix" }));
   assert.equal(edited.status, 200, edited.text);
   assert.equal("agent" in json(edited), false, "the answer still holds an agent");
+  await until(() => installOf(board).identify_done, "the edit's identify");
+  assert.equal(posthog.bodies.length, 2);
   assert.deepEqual(posthog.bodies[1].body.properties, { $geoip_disable: true, $set: { work: "Teaching" } });
   assert.equal("agent" in JSON.parse(fs.readFileSync(path.join(board.data, "profile.json"), "utf8")), false);
   await board.call("POST", "/profile", JSON.stringify({ emailYes: false }));
@@ -142,6 +187,51 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
   const log = fs.readdirSync(board.logs).map(f => fs.readFileSync(path.join(board.logs, f), "utf8")).join("");
   for (const value of ["Ada", "ada@example.org", "research", "Teaching", "Writing", install.install_id])
     assert.ok(!log.includes(value), "the log holds " + value);
+});
+
+// the board takes the onboarding away two seconds after its readings stop asking
+// for it unless the frame's save has answered (onboardingWatch in index.html), so
+// the save must never wait on PostHog
+test("the profile save answers before PostHog does, slow or refusing, and the identify still goes once", async t => {
+  const answers = JSON.stringify({ name: "Ada Lovelace", email: "ada@example.org", emailYes: true,
+                                   work: "A research tool for my lab", timeZone: "America/Phoenix" });
+  const boardAt = url => startBoard({ extra: ["onboarding.html"], env: { FACILITATOR_POSTHOG_ENDPOINT: url },
+                                      prepare: ({ app }) => { noProfile(app); senderAt(app, url); } });
+  const timed = async board => {
+    const start = Date.now();
+    const saved = await board.call("POST", "/profile", answers);
+    return { saved, ms: Date.now() - start };
+  };
+
+  // a PostHog that holds its answer: the summary card's save and the last card's same save both answer first
+  const slow = await fakePostHog({ held: true });
+  const board = await boardAt(slow.url);
+  t.after(async () => { await board.stop(); await slow.close(); });
+  for (const which of ["the summary card's save", "the last card's save"]) {
+    const { saved, ms } = await timed(board);
+    assert.equal(saved.status, 200, saved.text);
+    assert.equal(slow.answered, 0, which + " waited for PostHog");
+    assert.ok(ms < 2000, which + " took " + ms + " ms, past the two seconds the board waits before it takes the onboarding away");
+  }
+  assert.equal("onboarding" in json(await board.call("GET", "/state")), false);
+  await until(() => slow.bodies.length === 1, "the identify to reach PostHog");
+  slow.release();
+  await until(() => installOf(board).identify_done, "PostHog's answer to the identify");
+  assert.equal(slow.bodies.length, 1, "the last card's save told PostHog again");
+  assert.deepEqual(slow.bodies[0].body.properties, { $geoip_disable: true, $set: {
+    email: "ada@example.org", name: "Ada Lovelace", work: "A research tool for my lab", time_zone: "America/Phoenix" } });
+
+  // a PostHog that refuses: the save answers at once and the identify is kept for a later look
+  const url = `http://127.0.0.1:${await refusingPort()}/i/v0/e/`;
+  const offline = await boardAt(url);
+  t.after(() => offline.stop());
+  const { saved, ms } = await timed(offline);
+  assert.equal(saved.status, 200, saved.text);
+  assert.ok(ms < 2000, "the save took " + ms + " ms");
+  const logged = () => fs.readdirSync(offline.logs).map(f => fs.readFileSync(path.join(offline.logs, f), "utf8")).join("");
+  await until(() => /"what": "identify", "outcome": "failed"/.test(logged()), "the identify to fail");
+  const kept = installOf(offline);
+  assert.deepEqual([kept.feedback_yes, kept.email, kept.identify_done], [true, "ada@example.org", false]);
 });
 
 test("a board that already has a profile opens as a board", async t => {
@@ -349,6 +439,92 @@ test("the answers are saved as soon as the summary card is passed, so the bug on
   assert.equal(again.finished, true);
 });
 
+// the page's guard on the done chord, cut out of the page and run in a vm with
+// the board's own key table (card-logic.js), on stand ins for the keydowns
+test("the done chord is kept from the browser on every card, in every field, held and once done", () => {
+  const context = vm.createContext({ Date, setInterval, clearInterval, setTimeout, clearTimeout });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8"), context, { filename: "card-logic.js" });
+  const listeners = [];
+  context.addEventListener = (type, fn, capture) => listeners.push({ type, fn, capture });
+  vm.runInContext(grab("  // the done chord, Control + Shift + Backspace or Delete", "  // the keys, read by the board's own table"), context);
+  assert.equal(listeners.length, 1);
+  const [guard] = listeners;
+  assert.equal(guard.type, "keydown");
+  // on the way down, so a field that stops its keys (the feedback sheet) still has it taken
+  assert.equal(guard.capture, true);
+  // the guard asks nothing of the card, the field or the run, so where the key lands cannot let it through
+  const press = (key, code, more = {}) => {
+    const e = { key, code, ctrlKey: true, shiftKey: true, metaKey: false, altKey: false, repeat: false, isComposing: false,
+                defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...more };
+    guard.fn(e);
+    return e;
+  };
+  for (const [key, code] of [["Backspace", "Backspace"], ["Delete", "Delete"]]) {
+    assert.ok(press(key, code).defaultPrevented, key);
+    assert.ok(press(key, code, { repeat: true }).defaultPrevented, key + " held");
+    assert.ok(press(key, code, { isComposing: true }).defaultPrevented, key + " while composing");
+    assert.ok(press(key, "", {}).defaultPrevented, key + " named only by the character");
+  }
+  // nothing else is taken: the chord with command or option, Backspace with one of the two, the other section chords
+  for (const more of [{ metaKey: true }, { altKey: true }, { ctrlKey: false }, { shiftKey: false }])
+    assert.equal(press("Backspace", "Backspace", more).defaultPrevented, false, JSON.stringify(more));
+  for (const [key, code] of [["{", "BracketLeft"], ["}", "BracketRight"], ["|", "Backslash"], ["ArrowRight", "ArrowRight"]])
+    assert.equal(press(key, code).defaultPrevented, false, key);
+  // a chord already cancelled is still the board's done, so the last card marks itself done as before
+  assert.deepEqual(out(context.cardShortcut(press("Backspace", "Backspace"))), { action: "sectionChord", value: "done" });
+  assert.deepEqual(out(context.cardShortcut(press("Delete", "Delete"))), { action: "sectionChord", value: "done" });
+  assert.ok(ONBOARDING.includes('if (key.value !== "done" || !card.spec.closing || finished) break;\n        e.preventDefault();\n        finish();'));
+});
+
+// the guard and the page's own key handler after it, cut out of the page and run
+// in a vm with card-logic.js over the seven cards, on the page and in a field, and
+// once the run is done. what the handler would do is recorded
+test("Command + Shift + Backspace, Chrome's Delete browsing data on the Mac, is cancelled on every card and marks nothing done", () => {
+  const context = vm.createContext({ Date, setInterval, clearInterval, setTimeout, clearTimeout });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8"), context, { filename: "card-logic.js" });
+  const handlers = [], calls = [];
+  const note = name => (...args) => { calls.push(name); };
+  // the guard is the window's, taken on the way down; the handler is the document's, after it
+  context.addEventListener = (type, fn, capture) => { assert.equal(capture, true); handlers.push(fn); };
+  Object.assign(context, { document: { addEventListener: (type, fn) => handlers.push(fn), activeElement: null },
+    go: note("go"), advance: note("advance"), finish: note("finish"), stepHistory: note("stepHistory"),
+    caretToTitleEnd: note("caretToTitleEnd") });
+  const el = { ta: { focus: note("focus") }, titleEl: {} };
+  context.cards = ["welcome", "onboard", "cards", "tickets", "hotkeys", "phone", "fin"].map(id =>
+    ({ spec: { id, questions: id === "onboard", closing: id === "fin" }, el }));
+  vm.runInContext("var at = 0, finished = false;\n" +
+    grab("  // the done chord, Control + Shift + Backspace or Delete", "  // the feedback box, as the board's page has it"), context);
+  assert.equal(handlers.length, 2);
+  const page = { closest: () => null, blur() {} };
+  const field = { closest: sel => (/textarea/.test(sel) ? field : null), blur() {} };
+  const press = (target, key, code, more) => {
+    calls.length = 0;
+    const e = { key, code, target, ctrlKey: false, shiftKey: true, metaKey: false, altKey: false, repeat: false,
+                isComposing: false, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...more };
+    for (const fn of handlers) fn(e);
+    return { prevented: e.defaultPrevented, calls: [...calls] };
+  };
+  for (const finished of [false, true]) for (let at = 0; at < context.cards.length; at++) {
+    Object.assign(context, { at, finished });
+    const where = context.cards[at].spec.id + (finished ? ", run done" : "");
+    for (const target of [page, field]) {
+      // Chrome's chord: cancelled, held or not, and nothing of the page's runs
+      for (const repeat of [false, true])
+        assert.deepEqual(press(target, "Backspace", "Backspace", { metaKey: true, repeat }), { prevented: true, calls: [] },
+          "command + shift + backspace on " + where + (repeat ? ", held" : ""));
+      // the done chord as before: cancelled everywhere, and marks the last card done until the run is done
+      for (const [key, code] of [["Backspace", "Backspace"], ["Delete", "Delete"]])
+        assert.deepEqual(press(target, key, code, { ctrlKey: true }),
+          { prevented: true, calls: at === 6 && !finished ? ["finish"] : [] }, "control + shift + " + key + " on " + where);
+      // the chords the board leaves to the field and to Chrome stay theirs: Command with Backspace or
+      // Delete, and Command + Shift with the forward Delete, which is no shortcut of Chrome's
+      for (const more of [{ shiftKey: false }, { shiftKey: false, key: "Delete", code: "Delete" }, { key: "Delete", code: "Delete" }])
+        assert.deepEqual(press(target, "Backspace", "Backspace", { metaKey: true, ...more }), { prevented: false, calls: [] },
+          JSON.stringify(more) + " on " + where);
+    }
+  }
+});
+
 test("the board keeps the onboarding up once the frame has saved the profile, until the frame says it is done", () => {
   const g = gate({ flag: true });
   const [frame] = g.frames;
@@ -384,7 +560,7 @@ test("the onboarding is Welcome, one onboarding card of three needed questions, 
   assert.doesNotMatch(ONBOARDING, /—/, "an em dash");
   assert.doesNotMatch(ONBOARDING, /avatar|picture step|\.\.\/facilitator\//i);
   assert.doesNotMatch(ONBOARDING, /var\(--accent|purple|#7c3aed|#8b5cf6/i);
-  for (const file of ["/card-markdown.js", "/card-logic.js", "/card-tokens.css"])
+  for (const file of ["/card-markdown.js", "/card-logic.js", "/magic-box.js", "/card-tokens.css"])
     assert.ok(ONBOARDING.includes(file), file + " is not the board's own");
   assert.ok(ONBOARDING.includes('fetch("/onboarding/sample", { method: "POST" })'));
   assert.ok(ONBOARDING.includes('fetch("/profile", { method: "POST", body: JSON.stringify(body) })'));
@@ -411,23 +587,23 @@ test("the cards say what they were given to say, with the board's own marks, on 
   assert.match(ONBOARDING, /\.obbrand\{display:flex; width:max-content;/);
   assert.match(ONBOARDING, /\.obbrand\{[^}]*font:inherit; letter-spacing:-\.02em;/, "the word is not in the title's font");
   assert.doesNotMatch(ONBOARDING, /fitWelcome/, "the lockup is stretched to the header's width");
-  // every card's key to go on says continue
-  assert.equal(context.NEXT, "Press **Control\u00a0+\u00a0Shift\u00a0+\u00a0→** to continue!");
-  // the atomizing card, first of the 101 cards, in the words given: an orchestrator, and the names in lower case
+  // every card's key to go on says continue, a key's names in lower case where the sentence does not start with it
+  assert.equal(context.NEXT, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0→** to continue!");
+  // the atomizing card, first of the 101 cards, in the words given: an orchestrator, and the names in lower case.
+  // it goes on with the usual key
   assert.equal(say("cards"),
     "The only \"rule\" to make the best of the Facilitator is *atomize your asks.*\n\n" +
     "If you are building *n* features or solving *n* bugs or planning a spec with *n* phases, put them on *n* different cards!\n\n" +
-    "The claude or codex agent connected to a project acts as an *orchestrator* and assigns the tasks in different " +
-    "cards to different subagents, thereby speeding up implementation while retaining a lot more context about a " +
-    "project than a single agent ever could.");
-  // and its own key to go on, with the chord in the words it was given
-  assert.equal(CARDS[2].next, "Press **control + shift + →** to continue!");
+    "The claude or codex agent connected to a project acts as an *orchestrator*. It assigns different tasks to different " +
+    "subagents, which speeds up implementation. The orchestrator also retains a lot more context about a build session " +
+    "than a single agent ever could.");
   assert.equal(CARDS[2].id, "cards");
+  assert.ok(!CARDS[2].next, "the atomizing card has a key line of its own");
   // 101: Tickets, in the words and lists given, with the section chips' marks
   assert.equal(say("tickets"),
     "Cards are shown as a list of tickets on the left side.\n\n" +
-    "Standard tickets have three states:\n- Yellow: Awaiting your input\n- Grey: Queued\n- Green: Actively working\n\n" +
-    "Tickets can be put in four buckets:\n" +
+    "Standard tickets have three states:\n\n- Yellow: Awaiting your input\n- Grey: Queued\n- Green: Actively working\n\n" +
+    "And tickets can be put in four buckets:\n\n" +
     `- ${MARK.sun} Doing: Tasks you are actively working on\n- ${MARK.dock} Docked: Tasks that you will pick up very soon\n` +
     `- ${MARK.moon} Deferred: Tasks for some later coding sprint\n- ${MARK.cross} Done: Tasks that are complete\n\n` +
     "Bonus: after you iterate on a project for a while, tickets/cards act as a knowledge base for your projects.");
@@ -437,15 +613,26 @@ test("the cards say what they were given to say, with the board's own marks, on 
   assert.ok(ONBOARDING.includes("[MARK.moon]: '<span role=\"img\" class=\"obmark\" aria-label=\"moon\">' + MOON_ICON"));
   assert.match(ONBOARDING, /\.reply \.obcross::before, \.reply \.obcross::after\{[^}]*width:var\(--bar-mark\); height:var\(--cross-t\); background:#1e1e1e/);
   assert.ok(ONBOARDING.includes("el.reply.innerHTML = withMarks(fmt(raw));"));
-  // 101: Hotkeys: the two new lines, a drawn heart, then the sentences and chords it had, Command + T lit first
+  // 101: Hotkeys: the words given, the hover tip and the basic keys as a list, a key's names in lower case but for
+  // the first word of one that starts a list item. nothing on it lights on its own
   const hotkeys = CARDS.find(c => c.id === "hotkeys");
-  assert.ok(hotkeys.say.startsWith(`The Facilitator ${MARK.heart} hotkeys!\n\n**Command + T** creates a new card.\n\n` +
-                                   "**Control + Shift + ←** and **→** move between cards"), hotkeys.say);
-  assert.ok(hotkeys.say.endsWith("**Control + Shift + Backspace** marks a card done."));
-  assert.deepEqual(out(hotkeys.lights), [["cmd", "t"], ["ctrl", "shift", "left", "right"], ["ctrl", "shift", "up", "down"],
-                                    ["ctrl", "shift", "return"], ["ctrl", "shift", "delete"]]);
-  assert.match(ONBOARDING, /const HEART_ICON = '<svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" ' \+\s*'stroke-width="2\.4" stroke-linecap="round" stroke-linejoin="round"/);
+  const nb = s => s.replace(/ /g, "\u00a0");
+  assert.equal(hotkeys.say, "The Facilitator <3 hotkeys!\n\n" +
+    "Pro-tip: hover your cursor over the bolded hotkeys\n\n" +
+    "Here are some basic hotkeys:\n" +
+    "- **←** and **→** switches cards\n" +
+    "- **" + nb("Control + shift + ←/→") + "** switches cards when your cursor is in the compose box\n" +
+    "- **" + nb("Shift + enter") + "** add a new line\n" +
+    "- **" + nb("Command + T") + "** creates a new card\n" +
+    "- Holding **" + nb("control + S") + "** scrolls the agent's answer down, or **" + nb("double tap S") +
+    "** and hold it to scroll up\n" +
+    "- **" + nb("Control + shift + [") + "**, **]**, **\\\\** and **delete** move the card to Doing, Docked, Deferred or Done, respectively");
+  assert.equal(hotkeys.lights, undefined, "101: Hotkeys lights its keys on its own");
+  assert.doesNotMatch(ONBOARDING, /spec\.lights|LIGHTS_FROM_MS|HEART_ICON|MARK\.heart/);
   assert.doesNotMatch(say("hotkeys"), /❤|♥|\u{1F496}|\u{1F49C}/u, "the heart is an emoji");
+  // the keyboard at .7 of the hotkey map's, so it clears the ticket list, with the card's foot on the line
+  // between its number row and its top letter row, so every letter shows
+  assert.match(ONBOARDING, /--kb-scale:\.7; --kb-h:calc\(336px \* var\(--kb-scale\)\);\s*--kb-under:calc\(var\(--kb-h\) \* 96 \/ 336\);/);
   // the page stands on white
   assert.match(ONBOARDING, /body\{background:#fff\}/);
   // a key's name lights its keys while the pointer is over it, and the keys fade when it leaves
@@ -457,44 +644,109 @@ test("the cards say what they were given to say, with the board's own marks, on 
   assert.ok(ONBOARDING.includes('list.add("obticketsprep");\n      requestAnimationFrame(() => requestAnimationFrame(() => {'));
 });
 
-test("101: Phone App holds his words and a stub picture slot, and You are all set up, the last card, ends the run in the words it was given", () => {
+test("101: Phone App holds his words with the photo of the phone app in the board's magic box beside it, and You are all set up, the last card, ends the run in the words it was given", () => {
   const context = vm.createContext({});
   vm.runInContext(grab("  const key = name =>", "  // the timings.") +
-    "\nObject.assign(this, { CARDS, FINISH, PHONE_APP, NEXT, MARK });", context);
-  const { CARDS, FINISH, PHONE_APP, NEXT, MARK } = context;
+    "\nObject.assign(this, { CARDS, FINISH, PHONE_APP, NEXT, NEXT_PHONE, MARK });", context);
+  const { CARDS, FINISH, PHONE_APP, NEXT, NEXT_PHONE, MARK } = context;
   const ids = CARDS.map(c => c.id);
   assert.deepEqual(out(ids.slice(-3)), ["hotkeys", "phone", "fin"], "101: Phone App and the last card do not follow 101: Hotkeys");
-  // 101: Phone App: the picture's slot, then his paragraphs word for word, and it goes on like the other 101 cards
+  // 101: Phone App: his paragraphs and his code block word for word, with no picture among them, and its key to go
+  // on with the full stop it was given
   const phone = CARDS.find(c => c.id === "phone");
   assert.equal(phone.title, "101: Phone App");
   assert.equal(phone.say, PHONE_APP);
   assert.equal(PHONE_APP,
-    MARK.picture + "\n\n" +
-    "The Facilitator comes with a highly functional phone companion app!\n\n" +
-    "Currently, the phone app connects to your Facilitator board on the laptop via **Tailscale**. " +
-    "Once Tailscale is installed on your Mac and iPhone, setting up the phone app should take <5 minutes.\n\n" +
-    "1. Run `facilitator bridge setup` on the terminal\n2. Set a password\n3. Scan the QR code\n" +
-    "4. Add the app to your home screen\n\n" +
-    "And you are good to go!\n\n" +
+    "The Facilitator comes with a phone companion app!\n\n" +
     "The phone app is also hotkey-enabled and works as well as the mac version with a small keyboard, " +
-    "allowing you to get work done even when you don't have your laptop!");
+    "allowing you to get work done even when you don't have your laptop!\n\n" +
+    "Currently, the phone app connects to your Facilitator board on the laptop via **Tailscale**. " +
+    "Once Tailscale is installed on your Mac and iPhone, setting up the phone app should take <5 minutes. " +
+    "Just run the following on the terminal:\n\n" +
+    "```\nfacilitator bridge setup\n```");
   assert.doesNotMatch(PHONE_APP, /Bonus|coming soon/i);
-  assert.ok(!phone.closing && !phone.next, "101: Phone App does not go on with the usual key");
-  // the picture's slot: one marked line to swap, a plain box until then
-  assert.ok(ONBOARDING.includes("THE SLOT FOR THE PHONE APP PICTURE"), "the slot is not marked");
-  assert.ok(ONBOARDING.includes(`const PHONE_IMAGE = '<span class="obpic" aria-hidden="true"></span>';`));
-  assert.ok(ONBOARDING.includes("[MARK.picture]: PHONE_IMAGE,"));
-  assert.match(ONBOARDING, /\.reply \.obpic\{display:block; width:100%; aspect-ratio:16 \/ 9;/);
-  assert.ok(ONBOARDING.includes("html.replace(/[\\uE001-\\uE006]/g, c => MARKS[c])"));
-  assert.equal(NEXT, "Press **Control\u00a0+\u00a0Shift\u00a0+\u00a0→** to continue!");
-  // the last card, in his paragraphs, with the done key written the way the cards write a key
+  assert.ok(!phone.closing, "101: Phone App ends the run");
+  assert.equal(phone.next, NEXT_PHONE);
+  assert.equal(NEXT_PHONE, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0→** to continue.");
+  // the code block's copy button is wired as the phone page wires it, and a press keeps the focus where it was
+  assert.ok(ONBOARDING.includes("if (button) CardMarkdown.copyCodeBlock(button);"));
+  assert.ok(ONBOARDING.includes('sections.addEventListener("mousedown", e => { if (e.target.closest?.(".copybtn")) e.preventDefault(); });'));
+  assert.equal(MARK.picture, undefined, "the picture is a mark in the card's words");
+  assert.doesNotMatch(ONBOARDING, /obpic/, "the photo has its slot in the card");
+  // the picture: the photo of the phone app on its stand, with words for a screen reader, filling the magic box
+  // as the board's picture in a box does
+  assert.ok(ONBOARDING.includes(`const PHONE_IMAGE = '<img class="mbimg" src="/assets/phone_app_on_stand.webp" ' +\n` +
+    `    'alt="The Facilitator phone app open on a phone on a stand, a keyboard in front of it">';`));
+  assert.ok(ONBOARDING.includes("BOX.body.innerHTML = PHONE_IMAGE;"));
+  // the box is the board's: the shared sheet's .magicbox with a bar and a picture's body, placed by magic-box.js
+  // beside the card's own rectangle, out to the board's app frame and as clear of it as the board keeps
+  assert.ok(ONBOARDING.includes('<script src="/magic-box.js"></script>'));
+  assert.ok(ONBOARDING.includes('<section id="magicbox" class="magicbox">\n  <div class="mbbar"></div>\n' +
+    '  <div class="mbbody" data-kind="image"></div>\n</section>'));
+  assert.ok(MAC.includes("const FRAME_CLEAR = 16;") && ONBOARDING.includes("const FRAME_CLEAR = 16;   // index.html's"));
+  assert.ok(ONBOARDING.includes("const fit = { scale: 1, tx: 0, right: innerWidth - inset - edge, clear: FRAME_CLEAR };"));
+  assert.ok(ONBOARDING.includes("if (!photo.complete || !photo.naturalWidth || !MagicBox.place(rect, fit).shown){"));
+  assert.ok(ONBOARDING.includes("MagicBox.place(rect, fit, { width: photo.naturalWidth + edges, height: photo.naturalHeight + edges,"));
+  // the photo asks for what the board's view asks for a picture: its own size and the box's edges, the bar its head
+  assert.ok(fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8")
+    .includes("return w && h ? { width: w / scale + edges, height: h / scale + edges, head } : null;"));
+  // it stands beside 101: Phone App and no other card, placed at every move and every resize
+  assert.ok(ONBOARDING.includes('const PHOTO_ON = "phone";'));
+  assert.ok(ONBOARDING.includes("const on = cards[at].spec.id === PHOTO_ON;\n    BOX.el.classList.toggle(\"on\", on);"));
+  assert.ok(ONBOARDING.includes("    paintTickets();\n    // the photo's box beside its card, and nowhere else\n    placeBox();"));
+  assert.ok(ONBOARDING.includes('addEventListener("resize", placeBox);'));
+  // its face is the board's own, at full strength in the shadow of a box the board holds (.held), since nothing here
+  // can hold it and the faint look of a box beside the card being worked in would wash the photo out
+  const rule = (sheet, start) => { const at = sheet.indexOf(start); assert.ok(at >= 0, start); return sheet.slice(at, sheet.indexOf("}", at) + 1); };
+  assert.equal(rule(ONBOARDING, "  #magicbox .mbbar::after{"), rule(MAC, "  #magicbox .mbbar::after{"));
+  assert.ok(ONBOARDING.includes("#magicbox{background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);\n" +
+    "    box-shadow:var(--shade-raised); opacity:1}"));
+  assert.ok(MAC.includes(":is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);\n"));
+  assert.ok(MAC.includes(":is(#magicbox, #pipebox).held{box-shadow:var(--shade-raised); opacity:1}"));
+  const token = (sheet, name) => new RegExp(`${name}:([^;}]+)`).exec(sheet)[1].trim();
+  assert.equal(token(ONBOARDING, "--shade-raised"), token(MAC, "--shade-raised"));
+  assert.doesNotMatch(ONBOARDING, /--shade-lighter|--shade-unselected/, "the box wears the faint look");
+  // the line under its bar is the card bar's own, as the board draws it under its box's bar (v0.2.508)
+  assert.ok(ONBOARDING.includes("  #magicbox .mbbar{background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line)}"));
+  assert.match(ONBOARDING, /body\.focus \.box\.sel \.topbar\{[^}]*box-shadow:inset 0 calc\(-1 \* var\(--edge-drawn\)\) 0 var\(--line\);/);
+  // its two lines to the card are the board's: the svg before the card, its rules, and TWO, magicTwo and magicLine
+  // word for word, taken off at every placing and drawn once the box is shown, as magicPlace does
+  assert.ok(MAC.includes('<svg id="mbline" aria-hidden="true"></svg>'));
+  assert.ok(ONBOARDING.includes('</section>\n<!-- the lines from the card to its magic box, two dashed lines beneath the\n' +
+    '     card and the box: before the card on the page, so it is drawn over them -->\n' +
+    '<svg id="mbline" aria-hidden="true"></svg>\n<div id="obstage">'));
+  for (const start of ["  #mbline{", "  body.focus #mbline.on{", "  body.focus #mbline.on > g{"])
+    assert.equal(rule(ONBOARDING, start), rule(MAC, start));
+  const piece = (source, start, end) => { const at = source.indexOf(start); assert.ok(at >= 0, start); return source.slice(at, source.indexOf(end, at) + end.length); };
+  const unindent = text => text.replace(/^  /gm, "");
+  assert.ok(ONBOARDING.includes("\n  " + piece(MAC, "const TWO = {", "};") + "\n"));
+  assert.equal(unindent(piece(ONBOARDING, "  function magicTwo(card, box){", "\n  }\n")), piece(MAC, "function magicTwo(card, box){", "\n}\n"));
+  assert.equal(unindent(piece(ONBOARDING, "  function magicLine(card, box){", "\n  }\n")).replaceAll("BOX.line", "MB.line"),
+    piece(MAC, "function magicLine(card, box){", "\n}\n"));
+  assert.ok(MAC.includes('  MB.line.classList.remove("on");\n  const room = magicRoom();') && MAC.includes("  magicLine(rect, at);\n  boxRise(MB);"));
+  assert.ok(ONBOARDING.includes('BOX.el.classList.toggle("on", on);\n    BOX.line.classList.remove("on");\n    if (!on) return;'));
+  assert.ok(ONBOARDING.includes('height: seat.height + "px", visibility: "" });\n    // shown: its lines to the card\n    magicLine(rect, seat);\n  }'));
+  // a plain lossy WebP, RIFF and one VP8 chunk with nothing after it, so it holds no Exif, XMP or ICC chunk
+  const picture = fs.readFileSync(path.join(ROOT, "assets", "phone_app_on_stand.webp"));
+  assert.equal(picture.toString("latin1", 0, 4) + picture.toString("latin1", 8, 16), "RIFFWEBPVP8 ");
+  const size = picture.readUInt32LE(16);
+  assert.equal(20 + size + (size & 1), picture.length, "the file holds a chunk besides the picture");
+  const shape = [picture.readUInt16LE(26) & 0x3fff, picture.readUInt16LE(28) & 0x3fff];
+  assert.deepEqual(shape, [854, 949]);
+  // the box takes the file's own shape, so none of it is cut
+  assert.doesNotMatch(ONBOARDING, /object-fit/, "the picture is fitted to a box of another shape");
+  assert.ok(ONBOARDING.includes("html.replace(/[\\uE001-\\uE005]/g, c => MARKS[c])"));
+  assert.equal(NEXT, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0→** to continue!");
+  // the last card, in his paragraphs, three stars centred as a divider, and the done key written the way the cards write a key
   const fin = CARDS.find(c => c.id === "fin");
   assert.equal(fin.title, "You are all set up");
   assert.equal(fin.say,
     "Thank you for trying out the facilitator!\n\n" +
     "If you encounter bugs or have feedback, please use the bug button on the top-right corner.\n\n" +
-    "Your ideas could be instrumental in shaping this product!");
-  assert.equal(FINISH, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0Backspace** to mark this card done and open your board.");
+    "Your ideas could be instrumental in shaping this product!\n\n" + MARK.stars);
+  assert.ok(ONBOARDING.includes("[MARK.stars]: '<span class=\"obstars\" role=\"separator\">* * *</span>',"));
+  assert.match(ONBOARDING, /\.reply \.obstars\{display:block; text-align:center;/);
+  assert.equal(FINISH, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0backspace** to mark this card done and open your board.");
   assert.doesNotMatch(fin.say, /\{meta|arrow/i, "the meta note is on the card");
   // only the last card ends the run: the done key, the cross and the jump to the card waiting longest all go to it
   assert.deepEqual(out(CARDS.filter(c => c.closing).map(c => c.id)), ["fin"]);
@@ -570,16 +822,16 @@ test("the way to change an answer is said once, on the last page, under the answ
     grab("  function pageRaw(card, i){", "  // every card's words were written"),
     "this.pageRaw = pageRaw; this.BACK_LINE = BACK_LINE;",
   ].join("\n"), context);
-  const back = "To change any of the previous answers, press **Control + Shift + ↑**";
+  const back = "To change any of the previous answers, press **control + shift + ↑**";
   assert.equal(context.BACK_LINE, back);
   const card = { asking: null, askingAt: null,
                  pages: ["name", "email", "work", null].map((field, i) => ({ field, head: i ? "Got it." : null })) };
   const pages = card.pages.map((p, i) => context.pageRaw(card, i));
-  for (const raw of pages.slice(0, -1)) assert.doesNotMatch(raw, /change|Control.Shift.↑/, "a question page says how to change an answer");
+  for (const raw of pages.slice(0, -1)) assert.doesNotMatch(raw, /change|control.shift.↑/i, "a question page says how to change an answer");
   const last = pages.at(-1);
   assert.equal(last.split(back).length, 2, "the last page does not say it exactly once");
   assert.ok(last.indexOf("Here is what you told us:") < last.indexOf(back), "the line is not under the answers");
-  assert.ok(last.endsWith(back + "\n\nPress **Control + Shift + →** to continue!"));
+  assert.ok(last.endsWith(back + "\n\nPress **control + shift + →** to continue!"));
 });
 
 // the page's own moves between cards, run in a vm with the page around them stubbed
@@ -660,6 +912,27 @@ test("a key's name on a card reads as the keys the keyboard lights", () => {
   assert.deepEqual(keysOf(after(nb("Control + Shift + ←"), " and ", "→")), ["ctrl", "shift", "right"]);
   assert.deepEqual(keysOf(after(nb("Control + Shift + ↑"), " and ", "↓")), ["ctrl", "shift", "down"]);
   assert.deepEqual(keysOf(after(nb("Control + Shift + ↑"), " step ", "↓")), ["down"]);
+  // a run of lone keys after a chord, joined by commas and an "and", each lights with the chord
+  const run = (chord, ...rest) => {
+    let at = b(chord);
+    for (let i = 0; i < rest.length; i += 2) {
+      const between = { nodeType: 3, data: rest[i], previousSibling: at }, chip = b(rest[i + 1]);
+      chip.previousSibling = between;
+      at = chip;
+    }
+    return at;
+  };
+  assert.deepEqual(keysOf(b(nb("Control + Shift + ["))), ["ctrl", "shift", "["]);
+  assert.deepEqual(keysOf(run(nb("Control + Shift + ["), ", ", "]")), ["ctrl", "shift", "]"]);
+  assert.deepEqual(keysOf(run(nb("Control + Shift + ["), ", ", "]", ", ", "\\")), ["ctrl", "shift", "\\"]);
+  assert.deepEqual(keysOf(run(nb("Control + Shift + ["), ", ", "]", ", ", "\\", " and ", "Delete")), ["ctrl", "shift", "delete"]);
+  assert.deepEqual(keysOf(run("←", " and ", "→")), ["right"]);
+  assert.deepEqual(keysOf(b(nb("Control + S"))), ["ctrl", "s"]);
+  assert.deepEqual(keysOf(b(nb("Shift + Enter"))), ["shift", "return"]);
+  // two keys written as one both light, and a double tap lights the chord written before it with that key
+  assert.deepEqual(keysOf(b(nb("Control + shift + ←/→"))), ["ctrl", "shift", "left", "right"]);
+  assert.deepEqual(keysOf(after(nb("control + S"), " scrolls the agent's answer down, or ", nb("double tap S"))), ["ctrl", "s"]);
+  assert.deepEqual(keysOf(b("double tap S")), ["s"]);
   assert.deepEqual(keysOf(b("not a key")), []);
 });
 

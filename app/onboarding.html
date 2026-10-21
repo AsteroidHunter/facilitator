@@ -14,21 +14,24 @@
      a page of the onboarding card's history and knows the field it asks for,
      so a step back with Control + Shift + up and a send there changes that
      answer. A faint keyboard behind the card's foot comes in with the first
-     answer and lights the keys the card teaches, and the keys a key name on a
-     card stands for while the pointer is over it. The Mac board
+     answer and lights the keys the onboarding card's last page names, and the
+     keys a key name on a card stands for while the pointer is over it. The Mac board
      lays this page over itself in a frame of its own while the board has no
      complete profile (GET /profile in server.py), so nobody uses the board
      before going through it. The card's look and motion are the board's own,
-     loaded from the board: the shared sheet, the markdown and the card logic,
-     so a change to the bubbles, the send motion, the page turn, the reply
-     history or the ticket list's sections shows here too. What index.html
+     loaded from the board: the shared sheet, the markdown, the card logic and
+     the magic box's placing, so a change to the bubbles, the send motion, the
+     page turn, the reply history, the ticket list's sections or where a magic
+     box stands shows here too. What index.html
      keeps inline, and so cannot be loaded, is copied below, each piece under
-     the name it has there. The card is the board's own size, 506.88 by 760.32,
+     the name it has there. The card is the board's own size, 518.4 by 766.08,
      the board's 1440 by 900 design at full size, its top where it stands
      centred on the empty paper, and cut from the bottom by 10 to 20 percent
      so the keyboard under it shows (#obkeys below).
      From 101: Tickets on, the board's ticket list stands beside it, one
-     ticket per card, where the board's stage puts the two. An answer is
+     ticket per card, where the board's stage puts the two. On 101: Phone App
+     the board's magic box stands on the card's other side with the photo of
+     the phone app in it (#magicbox below). An answer is
      replied to the moment its send's flight lands, with no Delivered, Read or
      working stage between. ?hint=title, ?hint=box or ?hint=bar puts the Tab
      hint elsewhere (the default is ?hint=reply).
@@ -45,6 +48,7 @@
      Usage counts). -->
 <script src="/card-markdown.js"></script>
 <script src="/card-logic.js"></script>
+<script src="/magic-box.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -147,10 +151,10 @@
     --bar-h:41px;
     --cw:1440px; --ch:900px;
     --ox:0px; --oy:0px;
-    --tik-x:calc(var(--ox) + var(--cw)*0.028);     --tik-w:calc(var(--cw)*0.256);
-    --tik-y:0.1856;  --tik-h:0.576;
-    --frame-x:calc(var(--ox) + var(--cw)*0.324);   --frame-w:calc(var(--cw)*0.352);
-    --frame-y:0.0576; --frame-h:0.8448;
+    --tik-x:calc(var(--ox) + var(--cw)*0.028);     --tik-w:calc(var(--cw)*0.252);
+    --tik-y:0.192;   --tik-h:0.5696;
+    --frame-x:calc(var(--ox) + var(--cw)*0.32);    --frame-w:calc(var(--cw)*0.36);
+    --frame-y:0.0576; --frame-h:0.8512;
     --pad-x:calc(var(--cw)*0.016);  --pad-y:0.008;
     --sp-xs:calc(var(--ch)*0.005);  --sp-s:calc(var(--ch)*0.0095);
     --sp-m:calc(var(--ch)*0.0195);  --sp-x:calc(var(--cw)*0.0085);
@@ -580,20 +584,21 @@
   /* the keyboard behind the onboarding card's foot: the hotkey map's keyboard
      (facilitator-mocks/mock-hotkey-map-20261008.html), drawn at its own size and
      shown at --kb-scale of it, keys, gaps, legends and corners together, every
-     key faint, centred under the card. the onboarding cards keep the board's
+     key faint, centred under the card. at .7 its left edge stays clear of the
+     ticket list beside the card. the onboarding cards keep the board's
      card width and the top the board's full height card has, centred in the
      window (--card-h and --card-top, body.focus main above, which the ticket
      list is read from too), and are cut from the bottom so the card's foot
-     crosses the middle of the keyboard's top letter row (Q to P): the keyboard's
-     function row, number row and half that row, .375 of its height, stand
-     under the card (--kb-under), and the rows below it stay in view. the cut
+     stands on the line between the keyboard's number row and its top letter
+     row (Q to P): the keyboard's function row and number row, 96 of its 336,
+     stand under the card (--kb-under), and every letter stays in view. the cut
      is what puts the keyboard's foot --kb-foot above the window's bottom, held
      between 10 and 20 percent of the card's full height: on a window tall
      enough to need less than 10 percent the keyboard stands higher than that,
      and on one short enough to need more than 20 percent it stands lower */
   body.focus{
-    --kb-scale:.75; --kb-h:calc(336px * var(--kb-scale));
-    --kb-under:calc(var(--kb-h) * .375); --kb-foot:12px;
+    --kb-scale:.7; --kb-h:calc(336px * var(--kb-scale));
+    --kb-under:calc(var(--kb-h) * 96 / 336); --kb-foot:12px;
     --card-h:min(calc(var(--ch)*var(--frame-h)), calc(100vh - 32px));
     --card-top:calc((100vh - var(--card-h)) / 2);
     --ob-cut:clamp(calc(var(--ch)*var(--frame-h)*.1),
@@ -622,12 +627,56 @@
   #obkeys .sym.l{left:9px} #obkeys .sym.r{right:9px}
   #obkeys svg{display:block}
 
+  /* ---- the magic box, copied from index.html's own sheet -------------------
+     the box beside 101: Phone App that holds the photo of the phone app is the
+     board's magic box: its look is the shared sheet's (.magicbox and .mbimg,
+     card-tokens.css) and where it stands is magic-box.js's, both loaded from
+     the board. the board's face and shadow live only in index.html's inline
+     style, so they are copied here rule for rule under the names they have
+     there: the card's white face and edge line, corners twice the card's 7px,
+     and a white bar at its top with the card bar's line under it. it is
+     drawn at full strength in the shadow a box wears while it is held (.held
+     there), the card's own: nothing here can hold the box, and the faint look
+     a box wears beside the card being worked in, its lighter shadow at 60%,
+     would only wash the photo out. its two lines to the card are the board's
+     too (#mbline below).
+     left out: the bar's two buttons (nothing here expands or closes the
+     box), the rise (a box already open on a card is simply there when the
+     card is shown), the lines' fade as the box moves (it never moves here),
+     the expanded box and its shade, the lowered card, home and edit mode */
+  body.focus{--shade-raised:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10)}
+  #magicbox{display:none}
+  body.focus #magicbox.on{display:flex; position:fixed; z-index:1}
+  #magicbox{background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);
+    box-shadow:var(--shade-raised); opacity:1}
+  /* the line under its bar is the card bar's own (.topbar, above): an inset
+     shadow of the edge's drawn width in --line along the bar's foot, inside
+     the bar, so it takes nothing from the bar's height and never lies over
+     the photo. the sheet's line, which hangs under the bar, stays off */
+  #magicbox .mbbar{background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line)}
+  #magicbox .mbbar::after{display:none}
+  #magicbox .mbbody{overflow:hidden}
+  /* the two lines that tie the box to its card, as the owner chose them in the
+     connector mock (magicLine): the card's own edge colour, dashed, 4/3 px,
+     straight across the gap from the card's right edge to the box's left
+     edge, and no further. they lie beneath the card and the box (#mbline,
+     before the card, under the box's z-index), and wear the card's own
+     shadow, its two layers at the strength a filter gives them (a filter's
+     blur is the spread of the blur a box-shadow asks for, so half of it).
+     the shadow is on the group inside the svg, not on the svg, so it is
+     painted once with the lines (m1216). they come and go with the box */
+  #mbline{display:none}
+  body.focus #mbline.on{display:block; position:fixed; left:0; top:0; width:1px; height:1px;
+    overflow:visible; pointer-events:none; z-index:0}
+  body.focus #mbline.on > g{filter:drop-shadow(0 2px 9px rgba(60,45,20,.18)) drop-shadow(0 1px 1.5px rgba(60,45,20,.10))}
+  /* a click on the photo opens nothing here, so it keeps the plain pointer */
+  #magicbox .mbimg{cursor:default}
+
   /* the board's own marks in a card's words (MARKS below): the sun, the cloud
-     and the moon at the size the card's top bar draws them, the cross drawn the
-     way the top bar draws its own, two bars --bar-mark long and --cross-t thick,
-     and the heart, a line mark drawn in the sun's way. each stands on the
-     line's baseline in a box the mark's size, which puts its middle at the
-     middle of the capitals */
+     and the moon at the size the card's top bar draws them, and the cross drawn
+     the way the top bar draws its own, two bars --bar-mark long and --cross-t
+     thick. each stands on the line's baseline in a box the mark's size, which
+     puts its middle at the middle of the capitals */
   .reply .obmark{position:relative; display:inline-block; vertical-align:baseline; color:#000;
     width:calc(var(--bar-mark) * var(--chip-scale)); height:calc(var(--bar-mark) * var(--chip-scale))}
   .reply .obmark svg{display:block; width:100%; height:100%}
@@ -635,10 +684,8 @@
     width:var(--bar-mark); height:var(--cross-t); background:#1e1e1e; border-radius:var(--cross-t)}
   .reply .obcross::before{transform:translate(-50%,-50%) rotate(45deg)}
   .reply .obcross::after{transform:translate(-50%,-50%) rotate(-45deg)}
-  /* the phone app picture's slot (PHONE_IMAGE): the card's width at 16 to 9,
-     as the card's pictures (.shot) have their corners */
-  .reply .obpic{display:block; width:100%; aspect-ratio:16 / 9; border-radius:6px; background:rgba(0,0,0,.06)}
-  .reply img.obpic{object-fit:cover}
+  /* the three stars on the last card, a divider centred in the card's words */
+  .reply .obstars{display:block; text-align:center; word-spacing:.6em}
 
   /* the other places the Tab hint can stand (?hint=), each shown only while
      the card's question is unanswered (obwait). the ghost after the title's
@@ -743,6 +790,16 @@
 </style>
 </head>
 <body class="focus">
+<!-- the magic box beside 101: Phone App, as index.html has it, filled with the
+     photo of the phone app below (PHONE_IMAGE); its bar has no buttons, since
+     nothing here expands or closes it -->
+<section id="magicbox" class="magicbox">
+  <div class="mbbar"></div>
+  <div class="mbbody" data-kind="image"></div>
+</section>
+<!-- the lines from the card to its magic box, two dashed lines beneath the
+     card and the box: before the card on the page, so it is drawn over them -->
+<svg id="mbline" aria-hidden="true"></svg>
 <div id="obstage"><main><div id="sections"></div></main></div>
 <!-- the ticket list, as index.html has it -->
 <div id="tickets"><div id="tikhead"><div id="tiknames"><div id="tiklabels"><div class="tikpair"><button id="tv-todo" class="ptab tvb on">Doing</button><button id="tv-docked" class="ptab tvb" type="button">Docked</button></div><div class="tikpair"><button id="tv-deferred" inert aria-hidden="true" class="ptab tvb">Deferred</button><button id="tv-done" inert aria-hidden="true" class="ptab tvb">Done</button></div></div></div><button id="tik-page-back" class="qn-glass tik-page back" type="button" aria-label="show Doing and Docked" title="Doing and Docked" aria-disabled="true" tabindex="-1"></button><button id="tik-page" class="qn-glass tik-page" type="button" aria-label="show Deferred and Done" title="Deferred and Done"></button></div><div id="tiklist"><div id="tiksheet"><div class="tikpane" data-view="todo"></div><div class="tikpane" data-view="docked"></div><div class="tikpane" data-view="deferred"></div><div class="tikpane" data-view="done"></div></div></div></div>
@@ -954,24 +1011,27 @@ for (const pane of document.querySelectorAll(".tikpane")){
   const BOARD_FROM = "onboard";
   // the card the ticket list first fades in on, and stays from
   const LIST_FROM = "tickets";
+  // the card the magic box with the photo of the phone app stands beside
+  const PHOTO_ON = "phone";
 
-  // the words. a key's name is bold wherever a card names one, and nothing
-  // else on these cards is; its words are held together, so a key is never
-  // broken over two lines
+  // the words. a key's name is bold wherever a card names one; its words are
+  // held together, so a key is never broken over two lines. a key's names are
+  // in lower case, but for the first word of one that starts a sentence or a
+  // list item, and a letter key is a capital
   const key = name => "**" + name.replace(/ /g, "\u00a0") + "**";
   const HI = "Hi there 👋";
   const BLURB = "Facilitator helps you ship more by making it easier to interact with and orchestrate subagents.";
   const WELCOME = BLURB + "\n\nPress " + key("→") + " to continue.";
-  const TAB_HINT = "Press " + key("Tab") + " to answer.";
-  const TAB_HINT_PLAIN = "Press Tab to answer";
+  const TAB_HINT = "Press " + key("tab") + " to answer.";
+  const TAB_HINT_PLAIN = "Press tab to answer";
   // the way back to an earlier question, once, on the last page, under the
   // answers it would change
-  const BACK_LINE = "To change any of the previous answers, press " + key("Control + Shift + ↑");
-  const NEXT = "Press " + key("Control + Shift + →") + " to continue!";
-  // the first 101 card's key to go on, with the chord in the words it was given
-  const NEXT_ATOMIZING = "Press " + key("control + shift + →") + " to continue!";
-  // the FIN card's key to end the run, with the chord in the words it was given
-  const FINISH = "Press " + key("control + shift + Backspace") + " to mark this card done and open your board.";
+  const BACK_LINE = "To change any of the previous answers, press " + key("control + shift + ↑");
+  const NEXT = "Press " + key("control + shift + →") + " to continue!";
+  // the phone card's key to go on, with the full stop it was given
+  const NEXT_PHONE = "Press " + key("control + shift + →") + " to continue.";
+  // the FIN card's key to end the run
+  const FINISH = "Press " + key("control + shift + backspace") + " to mark this card done and open your board.";
   // a question may give choices, listed in its note: a number or a choice's own
   // words pick one, and what anyone types that is not one of them is kept as
   // typed. none does now: each answer is the person's own words
@@ -994,75 +1054,74 @@ for (const pane of document.querySelectorAll(".tikpane")){
   // the board's marks a card's words can hold, each written as a character of
   // its own that render below swaps for the mark: the four section chips of the
   // card's top bar, Doing's sun, Docked's cloud, Deferred's moon and Done's
-  // cross, and the heart, and the picture of the phone app
-  const MARK = { sun: "\uE001", dock: "\uE002", moon: "\uE003", cross: "\uE004", heart: "\uE005", picture: "\uE006" };
-  // the words of the 101: Phone App card, as they were given. its first line is
-  // the mark of the picture (PHONE_IMAGE below)
-  const PHONE_APP = MARK.picture + "\n\n" +
-    "The Facilitator comes with a highly functional phone companion app!\n\n" +
-    "Currently, the phone app connects to your Facilitator board on the laptop via **Tailscale**. " +
-    "Once Tailscale is installed on your Mac and iPhone, setting up the phone app should take <5 minutes.\n\n" +
-    "1. Run `facilitator bridge setup` on the terminal\n" +
-    "2. Set a password\n" +
-    "3. Scan the QR code\n" +
-    "4. Add the app to your home screen\n\n" +
-    "And you are good to go!\n\n" +
+  // cross, and the last card's three stars
+  const MARK = { sun: "\uE001", dock: "\uE002", moon: "\uE003", cross: "\uE004", stars: "\uE005" };
+  // the words of the 101: Phone App card, as they were given. the picture of
+  // the phone app stands beside them, in the magic box (PHONE_IMAGE below)
+  const PHONE_APP =
+    "The Facilitator comes with a phone companion app!\n\n" +
     "The phone app is also hotkey-enabled and works as well as the mac version with a small keyboard, " +
-    "allowing you to get work done even when you don't have your laptop!";
+    "allowing you to get work done even when you don't have your laptop!\n\n" +
+    "Currently, the phone app connects to your Facilitator board on the laptop via **Tailscale**. " +
+    "Once Tailscale is installed on your Mac and iPhone, setting up the phone app should take <5 minutes. " +
+    "Just run the following on the terminal:\n\n" +
+    "```\nfacilitator bridge setup\n```";
   // the cards: the Welcome, the one onboarding card, the four 101 cards and the
-  // last card, You are all set up, whose done ends the run. lights are the chords the keyboard
-  // lights on a card, one after another, as the left Control, the left Shift,
-  // the left Command and the keys named
+  // last card, You are all set up, whose done ends the run
   const CARDS = [
     { id: "welcome", title: "Welcome!" },
     { id: "onboard", title: "Let's onboard you onto the Facilitator!", questions: QUESTIONS },
-    { id: "cards", title: "101: Atomizing asks", next: NEXT_ATOMIZING,
+    { id: "cards", title: "101: Atomizing asks",
       say: "The only \"rule\" to make the best of the Facilitator is *atomize your asks.*\n\n" +
            "If you are building *n* features or solving *n* bugs or planning a spec with *n* phases, " +
            "put them on *n* different cards!\n\n" +
-           "The claude or codex agent connected to a project acts as an *orchestrator* and assigns the tasks " +
-           "in different cards to different subagents, thereby speeding up implementation while retaining " +
-           "a lot more context about a project than a single agent ever could." },
+           "The claude or codex agent connected to a project acts as an *orchestrator*. It assigns different " +
+           "tasks to different subagents, which speeds up implementation. The orchestrator also retains a lot " +
+           "more context about a build session than a single agent ever could." },
     { id: "tickets", title: "101: Tickets",
       say: "Cards are shown as a list of tickets on the left side.\n\n" +
-           "Standard tickets have three states:\n" +
+           "Standard tickets have three states:\n\n" +
            "- Yellow: Awaiting your input\n" +
            "- Grey: Queued\n" +
            "- Green: Actively working\n\n" +
-           "Tickets can be put in four buckets:\n" +
+           "And tickets can be put in four buckets:\n\n" +
            "- " + MARK.sun + " Doing: Tasks you are actively working on\n" +
            "- " + MARK.dock + " Docked: Tasks that you will pick up very soon\n" +
            "- " + MARK.moon + " Deferred: Tasks for some later coding sprint\n" +
            "- " + MARK.cross + " Done: Tasks that are complete\n\n" +
            "Bonus: after you iterate on a project for a while, tickets/cards act as a knowledge base for your projects." },
     { id: "hotkeys", title: "101: Hotkeys",
-      say: "The Facilitator " + MARK.heart + " hotkeys!\n\n" +
-           key("Command + T") + " creates a new card.\n\n" +
-           key("Control + Shift + ←") + " and " + key("→") + " move between cards, and " +
-           key("Control + Shift + ↑") + " and " + key("↓") + " step through a card's older and newer replies. " +
-           key("Control + Shift + Enter") + " goes to the card that has waited longest on you, and " +
-           key("Control + Shift + Backspace") + " marks a card done.",
-      lights: [["cmd", "t"], ["ctrl", "shift", "left", "right"], ["ctrl", "shift", "up", "down"],
-               ["ctrl", "shift", "return"], ["ctrl", "shift", "delete"]] },
-    { id: "phone", title: "101: Phone App", say: PHONE_APP },
+      say: "The Facilitator <3 hotkeys!\n\n" +
+           "Pro-tip: hover your cursor over the bolded hotkeys\n\n" +
+           "Here are some basic hotkeys:\n" +
+           "- " + key("←") + " and " + key("→") + " switches cards\n" +
+           "- " + key("Control + shift + ←/→") + " switches cards when your cursor is in the compose box\n" +
+           "- " + key("Shift + enter") + " add a new line\n" +
+           "- " + key("Command + T") + " creates a new card\n" +
+           "- Holding " + key("control + S") + " scrolls the agent's answer down, or " + key("double tap S") +
+           " and hold it to scroll up\n" +
+           // the backslash is doubled so the markdown keeps it
+           "- " + key("Control + shift + [") + ", " + key("]") + ", " + key("\\\\") + " and " + key("delete") +
+           " move the card to Doing, Docked, Deferred or Done, respectively" },
+    { id: "phone", title: "101: Phone App", next: NEXT_PHONE, say: PHONE_APP },
     { id: "fin", title: "You are all set up", closing: true,
       say: "Thank you for trying out the facilitator!\n\n" +
            "If you encounter bugs or have feedback, please use the bug button on the top-right corner.\n\n" +
-           "Your ideas could be instrumental in shaping this product!" },
+           "Your ideas could be instrumental in shaping this product!\n\n" +
+           MARK.stars },
   ];
 
   // the timings. the keyboard fades in over the first answer's whole way in,
   // the send's flight and then the page turn to the next question
   // (SENT_FLIGHT_MS and TURN_GLIDE_MS in card-logic.js), so the two end together.
   // the last page's keys light once its turn has landed and a breath more. a
-  // light fades in, holds and fades out; the 101: Hotkeys card's chords are shorter
+  // light fades in, holds and fades out; a key the pointer lights comes in sooner
   const KEYS_IN_MS = SENT_FLIGHT_MS + TURN_GLIDE_MS;
   const KEYS_LATE_MS = 400;   // the keyboard on a 101 card reached before any answer
   const LANDED_WAIT_MS = TURN_GLIDE_MS + 200;
   const LIGHT = { inMs: 600, holdMs: 1500, outMs: 700 };
   const LIGHT_SHORT = { inMs: 400, holdMs: 1000, outMs: 400 };
-  const LIGHTS_FROM_MS = 500;   // the first chord on 101: Hotkeys, after the card shows
-  const LIGHTS_GAP_MS = 200;    // and between its chords
+  const LIGHTS_GAP_MS = 200;    // between the last page's two chords
 
   // the answers, held in this page until the summary card is passed, when they
   // are saved as the board's profile (and again when the last card is marked
@@ -1077,17 +1136,12 @@ for (const pane of document.querySelectorAll(".tikpane")){
   const CLIP_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>';
   const SEND_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 11.5V3.5M3.6 6.9 7 3.5l3.4 3.4" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const MOON_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
-  // the heart, a line mark drawn the way card-logic.js draws the sun and the
-  // cloud: the 24 unit box, one stroke of 2.4 with round caps and joins, no fill
-  const HEART_ICON = '<svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" ' +
-    'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23' +
-    'l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>';
-  // THE SLOT FOR THE PHONE APP PICTURE (the 101: Phone App card's first line).
-  // for now a plain grey box at the size a picture takes there, the card's width
-  // at 16 to 9. to swap in the picture, make this one line the picture's <img
-  // class="obpic" src="..." alt="...">: .obpic keeps its size and corners
-  const PHONE_IMAGE = '<span class="obpic" aria-hidden="true"></span>';
+  // THE PHONE APP PICTURE (in the magic box beside 101: Phone App): the phone
+  // app on a phone on its stand (assets/phone_app_on_stand.webp, 854 by 949,
+  // served by server.py), filling the box in its own shape as the board's
+  // picture in a box does (.mbimg)
+  const PHONE_IMAGE = '<img class="mbimg" src="/assets/phone_app_on_stand.webp" ' +
+    'alt="The Facilitator phone app open on a phone on a stand, a keyboard in front of it">';
   // each mark of MARK as it is drawn in a card's words; the cross has no
   // picture of its own on the board, its bars are drawn by the sheet (.obcross)
   const MARKS = {
@@ -1095,10 +1149,9 @@ for (const pane of document.querySelectorAll(".tikpane")){
     [MARK.dock]: '<span role="img" class="obmark" aria-label="sun with cloud">' + DOCK_ICON + "</span>",
     [MARK.moon]: '<span role="img" class="obmark" aria-label="moon">' + MOON_ICON + "</span>",
     [MARK.cross]: '<span role="img" class="obmark obcross" aria-label="cross"></span>',
-    [MARK.heart]: '<span role="img" class="obmark" aria-label="love">' + HEART_ICON + "</span>",
-    [MARK.picture]: PHONE_IMAGE,
+    [MARK.stars]: '<span class="obstars" role="separator">* * *</span>',
   };
-  const withMarks = html => html.replace(/[\uE001-\uE006]/g, c => MARKS[c]);
+  const withMarks = html => html.replace(/[\uE001-\uE005]/g, c => MARKS[c]);
 
   document.body.classList.add("hint-" + HINT);
   // the board's own paper, read off the board this page is laid over, for what
@@ -1185,7 +1238,8 @@ for (const pane of document.querySelectorAll(".tikpane")){
   function later(fn, ms){ lightTimers.push(setTimeout(fn, ms)); }
   function setLit(names, on, ms){
     for (const name of names){
-      const one = keyboard.querySelector('.obkey[data-k="' + name + '"]');
+      // escaped, so the backslash key's name does not end the selector's string
+      const one = keyboard.querySelector('.obkey[data-k="' + CSS.escape(name) + '"]');
       // a key the pointer is lighting stays lit when a chord's light goes
       if (!one || (!on && hovered.includes(name))) continue;
       one.style.setProperty("--lit-ms", ms + "ms");
@@ -1210,22 +1264,40 @@ for (const pane of document.querySelectorAll(".tikpane")){
   }
   // a key's name on a card (the only words there in bold) lights its keys
   // while the pointer is over it, the way a chord lights, and lets them fade
-  // when the pointer goes. a lone key written after "and" just after a chord,
-  // as in "Control + Shift + ← and →", is that chord with its last key
-  // changed, so it lights with the chord's other keys
+  // when the pointer goes. a lone key written after "and" or a comma just after
+  // a chord, as in "Control + Shift + ← and →" or in
+  // "Control + Shift + [, ], \ and Delete", is that chord with its last key
+  // changed, so it lights with the chord's other keys. two keys written as
+  // one, as in "Control + shift + ←/→", both light. "double tap S" is the chord
+  // written before it with that key tapped twice, as in "Holding control + S
+  // scrolls ... down, or double tap S and hold it", so it lights that chord
   const KEY_NAMES = { control: "ctrl", shift: "shift", command: "cmd", option: "opt",
                       "←": "left", "→": "right", "↑": "up", "↓": "down",
-                      enter: "return", backspace: "delete", tab: "tab", escape: "esc" };
-  const keysOf = text => text.replace(/\u00a0/g, " ").split("+").map(part => part.trim().toLowerCase())
-                             .map(part => KEY_NAMES[part] || (/^[a-z0-9]$/.test(part) ? part : null));
+                      enter: "return", backspace: "delete", delete: "delete", tab: "tab", escape: "esc" };
+  const keysOf = text => text.replace(/\u00a0/g, " ").split(/[+/]/).map(part => part.trim().toLowerCase())
+                             .map(part => KEY_NAMES[part] || (/^[a-z0-9[\]\\]$/.test(part) ? part : null));
+  const TAPPED = /^double tap /i;
   function chipKeys(chip){
-    const keys = keysOf(chip.textContent);
+    const text = chip.textContent.replace(/\u00a0/g, " ");
+    const keys = keysOf(text.replace(TAPPED, ""));
     if (!keys.every(Boolean)) return [];
-    const between = chip.previousSibling, chord = between && between.previousSibling;
-    if (keys.length === 1 && between && between.nodeType === 3 && between.data === " and " &&
-        chord && chord.nodeName === "B"){
+    if (TAPPED.test(text)){
+      for (let at = chip.previousSibling; at; at = at.previousSibling){
+        if (at.nodeName !== "B") continue;
+        const chord = keysOf(at.textContent);
+        if (chord.every(Boolean) && chord[chord.length - 1] === keys[keys.length - 1]) return chord;
+      }
+      return keys;
+    }
+    let at = chip;
+    while (keys.length === 1){
+      const between = at.previousSibling, chord = between && between.previousSibling;
+      if (!(between && between.nodeType === 3 && (between.data === " and " || between.data === ", ") &&
+            chord && chord.nodeName === "B")) break;
       const lead = keysOf(chord.textContent);
-      if (lead.length > 1 && lead.every(Boolean)) return [...lead.slice(0, -1), ...keys];
+      if (!lead.every(Boolean)) break;
+      if (lead.length > 1) return [...lead.slice(0, -1), ...keys];
+      at = chord;
     }
     return keys;
   }
@@ -1241,6 +1313,88 @@ for (const pane of document.querySelectorAll(".tikpane")){
     hoverKeys(chip ? chipKeys(chip) : []);
   });
   sections.addEventListener("pointerleave", () => hoverKeys([]));
+
+  // ---- the magic box beside 101: Phone App -----------------------------------
+  // the board's magic box beside the card (#magicbox in index.html), with the
+  // photo of the phone app in it. it stands only beside its card (PHOTO_ON),
+  // and comes and goes with that card at once, as a box already open on a card
+  // does when the board shows that card. it stands where the board stands one
+  // (magicPlace and magicRoom there): MagicBox.place beside the card's own
+  // rectangle, in the room right of the card out to the inner edge of the
+  // board's app frame (#appframe, --app-inset in from the window and an edge
+  // line), at least FRAME_CLEAR from either, and no further from the card than
+  // MagicBox.GAP of its width. this page draws the board at its full size, so
+  // the stage's scale is 1 and its pixels are the window's. the photo asks for
+  // its own size with the bar as its head, as the board's view asks for a
+  // picture (view.want in card-logic.js), and the box takes its shape. a window
+  // with too little room beside the card for the board's box does not show it
+  // (MagicBox.place's shown) and shows it again once the room is back, and the
+  // photo still on its way keeps it hidden, as on the board. its two lines to
+  // the card are drawn each time it is placed and shown, and taken off
+  // whenever it is not, as magicPlace does
+  const FRAME_CLEAR = 16;   // index.html's
+  const BOX = { el: document.getElementById("magicbox"), line: document.getElementById("mbline") };
+  BOX.bar = BOX.el.querySelector(".mbbar");
+  BOX.body = BOX.el.querySelector(".mbbody");
+  BOX.body.innerHTML = PHONE_IMAGE;
+  BOX.photo = BOX.body.querySelector("img");
+  function placeBox(){
+    const on = cards[at].spec.id === PHOTO_ON;
+    BOX.el.classList.toggle("on", on);
+    BOX.line.classList.remove("on");
+    if (!on) return;
+    const r = document.querySelector("main").getBoundingClientRect();
+    const rect = { left: r.left, top: r.top, width: r.width, height: r.height };
+    const edge = parseFloat(getComputedStyle(BOX.el).borderRightWidth) || 0;
+    const inset = parseFloat(getComputedStyle(document.body).getPropertyValue("--app-inset")) || 0;
+    const fit = { scale: 1, tx: 0, right: innerWidth - inset - edge, clear: FRAME_CLEAR };
+    const photo = BOX.photo, edges = BOX.el.offsetWidth - BOX.el.clientWidth;
+    if (!photo.complete || !photo.naturalWidth || !MagicBox.place(rect, fit).shown){
+      BOX.el.style.visibility = "hidden";
+      return;
+    }
+    const seat = MagicBox.place(rect, fit, { width: photo.naturalWidth + edges, height: photo.naturalHeight + edges,
+                                             head: BOX.bar.offsetHeight });
+    Object.assign(BOX.el.style, { left: seat.left + "px", top: seat.top + "px", width: seat.width + "px",
+                                  height: seat.height + "px", visibility: "" });
+    // shown: its lines to the card
+    magicLine(rect, seat);
+  }
+  BOX.photo.addEventListener("load", placeBox);
+  addEventListener("resize", placeBox);
+  // copied from index.html, where these live inline: the lines from the card
+  // to its box, the ones every box draws, as the owner chose them in the
+  // connector mock (m1237, mock-box-connector-20261013.html: Two lines,
+  // Dashed, n = 52). two level dashed lines across the gap, with no tabs, each
+  // from the card's right edge to the box's left edge and no further:
+  //   the first sits a share of the box's height down from its top and the
+  //     second the same share up from its foot: the mock's n of 52 on its box
+  //     488 high, so the two keep the same look on a box of any size and never
+  //     meet
+  //   each is dashes 6 long with gaps of 4, 4/3 wide, with flat ends, in the
+  //     card's edge colour, counted from the box's edge, so a whole dash ends
+  //     exactly at it
+  // a gap narrower than 8 px gives null, and no line is drawn
+  const TWO = { gap: 8, share: 52 / 488, width: 4 / 3, dash: 6, space: 4 };
+  function magicTwo(card, box){
+    const cr = card.left + card.width;
+    if (box.left - cr < TWO.gap) return null;
+    const n = box.height * TWO.share;
+    const ys = [box.top + n, box.top + box.height - n];
+    return { ys, from: cr, to: box.left };
+  }
+  function magicLine(card, box){
+    const two = magicTwo(card, box);
+    if (!two) return;
+    // the card's own edge colour, read off the card, so the lines are always it
+    const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
+    // each path starts at the box's edge, where its dashes are counted from. both
+    // are one group, which wears the shadow (#mbline.on > g)
+    BOX.line.innerHTML = '<g>' + two.ys.map(y => '<path d="M' + two.to.toFixed(2) + ' ' + y.toFixed(2) + 'L' +
+      two.from.toFixed(2) + ' ' + y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + TWO.width +
+      '" stroke-linecap="butt" stroke-dasharray="' + TWO.dash + ' ' + TWO.space + '"/>').join("") + '</g>';
+    BOX.line.classList.add("on");
+  }
 
   // ---- one card, built the way makeBox builds one (in index.html) ------
   function makeCard(spec){
@@ -1796,16 +1950,14 @@ for (const pane of document.querySelectorAll(".tikpane")){
       }));
     }
     paintTickets();
+    // the photo's box beside its card, and nowhere else
+    placeBox();
     openAtHead(el);
     el.tick();
     if (el.bandWrite) el.bandWrite();
     seatGhost(card);
     // a 101 card reached before any answer still stands over the keyboard
     if (i > cards.indexOf(onboard)) showKeys(KEYS_LATE_MS);
-    if (card.spec.lights){
-      let t = LIGHTS_FROM_MS;
-      for (const chord of card.spec.lights) t = pulse(chord, LIGHT_SHORT, t) + LIGHTS_GAP_MS;
-    }
     // where the caret lands: nowhere on the cards that ask nothing, so the
     // plain arrows are free; at the end of the title while the first question
     // is unanswered; in the reply box after, where the reader left it
@@ -1928,6 +2080,19 @@ for (const pane of document.querySelectorAll(".tikpane")){
   // redraw it; the signature leaves every other pass untouched
   setInterval(paintTickets, 10000);
 
+  // the done chord, Control + Shift + Backspace or Delete, is the page's on
+  // every card, in every field, held or not and once the run is done: a key
+  // the page leaves alone goes on to Chrome's own shortcuts. Command + Shift +
+  // Backspace, Chrome's Delete browsing data on the Mac, is kept the same way,
+  // as the board keeps it (chromeShortcutBlocked in index.html), and only
+  // kept: it marks nothing done. taken on the way down, before the feedback
+  // sheet stops its keys; the last card still reads the done chord below,
+  // since a cancelled chord still counts
+  addEventListener("keydown", e => {
+    if (e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && sectionChordOf(e) === "done") e.preventDefault();
+    if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && cardCommandKey(e) === "backspace") e.preventDefault();
+  }, true);
+
   // the keys, read by the board's own table (cardShortcut in card-logic.js)
   // and answered as the board answers them (boardShortcutActions in
   // index.html): Control + Shift + an arrow from anywhere, a plain arrow,
@@ -1994,6 +2159,14 @@ for (const pane of document.querySelectorAll(".tikpane")){
   const feedbackSheet = feedbackOverlay(document.body, document.getElementById("fbbox").closest(".fbrow"), {});
   document.getElementById("obbug").addEventListener("click", () => feedbackSheet.open());
   document.getElementById("obbug").addEventListener("mousedown", e => e.preventDefault());
+
+  // the copy button on a card's code block (the command on 101: Phone App),
+  // wired as the phone page wires it (m.html); a press keeps the focus where it was
+  sections.addEventListener("click", e => {
+    const button = e.target.closest?.(".copybtn");
+    if (button) CardMarkdown.copyCodeBlock(button);
+  });
+  sections.addEventListener("mousedown", e => { if (e.target.closest?.(".copybtn")) e.preventDefault(); });
 
   // ---- the block caret, cut down from index.html's fat caret ------
   // the board draws a terminal block over the caret in every field it types in.

@@ -106,9 +106,6 @@
      glass), mirroring the house at its left end */
   #setbtn, #feedbackbtn{display:flex; align-items:center; padding:2px; flex:none;
     color:var(--sub); cursor:pointer; transition:color .2s}
-  /* the links mark stands between the magnifier and the speaker */
-  #graphbtn{display:flex; align-items:center; padding:2px; flex:none;
-    color:var(--sub); cursor:pointer; transition:color .2s}
 
   /* ---- the app's enclosure ----------------------------------------------- */
   /* the ticket list and the card stand on the board's own background: the
@@ -358,6 +355,16 @@
   body.offline #offline{display:block}
   body.offline .dot{background:#C0442A !important; animation:none}
 
+  /* ---- the phone held: Tailscale Serve not checked yet (phoneOff) ---------- */
+  /* calmer than the offline line, since everything on this Mac works; the
+     offline line, when it is up, says the more urgent thing in its place */
+  #phoneoff{
+    display:none; position:sticky; top:45px; z-index:9;
+    padding:9px 20px; font:13px var(--sans); color:var(--ink);
+    background:var(--card); border-bottom:var(--edge) solid var(--line);
+  }
+  body.phoneoff:not(.offline) #phoneoff{display:block}
+
   /* ---- a project on a server out of reach --------------------------------- */
   /* the open project's server has been out of reach for 30 seconds (the
      board's word for it, remote on the state): the board under the bar fades
@@ -450,11 +457,14 @@
   /* the star field fills the whole window, but its phase is locked to the
      stage: fitStage() slides the pattern's origin to wherever the centered
      stage lands, so the stars under the boxes always line up with them and
-     the field still runs to every window edge with no bands. */
+     the field still runs to every window edge with no bands. a star stands on
+     every edit step (--step, GRID in the script), half the drawing's pitch, so
+     there is one more halfway between each two of the drawing's; each sits in
+     the middle of its tile, so the field is set back half a step */
   body.focus{
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 4.2 L6.5 5.5 L7.8 6 L6.5 6.5 L6 7.8 L5.5 6.5 L4.2 6 L5.5 5.5 Z' fill='%23C9BFAE' fill-opacity='0'/%3E%3C/svg%3E");
-    background-size:var(--grid) var(--grid);
-    background-position:0 var(--bar-h);   /* fitStage refines this per resize */
+    background-size:var(--step) var(--step);
+    background-position:calc(var(--step) / -2) calc(var(--bar-h) - var(--step) / 2);   /* fitStage refines this per resize */
   }
   body.focus.dragging, body.focus.dragging *{cursor:grabbing !important; user-select:none}
   /* the drawn window maps to the area under the bar; every region sits at its
@@ -473,15 +483,16 @@
        heights are whole cells, so opposite edges both land on stars. */
     /* the arrangement a browser with nothing saved starts from: the clock, the
        ticket list and the card, and nothing else (see DEFAULT_HIDDEN_REGIONS).
-       their places and sizes are whole cells with every edge on a star line, so
-       a drag from here snaps like any other */
+       the places and sizes the owner set in the layout mock (m1330): whole edit
+       steps with every edge on a star line, so a drag from here snaps like any
+       other */
     --clock-x:calc(var(--ox) + var(--cw)*0.02);    --clock-y:0.032;
     --clock-w:calc(var(--cw)*0.152);               --clock-h:0.1152;
     --chip-y:0.118;
     --chips-x:calc(var(--ox) + var(--cw)*0.044);   --chips-w:calc(var(--cw)*0.216);
     --chips-y:0.2112; --chips-h:0.0512;
-    --tik-x:calc(var(--ox) + var(--cw)*0.028);     --tik-w:calc(var(--cw)*0.256);
-    --tik-y:0.1856;  --tik-h:0.576;
+    --tik-x:calc(var(--ox) + var(--cw)*0.028);     --tik-w:calc(var(--cw)*0.252);
+    --tik-y:0.192;   --tik-h:0.5696;
     --tik-row:0.056; --tik-on-w:calc(var(--cw)*0.272);
     /* 10% narrower than drawn, nudged right by half the difference so the box
        keeps its centre exactly where it was (was x 0.068, w 0.216) */
@@ -491,9 +502,14 @@
        its top 45.5px up inside the list). its foot is on a star line 11.52px
        below the card's, the lowest that keeps a 1440 by 900 window unshrunk */
     --m1-y:0.7744;   --m1-h:0.1408;
-    --frame-x:calc(var(--ox) + var(--cw)*0.324);   --frame-w:calc(var(--cw)*0.352);
-    --frame-y:0.0576; --frame-h:0.8448;
+    --frame-x:calc(var(--ox) + var(--cw)*0.32);    --frame-w:calc(var(--cw)*0.36);
+    --frame-y:0.0576; --frame-h:0.8512;
     --pad-x:calc(var(--cw)*0.016);  --pad-y:0.008;
+    /* the rail starts where the layout mock put it away, centred under the card
+       at the width it had there before the card was widened (it took the card's
+       place and width until m1330) */
+    --railbox-x:calc(var(--ox) + var(--cw)*0.34);  --railbox-w:calc(var(--cw)*0.32);
+    --railbox-y:0.9536;
     --tg-x:calc(var(--ox) + var(--cw)*0.748);      --tg-w:calc(var(--cw)*0.216);
     --tg-y:0.032;    --tg-h:0.4096;
     --m2-x:calc(var(--ox) + var(--cw)*0.732);      --m2-w:calc(var(--cw)*0.2);
@@ -512,6 +528,7 @@
     --tik-gap:calc(var(--ch)*0.007);
     --sp-m:calc(var(--ch)*0.0195);  --sp-x:calc(var(--cw)*0.0085);
     --grid:calc(var(--cw)*0.008);
+    --step:calc(var(--grid) / 2);   /* the edit step and the star field's pitch */
     --pane-w:calc(var(--cw)*0.072); --pane-gap:calc(var(--cw)*0.024);
   }
   body.focus main{
@@ -1004,7 +1021,7 @@
     /* half the card, the one number the open panel is measured against. it is
        not typed in: it is the pane's own height rule cut in two, so a pane
        drawn at another size still stops its panel on its own middle line */
-    --pend-cap:calc(var(--ch)*var(--frame-h)/2);   /* 380.16px */
+    --pend-cap:calc(var(--ch)*var(--frame-h)/2);   /* 383.04px */
     /* what stands under the panel: the bar's own hairline, the typing row at
        rest, and the step between the two. the row is counted at rest on
        purpose, since a composer grown to several lines pushes the pair past
@@ -1558,8 +1575,8 @@
   /* a card's magic box, beside the card on screen. its look is the shared
      sheet's (.magicbox, card-tokens.css), which the phone's drawer wears too,
      with the board's own face and shadow over it (below). where
-     it stands and how big it is is magic-box.js's: at most nine tenths of the
-     card's height and a little wider than an iPhone 13 mini's screen, level
+     it stands and how big it is is magic-box.js's: at most the size set in the
+     layout mock, as shares of the card's height (125/133 tall, 67/133 wide), level
      with the card's middle; inside that a picture in its own shape and words
      at their own height, in the middle of the room right of the card (no
      further from it than a set share of its width once the board is at full
@@ -1570,7 +1587,7 @@
      on the board it has a box (the phone's drawer wears none): the card's own
      white face, edge line and shadow, with corners twice the card's 7px (--mb-round, the
      sheet's 14px), with a white bar at its top
-     and no line under it, and its words kept the card answer's inset off its
+     and the card bar's line under it, and its words kept the card answer's inset off its
      sides. the shadow says which of the box and the card is being
      worked in: the one held wears the card's own shadow (--shade-raised, above)
      and the other the faint one (--shade-lighter) at 60% (--shade-unselected),
@@ -1626,7 +1643,13 @@
   body.focus #mbline.on > g{filter:drop-shadow(0 2px 9px rgba(60,45,20,.18)) drop-shadow(0 1px 1.5px rgba(60,45,20,.10))}
   body.lowered #mbline.on > g{filter:none}
   body.focus:is(.home, .editmode) #mbline.on{display:none}
-  #magicbox .mbbar{background:var(--card)}
+  /* the line under its bar is the card bar's own (.topbar, above): an inset
+     shadow of the edge's drawn width in --line along the bar's foot, inside
+     the bar, so it takes nothing from the bar's height and moves nothing in
+     the box, and never lies over what the box holds, a page or a zoomed
+     picture. the sheet's line, which hangs under the bar, stays off. the box
+     fades as a whole, faint or rising, so the line fades with it */
+  #magicbox .mbbar{background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line)}
   #magicbox .mbbar::after{display:none}
   /* no scrollbar anywhere in the box, its words or a page's frame, which has its
      own rule (MagicBox.pageDoc); the content still scrolls, the words never
@@ -1635,6 +1658,44 @@
   #magicbox::-webkit-scrollbar, #magicbox *::-webkit-scrollbar{display:none}
   #magicbox .mbbody{overflow-x:hidden}
   #magicbox .mbtext{padding:var(--mb-lead) var(--mb-inset, 16px) var(--mb-inset, 16px)}
+  /* the box expanded by its green button (magicBig): nine tenths of the
+     window's width and height, in the window's middle (MagicBox.grow), over
+     the whole board dimmed as the settings page dims it (.sp-veil in
+     card-tokens.css): the board's ink at 24%, fading in and out in step with
+     the box's zoom, on a picture's time and curve (BIG_MS, BIG_EASE: .3s),
+     over the whole window and the bar, and taking the click that puts the box
+     back. it fades by its strength (opacity), as a picture's veil does: its
+     colour fading instead now and then showed the colour it set off from for
+     one frame as the fade ended, the whole board dimmed or bare for that
+     frame as the box landed. the shade and the box stay in the stage, so the
+     box is drawn at the board's own scale, and the stage stands over the bar
+     and the board's other layers while they are up (body.mbup, which outlasts
+     the fade out), under the project list, the search, the settings and an
+     open picture, which still open over it.
+     expanded, it wears its held look and draws no lines to its card, which
+     fade out as it expands and back in as it comes back, on its move's time
+     and curve, so they are whole the frame it lands (magicLineFade). on its
+     way either way (.moving) it stands over the shade, and its strength is
+     the move's (magicMove): eased on the same time and curve from what it was
+     drawn at to what its own rules give it where it lands, full expanded and
+     beside the card full or faint as it holds the keys or not, so it lands
+     at that strength with nothing left to fade. its own .2s fade is off on
+     the way (the keys moving then are eased by magicHold). with reduced
+     motion the box does not travel, and the shade keeps a quick fade
+     (BIG_FADE_MS) past the rule that stops every other transition */
+  #mbshade{display:none}
+  body.focus #mbshade{display:block; position:fixed; z-index:60; visibility:hidden; pointer-events:none;
+    background-color:color-mix(in srgb, var(--ink) 24%, transparent); opacity:0;
+    transition:opacity .3s cubic-bezier(0.25, 1, 0.5, 1), visibility 0s linear .3s}
+  body.focus.mbbig #mbshade{visibility:visible; pointer-events:auto; opacity:1;
+    transition:opacity .3s cubic-bezier(0.25, 1, 0.5, 1), visibility 0s}
+  @media (prefers-reduced-motion: reduce){
+    body.focus #mbshade{transition:opacity .16s ease, visibility 0s linear .16s !important}
+    body.focus.mbbig #mbshade{transition:opacity .16s ease, visibility 0s !important}
+  }
+  body.focus.mbup #stage{z-index:38}
+  body.focus #magicbox.big.on{z-index:61; opacity:1; box-shadow:var(--shade-raised)}
+  body.focus #magicbox.moving.on{z-index:61; transition:box-shadow .2s}
   /* a long reply's steps (pipeStep). the row keeps its words' own height, to
      the cap above, its first step, and scrolls inside that. once the words
      would reach the line under the card's top bar the box it stands in rises
@@ -1685,8 +1746,9 @@
   #pipebox .mbtext[contenteditable]{outline:none}   /* with the response's caret in it (pipeEnter) */
   /* the brace from the card to it (pipeLine): a { to it on the card's right
      and a } to it on its left, two sets of three straight lines meeting square
-     and touching neither, dashed as the box's lines are and in the card's edge
-     colour, beneath the card and the response, with the same shadow on its group */
+     and touching neither, dashed as the box's lines are at half their width
+     (PIPE_STROKE) and in the card's edge colour, beneath the card and the
+     response, with the same shadow on its group */
   #pipeline{display:none}
   body.focus #pipeline.on{display:block; position:fixed; left:0; top:0; width:1px; height:1px;
     overflow:visible; pointer-events:none; z-index:0}
@@ -2855,10 +2917,10 @@
   /* ---- the rail: started date, dotted track, red goal dot --------------- */
   body.focus #rail{
     position:fixed;
-    /* under the chat card and exactly as wide as its content */
-    left:calc(var(--frame-x) + var(--pad-x));
-    width:calc(var(--frame-w) - 2*var(--pad-x));
-    top:calc(var(--oy) + var(--ch)*(var(--frame-y) + var(--frame-h)) + 4*var(--grid));
+    /* under the chat card, centred on it */
+    left:var(--railbox-x);
+    width:var(--railbox-w);
+    top:calc(var(--oy) + var(--ch)*var(--railbox-y));
     height:calc(2*var(--grid));   /* centered track lands exactly on a dot row */
     display:flex; align-items:center; gap:10px; border:none;
   }
@@ -3287,26 +3349,12 @@
   /* the magnifier stays pressed while the search is open, as the house does
      while Home is up */
   body.focus.searchopen #searchbtn{color:var(--ink); --qn-tint:.95; --qn-edge:3}
-  /* the links mark is one more of these circles, between the magnifier and
-     the speaker, with the 3px the rest after the magnifier keep, so the five
-     stand evenly spaced */
-  body.focus #graphbtn{
-    flex:none; position:relative; box-sizing:border-box; width:32px; height:32px;
-    margin:0; padding:0; border-radius:50%;
-    display:flex; align-items:center; justify-content:center;
-    color:var(--sub); cursor:pointer; -webkit-user-select:none; user-select:none;
-    transition:color .18s, transform .5s var(--gentle), --qn-tint .5s var(--gentle), --qn-edge .5s var(--gentle)}
-  body.focus #graphbtn:hover{color:var(--ink)}
-  body.focus #graphbtn svg{display:block; flex:none}
-  body.focus .bar #graphbtn{margin-left:3px}
   /* the glass's own press, the phone's: a little larger and a whiter face,
      held long enough that a quick click still shows it (glassPress, in the
      script). it rises over .3s and falls back over .5s, both eased. keep the
      circles' ID specificity here, or their idle .5s transition wins during
      the press too and a quick click barely grows before it lets go */
   body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn, #projpill, #npstart).pressed{transform:scale(1.06); --qn-tint:.95; --qn-edge:3;
-    transition:color .18s, transform .3s cubic-bezier(.22,.7,.3,1), --qn-tint .3s cubic-bezier(.22,.7,.3,1), --qn-edge .3s cubic-bezier(.22,.7,.3,1)}
-  body.focus #graphbtn.pressed{transform:scale(1.06); --qn-tint:.95; --qn-edge:3;
     transition:color .18s, transform .3s cubic-bezier(.22,.7,.3,1), --qn-tint .3s cubic-bezier(.22,.7,.3,1), --qn-edge .3s cubic-bezier(.22,.7,.3,1)}
   /* the pill takes that press with the same few pixels of growth: a scale of
      1.06 is 2px on a 32px circle but 4.5px to 15px of width on a pill as wide
@@ -3974,7 +4022,6 @@
   <span id="projnote"></span>
   <span class="name" id="boardname">facilitator</span>
   <button id="searchbtn" class="qn-glass" type="button" title="Search cards" aria-label="Search cards" aria-haspopup="dialog" aria-expanded="false" aria-controls="searchpanel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg></button>
-  <button id="graphbtn" class="qn-glass" type="button" title="Links between cards" aria-label="Links between cards" aria-haspopup="dialog" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.586 5.414-5.172 5.172"/><path d="m18.586 13.414-5.172 5.172"/><path d="M6 12h12"/><circle cx="12" cy="20" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="20" cy="12" r="2"/><circle cx="4" cy="12" r="2"/></svg></button>
   <button id="chimebtn" class="qn-glass" type="button" title="Reply chime on. Click to mute." aria-label="Reply chime" aria-pressed="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><defs><mask id="chimegap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff" stroke="none"/><path class="chime-gap" d="M3 3 21 21" stroke="#000" stroke-width="5"/></mask></defs><g mask="url(#chimegap)"><path d="M12 3.5 6.5 8.5H2.5v7h4l5.5 5z"/><g class="chime-waves"><path d="M16 8.5a5 5 0 0 1 0 7"/><path d="M19.2 5.2a9.6 9.6 0 0 1 0 13.6"/></g></g><path class="chime-slash" d="M3 3 21 21"/></svg></button>
   <button id="feedbackbtn" class="qn-glass" type="button" title="Share feedback" aria-label="Share feedback" aria-haspopup="dialog" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20v-9"/><path d="M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z"/><path d="M14.12 3.88 16 2"/><path d="M21 21a4 4 0 0 0-3.81-4"/><path d="M21 5a4 4 0 0 1-3.55 3.97"/><path d="M22 13h-4"/><path d="M3 21a4 4 0 0 1 3.81-4"/><path d="M3 5a4 4 0 0 0 3.55 3.97"/><path d="M6 13H2"/><path d="m8 2 1.88 1.88"/><path d="M9 7.13V6a3 3 0 1 1 6 0v1.13"/></svg></button>
   <button id="setbtn" class="qn-glass" type="button" title="settings" aria-label="settings" aria-haspopup="dialog" aria-expanded="false"><span class="squidmark" aria-hidden="true"><img src="/m-splash-squid.png" alt="" draggable="false"></span></button>
@@ -4056,7 +4103,7 @@
     </div>
     <div class="setrow">
       <label class="setlabel" for="setusage"><span>Share daily usage counts</span>
-        <small class="sethelp">We collect basic usage counts to gauge the product's retention rate. Personal data such as the contents of a card or project names is <em>never</em> collected.</small></label>
+        <small class="sethelp">We collect basic usage counts and daily token counts to gauge the product's retention rate and its effect on token use. Personal data such as the contents of a card or project names is <em>never</em> collected.</small></label>
       <input type="checkbox" role="switch" id="setusage" checked>
     </div>
   </div>
@@ -4069,6 +4116,7 @@
 <div id="appframe" aria-hidden="true"></div>
 
 <div id="offline"></div>
+<div id="phoneoff"></div>
 <nav id="toc"></nav>
 <div id="tocgrip"></div>
 
@@ -4120,9 +4168,12 @@
 <!-- the card's magic box: what the card's agent put beside it. not a region:
      it is placed from the card's own rectangle and filled only for the card on
      screen, so the fit, the saved layout and edit mode never see it. it stands
-     over the card by its z-index when the window has no room beside it -->
+     over the card by its z-index when the window has no room beside it. the
+     shade before it dims the whole window under it while it is expanded -->
+<div id="mbshade" aria-hidden="true"></div>
 <section id="magicbox" class="magicbox">
   <div class="mbbar">
+    <button type="button" class="mbgrow" aria-label="Expand the magic box"></button>
     <button type="button" class="mbclose" aria-label="Close the magic box"></button>
   </div>
   <div class="mbbody"></div>
@@ -4159,7 +4210,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.2.461</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.2.513</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -4716,30 +4767,27 @@ function renderProjList(st, owners){
     kill.title = alone ? "the last project stays open" : "close project";
   }
 }
-// the faint names: open projects holding a reply not yet read that were active
-// in the last SUGGEST_DAYS days, the most recent first. when there are none,
-// the SUGGEST_FEW with the most unread replies and then the most recent
-// activity. the project just left always leads, and never more than
-// SUGGEST_MAX show. a project's activity is the newest message on any of its
-// cards, the reader's or an agent's
-const SUGGEST_MAX = 4, SUGGEST_DAYS = 7, SUGGEST_FEW = 3;
-function laneUnreadCount(st, ow){
-  return st.boxes.filter(b => b.owner === ow && b.id !== "q" && cardState(b) === "yours" &&
-    (seenReplies[b.id] || 0) < (b.replies || 0)).length;
-}
+// the faint names: every open project in one order, those holding a reply not
+// yet read first and then the rest, each group by its most recent activity,
+// the newest first. the bar shows that order without the open project, with
+// the project just left moved to the front, and never more than SUGGEST_MAX.
+// so a switch only swaps the open project and the one just left, and the
+// other names stay as they were. a project's activity is the newest message
+// on any of its cards, the reader's or an agent's; a project with none stands
+// last, in the board's order, and shows if there is room. unread is the same
+// test the names' bold uses (laneUnread)
+const SUGGEST_MAX = 4;
 function laneActiveAt(st, ow){
   let at = 0;
   for (const b of st.boxes) if (b.owner === ow && b.id !== "q") at = Math.max(at, b.ts || 0, b.agentTs || 0);
   return at;
 }
-function suggestedProjects(st, active, left, now = Date.now() / 1000){
-  const lanes = rowsOf(st).filter(ow => ow !== active)
-    .map(ow => ({ ow, unread: laneUnreadCount(st, ow), at: laneActiveAt(st, ow) }));
-  let picked = lanes.filter(p => p.unread && now - p.at <= SUGGEST_DAYS * 86400).sort((a, b) => b.at - a.at);
-  if (!picked.length)
-    picked = lanes.filter(p => p.at).sort((a, b) => b.unread - a.unread || b.at - a.at).slice(0, SUGGEST_FEW);
-  let out = picked.map(p => p.ow);
-  if (left && lanes.some(p => p.ow === left)) out = [left, ...out.filter(ow => ow !== left)];
+function suggestedProjects(st, active, left){
+  const ranked = rowsOf(st)
+    .map(ow => ({ ow, unread: laneUnread(st, ow), at: laneActiveAt(st, ow) }))
+    .sort((a, b) => b.unread - a.unread || b.at - a.at)
+    .map(p => p.ow).filter(ow => ow !== active);
+  const out = left && ranked.includes(left) ? [left, ...ranked.filter(ow => ow !== left)] : ranked;
   return out.slice(0, SUGGEST_MAX);
 }
 function renderSuggestions(st){
@@ -6680,6 +6728,8 @@ function makeBox(b, i, state){
     ta.addEventListener("focus", () => requestAnimationFrame(tick));
     // a click into the composer or a key typed there is using the card
     readOnCompose(ta, b.id, useCard);
+    // and each change typed or moved in it holds the card back from the agents
+    watchTyping(ta, b.id);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(tick);
     tick();
     // picked, pasted or dropped, a file goes into the tray and starts uploading
@@ -7304,6 +7354,11 @@ function apply(state){
       ". Messages still queue safely; replies resume when that terminal side wakes.";
     // the bar's own status line went with the strip; the banner below says it
   }
+  // the board's own word while Tailscale Serve is held: what is off and why
+  const phoneOff = typeof state.phoneOff === "string" ? state.phoneOff : "";
+  document.body.classList.toggle("phoneoff", !!phoneOff);
+  const phoneLine = document.getElementById("phoneoff");
+  if (phoneLine.textContent !== phoneOff) phoneLine.textContent = phoneOff;
 }
 
 // ---- the clock: day, time, date, plain text, upper left -------------------
@@ -8097,7 +8152,8 @@ panelPoll(); setInterval(panelPoll, 4000);
 // card. MagicBox.place (magic-box.js) works out where it stands. the box shows what it
 // holds under its own top bar and nothing else: its title is kept by the board
 // and not drawn here. it never takes the keys or moves the board when it comes:
-// it waits on its card, and only a click or a Tab puts the owner in it.
+// it waits on its card, and only a click or a Tab puts the owner in it. the
+// green button at its bar's left expands it over the dimmed board (magicBig).
 // bodies: card id -> {rev, box, wait}, what each open box holds; pictures and
 // heights: "id:rev" -> a picture fetched and read, {src, natural}, and a page's
 // height at a width, {w, h}
@@ -8108,15 +8164,38 @@ if (MB.el){
   // what it holds is drawn by the view both pages share (card-logic.js), and
   // an agent's page says its own height, which the box takes, and which is
   // kept for the next time the box shows at that width. command+T in a page
-  // makes a card where the key on the board would (boardShortcutActions.create)
+  // makes a card where the key on the board would (boardShortcutActions.create).
+  // a click on a picture in the box, once it is selected, expands it as the
+  // green button does (expand), and the picture zooms in it once it has
+  // landed (moving)
   MB.view = magicView(MB.el, { placed: () => magicPlace(), openSite: magicOpenSite, sized: true,
     back: () => magicBack(),
     create: () => { if (FOCUS && boardKeysLive()) newCardHere(); },
     key: ev => magicPageKey(ev),
+    escape: () => magicEscape(),
+    expand: from => { magicBig(from); return MB.view.big; },
+    moving: () => !!MB.move,
     pageHeight: width => magicHeight(MB.id + ":" + MB.rev, width),
     heard: (height, width) => { if (MB.id) MB.heights.set(MB.id + ":" + MB.rev, { w: width, h: height }); } });
   MB.body = MB.view.body;
   MB.el.querySelector(".mbclose").addEventListener("click", () => magicClose());
+  // the green button expands the box and puts it back (magicBig). what held
+  // the focus as it was pressed is where the focus goes back to
+  MB.shade = document.getElementById("mbshade");
+  MB.grow = MB.el.querySelector(".mbgrow");
+  MB.grow.addEventListener("pointerdown", () => { MB.pressFrom = document.activeElement; }, true);
+  MB.grow.addEventListener("click", e => {
+    const from = e.detail && MB.pressFrom ? MB.pressFrom : document.activeElement;
+    MB.pressFrom = null;
+    if (MB.view.big) magicSmall();
+    else magicBig(from);
+  });
+  MB.shade.addEventListener("click", () => magicSmall());
+  // a press on the cross or the green button leaves the focus where it is: a
+  // button the mouse goes down on takes the focus, which would hand the box
+  // the keys (focusin, below) as it is put away or expanded. so does one on
+  // the dimmed board, which would take them from a page in the box
+  for (const b of [MB.el.querySelector(".mbclose"), MB.grow, MB.shade]) b.addEventListener("mousedown", e => e.preventDefault());
 }
 // the card the box belongs to, or null: the card on screen, on this tab, not
 // done, with an open box. the classes are read rather than the flags, since the
@@ -8159,13 +8238,18 @@ function magicSync(){
 }
 // the box off the page with everything in it, so a frame that was showing
 // stops running the moment its card is not the one on screen. it is left
-// risen: whether the next one rises in is magicLoad's to say
-function magicOff(){
+// risen: whether the next one rises in is magicLoad's to say. an expanded box
+// is put back first, unless keep: the same card's next revision, which
+// stays expanded and carries on any move it is making (magicMove)
+function magicOff(keep){
   if (!MB.el) return;
+  if (!keep) magicSmall();
   MB.el.classList.remove("on", "held", "over", "rising");
   MB.over = false;   // a box taken away is left by the pointer without a word
   magicRiseStop();
   magicRiseSet(1);
+  if (!keep) magicMoveStop();
+  magicLineStop();
   MB.line.classList.remove("on");
   if (MB.id === null) return;
   MB.id = null; MB.rev = 0; MB.asked++;
@@ -8180,7 +8264,7 @@ function magicLoad(id, rev, fresh){
   // risen at once
   const held = id === MB.id && MB.el.classList.contains("held");
   const t = id === MB.id && MB.rise.raf ? MB.rise.t : fresh ? 0 : 1;
-  magicOff();
+  magicOff(id === MB.id);
   MB.el.classList.toggle("held", held);
   boxCome(MB, t);
   const asked = ++MB.asked;
@@ -8377,6 +8461,7 @@ for (const type of ["pointerdown", "keydown", "wheel"]) addEventListener(type, m
 // wherever it has got to, and then off the page. a box that is not on screen
 // just goes
 function magicSink(){
+  magicSmall();
   boxSink(MB, magicOff);
 }
 // the steps every box beside the card takes, the magic box (MB) and the
@@ -8406,9 +8491,15 @@ function boxSink(box, off){
 // picture still on its way keeps the box hidden, so it never shows at the
 // wrong size first. a window with too little room beside the card hides it
 // too, where it is, still open: every fit and every reading of the board
-// places it again, so it is back the moment the window gives it the room
+// places it again, so it is back the moment the window gives it the room. a
+// box on its way between its place and its expanded one (magicMove) is
+// placed once it lands, so nothing is measured off it as it moves
 function magicPlace(){
   if (!MB.el || !MB.el.classList.contains("on")) return;
+  if (MB.move) return;
+  // expanded, it draws no lines: any it had are fading out (magicLineFade),
+  // which takes them off
+  if (MB.view.big){ if (!MB.lineFade) MB.line.classList.remove("on"); magicPlaceBig(); return; }
   MB.line.classList.remove("on");
   const room = magicRoom();
   if (!room){ MB.el.style.visibility = "hidden"; return; }
@@ -8423,6 +8514,177 @@ function magicPlace(){
   magicLine(rect, at);
   boxRise(MB);
 }
+// the box expanded by its green button, over the dimmed board: nine tenths of
+// the window's width and height in its middle (MagicBox.grow), a site that
+// will not be framed a square, whatever room the card leaves beside it, and
+// the shade over the whole window. both are written in the stage's pixels,
+// which the stage's scale and shift carry back onto the window, so the box is
+// drawn at the board's own scale. a picture on its way still keeps it hidden
+function magicPlaceBig(){
+  const S = stageScale || 1, sr = document.getElementById("stage").getBoundingClientRect();
+  const win = { left: 0, top: 0, width: innerWidth, height: innerHeight };
+  const at = MagicBox.grow(win, MagicBox.BIG.mac, !!MB.body.querySelector(".mbaway"));
+  const stage = r => ({ left: (r.left - sr.x) / S + "px", top: (r.top - sr.y) / S + "px",
+    width: r.width / S + "px", height: r.height / S + "px" });
+  Object.assign(MB.el.style, stage(at), { visibility: MB.view.waiting() ? "hidden" : "" });
+  Object.assign(MB.shade.style, stage(win));
+}
+// the box zoomed between its place beside the card and its expanded one, as a
+// picture zooms out of its card and back into it (openCardPicture,
+// card-logic.js): its own left, top, width and height, in the stage's pixels,
+// eased from where it was drawn (from) to where it now stands, its edges on
+// the picture's path, and what it holds laid out again at every size on the
+// way, so the words stay sharp and a page lays itself out as it goes. the time
+// and curve are the picture's (CARD_PICTURE_MS, CARD_PICTURE_EASE): quick to
+// set off and long to settle, with no overshoot, and the shade fades on them
+// too. turned round on its way, it goes back from where it has got to in the
+// time it had spent, as the picture does. on its way nothing else places it
+// (magicPlace) and it stands over the shade (.moving). its strength goes on
+// the same time and curve from what it was drawn at to the one its own rules
+// give it where it lands, which the last frame is left to: full expanded,
+// and beside the card full if it holds the keys and faint if not, the focus
+// having gone back before it sets off (magicSmall). so a faint box shrinks
+// back faint and lands there with nothing left to fade, and one in focus
+// stays full. the keys moving while it is on its way take it to its new
+// strength from where it has got to (magicHold). once it lands it is placed
+// as it always is, a picture from its words shown alone (view.solo) giving
+// way to the words as it lands beside the card. its lines to the card fade
+// on the same time and curve, from how strongly they were drawn as it set
+// off (lines, magicLineStop): out as it expands and in as it comes back
+// (magicLineFade). with reduced motion it does not travel: it fades in where
+// it now stands, quickly (BIG_FADE_MS), and the lines fade with it
+const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;
+function magicMove(from, lines){
+  const s = MB.el.style;
+  if (s.visibility === "hidden") return;
+  if (cardPictureStill(window)){
+    MB.el.animate([{ opacity: 0, offset: 0 }], { duration: BIG_FADE_MS, easing: "ease" });
+    magicLineFade(lines, { duration: BIG_FADE_MS, easing: "ease" });
+    return;
+  }
+  if (!from) return;
+  MB.el.classList.add("moving");
+  const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
+  magicLineFade(lines, time);
+  // no strength in the last frame: the box's own (held or not, .big)
+  const move = MB.move = MB.el.animate([from.at, { left: s.left, top: s.top, width: s.width, height: s.height }], time);
+  move.onfinish = () => {
+    if (MB.move !== move) return;
+    MB.move = null;
+    MB.el.classList.remove("moving");
+    if (!MB.view.big) MB.view.solo(null);
+    magicPlace();
+  };
+}
+// where the box is drawn now, in the stage's pixels, and at what strength,
+// however far a move has got, which stops there (at), and the share of the
+// whole time the next move takes (part): all of it, or for a move turned
+// round the time this one had spent, never under the picture's least
+// (cardPictureTurn). null with reduced motion, where it never travels
+function magicMoveStop(){
+  let at = null;
+  if (!cardPictureStill(window) && MB.el.classList.contains("on")){
+    const cs = getComputedStyle(MB.el);
+    at = { at: { left: cs.left, top: cs.top, width: cs.width, height: cs.height, opacity: cs.opacity }, part: cardPictureTurn(MB.move) };
+  }
+  if (MB.move){ MB.move.cancel(); MB.move = null; }
+  MB.el.classList.remove("moving");
+  return at;
+}
+// the lines to the card on the box's way (magicMove), from strength from, on
+// its time: expanding, the lines it had stay where they were drawn and fade
+// out, and are taken off as they reach nothing, so none is left the frame it
+// is expanded; coming back, the lines just drawn at its place beside the card
+// fade in, to whatever the rise gives them, so they are whole the frame it
+// lands
+function magicLineFade(from, time){
+  const line = MB.line;
+  if (MB.view.big){
+    if (!from) return;
+    line.classList.add("on");
+    const fade = MB.lineFade = line.animate([{ opacity: from }, { opacity: 0 }], { ...time, fill: "forwards" });
+    fade.onfinish = () => { if (MB.lineFade === fade){ magicLineStop(); line.classList.remove("on"); } };
+  } else if (line.classList.contains("on")){
+    const fade = MB.lineFade = line.animate([{ opacity: from }, {}], time);
+    fade.onfinish = () => { if (MB.lineFade === fade) MB.lineFade = null; };
+  }
+}
+// how strongly the lines are drawn now, 0 when they are not, however far a
+// fade of theirs has got, which stops there
+function magicLineStop(){
+  const now = MB.line.classList.contains("on") ? +getComputedStyle(MB.line).opacity : 0;
+  if (MB.lineFade){ MB.lineFade.cancel(); MB.lineFade = null; }
+  return now;
+}
+// the green button: the box expanded, nine tenths of the window, as the
+// owner works in it. it grows out of its place beside the card (magicMove)
+// as the shade fades in, risen and in its held look, and the stage stands
+// over the bar until the shade has faded out again (body.mbup). from: what
+// held the focus as it was asked for, which has it again as the box goes back,
+// and whether the box held the keys then (bigHeld), which it does again
+function magicBig(from){
+  if (!MB.el || !MB.el.classList.contains("on") || MB.view.big) return;
+  MB.bigFrom = from && from !== document.body ? from : null;
+  MB.bigHeld = MB.el.classList.contains("held");
+  const was = magicMoveStop(), lines = magicLineStop();
+  magicRiseStop(); magicRiseSet(1);
+  MB.el.classList.remove("rising");
+  clearTimeout(MB.bigDown);
+  MB.view.expand(true);
+  document.body.classList.add("mbbig", "mbup");
+  queueFatCaret();   // the caret of a field under it goes out (the fat caret)
+  magicPlace();
+  magicMove(was, lines);
+}
+// and back beside its card, shrinking into its place as the shade fades
+// (magicMove), by the button again, Escape, a click on the shade, or the box
+// going; one that does not travel shows its words again at once. the focus
+// goes back before it sets off (magicFocusBack), so it shrinks toward the
+// strength it rests at, held or not, from the first frame
+function magicSmall(){
+  if (!MB.el || !MB.view.big) return;
+  const was = magicMoveStop(), lines = magicLineStop();
+  MB.view.expand(false);
+  document.body.classList.remove("mbbig");
+  clearTimeout(MB.bigDown);
+  // the caret of a field under it comes back where it is once the shade has gone
+  MB.bigDown = setTimeout(() => { document.body.classList.remove("mbup"); queueFatCaret(); }, BIG_MS);
+  magicPlace();
+  magicFocusBack();
+  magicMove(was, lines);
+  if (!MB.move) MB.view.solo(null);
+}
+// the keys back to where they were as the box was expanded. a box that held
+// them then keeps them, wherever in it they are, unless the owner has given
+// them back to the card meanwhile. one that did not gives them back: the focus
+// to what held it, the typing box with its caret and selection as they were,
+// unless the owner has put it somewhere else on the board meanwhile, and the
+// box lets go of them if a click in it or the keys handed them over since
+function magicFocusBack(){
+  const back = MB.bigFrom, held = MB.bigHeld, now = document.activeElement;
+  MB.bigFrom = null; MB.bigHeld = false;
+  if (held) return;
+  if (back && back.isConnected && now !== back && (!now || now === document.body || MB.el.contains(now)) &&
+    !(MB.came && MB.came.ta === back && keysBack(MB.came))) back.focus({ preventScroll: true });
+  if (!MB.el.classList.contains("held")) return;
+  const live = document.activeElement;
+  magicHold(false);
+  if (live && MB.el.contains(live)) live.blur();
+}
+// Escape puts the expanded box back, typed on the board or in its page
+// (hooks.escape), unless something over it holds the keys: the project list,
+// the search, the settings, a page's menu or an open picture, which Escape
+// shuts first. heard after anything on the board that answers Escape, and
+// ahead of the board's own Escape, which would unselect the card
+function magicEscape(){
+  if (!MB.el || !MB.view.big || !boardKeysLive() || projOpen() || searchOpen || p3Zoom || cardPictureShown) return false;
+  magicSmall();
+  return true;
+}
+if (MB.el) addEventListener("keydown", e => {
+  if (e.key !== "Escape" || e.defaultPrevented || e.repeat || imeKey(e)) return;
+  if (magicEscape()){ e.preventDefault(); e.stopImmediatePropagation(); }
+});
 // the card's rectangle on the stage, the fit's edges and the largest box
 // there is room for beside it, or null with no card laid out to stand beside
 function magicRoom(){
@@ -8491,10 +8753,16 @@ if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbon",
 // focusing into the box hands it over; clicking anywhere else, or the focus
 // going into the card to type, hands it back, as magic box 2 takes and gives
 // back the keys (miniHold). the box's held class is all there is to it: the
-// one held stands up on the card's shadow and the other settles
+// one held stands up on the card's shadow and the other settles. on its way
+// to or from its expanded place the box's strength is its move's
+// (magicMove), which would jump to the new one at once: it goes there from
+// where it is over the box's own .2s instead
 function magicHold(inside){
   if (!MB.el) return;
-  MB.el.classList.toggle("held", inside && MB.el.classList.contains("on"));
+  const held = inside && MB.el.classList.contains("on");
+  if (MB.move && held !== MB.el.classList.contains("held"))
+    MB.el.animate([{ opacity: getComputedStyle(MB.el).opacity }, {}], { duration: 200, easing: "ease" });
+  MB.el.classList.toggle("held", held);
   if (!inside) MB.came = null;
 }
 // where the owner is on the card as the box takes the keys, kept while the box
@@ -8545,10 +8813,16 @@ function magicBack(){
   if (live && MB.el.contains(live)) live.blur();
 }
 addEventListener("pointerdown", e => {
-  // a press on the open picture (#picfull) is the picture's: a box picture
-  // opened from the box leaves the box held
+  // a press on the open picture (#picfull) is the picture's, and leaves the
+  // box held or not as it was
   if (e.target.closest?.("#picfull")) return;
   const into = !!MB.el?.contains(e.target);
+  // and one on the box's cross or green button leaves the box held or not as
+  // it was: the card keeps its look while the box sinks away or expands
+  if (into && e.target.closest?.(".mbclose, .mbgrow")) return;
+  // so does one on the dimmed board round the expanded box, which puts it
+  // back held or not as it was expanded (magicFocusBack)
+  if (e.target.closest?.("#mbshade")) return;
   if (into) magicRemember();
   magicHold(into);
 }, true);
@@ -8612,7 +8886,8 @@ addEventListener("keydown", e => {
 // stands right of the card, or left of it, over the ticket list and the clock,
 // when the card's magic box stands on the right or the right has no room for
 // it. it is a second magic box: placed and sized as the box is
-// (MagicBox.place), drawn by the box's view (magicView), on the box's own
+// (MagicBox.place), with its first line lowered level with the card's
+// (pipeLevel), drawn by the box's view (magicView), on the box's own
 // rules, coming, rising and sinking by the box's own steps (boxCome, boxRise,
 // boxSink), and taking the keys as the box does: a click in it, control+option
 // toward it (pipeJump), and control+option+up and down, for which it is the
@@ -8621,13 +8896,15 @@ addEventListener("keydown", e => {
 // goes back into the card. the phone, and the Mac's own phone view, keep one
 // step. it rises and sinks quicker than the box, over PIPE_MS on the box's
 // curve, and dims what it stands for and over to PIPE_DIM (pipeDim). its brace
-// stops PIPE_CLEAR short of the card and of it (pipeBrace)
+// stops PIPE_CLEAR short of the card and of it (pipeBrace), its lines
+// PIPE_STROKE wide, half the box's lines (TWO.width)
 const PIPE_MS = 600, PIPE_DIM = .1, PIPE_CLEAR = 8;
+const PIPE_STROKE = TWO.width / 2;
 const PIPE = { el: document.getElementById("pipebox"), line: document.getElementById("pipeline"),
   ground: document.getElementById("pipeground"), id: null, raw: null, ms: PIPE_MS,
   aside: ["tickets", "clockbox"].map(id => document.getElementById(id)).filter(Boolean), dim: pipeDim,
   dimmed: null, dimAt: { reply: "", aside: "" },
-  side: null, came: null, rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null } };
+  side: null, came: null, top: null, rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null } };
 if (PIPE.el){
   PIPE.view = magicView(PIPE.el, { placed: () => pipePlace() });
   PIPE.body = PIPE.view.body;
@@ -8672,9 +8949,11 @@ function pipeStep(id, words = true){
       el.pipeScroll = null;
     }
   }
-  // the row's box: up while the response is out, down to the row's words when
-  // it goes back in, and down at once when the row is emptied (sent)
-  if (out) rowRise(el, 1);
+  // the row's box: up while the response is out, to the second step or to the
+  // words where they stand under it (rowHigh), so words deleted take it down
+  // with them; sinking from there to the row's words when it goes back in; and
+  // down at once when the row is emptied (sent)
+  if (out){ el.rowHigh = Math.min(el.rowTall || 0, el.rowWords); rowRise(el, 1); }
   else if (!/\S/.test(el.field.text())) rowFlat(el);
   else if (el.rowRise && el.rowRise.t > 0) rowRise(el, -1);
   if (id === shownId) pipeSync();
@@ -8734,7 +9013,9 @@ function rowFlat(el){
   rowBox(el);
 }
 // its height where the rise has got to: from the row's own height under the
-// first step (its words', or the first step's) up to the second. the row's
+// first step (its words', or the first step's) up to the second, or to the
+// words where they stand under it (rowHigh, kept from the last key while the
+// response was out, so a sink starts where the box stood). the row's
 // words keep their foot where it stands as the box changes height: what is
 // out of sight under the row stays under it, so the box opens and closes over
 // the words and never under them. a scrolled row left to itself keeps its
@@ -8750,7 +9031,7 @@ function rowBox(el){
     : row.scrollHeight - row.scrollTop - row.clientHeight;
   let moved = false;
   if (up){
-    const low = Math.min(el.rowFirst, el.rowWords), high = Math.max(low, el.rowTall || 0);
+    const low = Math.min(el.rowFirst, el.rowWords), high = Math.max(low, el.rowHigh || 0);
     const px = (low + (high - low) * riseEase(r.t)).toFixed(2) + "px";
     if (el.rowBoxAt !== px){ el.rowBoxAt = px; el.box.style.setProperty("--row-box", px); moved = true; }
   }
@@ -8865,7 +9146,7 @@ function pipeOff(){
   PIPE.line.classList.remove("on");
   if (PIPE.ground) PIPE.ground.classList.remove("on");
   if (PIPE.id === null) return;
-  PIPE.id = null; PIPE.raw = null; PIPE.side = null; PIPE.came = null;
+  PIPE.id = null; PIPE.raw = null; PIPE.side = null; PIPE.came = null; PIPE.top = null;
   if (PIPE.sized) PIPE.sized.disconnect();
   PIPE.view.clear();
 }
@@ -8903,7 +9184,11 @@ function pipeDim(p = riseEase(PIPE.rise.t)){
 // right has no room for it. a side it took stays its side for as long as it
 // is out, unless the box comes to it or its room goes. with no room either
 // side it is hidden where it is, still out, dimming nothing, and is back when
-// the window gives it the room, as the box is
+// the window gives it the room, as the box is. it stands lower than the box:
+// its first line level with the first line of the card's own copy
+// (pipeLevel), and from there as tall as its words, down to the whole box's
+// foot at most, where a long response scrolls. sinking, it keeps where it
+// stood
 function pipePlace(){
   if (!PIPE.el || !PIPE.el.classList.contains("on")) return;
   PIPE.line.classList.remove("on");
@@ -8919,14 +9204,61 @@ function pipePlace(){
     return;
   }
   PIPE.side = side;
-  const at = MagicBox.place(room.rect, fit, PIPE.view.want(most[side], room.S), side);
+  const want = PIPE.view.want(most[side], room.S);
+  const at = MagicBox.place(room.rect, fit, want, side);
+  const level = pipeLevel(room);
+  if (level){
+    const foot = most[side].top + most[side].height;
+    if (!PIPE.rise.then || PIPE.top == null) PIPE.top = level.top - level.lead;
+    at.top = PIPE.top;
+    at.height = Math.min(want ? want.height : Infinity, foot - at.top);
+  }
   const rect = { left: at.left + "px", top: at.top + "px", width: at.width + "px", height: at.height + "px" };
   Object.assign(PIPE.el.style, rect, { visibility: "" });
   // the patch of the board under it, in its place and shape
   if (PIPE.ground){ Object.assign(PIPE.ground.style, rect); PIPE.ground.classList.add("on"); }
   pipeDim();
-  pipeLine(room.rect, at, side, most[side]);
+  // the brace's top end, the top edge of its top arm, on the tops of its first
+  // line's tall letters
+  pipeLine(room.rect, at, side, most[side], level && level.lead + level.ink + PIPE_STROKE / 2);
   boxRise(PIPE);
+}
+
+// where its words' first line stands, in the stage's pixels: the top of the
+// first line of the card's own copy of the response (the one it dims), as the
+// card lays it out with its answer at its head, as it stood when the response
+// piped out (pipeStep), so it follows what stands over the response and the
+// card's size, and stays where it is while the card's answer scrolls. that
+// line down under the typing box, it stays a line over the typing box. lead:
+// how far under its own top its first line stands, its words at their head;
+// ink: how far under that line's top its tall letters' tops stand (pipeInk),
+// where the brace starts. null for a response with no words in either
+function pipeLevel(room){
+  const el = PIPE.id === null ? null : els[PIPE.id], words = PIPE.part.reply;
+  const first = el && pipeLines(el.reply, 1, true), own = words && pipeLines(words, 1, true);
+  if (!first || !own) return null;
+  const S = room.S, head = first.top + el.replyview.scrollTop * S;
+  const under = el.pendwrap.getBoundingClientRect().top - (first.bottom - first.top);
+  const top = Math.min(under, head);
+  return { top: (top - room.sr.y) / S, lead: (own.top - PIPE.el.getBoundingClientRect().top) / S + PIPE.body.scrollTop,
+    ink: pipeInk(words) };
+}
+// the top of a line's words as they are seen, the tops of its tall letters (an
+// l, a d, a capital), under the top the page lays the line out from: the
+// font's own ascent less theirs, in the type of the first of the words, a
+// heading's or the answer's, measured by a canvas and so in the stage's pixels
+// the type is set in. nothing where no canvas can measure it
+function pipeInk(words){
+  const walk = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+  let t = walk.nextNode();
+  while (t && (!/\S/.test(t.data) || t.parentElement?.closest("button"))) t = walk.nextNode();
+  const cs = getComputedStyle(t ? t.parentElement : words);
+  const pen = PIPE.pen || (PIPE.pen = document.createElement("canvas").getContext("2d"));
+  if (!pen) return 0;
+  pen.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+  const m = pen.measureText("Hdl");
+  if (!(m.fontBoundingBoxAscent > 0 && m.actualBoundingBoxAscent > 0)) return 0;
+  return Math.max(0, m.fontBoundingBoxAscent - m.actualBoundingBoxAscent);
 }
 
 // the brace from the card to it, in the stage's pixels: a { when it stands on
@@ -8937,21 +9269,22 @@ function pipePlace(){
 // and out along its foot arm. the spine stands in the middle of the gap
 // between the card's edge and the response's, and no line touches either: each
 // stops clear short of the edge it points to. the top arm is level with the
-// middle of the response's first line (lead, down from its top), and the foot
-// arm with its foot, in by its corner (round). the two lines toward the card
-// stand a line of the response's words (apart) apart, either side of the
-// point, a set way under the top arm: where the magic box's first line stands
+// tops of the tall letters of the response's first line (lead, down from its
+// top, its own top edge there), and the foot arm with its foot, in by its
+// corner (round). the two lines toward the card stand a line of the
+// response's words (apart) apart, either side of the point, a set way under
+// the top arm: where the magic box's first line stands
 // on the largest box beside this card (TWO), or half way down a response too
 // short for that, and no further apart than half of what is left of the brace.
 // so the upper set keeps its height and the lower stretches with the response.
 // each line is dashed from the corner it leaves, and the spines from the
 // point, each starting half the line's width back so the corners close. a gap
 // with no room on either side of the spine for a clear end and a dash gives null
-function pipeBrace(card, box, side, most, { round = 0, lead = round, apart = TWO.space + TWO.width, clear = 0 } = {}){
+function pipeBrace(card, box, side, most, { round = 0, lead = round, apart = TWO.space + PIPE_STROKE, clear = 0 } = {}){
   const s = side === "left" ? -1 : 1;
   const from = s > 0 ? card.left + card.width : card.left;
   const to = s > 0 ? box.left : box.left + box.width;
-  const spine = (from + to) / 2, w = TWO.width / 2;
+  const spine = (from + to) / 2, w = PIPE_STROKE / 2;
   if (s * (to - from) / 2 < clear + w + TWO.dash) return null;
   const top = box.top + lead, foot = box.top + box.height - round;
   const point = top + Math.min(most.height * TWO.share, (foot - top) / 2);
@@ -8961,22 +9294,21 @@ function pipeBrace(card, box, side, most, { round = 0, lead = round, apart = TWO
   const lower = [[spine + s * w, down, far, down], [spine, down - w, spine, foot], [spine - s * w, foot, near, foot]];
   return { spine, top, point, foot, upper, lower, segments: [...upper, ...lower] };
 }
-function pipeLine(card, box, side, most){
-  // the response's first line, from its top as it stands with its words at
-  // their head, in the stage's pixels as the box is, and one line of its words
-  const words = PIPE.part.reply, S = stageScale || 1;
+function pipeLine(card, box, side, most, lead){
+  // the top arm, at the tops of the tall letters of the response's first line,
+  // down from its top as it stands with its words at their head (pipeLevel),
+  // in the stage's pixels as the box is, and one line of its words
+  const words = PIPE.part.reply;
   const round = parseFloat(getComputedStyle(PIPE.el).borderTopLeftRadius) || 0;
-  const first = words && pipeLines(words, 1, true);
-  const lead = first ? ((first.top + first.bottom) / 2 - PIPE.el.getBoundingClientRect().top) / S + PIPE.body.scrollTop : round;
   const apart = words ? parseFloat(getComputedStyle(words).lineHeight) || 0 : 0;
-  const brace = pipeBrace(card, box, side, most, { round, lead, apart, clear: PIPE_CLEAR });
+  const brace = pipeBrace(card, box, side, most, { round, lead: lead == null ? round : lead, apart, clear: PIPE_CLEAR });
   if (!brace) return;
   // the card's own edge colour, read off the card, as the box's lines are. it is
   // drawn again only when it has moved: each key typed at the second step places it
   const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
   const drawn = '<g>' + brace.segments.map(([x1, y1, x2, y2]) => '<path d="M' + x1.toFixed(2) + ' ' +
     y1.toFixed(2) + 'L' + x2.toFixed(2) + ' ' + y2.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' +
-    TWO.width + '" stroke-linecap="butt" stroke-dasharray="' + TWO.dash + ' ' + TWO.space + '"/>').join("") + '</g>';
+    PIPE_STROKE + '" stroke-linecap="butt" stroke-dasharray="' + TWO.dash + ' ' + TWO.space + '"/>').join("") + '</g>';
   if (drawn !== PIPE.drawn){ PIPE.drawn = drawn; PIPE.line.innerHTML = drawn; }
   PIPE.line.classList.add("on");
 }
@@ -11404,6 +11736,7 @@ function renderMiniCards(state){
       });
       // reading and typing here count for the card as they do on the large one
       readOnCompose(ta, b.id);
+      watchTyping(ta, b.id);
       box.append(sun, dock, arc, x, title, answwrap, reply, sentwrap, compose);
       el = miniEls[b.id] = { box, title, reply, ta, sun, dock, arc, x, field,
                              answwrap, answ: null, answId: null,
@@ -11540,10 +11873,20 @@ function paintTicketPane(pane, pool, view, state, laneSig){
   // to the selected row; only a selection new to this render is revealed
   const selectedBefore = pane.querySelector(".trow.on")?.dataset.id;
   const keepScroll = pane.scrollTop;
+  // the same tickets in the same order while rows are still gliding, which is
+  // how the board's reading of a move lands: a gliding row is kept and only its
+  // face is written anew. a row taken out and put back mid-glide starts over
+  // from where the page last drew it, which trails the screen by as long as the
+  // redraw has run, and the ticket dropped back down before it rose again
+  const kept = [...pane.children];
+  const inPlace = kept.some(r => r.style?.transition) && kept.length === pool.length &&
+                  pool.every((b, i) => kept[i].dataset?.id === b.id);
   const oldPos = {};
-  for (const prev of pane.children) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
-  pane.textContent = "";
-  for (const b of pool){
+  if (!inPlace){
+    for (const prev of kept) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
+    pane.textContent = "";
+  }
+  for (const [i, b] of pool.entries()){
     const s = queueState(b);   // working covers claimed and a worker's job behind it
     // quirks kept: a claimed done row still pulses, and an untouched row
     // falls in with yours or queued by where the ball sits
@@ -11573,24 +11916,32 @@ function paintTicketPane(pane, pool, view, state, laneSig){
     r.appendChild(inner);
     r.dataset.id = b.id;
     // a click on the folded corner unfolds the ticket and leaves the selection
-    // where it is; anywhere else on the row opens the card
-    r.addEventListener("click", e => { if (isTest && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
-    pane.appendChild(r);
+    // where it is; anywhere else on the row opens the card. the fold is read
+    // off the row, since a row kept below may have taken a new face
+    r.addEventListener("click", e => { if (r.classList.contains("testc") && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
+    if (!inPlace){ pane.appendChild(r); continue; }
+    const old = kept[i];
+    if (!old.style.transition){ pane.replaceChild(r, old); continue; }
+    old.className = r.className;
+    old.textContent = "";
+    for (const part of [...r.children]) old.appendChild(part);
   }
   if (!pool.length) pane.appendChild(h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here"));
   pane.scrollTop = keepScroll;   // a rebuild must not throw away where the reader had scrolled
   // surviving rows glide to their new spots, the 220ms rise of the sister
-  // board, instead of teleporting on every re-sort
+  // board, instead of teleporting on every re-sort. the glide moves the row's
+  // translate and leaves its transform to the selected row's lift: moving the
+  // transform took the lift away and dropped the row a pixel as it set off
   for (const row of pane.children){
     const was = row.dataset && oldPos[row.dataset.id];
     if (was == null) continue;
     const dy = was - row.getBoundingClientRect().top;
     if (Math.abs(dy) < 2) continue;
     row.style.transition = "none";
-    row.style.transform = "translateY(" + dy + "px)";
+    row.style.translate = "0 " + dy + "px";
     void row.offsetHeight;
-    row.style.transition = "transform 220ms cubic-bezier(0.25, 1, 0.5, 1)";
-    row.style.transform = "";
+    row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
+    row.style.translate = "";
     row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
   }
   // reveal a newly selected row only in the section on show, never in an
@@ -12209,6 +12560,21 @@ function pipeScrollCard(){
   if (!card || !pipeHeld() || PIPE.id === null) return null;
   return { id: "pipe:" + PIPE.id, owner: card.owner, el: PIPE.part };
 }
+// and while it is out with the keys still on the card, typing in its box, on
+// its title or on the card itself: it is the card's response, so its words
+// scroll by the same motion, pressed from the same places on the card and with
+// the same guards as the card's own copy (responseScrollSource), which stays
+// where it is. the card with its words in the place of the response is one
+// for as long as the card is, so a double tap stands on it
+function pipeScrollTyped(){
+  const card = boardResponseCard();
+  if (!card || typeof PIPE !== "object" || pipeHeld() || !pipeShown() || card.id !== PIPE.id) return null;
+  if (PIPE.typedFor !== card.el){
+    PIPE.typedFor = card.el;
+    PIPE.typed = Object.create(card.el, { replyview: { value: PIPE.body } });
+  }
+  return { id: "pipe:" + PIPE.id, owner: card.owner, el: PIPE.typed };
+}
 // a key typed in an agent's page, which the board never hears from a sealed
 // frame, as magicView hands it over (the page says it, MagicBox.pageDoc): the
 // same three the board's own listeners take for control+s, the chord that
@@ -12387,7 +12753,8 @@ const boardShortcutActions = {
     if (to) setView(to);
   },
   responseScroll(e){
-    responseScrollKey(e, pipeHeld() ? pipeScrollCard : boardMagicHeld() ? boardMagicScrollCard : boardResponseCard);
+    responseScrollKey(e, pipeHeld() ? pipeScrollCard : boardMagicHeld() ? boardMagicScrollCard :
+      pipeScrollTyped() ? pipeScrollTyped : boardResponseCard);
   },
 };
 
@@ -12714,8 +13081,10 @@ function fitStage(){
   stageScale = scale; stageTx = tx; stageTy = ty;
   stage.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
   lastFitW = innerWidth;
-  // slide the window-wide star field so its phase matches the stage's origin
-  document.body.style.backgroundPosition = tx + "px " + (STAGE_BAR + ty) + "px";
+  // slide the window-wide star field so its phase matches the stage's origin,
+  // half a step back so its stars land on the steps (the star field's rule)
+  document.body.style.backgroundPosition =
+    `calc(${tx}px - var(--step) / 2) calc(${STAGE_BAR + ty}px - var(--step) / 2)`;
   applyRespNav();   // show or hide the pan arrow for the current mode and pane
   seatPagePill();   // the stage's foot has moved, and the pill sits against it
   magicSync();      // and the card's magic box follows the card, or goes in the phone view
@@ -12839,9 +13208,13 @@ document.addEventListener("click", e => {
 fitStage();
 
 // every region on the canvas moves: hold Option and drag; positions snap to
-// the star lines and persist per project
-const GRID = 1440 * 0.008;         // the star pitch on the stage
-const onStar = v => Math.round((v - GRID / 2) / GRID) * GRID + GRID / 2;   // nearest star line
+// the star lines and persist per project. a step is half the drawing's star
+// pitch, for finer sizes, so the lines are the drawing's own and one halfway
+// between each two. they are whole steps counted from the first, a step in
+// from the edge, as the old lines were counted, so a place saved on an old
+// line comes back as the very same number
+const GRID = 1440 * 0.008 / 2;     // one step on the stage, half the star pitch
+const onStar = v => Math.round((v - GRID) / GRID) * GRID + GRID;   // nearest star line
 const REGION_SEL = "main, #clockbox, #rail, #tickets, #magic1, #magic2, #magic3, #magic4, #goalbox";
 function regionId(el){ return el.tagName === "MAIN" ? "main" : el.id; }
 // each tab keeps its own layout, and a tab that has never been arranged at all
@@ -13064,8 +13437,8 @@ addEventListener("pointermove", e => {
   if (!dragging) return;
   // the pointer delta is in screen pixels; divide by the stage scale to move the
   // box the right number of stage-local pixels while the stage is scaled down
-  dragging.x = Math.max(GRID / 2, onStar((e.clientX - dragging.dx - dragging.sx) / stageScale));
-  dragging.y = Math.max(GRID / 2, onStar((e.clientY - dragging.dy - dragging.sy) / stageScale));
+  dragging.x = Math.max(GRID, onStar((e.clientX - dragging.dx - dragging.sx) / stageScale));
+  dragging.y = Math.max(GRID, onStar((e.clientY - dragging.dy - dragging.sy) / stageScale));
   dragging.el.style.left = dragging.x + "px";
   dragging.el.style.top = dragging.y + "px";
 });
@@ -13404,7 +13777,7 @@ addEventListener("pointermove", e => {
   if (!sizing) return;
   const s = sizing;
   const dx = (e.clientX - s.px) / stageScale, dy = (e.clientY - s.py) / stageScale;
-  // widths and heights stay whole cells, never under two; a west or north
+  // widths and heights stay whole cells, never under four; a west or north
   // pull moves the origin to a star line and keeps the far edge pinned. the
   // card, the tickets, the spotify box and the clock also stop at their own
   // smallest and largest size (RESIZE_LIMITS in card-logic.js)
@@ -13504,7 +13877,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
 }
 
 // ---- the links between cards ----------------------------------------------
-// the mark on the bar before the speaker opens the links agents have made
+// a mark on the bar (taken off for the release) opens the links agents have made
 // between cards (graph.js), drawn as a graph and as a timeline on a sheet over
 // the board. the sheet's script, its rules and the d3-force it lays the graph
 // out with are fetched the first time it opens, as the folder picker's are; a
@@ -13571,8 +13944,11 @@ function openLinkedCard(id){
   select(id);
   return selectedId === id;
 }
-{
-  const btn = document.getElementById("graphbtn");
+// the bar has no links mark for the release (the sheet's code stays), so
+// nothing opens the sheet unless a mark with this id is put back
+const graphBtn = document.getElementById("graphbtn");
+if (graphBtn){
+  const btn = graphBtn;
   // the bar's glass press (glassPress), as the other circles take it
   const glass = glassPress(btn);
   btn.addEventListener("pointerdown", e => { if (e.button === 0) glass.press(); });
@@ -13798,6 +14174,14 @@ addEventListener("keydown", e => {
   document.body.append(bar, lift);
   const cells = [bar, lift];
   const hide = () => { for (const el of cells) el.classList.remove("on"); };
+  // the magic box expanded over the board (magicBig), on its way there and
+  // back, and until its shade has gone (body.mbup), stands over every field on
+  // the stage but its own, and the block, laid on the page over all of them,
+  // would stand over the box. so a caret in the title or the typing box under
+  // it is not drawn then, and is drawn where it is again once the box is down;
+  // the keys and the field's caret and selection are left as they are
+  const underBox = el => document.body.classList.contains("mbup") &&
+    !!el.closest("#stage") && !(MB.el && MB.el.contains(el));
   // the mirror clones the focused field's text layout so a marker span can
   // stand where the caret is; it stays invisible and out of the layout
   const mirror = document.createElement("div");
@@ -14420,6 +14804,7 @@ addEventListener("keydown", e => {
   function place(){
     raf = 0;
     if (!cur || !cur.isConnected){ cur = null; hide(); return; }
+    if (underBox(cur)){ hide(); return; }
     // the search field's block rides its panel's opening: it is laid again on
     // every frame the panel's transform or opacity is running, so it stands on
     // the field's text spot as the panel moves, and it takes the panel's own

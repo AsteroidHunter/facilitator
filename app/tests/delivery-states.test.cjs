@@ -1,11 +1,12 @@
 // where each sent message stands with the agent, as the board states it to the
 // pages: sent while no agent has confirmed receiving it, delivered once the
 // claim carrying it is confirmed through /ack (or /fresh folds it into such a
-// claim), read once the agent has written back since receiving it (a progress
-// note over its claim, or a note that took it toward the answer still to come),
-// and gone into the reply's own batch once the reply lands. read through a real
-// fixture server on a free port; the suite never touches port 8877. every card
-// and message below is invented.
+// claim), read when a note saved before /note was removed took it toward the
+// answer still to come, and gone into the reply's own batch once the reply
+// lands. /note and /progress, which marked messages read while the agent
+// worked, were removed and are refused. read through a real fixture server on
+// a free port; the suite never touches port 8877. every card and message below
+// is invented.
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 const { spawn } = require("node:child_process");
@@ -14,6 +15,7 @@ const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { saveNotes } = require("./saved-notes.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const ACK_GRACE_S = 1.5;   // ACK_GRACE in this fixture
@@ -52,6 +54,13 @@ async function startServer() {
   }
 }
 
+async function stopServer() {
+  if (child && child.exitCode === null) {
+    child.kill("SIGTERM");
+    await once(child, "exit");
+  }
+}
+
 async function api(route, options = {}) {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
@@ -69,7 +78,7 @@ async function phoneCard(id) {
   return (await api("/m/state")).body.boxes.find(b => b.id === id);
 }
 // what the sent panel is drawn from: the queued words beside where each stands,
-// and what a note has already taken toward the answer
+// and what a saved note has already taken toward the answer
 async function marks(id) {
   const b = await card(id);
   return { texts: b.pendingTexts, states: b.pendingStates, noted: b.notedTexts };
@@ -90,6 +99,9 @@ before(async () => {
   let source = await readFile(path.join(ROOT, "server.py"), "utf8");
   source = patch(source, "PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   source = patch(source, "ACK_GRACE = 90.0", `ACK_GRACE = ${ACK_GRACE_S}`);
+  // these cases are about delivery, not the typing hold (typing-hold.test.cjs),
+  // so a message sent here is free to go out at once
+  source = patch(source, "TYPING_HOLD = 7.0", "TYPING_HOLD = 0.0");
   await writeFile(path.join(app, "server.py"), source);
   require("./fixture-auth.cjs").copyBridgeFiles(app);
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
@@ -114,14 +126,11 @@ before(async () => {
 });
 
 after(async () => {
-  if (child && child.exitCode === null) {
-    child.kill("SIGTERM");
-    await once(child, "exit");
-  }
+  await stopServer();
   if (outer) await rm(outer, { recursive: true, force: true });
 });
 
-test("a message is sent until its claim is confirmed, delivered after, and read once the agent writes back", async () => {
+test("a message is sent until its claim is confirmed, delivered after, and taken by the reply", async () => {
   await post("/send?box=m1", "Invented first message.");
   assert.deepEqual(await marks("m1"), { texts: ["Invented first message."], states: ["sent"], noted: [] },
     "a message nobody has received is not marked sent");
@@ -138,13 +147,14 @@ test("a message is sent until its claim is confirmed, delivered after, and read 
   const fresh = await api("/fresh?owner=facilitator");
   assert.deepEqual(fresh.body.messages, ["Invented second message."]);
   assert.deepEqual((await marks("m1")).states, ["delivered", "delivered"], "a message /fresh handed over is not delivered");
-  // the agent writes back: everything its claim holds is read, and what lands after is not
+  // a stale progress update is refused and marks nothing
   await post("/send?box=m1", "Invented third message.");
-  await post("/progress?box=m1", "Invented progress words.");
-  assert.deepEqual((await marks("m1")).states, ["read", "read", "sent"], "a progress note did not mark its claim read");
+  const refused = await api("/progress?box=m1", { method: "POST", body: "Invented progress words." });
+  assert.equal(refused.status, 400);
+  assert.deepEqual((await marks("m1")).states, ["delivered", "delivered", "sent"],
+    "a refused progress update moved a delivery mark");
   await api("/fresh?owner=facilitator");
-  assert.deepEqual((await marks("m1")).states, ["read", "read", "delivered"],
-    "a message handed over after the progress note was taken for read");
+  assert.deepEqual((await marks("m1")).states, ["delivered", "delivered", "delivered"]);
   // another card of the lane is untouched by this claim
   await post("/send?box=m3", "Invented message on another card.");
   assert.deepEqual((await marks("m3")).states, ["sent"], "a claim on one card marked another card's message");
@@ -162,15 +172,23 @@ test("a message is sent until its claim is confirmed, delivered after, and read 
   await post(`/reply?box=${other.box}`, "Invented answer to the other card.");
 });
 
-test("a note takes what its claim held off the queue as read, and the completed reply takes it", async () => {
+test("a refused note leaves its claim's messages delivered; a saved note's are read, and the completed reply takes them", async () => {
   await post("/send?box=m2", "Invented message a note covers.");
   const got = await claim("notes");
   assert.equal(got.box, "m2");
   await post(`/ack?owner=facilitator&token=${got.ack}`);
   assert.deepEqual((await marks("m2")).states, ["delivered"]);
-  await post("/note?box=m2", "Invented interim note.");
+  const refused = await api("/note?box=m2", { method: "POST", body: "Invented interim note." });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(await marks("m2"), { texts: ["Invented message a note covers."], states: ["delivered"], noted: [] },
+    "a refused note moved the message it was written over");
+  // the same card as a board from before the removal saved it, with the note
+  // having taken that message off the queue toward the answer still to come
+  await stopServer();
+  saveNotes(dataOf(app), "m2", ["Invented interim note."], { took: true });
+  await startServer();
   assert.deepEqual(await marks("m2"), { texts: [], states: [], noted: ["Invented message a note covers."] },
-    "a message a note took is not kept as read for the answer to come");
+    "a message a saved note took is not kept as read for the answer to come");
   // a later message is sent, and handed over by the next claim
   await post("/send?box=m2", "Invented message after the note.");
   assert.deepEqual(await marks("m2"), { texts: ["Invented message after the note."], states: ["sent"],

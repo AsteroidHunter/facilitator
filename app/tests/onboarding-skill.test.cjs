@@ -34,8 +34,12 @@ async function fixture(laneDirs) {
   const source = await fs.readFile(path.join(ROOT, 'server.py'), 'utf8');
   assert.match(source, /PORT = 8877/);
   assert.match(source, /TAILSCALE_APP = "\/Applications\/Tailscale\.app\/Contents\/MacOS\/Tailscale"/);
+  // these cases are about the helper, not the typing hold (typing-hold.test.cjs),
+  // so a message sent here is free to go out at once
+  assert.match(source, /TYPING_HOLD = 7\.0/);
   await fs.writeFile(path.join(app, 'server.py'), source
     .replace('PORT = 8877', "PORT = int(os.environ['FACILITATOR_TEST_PORT'])")
+    .replace('TYPING_HOLD = 7.0', 'TYPING_HOLD = 0.0')
     .replace('TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"',
       `TAILSCALE_APP = ${JSON.stringify(path.join(outer, 'no-real-tailscale'))}`));
   copyBridgeFiles(app);
@@ -151,6 +155,45 @@ test('ambiguous paths ask for a project, and occupied lanes do not start a dupli
     assert.equal(ambiguous.status, 'ambiguous');
     assert.deepEqual(ambiguous.matches, ['also-garden', 'garden']);
     assert.equal((await f.run(f.project, 'inspect', '--board', 'garden')).owner, 'garden');
+  } finally { await f.close(); }
+});
+
+// the person's first name: the first word of the profile's name as typed,
+// read the way the board reads the name, and nothing else of the profile
+test('inspect gives the first word of the profile name, and no name for none', async () => {
+  const f = await fixture();
+  const profile = path.join(dataOf(f.app), 'profile.json');
+  const others = { email: 'owner@example.invalid', email_yes: true, work: 'garden notes', time_zone: 'Europe/Madrid' };
+  const inspect = async fields => {
+    await fs.writeFile(profile, JSON.stringify({ ...others, ...fields }));
+    return f.run(f.project, 'inspect');
+  };
+  try {
+    assert.equal((await f.run(f.project, 'inspect')).name, 'Fixture');
+    for (const [name, first] of [['Ada', 'Ada'], ['Ada Lovelace', 'Ada'], ['  ada  ', 'ada'],
+      ['María José García', 'María'], ['Ада Лавлейс', 'Ада'], ['Ada\tLovelace\n', 'Ada']]) {
+      const said = await inspect({ name });
+      assert.deepEqual(Object.keys(said), ['status', 'owner', 'port', 'runbook', 'name'], name);
+      assert.equal(said.name, first, name);
+    }
+    // what the board reads as no name: none, blank, not text, a control
+    // character, past 200 characters
+    for (const fields of [{}, { name: '' }, { name: '   ' }, { name: null }, { name: 42 }, { name: 'A\u0007da' },
+      { name: 'A'.repeat(201) }]) {
+      const said = await inspect(fields);
+      assert.equal(said.status, 'ready');
+      assert.deepEqual(Object.keys(said), ['status', 'owner', 'port', 'runbook'], JSON.stringify(fields));
+    }
+    await fs.rm(profile);
+    assert.deepEqual(Object.keys(await f.run(f.project, 'inspect')), ['status', 'owner', 'port', 'runbook']);
+    // a lane already held still names the person beside the runbook
+    await inspect({ name: 'Ada Lovelace' });
+    assert.equal((await post(f, '/send?box=m1', 'First message')).status, 200);
+    assert.equal((await f.run(f.project, 'wait', '--owner', 'garden', '--timeout', '1')).status, 'claim');
+    const held = await f.run(f.project, 'inspect');
+    assert.equal(held.status, 'claim_held');
+    assert.equal(held.name, 'Ada');
+    assert.doesNotMatch(JSON.stringify(held), /Lovelace|owner@example|garden notes|Madrid/);
   } finally { await f.close(); }
 });
 
@@ -287,4 +330,14 @@ test('the skill and the RUNBOOK loop state the 7 minute listen and no longer the
     assert.match(line, /[?&]timeout=420&/);
   }
   assert.doesNotMatch(runbook, /timeout=50\b/);
+});
+
+test('the RUNBOOK says once, in its reply rules, to call the person by the name given at joining', async () => {
+  const runbook = await fs.readFile(path.join(ROOT, 'RUNBOOK.md'), 'utf8');
+  const sentence = 'Call the person by the name you were given when you joined; when you were given none, use no name.';
+  assert.equal(runbook.split(sentence).length, 2);
+  assert.ok(runbook.split('\n## Replies\n')[1].split('\n## ')[0].includes(`\n- ${sentence}\n`));
+  assert.doesNotMatch(runbook, /\{name\}/);
+  const skill = await fs.readFile(path.join(ROOT, '../.agents/skills/facilitator/SKILL.md'), 'utf8');
+  assert.match(skill, /Its JSON result names the lane, port, and absolute `runbook` path, and carries the person's first name in `name` when their profile holds one\./);
 });

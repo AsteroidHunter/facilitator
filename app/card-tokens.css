@@ -1239,8 +1239,8 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    dissolving as the ticket list's do, and clicking into it moves no shadow.
    a line across its bar, the ticket list's own, parts the bar from what the
    box holds. each page dresses its box itself: the board gives it the card's
-   white face, edge line and shadow, with no line under the bar, in
-   index.html (#magicbox), and the phone the same in m.html (#mbface). the bar stands at the box's top on the
+   white face, edge line and shadow, with the card bar's line in place of this
+   one, in index.html (#magicbox), and the phone the same in m.html (#mbface). the bar stands at the box's top on the
    board, in a portrait window too, and at its foot on the phone, where m.html
    puts it after what the box holds and turns the far edge's white over */
 .magicbox{display:flex; flex-direction:column; overflow:hidden;
@@ -1261,9 +1261,9 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
   --mb-x:17px; --mb-gap:6.5px; --mb-bar:calc(var(--mb-x) + 2 * var(--mb-gap)); --mb-air:8px; --mb-fade:22px; --mb-lead:6px;
   /* --mb-round is the corner the page gives the box, twice the card's 7px: the
      bar and what the box holds are rounded to it too, inside the edge line, so
-     nothing of theirs pokes out of a corner. --mb-pink is the cross's circle,
-     a soft red */
-  --mb-round:14px; --mb-pink:#FF7A72}
+     nothing of theirs pokes out of a corner. --mb-green is the expand button's
+     circle, a soft green beside the cross's soft red, --mb-pink */
+  --mb-round:14px; --mb-green:#8AD6A0; --mb-pink:#FF7A72}
 /* its bar: nothing of its own but the line along its foot, the edge it
    shares with what the box holds, which dissolves as it goes under it (the
    fuzz, below).
@@ -1289,6 +1289,21 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .magicbox .mbclose:focus-visible{outline:2px solid var(--line); outline-offset:1px}
 .magicbox .mbclose svg{width:var(--bar-mark); height:var(--bar-mark)}
 .magicbox .mbclose::after{content:""; position:absolute; inset:-8px}
+/* at the bar's other end, the cross turned over: one green button that
+   expands the box over the dimmed board and puts it back (view.expand,
+   card-logic.js), with the cross's seat, gap, ink, shade and reach, standing
+   as far in from the box's left side as the cross does from its right. its
+   mark is the expand mark while the box is at its size and the reduce mark
+   while it is expanded. a page that cannot lift the box over everything
+   leaves it out (hidden) */
+.magicbox .mbgrow{position:relative; flex:none; display:grid; place-items:center; margin-right:auto;
+  width:var(--mb-x); height:var(--mb-x); padding:0; border:none; border-radius:50%;
+  background:var(--mb-green); color:#1e1e1e; cursor:pointer}
+.magicbox .mbgrow[hidden]{display:none}
+.magicbox .mbgrow:hover, .magicbox .mbgrow:active{background:color-mix(in srgb, #000 var(--press), var(--mb-green))}
+.magicbox .mbgrow:focus-visible{outline:2px solid var(--line); outline-offset:1px}
+.magicbox .mbgrow svg{width:var(--bar-mark); height:var(--bar-mark)}
+.magicbox .mbgrow::after{content:""; position:absolute; inset:-8px}
 /* what it holds stops short of the far edge by --mb-air, so nothing runs to
    it; a picture is the exception, which fills its box to the edge in its own
    shape. words that scroll dissolve at both ends of their scroll as
@@ -1341,6 +1356,26 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    site fills the body edge to edge on its own white */
 .magicbox .mbimg{display:block; width:100%; height:100%; object-fit:contain}
 .magicbox .mbframe{display:block; width:100%; height:100%; border:0; background:var(--card)}
+/* expanded, the box keeps its size whatever it holds: a picture stands in its
+   middle on the box's white, as large as fits and still never past its own
+   size, and words, a page or a site are laid out again at the box's width.
+   so too on its way back (.moving), so a small picture shrinks with the box
+   from where it stood and never jumps out to fill it first */
+.magicbox:is(.big, .moving) .mbimg{object-fit:scale-down}
+/* expanded, its picture zooms and moves where it stands (magicView): moved by
+   a transform from its top left corner, cut to the body, and picking no
+   words, dragging nothing out and bringing no callout of its own. fitted it
+   wears the plain pointer, since a click no longer opens anything; zoomed, the
+   hand that moves it, closed while it is dragged. a picture from the words
+   shown alone (.alone) stands edge to edge as an image box's own does, the
+   words hidden under it at their scroll, and no fade at its ends */
+.magicbox .mbimg{transform-origin:0 0}
+.magicbox:is(.big, .moving) .mbbody:is([data-kind="image"], .alone){overflow:hidden}
+.magicbox.big .mbimg{cursor:default; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-user-drag:none}
+.magicbox.big .mbimg.zoomed{cursor:grab}
+.magicbox.big .mbimg.dragging{cursor:grabbing}
+.magicbox .mbbody.alone{margin:0; -webkit-mask-image:none; mask-image:none}
+.magicbox .mbbody.alone > .mbtext{display:none}
 /* the clear cover over a page or a site while the pointer is not over the box
    (the board's magicPointer): the pointer lands on it, so the board knows it
    came, and it comes off at once, before any click */
@@ -1369,11 +1404,21 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    desktop's picture panel zoom does it. it stands over everything either page
    draws and under the link menu */
 :is(.reply, .answmsg).cardmd img.shot:not([id^="magic"] *){cursor:zoom-in}
-.magicbox :is(.mbimg, .mbtext.cardmd img.shot){cursor:zoom-in}
+/* a magic box's pictures wear it too, where a click expands the box to show
+   them (magicView): its own picture only beside its card, since expanded it
+   zooms in place (.magicbox.big .mbimg) */
+.magicbox:not(.big) .mbimg, .magicbox .mbtext.cardmd img.shot{cursor:zoom-in}
 .picfull-from{visibility:hidden}
 #picfull{display:none; position:fixed; inset:0; z-index:9000;
   cursor:zoom-out; -webkit-tap-highlight-color:transparent}
 #picfull.on{display:block}
+/* opened from the phone's expanded magic box it stands in the top layer over
+   it (cardTopLayer), where the browser's own look for such a layer is set
+   aside, so it is drawn as it always is. its parts are placed from its edges,
+   so the browser's own spacing inside it moves none of them */
+#picfull[popover], .app-link-menu[popover]{margin:0; color:inherit}
+#picfull[popover]{width:auto; height:auto; border:0; overflow:visible; background:none}
+.app-link-menu[popover]{right:auto; bottom:auto}
 /* the fingers' pinches, pans and double taps on it are the picture's, and never
    the page's. it declares no touch-action of its own: the phone's touch-action
    stays manipulation everywhere (tests/phone-page-zoom.test.cjs), and the

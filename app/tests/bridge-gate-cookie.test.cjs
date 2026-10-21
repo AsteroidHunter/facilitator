@@ -59,8 +59,12 @@ before(async () => {
   const app = path.join(outer, "app");
   fs.mkdirSync(app);
   const source = fs.readFileSync(path.join(ROOT, "server.py"), "utf8");
-  const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
-  assert.notEqual(patched, source, "test server port was not patched");
+  const ported = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
+  assert.notEqual(ported, source, "test server port was not patched");
+  // these cases are about the gate, not the typing hold (typing-hold.test.cjs),
+  // so a message sent here is free to go out at once
+  const patched = ported.replace("TYPING_HOLD = 7.0", "TYPING_HOLD = 0.0");
+  assert.notEqual(patched, ported, "test server typing hold was not patched");
   fs.writeFileSync(path.join(app, "server.py"), patched);
   copyBridgeFiles(app);
   for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "card-markdown.js", "card-tokens.css",
@@ -299,4 +303,19 @@ test("same-origin, typed-address and header-less GETs of the same routes still w
     }
   }
   assert.equal(refusals().lines.length, before, "an allowed GET wrote a refusal line");
+});
+
+test("a typing report through the phone's door is a write of its own page, as a send is", async () => {
+  const card = JSON.parse((await write("/create", "fixture")).text).id;
+  const route = `/typing?box=${card}`;
+  const before = board();
+  assert.equal((await request(fixture.bridge, route, "POST", null, { Origin: fixture.origin })).status, 401);
+  for (const extra of [{ Origin: "https://other.example" }, { Origin: `http://127.0.0.1:${fixture.port}` },
+    { Origin: "null" }, {}]) {
+    const answer = await request(fixture.bridge, route, "POST", null, { ...fixture.cookie, ...extra });
+    assert.equal(answer.status, 403, JSON.stringify(extra));
+    assert.match(answer.text, /origin refused/);
+  }
+  assert.equal((await write(route)).status, 200);
+  assert.equal(board(), before, "a typing report changed the board file");
 });

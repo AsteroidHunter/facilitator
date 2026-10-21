@@ -79,6 +79,10 @@ before(async () => {
   let src = await readFile(path.join(ROOT, "server.py"), "utf8");
   src = src.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.ok(src.includes("FACILITATOR_TEST_PORT"), "port rebind anchor");
+  // these cases are about agent names, not the typing hold
+  // (typing-hold.test.cjs), so a message sent here is free to go out at once
+  src = src.replace("TYPING_HOLD = 7.0", "TYPING_HOLD = 0.0");
+  assert.ok(src.includes("TYPING_HOLD = 0.0"), "typing hold anchor");
   await writeFile(path.join(fixtureDir, "server.py"), src);
   require(path.join(ROOT, "tests", "fixture-auth.cjs")).copyBridgeFiles(fixtureDir);
   await copyFile(path.join(ROOT, "m-manifest.json"), path.join(fixtureDir, "m-manifest.json"));
@@ -113,17 +117,20 @@ test("each card keeps its own agent when the lane's listener changes", async () 
   assert.equal((await boxOf(second)).agent, "sonnet");
 });
 
-test("a name that says no class stays as given, and a progress note changes nothing", async () => {
+test("a name that says no class stays as given, and work going on changes nothing until the reply", async () => {
   const id = await ask("Plain card");
   const wait = await (await fetch(`${origin}/wait?owner=facilitator&timeout=3&agent=claude-code`)).json();
   assert.equal(wait.box, id);
   assert.equal((await post("/ack?owner=facilitator&token=" + encodeURIComponent(wait.ack))).status, 200);
-  assert.equal((await post("/note?box=" + id, "working on it")).status, 200);
-  assert.equal((await boxOf(id)).agent, "", "a note is not a reply");
+  assert.equal((await post("/working?box=" + id + "&v=1")).status, 200);
+  // progress updates were removed: a stale one is refused and credits nobody
+  assert.equal((await post("/progress?box=" + id, "working on it")).status, 400);
+  assert.equal((await boxOf(id)).agent, "", "work going on is not a reply");
   // another agent arrives on the lane before the reply lands: the claim's agent is credited
   await fetch(`${origin}/wait?owner=facilitator&timeout=1&agent=astra`);
   assert.equal((await post("/reply?box=" + id, "done now")).status, 200);
   assert.equal((await boxOf(id)).agent, "claude-code");
+  assert.equal((await post("/working?box=" + id + "&v=0")).status, 200);
 });
 
 test("the agent a card names survives a restart", async () => {

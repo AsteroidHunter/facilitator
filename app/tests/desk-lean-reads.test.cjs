@@ -11,8 +11,8 @@
 // between the two readings; they are checked to be close. Three fixture
 // patches: DESK_KEPT is cut to four, and card m1 and the reading itself carry
 // the words of a probe file while it exists, which is a card and a field
-// reading two ways at one revision with no save between, as a heartbeat going
-// quiet does it. No browser, and port 8877 is never touched.
+// reading two ways at one revision with no save between, as the clock alone
+// can do it. No browser, and port 8877 is never touched.
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 const v8 = require("node:v8");
@@ -35,6 +35,9 @@ before(async () => {
     state,
     extraPatches: [
       ["DESK_KEPT = 32", `DESK_KEPT = ${KEPT}`],
+      // these cases are about lean reads, not the typing hold
+      // (typing-hold.test.cjs), so a message sent here is free to go out at once
+      ["TYPING_HOLD = 7.0", "TYPING_HOLD = 0.0"],
       [`                "queuePos": qpos.get(b["id"], 0),\n`,
        `                "queuePos": qpos.get(b["id"], 0),\n` +
        `                **({"probe": (HERE / "probe.txt").read_text()} if b["id"] == "m1" and (HERE / "probe.txt").exists() else {}),\n`],

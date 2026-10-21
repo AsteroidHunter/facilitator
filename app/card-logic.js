@@ -169,6 +169,7 @@ function installCardPageGuard(win = window){
     }
     if (!url) status.textContent = "This link is not a web address.";
     shown.appendChild(status); doc.body.appendChild(shown);
+    cardTopLayer(shown, link);
     const rect = link.getBoundingClientRect();
     const x = e.clientX || rect.left, y = e.clientY || rect.bottom;
     shown.style.left = Math.max(8, Math.min(x, win.innerWidth - shown.offsetWidth - 8)) + "px";
@@ -186,31 +187,36 @@ function installCardPageGuard(win = window){
   function activate(e){
     const link = linkFor(e);
     if (!link){
-      // the picture an image box shows has no menu: a plain click opens it once
-      // the box is selected, and any other press is left as it was
+      // the picture an image box shows has no menu: a plain click expands the
+      // box once it is selected, and any other press is left as it was. so is
+      // every press on the picture of a box already expanded, where it zooms
+      // (magicView)
       const shown = plainClick(e) ? boxImage(e.target) : null;
-      if (!shown || !boxSelected(shown)) return;
+      if (!shown || !boxSelected(shown) || shown.closest(".magicbox.big")) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      openCardPicture(shown, null);
+      if (!magicBoxPicture(shown, pressedFrom)) openCardPicture(shown, null);
       return;
     }
     if (downloads.has(link)) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (held === link && e.type === "click"){ held = null; return; }
     if (plainClick(e) && cardPicture(link)){
-      // the click that selects a markdown box is only that: no viewer, no menu
+      // the click that selects a markdown box is only that: no box expanded, no menu
       if (!boxSelected(link)) return;
-      // a picture in a magic box leaves the focus where the click in the box put it
-      if (openCardPicture(link, link.closest(".magicbox") ? null : pressedFrom)) return;
+      // a picture in a magic box expands the box to show it alone; one that
+      // cannot leaves the focus where the click in the box put it
+      const box = link.closest(".magicbox");
+      if (box && magicBoxPicture(link, pressedFrom)) return;
+      if (openCardPicture(link, box ? null : pressedFrom)) return;
     }
     show(link, e);
   }
   // the Mac board's box is selected (held) by a press in it, which the board
   // takes after this guard has heard it, so the press records what the box was
   // as it came down: the first click on a picture is the box being selected, the
-  // next one opens it. the phone's box has no selected state, so its pictures
-  // open on the first tap, as the card's do. a click with no press before it
-  // (the keys, a script) reads the box as it stands
+  // next one expands it. the phone's box has no selected state, so a tap on its
+  // pictures expands it at once, as a card's opens on the first tap. a click
+  // with no press before it (the keys, a script) reads the box as it stands
   function boxSelected(picture){
     const box = picture.closest(".magicbox"), press = pressedBox;
     pressedBox = null;
@@ -294,11 +300,13 @@ function installCardPageGuard(win = window){
 // click goes from fitted to twice at that point and back. at its fitted size a
 // tap or a click puts it back, once the moment for a second tap has passed;
 // zoomed, it takes Escape. the picture a card's magic box shows (an image box)
-// and the pictures in a markdown box open the same way, on both pages, and the
-// box keeps its hold on the keys through it. on the Mac board that is once the
-// box is selected: the click that selects it does not open the picture. a page
-// an agent made in the box has its own pictures, which are its own; the other
-// boxes beside the card keep the menu for theirs
+// and the pictures in a markdown box are not opened here: the click expands
+// the box itself, where the picture zooms and moves the same way
+// (magicBoxPicture, magicView), on both pages. on the Mac board that is once
+// the box is selected: the click that selects it does not expand it. where the
+// box cannot expand (a phone browser without the top layer) its picture opens
+// here as before. a page an agent made in the box has its own pictures, which
+// are its own; the other boxes beside the card keep the menu for theirs
 const CARD_PICTURES = ".reply.cardmd img.shot, .answmsg.cardmd img.shot, .magicbox .mbtext.cardmd img.shot";
 const BOX_PICTURE = ".magicbox .mbimg";
 const CARD_PICTURE_MS = 300;
@@ -334,6 +342,14 @@ function cardPicture(target){
 // the picture an image box shows, or null
 function boxImage(target){
   return target?.closest?.(BOX_PICTURE) || null;
+}
+// a picture in a card's magic box, clicked or tapped open: the box expands to
+// show it, where it zooms (its view's picture, magicView). back: what had
+// focus before the press, which has it again as the box goes back. false for
+// a picture that has not drawn, or a box that cannot expand
+function magicBoxPicture(img, back){
+  const view = img.closest(".magicbox")?._view;
+  return !!view && !!img.complete && !!img.naturalWidth && view.picture(img, back);
 }
 // where a picture w by h stands in the box: as large as it fits at its own
 // shape, never past CARD_PICTURE_MOST times its size, and centred
@@ -387,6 +403,14 @@ function cardPictureOver(from, to){
     (from.w / to.w) + ", " + (from.h / to.h) + ")";
 }
 const cardPictureStill = win => !!win.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+// the share of CARD_PICTURE_MS a motion takes that sets off back from where
+// `going`, a motion still on its way, has got to: the time it had spent
+// getting there, and never under .4 of the whole. one with nothing on its way
+// takes the whole time. the magic box turns round the same way (index.html,
+// m.html)
+function cardPictureTurn(going){
+  return going && going.playState === "running" ? Math.min(1, Math.max(0.4, (going.currentTime || 0) / CARD_PICTURE_MS)) : 1;
+}
 const cardPictureZoomed = z => z.at.w > z.to.w + 0.5;
 // the copy at r, kept in the room: across and down, a picture smaller than the
 // room stands centred in it, and a larger one never brings an edge in past the
@@ -536,6 +560,26 @@ function cardPictureLayer(doc){
   return layer;
 }
 
+// the phone's magic box stands expanded in the browser's top layer, over
+// everything else on the page (m.html, phoneMagicBig). a layer opened from
+// inside it, a link's menu, goes up there too, over it, and comes down again
+// as it shuts. from anywhere else, and on the Mac, whose box is never there,
+// nothing changes
+function cardTopLayer(layer, from){
+  const box = from?.closest?.(".magicbox.big");
+  if (!box || typeof layer.showPopover !== "function") return;
+  let up = false;
+  try { up = box.matches(":popover-open"); } catch (e) {}
+  if (!up) return;
+  layer.setAttribute("popover", "manual");
+  layer.showPopover();
+}
+function cardTopLayerOff(layer){
+  if (!layer.hasAttribute("popover")) return;
+  try { layer.hidePopover(); } catch (e) {}
+  layer.removeAttribute("popover");
+}
+
 // back is what had focus before the press that opened it, given back on close.
 // answers false for a picture that has not drawn, which has nothing to show
 function openCardPicture(img, back){
@@ -549,6 +593,7 @@ function openCardPicture(img, back){
   const from = cardPictureRect(img), seen = from && cardPictureSeen(img);
   layer.appendChild(big);
   layer.classList.add("on");
+  cardTopLayer(layer, img);
   const to = cardPictureFit(img.naturalWidth, img.naturalHeight, cardPictureBox(layer));
   cardPicturePlace(big, to);
   img.classList.add("picfull-from");
@@ -597,8 +642,7 @@ function closeCardPicture(){
   const cs = win.getComputedStyle(z.big);
   const start = { transform: cs.transform, clipPath: cs.clipPath && cs.clipPath !== "none" ? cs.clipPath : CARD_PICTURE_WHOLE, opacity: cs.opacity };
   const dim = win.getComputedStyle(z.veil).opacity;
-  const part = z.grow && z.grow === z.opening && z.grow.playState === "running"
-    ? Math.max(0.4, (z.grow.currentTime || 0) / CARD_PICTURE_MS) : 1;
+  const part = cardPictureTurn(z.grow === z.opening ? z.grow : null);
   const still = cardPictureStill(win);
   const timing = { duration: still ? 0 : CARD_PICTURE_MS * part, easing: CARD_PICTURE_EASE, fill: "both" };
   z.grow?.cancel(); z.dim.cancel();
@@ -609,6 +653,7 @@ function closeCardPicture(){
     z.big.remove(); z.dim.cancel();
     z.img.classList.remove("picfull-from");
     z.layer.classList.remove("on");
+    cardTopLayerOff(z.layer);
     cardPictureShown = null;
   };
   // landed, the card's own picture is shown under the copy, which fades off it,
@@ -2390,26 +2435,29 @@ function pickInRow(state, owner){
 
 // ---- resizing a box on the board --------------------------------------------------
 // the smallest and largest a box may be dragged to, in whole grid cells (one
-// cell is the star pitch, 11.52 stage pixels; the stage is 125 by 78 cells).
-// the conversation card starts at 46 by 63, the ticket list at 31 by 37, the
-// spotify box at about 24 by 12 and the clock sizes itself to about 18 by 9.
-// a box not named here keeps the plain two-cell floor and no ceiling. these are
-// starting numbers, meant to be tuned
+// cell is a step, 5.76 stage pixels, half the star pitch; the stage is 250 by
+// 156 cells). the conversation card starts at 90 by 133, the ticket list at 63
+// by 89, the spotify box at about 49 by 22 and the clock at 38 by 18 (the
+// layout mock's, m1330). a box not named here keeps the plain four-cell floor
+// and no ceiling. these are starting numbers, meant to be tuned, and the same
+// sizes they were in the old 11.52 cells, so every one is the old number doubled
 const RESIZE_LIMITS = {
-  main:     { minW: 30, maxW: 70, minH: 40, maxH: 76 },   // the conversation card
-  tickets:  { minW: 22, maxW: 46, minH: 16, maxH: 63 },   // no taller than the card starts
-  magic1:   { minW: 16, maxW: 40, minH: 8,  maxH: 24 },   // the spotify box
-  clockbox: { minW: 14, maxW: 34, minH: 7,  maxH: 16 },
+  main:     { minW: 60, maxW: 140, minH: 80, maxH: 152 },   // the conversation card
+  tickets:  { minW: 44, maxW: 92,  minH: 32, maxH: 126 },   // no taller than the card starts
+  magic1:   { minW: 32, maxW: 80,  minH: 16, maxH: 48 },    // the spotify box
+  clockbox: { minW: 28, maxW: 68,  minH: 14, maxH: 32 },
 };
 // one step of an edge-handle drag, as pure arithmetic: s is the box when the
 // grab began (left, top, w, h and the snapped far edges right and bottom, all
 // in stage pixels), dir the handle ("nw", "e" and so on), dx and dy the pull.
 // sizes stay whole cells; a west or north pull moves the origin to a star line
 // and keeps the far edge pinned. only the axes the handle pulls are held to the
-// limits, so a saved size outside them stays put until that edge is dragged
+// limits, so a saved size outside them stays put until that edge is dragged.
+// the star lines are whole cells counted from the first one, a cell in from
+// the stage's edge, as onStar in index.html counts them
 function clampResize(s, dir, dx, dy, grid, lim){
-  const onStar = v => Math.round((v - grid / 2) / grid) * grid + grid / 2;
-  const floor = 2 * grid;
+  const onStar = v => Math.round((v - grid) / grid) * grid + grid;
+  const floor = 4 * grid;
   const minW = Math.max(floor, lim ? lim.minW * grid : 0), maxW = lim ? lim.maxW * grid : Infinity;
   const minH = Math.max(floor, lim ? lim.minH * grid : 0), maxH = lim ? lim.maxH * grid : Infinity;
   const out = {};
@@ -2418,11 +2466,11 @@ function clampResize(s, dir, dx, dy, grid, lim){
   if (dir.includes("e")) w = Math.min(maxW, Math.max(minW, Math.round((s.w + dx) / grid) * grid));
   if (dir.includes("s")) h = Math.min(maxH, Math.max(minH, Math.round((s.h + dy) / grid) * grid));
   if (dir.includes("w")){
-    out.left = Math.min(Math.max(grid / 2, s.right - maxW, onStar(s.left + dx)), s.right - minW);
+    out.left = Math.min(Math.max(grid, s.right - maxW, onStar(s.left + dx)), s.right - minW);
     w = s.right - out.left;
   }
   if (dir.includes("n")){
-    out.top = Math.min(Math.max(grid / 2, s.bottom - maxH, onStar(s.top + dy)), s.bottom - minH);
+    out.top = Math.min(Math.max(grid, s.bottom - maxH, onStar(s.top + dy)), s.bottom - minH);
     h = s.bottom - out.top;
   }
   out.w = w; out.h = h;
@@ -4733,40 +4781,38 @@ function dropSent(el){
 // MERGE_OUT_MS and fall the same way. the send's flight is 650ms and the
 // earlier messages glide in 340ms; the merge is longer than either, since what
 // it shows is a change of shape the eye has to follow, not a thing arriving:
-// the drops meet and are one over the first third or so, the joined body
-// rights itself and the narrower one flows out over the merge's first four
-// fifths, and the joined bubble's copy comes up over the last. from the moment
-// the later bubble matches to the moment it is one, 1.3s.
-// the fall, drawn as two drops of that size, one falling onto the other, the
-// way drops meet (how drops meet, below): the earlier bubble falls straight
-// down from rest, keeping its height (sentDropFall); the later bubble stands
-// where it is. as the earlier one nears, its foot and the later one's head
-// swell toward each other, the swells touch near a point in the middle of the
-// side they share, a thin neck stands there and widens to the whole side, fast
-// at first, the gap on either side of it closing from the neck outward, and
-// the earlier drop is drawn into the later one (sentDropSwallow), its words
-// with it to their place and never past it, the waist this leaves filling in
-// as its foot sinks into the later bubble. the joined body's head dips a
-// little past its place and rights itself, a little less each time
-// (sentDropWobble), settling into one rounded bubble that never parts on the
-// way, and the narrower one flows out to the wider's width. the four outer
-// corners keep the bubbles' own round on every frame
-// (sentMergeShape). the outline is drawn on every frame as one clip path over
-// a plain grey face (sentGooPath), the smooth union of the two rounded boxes
-// and the neck, so it is exactly the two boxes on the first frame and exactly
-// the joined bubble on the last. no blur, filter or mask: a blur and threshold
-// is what costs a phone's frames, and would soften the words. the words ride
-// on copies of the two bubbles (sentSnapshot) to their places in the joined
-// one, which is already laid out, hidden, under them, and a copy of the joined
-// bubble comes up over the last fifth, so a merge that ends past its
-// preview's cut dissolves the new words into the cut and brings its arrow in
-// rather than switching to it
+// the earlier bubble falls over the merge's first four fifths and the joint
+// settles over the last. from the moment the later bubble matches to the
+// moment it is one, 1.3s.
+// the fall: the earlier bubble moves straight down, keeping its height, on a
+// curve with no speed at its start and none at its landing, and nothing past
+// it (FALL_EASE); the later bubble stands where it is. as the earlier one
+// nears, its foot and the later one's head each bulge toward the other, the
+// bulges meet in the middle of the side they share, a neck forms there and
+// widens to the whole side as the foot sinks into the later bubble, the
+// narrower one flows out to the wider's width, and the joint settles into
+// one rounded bubble with nothing over or under it. the outline is drawn on every
+// frame as one clip path over a plain grey face (sentGooPath), the smooth union
+// of the two rounded boxes, so it is exactly the two boxes on the first frame
+// and exactly the joined bubble on the last. no blur, filter or mask: a blur
+// and threshold is what costs a phone's frames. the words ride on copies of
+// the two bubbles (sentSnapshot) to their places in the joined one, which is
+// already laid out, hidden, under them, and a copy of the joined bubble comes
+// up over the last fifth, so a merge that ends past its preview's cut
+// dissolves the new words into the cut and brings its arrow in rather than
+// switching to it
 const MERGE_OUT_MS = 300;
 const MERGE_IN_MS = 400;    // MARK_IN_MS, the sheet's --answ-come
 const MERGE_MS = 1000;
-// the narrower one has flowed out, and the joined body has stilled, by the end
-// of the first four fifths; the joined bubble's copy comes up over the last
+// the earlier bubble falls over the first four fifths, and the joint settles
+// over the last
 const MERGE_TRAVEL = .8;
+// how far it has fallen: from no speed, so it sets off softly, to no speed at
+// its landing, which it never passes (both handles stay inside the unit box).
+// a tenth of the way down at 143ms and half way at 281ms, where the curve
+// below is at 211ms and 370ms, so the fall is seen to start as the word goes
+const FALL_EASE = [.4, 0, .2, 1];
+const FALL_CURVE = sentCurve(FALL_EASE);
 // the curve two bubbles came together on before the earlier one fell: slow to
 // start and long to settle, with nothing past the end. the tab joint in
 // index.html runs its own join on it
@@ -4948,11 +4994,10 @@ function sentMerge(el, run){
   // the joined bubble is laid out up from the later one's foot, so the later
   // bubble stands where it is: its box ends where it starts, flowed out to the
   // joined bubble's width. the earlier one falls until its head is the joined
-  // bubble's head, keeping its own height, and the neck fills whatever stands
-  // between its foot and the later one's head, so the joint is gone once it
-  // has landed (sentMergeShape)
+  // bubble's head, its foot sunk into the later one by a corner each way past
+  // that one's own head, so the joint is gone once it has landed
   const L1 = { left:0, top:Math.max(0, Math.min(L0.top, H - 2 * r)), right:W, bottom:H };
-  const U1 = { left:0, top:0, right:W, bottom:Math.min(H, U0.bottom - U0.top) };
+  const U1 = { left:0, top:0, right:W, bottom:Math.min(H, Math.max(U0.bottom - U0.top, L1.top + 2 * r)) };
   const aStart = { x:U0.left, y:U0.top };
   const aEnd = { x:x(aTo.left) - (aFrom.left - A.left) / s.x, y:y(aTo.top) - (aFrom.top - A.top) / s.y };
   // words the cut will hide stay where they stood and fade as the earlier
@@ -5017,13 +5062,12 @@ function sentMerge(el, run){
   const spec = { U0, L0, U1, L1, r };
   const mix = (p, q, f) => p + (q - p) * f;
   const put = t => {
-    const { U, L, N, k, bow, ey, ew, sunk, slide } = sentMergeShape(spec, t);
-    face.style.clipPath = 'path("' + sentGooPath(U, L, r, k, bow, ext, N) + '")';
+    const { U, L, k, bow, ey, ew, sunk } = sentMergeShape(spec, t);
+    face.style.clipPath = 'path("' + sentGooPath(U, L, r, k, bow, ext) + '")';
     const ay = mix(aStart.y, aEnd.y, ey);
     aWords.style.transform = "translate(" + mix(aStart.x, aEnd.x, ew) + "px," + ay + "px)";
-    // the later words keep their line until the earlier drop touches them, then
-    // slide to their place more gently than the drop is drawn in
-    bWords.style.transform = "translate(" + mix(bStart.x, bEnd.x, ew) + "px," + mix(bStart.y, bEnd.y, slide) + "px)";
+    // the later words keep their line until the earlier bubble lands on them
+    bWords.style.transform = "translate(" + mix(bStart.x, bEnd.x, ew) + "px," + mix(bStart.y, bEnd.y, sunk) + "px)";
     // later words the joined bubble's cut hides go as the earlier foot sinks over
     // them, and are not drawn under it, where its arrow passes
     if (hidden){
@@ -5031,7 +5075,7 @@ function sentMerge(el, run){
       bWords.style.clipPath = "inset(" + Math.max(0, U.bottom - bStart.y) + "px 0 0 0)";
     }
     if (foot){
-      foot.place(L, slide);
+      foot.place(L, sunk);
       if (aClip) foot.under(aClip, ay + aCut);
     }
     if (mark) mark.style.top = L.bottom + "px";
@@ -5046,14 +5090,16 @@ function sentMerge(el, run){
       if (el.sentRoom) el.sentRoom();
     }
   };
-  // the bubbles the merge moves glide down with the fall, the way the words fall
-  const lands = sentMergePlan(spec).lands;
+  // the bubbles the merge moves glide down with the fall, on its own curve
   for (const { node, rect } of around){
     if (!sentMotionVisible(node) || typeof node.animate !== "function") continue;
     const after = node.getBoundingClientRect(), scale = sentScale(node, after);
     const dx = (rect.left - after.left) / scale.x, dy = (rect.top - after.top) / scale.y;
     if (Math.abs(dx) <= .5 && Math.abs(dy) <= .5) continue;
-    run.shifts.push(sentGlide(node, dx, dy, ms => sentMergeShape(spec, ms / MERGE_MS).ey, lands));
+    const transform = getComputedStyle(node).transform || "none";
+    run.shifts.push(node.animate(
+      [{ transform:"translate(" + dx + "px," + dy + "px) " + (transform === "none" ? "" : transform) }, { transform }],
+      { duration:MERGE_MS * MERGE_TRAVEL, easing:"cubic-bezier(" + FALL_EASE.join(",") + ")" }));
   }
   put(0);   // the two bubbles as they stood, before any frame
   const t0 = performance.now();
@@ -5165,21 +5211,16 @@ function sentMergeLand(el){
 // ---- a column falling together -----------------------------------------------------------
 // three or more bubbles side by side standing in one place do not join two at
 // a time (the owner's word): once the word under each has gone they all let go
-// at the same moment and fall together, from rest on the same steady pull and
-// held to the same steady speed by drag (sentDropFall), so while they all fall
-// they keep the room between them. the bubble at the foot stands where it is,
-// as the later bubble of a pair does, and each bubble over it meets what stands
-// under it as two drops meet (how drops meet, below): the one just above the
-// foot first, its own swells touching, its own neck widening, drawn in and
-// giving the joined body its own dip, and then each one above in turn, from
-// the foot up. a drop drawn in goes quicker than the ones above fall, so a gap
-// opens over it and the next one falls across it to a fresh touch: each join
-// is seen on its own, a beat apart, rather than the column running down into
-// the joined bubble in one motion, which is what it did when the bubbles fell
-// as blocks, ever faster, and landed a few frames apart. a drop keeps its own
-// width while it falls and flows out to the joined width as it touches, at the
-// owner's gentler pace (COLUMN_FLOW_MS). each lands with its head at the
-// joined bubble's head. the outline is each neighbouring pair's own
+// at the same moment and fall the way stacked blocks dropped together fall.
+// each falls from rest on the same steady pull (COLUMN_PULL), so while they all
+// fall they keep the room between them; the bubble at the foot stands where it
+// is, as the later bubble of a pair does, and the one just above it lands on it
+// first; each one above lands on the one below a moment later, the moments
+// coming closer as the ones higher up have gathered more speed, so the column
+// settles from the foot up. each lands with its head at the joined bubble's
+// head and stops there, as a dropped block stops, and its joint with what it
+// landed on settles over COLUMN_SETTLE_MS, as a pair's joint does over the
+// last fifth of its merge. the outline is each neighbouring pair's own
 // (sentGooPath), on a grey face of its own, the faces together their union.
 // the words ride on copies of the bubbles. the top bubble's go to the joined
 // bubble's head. those of a bubble in the middle land there with it and are
@@ -5187,21 +5228,13 @@ function sentMergeLand(el){
 // joined bubble, or, where its cut hides them, faded out from the moment their
 // bubble touches what it lands on, so no two messages ever stand at the joined
 // head together. the foot's go as a pair's later words do, as the one over
-// it sinks onto them (in a column its words are always under the cut). the
-// joined bubble's copy comes up once every drop has flowed out and the body is
-// still. two bubbles keep the pair's fall (sentMerge)
-// a column so tall its top would take longer than this to land falls faster,
-// but never faster than COLUMN_DRIFT_MOST, so even a very tall column's joins
-// come a beat apart, about a ninth of a second for one-line bubbles
-const COLUMN_LONGEST_MS = 1500;
-const COLUMN_DRIFT_MOST = .75;
-// the joined bubble's copy comes up over the column's last COLUMN_SETTLE_MS
+// it sinks onto them (in a column its words are always under the cut). the joined
+// bubble's copy comes up once the top one has landed. two bubbles keep the
+// pair's fall (sentMerge)
+const COLUMN_PULL = 1.25e-3;      // px per ms, per ms, in the joined bubble's own px
+// a column so tall its top would take longer than this falls on a harder pull instead
+const COLUMN_LONGEST_MS = 900;
 const COLUMN_SETTLE_MS = 200;
-// a drop flows out to the joined width over this long, the pair's own pace, no
-// faster than 2.2 of the way a second, from COLUMN_FLOW_LEAD_MS before its
-// touch, as a pair's narrower one sets off a little before the two touch
-const COLUMN_FLOW_MS = 700;
-const COLUMN_FLOW_LEAD_MS = 100;
 // the bubbles from the i-th down that stand where it stands
 function sentColumnOf(panels, i){
   const stands = sentStands(panels[i].sentMsgs);
@@ -5309,7 +5342,7 @@ function sentColumnMerge(el, run){
     return { x:x(R.left) - offset(i).x, y:y(R.top) + pad - offset(i).y };
   });
   const plan = sentColumnPlan(B0, W, H, r);
-  const { falls, end } = plan;
+  const { falls, last, end } = plan;
   // the layer
   const layer = document.createElement("div");
   layer.className = "sentgoo";
@@ -5373,21 +5406,20 @@ function sentColumnMerge(el, run){
     const state = sentColumnShape(plan, ms);
     state.boxes.forEach((box, i) => {
       if (i < n - 1) faces[i].style.clipPath = 'path("' +
-        sentGooPath(box, state.boxes[i + 1], r, state.joints[i].k, state.joints[i].bow, ext, state.joints[i].N) + '")';
+        sentGooPath(box, state.boxes[i + 1], r, state.joints[i].k, state.joints[i].bow, ext) + '")';
     });
-    if (still) still.place(state.boxes[n - 1], state.joints[n - 2].slide);
+    if (still) still.place(state.boxes[n - 1], state.joints[n - 2].sunk);
     words.forEach((holderOf, i) => {
       const start = B0[i], home = homes[i];
-      // touched by the one above, and sunk over by it
-      const over = i ? state.joints[i - 1].slide : 0, sunk = i ? state.joints[i - 1].sunk : 0;
+      // sunk onto it by the one above, and its share of its own fall
+      const over = i ? state.joints[i - 1].sunk : 0;
       let at, strength = 1;
       if (i === n - 1){
         const to = home || { x:start.left, y:start.top };
         at = { x:mix(start.left, to.x, state.ewFoot), y:mix(start.top, to.y, over) };
-        // words the joined cut hides go as the one over them sinks over them, and
-        // are not drawn under it
+        // words the joined cut hides are not drawn under the one sinking over them
         if (!home){
-          strength = 1 - sunk;
+          strength = 1 - over;
           holderOf.style.clipPath = "inset(" + Math.max(0, state.boxes[n - 2].bottom - at.y) + "px 0 0 0)";
         }
       } else {
@@ -5395,14 +5427,15 @@ function sentColumnMerge(el, run){
         const down = { x:mix(start.left, landed[i].x, fall.ew), y:mix(start.top, landed[i].y, fall.share) };
         at = down;
         if (i){
-          // a middle bubble's words leave the joined head before the one above
-          // touches, so its words never pass over them on their way in: to their
-          // own place in the joined bubble, or, where its cut hides them, gone,
-          // both from their own touch
+          // a middle bubble's words leave the joined head before the one above lands
+          // there: to their own place in the joined bubble from their own landing,
+          // or, where its cut hides them, gone from their own touch
           const mine = falls[i], above = falls[i - 1];
-          const clear = sentSmooth((ms - mine.touch) / Math.max(1, above.touch - mine.touch));
-          if (home) at = { x:mix(down.x, home.x, clear), y:mix(down.y, home.y, clear) };
-          else strength = 1 - clear;
+          const clear = from => sentSmooth((ms - from) / Math.max(1, above.lands - from));
+          if (home){
+            const go = clear(mine.lands);
+            at = { x:mix(down.x, home.x, go), y:mix(down.y, home.y, go) };
+          } else strength = 1 - clear(mine.touch);
         }
       }
       holderOf.style.transform = "translate(" + at.x + "px," + at.y + "px)";
@@ -5410,7 +5443,7 @@ function sentColumnMerge(el, run){
       if (clips[i]) still.under(clips[i], at.y + cuts[i]);
     });
     if (mark) mark.style.top = state.boxes[n - 1].bottom + "px";
-    joined.style.opacity = String(sentSmooth((ms - end) / COLUMN_SETTLE_MS + 1));
+    joined.style.opacity = String(sentSmooth((ms - last) / COLUMN_SETTLE_MS));
     const left = Math.min(0, rise * (1 - state.joints[0].share));
     floor.style.top = left + "px";
     floor.style.height = -left + "px";
@@ -5420,14 +5453,16 @@ function sentColumnMerge(el, run){
       if (el.sentRoom) el.sentRoom();
     }
   };
-  // the bubbles above the column come down with its top one, the way it falls
-  const top = falls[0];
+  // the bubbles above the column come down with its top one, on the same pull
   for (const { node, rect } of around){
     if (!sentMotionVisible(node) || typeof node.animate !== "function") continue;
     const now = node.getBoundingClientRect(), scale = sentScale(node, now);
     const dx = (rect.left - now.left) / scale.x, dy = (rect.top - now.top) / scale.y;
     if (Math.abs(dx) <= .5 && Math.abs(dy) <= .5) continue;
-    run.shifts.push(sentGlide(node, dx, dy, ms => top.drop > 0 ? sentDropAt(top, ms, plan.drift) / top.drop : 1, top.lands));
+    const transform = getComputedStyle(node).transform || "none";
+    run.shifts.push(node.animate(
+      [{ transform:"translate(" + dx + "px," + dy + "px) " + (transform === "none" ? "" : transform) }, { transform }],
+      { duration:falls[0].lands, easing:"cubic-bezier(" + COLUMN_EASE.join(",") + ")" }));
   }
   put(0);   // the bubbles as they stood, before any frame
   const t0 = performance.now();
@@ -5442,319 +5477,113 @@ function sentColumnMerge(el, run){
   };
   run.raf = requestAnimationFrame(step);
 }
+// a fall from rest on a steady pull, as a css curve: the distance is the square
+// of the time, exactly
+const COLUMN_EASE = [1 / 3, 0, 2 / 3, 1 / 3];
 // the column's fall worked out once, from where its bubbles stand (B0, top to
 // foot, in the joined bubble's own px) and the joined bubble's width, height
 // and corner. the foot stands, flowed out to the joined width; each bubble
-// over it falls from rest until it touches what stands under it, the foot or
-// the drop under it as that one stands at the moment, and is then drawn in
-// until its head is the joined head, the one landing on the foot sunk into it
-// by a corner each way past the foot's head, as a pair's is. worked from the
-// foot up, since each falls onto the one under it as that one is drawn in and
-// dips. for each: its drop, the room under it, the box it ends as (U1), the
-// moment it touches, how it is drawn in, the moment it lands and its neck's
-// length (sentDropMeet); and the kicks each gives the joined body, which dips
-// and rights itself (sentColumnWobble). drift is the speed the drops are held
-// to, faster for a column so tall its top would take longer than
-// COLUMN_LONGEST_MS, up to COLUMN_DRIFT_MOST. last is when the top one lands,
-// end when every drop has flowed out, the body is still and the joined
-// bubble's copy has come up
+// over it falls from rest until its head is the joined head, the one landing
+// on the foot sunk into it by a corner each way past the foot's head, as a
+// pair's is. for each: its drop, the room under it, where its foot meets what
+// it lands on (under: the foot's head, or the joined head the one under it
+// has landed at), the box it ends as (U1), the moment it lands and the moment
+// its foot touches. last is when the top one lands, end when it has settled
 function sentColumnPlan(B0, W, H, r){
   const n = B0.length, L0 = B0[n - 1];
   const L1 = { left:0, top:Math.max(0, Math.min(L0.top, H - 2 * r)), right:W, bottom:H };
   const falls = B0.slice(0, -1).map((U0, i) => {
-    const onFoot = i === n - 2, tall = U0.bottom - U0.top, under = B0[i + 1];
-    const scale = sentDropScale(Math.min(tall, under.bottom - under.top) / 2);
-    return { U0, tall, drop:Math.max(0, -U0.top), gap:Math.max(0, under.top - U0.bottom),
-      S:DROP_SWALLOW_MS * scale, neckMs:DROP_NECK_MS * scale,
+    const onFoot = i === n - 2, tall = U0.bottom - U0.top;
+    return { U0, tall, drop:Math.max(0, -U0.top), gap:Math.max(0, B0[i + 1].top - U0.bottom),
+      under:onFoot ? L0.top : 0,
       U1:{ left:0, top:0, right:W, bottom:Math.min(H, Math.max(tall, (onFoot ? L1.top : 0) + 2 * r)) } };
   });
   const longest = Math.max(1, ...falls.map(f => f.drop));
-  let drift = DROP_DRIFT;
-  if (sentDropFallTime(longest, drift) > COLUMN_LONGEST_MS){
-    let lo = drift, hi = 20 * drift;
-    for (let i = 0; i < 40; i++){ drift = (lo + hi) / 2; if (sentDropFallTime(longest, drift) > COLUMN_LONGEST_MS) lo = drift; else hi = drift; }
-    drift = Math.min(hi, COLUMN_DRIFT_MOST);
+  const pull = Math.max(COLUMN_PULL, 2 * longest / (COLUMN_LONGEST_MS * COLUMN_LONGEST_MS));
+  const after = d => Math.sqrt(2 * Math.max(0, d) / pull);   // ms to fall d from rest
+  for (const f of falls){
+    f.lands = after(f.drop);
+    f.touch = Math.min(f.lands, after(f.under - f.tall - f.U0.top));
   }
-  const plan = { falls, L0, L1, W, r, drift, period:DROP_WOBBLE_MS * sentDropScale(H / 2), kicks:[] };
-  for (let i = n - 2; i >= 0; i--){
-    const f = falls[i], below = i < n - 2 ? falls[i + 1] : null;
-    const drawn = sentDropMeet(f, ms => below ? sentColumnHead(plan, below, ms) : L0.top, drift);
-    plan.kicks.push({ at:f.touch + f.S / 2, by:Math.min(r / 3, DROP_DIP * drawn) });
-  }
-  plan.last = Math.max(...falls.map(f => f.lands));
-  // the body is still once its wobble stays under a third of a pixel
-  let still = 0;
-  for (let ms = Math.max(...plan.kicks.map(kick => kick.at)); ms < plan.last + 3000; ms += 4)
-    if (Math.abs(sentColumnWobble(plan, ms)) >= 1 / 3) still = ms;
-  const flowed = Math.max(...falls.map(f => f.touch)) - COLUMN_FLOW_LEAD_MS + COLUMN_FLOW_MS;
-  plan.end = Math.max(plan.last, still, flowed) + COLUMN_SETTLE_MS;
-  return plan;
-}
-// the joined body's dip at ms, its head below its place: each drop drawn in
-// kicks it, half way through being drawn in, by as much as it brings, and each
-// kick's wobble dies away on the body's own period. never more than a third of
-// a corner, however the kicks fall together
-function sentColumnWobble(plan, ms){
-  let dip = 0;
-  for (const kick of plan.kicks) dip += kick.by * sentDropWobble(ms - kick.at, plan.period);
-  return Math.max(-plan.r / 3, Math.min(plan.r / 3, dip));
-}
-// the head of one drop of the column at ms, as what falls onto it sees it: its
-// fall and how far it has been drawn in, and the body's dip once it has joined it
-function sentColumnHead(plan, f, ms){
-  return f.U0.top + sentDropAt(f, ms, plan.drift) + sentColumnWobble(plan, ms) * sentSmooth((ms - f.touch) / Math.max(1, f.S));
+  const last = Math.max(...falls.map(f => f.lands));
+  return { falls, L0, L1, W, r, pull, last, end:last + COLUMN_SETTLE_MS };
 }
 // the column at ms into its fall. for each bubble over the foot: its box, how
-// far its words have fallen as a share of its drop (share), how far it has
-// flowed out to the joined width (ew, from its touch), how far its foot has
-// sunk into what it landed on (sunk, as it is drawn in), how far the words it
-// touches have slid (slide), and its joint with what is under it: the swells as
-// the room between them closes (bow), the neck from the touch (N) and the
-// meniscus reaching across as they meet (k), let go over the column's last
-// COLUMN_SETTLE_MS, as a pair's are (sentMergeShape). the foot flows out from
-// the first touch. dip is the joined body's
-function sentColumnShape(plan, ms){
-  const { falls, L0, L1, r, drift, end } = plan;
+// far it has fallen as a share of its drop (share), how far it has flowed out
+// to the joined width (ew, whole by its landing), how far its foot has sunk
+// into what it landed on (sunk: from the touch to the end of its settling),
+// and its joint with what is
+// under it, bulging as the room between them closes (bow) and reaching across
+// as they meet (k), let go as it settles, as a pair's are (sentMergeShape).
+// the foot flows out as the one landing on it falls and settles
+function sentColumnShape({ falls, L0, L1, r, pull }, ms){
   const mix = (p, q, f) => p + (q - p) * f;
-  const letgo = sentSmooth((ms - end) / COLUMN_SETTLE_MS + 1);
-  const dip = sentColumnWobble(plan, ms) * (1 - letgo);
   const boxes = [], joints = [];
   for (const f of falls){
-    const fallen = sentDropAt(f, ms, drift);
-    const sunk = ms < f.touch ? 0 : f.S ? sentDropSwallow((ms - f.touch) / f.S, f.m0) : 1;
-    const ew = sentSmooth((ms - f.touch + COLUMN_FLOW_LEAD_MS) / COLUMN_FLOW_MS);
+    const fallen = ms >= f.lands ? f.drop : Math.min(f.drop, .5 * pull * ms * ms);
+    const sunk = sentSmooth((ms - f.touch) / (f.lands - f.touch + COLUMN_SETTLE_MS));
+    // flowed out by its landing, so the top one's words stand in their joined place
+    // before the joined bubble's copy comes up over them, as a pair's do
+    const ew = sentSmooth(ms / Math.max(1, f.lands));
     const top = f.U0.top + fallen;
-    boxes.push({ left:mix(f.U0.left, f.U1.left, ew), right:mix(f.U0.right, f.U1.right, ew),
-      top:top + dip * sentSmooth((ms - f.touch) / Math.max(1, f.S)),
+    boxes.push({ left:mix(f.U0.left, f.U1.left, ew), right:mix(f.U0.right, f.U1.right, ew), top,
       bottom:top + f.tall + (f.U1.bottom - f.U1.top - f.tall) * sunk });
-    joints.push({ share:f.drop > 0 ? fallen / f.drop : 1, ew, sunk, slide:sentSmooth((ms - f.touch) / MERGE_SLIDE_MS) });
+    joints.push({ share:f.drop > 0 ? fallen / f.drop : 1, ew, sunk, settle:sentSmooth((ms - f.lands) / COLUMN_SETTLE_MS) });
   }
   const onFoot = falls[falls.length - 1], footSunk = joints[joints.length - 1].sunk;
-  const ewFoot = sentSmooth((ms - onFoot.touch + COLUMN_FLOW_LEAD_MS) / COLUMN_FLOW_MS);
+  const ewFoot = sentSmooth(ms / (onFoot.lands + COLUMN_SETTLE_MS));
   boxes.push({ left:mix(L0.left, L1.left, ewFoot), right:mix(L0.right, L1.right, ewFoot),
     top:mix(L0.top, L1.top, footSunk), bottom:mix(L0.bottom, L1.bottom, footSunk) });
   falls.forEach((f, i) => {
-    const U = boxes[i], L = boxes[i + 1], joint = joints[i];
-    const neck = ms < f.touch ? 0 : sentNeck((ms - f.touch) / f.neckMs);
-    joint.bow = sentSwell(f.gap, L.top - U.bottom, ms >= f.touch) * (1 - letgo);
-    joint.k = 1.5 * r * sentSmooth(neck / .5) * (1 - letgo);
-    joint.N = neck > 0 ? sentNeckBox(U, L, r, neck) : null;
+    const room = Math.max(0, boxes[i + 1].top - (boxes[i].top + f.tall));
+    const near = f.gap > 0 ? 1 - Math.min(1, room / f.gap) : 1;
+    const bulge = Math.max(4, .3 * f.gap), reach = Math.max(1.5 * r, 1.65 * f.gap);
+    joints[i].bow = bulge * sentSmooth(near / .8) * (1 - sentSmooth(joints[i].sunk / .55));
+    joints[i].k = reach * sentSmooth((near - .45) / .5) * (1 - joints[i].settle);
   });
-  return { boxes, joints, ewFoot, dip };
+  return { boxes, joints, ewFoot };
 }
 
-// ---- how drops meet ------------------------------------------------------------------------
-// one drop meeting another, for a pair and for every joint of a column alike,
-// as high speed footage of drops coalescing shows it and the physics of it has
-// it. a drop falls from rest on a steady pull, and the drag on it holds it to a
-// steady speed (sentDropFall): it goes (v * v / g) ln cosh(g t / v) in t, a fall
-// from rest at first and a steady drift after. as two drops near, their facing
-// sides swell toward each other and touch near a point (sentSwell); a thin neck
-// forms there and widens very fast, fastest at the touch, as a liquid bridge
-// does (sentNeck), and the drop is drawn into the one under it, quicker than
-// it fell (sentDropSwallow). the joined body overshoots, its head dipping past
-// its place, and rights itself in a wobble that dies away (sentDropWobble),
-// the outline smooth throughout.
-// these drops are thicker than water, which would throw a droplet back up as
-// it joined: they never part, and the wobble dies within a period or two. how
-// long a drop takes goes as its own time does, which grows with its size to
-// the power one and a half, so a small drop joins faster than a big one
-// (sentDropScale), held between 0.8 and 1.5 times a one-line bubble's so
-// neither end drags. all in the joined bubble's own px
-const DROP_PULL = 1.25e-3;     // px per ms, per ms
-const DROP_DRIFT = .5;         // px per ms: the steady speed drag holds a drop to
-const DROP_SIZE = 28;          // a one-line bubble's half height: the drop the times below are for
-const DROP_NECK_MS = 130;      // the neck, from a point to the whole side
-const DROP_SWALLOW_MS = 110;   // drawn in, from the touch to its place
-const DROP_EAGER = 2.5;        // the fastest a drop drawn in sets off, as a share of its mean speed
-const DROP_WOBBLE_MS = 260;    // the joined body's own period
-const DROP_DAMP = .35;         // the wobble's damping, a share of what would stop it dead
-const DROP_DIP = .12;          // the dip, a share of how far the drop is drawn in, at most a third of a corner
-function sentDropScale(size){
-  return Math.max(.8, Math.min(1.5, Math.pow(Math.max(0, size) / DROP_SIZE, 1.5)));
-}
-// how far a drop let go at rest has fallen at ms, and how fast it is going
-function sentDropFall(ms, drift = DROP_DRIFT){
-  if (!(ms > 0)) return 0;
-  const x = DROP_PULL * ms / drift;
-  return drift * drift / DROP_PULL * (x + Math.log1p(Math.exp(-2 * x)) - Math.LN2);
-}
-function sentDropSpeed(ms, drift = DROP_DRIFT){
-  return ms > 0 ? drift * Math.tanh(DROP_PULL * ms / drift) : 0;
-}
-// and how long it takes to fall d
-function sentDropFallTime(d, drift = DROP_DRIFT){
-  if (!(d > 0)) return 0;
-  const e = d * DROP_PULL / (drift * drift);
-  return drift / DROP_PULL * (e + Math.log(1 + Math.sqrt(1 - Math.exp(-2 * e))));
-}
-// the share of the way a drop drawn in has gone, u from its touch (0) to its
-// place (1): setting off at m0 times its mean speed, the speed it fell at, and
-// coming to rest at its place without passing it (m0 at most 3)
-function sentDropSwallow(u, m0){
-  const f = Math.max(0, Math.min(1, u));
-  return m0 * f * (1 - f) * (1 - f) + f * f * (3 - 2 * f);
-}
-// the joined body's head, past its place, ms after a kick: down first, back up
-// over its place a little less, and so on, on the body's own period, the first
-// dip 1. a damped spring, as a joined drop's own shape swings and settles
-const sentWobbles = new Map();
-function sentDropWobble(ms, period){
-  if (!(ms > 0) || !(period > 0)) return 0;
-  let w = sentWobbles.get(period);
-  if (!w){
-    const wd = 2 * Math.PI / period, decay = DROP_DAMP * wd / Math.sqrt(1 - DROP_DAMP * DROP_DAMP);
-    const peak = Math.atan(wd / decay) / wd;
-    sentWobbles.set(period, w = { wd, decay, peak, top:Math.sin(wd * peak) });
-  }
-  return Math.exp(-w.decay * (ms - w.peak)) * Math.sin(w.wd * ms) / w.top;
-}
-// the neck's share of the side the two share, from the touch (x 0) to the
-// whole side (x 1): fastest at the touch and slower as it fills, as a liquid
-// bridge widens. a real one goes as the square root of the time, half the side
-// in the first frame here, which reads as a pop rather than a neck; this one is
-// a quarter of the side a frame in, and eases into the side's ends
-function sentNeck(x){
-  const f = Math.max(0, Math.min(1, x));
-  return 1 - (1 - f) * (1 - f);
-}
-// the neck at that share: a box in the middle of the side U and L share, its
-// ends inside both faces
-function sentNeckBox(U, L, r, neck){
-  const left = Math.max(U.left, L.left), right = Math.min(U.right, L.right);
-  const middle = (left + right) / 2, half = Math.max(0, right - left) / 2 * neck;
-  const a = U.bottom - r, b = L.top + r;
-  return { left:middle - half, right:middle + half, top:Math.min(a, b), bottom:Math.max(a, b) };
-}
-// how far the faces of two drops swell toward each other, gap apart at first
-// and room apart now: growing as the room closes, until the two touch with a
-// fifth of the gap left on either side (MERGE_TOUCH); once touched, giving way
-// as the faces meet, slower than the room closes, so the touch runs out along
-// the side to its ends as the gap narrows to nothing and no flat slit is left.
-// a drop drawn in before its swells have met keeps them growing until they do
-function sentSwell(gap, room, touched){
-  const reach = gap * (1 - MERGE_TOUCH), bulge = reach / 2;
-  const grow = gap > reach ? sentSmooth((gap - Math.max(0, room)) / (gap - reach)) : 1;
-  if (!touched) return bulge * grow;
-  return reach > 0 ? bulge * Math.min(grow, Math.sqrt(Math.max(0, Math.min(1, room / reach)))) : 0;
-}
-// when a falling drop f touches what stands under it, whose head is under(ms):
-// once the room between them has closed to the swells' reach, or sooner where
-// it would reach its place first, since a drop drawn in comes to rest there
-// without passing it. sets the touch, how far it has fallen then (from), how
-// it is drawn in (S, m0) and when it lands, and answers how far it is drawn.
-// one with no way to fall has its foot let down over the same S all the same
-function sentDropMeet(f, under, drift){
-  const reach = f.gap * (1 - MERGE_TOUCH);
-  const met = at => {
-    const fallen = sentDropFall(at, drift);
-    return f.drop - fallen <= sentDropSpeed(at, drift) * f.S / DROP_EAGER || under(at) - (f.U0.bottom + fallen) <= reach;
-  };
-  // four ms at a time, then the ms
-  let at = 0;
-  while (at < 20000 && !met(at)) at += 4;
-  if (at) for (let back = at - 3; back < at; back++) if (met(back)){ at = back; break; }
-  f.touch = at;
-  f.from = Math.min(f.drop, sentDropFall(at, drift));
-  const left = f.drop - f.from;
-  f.m0 = left > .5 ? Math.min(DROP_EAGER, sentDropSpeed(at, drift) * f.S / left) : 0;
-  f.lands = f.touch + f.S;
-  return Math.max(0, left);
-}
-// how far a drop's words have fallen at ms: free until the touch, then drawn in
-function sentDropAt(f, ms, drift){
-  if (ms < f.touch) return Math.min(f.drop, sentDropFall(ms, drift));
-  if (!f.S || ms >= f.lands) return f.drop;
-  return f.from + (f.drop - f.from) * sentDropSwallow((ms - f.touch) / f.S, f.m0);
-}
-// a bubble a merge moves, gliding from dx, dy away to where it stands, the way
-// share goes from 0 to 1 over ms: a keyframe a frame apart, joined straight
-function sentGlide(node, dx, dy, share, ms){
-  const transform = getComputedStyle(node).transform || "none";
-  const own = transform === "none" ? "" : " " + transform;
-  const steps = Math.max(1, Math.ceil(ms / SENT_FRAME_MS));
-  const keys = [];
-  for (let i = 0; i <= steps; i++){
-    const left = 1 - share(ms * i / steps);
-    keys.push({ offset:i / steps, transform:"translate(" + dx * left + "px," + dy * left + "px)" + own });
-  }
-  return node.animate(keys, { duration:Math.max(1, ms), easing:"linear" });
-}
-
-// the two bubbles at one moment t (0 to 1) of their merge, drawn as two drops
-// of that size, the earlier falling onto the later and the two running into one
-// body that never parts (how drops meet, above). U is the earlier box falling
-// from where it stood (U0) to the joined bubble's head (U1), L the later box
-// standing where it stood (L0, which L1 keeps but for its width). the earlier
-// box falls at its own height (fall, and ey its share of the way), and its
-// words with it, until the swells touch; a thin neck (N) stands where they
-// touched and widens across the whole side, its sides running into the two
-// faces on concave curves that reach k (the meniscus), the swells going into
-// it, and the earlier drop is drawn in, its foot sinking into the later drop
-// (sunk, 0 at the touch and 1 on landing), its words landing in their place and
-// passing nothing. the later words slide to theirs more gently (slide). the
-// head, which carries no words of its own, dips a little past its place and
-// rights itself (sentDropWobble), let go before the joined bubble's copy comes
-// up over the last fifth. the four outer corners keep the bubbles' own round
-// on every frame: nothing blends near them (sentGooPath), and while the two
-// still differ in width the step between them is kept a corner and a half off
-// the outer corners, the earlier foot stopping over the later one's foot
-// corner and giving way by at most half a corner, so its meniscus has room and
-// never runs into a corner. ew is across: the narrower bubble flowing out to
-// the wider's width, and its words, a shorter message's moving left to the
-// joined bubble's edge, at the gentler pace the owner asked for: over the
-// whole of the travel from a tenth in, 700ms, rather than 450ms from a fifth
-// in, the fastest frame a little under two thirds as fast as it was
+// the two bubbles at one moment t (0 to 1) of their merge: the earlier box U
+// falling from where it stood (U0) to the joined bubble's head (U1), the later
+// box L standing where it stood (L0, which L1 keeps but for its width), how
+// far the sides they share bulge toward each other (bow) and how far their
+// union reaches across (k). the earlier box falls over the first MERGE_TRAVEL
+// and the joint settles over the rest, so the joined bubble's copy comes up
+// over words that have already landed. it falls at its own height until its
+// foot reaches the later one's head, and from there its foot sinks into the
+// later one (sunk, 0 at the touch and 1 on landing) while its head lands, so
+// nothing over the later bubble's head ever stretches. the bulging and the
+// reach follow how near the two faces have come rather than the clock, so
+// whatever the distance they swell toward each other, touch in the middle of
+// the side they share before the faces meet, and the neck widens from there;
+// the bulge lets go as the foot sinks and the reach over the last half, and
+// the joint settles into one rounded bubble. ey is the fall, ew across: the
+// narrower bubble flowing out to the wider's width, and its words, a shorter
+// message's moving left to the joined bubble's edge, which go at the gentler
+// pace the owner asked for:
+// over the whole of the travel from a tenth in, 700ms, rather than 450ms from
+// a fifth in, the fastest frame a little under two thirds as fast as it was
 const MERGE_ACROSS_FROM = .1;
-// the share of the room closed when the swells touch
-const MERGE_TOUCH = .6;
-// the later words, the joined cut and its arrow, from the touch to their place
-const MERGE_SLIDE_MS = 360;
-// the head's wobble is let go from here to the end of the travel
-const MERGE_STILL = .65;
-// what a merge's frames share, worked out once per merge: the earlier drop's
-// fall and the room under it, its touch and how it is drawn in (sentDropMeet),
-// its neck, and the joined body's period and dip
-const sentMergePlans = new WeakMap();
-function sentMergePlan(spec){
-  let plan = sentMergePlans.get(spec);
-  if (plan) return plan;
-  const { U0, L0, U1, L1, r } = spec;
-  const tall = U0.bottom - U0.top, scale = sentDropScale(Math.min(tall, L0.bottom - L0.top) / 2);
-  // the way the room between the two closes: the earlier one's fall, and the
-  // later one's rise where its place in the joined bubble is higher than it stands
-  plan = { U0, tall, drop:Math.max(0, (U1.top - U0.top) + (L0.top - L1.top)), gap:Math.max(0, L0.top - U0.bottom),
-    S:DROP_SWALLOW_MS * scale, neckMs:DROP_NECK_MS * scale, period:DROP_WOBBLE_MS * sentDropScale((L1.bottom - U1.top) / 2) };
-  const drawn = sentDropMeet(plan, () => L0.top, DROP_DRIFT);
-  plan.kick = plan.touch + plan.S / 2;
-  plan.dip = Math.min(r / 3, DROP_DIP * drawn);
-  sentMergePlans.set(spec, plan);
-  return plan;
-}
-function sentMergeShape(spec, t){
-  const { U0, L0, U1, L1, r } = spec;
-  const plan = sentMergePlan(spec), ms = t * MERGE_MS;
-  const ey = plan.drop > 0 ? sentDropAt(plan, ms, DROP_DRIFT) / plan.drop : 1;
+function sentMergeShape({ U0, L0, U1, L1, r }, t){
+  const ey = FALL_CURVE(Math.min(1, t / MERGE_TRAVEL));
   const ew = sentSmooth((t - MERGE_ACROSS_FROM) / (MERGE_TRAVEL - MERGE_ACROSS_FROM));
   const mix = (p, q, f) => p + (q - p) * f;
   const across = (from, to) => ({ left:mix(from.left, to.left, ew), right:mix(from.right, to.right, ew) });
-  const touched = ms >= plan.touch;
-  const sunk = !touched ? 0 : plan.S ? sentDropSwallow((ms - plan.touch) / plan.S, plan.m0) : 1;
-  const slide = touched ? sentSmooth((ms - plan.touch) / MERGE_SLIDE_MS) : 0;
-  // fall is where the words' head stands; the outline's head dips past it
-  const fall = mix(U0.top, U1.top, ey), tall = U0.bottom - U0.top;
-  const still = 1 - sentSmooth((t - MERGE_STILL) / (MERGE_TRAVEL - MERGE_STILL));
-  const head = fall + plan.dip * sentDropWobble(ms - plan.kick, plan.period) * still;
-  const U = { ...across(U0, U1), top:head, bottom:fall + tall + (U1.bottom - U1.top - tall) * sunk };
+  const gap = Math.max(0, L0.top - U0.bottom);
+  // the share of the fall at which the two faces would meet with no help
+  const travel = (U1.top - U0.top) + (L0.top - L1.top);
+  const meet = travel > 0 ? Math.min(1, gap / travel) : 0;
+  const near = meet > 0 ? ey / meet : 1;
+  const from = Math.min(meet, .9);
+  const sunk = sentSmooth((ey - from) / (1 - from));
+  const top = mix(U0.top, U1.top, ey), tall = U0.bottom - U0.top;
+  const U = { ...across(U0, U1), top, bottom:top + tall + (U1.bottom - U1.top - tall) * sunk };
   const L = { ...across(L0, L1), top:mix(L0.top, L1.top, ey), bottom:mix(L0.bottom, L1.bottom, ey) };
-  // the foot is let down only once the step is under a pixel, where nothing of it shows
-  const step = sentSmooth(Math.max(Math.abs(U.left - L.left), Math.abs(U.right - L.right)));
-  U.bottom = Math.min(U.bottom, Math.max(L.bottom - 1.5 * r * step, U.bottom - r / 2));
-  const bow = sentSwell(plan.gap, L.top - U.bottom, touched);
-  const neck = touched ? sentNeck((ms - plan.touch) / plan.neckMs) : 0;
-  const k = 1.5 * r * sentSmooth(neck / .5) * (1 - sentSmooth((t - MERGE_TRAVEL) / (1 - MERGE_TRAVEL)));
-  const N = neck > 0 ? sentNeckBox(U, L, r, neck) : null;
-  return { U, L, N, k, bow, ey, ew, sunk, slide, fall };
+  const bulge = Math.max(4, .3 * gap), reach = Math.max(1.5 * r, 1.65 * gap);
+  const bow = bulge * sentSmooth(near / .8) * (1 - sentSmooth(sunk / .55));
+  const k = reach * sentSmooth((near - .45) / .5) * (1 - sentSmooth((t - .4) / .45));
+  return { U, L, k, bow, ey, ew, sunk };
 }
 
 // a css cubic-bezier as a function of its x, found by halving
@@ -5801,123 +5630,78 @@ function sentBoxPath(b, r, px, py){
     "V" + py(b.bottom - c) + arc + px(b.right - c) + " " + py(b.bottom) + "H" + px(b.left + c) +
     arc + px(b.left) + " " + py(b.bottom - c) + "V" + py(b.top + c) + arc + px(b.left + c) + " " + py(b.top) + "Z";
 }
-// the smooth union of two distances, reaching k: the plain union where they
-// differ by k or more
-function sentBlend(a, b, k){
-  if (!(k > 0)) return Math.min(a, b);
-  const h = Math.max(k - Math.abs(a - b), 0) / k;
-  return Math.min(a, b) - h * h * k / 4;
-}
 // the two bubbles' outline at one moment of the merge, as path data in the
 // face's own px (ext is the face's box): U the earlier, L the later, r their
-// corner, k the reach of the meniscus where they and the neck meet, bow how far
-// the sides they share swell toward each other and N the neck, a box between
-// the two faces with its ends inside them, or null. with no reach, swell or
-// neck it is the two boxes as they are, and once the two stand at one width
-// and are one body it is exactly the joined bubble. otherwise the outline is
-// found row by row, half a pixel apart, where the two can touch, and is the
-// boxes' own above and below that band. the union is never let out past the
-// two boxes' outer sides, so the joint fills in but never swells past the
-// column's edge. the four outer corners, the earlier box's head and the later
-// one's foot, keep the bubbles' own round on every frame: the reach falls away
-// to nothing over a corner's length as it nears each corner's square, so
-// nothing swells a corner out or squares it off against a side, the head or
-// the foot, which is what turned the corners pointy before the join was done
-function sentGooPath(U, L, r, k, bow, ext, N = null){
+// corner, k the reach of their smooth union and bow how far the sides they
+// share bulge toward each other. with neither, it is the two boxes as they
+// are. with them, the outline is found row by row, half a pixel apart, where
+// the two can touch, and is the boxes' own above and below that band; the
+// union is never let out past the two boxes' outer sides, so the joint
+// fills in but never swells past the column's edge
+function sentGooPath(U, L, r, k, bow, ext){
   const px = v => (v - ext.left).toFixed(2), py = v => (v - ext.top).toFixed(2);
-  const neck = N && N.right - N.left > .01 && N.bottom > N.top ? N : null;
+  if (k < .01 && bow < .01) return sentBoxPath(U, r, px, py) + sentBoxPath(L, r, px, py);
   const right = Math.max(U.right, L.right), left = Math.min(U.left, L.left);
-  const top = Math.min(U.top, L.top), bottom = Math.max(U.bottom, L.bottom);
-  // one width and one body: the two overlap by a corner each way, or the neck
-  // fills the whole side between them
-  if (bow < .01 && Math.abs(U.left - L.left) < 1e-6 && Math.abs(U.right - L.right) < 1e-6 &&
-      (Math.min(U.bottom, L.bottom) - Math.max(U.top, L.top) >= 2 * r - 1e-6 || neck && neck.left <= left + 1e-6 &&
-        neck.right >= right - 1e-6 && neck.top <= U.bottom - r + 1e-6 && neck.bottom >= L.top + r - 1e-6))
-    return sentBoxPath({ left, top, right, bottom }, r, px, py);
-  if (k < .01 && bow < .01 && !neck) return sentBoxPath(U, r, px, py) + sentBoxPath(L, r, px, py);
-  // one inside the other, as two drops of a column are once both have landed at
-  // the joined head: the outer one, which the union never passes and whose
-  // sides and corners the reach is kept off, so tracing it draws it to within a
-  // tenth of a pixel
-  const holds = (a, b) => b.left >= a.left - 1e-6 && b.right <= a.right + 1e-6 && b.top >= a.top - 1e-6 && b.bottom <= a.bottom + 1e-6;
-  if (bow < .01 && (holds(U, L) || holds(L, U))) return sentBoxPath(holds(U, L) ? U : L, r, px, py);
-  // the swells run the length of the side the two share, highest in its middle
-  // and rounder there than at its ends, so they meet near a point, as drops do
-  const shared = Math.max(U.left, L.left), sharedRight = Math.min(U.right, L.right);
-  const middle = (shared + sharedRight) / 2, span = Math.max(1, (sharedRight - shared) / 2);
+  const shared = Math.max(U.left, L.left), middle = (shared + right) / 2, span = Math.max(1, (right - shared) / 2);
   const uMid = (U.top + U.bottom) / 2, uHalf = Math.max(1, (U.bottom - U.top) / 2);
   const lMid = (L.top + L.bottom) / 2, lHalf = Math.max(1, (L.bottom - L.top) / 2);
-  // the squares of the four outer corners, by their top left points, and of
-  // the two at the joint as far as they too stand at the head or the foot (in a
-  // column every bubble over the foot lands at the joined head)
-  const atHead = 1 - sentSmooth((L.top - top) / r), atFoot = 1 - sentSmooth((bottom - U.bottom) / r);
-  const corners = [[U.left, U.top, 1], [U.right - r, U.top, 1], [L.left, L.bottom - r, 1], [L.right - r, L.bottom - r, 1],
-    [L.left, L.top, atHead], [L.right - r, L.top, atHead], [U.left, U.bottom - r, atFoot], [U.right - r, U.bottom - r, atFoot]]
-    .filter(([, , w]) => w > 0);
-  // and the reach is held under twice the way to the nearest outer side, the
-  // head or the foot, so what it swells never reaches them to be cut off there,
-  // which squares a corner (as a narrower bubble's step closed, the upper
-  // bubble's corner beside it was squared against the side)
-  const reachAt = (fx, fy) => {
-    let f = 1;
-    for (const [cx, cy, w] of corners){
-      const dx = Math.max(cx - fx, 0, fx - cx - r), dy = Math.max(cy - fy, 0, fy - cy - r);
-      if (dx >= r || dy >= r) continue;
-      const d = Math.sqrt(dx * dx + dy * dy);
-      if (d < r) f *= 1 - w * (1 - sentSmooth(d / r));
-    }
-    const kk = k * f, edge = 2 * Math.min(fx - left, right - fx, fy - top, bottom - fy);
-    return kk > 0 && edge > 0 ? kk * edge / (kk + edge) : 0;
-  };
-  // the neck's own meniscus lets go as it reaches the ends of the side the two
-  // share: there its sides lie on the narrower bubble's, and a union of two
-  // edges lying on each other swells them out
-  const neckReach = neck ? sentSmooth(Math.min(neck.left - shared, sharedRight - neck.right) / r) : 0;
+  // the reach is the joint's alone: whole within three quarters of a corner of
+  // the two faces, and gone a corner and three quarters away, so a narrower
+  // bubble's far corners keep their own round while it flows out to the
+  // wider's width
+  // neither the reach nor the bulge comes into the rows of the outline's head
+  // and foot corners, and both come in over a corner's length past them: on a
+  // short bubble the joint's reach ran down to its foot, swelled the corner
+  // there out past the foot row and the column's side, and the trace cut it
+  // square there, and in a column two bubbles at the joined head bulged at it
+  const faceTop = Math.min(U.bottom, L.top), faceFoot = Math.max(U.bottom, L.top);
+  const top = Math.min(U.top, L.top), bottom = Math.max(U.bottom, L.bottom);
+  const clear = fy => sentSmooth((Math.min(fy - top, bottom - fy) - r) / r);
+  const reachAt = fy => k * (1 - sentSmooth((Math.max(0, faceTop - fy, fy - faceFoot) - .75 * r) / r)) * clear(fy);
+  // nor does the reach come into the columns of the corners a bubble stands
+  // out past the other's side with, which the side would cut square too: they
+  // are kept whole as far as it stands out by a corner, and blend again as the
+  // narrower one flows out
+  const keep = [];
+  const standsOut = (by, x) => { if (by > 0) keep.push([x, sentSmooth(by / r)]); };
+  standsOut(Math.abs(L.left - U.left), left);
+  standsOut(Math.abs(U.right - L.right), right - r);
+  const kept = fx => keep.reduce((f, [x, s]) => f * (1 - s * (1 - sentSmooth(Math.max(x - fx, 0, fx - x - r) / r))), 1);
   const field = (fx, fy) => {
-    const u = (fx - middle) / span, v = 1 - u * u, swell = v > 0 && bow > 0 ? bow * v * v * v : 0;
-    const du = sentBoxDistance(fx, fy, U, r) - (swell ? swell * (1 - atFoot) * Math.max(0, Math.min(1, (fy - uMid) / uHalf)) : 0);
-    const dl = sentBoxDistance(fx, fy, L, r) - (swell ? swell * (1 - atHead) * Math.max(0, Math.min(1, (lMid - fy) / lHalf)) : 0);
-    const kk = k > 0 ? reachAt(fx, fy) : 0;
-    let d = sentBlend(du, dl, kk);
-    if (neck) d = sentBlend(d, sentBoxDistance(fx, fy, neck, 0), kk * neckReach);
+    const u = (fx - middle) / span, swell = u * u < 1 ? bow * (1 - u * u) * (1 - u * u) * clear(fy) : 0;
+    const du = sentBoxDistance(fx, fy, U, r) - (swell ? swell * Math.max(0, Math.min(1, (fy - uMid) / uHalf)) : 0);
+    const dl = sentBoxDistance(fx, fy, L, r) - (swell ? swell * Math.max(0, Math.min(1, (lMid - fy) / lHalf)) : 0);
+    let d = Math.min(du, dl);
+    const kk = reachAt(fy) * kept(fx);
+    if (kk > 0){
+      const h = Math.max(kk - Math.abs(du - dl), 0) / kk;
+      d -= h * h * kk / 4;
+    }
     return Math.max(d, fx - right, left - fx);
   };
   const near = r + k / 2 + bow + 2;
-  const from = Math.min(U.bottom, L.top, neck ? neck.top : Infinity) - near;
-  const to = Math.max(U.bottom, L.top, neck ? neck.bottom : -Infinity) + near;
+  const from = Math.min(U.bottom, L.top) - near, to = Math.max(U.bottom, L.top) + near;
   const loops = [];
   let loop = null;
-  // a row's edge between a point outside and one inside, to a hundredth of a
-  // pixel; tried first within four pixels of the row above's, where it nearly
-  // always is, which halves the work of a frame
-  const edge = (out, inn, fy, steps) => {
-    for (let i = 0; i < steps; i++){ const m = (out + inn) / 2; if (field(m, fy) < 0) inn = m; else out = m; }
-    return inn;
-  };
-  const near4 = (was, inside, fy, side) => {
-    const out = was - 4 * side, inn = was + 4 * side;
-    return (inn - inside) * side <= 0 && field(out, fy) >= 0 && field(inn, fy) < 0 ? edge(out, inn, fy, 10) : null;
-  };
-  let last = null;
   for (let fy = top + .01; ; fy = Math.min(fy + .5, bottom - .01)){
     let across = null;
     if (fy < from) across = sentBoxRow(U, r, fy);
     else if (fy > to) across = sentBoxRow(L, r, fy);
     else {
       let inside = null, low = Infinity;
-      if (last && field((last[0] + last[1]) / 2, fy) < 0){ inside = (last[0] + last[1]) / 2; low = -1; }
-      else for (let i = 0; i <= 12; i++){
+      for (let i = 0; i <= 12; i++){
         const fx = i < 10 ? left + (right - left) * (i + .5) / 10 : i === 10 ? middle : i === 11 ? (U.left + U.right) / 2 : (L.left + L.right) / 2;
         const f = field(fx, fy);
         if (f < low){ low = f; inside = fx; }
       }
       if (low < 0){
-        const inn = (last && near4(last[0], inside, fy, 1)) ?? edge(left - 1, inside, fy, 16);
-        const inn2 = (last && near4(last[1], inside, fy, -1)) ?? edge(right + 1, inside, fy, 16);
+        let out = left - 1, inn = inside;
+        for (let i = 0; i < 16; i++){ const m = (out + inn) / 2; if (field(m, fy) < 0) inn = m; else out = m; }
+        let inn2 = inside, out2 = right + 1;
+        for (let i = 0; i < 16; i++){ const m = (inn2 + out2) / 2; if (field(m, fy) < 0) inn2 = m; else out2 = m; }
         across = [inn, inn2];
       }
     }
-    last = across;
     if (across){
       if (!loop) loops.push(loop = []);
       loop.push([fy, across[0], across[1]]);
@@ -6094,6 +5878,31 @@ function openAtHead(el){
 // caret counts, the way readOnCompose counts it
 function noteTyping(ta){
   if (typeof ComposeFormat === "object" && ComposeFormat && ComposeFormat.focused(ta)) ta.typedAt = Date.now();
+}
+
+// the typing hold: the board does not hand a card to an agent while the reader is
+// still typing on it, and keeps the one clock for that itself (TYPING_HOLD in
+// server.py). the page only says "a change on this card" each time the reader makes
+// one in the card's row: words typed, pasted, cut or deleted, or the caret or the
+// selection moved, by a key that moves it or by a press in the row while it already
+// has the caret. the caret coming into the row, what the row holds, and the page's
+// own writes to it (a send emptying it, a draft put back, the editor coming on) say
+// nothing. a report is never waited for, and one that fails is let go
+const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+function reportTyping(id){
+  fetch("/typing?box=" + encodeURIComponent(id), { method: "POST" }).catch(() => {});
+}
+function watchTyping(ta, id){
+  ta.addEventListener("input", e => { if (ComposeFormat.readerInput(e)) reportTyping(id); });
+  // control with them is the board's own chords (another card, the answer, the
+  // title), which move no caret
+  ta.addEventListener("keydown", e => {
+    if (e.isTrusted && CARET_KEYS.has(e.key) && !e.ctrlKey && ComposeFormat.focused(ta)) reportTyping(id);
+  });
+  // asked before the press lands, so the press that brings the caret in is focus
+  ta.addEventListener("pointerdown", e => {
+    if (e.isTrusted && ComposeFormat.focused(ta)) reportTyping(id);
+  });
 }
 
 function stillMotion(){
@@ -8497,9 +8306,12 @@ function feedbackOverlay(host, row, opts){
 // foot on the phone, and a body .mbbody), says where
 // the box stands and how big, and asks the view what it shows wants (want, for
 // MagicBox.place or MagicBox.fit, magic-box.js). hooks.placed is called when
-// what it shows has a size it did not have, and hooks.openSite(url) opens a
-// site that will not be framed in a new page. the box shows what it holds and
-// nothing else: its title is kept by the board and not drawn
+// what it shows has a size it did not have, hooks.openSite(url) opens a site
+// that will not be framed in a new page, and hooks.escape hears Escape typed
+// in an agent's page. the bar holds the cross (.mbclose) and, at its other
+// end, the green button that expands the box (.mbgrow, view.expand). the box
+// shows what it holds and nothing else: its title is kept by the board and
+// not drawn
 
 // the mark for opening in a new page: a page with an arrow leaving it at the top
 // right, drawn in the line's own colour
@@ -8513,6 +8325,16 @@ const MAGIC_NEW_PAGE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColo
 // (10 - 1.3333), laid at 45 degrees about the middle
 const MAGIC_CROSS = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3333" ' +
   'stroke-linecap="round" aria-hidden="true"><path d="M1.936 1.936L8.064 8.064M8.064 1.936L1.936 8.064"></path></svg>';
+// the green button at the bar's other end, which expands the box over the
+// board and puts it back: the Mac's own green window button's marks on the
+// same 10 grid, in the same ink. two small triangles on the diagonal, their
+// square corners out at the top left and the bottom right while the box is at
+// its size (expand), and turned in to meet in the middle while it is expanded
+// (reduce). their corners are rounded by a thin stroke of the same ink
+const MAGIC_MARK = d => '<svg viewBox="0 0 10 10" fill="currentColor" stroke="currentColor" stroke-width=".6" ' +
+  'stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"></path></svg>';
+const MAGIC_GROW = MAGIC_MARK("M1.8 1.8H6L1.8 6ZM8.2 8.2H4L8.2 4Z");
+const MAGIC_SHRINK = MAGIC_MARK("M4.2 4.2H0.8L4.2 0.8ZM5.8 5.8H9.2L5.8 9.2Z");
 // a site's name as the site gives it, or its address's host without "www."
 function magicSiteName(box){
   const site = ((box.preview || {}).site || "").trim();
@@ -8522,9 +8344,13 @@ function magicSiteName(box){
 }
 function magicView(el, hooks = {}){
   const view = { el, body: el.querySelector(".mbbody"), bar: el.querySelector(".mbbar"), url: "", natural: null, page: null };
+  // the page guard finds the view by its box, for a click on a picture in it (magicBoxPicture)
+  el._view = view;
   const placed = () => { if (hooks.placed) hooks.placed(); };
   const cross = el.querySelector(".mbclose");
   if (cross) cross.innerHTML = MAGIC_CROSS;
+  const grow = el.querySelector(".mbgrow");
+  if (grow) grow.innerHTML = MAGIC_GROW;
   // the words' two fuzzes, the ticket list's own (tickBands): how far they have
   // scrolled up, --upband, and how far they still can, --downband, in whole
   // pixels and capped at the box's --mb-fade. the bar stands at the box's top
@@ -8547,11 +8373,230 @@ function magicView(el, hooks = {}){
     if (down !== view.down){ view.down = down; b.style.setProperty("--downband", down + "px"); }
   };
   view.body.addEventListener("scroll", bands, { passive: true });
-  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(bands) : null;
+  // the box changing size lets go of a zoom (zoomResized, below)
+  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => { bands(); zoomResized(); }) : null;
   if (sized) sized.observe(view.body);
+  // expanded, the picture the box shows (.mbimg: an image box's own, or one
+  // from its words shown alone, view.solo) zooms and moves where it stands, as
+  // a card's picture does opened full screen (cardPictureLayer), on the same
+  // numbers: a trackpad pinch (a wheel with ctrlKey, as Chrome sends it, or
+  // Safari's gesture) or command and the wheel zoom about the pointer, from its
+  // fitted size to four times that; two fingers pinch about their middle,
+  // which carries it with them; zoomed, a dragged mouse, one finger or a
+  // two-finger scroll moves it, never so far that an edge comes in past the
+  // box's, so some of it always shows; a double click or a double tap goes
+  // from fitted to twice at that point and back. a lone click or tap does
+  // nothing, and never puts the box back. it is worked out in the box's own
+  // pixels, the board's stage scale counted out, and moved by a transform from
+  // its top left corner (card-tokens.css) whose shift is a share of its own
+  // size (zoomTransform), so as the box shrinks back to its place the zoomed
+  // picture shrinks with it on its way to its fit, and never slides away. a
+  // box on its way (hooks.moving) takes none of it, so the click that expanded
+  // it is never the first of two
+  const z = { img: null, to: null, at: null, grow: null, touch: null, drag: null, tapped: null, pinch: null };
+  const zoomPic = () => view.big && !(hooks.moving && hooks.moving()) ? view.body.querySelector(":scope > .mbimg") : null;
+  const zoomed = () => !!z.at && z.at.w > z.to.w + 0.5;
+  // where the sheet fits it in the box (object-fit:scale-down): as large as
+  // fits, never past its own size, and centred
+  const zoomFit = img => {
+    const W = img.offsetWidth, H = img.offsetHeight, w = img.naturalWidth || W, h = img.naturalHeight || H;
+    const s = Math.min(W / w, H / h, 1);
+    return { x: (W - w * s) / 2, y: (H - h * s) / 2, w: w * s, h: h * s, W, H };
+  };
+  const zoomStart = img => {
+    if (z.img === img && z.to) return;
+    zoomOff(false);
+    Object.assign(z, { img, to: zoomFit(img) });
+    z.at = z.to;
+  };
+  // a point on the screen in the picture's own pixels, and the screen's
+  // pixels to its (s)
+  const zoomPoint = (img, x, y) => {
+    const r = view.body.getBoundingClientRect(), s = r.width / view.body.offsetWidth || 1;
+    return { x: (x - r.left) / s - view.body.clientLeft - img.offsetLeft, y: (y - r.top) / s - view.body.clientTop - img.offsetTop, s };
+  };
+  // the motion of the moment run out at once, so a gesture starts from where it stands
+  const zoomSettle = () => {
+    if (!z.grow) return;
+    z.grow.finish(); z.grow.cancel(); z.grow = null;
+  };
+  // across and down, a picture smaller than the box stands centred in it, and
+  // a larger one never brings an edge in past the box's
+  const zoomHeld = r => {
+    const axis = (p, size, room) => size <= room ? (room - size) / 2 : Math.min(0, Math.max(room - size, p));
+    return { x: axis(r.x, r.w, z.to.W), y: axis(r.y, r.h, z.to.H), w: r.w, h: r.h };
+  };
+  // the transform that lays the picture at r over its fit, or none at its
+  // fit. its shift is in shares of the picture's own box: in pixels, a box
+  // shrinking under a zoom on its way back left the picture shifted as far as
+  // it was at full size while it grew smaller, so it slid off toward the top
+  // left and left the box white
+  const zoomTransform = r => {
+    const k = r.w / z.to.w;
+    return k > 1 + 1e-6 ? "translate(" + (r.x - k * z.to.x) / z.to.W * 100 + "%, " + (r.y - k * z.to.y) / z.to.H * 100 + "%) scale(" + k + ")" : "";
+  };
+  // the transform it is drawn with now, a motion on its way caught where it
+  // has got to, in the same terms (the page gives it back as a matrix)
+  const zoomNow = img => {
+    const t = getComputedStyle(img).transform, m = /^matrix\(([^)]+)\)$/.exec(t);
+    if (!m) return t;
+    const [a, , , , e, f] = m[1].split(",").map(Number);
+    return "translate(" + e / img.offsetWidth * 100 + "%, " + f / img.offsetHeight * 100 + "%) scale(" + a + ")";
+  };
+  // the picture at r, there at once or, with glide, carried there from where
+  // it stands on the picture's time and curve
+  const zoomMove = (img, r, glide) => {
+    const from = glide ? zoomNow(img) : null;
+    if (z.grow){ z.grow.cancel(); z.grow = null; }
+    z.at = zoomHeld(r);
+    img.style.transform = zoomTransform(z.at);
+    img.classList.toggle("zoomed", !!img.style.transform);
+    if (glide && !cardPictureStill(window))
+      z.grow = img.animate([{ transform: from }, { transform: img.style.transform || "none" }], { duration: CARD_PICTURE_MS, easing: CARD_PICTURE_EASE });
+  };
+  // zoomed to k times its fitted size, its point under p kept there
+  const zoomBy = (img, k, p, glide) => {
+    const w = z.to.w * Math.min(CARD_PICTURE_ZOOM_MOST, Math.max(1, k)), f = w / z.at.w;
+    zoomMove(img, { x: p.x - (p.x - z.at.x) * f, y: p.y - (p.y - z.at.y) * f, w, h: z.to.h * w / z.to.w }, glide);
+  };
+  // a click or a tap: the second of two close together takes it from fitted to
+  // twice its size at that point, or back from any zoom
+  const zoomTap = (img, x, y) => {
+    const prior = z.tapped;
+    z.tapped = null;
+    if (prior && Date.now() - prior.t < CARD_PICTURE_DOUBLE_MS && Math.hypot(x - prior.x, y - prior.y) < CARD_PICTURE_DOUBLE_SLOP){
+      zoomStart(img); zoomSettle();
+      if (zoomed()) zoomMove(img, z.to, true);
+      else zoomBy(img, CARD_PICTURE_ZOOM_TAP, zoomPoint(img, x, y), true);
+      return;
+    }
+    z.tapped = { t: Date.now(), x, y };
+  };
+  // back to its fit and let go: at once, or with glide carried there from
+  // where it stands, as the box shrinks on the same time and curve
+  function zoomOff(glide){
+    const img = z.img;
+    if (!img) return;
+    const from = z.grow ? zoomNow(img) : img.style.transform;
+    if (z.grow){ z.grow.cancel(); z.grow = null; }
+    Object.assign(z, { img: null, to: null, at: null, touch: null, drag: null, tapped: null, pinch: null });
+    img.style.transform = "";
+    img.classList.remove("zoomed", "dragging");
+    if (glide && from && from !== "none" && !cardPictureStill(window))
+      z.grow = img.animate([{ transform: from }, { transform: "none" }], { duration: CARD_PICTURE_MS, easing: CARD_PICTURE_EASE });
+  }
+  // the box laid out at another size, the window's or its own on the way
+  // back, lets go of a zoom, as the full-screen picture does
+  function zoomResized(){
+    if (z.img && (z.img.offsetWidth !== z.to.W || z.img.offsetHeight !== z.to.H)) zoomOff(false);
+  }
+  const zoomOn = (type, fn) => view.body.addEventListener(type, e => {
+    const img = zoomPic();
+    if (img && e.target === img) fn(e, img);
+  }, { passive: false });
+  zoomOn("wheel", (e, img) => {
+    zoomStart(img); zoomSettle();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
+    if (e.ctrlKey || e.metaKey){
+      e.preventDefault();
+      const d = Math.max(-CARD_PICTURE_WHEEL_MOST, Math.min(CARD_PICTURE_WHEEL_MOST, e.deltaY * unit));
+      zoomBy(img, z.at.w / z.to.w * Math.exp(-d * CARD_PICTURE_WHEEL_ZOOM), zoomPoint(img, e.clientX, e.clientY));
+    } else if (zoomed()){
+      e.preventDefault();
+      const s = zoomPoint(img, 0, 0).s;
+      zoomMove(img, { ...z.at, x: z.at.x - e.deltaX * unit / s, y: z.at.y - e.deltaY * unit / s });
+    }
+  });
+  // Safari's pinch on a trackpad; the phone's fingers are read as touches
+  zoomOn("gesturestart", (e, img) => {
+    if (z.touch) return;
+    e.preventDefault();
+    zoomStart(img); zoomSettle();
+    z.pinch = z.at.w / z.to.w;
+  });
+  zoomOn("gesturechange", (e, img) => {
+    if (z.pinch == null) return;
+    e.preventDefault();
+    zoomBy(img, z.pinch * e.scale, zoomPoint(img, e.clientX, e.clientY));
+  });
+  zoomOn("gestureend", () => { z.pinch = null; });
+  // the mouse: held down and dragged it moves a zoomed picture, picking no
+  // words and dragging nothing out, and the click that ends a drag is not a
+  // click on it
+  zoomOn("pointerdown", (e, img) => {
+    if (e.pointerType !== "mouse" || e.button) return;
+    zoomStart(img); zoomSettle();
+    z.drag = { start: { x: e.clientX, y: e.clientY }, last: { x: e.clientX, y: e.clientY }, moved: false };
+    if (!zoomed()) return;
+    try { img.setPointerCapture(e.pointerId); } catch (_) {}
+    img.classList.add("dragging");
+  });
+  zoomOn("mousedown", e => { if (z.drag && zoomed()) e.preventDefault(); });
+  zoomOn("dragstart", e => e.preventDefault());
+  zoomOn("pointermove", (e, img) => {
+    const d = z.drag;
+    if (!d || e.pointerType !== "mouse") return;
+    if (!(e.buttons & 1)){ z.drag = null; img.classList.remove("dragging"); return; }
+    if (Math.hypot(e.clientX - d.start.x, e.clientY - d.start.y) > CARD_PICTURE_SLOP) d.moved = true;
+    if (d.moved && zoomed()){
+      const s = zoomPoint(img, 0, 0).s;
+      zoomMove(img, { ...z.at, x: z.at.x + (e.clientX - d.last.x) / s, y: z.at.y + (e.clientY - d.last.y) / s });
+    }
+    d.last = { x: e.clientX, y: e.clientY };
+  });
+  for (const type of ["pointerup", "pointercancel"]) zoomOn(type, (e, img) => img.classList.remove("dragging"));
+  zoomOn("click", (e, img) => {
+    const dragged = z.drag?.moved;
+    z.drag = null;
+    if (!dragged) zoomTap(img, e.clientX, e.clientY);
+  });
+  // the fingers: two pinch about their middle, which carries the picture with
+  // them; one moves a zoomed picture, and one put down and lifted without
+  // moving, with no second joining it, is a tap. every touch on it is its own:
+  // none scrolls or zooms the page, reaches the drawer behind or becomes a click
+  const points = e => [...e.touches].map(t => ({ x: t.clientX, y: t.clientY }));
+  const middle = p => ({ x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 });
+  const zoomTouch = (type, fn) => zoomOn(type, (e, img) => { e.preventDefault(); e.stopPropagation(); zoomStart(img); fn(e, img); });
+  zoomTouch("touchstart", (e, img) => {
+    zoomSettle();
+    const p = points(e);
+    if (p.length >= 2){
+      const m = middle(p);
+      z.touch = { pinch: true, spread: Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) || 1, mid: zoomPoint(img, m.x, m.y), from: z.at };
+    } else if (p.length === 1) z.touch = { pinch: false, start: p[0], last: p[0], tap: !z.touch };
+  });
+  zoomTouch("touchmove", (e, img) => {
+    const p = points(e), g = z.touch;
+    if (!g) return;
+    if (g.pinch && p.length >= 2){
+      const m = middle(p), mid = zoomPoint(img, m.x, m.y);
+      const k = g.from.w / z.to.w * Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) / g.spread;
+      const w = z.to.w * Math.min(CARD_PICTURE_ZOOM_MOST, Math.max(1, k)), f = w / g.from.w;
+      zoomMove(img, { x: mid.x - (g.mid.x - g.from.x) * f, y: mid.y - (g.mid.y - g.from.y) * f, w, h: z.to.h * w / z.to.w });
+    } else if (!g.pinch && p.length === 1){
+      if (Math.hypot(p[0].x - g.start.x, p[0].y - g.start.y) > CARD_PICTURE_SLOP) g.tap = false;
+      if (!g.tap && zoomed()){
+        const s = zoomPoint(img, 0, 0).s;
+        zoomMove(img, { ...z.at, x: z.at.x + (p[0].x - g.last.x) / s, y: z.at.y + (p[0].y - g.last.y) / s });
+      }
+      g.last = p[0];
+    }
+  });
+  // the finger left of two goes on moving the picture from where it is
+  const zoomLift = (e, img) => {
+    const p = points(e), g = z.touch;
+    if (p.length === 1){ z.touch = { pinch: false, start: p[0], last: p[0], tap: false }; return; }
+    if (p.length) return;
+    z.touch = null;
+    if (g && !g.pinch && g.tap && e.type === "touchend") zoomTap(img, g.last.x, g.last.y);
+  };
+  zoomTouch("touchend", zoomLift);
+  zoomTouch("touchcancel", zoomLift);
   // everything in it gone, so a frame that was showing stops running
   view.clear = () => {
+    zoomOff(false);
     view.url = ""; view.page = null; view.natural = null; view.fade = null; view.lead = null; view.known = false;
+    if (view.alone){ view.alone = null; view.body.classList.remove("alone"); }
     delete view.body.dataset.kind;
     view.body.textContent = "";
     bands();
@@ -8670,6 +8715,8 @@ function magicView(el, hooks = {}){
     else if (hooks.back && e.data === run.word + " back") hooks.back();
     // and command+T, which the page stops so Chrome opens no tab
     else if (hooks.create && e.data === run.word + " create") hooks.create();
+    // and Escape, which puts the expanded box back to its size
+    else if (e.data === run.word + " escape"){ if (hooks.escape) hooks.escape(); }
     // where the page stands, for control+S (MagicBox.pageDoc, PAGE_SCROLL):
     // how far it has scrolled, how tall it is and how tall its window is, and
     // the last of the board's asks it has done. Where it stands is not taken
@@ -8697,7 +8744,9 @@ function magicView(el, hooks = {}){
     }
     else if ((hooks.sized || hooks.tall) && e.data.startsWith(run.word + " ")){
       const tall = Math.ceil(+e.data.slice(run.word.length + 1));
-      if (tall > 0 && hooks.heard) hooks.heard(tall, run.frame.clientWidth);
+      // a height said while the box is expanded is for that width alone, which
+      // the box never takes beside its card, so it is not kept for it
+      if (tall > 0 && hooks.heard && !view.big) hooks.heard(tall, run.frame.clientWidth);
       if (tall > 0 && tall !== run.height){
         run.height = tall;
         if (hooks.tall) pageTall(run);
@@ -8739,8 +8788,15 @@ function magicView(el, hooks = {}){
   // sharpness, with the bar as its head (at the foot on the phone); words for their own height at the
   // room's width; a site that will not be framed for a square. the edge, the
   // bar and the white kept at the far edge are added, so what is beside the
-  // bar is the size it asks for
+  // bar is the size it asks for. words a picture of theirs stands alone over
+  // (view.solo) are measured as they stand without it, so the box keeps their
+  // size and comes back to it
   view.want = (room, scale = 1) => {
+    const alone = !!view.alone;
+    if (alone) view.body.classList.remove("alone");
+    try { return want(room, scale); } finally { if (alone) view.body.classList.add("alone"); }
+  };
+  const want = (room, scale) => {
     const air = getComputedStyle(view.body);
     const kind = view.body.dataset.kind, edges = el.offsetWidth - el.clientWidth,
       head = view.bar.offsetHeight + (parseFloat(air.marginTop) || 0) + (parseFloat(air.marginBottom) || 0);
@@ -8765,12 +8821,72 @@ function magicView(el, hooks = {}){
   // a picture still on its way, or a page that has not yet said its height on
   // a board that sizes the box to it: the box is kept hidden, so it never
   // shows at the wrong size first. a picture whose size is already known
-  // (seen) is shown at once
+  // (seen) is shown at once. expanded, the box's size is not the page's, so a
+  // page is never waited for
   view.waiting = () => {
     const run = view.page;
-    if (hooks.sized && run && view.body.dataset.kind === "html" && !run.height && Date.now() - run.since < PAGE_WAIT) return true;
+    if (hooks.sized && !view.big && run && view.body.dataset.kind === "html" && !run.height && Date.now() - run.since < PAGE_WAIT) return true;
     const img = view.body.dataset.kind === "image" && view.body.querySelector(".mbimg");
     return !!img && (!view.natural || !img.complete && !view.known);
+  };
+  // the box expanded over the board by its green button, or back at its own
+  // size: where it then stands is each page's to say. the button's mark and
+  // words turn with it. an agent's page the board sizes the box to
+  // (hooks.sized) is laid out wider while the box is expanded and says its
+  // height at that width: the height it had said at the box's own width is
+  // kept, and is the box's again as it comes back, until the page says another.
+  // a picture zoomed in it goes back to its fit, carried there as the box
+  // shrinks, and expanded again it opens fitted
+  view.big = false;
+  view.expand = on => {
+    on = !!on;
+    if (on === view.big) return;
+    view.big = on;
+    zoomOff(!on);
+    el.classList.toggle("big", on);
+    if (grow){
+      grow.innerHTML = on ? MAGIC_SHRINK : MAGIC_GROW;
+      grow.setAttribute("aria-label", on ? "Reduce the magic box" : "Expand the magic box");
+    }
+    const run = view.page;
+    if (!hooks.sized || !run) return;
+    if (on) run.small = run.height;
+    else if (run.small) run.height = run.small;
+  };
+  // a picture in the words shown alone (img), edge to edge in the body as an
+  // image box shows its own (.mbimg), where it zooms the same way; the words
+  // stay under it, hidden, at the scroll they had (.alone in card-tokens.css),
+  // and have it again once it goes (null)
+  view.alone = null;
+  view.solo = img => {
+    const b = view.body, words = b.querySelector(".mbtext");
+    zoomOff(false);
+    if (img && words){
+      if (view.alone) view.alone.remove();
+      else { view.wordsTop = b.scrollTop; b.classList.add("alone"); }
+      const pic = view.alone = h("img", "mbimg");
+      pic.alt = img.alt || ""; pic.draggable = false;
+      pic.src = img.currentSrc || img.src;
+      b.appendChild(pic);
+    } else if (view.alone){
+      view.alone.remove(); view.alone = null;
+      b.classList.remove("alone");
+      b.scrollTop = view.wordsTop || 0;
+    }
+    bands();
+  };
+  // a picture in the box clicked or tapped open (magicBoxPicture, the page
+  // guard): the box expands to show it, a picture in the words alone, where it
+  // zooms (hooks.expand, which says whether the box could expand); a box
+  // already expanded shows it as it stands. false where the box cannot
+  // expand, which is then left as it was
+  view.picture = (img, back) => {
+    if (!hooks.expand) return false;
+    const words = !!img.closest(".mbtext"), was = view.alone;
+    if (words) view.solo(img);
+    if (view.big || hooks.expand(back)) return true;
+    if (words && !was) view.solo(null);
+    return false;
   };
   return view;
 }

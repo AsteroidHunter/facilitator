@@ -7,16 +7,21 @@ answered by the gate, or refused.
             a lane by owner=, on the routes that name a card by box=, and for
             its own lane's state; a missing, wrong or replaced key is 401, and
             so is the server's own key on an agent's route
+  magic     the magic box's routes (fill, close, reopen, read back) work on
+            the key's own lane's cards alone, and the body reaches the route
+            whole, past the box's largest picture, for the route to refuse
   routes    anything outside the agent's routes is 403, the board's reading,
-            the files, the magic box, the folder routes and the Mac's own
-            remote routes among them
+            the files, the page's reading of a magic box, the folder routes
+            and the Mac's own remote routes among them
   door      the setup program needs no key and is the skill's own; a pairing
             code trades for a server key once and a wrong one is 401; the
             link's poll needs the server's key, and an agent's key or none is
             401
   join      the server's key gives the lane its path names a fresh key, a
             wrong one is 401, a lane with a listener or a held card gets no
-            key, and a join sees only its own server's lanes
+            key, and a join sees only its own server's lanes; a ready join
+            carries the first word of the profile's name and nothing else of
+            the profile, and a join without a key carries no name
   marks     a request through the door is never local and never the phone's;
             one on the board's own ports passes to the board's guards
             untouched and never straight to the routes; a connection on the
@@ -141,8 +146,11 @@ class Gate(unittest.TestCase):
         self.gate = remote_link.RemoteGate(self.outer, server._RemoteBoard(), routes=self.routes)
         self.demo = server._remote.mint("demo", "lab")
         self.notes = server._remote.mint("notes", "lab")
+        self.profile_path = server.PROFILE_PATH
+        server.PROFILE_PATH = self.data / "profile.json"
 
     def tearDown(self):
+        server.PROFILE_PATH = self.profile_path
         if server._remote is not None:
             server._remote.stop()
         server._remote = None
@@ -170,6 +178,8 @@ class Gate(unittest.TestCase):
                 self.assertEqual(call(self.gate, method, path, "owner=demo&owner=notes", key=self.demo)[0], 403)
 
     def test_a_key_works_its_own_lanes_cards_by_box(self):
+        # /note and /progress go through only so the board itself can refuse
+        # them in words that say to send progress as a normal /reply under /working
         for path in ("/reply", "/note", "/working", "/ping", "/title", "/testing", "/park",
                      "/progress", "/context"):
             with self.subTest(route=path):
@@ -204,15 +214,57 @@ class Gate(unittest.TestCase):
         self.assertFalse(said["listening"])
         self.nothing_behind()   # answered by the gate itself
 
+    # -- magic
+    def test_a_key_works_its_own_lanes_magic_boxes(self):
+        for method, path in (("POST", "/magic"), ("POST", "/magic/close"), ("POST", "/magic/reopen"),
+                             ("GET", "/magic")):
+            with self.subTest(route=(method, path)):
+                self.assertTrue(self.reached(method, path, "box=m1&kind=text", key=self.demo, body=b"words"))
+                for box in ("m2", "m3", "m4", "nope"):
+                    self.assertEqual(call(self.gate, method, path, "box=" + box + "&kind=text", key=self.demo,
+                                          body=b"words"),
+                                     (403, {"error": "this key is for another project"}))
+                self.assertEqual(call(self.gate, method, path, "box=m1&box=m2&kind=text", key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, method, path, "kind=text", key=self.demo)[0], 403)
+                for key in (None, "wrong", self.server_key):
+                    self.assertEqual(call(self.gate, method, path, "box=m1&kind=text", key=key),
+                                     (401, {"error": "this key is not known: join again"}))
+        self.assertTrue(self.reached("POST", "/magic", "box=m2&kind=text", key=self.notes, body=b"words"))
+        self.assertEqual(self.outer.scopes, [])
+
+    def test_the_magic_box_body_reaches_its_route_whole(self):
+        got = []
+
+        async def route(scope, receive, send):
+            body = b""
+            while True:
+                event = await receive()
+                body += event.get("body", b"")
+                if not event.get("more_body"):
+                    break
+            got.append(len(body))
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"{}"})
+
+        gate = remote_link.RemoteGate(self.outer, server._RemoteBoard(), routes=route)
+        for size in (server.MAX_TEXT_BODY + 1, server.MAGIC_IMAGE_MAX, server.MAGIC_IMAGE_MAX + 1):
+            with self.subTest(size=size):
+                self.assertEqual(call(gate, "POST", "/magic", "box=m1&kind=image", key=self.demo,
+                                      body=b"\x00" * size)[0], 200)
+                self.assertEqual(got[-1], size)
+
     # -- routes
     def test_nothing_outside_the_agents_routes(self):
         for method, path in (("GET", "/state"), ("GET", "/m/state"), ("GET", "/navfile"),
-                             ("GET", "/navfiles"), ("GET", "/laneimg/demo/a.png"), ("POST", "/magic"),
+                             ("GET", "/navfiles"), ("GET", "/laneimg/demo/a.png"), ("GET", "/magic/body"),
+                             ("GET", "/magic/img"), ("POST", "/magic/body"),
                              ("GET", "/dirs"), ("GET", "/machines"), ("POST", "/mkdir"), ("POST", "/project"),
                              ("POST", "/remote/pair/new"), ("POST", "/remote/forget"), ("GET", "/remote/servers"),
-                             ("POST", "/send"), ("POST", "/done"), ("POST", "/close"), ("GET", "/uploads/x.png"),
+                             ("POST", "/send"), ("POST", "/typing"), ("POST", "/done"), ("POST", "/close"),
+                             ("GET", "/uploads/x.png"),
                              ("GET", "/"), ("GET", "/m"), ("POST", "/settings"), ("GET", "/log"),
-                             ("GET", "/thread"), ("GET", "/remote/pair"), ("POST", "/remote/setup")):
+                             ("GET", "/thread"), ("GET", "/remote/pair"), ("POST", "/remote/setup"),
+                             ("GET", "/profile"), ("POST", "/profile")):
             with self.subTest(route=path):
                 self.assertEqual(call(self.gate, method, path, "owner=demo&box=m1", key=self.demo)[0], 403)
                 self.assertEqual(call(self.gate, method, path, "owner=demo&box=m1")[0], 401)
@@ -288,6 +340,40 @@ class Gate(unittest.TestCase):
         said = self.join({"path": "/home/you/demo"})[1]
         self.assertEqual((said["status"], said["box"]), ("claim_held", "m1"))
         self.assertNotIn("key", said)
+
+    def profile(self, **fields):
+        server.PROFILE_PATH.write_text(json.dumps({
+            "email": "owner@example.invalid", "email_yes": True, "work": "garden notes",
+            "time_zone": "Europe/Madrid", "picture": 20, **fields}))
+
+    def test_a_ready_join_carries_the_first_name_and_nothing_else_of_the_profile(self):
+        for given, first in (("Ada", "Ada"), ("Ada Lovelace", "Ada"), ("  ada  ", "ada"),
+                             ("María José García", "María"), ("Ада Лавлейс", "Ада")):
+            with self.subTest(name=given):
+                self.profile(name=given)
+                status, said = self.join({"path": "/home/you/demo"})
+                self.assertEqual((status, said["status"], said["name"]), (200, "ready", first))
+                self.assertEqual(sorted(said), ["key", "name", "owner", "server", "status"])
+        for given in ("", "   ", None, "A\x07da"):
+            with self.subTest(name=given):
+                self.profile(name=given)
+                said = self.join({"path": "/home/you/demo"})[1]
+                self.assertEqual(said["status"], "ready")
+                self.assertNotIn("name", said)
+        self.profile()
+        self.assertNotIn("name", self.join({"path": "/home/you/demo"})[1])
+        server.PROFILE_PATH.unlink()
+        self.assertNotIn("name", self.join({"path": "/home/you/demo"})[1])
+
+    def test_a_join_that_gets_no_key_gets_no_name(self):
+        self.profile(name="Ada Lovelace")
+        server._waiters["demo"] = 1
+        self.assertNotIn("name", self.join({"path": "/home/you/demo"})[1])
+        server._waiters["demo"] = 0
+        server._state["busy"]["demo"] = "m1"
+        self.assertNotIn("name", self.join({"path": "/home/you/demo"})[1])
+        self.assertNotIn("name", self.join({"board": "mine"})[1])
+        self.assertEqual(self.join({"path": "/home/you/demo"}, key="wrong")[0], 401)
 
     # -- marks
     def test_a_door_request_is_never_local_or_the_phones(self):

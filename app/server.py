@@ -78,12 +78,16 @@ Endpoints:
                                could still be sending means it never landed; a
                                much later query cannot tell a never-landed id
                                from one whose receipt has since aged out
-  POST /send?box=ID[&via=mini][&op=OP] -> body = the human's message text (plain text).
+  POST /send?box=ID[&via=mini|voice][&op=OP] -> body = the human's message text (plain text).
                                via states where it was typed: mini is the small
-                               card in the corner, no via at all is the big card
-                               in the middle. Only the literal "mini" is stored
-                               (as the message's via field), so any other value
-                               and any older caller land exactly as before.
+                               card in the corner, voice is words spoken through
+                               the voice layer (app/voice), whose reply is read
+                               aloud, no via at all is the big card in the
+                               middle. Only the literals "mini" and "voice" are
+                               stored (as the message's via field), so any other
+                               value and any older caller land exactly as before.
+                               A card sent a voice message is never held for
+                               typing (see /wait).
                                Sending to a docked or parked card brings it back to
                                Doing in the same saved update. op is an
                                operation id the caller minted before its first
@@ -103,13 +107,18 @@ Endpoints:
                                message is marked done; only a truly empty meta
                                card is removed
   POST /working?box=ID&v=1|0 -> a job runs behind this box: it shows green
-                               without holding the lane's claim. Registration
-                               starts a heartbeat clock; without /ping every
-                               75s the green expires on its own. v=0 and that
-                               expiry are also where a turn deferred by a
-                               reply under the flag is handed over
-  POST /ping?box=ID         -> heartbeat for a registered job; refreshes its
-                               green while the job actually runs
+                               without holding the lane's claim, for as long
+                               as the card's lane's agent is in touch with the
+                               board (LANE_QUIET, see _lane_in_touch). After
+                               that long with no request from it the green
+                               expires on its own and the flag goes with it.
+                               v=0 and that expiry are also where a turn
+                               deferred by a reply under the flag is handed
+                               over
+  POST /ping?box=ID         -> kept for agents from before the lane rule: it
+                               changes nothing on the card and, like any
+                               request an agent makes on its lane's cards,
+                               keeps the lane in touch
   POST /testing?box=ID&v=1|0 -> raise or lower the ready-to-test marker: a
                                durable per-card flag the agent sets once a
                                delivered change is actually available for the
@@ -244,8 +253,10 @@ Endpoints:
                                card carries only magic: {open, kind, rev, ts},
                                which /state sends for cards that have one; the
                                transcript gets the kind and size, never the
-                               content. Local only: the phone bridge refuses
-                               every /magic route
+                               content. The phone bridge refuses every /magic
+                               route; the agent door lets an agent on a server
+                               fill, close, reopen and read back (GET /magic)
+                               the box of its own lane's cards and no other
   POST /magic/close?box=ID  -> hide the box and keep what it holds; {ok, open}.
                                404 when the card has no box
   POST /magic/reopen?box=ID -> show it again; {ok, open}
@@ -350,8 +361,8 @@ Endpoints:
                                Serve proxy targets this board. The push is
                                signed with a VAPID token openssl produces; the
                                phone's worker uses that event identity directly.
-                               Progress notes never push. A subscription the
-                               push service reports gone (404, 410) is dropped.
+                               A subscription the push service reports gone
+                               (404, 410) is dropped.
                                Each subscribe, unsubscribe, drop and skipped
                                session writes one log line with a short hash of
                                the endpoint and the number now stored
@@ -552,8 +563,10 @@ Endpoints:
                                yes, then only an answer that changes. Without
                                the yes nothing leaves, and a yes taken back is
                                forgotten there (unlink_email) with nothing
-                               sent. Answers the stored profile with ok and
-                               sent (PostHog holds the person as saved). Local
+                               sent. Answers the stored profile with ok at
+                               once: PostHog is told afterwards, on a thread
+                               the usage sender starts for it, so a slow or
+                               unreachable PostHog never holds the save up. Local
                                only like /usage/email, body capped at 8192
                                bytes, and no log line holds a value
   GET  /onboarding          -> onboarding.html, the onboarding the Mac board
@@ -568,6 +581,10 @@ Endpoints:
                                folder or anything else, is never touched.
                                Answers {ok, path, made}; a 409 when something
                                that is not a folder holds the name. Local only
+  GET  /assets/phone_app_on_stand.webp
+                            -> the onboarding's picture of the phone app, the
+                               first line of its 101: Phone App card. Local
+                               only, like the page that shows it
   The five quick note routes below are OFF in this version
   (QUICK_NOTES_ON is False): each answers 404, the same as an unknown route,
   and /state carries no quicknotes. The notes already stored in state.json
@@ -797,10 +814,12 @@ Endpoints:
   POST /assign?box=ID&task=T -> file a chat under a task (empty task unfiles)
   POST /dismiss?box=ID      -> drop the box's queued messages unanswered (they
                                stay in the transcript)
-  POST /progress?box=ID     -> interim note while holding a claim; keeps the
-                               card green and resets the steal timer, no release.
-                               The messages the claim holds at that moment are
-                               read from then on (pendingStates on /state)
+  POST /progress            -> removed (2026-10-19), as /note was: always a 400
+                               saying progress updates were removed and to send
+                               progress as a normal /reply under /working.
+                               Nothing on the card, its claim, its messages or
+                               the steal timer changes. Progress notes saved
+                               before then keep loading and showing
   The owner's servers (remote_link.py; a board without that file has none).
   The board never logs in to a server: each one connects out to the agent
   door, a listener on this Mac's tailnet addresses alone (DOOR_PORT), open
@@ -835,7 +854,8 @@ Endpoints:
   RemoteGate before anything here sees it: GET /remote/setup is the setup
   program, POST /remote/pair trades a code for the server's key, POST
   /remote/link is the link's poll, POST /remote/join with the server's key
-  gives an agent its lane's key, GET /remote/lane answers that lane's busy
+  gives an agent its lane's key and the first word of the profile's name
+  (none for no name), GET /remote/lane answers that lane's busy
   and listening state, and the agent routes answer for that lane alone
   GET  /fresh?owner=O       -> while O's agent holds a card: any messages that
                                landed on that card after the claim, handed over
@@ -844,11 +864,19 @@ Endpoints:
                                Answers {box, messages, message_via}, with
                                message_via in the same shape /wait uses: one
                                entry per handed-over message in the same order,
-                               "mini" for a small card message and null for a
-                               big card one. A mini message handed over here
+                               "mini" for a small card message, "voice" for a
+                               spoken one and null for a big card one. A mini
+                               message handed over here
                                becomes the newest message the claim covers, so
                                it is the one that decides /reply's 100 word cap,
-                               and the agent has to be able to see it;
+                               and the agent has to be able to see it. Nothing
+                               new is handed over until 7 seconds after the
+                               reader's last change in the card's typing box or
+                               last message on it, so the held card comes back
+                               with an empty list until then, and a reply before
+                               then leaves those messages queued for /wait. A
+                               card sent a voice message is never held, so its
+                               new messages come at once;
                                {"messages": [], "message_via": []} when nothing
                                new or no card held
   GET  /wait?owner=O&timeout=S[&agent=NAME] -> agent long-poll; claims the oldest
@@ -860,9 +888,14 @@ Endpoints:
                                {box, title, messages, message_via, queued_after,
                                ack}: messages stays a list of plain strings and
                                message_via runs beside it, one entry per message
-                               in the same order, "mini" for a small card message
+                               in the same order, "mini" for a small card message,
+                               "voice" for a spoken one (its reply is read aloud)
                                and null for a big card one. Also returns
                                {"idle":true} on timeout.
+                               A card is not handed out until 7 seconds after
+                               the reader's last change in its typing box or
+                               last message on it, except a card sent a voice
+                               message (via=voice), which goes out at once.
                                Delivery is confirmed, always: ack carries a short
                                token and the claim counts as provisional until
                                POST /ack names it. There is no unconfirmed mode.
@@ -907,27 +940,33 @@ Endpoints:
                                value that means the full body. A big card
                                message has no cap.
                                A normal reply hands the ball to you only when
-                               no working flag beats on the box. While one
-                               does, nothing awaits you yet: the card goes to
+                               no working flag is live on the box. While one
+                               is, nothing awaits you yet: the card goes to
                                the deferred state and the turn is handed over
                                when that flag drops or expires, so a mid-work
                                reply cannot turn a green card yellow.
                                The removed quiet query is rejected so a stale
                                agent contract cannot turn progress into an
                                accidental final handover.
-  POST /note?box=ID&ctx=S   -> the named interim-note action: stores the body
-                               and ctx summary like /reply (reply, count,
-                               agent_ts, ts, context), consumes and releases
-                               any held claim, and enters the explicit note
-                               state with a fresh heartbeat. note is green
-                               while the work lives and rests grey if it dies;
-                               it never hands the ball to "you". A normal
-                               /reply is the sole final handover action.
+                               Progress goes out the same way: a normal reply
+                               sent while /working is on, which always answers
+                               the messages it was handed. This is the only
+                               message an agent sends on a card; /note and
+                               /progress were removed.
+  POST /note                -> removed (2026-10-19): always a 400 saying
+                               notes were removed and to send progress as a
+                               normal /reply under /working. Nothing on the
+                               card, its claim or its messages changes. Notes
+                               saved before then keep loading and showing in
+                               each card's history, and a card saved in the
+                               note state leaves it as it always did.
 
 Owner routing (2026-08-05): every box carries an owner tag, facilitator (tool
 discussion, this repo's agent) or a project lane (the project under discussion,
 its own agent). Each owner has its own busy/claim slot and listener-presence
-tracking, so the lanes drain the same board without blocking each other.
+tracking, so the lanes drain the same board without blocking each other. The
+board also notes when each lane's agent last asked it anything, which is what
+keeps that lane's working cards green.
 
 State persists to state.json next to this file; every send/reply also appends
 to transcript.jsonl so the discussion survives anything. search-index.sqlite
@@ -939,13 +978,16 @@ the shipped seed.example.json holds a title and no boxes, so a new install
 opens with no project. Real discussion content never ships in this code.
 
 Once a day, unless the usagecounts setting is "0", a thread of the server's own
-sends one message of counts about the day before to PostHog (usage_counts.py
-lists every field). The thread is no route and
+sends one message of counts about the day before to PostHog, the day's token
+numbers from tokens.py among them, and once per install one token_baseline
+message about the weeks before the board's first day (usage_counts.py lists
+every field). The thread is no route and
 answers nothing; usage-counts.json beside state.json holds the last day it dealt
 with, and usage-install.json beside it holds the install's random id, which
 every message carries, and the email and the profile's answers when the person
 said yes to feedback mail (POST /profile); usage-phone.json beside it holds the
-five-minute stretches the phone app was opened in. With the switch off nothing
+five-minute stretches the phone app was opened in, and usage-baseline.json
+says the baseline has gone. With the switch off nothing
 is sent at all, except a message the person writes in the feedback box and
 sends (POST /feedback), which is their own choice and the only one with words
 in it.
@@ -956,7 +998,8 @@ the onboarding: /board-settings.js says so in front of the store
 before it can be used. The profile stays on this Mac unless the person says
 yes to feedback mail: then its email, name, work answer and time zone go to
 PostHog once, as that person's properties, and again only when one of them
-changes, never on a daily message.
+changes, never on a daily message. The one exception is the first word of the
+name, which an agent on one of the owner's servers is given when it joins.
 """
 
 from __future__ import annotations
@@ -2022,7 +2065,7 @@ OP_EVICT_FLOOR = 2 * 86400      # a receipt younger than this is kept whatever t
 OP_KEEP = 4000                  # the soft cap the count is trimmed toward, oldest-and-old first
 OP_ASK_MAX = 32                 # receipts one reading of the board may ask after
 OP_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
-BG_STALE = 75.0   # seconds without a /ping before a registered job stops counting as green
+LANE_QUIET = 600.0   # seconds a lane's agent may go unheard before its working cards stop counting as green
 # view pages a project may hold at once. A page is four short fields, so the cap
 # is not about disk: it is what keeps the switcher at the foot of the workspace a
 # row of dots a hand can hit rather than a strip nobody can aim at
@@ -2031,6 +2074,12 @@ PAGE_LIMIT = 24
 # purpose: the whole point is that a hand-off lost on the wire comes back while
 # the message still matters, not fifteen minutes later
 ACK_GRACE = 90.0
+# seconds after the reader's last change in a card's typing box or last message
+# on it before the card, or a new message on a card an agent holds, may be
+# handed to an agent: the typing hold's one clock, kept here and nowhere else.
+# The pages only say that a change happened, so a tab closed or a phone asleep
+# mid-reply simply stops saying it and its last change runs out here
+TYPING_HOLD = 7.0
 # Version 1 removes the old convention that treated a line containing only ---
 # as a hidden short/full delimiter. Existing state is split once in _migrate;
 # every new reply has explicit fields and the Markdown renderer is never asked
@@ -2115,6 +2164,92 @@ _waiters = {ow: 0 for ow in OWNERS}
 _last_wait = {ow: 0.0 for ow in OWNERS}
 # the name each lane's agent last stated on its /wait call; None until stated
 _agent_names: dict = {ow: None for ow in OWNERS}
+
+
+# ---- the lane's agent in touch ---------------------------------------------------
+# A working card stays green for as long as its lane's agent is still talking to
+# the board: any request it makes for its lane counts (LANE_ROUTES), from this
+# Mac or through a server's door, and a /wait counts for the whole time it is
+# open. After LANE_QUIET with none, the agent is taken to have stopped, and its
+# working cards leave green as a dropped flag does (_sweep). What the board's
+# own pages ask never counts: the person reading or acting on a card says
+# nothing about whether the agent is still running.
+#
+# when each lane's agent was last heard, on _lane_now's clock: runtime only,
+# like the rest of presence. A lane not heard since the board started counts
+# from the start, since nothing could be heard while the board was down, so
+# after a restart a working card keeps its green while its agent comes back
+_lane_heard: dict = {}
+_lane_start = time.monotonic()
+
+# the routes an agent works its lane through, each with the field that names
+# the lane: owner= itself, or the card (box=, and from= on a link) whose lane
+# it is. /wait is the listener's own count, kept in _wait_enter and _wait_leave
+LANE_ROUTES = {
+    "/ack": "owner", "/fresh": "owner", "/unread": "owner", "/create": "owner",
+    "/reply": "box", "/working": "box", "/ping": "box", "/title": "box", "/testing": "box",
+    "/park": "box", "/props": "box", "/context": "box", "/link": "from",
+    "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
+}
+
+
+def _lane_now() -> float:
+    """The clock a lane's silence is measured on. Monotonic, which on the Mac
+    stands still while it sleeps, so a Mac asleep is never an agent gone
+    quiet; one function, so the tests can move it."""
+    return time.monotonic()
+
+
+def _lane_in_touch(ow: str) -> bool:
+    """The lane's agent has a /wait open now, or has asked the board something
+    within LANE_QUIET. Callers hold _lock."""
+    if _waiters.get(ow, 0) > 0:
+        return True
+    return _lane_now() - _lane_heard.get(ow, _lane_start) < LANE_QUIET
+
+
+def _agent_request(scope: dict) -> bool:
+    """Whether an agent sent this request, rather than one of the board's own
+    pages. A request through the agent door is a server's agent, and one on
+    the phone's port or forwarded by Tailscale Serve is the phone. On the
+    board's own port the Mac board, its phone view and the onboarding run in a
+    browser, which names the page in Origin on every write and in
+    Sec-Fetch-Site on every request, and no script can leave either out;
+    curl, onboard.py, magic.py and the facilitator command send neither."""
+    if scope.get("facilitator.remote"):
+        return True
+    if _via_gate(scope):
+        return False
+    names = {k.lower() for k, _ in scope.get("headers") or ()}
+    return b"origin" not in names and b"sec-fetch-site" not in names
+
+
+def _lane_of_request(q: Query) -> str | None:
+    """The lane an agent's request on LANE_ROUTES is for, or None off those
+    routes, for an unknown owner or for a card not on the board. Callers hold
+    _lock."""
+    field = LANE_ROUTES.get(q.path)
+    if field == "owner":
+        ow = q.one("owner", "facilitator")
+        return ow if ow in OWNERS else None
+    if field:
+        b = _box(q.one(field))
+        return b.get("owner", "facilitator") if b else None
+    return None
+
+
+def _heard(ow: str) -> None:
+    """The lane's agent asked the board something just now. A lane that had
+    gone quiet first has its working cards swept out of green, so their green
+    ends LANE_QUIET after the last request whether or not anything read the
+    board in between; a save that fails there is left for the next reading,
+    as at /state. Callers hold _lock."""
+    if not _lane_in_touch(ow):
+        try:
+            _sweep()
+        except SaveFailed:
+            pass
+    _lane_heard[ow] = _lane_now()
 
 
 def _agent_kind(owner: str) -> str:
@@ -2207,7 +2342,7 @@ def _sync_owner_registries() -> None:
         if ow and ow not in kept:
             kept.append(ow)
     OWNERS = tuple(kept)
-    for registry in (_waiters, _last_wait, _agent_names):
+    for registry in (_waiters, _last_wait, _agent_names, _lane_heard):
         for ow in [ow for ow in registry if ow not in OWNERS]:
             del registry[ow]
     for ow in OWNERS:
@@ -2927,21 +3062,29 @@ def _migrate() -> None:
         # creased flag nothing reads, so it is dropped here.
         b.pop("creased", None)
     # the card state machine (2026-08-26): boxes written before it carry the
-    # old scattered flags. bg and bg_ts collapse into hb; a fresh heartbeat
-    # keeps its green (deferred if a turn was recorded under the flag), a dead
-    # flag hands a recorded turn over now, and everything else lands where it
-    # rests. ball_due dies here; ball stays as the machine's turn register
+    # old scattered flags. bg and bg_ts collapse into the working flag; a
+    # fresh heartbeat keeps its green (deferred if a turn was recorded under
+    # the flag), a dead flag hands a recorded turn over now, and everything
+    # else lands where it rests. ball_due dies here; ball stays as the
+    # machine's turn register.
+    # The lane rule (2026-10-20) retired the card's own heartbeat: hb, the
+    # time of its last /ping, becomes the flag. One pinged within the 75
+    # seconds that heartbeat allowed is still on, and its lane keeps it green
+    # from here (_lane_in_touch); one gone quiet was out of green already, or
+    # would have been at the first reading, so it comes back off
     for b in _state["boxes"]:
         b.setdefault("ball", "you")
+        if "hb" in b or "state" not in b:
+            hb = b.pop("hb", b.get("bg_ts", 0) if b.get("bg") else 0)
+            b["flag"] = bool(hb) and time.time() - hb < 75.0
         if "state" not in b:
-            b["hb"] = b.get("bg_ts", 0) if b.get("bg") else 0
-            if _hb_live(b):
+            if b["flag"]:
                 b["state"] = "deferred" if b.get("ball_due") else "working"
             else:
                 if b.get("ball_due"):
                     b["ball"] = "you"
                 b["state"] = _rest(b)
-        b.setdefault("hb", 0)
+        b.setdefault("flag", False)
         for k in ("ball_due", "bg", "bg_ts"):
             b.pop(k, None)
     # Reply variants (2026-09-01) are a one-time data representation migration.
@@ -2996,7 +3139,8 @@ def _migrate() -> None:
     #   handed     the messages the claim in force handed over, written whole by
     #              each claim and emptied when that claim is let go
     #   batch      what the progress notes on the way have already consumed
-    #              toward the completed reply still to come
+    #              toward the completed reply still to come. Since /note was
+    #              removed only a saved card holds one between replies
     #   batch_gap  a hand-over reached the agent that this board has no record
     #              of, so the batch cannot be stated and the reply that follows
     #              says unknown rather than offering a part of itself as the
@@ -3051,6 +3195,10 @@ def _migrate() -> None:
     # tabs to list by: cards saved before the board stamped them are filled once
     # from the transcript and from then on the routes keep the stamps
     _backfill_rest_stamps()
+    # when each card was made and last changed (2026-10-19): kept on the card
+    # from now on. cards saved before, in the Bin as well, are given both once
+    # from the transcript and from then on _log keeps them
+    _backfill_card_times()
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
     _save()
 
@@ -3249,9 +3397,13 @@ def _log(kind: str, box: str, text: str, log_fields: dict | None = None,
     that follows has installed the new state file, and are dropped if it does
     not, so neither the transcript nor the log can say that something happened
     which the board then rolled back. Every caller holds _lock and saves in the
-    same held stretch; the save is what writes these out."""
+    same held stretch; the save is what writes these out.
+
+    Every row about a card comes through here, so this is also where the card's
+    own made and changed times move (see card properties)."""
     event = {"ts": time.time(), "kind": kind, "box": box, "text": text}
     event.update(fields)
+    _note_card_change(box, kind, event["ts"])
     _transcript_due.append((event, kind, box if log_box is None else log_box,
                             len(str(text or "")), dict(log_fields or {})))
 
@@ -3489,12 +3641,18 @@ def _drop_links(card: dict) -> None:
 # What an agent, and later a properties panel, reads about one card at a glance
 # from GET /props. Most of it the board already keeps, and it is read from
 # there each time and copied nowhere: the id, which never changes and is the
-# number the pages show after the m; the lane (owner) and the section; when the
-# card was made, the time of its create row in the transcript; and when it last
-# changed, the time of the newest transcript row about it, since every change
-# the board makes to a card writes one (_card_times). Two properties are new
-# and are kept on the card itself, each as {value, ts, agent}: the value as the
-# agent working the card gave it, when it was set and by which agent.
+# number the pages show after the m; the lane (owner) and the section. When the
+# card was made and when it last changed are kept on the card, box["made"] and
+# box["changed"], so neither depends on the transcript being whole. Every
+# change the board makes to a card writes one transcript row, and _log, which
+# queues every row, moves the card's changed to that row's time, and its made
+# too when the row is its create row; the two can never disagree. A message, a
+# reply, a rename, a move or a link counts and a reading does not. A card saved
+# before the board kept them is given both once, from the transcript, on the
+# next start (_backfill_card_times), and the transcript is not read for them
+# again. Two properties are set by agents and are kept on the card too, each as
+# {value, ts, agent}: the value as the agent working the card gave it, when it
+# was set and by which agent.
 # box["branch"] is the git branch the card's work is on and box["status"] a
 # short word on where that work stands. An agent sets either with POST /props
 # and clears it with an empty one, and a card without one carries no field, so
@@ -3521,9 +3679,49 @@ def _card_prop(card: dict, name: str) -> dict | None:
             "agent": agent if isinstance(agent, str) else ""}
 
 
-def _card_times(bid: str, owner: str, ts) -> tuple:
-    """When one card was made and when it last changed (see _cards_times)."""
-    return _cards_times([(bid, owner, ts)])[bid]
+def _card_times(card: dict) -> tuple:
+    """When one card was made and when it last changed, as the card keeps them.
+    A time that is missing or malformed reads as the card's own ts, or None
+    when it has none either."""
+    own = card.get("ts")
+    own = own if _a_time(own) else None
+    return tuple(card[name] if _a_time(card.get(name)) else own for name in ("made", "changed"))
+
+
+def _note_card_change(bid, kind: str, at: float) -> None:
+    """One transcript row about a card is on its way: the card's last changed
+    time is the row's, and a create row is when it was made. A card in the Bin
+    is moved as well, since the row is about it all the same. Callers hold
+    _lock; a save that fails puts the card back with the rest of the state."""
+    if not isinstance(bid, str) or not bid:
+        return
+    card = _box(bid)
+    if card is None:
+        entry = _binned(bid)
+        card = entry["card"] if entry else None
+    if card is None:
+        return
+    if kind == "create":
+        card["made"] = at
+    card["changed"] = at
+
+
+def _backfill_card_times() -> None:
+    """Give each card missing its made or changed time both, read once from the
+    transcript as /props read them before the card kept them (_logged_times),
+    cards in the Bin with the rest. Nothing else on a card is touched, so a
+    start with every card's times in place reads no transcript and changes
+    nothing. Callers hold _lock or run before serving."""
+    missing = [b for b in _state["boxes"]
+               if not (_a_time(b.get("made")) and _a_time(b.get("changed")))]
+    if not missing:
+        return
+    times = _logged_times([(b["id"], b.get("owner", "facilitator"), b.get("ts")) for b in missing])
+    now = time.time()
+    for b in missing:
+        made, changed = times[b["id"]]
+        b["made"] = now if made is None else made
+        b["changed"] = now if changed is None else changed
 
 
 # the card or lane a transcript row is about, as the row writes it, quotes and
@@ -3531,11 +3729,12 @@ def _card_times(bid: str, owner: str, ts) -> tuple:
 ROW_BOX = re.compile(r'"box"\s*:\s*("(?:[^"\\]|\\.)*")')
 
 
-def _cards_times(cards: list) -> dict:
+def _logged_times(cards: list) -> dict:
     """When each of several cards was made and when it last changed, read from
-    the transcript in one pass each time they are asked for. cards holds
-    (id, owner, ts) for each; the answer maps each id to (made, changed). Made
-    is the card's create row. A card made without one, as a new project's first
+    the transcript in one pass, for the cards saved before the board kept these
+    times itself (_backfill_card_times). cards holds (id, owner, ts) for each;
+    the answer maps each id to (made, changed). Made is the card's create row.
+    A card made without one, as a new project's first
     card is (the row is the project's) and the seed's cards are, takes the
     earliest record of it there is: its lane's project row, its own first row
     or its ts. Last changed is its newest row, or its ts if that is later. An
@@ -3620,43 +3819,45 @@ def _pages(owner: str) -> list:
 # state (color)   new       untouched card (grey; yellow when born the reader's, ball
 #                           "you": a seeded or standing card)
 #                 queued    a message from the reader waits on the agent (grey)
-#                 working   the flag's heartbeat is beating (green)
-#                 note      an interim progress note while its heartbeat is
-#                           beating (green; no turn waits on the reader)
+#                 working   the flag is live (green)
+#                 note      an interim progress note while its flag is live
+#                           (green; no turn waits on the reader). Only a card
+#                           saved before /note was removed can be in it
 #                 deferred  working, plus a reply that becomes the reader's turn the
 #                           moment the work ends (green)
 #                 yours     an unanswered reply awaits the reader (yellow)
 #                 rest      nothing pending either way (grey)
 # event           /send                    -> clears parked, then queued; a
-#                                          beating flag keeps its
+#                                          live flag keeps its
 #                                          green, and a deferred turn dies:
 #                                          the reader has answered
-#                 /reply                   -> yours; flag still beating ->
+#                 /reply                   -> yours; flag still live ->
 #                                          deferred; leftover msgs -> queued
-#                 /note                    -> note, starts heartbeat, consumes
-#                                          and releases a claim, ball stays me
-#                 /progress                no turn handed over; claim stays held
-#                 /working v=1, /ping      -> working (note/deferred stay)
-#                 flag drop or 75s expiry  -> deferred hands its turn over and
-#                                          lands yours; working/note land at _rest
-#                 /dismiss                 -> _rest, a beating flag excepted
+#                 /working v=1             -> working (note/deferred stay)
+#                 flag drop, or the lane   -> deferred hands its turn over and
+#                 quiet for LANE_QUIET        lands yours; working/note land at _rest
+#                 /dismiss                 -> _rest, a live flag excepted
 # _rest, the landing rule: pending -> queued, never touched -> new, ball
 # "you" -> yours, else rest. Expiry is swept lazily at /state and /wait,
-# beside the unacked-claim clock, and by /working itself.
+# beside the unacked-claim clock, by /working itself and when a quiet lane
+# is heard again (_heard).
 
+# note stays green, so a card saved in it still leaves it when its flag goes,
+# exactly as it did while /note was taken
 GREEN = ("working", "note", "deferred")
 
 
-def _hb_live(b: dict) -> bool:
-    """The flag's heartbeat is fresh: hb (0 = no flag registered) was beaten
-    within BG_STALE. A registered flag gone quiet greys out but stays
-    registered, so a late /ping turns the card green again; only /working
-    v=0 unregisters."""
-    return (time.time() - b.get("hb", 0)) < BG_STALE
+def _flag_live(b: dict) -> bool:
+    """The card's working flag is on and its lane's agent is in touch
+    (_lane_in_touch): what keeps a card green. A lane quiet for LANE_QUIET
+    takes the flag down with the green (_sweep), so an agent that joins the
+    lane later cannot turn green a card it never worked on; only /working
+    raises it. Callers hold _lock."""
+    return bool(b.get("flag")) and _lane_in_touch(b.get("owner", "facilitator"))
 
 
 def _green(b: dict) -> None:
-    """A beating flag turns the card green; semantic green states such as note
+    """A raised flag turns the card green; semantic green states such as note
     and deferred stay exactly what they were."""
     if b["state"] not in GREEN:
         b["state"] = "working"
@@ -3694,7 +3895,7 @@ def _await_reader_test(b: dict) -> bool:
     work available."""
     if b.get("done"):
         return False
-    if _hb_live(b):
+    if _flag_live(b):
         return False
     if _state["busy"].get(b.get("owner", "facilitator")) == b["id"]:
         return False
@@ -3731,8 +3932,8 @@ def _release_claim(b: dict, for_answer: bool = False) -> str:
     and return to the queue exactly once. Callers hold _lock.
 
     for_answer says what becomes of the messages that claim handed over. The
-    agent writing about them passes it: a progress note keeps them for the
-    completed reply still to come, and that reply takes them. Every other way of
+    agent answering them passes it: the reply takes them, together with
+    anything a note saved before /note was removed kept for it. Every other way of
     letting a claim go is discarding them unanswered, which is exactly what
     dismissing a card does -- drop what is queued and clear the claim -- so the
     default drops them from the answer as well as from the queue, and no later
@@ -3776,28 +3977,23 @@ def _pending_states(b: dict) -> list:
                    confirmed claim counts from the moment it is handed over:
                    /fresh has no receipt of its own and nothing is ever handed
                    over twice
-      "read"       the agent has written back since it was handed over: a
-                   /progress note posted while its claim held it. The board
-                   cannot see inside an agent, so read means written back about,
-                   never merely opened; a message read and not yet written about
-                   stays delivered
 
-    All three belong to the claim in force. A claim that ends without an
-    answer (dismissed, stolen back, never acked) leaves its messages waiting to
-    be handed over again, and they are sent again until the next claim is
-    confirmed. What a /note consumed has left the queue and is noted instead
-    (_noted_texts); what a /reply answered is the reply's own batch."""
+    Both belong to the claim in force. A claim that ends without an answer
+    (dismissed, stolen back, never acked) leaves its messages waiting to be
+    handed over again, and they are sent again until the next claim is
+    confirmed. "read", written back about, came from a /progress note over the
+    claim; /progress was removed and a claim never outlives a restart, so no
+    queued message is read any more. What a note saved before /note was removed
+    consumed has left the queue and is read there instead (_noted_texts); what a
+    /reply answered is the reply's own batch."""
     ow = b.get("owner", "facilitator")
     rec = (_state.get("ack") or {}).get(ow) or {}
     held = _state["busy"].get(ow) == b["id"] and rec.get("box") == b["id"]
     claimed = set(_state["claimed"].get(ow) or []) if held else set()
-    read = set(rec.get("read") or []) if held else set()
     out = []
     for m in b["pending"]:
         mid = m.get("mid")
-        if mid in claimed and mid in read:
-            out.append("read")
-        elif mid in claimed and rec.get("confirmed"):
+        if mid in claimed and rec.get("confirmed"):
             out.append("delivered")
         else:
             out.append("sent")
@@ -3805,11 +4001,12 @@ def _pending_states(b: dict) -> list:
 
 
 def _noted_texts(b: dict) -> list:
-    """The messages a /note has already consumed toward the completed reply still
-    to come, in the order they were handed over. They were delivered and written
-    back about, so read, and they are no longer queued; the completed reply
-    takes them as part of its batch. Empty while the association is unknown.
-    Callers hold _lock."""
+    """The messages a note has already consumed toward the completed reply still
+    to come, in the order they were handed over. Only a card saved before /note
+    was removed can hold any: a reply takes what its claim held in the same step
+    it lets the claim go. They were delivered and written back about, so read,
+    and they are no longer queued; the completed reply takes them as part of its
+    batch. Empty while the association is unknown. Callers hold _lock."""
     if b.get("batch_gap"):
         return []
     batch = b.get("batch")
@@ -3854,18 +4051,17 @@ def _consume_claim(b: dict, claimed: set, for_answer: bool) -> None:
     claim is let go. This is _release_claim's own step; callers hold _lock.
 
     Only the lane's actual claim identities are folded in, and only when the
-    agent is writing about them. A progress note consumes a claim without
-    finishing the answer, so what it consumed waits here for the completed reply
-    still to come, and several notes may each consume their own claim toward
-    that one reply. Anything else letting a claim go -- a card dismissed above
-    all -- discards those messages unanswered, and they are dropped here so no
-    later reply can inherit them.
+    agent is answering them. The reply takes the batch straight after, beside
+    whatever a note saved before /note was removed left waiting here for it
+    (those notes consumed a claim without finishing the answer). Anything else
+    letting a claim go -- a card dismissed above all -- discards those messages
+    unanswered, and they are dropped here so no later reply can inherit them.
 
     A record left behind by a claim that was cleared some other way cannot reach
     an answer either: nothing is folded in unless the lane still names the mid.
     So the batch is made of claim identities and never of an inference drawn
-    from a message no longer being in the queue, which is a thing a progress
-    note and a dismissal do alike and which therefore says nothing.
+    from a message no longer being in the queue, which is a thing a saved note
+    and a dismissal did alike and which therefore says nothing.
 
     A claim naming a mid this board has no record of is a hand-over it never
     saw, which is what a claim standing across the upgrade looks like. The batch
@@ -3966,17 +4162,22 @@ def _release_unacked() -> None:
 
 
 def _sweep(persist: bool = True) -> bool:
-    """The lazy clock behind green: a card whose flag heartbeat has gone stale
-    leaves the green states, deferred handing its turn over on the way out (a
-    claim still held keeps showing green through _shown's mask regardless).
-    Runs at /state and /wait, exactly where the ack clock is swept, and inside
-    /working itself, so a drop or an expiry lands within about a second.
-    Callers hold _lock. Ordinarily it saves and notifies when it moves anything;
-    a route that is already building a larger mutation passes persist=False and
-    includes the sweep in its one final save."""
+    """The lazy clock behind green: a flag whose lane's agent has gone quiet
+    (_lane_in_touch) comes down, and a card whose flag is not live leaves the
+    green states, deferred handing its turn over on the way out (a claim still
+    held keeps showing green through _shown's mask regardless). Runs at /state
+    and /wait, exactly where the ack clock is swept, inside /working itself,
+    so a drop or an expiry lands within about a second, and when a quiet lane
+    is heard again (_heard). Callers hold _lock. Ordinarily it saves and
+    notifies when it moves anything; a route that is already building a
+    larger mutation passes persist=False and includes the sweep in its one
+    final save."""
     moved = False
     for b in _state["boxes"]:
-        if b["state"] in GREEN and not _hb_live(b):
+        if b.get("flag") and not _lane_in_touch(b.get("owner", "facilitator")):
+            b["flag"] = False
+            moved = True
+        if b["state"] in GREEN and not _flag_live(b):
             _handover(b)
             b["state"] = _rest(b)
             moved = True
@@ -4170,10 +4371,13 @@ def _tailscale_command() -> str | None:
 
 def _tailscale_json(ts: str, args: list[str]) -> dict | None:
     """One bounded, read-only Tailscale query. No command output or exception
-    text escapes this helper because either may contain private machine data."""
+    text escapes this helper because either may contain private machine data.
+    Tailscale's Mac app is also its command, and acts as the command only when
+    it sees a terminal's variables; a board started by an app or at login has
+    none, so TAILSCALE_BE_CLI, Tailscale's own switch for this, says it outright."""
     try:
         result = subprocess.run([ts, *args], capture_output=True, text=True,
-                                encoding="utf-8",
+                                encoding="utf-8", env={**os.environ, "TAILSCALE_BE_CLI": "1"},
                                 timeout=PUSH_BRIDGE_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return None
@@ -4417,7 +4621,7 @@ def _op_status(op: str) -> dict:
 # fingerprint has moved since. The fingerprint is of the bytes sent and not of
 # the saved card, so no change the phone would see can be missed whatever made
 # it. A card read twice at one revision that did not read the same both times
-# (a heartbeat going quiet moves no revision) is sent to every phone holding
+# (the clock alone moves no revision) is sent to every phone holding
 # that revision. A restart forgets the readings, and a phone holding one from
 # before it gets the whole board.
 
@@ -4447,8 +4651,8 @@ def _phone_box(b: dict) -> dict:
         # the operation id each queued message was sent under, or null for a
         # message that came without one: the phone matches its own rows by it
         "pendingOps": [m.get("op") for m in b["pending"]],
-        # where each queued message stands with the agent, and what a note has
-        # already taken toward the answer still to come (_pending_states)
+        # where each queued message stands with the agent, and what a saved
+        # note has already taken toward the answer still to come (_pending_states)
         "pendingStates": _pending_states(b),
         "notedTexts": _noted_texts(b),
         "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
@@ -4463,7 +4667,7 @@ def _phone_box(b: dict) -> dict:
         "replyTs": b.get("reply_ts", 0),
         "answered": _answered_out(b.get("answered")),
         "writing": _state["busy"].get(ow) == b["id"],
-        "bg": _hb_live(b), "state": _shown(b),
+        "bg": _flag_live(b), "state": _shown(b),
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
         **({"magic": b["magic"]} if b.get("magic") else {}),
@@ -4678,9 +4882,9 @@ def _ui_state() -> dict:
                 # page shows unstamped
                 "pendingStamps": [m.get("ts", 0) for m in b["pending"]],
                 # where each queued message stands with the agent, one entry per
-                # pendingTexts entry: sent, delivered or read, and the messages a
-                # note has already taken toward the answer still to come, which
-                # are read and no longer queued (_pending_states, _noted_texts)
+                # pendingTexts entry: sent or delivered, and the messages a
+                # saved note has already taken toward the answer still to come,
+                # which are read and no longer queued (_pending_states, _noted_texts)
                 "pendingStates": _pending_states(b),
                 "notedTexts": _noted_texts(b),
                 "ws": b.get("ws"), "task": b.get("task"),
@@ -4713,9 +4917,9 @@ def _ui_state() -> dict:
                 "turnTs": b.get("turn_ts", 0),
                 "engine": b.get("engine", "claude"),
                 "writing": st["busy"].get(b.get("owner", "facilitator")) == b["id"],
-                # green only while the job's heartbeat is fresh: a job
-                # that stopped pinging cannot keep a card green
-                "bg": _hb_live(b),
+                # green only while the flag is up and the lane's agent is
+                # in touch: an agent that stopped cannot keep a card green
+                "bg": _flag_live(b),
                 # the single source of truth for color and sort: the
                 # machine's state through the shelf mask, beside the raw
                 # flags above so the page never has to reconcile them
@@ -4751,6 +4955,9 @@ def _ui_state() -> dict:
         # each server's link: whether it is up, and whether it has been down
         # long enough that the pages fade that server's projects
         "remote": _remote_reading(),
+        # what is off and why while Tailscale Serve is held (ServeHold), for
+        # the board's own line; absent once the check has found no old rule
+        **({"phoneOff": _serve_hold} if _serve_hold is not None else {}),
         "busy": st["busy"],
         "queued": len(st["inbox"]),
         "title": st.get("title", "facilitator"),
@@ -4791,7 +4998,7 @@ def _ui_state() -> dict:
             "offrecord": _waiters.get(ow, 0) == 0 and st["busy"].get(ow) is None
                          and 60 < (time.time() - _last_wait.get(ow, 0.0)) < 900
                          and not any(
-                             _hb_live(b)
+                             _flag_live(b)
                              for b in st["boxes"] if b.get("owner", "facilitator") == ow),
         } for ow in OWNERS},
     }
@@ -4807,8 +5014,8 @@ def _ui_state() -> dict:
 # fingerprint of the bytes each was sent as and the phone's rebuild of the order
 # (_phone_delta); the reading's other fields by the same rule, each one whole.
 # What is kept is the desk's own, its cards being another shape than the
-# phone's. A field or card that read two ways at one revision (a heartbeat going
-# quiet, a listener coming, the clock) is sent to every page holding that
+# phone's. A field or card that read two ways at one revision (a listener
+# coming, the clock) is sent to every page holding that
 # revision, so whatever made a change, the page cannot miss it.
 #
 # Unlike the phone's, the answer never stops at "nothing new": the cards and
@@ -4897,15 +5104,17 @@ class Query(dict):
     """The query string parsed the way it always was, plus the raw string for
     the one route that has to tell a blank value from an absent one, the
     request path for the routes that read a name out of it, the encodings
-    the caller takes, for the one route whose answer is compressed, and
+    the caller takes, for the one route whose answer is compressed,
     whether the request is a local page's and names its own origin, for the
-    routes only a page on this Mac may use (_local_request)."""
+    routes only a page on this Mac may use (_local_request), and whether an
+    agent sent it rather than a page (_agent_request)."""
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
     local: bool = False
     same_origin: bool = False
     gated: bool = False
+    agent: bool = False
 
     def one(self, name: str, default: str = "") -> str:
         values = self.get(name)
@@ -4963,12 +5172,12 @@ def _get_compose_format(q: Query, _):
 
 def _sweep_clocks() -> None:
     """The two lazy clocks a reading runs before it answers: the unconfirmed
-    hand-off clock and the working-flag heartbeat. Callers hold _lock. Either
-    can move a card and save; if that save fails, the state has already been
-    put back to the file and the failure written down, and the reading answers
-    that restored board rather than failing too. A reader must not be blacked
-    out by a disk the commands are already refusing; the clock runs again on
-    the next reading and lands when the disk is back."""
+    hand-off clock and the working flags' lanes going quiet. Callers hold
+    _lock. Either can move a card and save; if that save fails, the state has
+    already been put back to the file and the failure written down, and the
+    reading answers that restored board rather than failing too. A reader
+    must not be blacked out by a disk the commands are already refusing; the
+    clock runs again on the next reading and lands when the disk is back."""
     try:
         _release_unacked()
         _sweep()
@@ -5070,7 +5279,12 @@ def _get_fresh(q: Query, _):
         if fbox is None:
             return 200, {"messages": [], "message_via": []}
         have = set(_state["claimed"][owner])
-        fresh = [m for m in fbox["pending"] if m["mid"] not in have]
+        # the typing hold covers a held card too: while the reader is still at
+        # it, nothing new is handed over, so a reply before the hold runs out
+        # does not cover those messages and they wait in the queue for /wait.
+        # a voice card is never held, so its new messages come at once
+        typing = _typing_left(fbid, time.monotonic())
+        fresh = [] if typing else [m for m in fbox["pending"] if m["mid"] not in have]
         if fresh:
             _state["claimed"][owner].extend(m["mid"] for m in fresh)
             # handed over, so the reply that follows covers them: folded into
@@ -5080,10 +5294,10 @@ def _get_fresh(q: Query, _):
             _log("fresh", fbid, f"{len(fresh)} mid-work message(s) handed over")
             _save()
         # the same marker /wait hands over, in the same shape and order:
-        # "mini" for the small card, null for the big one. A mini
-        # message that lands mid-work becomes the newest claimed one
-        # and brings /reply's 100 word cap with it, so an agent that
-        # never sees the marker gets its reply refused out of nowhere
+        # "mini" for the small card, "voice" for a spoken message, null for
+        # the big one. A mini message that lands mid-work becomes the newest
+        # claimed one and brings /reply's 100 word cap with it, so an agent
+        # that never sees the marker gets its reply refused out of nowhere
         return 200, *_snapshot({"box": fbid, "messages": [m["text"] for m in fresh],
                                 "message_via": [m.get("via") for m in fresh]})
 
@@ -5299,7 +5513,8 @@ def _get_log(q: Query, _):
 
 
 # the token counter is its own file beside this one, loaded the first time the
-# home page asks, so a board nobody opens the home page on never reads a log.
+# home page asks or the daily usage counts need a day's tokens, so a board
+# nobody opens the home page on, with sharing off, never reads a log.
 # its counts are kept in tokens-cache.json beside state.json (gitignored), so a
 # restart reads only what the logs gained while the board was down
 TOKENS_CACHE = DATA / "tokens-cache.json"
@@ -6052,6 +6267,53 @@ def _get_navimg(q: Query, _):
                              "Content-Security-Policy": "sandbox"})
 
 
+# -- the typing hold -------------------------------------------------------------
+# The board does not hand a card to an agent while the reader is still typing on
+# it. The Mac board and the phone page say "a change on this card" (POST /typing)
+# each time the reader types, pastes or deletes in the card's typing box or moves
+# its caret there, and the board keeps one thing for it: when the last change
+# came in. A message the reader sends on the card is one more change, since a
+# reader who sends a word at a time is still typing. /wait passes over a card
+# whose last change is under TYPING_HOLD old, hands out the lane's next card
+# instead, and wakes for the one it passed over the moment its hold runs out;
+# /fresh hands an agent already holding the card none of its new messages until
+# the same moment. A card the voice layer talks on, one sent a message with
+# via=voice, is never held: each spoken message is whole when it lands and the
+# person is waiting to hear the answer, so its sends and typing reports start
+# nothing. Memory only: nothing here is saved, written to the transcript or
+# shown, and the card itself is not touched.
+_typed_at: dict[str, float] = {}   # card id -> time.monotonic() of the last change
+_voice_cards: set[str] = set()     # card ids sent a via=voice message; ids are never reused
+
+
+def _typing_left(bid: str, now: float) -> float:
+    """Seconds left on this card's typing hold, 0 when it is not held. Callers
+    hold _lock."""
+    at = _typed_at.get(bid)
+    if at is None or bid in _voice_cards:
+        return 0.0
+    return max(0.0, at + TYPING_HOLD - now)
+
+
+def _typing_change(bid: str, now: float) -> None:
+    """A change on the card at now. The latest change is kept, so a report
+    that came in first but is read after a later send cannot move the card's
+    time back. Callers hold _lock."""
+    _typed_at[bid] = max(_typed_at.get(bid, now), now)
+
+
+def _post_typing(q: Query, _):
+    # when the change came in, read before the lock: a report that waits there
+    # behind a send is still a change made before that send
+    now = time.monotonic()
+    bid = q.one("box")
+    with _lock:
+        if _box(bid) is None:
+            return 400, {"error": "bad box"}
+        _typing_change(bid, now)
+    return 200, {"ok": True}
+
+
 # -- the agent's long poll, in three locked steps ------------------------------
 # The waiting itself happens on the event loop (WaitRoute below), so a hundred
 # agents waiting would cost a hundred coroutines and no threads at all. What
@@ -6063,7 +6325,9 @@ def _wait_enter(owner: str, agent: str | None) -> None:
     save has gone through: a save that fails raises before the bump and rolls
     _state back, so a lane can never be left showing a listener that a failed
     first wait never really had. Callers reach _wait_leave only when this
-    returned, so the bump and the later decrement stay balanced."""
+    returned, so the bump and the later decrement stay balanced. The wait is
+    the lane's agent heard (_heard), and it stays in touch for as long as
+    the count is up."""
     with _lock:
         if agent:
             _agent_names[owner] = agent[:24]
@@ -6071,6 +6335,7 @@ def _wait_enter(owner: str, agent: str | None) -> None:
         if not ev.get(owner):
             ev[owner] = True
             _save()   # raises SaveFailed on failure, before the count is touched
+        _heard(owner)
         _waiters[owner] += 1
 
 
@@ -6078,17 +6343,20 @@ def _wait_leave(owner: str) -> None:
     with _lock:
         _waiters[owner] -= 1
         _last_wait[owner] = time.time()
+        # a wait is in touch until its very end, so the lane's quiet starts here
+        _lane_heard[owner] = _lane_now()
 
 
 def _wait_poll(owner: str):
     """One pass over the lane: the clocks, the steal-back, then a claim if a
     box is waiting. Answers the claim, or None when there is nothing to say
-    yet."""
+    yet, together with the seconds until the first card passed over for typing
+    comes off its hold (None when none was), which is when to look again."""
     with _lock:
         # the short clock first: a hand-off nobody confirmed comes back
         # after 90 seconds, long before the steal-back below notices
         _release_unacked()
-        # and a working flag that stopped pinging drops its card out of
+        # and a working flag whose lane went quiet drops its card out of
         # green, handing over a turn deferred under it
         _sweep()
         # a claim older than 15 min with no reply is a dead listener: steal it back
@@ -6101,8 +6369,12 @@ def _wait_poll(owner: str):
                     _state["inbox"].insert(0, stale)
                 _save()
         if _state["busy"][owner] is None:
-            bid = next((i for i in _state["inbox"]
-                        if (_box(i) or {}).get("owner", "facilitator") == owner), None)
+            now = time.monotonic()
+            queued = [i for i in _state["inbox"]
+                      if (_box(i) or {}).get("owner", "facilitator") == owner]
+            # a card the reader is typing on is passed over, and keeps its
+            # place; a voice card never is
+            bid = next((i for i in queued if not _typing_left(i, now)), None)
             if bid is not None:
                 _state["inbox"].remove(bid)
                 box = _box(bid)
@@ -6120,7 +6392,7 @@ def _wait_poll(owner: str):
                 _state["busy_ts"][owner] = time.time()
                 # who took it: the name this lane's listener gave on the /wait
                 # that won the claim, kept on the card until the reply lands so a
-                # progress note or a later listener cannot change who is credited
+                # later listener cannot change who is credited
                 claimant = _agent_class(owner)
                 if claimant:
                     box["claim_agent"] = claimant
@@ -6141,17 +6413,19 @@ def _wait_poll(owner: str):
                     "messages": [m["text"] for m in box["pending"]],
                     # where each message was typed, one entry per
                     # message in the same order: "mini" for the small
-                    # card, null for the big one. It rides beside
-                    # messages instead of inside it because agent
-                    # loops elsewhere read messages as plain strings
+                    # card, "voice" for a spoken message, null for the
+                    # big one. It rides beside messages instead of
+                    # inside it because agent loops elsewhere read
+                    # messages as plain strings
                     "message_via": [m.get("via") for m in box["pending"]],
                     "queued_after": sum(1 for i in _state["inbox"]
                                         if (_box(i) or {}).get("owner", "facilitator") == owner),
                     # the receipt this hand-off has to come back with
                     "ack": token,
                 }
-                return payload
-        return None
+                return payload, None
+            return None, min((_typing_left(i, now) for i in queued), default=None)
+        return None, None
 
 
 def _rollback_claim(owner: str, bid: str, token: str) -> bool:
@@ -6792,7 +7066,7 @@ PRIVATE_FILES = ("state.json", "state.json.bak-*", "state.tmp", "transcript.json
                  "tokens-cache.json", "tokens-cache.json.tmp", "claude-limits.json",
                  "claude-limits.json.tmp", "usage-counts.json", "usage-counts.json.tmp",
                  "usage-install.json", "usage-install.json.tmp", "usage-phone.json", "usage-phone.json.tmp",
-                 "profile.json", "profile.json.tmp",
+                 "usage-baseline.json", "usage-baseline.json.tmp", "profile.json", "profile.json.tmp",
                  "search-index.sqlite", "search-index.sqlite-wal", "search-index.sqlite-shm",
                  "server.lock")
 PRIVATE_LOGS = ("server-*.log", "client-*.jsonl", "bridge-*.log")
@@ -6926,9 +7200,13 @@ def _post_navsave(q: Query, raw: bytes):
     return 200, {"ok": True, "mtime": _nav_stamp(p)}
 
 
+# the via values /send keeps on a message: the small card, and the voice layer
+SEND_VIAS = ("mini", "voice")
+
+
 def _post_send(q: Query, text: str):
     bid = q.one("box")
-    via = "mini" if q.one("via") == "mini" else ""
+    via = q.one("via") if q.one("via") in SEND_VIAS else ""
     op = q.one("op")
     if op and not _op_id_ok(op):
         return 400, {"error": "bad operation id"}
@@ -6946,11 +7224,12 @@ def _post_send(q: Query, text: str):
         if box is None or not text:
             return 400, {"error": "bad box or empty text"}
         msg = {"mid": _state["next_mid"], "text": text, "ts": time.time()}
-        # where it was typed: via=mini means the small card in the corner.
-        # Only that literal is kept, so a caller that passes nothing (the
-        # big card, any older sender) stores exactly what it always did
+        # where it was typed: via=mini means the small card in the corner,
+        # via=voice that it was spoken through the voice layer. Only those
+        # literals are kept, so a caller that passes nothing (the big card,
+        # any older sender) stores exactly what it always did
         if via:
-            msg["via"] = "mini"
+            msg["via"] = via
         if op:
             msg["op"] = op
         box["pending"].append(msg)
@@ -6963,10 +7242,10 @@ def _post_send(q: Query, text: str):
         # returns without reaching here and cannot clear a later fresh marker.
         box["testing"] = False
         box["ball"] = "me"  # the message is sent: the ball is in the agent's court
-        # the message queues the card; a beating flag keeps its green,
+        # the message queues the card; a live flag keeps its green,
         # and a deferred turn dies here, since the reader has read and
         # answered: it must not resurface when the flag goes down
-        box["state"] = "working" if _hb_live(box) else "queued"
+        box["state"] = "working" if _flag_live(box) else "queued"
         box["ts"] = time.time()
         _state["next_mid"] += 1
         # untitled user-created meta box: its first message names it
@@ -6984,6 +7263,13 @@ def _post_send(q: Query, text: str):
         _log("user", bid, text, log_fields={"op": op} if INCIDENT_OP.fullmatch(op) else None,
              **({"op": op} if op else {}))
         _save()
+        # a send is one more change: the reader may be sending a word at a
+        # time, so the card goes out TYPING_HOLD after the last key or send.
+        # a spoken message marks the card as the voice layer's, past the save
+        # so a send that failed marks nothing, and that card is never held
+        if via == "voice":
+            _voice_cards.add(bid)
+        _typing_change(bid, time.monotonic())
         _notify()
         return 200, {**result, "rev": _state["rev"]}
 
@@ -7022,7 +7308,7 @@ def _post_reply(q: Query, text: str):
         if box is None:
             return 400, {"error": "bad box"}
         if "quiet" in q:
-            return 400, {"error": "quiet replies were removed; use /note for progress"}
+            return 400, {"error": "quiet replies were removed; send progress as a normal /reply under /working"}
         # the summary strip is optional as of 20260821: the owner had
         # the summary box taken off the card, so nothing displays it and
         # the agent no longer writes one. a ctx that is passed is still
@@ -7057,7 +7343,7 @@ def _post_reply(q: Query, text: str):
         box["full_replies"] = box.get("full_replies", 0) + 1
         box["reply_kind"] = "agent"
         # The machine's sole answer move, taken once the claim is let
-        # go below. While a working flag beats, the final turn waits in
+        # go below. While a working flag is live, the final turn waits in
         # deferred and is handed over when that work ends.
         now = time.time()
         box["agent_ts"] = now  # when the agent last replied
@@ -7066,9 +7352,9 @@ def _post_reply(q: Query, text: str):
             box["context"] = ctx
         _release_claim(box, for_answer=True)
         # What this reply answers, recorded with the reply itself. It is made of
-        # the board's own claim identities and of nothing else: what the
-        # progress notes on the way consumed, and what the claim in force at
-        # this moment handed over, which the release above has just folded in.
+        # the board's own claim identities and of nothing else: what the claim
+        # in force at this moment handed over, which the release above has just
+        # folded in, and what a note saved before /note was removed consumed.
         # A claim that was dismissed unanswered is in neither, so this reply
         # cannot inherit it; a message that arrived after the claim was handed
         # over by nothing and waits in the queue for a reply that is given it.
@@ -7079,10 +7365,10 @@ def _post_reply(q: Query, text: str):
         # is not the same as a reply that was handed nothing.
         box["answered"] = _take_answered(box)
         box["reply_id"] = _next_reply_id(bid)
-        # when this reply was completed. agent_ts above cannot mean that: a
-        # progress note moves that stamp and leaves this one standing, which is
-        # what lets a card opened later age the box over its answer by the
-        # answer's own clock
+        # when this reply was completed. agent_ts above cannot mean that: on a
+        # card saved with a note over its answer that stamp is the note's, and
+        # this one is what lets a card opened later age the box over its answer
+        # by the answer's own clock
         box["reply_ts"] = now
         # which agent this reply is from, as its class name: the one that took
         # the claim, or the lane's listener now when the reply came unclaimed.
@@ -7090,7 +7376,7 @@ def _post_reply(q: Query, text: str):
         answerer = box.pop("claim_agent", None) or _agent_class(ow)
         if answerer:
             box["agent"] = answerer
-        if _hb_live(box):
+        if _flag_live(box):
             box["state"] = "deferred"
         else:
             _turn_to_you(box)
@@ -7110,46 +7396,13 @@ def _post_reply(q: Query, text: str):
         return 200, {"ok": True}
 
 
-def _post_note(q: Query, text: str):
-    # The sole background-progress action. It releases a held claim,
-    # owns an explicit note state and keeps the turn with the agent,
-    # so it can never turn yellow when its heartbeat ends.
-    bid = q.one("box")
-    with _lock:
-        box = _box(bid)
-        if box is None:
-            return 400, {"error": "bad box"}
-        ctx = q.one("ctx").strip()
-        if ctx and len(ctx.split()) > 50:
-            return 400, {"error": "context strip over 50 words"}
-        ow = box.get("owner", "facilitator")
-        _last_wait[ow] = time.time()  # a note proves that agent is alive too
-        _set_reply_variants(box, text)
-        box["replies"] += 1
-        # a note is not a page of the reply history: it adds none and hides
-        # none, so the final reply it was written over becomes an older page
-        box["reply_kind"] = "note"
-        box["agent_ts"] = time.time()
-        box["ts"] = time.time()
-        if ctx:
-            box["context"] = ctx
-        # the claim goes, and the messages it covered leave the pending list
-        # with it. but a note is not an answer, so the claim is let go FOR the
-        # answer: what it consumed is kept for the completed reply still to
-        # come, and several notes may each consume their own claim toward that
-        # one reply. nothing here writes answered, reply_id or reply_ts either,
-        # so the last completed reply keeps its own name, its own completion
-        # time and its own batch while this note stands over it, and no page can
-        # present this note as an answer to anything
-        _release_claim(box, for_answer=True)
-        box["ball"] = "me"
-        box["hb"] = time.time()
-        box["state"] = "note"
-        _log("note", bid, text, reply_full=text, reply_short=text,
-             reply_variants_version=REPLY_VARIANTS_VERSION)
-        _save()
-        _notify()
-        return 200, {"ok": True}
+def _post_note_removed(q: Query, text: str):
+    # notes were removed 2026-10-19: a note released the claim and started a
+    # green heartbeat of its own without answering, so a card could sit green
+    # with the reader's message still waiting under it. progress is a normal
+    # /reply under /working now, which always answers what it was handed. an
+    # agent still calling this is told so, and nothing on the board moves
+    return 400, {"error": "notes were removed; send progress as a normal /reply under /working"}
 
 
 def _post_done(q: Query, text: str):
@@ -7178,39 +7431,38 @@ def _post_done(q: Query, text: str):
 
 def _post_working(q: Query, text: str):
     # a job runs behind this card: green without a claim, so the
-    # lane stays free. Registration starts a heartbeat clock; the
-    # job (or agent) must /ping while it runs, or green expires.
+    # lane stays free, for as long as the lane's agent stays in
+    # touch with the board (_lane_in_touch)
     bid = q.one("box")
     with _lock:
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
-        box["hb"] = time.time() if q.one("v", "1") == "1" else 0
-        if box["hb"]:
+        box["flag"] = q.one("v", "1") == "1"
+        if box["flag"]:
             _green(box)
         # v=0 is one of the two ways out of green, so the sweep runs
         # right here and a deferred turn is handed over at once. v=1
-        # re-registers and the flag beats again, so a deferred card
-        # just keeps waiting, which is what re-registering should mean. This
+        # raises the flag again, so a deferred card just keeps
+        # waiting, which is what raising it again should mean. This
         # route saves once below, including anything this sweep moves.
         _sweep(persist=False)
-        _log("working" if box["hb"] else "workdone", bid, "")
+        _log("working" if box["flag"] else "workdone", bid, "")
         _save()
         _notify()
         return 200, {"ok": True}
 
 
 def _post_ping(q: Query, text: str):
-    # heartbeat for a registered job; keeps the card's green alive
+    # the old per-card heartbeat, kept so an agent from before the
+    # lane rule keeps working: the request is its lane's agent in
+    # touch like any other (LANE_ROUTES), and the card is left as it is
     bid = q.one("box")
     with _lock:
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
-        if box.get("hb"):
-            box["hb"] = time.time()
-            _green(box)  # a registered job beating again takes back its green
-        return 200, {"ok": True, "bg": bool(box.get("hb"))}
+        return 200, {"ok": True, "bg": bool(box.get("flag"))}
 
 
 def _post_testing(q: Query, text: str):
@@ -7513,10 +7765,9 @@ def _get_links_all(q: Query, _):
     """Every link on the board and every card at either end of one, in one
     reading, for the page that draws them: links oldest first, each {from, to,
     ts, agent}, and the cards in board order, each with its properties as
-    /props reads them. What the cards keep is read under the lock and their
-    times from the transcript after it, in one pass for them all. A link with
-    a card in the Bin at either end is in no reading, as on /links, and comes
-    back with a restore. now is the board's clock, for the page's today."""
+    /props reads them, all under the lock. A link with a card in the Bin at
+    either end is in no reading, as on /links, and comes back with a restore.
+    now is the board's clock, for the page's today."""
     with _lock:
         board = {card["id"] for card in _state["boxes"]}
         links, touched = [], set()
@@ -7528,27 +7779,24 @@ def _get_links_all(q: Query, _):
                 links.append({"from": card["id"], "to": link["to"], "ts": ts if _a_time(ts) else 0,
                               "agent": agent if isinstance(agent, str) else ""})
                 touched.update((card["id"], link["to"]))
-        heads = []
+        cards = []
         for card in _state["boxes"]:
             if card["id"] not in touched:
                 continue
-            head = {"id": card["id"], "title": card.get("title", ""),
-                    "owner": card.get("owner", "facilitator"), "section": _section_name(card)}
-            props = {name: _card_prop(card, name) for name in CARD_PROPS}
-            heads.append((head, props, card.get("ts")))
+            made, changed = _card_times(card)
+            cards.append({"id": card["id"], "title": card.get("title", ""),
+                          "owner": card.get("owner", "facilitator"), "section": _section_name(card),
+                          "made": made, "changed": changed,
+                          **{name: _card_prop(card, name) for name in CARD_PROPS}})
         now = time.time()
-    times = _cards_times([(head["id"], head["owner"], ts) for head, _, ts in heads])
-    cards = [{**head, "made": times[head["id"]][0], "changed": times[head["id"]][1], **props}
-             for head, props, _ in heads]
     links.sort(key=lambda link: link["ts"])   # stable, so a tie keeps board order
     return 200, {"now": now, "cards": cards, "links": links}
 
 
 def _get_props(q: Query, _):
-    """One card's properties (see card properties). What the card keeps is read
-    under the lock and its two times from the transcript after it, as /thread
-    reads it. A card in the Bin has none to read until it is restored, as with
-    its links."""
+    """One card's properties (see card properties), all read from the card
+    under the lock. A card in the Bin has none to read until it is restored,
+    as with its links."""
     bid = q.one("box")
     if not bid:
         return 400, {"error": "name the card: box=ID"}
@@ -7556,12 +7804,11 @@ def _get_props(q: Query, _):
         card = _box(bid)
         if card is None:
             return 400, {"error": f"no card {bid} on the board"}
-        owner, ts = card.get("owner", "facilitator"), card.get("ts")
-        head = {"id": bid, "title": card.get("title", ""), "owner": owner,
-                "section": _section_name(card)}
-        props = {name: _card_prop(card, name) for name in CARD_PROPS}
-    made, changed = _card_times(bid, owner, ts)
-    return 200, {**head, "made": made, "changed": changed, **props}
+        made, changed = _card_times(card)
+        return 200, {"id": bid, "title": card.get("title", ""),
+                     "owner": card.get("owner", "facilitator"), "section": _section_name(card),
+                     "made": made, "changed": changed,
+                     **{name: _card_prop(card, name) for name in CARD_PROPS}}
 
 
 def _post_props(q: Query, text: str):
@@ -7672,14 +7919,18 @@ def _create_box_record(owner: str, title: str) -> dict:
     idx = max([i for i, b in enumerate(_state["boxes"])
                if b["bucket"] == "meta" and b.get("owner") == owner] or [-1]) + 1
     ws0 = (_state.get("workspaces", {}).get(owner) or [{}])[0].get("id")
+    now = time.time()
     made = {
         "id": bid_new, "bucket": "meta", "title": title, "reply": "",
         "reply_full": "", "reply_short": "",
         "pending": [], "done": False, "docked": False, "parked": False, "replies": 0,
         "full_replies": 0, "reply_kind": "",
-        "state": "new", "hb": 0,
-        "ball": "me", "ts": time.time(), "owner": owner,
+        "state": "new", "flag": False,
+        "ball": "me", "ts": now, "owner": owner,
         "ws": ws0, "task": None, "agent_ts": 0, "seen": 0, "testing": False,
+        # its own made and changed times (see card properties); a create row
+        # written for it moves both to that row's time
+        "made": now, "changed": now,
     }
     _state["boxes"].insert(idx, made)
     return made
@@ -7878,6 +8129,10 @@ class _RemoteBoard:
     projects = staticmethod(_remote_projects)
     presence = staticmethod(_remote_presence)
     box_lane = staticmethod(_remote_box_lane)
+
+    @staticmethod
+    def first_name():
+        return _profile_first_name()
 
     @property
     def remote(self):
@@ -8119,29 +8374,14 @@ def _post_assign(q: Query, text: str):
         return 200, {"ok": True}
 
 
-def _post_progress(q: Query, text: str):  # interim note during a build: keeps
-    bid = q.one("box")                     # the claim (card stays green) and
-    with _lock:                            # heartbeats
-        box = _box(bid)
-        ow = box.get("owner", "facilitator") if box else None
-        if box is None or _state["busy"].get(ow) != bid:
-            return 400, {"error": "not holding this box"}
-        _set_reply_variants(box, text)
-        box["reply_kind"] = "progress"   # interim words, not a page of the history
-        box["ts"] = time.time()
-        _state["busy_ts"][ow] = time.time()   # resets the 15-min steal
-        # the agent has written back about everything its claim holds so far, so
-        # those messages are read (_pending_states). a message /fresh folds in
-        # after this is delivered and not read until the next note. the record
-        # belongs to this claim and goes with it
-        rec = _state.get("ack", {}).get(ow)
-        if rec and rec.get("box") == bid:
-            rec["read"] = list(_state["claimed"][ow])
-        _log("progress", bid, text, reply_full=text, reply_short=text,
-             reply_variants_version=REPLY_VARIANTS_VERSION)
-        _save()
-        _notify()
-        return 200, {"ok": True}
+def _post_progress_removed(q: Query, text: str):
+    # progress updates were removed 2026-10-19 with /note: a progress update
+    # put words on the card while the claim held the reader's message, so the
+    # card stayed green with that message unanswered at the bottom. progress is
+    # a normal /reply under /working now. an agent still calling this is told
+    # so, and nothing moves: not the card, the claim, its messages or the steal
+    # timer
+    return 400, {"error": "progress updates were removed; send progress as a normal /reply under /working"}
 
 
 def _post_dismiss(q: Query, text: str):  # drop a box's queued messages, unanswered
@@ -8158,10 +8398,10 @@ def _post_dismiss(q: Query, text: str):  # drop a box's queued messages, unanswe
         if _state["busy"].get(ow) == bid:
             _state["busy"][ow] = None
             _state["claimed"][ow] = []
-        # a beating flag keeps its green through a dismissal; anything
+        # a live flag keeps its green through a dismissal; anything
         # else lands where the card rests, an unanswered reply beneath
         # the dropped queue showing again
-        if not _hb_live(box):
+        if not _flag_live(box):
             _handover(box)
             box["state"] = _rest(box)
         _log("dismiss", bid, f"{n} queued dropped")
@@ -8472,13 +8712,19 @@ def _post_spotify_session(q: Query, text: str):
 # mail, the email and the profile's answers that go with it (POST /profile, and
 # the email alone through POST /usage/email below); usage-phone.json holds
 # only the five-minute stretches the phone app was opened in, noted when POST
-# /clientlog takes its notifycheck report, at every log level. All are
-# owner-only and ignored by git.
+# /clientlog takes its notifycheck report, at every log level;
+# usage-baseline.json says the one token_baseline message has gone. All are
+# owner-only and ignored by git. The token numbers come from the token counter
+# (_ledger, tokens.py), read on the thread only when a day is due or the
+# baseline has not gone, and only while sharing is on; the board's first day
+# is _installed_day's.
 # usage_counts.py is imported only here, so a copy of the board without it, as
-# the tests' fixtures make, sends nothing at all.
+# the tests' fixtures make, sends nothing at all, and one without tokens.py
+# sends no token numbers.
 USAGE_MARKER = DATA / "usage-counts.json"
 USAGE_INSTALL = DATA / "usage-install.json"
 USAGE_PHONE = DATA / "usage-phone.json"
+USAGE_BASELINE = DATA / "usage-baseline.json"
 USAGE_SETTING = "usagecounts"
 USAGE_EMAIL_BODY_MAX = 2048
 _usage_sender = None   # the one Sender, made at boot; the thread and the route share it
@@ -8495,9 +8741,15 @@ def _start_usage_counts() -> None:
         import usage_counts
     except ImportError:
         return
+
+    def token_tally():
+        return _ledger().tally()
+
     sender = usage_counts.Sender(transcript=TRANSCRIPT_PATH, marker=USAGE_MARKER,
                                  index_html=HERE / "index.html", sharing=_usage_sharing, log=_info,
-                                 install_file=USAGE_INSTALL, phone_file=USAGE_PHONE)
+                                 install_file=USAGE_INSTALL, phone_file=USAGE_PHONE,
+                                 tokens=token_tally if (HERE / "tokens.py").is_file() else None,
+                                 installed=_installed_day, baseline_file=USAGE_BASELINE)
     _usage_sender = sender
     threading.Thread(target=sender.run, args=(_STOPPING,), name="usage-counts", daemon=True).start()
 
@@ -8651,6 +8903,16 @@ def _profile_complete(rec: dict) -> bool:
     return bool(rec["name"])
 
 
+def _profile_first_name() -> str | None:
+    """The first word of the profile's name as typed, or None for no name:
+    what an agent on one of the owner's servers is given when it joins
+    (POST /remote/join), and nothing else of the profile. The skill's helper
+    gives an agent on this Mac the same word, read from this file itself."""
+    with _profile_lock:
+        name = _profile_read()["name"]
+    return name.split()[0] if name else None
+
+
 _profile_seen: tuple = (None, False)   # (the file's stamp, complete) as last read
 
 
@@ -8700,19 +8962,19 @@ def _profile_person(rec: dict) -> dict:
     return {key: value for key, value in named.items() if value is not None}
 
 
-def _profile_link(rec: dict) -> bool:
+def _profile_link(rec: dict) -> None:
     """The usage sender's record follows the profile's yes. With the yes, the
-    email and the answers go to link_person, which keeps them and tells
-    PostHog only what it has not been told, so a save that changed nothing it
-    holds sends nothing; without it, a yes kept there is forgotten and nothing
-    is sent. True when PostHog holds the person as they are now."""
+    email and the answers go to link_person, which keeps them now and tells
+    PostHog, on a thread of its own, only what it has not been told, so a save
+    that changed nothing it holds sends nothing and no save waits on PostHog;
+    without it, a yes kept there is forgotten and nothing is sent."""
     sender = _usage_sender
     if sender is None:
-        return False
+        return
     if rec["email_yes"]:
-        return sender.link_person(_profile_person(rec), True) == "sent"
-    sender.unlink_email()
-    return False
+        sender.link_person(_profile_person(rec), True, wait=False)
+    else:
+        sender.unlink_email()
 
 
 def _get_profile(q: Query, _):
@@ -8783,9 +9045,9 @@ def _post_profile(q: Query, text: str):
             rec["email_yes"] = False   # the yes goes with the address
         _profile_write(rec)
         _info("profile", fields=",".join(sorted(new)), yes=rec["email_yes"])
-    # outside the lock: telling PostHog can take the sender's whole timeout
-    sent = _profile_link(rec)
-    return 200, {"ok": True, **_profile_answer(rec), "sent": sent}
+    # outside the lock: taking the yes back waits for an identify already on its way
+    _profile_link(rec)
+    return 200, {"ok": True, **_profile_answer(rec)}
 
 
 # ---- the onboarding ---------------------------------------------------------------
@@ -9007,6 +9269,7 @@ def _query(scope: dict) -> Query:
                               if k == b"accept-encoding"), "")
     q.local, q.same_origin = _local_request(scope)
     q.gated = _via_gate(scope)
+    q.agent = _agent_request(scope)
     return q
 
 
@@ -9114,15 +9377,30 @@ def _run_state_request(fn, *args):
             raise
 
 
+def _hearing(fn):
+    """fn, run once the agent asking it has been heard on the lane its request
+    is for (_heard). First, so a route that sweeps the flags, as /working does,
+    already counts the request it is answering."""
+    def heard(q: Query, payload):
+        with _lock:
+            ow = _lane_of_request(q)
+            if ow is not None:
+                _heard(ow)
+        return fn(q, payload)
+    return heard
+
+
 def _endpoint(fn, body: str = "none", cap: int = MAX_TEXT_BODY,
               too_large: str = "body too large", stateful: bool = False):
     """One route: read the request on the loop, do its work in a thread,
     answer from the loop. body is none for a GET, text for the plain text
     bodies most POSTs carry (utf-8, replacement characters for anything else,
-    stripped, as always) and raw for the routes whose bytes are the content."""
+    stripped, as always) and raw for the routes whose bytes are the content.
+    An agent's request on one of LANE_ROUTES is its lane's agent heard."""
     async def endpoint(request: Request) -> Response:
         q = _query(request.scope)
         route, box = q.path, q.one("box")
+        work = _hearing(fn) if q.agent and q.path in LANE_ROUTES else fn
         payload = None
         if body != "none":
             try:
@@ -9140,9 +9418,9 @@ def _endpoint(fn, body: str = "none", cap: int = MAX_TEXT_BODY,
             payload = raw if body == "raw" else raw.decode("utf-8", "replace").strip()
         try:
             if stateful:
-                outcome = await run_in_threadpool(_run_state_request, fn, q, payload)
+                outcome = await run_in_threadpool(_run_state_request, work, q, payload)
             else:
-                outcome = await run_in_threadpool(fn, q, payload)
+                outcome = await run_in_threadpool(work, q, payload)
         except SaveFailed:
             # The failed save already restored the board to its installed
             # snapshot. This answer is the difference between a page that can
@@ -9441,7 +9719,7 @@ class WaitRoute:
                         return   # nobody is listening any more: claim nothing, say nothing
                     seen = _change_version
                     try:
-                        outcome = await run_in_threadpool(_run_state_request, _wait_poll, owner)
+                        outcome, held = await run_in_threadpool(_run_state_request, _wait_poll, owner)
                     except SaveFailed:
                         # a claim, a bounce or a steal-back could not be saved
                         # and has been put back; the listener is told the same
@@ -9474,7 +9752,9 @@ class WaitRoute:
                     if remaining <= 0 or _STOPPING.is_set():
                         await _send_response(_answer(200, {"idle": True}, route=route), scope, receive, send)
                         return
-                    await _changed(seen, min(remaining, 5), gone)
+                    # a card passed over for typing is due the moment its hold
+                    # runs out, which no change to the board announces
+                    await _changed(seen, min(remaining, 5, held or remaining), gone)
             finally:
                 await run_in_threadpool(_wait_leave, owner)
         finally:
@@ -9759,9 +10039,11 @@ ROUTES = [
     Route("/clientlog", _endpoint(_post_clientlog, "raw", CLIENT_MAX_BODY, "report batch too large"), methods=["POST"]),
     Route("/navsave", _endpoint(_post_navsave, "raw", MAX_TEXT_BODY), methods=["POST"]),
     Route("/send", _state_endpoint(_post_send, "text"), methods=["POST"]),
+    Route("/typing", _endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
-    Route("/note", _state_endpoint(_post_note, "text"), methods=["POST"]),
+    # a refusal and nothing else, so a plain endpoint: it never takes the lock
+    Route("/note", _endpoint(_post_note_removed, "text"), methods=["POST"]),
     Route("/done", _state_endpoint(_post_done, "text"), methods=["POST"]),
     Route("/working", _state_endpoint(_post_working, "text"), methods=["POST"]),
     Route("/ping", _state_endpoint(_post_ping, "text"), methods=["POST"]),
@@ -9792,7 +10074,8 @@ ROUTES = [
     Route("/pages/new", _state_endpoint(_post_pages_new, "text"), methods=["POST"]),
     Route("/pages/del", _state_endpoint(_post_pages_del, "text"), methods=["POST"]),
     Route("/assign", _state_endpoint(_post_assign, "text"), methods=["POST"]),
-    Route("/progress", _state_endpoint(_post_progress, "text"), methods=["POST"]),
+    # a refusal and nothing else, like /note: it never takes the lock
+    Route("/progress", _endpoint(_post_progress_removed, "text"), methods=["POST"]),
     Route("/dismiss", _state_endpoint(_post_dismiss, "text"), methods=["POST"]),
     Route("/push/subscribe", _state_endpoint(_post_push_subscribe, "text"), methods=["POST"]),
     Route("/push/unsubscribe", _state_endpoint(_post_push_unsubscribe, "text"), methods=["POST"]),
@@ -9811,6 +10094,9 @@ ROUTES = [
     Route("/profile", _endpoint(_post_profile, "text", PROFILE_BODY_MAX), methods=["POST"]),
     Route("/onboarding", _endpoint(_get_onboarding), methods=["GET"]),
     Route("/onboarding/sample", _endpoint(_post_onboarding_sample, "text"), methods=["POST"]),
+    # the onboarding's picture of the phone app, a plain file under assets/
+    # with the no-store every answer carries, as the squid it opens with
+    Route("/assets/phone_app_on_stand.webp", _static("assets/phone_app_on_stand.webp", "image/webp"), methods=["GET"]),
     *([
         Route("/quicknotes", _endpoint(_get_quicknotes), methods=["GET"]),
         Route("/quicknote/new", _state_endpoint(_post_quicknote_new, "raw", MAX_TEXT_BODY, "note too large"), methods=["POST"]),
@@ -9899,7 +10185,7 @@ class SiteGuard:
         self.app = app
         self._noted: dict[str, list] = {}   # reason and route -> [when its window opened, refusals folded into it]
 
-    def _note(self, scope: dict, reason: str) -> None:
+    def _note(self, scope: dict, reason: str, code: int = 403) -> None:
         """One line per reason and route per window, with a count of the ones
         left out, so a page that asks every second writes a line every five.
         Nothing the request carried goes in it, and a failure here never
@@ -9916,7 +10202,7 @@ class SiteGuard:
                 window[1] += 1
                 return
             table[key] = [now, 0]
-            _info("refusal", route=route, code=403, reason=reason,
+            _info("refusal", route=route, code=code, reason=reason,
                   folded=(window[1] if window else 0) or None)
         except Exception:
             pass
@@ -9934,6 +10220,29 @@ class SiteGuard:
         await Response(json.dumps({"error": "request from another site refused"}).encode(),
                        status_code=403, media_type="application/json",
                        headers={"Cache-Control": "no-store", "Connection": "close"})(scope, receive, send)
+
+
+def _serve_marked(scope: dict) -> bool:
+    """Whether a request carries any mark Tailscale Serve puts on what it proxies."""
+    return any(k.lower() in SERVE_MARKS for k, _ in scope.get("headers") or ())
+
+
+class ServeHold(SiteGuard):
+    """While Tailscale Serve has not been checked (_serve_hold, see
+    _refuse_legacy_serve), a request that came through it, on either port, is
+    answered 503 with the sentence saying why, before anything under it has seen
+    it; the board's own page on this Mac is untouched. Written down as SiteGuard
+    writes its refusals, one line per route per window."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        held = _serve_hold
+        if held is None or scope["type"] != "http" or not _serve_marked(scope):
+            await self.app(scope, receive, send)
+            return
+        self._note(scope, "phone off", code=503)
+        await Response(held.encode(), status_code=503, media_type="text/plain; charset=utf-8",
+                       headers={"Cache-Control": "no-store", "Connection": "close",
+                                "Retry-After": str(int(SERVE_CHECK_FIRST))})(scope, receive, _unframeable(send, scope))
 
 
 # the pages the board's own origin may frame: the phone page, for the Mac's
@@ -10280,21 +10589,87 @@ def _legacy_target_in(config: object) -> bool:
     return False
 
 
+# -- Tailscale Serve, checked before anything that came through it is answered --
+#
+# A Serve rule from before the phone had its own port proxied the board's own
+# port, which asks no password. A start that finds one stays down, as it always
+# has. A start that cannot ask (Tailscale not running yet, slow, or answering
+# nothing readable) no longer keeps the board from this Mac: the board starts,
+# ServeHold answers nothing that came through Tailscale Serve, on either port,
+# so the phone is off, and the check is asked again on a thread of its own,
+# SERVE_CHECK_FIRST after the start and twice as long each time after, up to
+# SERVE_CHECK_MAX. The board's reading (phoneOff) and the log say what is off
+# and why, and the hold goes once a check finds no such rule.
+SERVE_CHECK_FIRST = 30.0
+SERVE_CHECK_MAX = 120.0
+# what Tailscale Serve puts on every request it proxies (ipn/ipnlocal/serve.go:
+# X-Forwarded-Host always, X-Forwarded-For with the peer's address, -Proto over
+# HTTPS, the identity headers for a person's own device, the funnel's mark for
+# the internet), each set by Serve itself after it drops what the caller sent,
+# and Forwarded, the standard's own name for the same
+SERVE_MARKS = frozenset({b"x-forwarded-for", b"x-forwarded-host", b"x-forwarded-proto", b"forwarded",
+                         b"tailscale-user-login", b"tailscale-user-name", b"tailscale-user-profile-pic",
+                         b"tailscale-headers-info", b"tailscale-funnel-request"})
+SERVE_LEGACY_TEXT = ("Old Tailscale Serve rule targets the unguarded board port. Run `facilitator bridge off`, "
+                     "then restart the board and run `facilitator bridge on`.")
+SERVE_HELD_TEXT = {
+    "unknown": "The phone is off for now: Tailscale did not answer when the board asked whether an old Serve "
+               "rule points at it, so nothing that comes through Tailscale is answered. The board asks again "
+               "by itself; everything on this Mac works as usual.",
+    "legacy": "The phone is off: " + SERVE_LEGACY_TEXT[0].lower() + SERVE_LEGACY_TEXT[1:],
+}
+
+_serve_hold: str | None = None   # what is off and why, while Serve is held; None once checked
+
+
+def _serve_check() -> str:
+    """One read of Tailscale Serve: "clear" when no rule proxies the board's own
+    port, or this Mac has no tailscale at all; "legacy" when one does; "unknown"
+    when Tailscale could not be asked or answered nothing readable."""
+    ts = _tailscale_command()
+    if ts is None:
+        return "clear"   # no Serve command is installed on this Mac
+    config = _tailscale_json(ts, ["serve", "status", "--json"])
+    if config is None:
+        return "unknown"
+    return "legacy" if _legacy_target_in(config) else "clear"
+
+
 def _refuse_legacy_serve() -> None:
     """Keep an existing Serve rule from exposing the old unguarded port.
 
     The old bridge is persistent, so a freshly installed server must check it
     before it binds. The operator removes that exact rule with `bridge off`,
-    then installs the password and turns the guarded bridge on.
+    then installs the password and turns the guarded bridge on. A check that
+    cannot be made holds Serve instead (ServeHold) and the board starts.
     """
-    ts = _tailscale_command()
-    if ts is None:
-        return  # no Serve command is installed on this Mac
-    config = _tailscale_json(ts, ["serve", "status", "--json"])
-    if config is None:
-        raise SystemExit("Cannot inspect Tailscale Serve; the board stayed down so an old bridge cannot expose it.")
-    if _legacy_target_in(config):
-        raise SystemExit("Old Tailscale Serve rule targets the unguarded board port. Run `facilitator bridge off`, then restart the board and run `facilitator bridge on`.")
+    global _serve_hold
+    verdict = _serve_check()
+    if verdict == "legacy":
+        raise SystemExit(SERVE_LEGACY_TEXT)
+    _serve_hold = SERVE_HELD_TEXT.get(verdict)
+    if _serve_hold is not None:
+        _error("servecheck", outcome=verdict, held=True, again_s=int(SERVE_CHECK_FIRST), reason=_serve_hold)
+
+
+def _serve_watch() -> None:
+    """While Serve is held: the check again, calmly, until it finds no rule on
+    the board's own port, which lifts the hold. A change in what it finds is
+    written down once; a try that finds the same is not."""
+    global _serve_hold
+    wait, tries, said = SERVE_CHECK_FIRST, 0, "unknown"
+    while _serve_hold is not None and not _STOPPING.wait(wait):
+        tries += 1
+        verdict = _serve_check()
+        if verdict == "clear":
+            _serve_hold = None
+            _info("servecheck", outcome="clear", held=False, tries=tries)
+            return
+        if verdict != said:
+            said = verdict
+            _serve_hold = SERVE_HELD_TEXT[verdict]
+            _error("servecheck", outcome=verdict, held=True, tries=tries, reason=_serve_hold)
+        wait = min(wait * 2, SERVE_CHECK_MAX)
 
 
 _BRIDGE_AUTH = None
@@ -10319,7 +10694,7 @@ def _make_server(bridge_gate=None) -> BoardServer:
     if bridge_gate is None:
         bridge_gate = _require_bridge_components()
     routes = build_app()
-    app = SiteGuard(bridge_gate(routes, BRIDGE_PORT, _info))
+    app = ServeHold(SiteGuard(bridge_gate(routes, BRIDGE_PORT, _info)))
     if remote_link is not None:
         # outermost: a request through the agent door is the gate's alone,
         # answered there or handed straight to the routes, and never reaches
@@ -10440,6 +10815,8 @@ def main() -> None:
         _start_usage_counts()
         _start_card_search()
         threading.Thread(target=_bin_clock, name="bin-clock", daemon=True).start()
+        if _serve_hold is not None:
+            threading.Thread(target=_serve_watch, name="serve-check", daemon=True).start()
         if _remote is not None:
             _remote.reload()   # the paired servers, each waiting for its link
         server.run(sockets=[sock, bridge_sock])
