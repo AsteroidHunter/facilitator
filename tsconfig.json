@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
-    { "path": "tools/typescript" }
+    { "path": "tools/typescript" },
+    { "path": "app/tests" }
   ]
 }
