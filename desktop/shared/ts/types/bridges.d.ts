@@ -93,5 +93,6 @@ interface Window {
   facilitatorFind: FacilitatorFind;
   facilitatorStatus: FacilitatorStatus;
   facilitatorTerminal: FacilitatorTerminal;
-  facilitatorTerminalKeys: FacilitatorTerminalKeys;
 }
+// the key table on the terminal page, put on the global object by keys.js itself
+declare var facilitatorTerminalKeys: FacilitatorTerminalKeys;

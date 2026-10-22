@@ -175,6 +175,14 @@
     {
       "source": "desktop/electron/ts/usable.ts",
       "output": "desktop/electron/src/usable.js"
+    },
+    {
+      "source": "desktop/shared/ts/terminal/keys.ts",
+      "output": "desktop/shared/terminal/keys.js"
+    },
+    {
+      "source": "desktop/shared/ts/terminal/terminal.ts",
+      "output": "desktop/shared/terminal/terminal.js"
     }
   ],
   "pages": [],

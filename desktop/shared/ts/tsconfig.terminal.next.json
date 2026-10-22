@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.terminal.json",
+  "compilerOptions": {
+    "noImplicitAny": true,
+    "noImplicitThis": true,
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/shared-terminal.next.tsbuildinfo"
+  }
+}
