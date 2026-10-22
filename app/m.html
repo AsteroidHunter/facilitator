@@ -5332,7 +5332,7 @@ document.addEventListener("keydown", e => {
   new MutationObserver(changes => {
     if (changes.some(change => change.type === "childList" && panes.includes(change.target) ||
         change.type === "attributes" && (change.target === tickets ||
-          /(?:^|\s)on(?:\s|$)/.test(change.oldValue || "") !== (change.target).classList.contains("on")))) refresh();
+          /(?:^|\s)on(?:\s|$)/.test(change.oldValue || "") !== change.target.classList.contains("on")))) refresh();
   }).observe(tickets, { childList: true, subtree: true, attributes: true,
     attributeFilter: ["class"], attributeOldValue: true });
   // the slide has landed, open or shut: the pick goes where it now belongs
@@ -8751,15 +8751,15 @@ function drawerSwapFirstFrame(playing){
   const buildCards = reachCards, moveMenu = runMenu;
   // the drawer setting out to go back, by any key, tap or menu, puts an
   // expanded box back in it first
-  (runMenu) = function(panel, v, ...more){
+  runMenu = function(panel, v, ...more){
     if (panel === tickets && !(v > 0)) phoneMagicSmall();
     return moveMenu(panel, v, ...more);
   };
-  (apply) = function(state){ applyReading(state); phoneMagicSync(); };
-  (select) = function(id, opts){ selectCard(id, opts); phoneMagicSync(); };
-  (deselect) = function(){ deselectCard(); phoneMagicSync(); };
-  (openDrawer) = function(){ PB.held = false; drawerFace(false); openList(); };
-  (reachCards) = function(){
+  apply = function(state){ applyReading(state); phoneMagicSync(); };
+  select = function(id, opts){ selectCard(id, opts); phoneMagicSync(); };
+  deselect = function(){ deselectCard(); phoneMagicSync(); };
+  openDrawer = function(){ PB.held = false; drawerFace(false); openList(); };
+  reachCards = function(){
     const later = !lastState || pullGoing();
     buildCards();
     if (!later) phoneMagicAhead();
@@ -8938,7 +8938,7 @@ function drawerSwapFirstFrame(playing){
   // the lift is the page's to write (liftList), with the drop and before any
   // run is planned, so the runs carry it; this says how far it is
   listLiftAt = () => reading().lift;
-  (fitList) = function(now){
+  fitList = function(now){
     if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
     const at = fitRead(now);
     if (at.reach !== undefined && Math.abs(at.reach - listReach) > .01) reachList(at.reach);

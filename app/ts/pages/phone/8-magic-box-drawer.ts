@@ -619,15 +619,15 @@ function drawerSwapFirstFrame(playing){
   const buildCards = reachCards, moveMenu = runMenu;
   // the drawer setting out to go back, by any key, tap or menu, puts an
   // expanded box back in it first
-  (runMenu as typeof runMenu) = function(panel, v, ...more){
+  runMenu = function(panel, v, ...more){
     if (panel === tickets && !(v > 0)) phoneMagicSmall();
     return moveMenu(panel, v, ...more);
   };
-  (apply as typeof apply) = function(state){ applyReading(state); phoneMagicSync(); };
-  (select as typeof select) = function(id, opts){ selectCard(id, opts); phoneMagicSync(); };
-  (deselect as typeof deselect) = function(){ deselectCard(); phoneMagicSync(); };
-  (openDrawer as typeof openDrawer) = function(){ PB.held = false; drawerFace(false); openList(); };
-  (reachCards as typeof reachCards) = function(){
+  apply = function(state){ applyReading(state); phoneMagicSync(); };
+  select = function(id, opts){ selectCard(id, opts); phoneMagicSync(); };
+  deselect = function(){ deselectCard(); phoneMagicSync(); };
+  openDrawer = function(){ PB.held = false; drawerFace(false); openList(); };
+  reachCards = function(){
     const later = !lastState || pullGoing();
     buildCards();
     if (!later) phoneMagicAhead();
@@ -806,7 +806,7 @@ function drawerSwapFirstFrame(playing){
   // the lift is the page's to write (liftList), with the drop and before any
   // run is planned, so the runs carry it; this says how far it is
   listLiftAt = () => reading().lift;
-  (fitList as typeof fitList) = function(now){
+  fitList = function(now){
     if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
     const at = fitRead(now);
     if (at.reach !== undefined && Math.abs(at.reach - listReach) > .01) reachList(at.reach);
