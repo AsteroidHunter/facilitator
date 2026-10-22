@@ -37,7 +37,7 @@ function contextMenuItems(params: ContextParams, actions: ContextActions): MenuI
   }
   if (params.selectionText && params.selectionText.trim()) items.push({ role: "copy", enabled: flags.canCopy !== false });
   if (params.linkURL && isWeb(params.linkURL))
-    items.push({ label: "Copy Link", click: () => actions.copyLink(params.linkURL) });
+    items.push({ label: "Copy Link", click: () => actions.copyLink(params.linkURL!) });
   return items;
 }
 

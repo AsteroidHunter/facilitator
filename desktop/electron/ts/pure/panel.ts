@@ -36,7 +36,7 @@ function sideGap(width: number): number {
 // the height of the part that shows
 function panelHeight(wanted: number | null, contentHeight: number): number {
   const most = Math.max(MIN_HEIGHT, contentHeight - BOARD_LEFT);
-  const want = Number.isFinite(wanted) && wanted > 0 ? wanted : Math.round(contentHeight * FIRST_SHARE);
+  const want = Number.isFinite(wanted) && wanted! > 0 ? wanted! : Math.round(contentHeight * FIRST_SHARE);
   return Math.round(Math.max(MIN_HEIGHT, Math.min(most, want)));
 }
 

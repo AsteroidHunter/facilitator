@@ -5,7 +5,7 @@
 const QUIET = new Set(["screen", "tmux"]);
 
 function commandName(comm: string): string {
-  return String(comm || "").trim().split("/").pop().replace(/^-/, "");
+  return String(comm || "").trim().split("/").pop()!.replace(/^-/, "");
 }
 
 // "  pid  ppid command" lines, as ps -A -o pid=,ppid=,comm= writes them
@@ -24,13 +24,13 @@ function jobsUnder(rows: PsRow[], shellPid: number): string[] {
   const children: Map<number, PsRow[]> = new Map();
   for (const r of rows) {
     if (!children.has(r.ppid)) children.set(r.ppid, []);
-    children.get(r.ppid).push(r);
+    children.get(r.ppid)!.push(r);
   }
   const names: string[] = [];
   const seen = new Set([shellPid]);
   const queue = [...(children.get(shellPid) || [])];
   while (queue.length) {
-    const r = queue.shift();
+    const r = queue.shift()!;
     if (seen.has(r.pid)) continue;
     seen.add(r.pid);
     if (!QUIET.has(r.name) && !names.includes(r.name)) names.push(r.name);
