@@ -42,6 +42,10 @@ interface Window {
   webkitAudioContext?: typeof AudioContext;
 }
 
+// a function that keeps its own timer on itself, set inside its own body, where
+// typescript sees no property declared (projNote in index.html and page.html)
+type TimedNote = ((msg: string) => void) & { t?: number };
+
 // Error makes its message a string, whatever it is handed: the pages hand it an http
 // status
 interface ErrorConstructor {

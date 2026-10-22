@@ -301,8 +301,8 @@ function projNote(msg){
   const n = document.getElementById("projnote");
   n.textContent = msg;
   n.classList.add("show");
-  clearTimeout(projNote.t);
-  projNote.t = setTimeout(() => n.classList.remove("show"), 6000);
+  clearTimeout((projNote as TimedNote).t);
+  (projNote as TimedNote).t = setTimeout(() => n.classList.remove("show"), 6000);
 }
 function endDraft(){
   draft = null;
