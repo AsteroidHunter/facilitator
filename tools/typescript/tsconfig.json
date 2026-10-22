@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
+    "tsBuildInfoFile": "./.tsbuildinfo/tools.tsbuildinfo"
+  },
+  "include": ["*.mts"]
+}

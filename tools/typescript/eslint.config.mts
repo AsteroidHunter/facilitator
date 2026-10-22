@@ -1,0 +1,32 @@
+// lint for the typescript sources, run from the repository's top by check.mts with
+// -c. typescript-eslint's recommended rules (correctness, no type information), no
+// stylistic rules and no formatter: the code keeps its own style, and a fix would
+// change the javascript a board runs, so --fix is never used on product code. an
+// exception is made here by file, never by a comment in a code file
+import { defineConfig } from "eslint/config";
+import tseslint from "typescript-eslint";
+
+// page scripts share one global scope: their top-level names are read by other scripts
+const PAGE_SCRIPTS = ["app/ts/shared/**", "app/ts/pages/**", "app/ts/workers/**", "app/ts/parked/**",
+                      "desktop/shared/ts/terminal/**", "desktop/shared/ts/probes/**", "desktop/electron/ts/find/find.ts",
+                      "desktop/electron/ts/status/status.ts"];
+const TESTS = ["app/tests/**", "desktop/electron/tests/**"];
+
+export default defineConfig(
+  { basePath: "../.." },
+  // only typescript is linted here; javascript is either an output or not yet converted
+  { ignores: ["**/node_modules/**", "**/*.js", "**/*.cjs", "**/*.mjs", "tools/typescript/.scratch/**"] },
+  tseslint.configs.recommended,
+  {
+    rules: {
+      "@typescript-eslint/ban-ts-comment": "error",
+      "@typescript-eslint/no-explicit-any": "warn",
+      "@typescript-eslint/no-require-imports": "off",
+      "@typescript-eslint/no-unused-vars": "warn",
+      "no-undef": "off",
+      "no-empty": "off",
+    },
+  },
+  { files: PAGE_SCRIPTS, rules: { "@typescript-eslint/no-unused-vars": "off" } },
+  { files: TESTS, rules: { "@typescript-eslint/no-explicit-any": "off" } },
+);
