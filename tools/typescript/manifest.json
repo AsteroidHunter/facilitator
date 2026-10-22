@@ -13,12 +13,20 @@
       "output": "app/card-report.js"
     },
     {
+      "source": "app/ts/shared/compose-format.ts",
+      "output": "app/compose-format.js"
+    },
+    {
       "source": "app/ts/shared/folder-picker.ts",
       "output": "app/folder-picker.js"
     },
     {
       "source": "app/ts/shared/graph.ts",
       "output": "app/graph.js"
+    },
+    {
+      "source": "app/ts/shared/home-widgets.ts",
+      "output": "app/home-widgets.js"
     },
     {
       "source": "app/ts/shared/hover-labels.ts",
