@@ -1,0 +1,818 @@
+
+// ---- the card's magic box, in the card list's drawer ---------------------------
+// the card on screen's magic box (POST /magic) comes down in the card list's own
+// drawer, drawn by the view both pages share (card-logic.js, and .magicbox in
+// card-tokens.css): the same window, place, travel, spring and fade, and the
+// card goes down only as far as the box needs (listSlack). the list comes in
+// from the left, pulled in from the left edge; the box comes in from the right,
+// pulled in from the right edge, the other way, or brought by control+shift+
+// period as control+shift+comma brings the list. it never comes by itself: it
+// waits on its card, and goes back when its card leaves the screen or the box
+// is put away. it stands apart from the page's own script and reaches into it
+// only through the few names it wraps at the foot here.
+// what a box holds is fetched only for the cards the page builds (the card on
+// show and the ones beside it, nearbyCards' build), once for each revision,
+// with its picture fetched and decoded and its size kept, so a box beside the
+// card on show opens at its own size with its picture in it. what was fetched
+// is let go when its card leaves the cards the page keeps.
+// bodies: card id -> {asked, rev, box, seen, wait}, box and seen (the picture,
+// {src, natural}) set once both are in. drawn: the box shows its card's
+// content. held: the box was asked for before it could show at its own size,
+// and comes out once it can. after: the card on show's fetch the cards beside
+// it wait for
+const MAGIC_EDGE = 28;   // the pull's own strip, EDGE in the drawer's gesture
+const PB: PhoneMagicBox = { el: document.getElementById("mbface"), id: null, rev: 0, asked: 0,
+  bodies: new Map(), drawn: false, held: false, after: null };
+// a tap on a picture in the box expands it as the green button does (expand),
+// and the picture zooms in it once it has landed (moving)
+PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
+  openSite: url => window.open(url, "_blank", "noopener,noreferrer"),
+  escape: () => { if (!cardPictureShown) phoneMagicSmall(true); },
+  expand: from => { phoneMagicBig(from); return PB.view.big; },
+  moving: () => !!PB.move });
+// the cross takes a tap and never the keys. with the box out, Tab stays in the
+// drawer (keepTabInMenu) and the cross was its one stop, so a Tab to get back
+// to the reply box put the keys on it and the next space or return shut the
+// box on the board, the cross never seen or touched. control+shift+period
+// puts the box back from the keys
+const PB_CROSS = PB.el.querySelector(".mbclose");
+PB_CROSS.tabIndex = -1;
+PB_CROSS.addEventListener("click", () => phoneMagicClose());
+// the green button at the bar's other end expands the box over the dimmed
+// page and puts it back (phoneMagicBig), and like the cross takes a tap and
+// never the keys. a browser that cannot lift the box over the page
+// (the top layer) leaves the button out
+const PB_GROW = PB.el.querySelector<HTMLElement>(".mbgrow");
+PB_GROW.tabIndex = -1;
+PB_GROW.hidden = typeof PB.el.showPopover !== "function";
+PB_GROW.addEventListener("pointerdown", () => { PB.pressFrom = document.activeElement; }, true);
+PB_GROW.addEventListener("click", e => {
+  const from = e.detail && PB.pressFrom ? PB.pressFrom : document.activeElement;
+  PB.pressFrom = null;
+  if (PB.view.big) phoneMagicSmall(true);
+  else phoneMagicBig(from);
+});
+// the card the box belongs to, or null: the card on screen, on this project,
+// not done, with an open box
+function phoneMagicCard(){
+  if (homeOpen || !lastState || !shownId) return null;
+  const b = lastState.boxes.find(x => x.id === shownId);
+  return b && b.owner === activeOwner && !b.done && b.magic && b.magic.open ? b : null;
+}
+// which face the drawer comes out with: the card list from the left, or the
+// magic box from the right. chosen as it starts out, never while it is out or
+// still going back, so it keeps the face it went out with. the box is fitted
+// as its face is put on, since words hidden have no height to read. a face
+// already on is left as it is: the box wearing it is fitted whenever what it
+// holds or its room changes, and as it comes on show (fitList), so a pull
+// from its edge starts with nothing measured
+function drawerFace(box){
+  if (tickets.classList.contains("live") || tickets.classList.contains("open")) return;
+  if (tickets.classList.contains("boxface") === box) return;
+  tickets.classList.toggle("boxface", box);
+  tickets.dataset.side = box ? "right" : "left";
+  if (box) phoneMagicFit();
+}
+function phoneMagicSync(){
+  const b = phoneMagicCard();
+  if (!b){ phoneMagicOff(); return; }
+  if (PB.id !== b.id || PB.rev !== b.magic.rev) phoneMagicLoad(b.id, b.magic.rev);
+}
+// the box gone with everything in it, and the drawer back if it was out for it
+function phoneMagicOff(){
+  phoneMagicSmall();
+  if (tickets.classList.contains("boxface") && drawerOpen()) closeDrawer();
+  PB.held = false;
+  if (PB.id === null) return;
+  PB.id = null; PB.rev = 0; PB.asked++; PB.drawn = false;
+  PB.view.clear();
+  phoneMagicShows(null);
+}
+// the card on show's box: drawn at once if the page already has it, and
+// otherwise when it and its picture are in. another card's box is cleared
+// first; a new revision of the same card's leaves the last one shown meanwhile
+function phoneMagicLoad(id, rev){
+  const asked = ++PB.asked;
+  if (PB.id !== id){ phoneMagicSmall(); PB.view.clear(); phoneMagicShows(null); PB.drawn = false; }
+  PB.id = id; PB.rev = rev;
+  const have = PB.bodies.get(id);
+  if (have && have.box && (have.asked === rev || have.rev === rev)){ phoneMagicDraw(have); return; }
+  phoneMagicFetch(id, rev).then(have => {
+    // the card on screen or its box changed while this was in the air
+    if (asked !== PB.asked) return;
+    // nothing came: the next reading of the board asks again
+    if (!have){ PB.rev = 0; return; }
+    phoneMagicDraw(have);
+  });
+}
+function phoneMagicDraw(have){
+  PB.view.draw(have.box, have.seen);
+  phoneMagicShows(have.seen);
+  PB.drawn = true;
+  phoneMagicFit();
+}
+// what a card's box holds, fetched once for each revision and kept, with its
+// picture fetched and decoded before the box counts as in. a newer revision
+// than the one asked for is kept as itself. a fetch that comes back for a
+// card let go meanwhile is let go too
+function phoneMagicFetch(id, rev){
+  const have = PB.bodies.get(id);
+  if (have && (have.asked === rev || have.rev === rev)) return have.wait;
+  if (have) phoneMagicForget(have);
+  const ask: MagicFetch = { asked: rev, rev, box: null, seen: null };
+  ask.wait = fetch("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" })
+    .then(r => r.ok ? r.json() : null).catch(() => null).then(async box => {
+      if (PB.bodies.get(id) !== ask) return null;
+      if (!box){ PB.bodies.delete(id); return null; }
+      const seen = box.kind === "image" && box.src ? await phoneMagicPicture(box.src) : null;
+      if (PB.bodies.get(id) !== ask){ if (seen) URL.revokeObjectURL(seen.src); return null; }
+      Object.assign(ask, { rev: box.rev, box, seen });
+      return ask;
+    });
+  PB.bodies.set(id, ask);
+  return ask.wait;
+}
+// a box's picture as the page's own copy, held in its memory only, decoded and
+// its size read, so the box takes its shape at once (the view's seen). one that
+// will not come is left to the view, which fetches it itself as it always did
+async function phoneMagicPicture(src): Promise<MagicPicture | null>{
+  try {
+    const r = await fetch(src, { cache: "no-store", credentials: "same-origin" });
+    if (!r.ok) return null;
+    const url = URL.createObjectURL(await r.blob()), img = new Image();
+    img.src = url;
+    await img.decode().catch(() => {});
+    return { src: url, natural: [img.naturalWidth, img.naturalHeight], img };
+  } catch (e) { return null; }
+}
+// a picture let go, and the one the box shows (PB.seen), which is let go only
+// once the box shows another and no card's box still holds it
+function phoneMagicForget(have){
+  const seen = have.seen;
+  have.seen = null;
+  if (seen && seen !== PB.seen) URL.revokeObjectURL(seen.src);
+}
+function phoneMagicShows(seen){
+  const was = PB.seen;
+  PB.seen = seen;
+  if (was && was !== seen && ![...PB.bodies.values()].some(h => h.seen === was)) URL.revokeObjectURL(was.src);
+}
+// as the page builds its cards (reachCards): the open box of each card it
+// builds is fetched, and what was fetched for a card it no longer keeps, or
+// for a box shut or past its revision, is let go. the card on show's own is
+// kept while it shows. the card on show's box comes first: while it is still
+// on its way the cards beside it wait for it, so on a slow line they do not
+// share the line with the box being looked at
+function phoneMagicAhead(){
+  if (!lastState) return;
+  const { build, keep } = nearbyCards();
+  const open = id => {
+    const b = lastState.boxes.find(x => x.id === id);
+    return b && b.owner === activeOwner && !b.done && b.magic && b.magic.open ? b : null;
+  };
+  const first = PB.id !== null && PB.bodies.get(PB.id);
+  if (first && !first.box){
+    if (PB.after !== first.wait){
+      const wait = PB.after = first.wait;
+      wait.then(() => { if (PB.after === wait){ PB.after = null; reachCards(); } });
+    }
+  } else for (const id of build){
+    const b = open(id);
+    if (b) phoneMagicFetch(id, b.magic.rev);
+  }
+  for (const [id, have] of PB.bodies){
+    if (id === PB.id) continue;
+    const b = keep.has(id) && open(id);
+    if (b && (have.asked === b.magic.rev || have.rev === b.magic.rev)) continue;
+    PB.bodies.delete(id);
+    phoneMagicForget(have);
+  }
+}
+// the box can come out at its own size: its card's box is drawn, and holds no
+// picture still on its way
+function phoneMagicReady(){
+  const b = phoneMagicCard();
+  return !!b && PB.drawn && PB.id === b.id && !PB.view.waiting();
+}
+// a box asked for before it was ready comes out as soon as it is, as the key
+// would bring it, unless another drawer than the card list is out by then
+function phoneMagicHeld(){
+  if (!PB.held || !phoneMagicReady()) return;
+  PB.held = false;
+  const out = menuOut();
+  if (out && out !== tickets) return;
+  if (out === tickets && tickets.classList.contains("boxface")) return;
+  drawerKey(null, true);
+}
+// the box at its own size in the drawer, as on the board: the drawer's width
+// and height are the room it is fitted to, its height no more than leaves the
+// gap under it equal to the gap over it with the card at its lowest
+// (phoneMagicCap, below, from the box's top edge, which stands level with the
+// section names' pill), so longer words scroll inside it under its fade. it
+// ends where what it shows ends: a picture in its own shape, words and a page
+// at their own height, with none of the box's white over or under them, and
+// the card comes up under it (listSlack). a picture still on its way keeps it
+// hidden. a box held for its size comes out once it is fitted
+let phoneMagicCap = () => Infinity;
+// a box on its way between the drawer and its expanded place (phoneMagicMove)
+// is fitted once it lands, so nothing is measured off it as it moves
+function phoneMagicFit(){
+  if (PB.move) return;
+  if (PB.view.big){ phoneMagicPlaceBig(); return; }
+  const cap = phoneMagicCap();
+  const room = { width: tickets.clientWidth, height: Math.min(tickets.clientHeight, cap) };
+  if (!room.width || !(room.height > 0)) return;
+  PB.cap = cap;
+  const want = PB.view.want(room), frame = phoneMagicFrame(want);
+  const at = frame ? MagicBox.fit({ width: room.width - frame.across, height: room.height }, frame.want) : MagicBox.fit(room, want);
+  Object.assign(PB.el.style, { width: at.width + (frame ? frame.across : 0) + "px", height: at.height + "px",
+    visibility: PB.view.waiting() ? "hidden" : "" });
+  if (tickets.classList.contains("boxface")) fitList();
+  if (PB.held) phoneMagicHeld();
+}
+addEventListener("resize", () => phoneMagicFit());
+// a picture's own size against the box's frame as it is drawn: its edge lines
+// across, and down its edge lines and its bar, which stand in for the head,
+// each at the fraction of a pixel it is drawn at, so the picture meets the
+// edges and the bar's line with none of the box's white between on the sides
+// its shape reaches. none while the box is put away, with no bar to read
+function phoneMagicFrame(want){
+  const natural = PB.view.natural;
+  if (!want || !(want.width > 0) || !natural) return null;
+  const bar = parseFloat(getComputedStyle(PB.view.bar).height);
+  if (!(bar > 0)) return null;
+  const box = getComputedStyle(PB.el), body = getComputedStyle(PB.view.body), px = (s, name) => parseFloat(s[name]) || 0;
+  const down = px(box, "borderTopWidth") + px(box, "borderBottomWidth") + px(body, "marginTop") + px(body, "marginBottom");
+  return { across: px(box, "borderLeftWidth") + px(box, "borderRightWidth"),
+    want: { width: natural[0], height: natural[1], head: bar + down } };
+}
+// how far down the box reaches, from the box's top: its own foot, the bottom
+// edge it is drawn with, whatever it holds. the box has an edge line, so the
+// white it keeps under its words is drawn and the card may not stand over it
+// (listSlack, below). expanded, the drawer under the shade keeps the foot the
+// box had in it, and on the box's way back the foot it lands with
+function phoneMagicFoot(){
+  return PB.view.big || PB.move ? PB.foot : PB.el.offsetHeight;
+}
+// the green button: the box expanded over the dimmed page, 95% of the screen in
+// its middle, inside the safe areas (MagicBox.grow), a site that will not be
+// framed a square. the box is lifted into the browser's top layer where it
+// stands in the drawer, with nothing of it moved, so a page in it keeps
+// running and lays itself out again at the new width; the shade goes up
+// first, under it, and fades in as the box grows out of its place in the
+// drawer (phoneMagicMove). the drawer stays out behind them, its pulls held
+// off (below). from: what held the focus as it was asked for, which has it
+// again as the box goes back
+let phoneSafe = null;
+function phoneMagicPlaceBig(){
+  if (!phoneSafe){
+    phoneSafe = document.createElement("div");
+    phoneSafe.style.cssText = "position:fixed; top:env(safe-area-inset-top, 0px); right:env(safe-area-inset-right, 0px);" +
+      " bottom:env(safe-area-inset-bottom, 0px); left:env(safe-area-inset-left, 0px); visibility:hidden; pointer-events:none";
+    document.body.append(phoneSafe);
+  }
+  const safe = phoneSafe.getBoundingClientRect();
+  const at = MagicBox.grow({ left: 0, top: 0, width: innerWidth, height: innerHeight }, MagicBox.BIG.phone,
+    !!PB.view.body.querySelector(".mbaway"), { left: safe.left, top: safe.top, width: safe.width, height: safe.height });
+  Object.assign(PB.el.style, { left: at.left + "px", top: at.top + "px", width: at.width + "px", height: at.height + "px",
+    visibility: PB.view.waiting() ? "hidden" : "" });
+}
+function phoneMagicShade(){
+  if (PB.shade) return PB.shade;
+  const shade = PB.shade = document.createElement("div");
+  shade.id = "mbshade";
+  shade.setAttribute("popover", "manual");
+  shade.setAttribute("aria-hidden", "true");
+  shade.addEventListener("click", () => phoneMagicSmall(true));
+  for (const type of ["touchstart", "mousedown"]) shade.addEventListener(type, e => e.stopPropagation(), { passive: true });
+  document.body.append(shade);
+  return shade;
+}
+// the box zoomed between its place in the drawer and its expanded one, as the
+// board's is (magicMove, index.html), on a picture's time and curve as it
+// zooms out of its card (CARD_PICTURE_MS, CARD_PICTURE_EASE): its own left,
+// top, width and height on the screen, eased from where it was drawn (from) to
+// where it now stands, what it holds laid out again at every size on the way.
+// turned round on its way, it goes back in the time it had spent, as the
+// picture does. it travels in the top layer both ways, over the shade, and
+// lands back in the drawer once it is there. with reduced motion it does not
+// travel: it fades in where it now stands, quickly
+const PB_BIG_MS = CARD_PICTURE_MS, PB_BIG_EASE = CARD_PICTURE_EASE, PB_FADE_MS = 160;
+const phoneMagicTime = (part = 1) => cardPictureStill(window) ? { duration: PB_FADE_MS, easing: "ease" }
+  : { duration: PB_BIG_MS * part, easing: PB_BIG_EASE };
+function phoneMagicMove(from){
+  const s = PB.el.style;
+  if (s.visibility === "hidden") return;
+  if (cardPictureStill(window)){ PB.el.animate([{ opacity: 0 }, { opacity: 1 }], phoneMagicTime()); return; }
+  if (!from) return;
+  if (!PB.view.big){
+    // on its way back: where it stands in the drawer, then up over the shade again to get there
+    PB.foot = PB.el.offsetHeight;
+    const r = PB.el.getBoundingClientRect();
+    PB.el.setAttribute("popover", "manual");
+    PB.el.classList.add("moving");
+    PB.el.showPopover();
+    Object.assign(s, { left: r.left + "px", top: r.top + "px" });
+  }
+  const move = PB.move = PB.el.animate([from.at, { left: s.left, top: s.top, width: s.width, height: s.height }], phoneMagicTime(from.part));
+  move.onfinish = () => {
+    if (PB.move !== move) return;
+    PB.move = null;
+    if (!PB.view.big) phoneMagicLand();
+    phoneMagicFit();
+  };
+}
+// out of the top layer and back in its place in the drawer, a picture from
+// its words shown alone (view.solo) giving way to the words
+function phoneMagicLand(){
+  PB.el.classList.remove("moving");
+  try { PB.el.hidePopover(); } catch (e) {}
+  PB.el.removeAttribute("popover");
+  Object.assign(PB.el.style, { left: "", top: "" });
+  PB.view.solo(null);
+}
+// where the box is drawn now on the screen, however far a move has got,
+// which stops there (at): one on its way back lands in the drawer at once. and
+// the share of the whole time the next move and the shade take (part), the
+// time a move turned round had spent (cardPictureTurn). null with reduced
+// motion, where it never travels
+function phoneMagicMoveStop(){
+  const r = cardPictureStill(window) ? null : PB.el.getBoundingClientRect();
+  const at = r && r.width ? { at: { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" },
+    part: cardPictureTurn(PB.move) } : null;
+  const move = PB.move;
+  if (!move) return at;
+  PB.move = null;
+  move.cancel();
+  if (!PB.view.big) phoneMagicLand();
+  return at;
+}
+function phoneMagicBig(from){
+  if (PB.view.big || !PB.drawn || typeof PB.el.showPopover !== "function") return;
+  const was = phoneMagicMoveStop();
+  PB.foot = PB.el.offsetHeight;
+  PB.bigFrom = from && from !== document.body ? from : null;
+  const shade = phoneMagicShade();
+  clearTimeout(PB.shadeDown);
+  shade.getAnimations().forEach(a => a.cancel());
+  shade.style.pointerEvents = "";
+  if (!shade.matches(":popover-open")) shade.showPopover();
+  PB.el.setAttribute("popover", "manual");
+  PB.view.expand(true);
+  PB.el.showPopover();
+  phoneMagicPlaceBig();
+  shade.animate([{ opacity: 0 }, { opacity: 1 }], phoneMagicTime(was ? was.part : 1));
+  phoneMagicMove(was);
+}
+// and back in the drawer, by the button again, Escape, a tap on the shade, the
+// drawer going or the box going, as the shade fades out. glide: the button,
+// Escape and the shade, after which the drawer stays where it is, and the box
+// shrinks back into its place in it (phoneMagicMove); the drawer going or the
+// box going put it back at once, and land it at once if it is still on its
+// way. the focus goes back to what held it as the box was expanded, unless it
+// has been put somewhere else on the page meanwhile
+function phoneMagicSmall(glide?){
+  if (!PB.view.big){ if (!glide && PB.move) phoneMagicMoveStop(); return; }
+  const was = phoneMagicMoveStop();
+  PB.view.expand(false);
+  try { PB.el.hidePopover(); } catch (e) {}
+  PB.el.removeAttribute("popover");
+  Object.assign(PB.el.style, { left: "", top: "", width: "", height: "" });
+  phoneMagicFit();
+  if (glide) phoneMagicMove(was);
+  if (!PB.move) PB.view.solo(null);
+  // the shade fading out takes no tap: the page under it is the owner's again
+  const shade = PB.shade, hide = () => { try { shade.hidePopover(); } catch (e) {} }, time = phoneMagicTime(was ? was.part : 1);
+  shade.style.pointerEvents = "none";
+  shade.getAnimations().forEach(a => a.cancel());
+  shade.animate([{ opacity: 1 }, { opacity: 0 }], { ...time, fill: "forwards" });
+  PB.shadeDown = setTimeout(() => { shade.getAnimations().forEach(a => a.cancel()); hide(); }, time.duration);
+  const back = PB.bigFrom, now = document.activeElement;
+  PB.bigFrom = null;
+  if (!back || !back.isConnected || now === back || (now && now !== document.body && !PB.el.contains(now))) return;
+  back.focus({ preventScroll: true });
+}
+// while it is expanded every press on it and on its shade is its own: none
+// starts a pull of the drawer behind it, which hears presses on the whole page
+for (const type of ["touchstart", "mousedown"]) PB.el.addEventListener(type, e => { if (PB.view.big) e.stopPropagation(); }, { passive: true });
+// Escape puts it back, ahead of the drawer's own Escape, which would put the
+// drawer away. an open picture over it keeps Escape for itself
+addEventListener("keydown", e => {
+  if (!PB.view.big || e.key !== "Escape" || e.defaultPrevented || imeKey(e)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (!e.repeat) phoneMagicSmall(true);
+}, true);
+// the cross: the drawer goes back and the box is put away, as the board's
+// cross does; what it held is kept, and the card's agent brings it back by
+// filling it again. the card on screen gets a magic of its own, shut: the one
+// it has is shared with the card kept as the board sent it (mergeReading copies
+// a card and not what is inside it), and shutting that one would keep the box
+// shut on this phone for as long as the board's card read the same, though the
+// close never landed or the box was opened again before the next reading
+function phoneMagicClose(){
+  const id = PB.id;
+  if (!id) return;
+  const b = lastState && lastState.boxes.find(x => x.id === id);
+  if (b && b.magic) b.magic = { ...b.magic, open: false };
+  phoneMagicOff();
+  fetch("/magic/close?box=" + encodeURIComponent(id), { method: "POST", credentials: "same-origin" })
+    .then(() => poll(), () => {});
+}
+// a pull's face is chosen as the touch or the press comes down, ahead of the
+// drawer's own gesture, which then takes the drawer from whichever side it
+// stands on: the left edge's strip the card list, the right edge's the box. on
+// a card with no box the drawer stays on the left, and a pull from the right
+// edge brings nothing out but dips the card, as the key does there (edgeDip).
+// on a card whose box is not ready (phoneMagicReady) the drawer stays on the
+// left too, so it never comes out tall and blank, and the pull holds the box
+// to come out once it is (edgeDip). a touch anywhere but the right edge lets a
+// held box go
+for (const type of ["touchstart", "mousedown"] as const) addEventListener<"touchstart" | "mousedown", PressEvent>(type, e => {
+  const at = e.touches ? e.touches[0] : e;
+  if (!at || (type === "mousedown" && e.button !== 0)) return;
+  if (at.clientX < innerWidth - MAGIC_EDGE) PB.held = false;
+  if (at.clientX <= MAGIC_EDGE) drawerFace(false);
+  else if (at.clientX >= innerWidth - MAGIC_EDGE) drawerFace(phoneMagicReady());
+  if (type === "touchstart") edgeDipUntil = Infinity;
+  if (type === "touchstart" || !(e.timeStamp <= edgeDipUntil)) edgeDipBegin(at, e);
+}, { capture: true, passive: true });
+// the dip for a pull from the right edge on a card with no box: once a swipe,
+// when the finger has gone 6px leftwards, the drawer's own start, and further
+// across than down. a tap at the edge, a pull that goes down or rightwards, a
+// card with a box (the drawer comes out), a press on the typing row or with a
+// menu out, and the left edge's pull dip nothing. the mouse follows the same
+// rule, and the mouse events a touch leaves behind are let be. the same swipe
+// on a card whose box is not ready yet dips nothing and holds the box instead
+let edgeDip = null, edgeDipUntil = -Infinity;
+const edgeDipBegin = (at, e) => {
+  edgeDip = at.clientX >= innerWidth - MAGIC_EDGE && !homeOpen && shownId && !phoneMagicReady()
+    && !menuOut() && !e.target?.closest?.(".bottombar") ? { x: at.clientX, y: at.clientY } : null;
+};
+const edgeDipMove = at => {
+  if (!edgeDip) return;
+  const dx = edgeDip.x - at.clientX, dy = Math.abs(at.clientY - edgeDip.y);
+  if (dx >= 6 && dx > dy){
+    edgeDip = null;
+    if (phoneMagicCard()){ PB.held = true; phoneMagicHeld(); }
+    else cardNudge();
+  }
+  else if (dy >= 6 && dy > Math.abs(dx)) edgeDip = null;
+};
+addEventListener("touchmove", e => { if (e.touches[0]) edgeDipMove(e.touches[0]); }, { passive: true });
+for (const type of ["touchend", "touchcancel"]) addEventListener(type, e => { edgeDip = null; edgeDipUntil = e.timeStamp + 700; }, { passive: true });
+addEventListener("mousemove", e => { if (e.timeStamp > edgeDipUntil) edgeDipMove(e); }, { passive: true });
+addEventListener("mouseup", () => { edgeDip = null; }, { passive: true });
+// control+shift+period does for the box what control+shift+comma does for the
+// list, and the two keys share this one rule: the face asked for comes out,
+// and the key again puts it back. the settings go as it comes, as they always
+// did for the list. the drawer out with its other face changes face with the
+// card left down (drawerSwapFace); still going back with its other face, it
+// comes out again with this one once it has landed. typing or not, the key
+// types nothing, and coming out takes the caret out of its box (runMenu). on
+// a card with no box the period types nothing either (left alone, the phone
+// types a period into the reply box and corrects the word before it), and
+// the card dips and comes back up, so the press is seen to have been heard.
+// on a card whose box is not ready yet the period holds the box, which comes
+// out once it is (phoneMagicHeld, which comes through here with no key), and
+// the period again lets it go
+let drawerSwap = 0;
+function drawerKey(e, box){
+  if (e) e.preventDefault();
+  phoneMagicSmall();
+  if (box && !phoneMagicCard()){ cardNudge(); return; }
+  if (!box) PB.held = false;
+  else if (!phoneMagicReady() && !(menuOut() === tickets && tickets.classList.contains("boxface"))){
+    PB.held = !PB.held;
+    return;
+  }
+  const swap = ++drawerSwap, same = tickets.classList.contains("boxface") === box;
+  if (menuOut() === tickets){ if (same) closeDrawer(); else drawerSwapFace(box, swap); return; }
+  if (same || !listMoving()){ drawerFace(box); showMenu(tickets); return; }
+  // the drawer's movement, as settleTicketDrawer reads it: its hiding, which
+  // waits out the whole run and more, is not waited for, since by then the
+  // drawer is off the page and faded and its face can change unseen
+  const moving = [tickets, tikwin, cardPane].flatMap(el => el.getAnimations())
+    .filter(a => a.transitionProperty === "transform" || a.id === "list-run");
+  Promise.all(moving.map(a => a.finished.catch(() => {}))).then(() => {
+    if (swap !== drawerSwap || menuOut() === tickets || listMoving() || (box && !phoneMagicReady())) return;
+    drawerFace(box);
+    showMenu(tickets);
+  });
+}
+// the card's dip (#pane.nudge, the sheet's cardnudge), from the top again on
+// every press
+function cardNudge(){
+  cardPane.classList.remove("nudge");
+  void cardPane.offsetWidth;
+  cardPane.classList.add("nudge");
+}
+cardPane.addEventListener("animationend", e => { if (e.animationName === "cardnudge") cardPane.classList.remove("nudge"); });
+// the drawer out with one face and asked for the other, the card already down:
+// the card stays down, the drawer holds still, and the two faces cross in it,
+// both on show the while (#tickets.swapface), each moved on its own. the face
+// that is out goes as the drawer goes when it shuts, across to its own side
+// and fading, on the shutting run's spring, cut once it is all but gone
+// (DRAWER_SWAP_LEFT of the way still to go, and faded to as little). at the
+// same moment the other sets out from its own side as the drawer does when it
+// opens, on the opening run's spring, the mirror of the shutting one, so one
+// face or the other is always at least half in and the space over the card is
+// never empty (a face only half gone is already all but unseen: set out any
+// later, the other left the space bare for 135ms on the Simulator, against
+// 537ms when it waited for the first to go). the card and the window glide
+// from the old face's drop to the new one's on the refit's own spring
+// (fitList), from the same moment. the drawer changes face as the
+// crossing starts, so the new face's drop and the new side are what the card
+// and the next run read. all of it is played as keyframes on the parts it
+// moves, as playList plays a run, and held to the first frame that is drawn.
+// a run, a pull or a key that comes meanwhile stops it (stopList), with the
+// new face alone in place. with reduced motion, or no keyframes to play, the
+// face changes where it stands
+const DRAWER_SWAP_LEFT = .02;   // share of the leaving face's travel left when it is cut
+const DRAWER_SWAP_STEP = 8;     // ms between the keyframes each part is played through
+function drawerSwapFace(box, swap){
+  const listFace = [document.getElementById("tikhead"), document.getElementById("tiklist")];
+  const showFace = () => {
+    tickets.classList.toggle("boxface", box);
+    tickets.dataset.side = box ? "right" : "left";
+    if (box) phoneMagicFit();
+    else if (lastState) renderTickets(lastState, "drawer", true);
+    fitList(true);
+    if (!box) tickets.querySelector(".trow.on")?.scrollIntoView({ block: "nearest" });
+  };
+  stopList();
+  ++ticketDrawerRun;
+  tickets.classList.remove("drawer-settled");
+  if (!LIST_KEYED || LIST_CALM?.matches){ showFace(); settleTicketDrawer(); return; }
+  document.body.classList.add("listkeys");   // the stylesheet's own runs stand aside
+  const from = listDrop, px = Math.max(listDrop || 0, innerWidth || 0), px3 = n => +n.toFixed(3) + "px";
+  const frames = (ms, at) => {
+    const keys = [];
+    for (let t = 0; ; t = Math.min(ms, t + DRAWER_SWAP_STEP)){
+      keys.push({ offset: ms ? t / ms : 1, ...at(t) });
+      if (t >= ms) return keys;
+    }
+  };
+  const play = (el, keys, ms, fill) => el.animate(keys, { duration: ms, easing: "linear", fill, id: "list-run" });
+  // the leaving face: its parts and its way out, read before the face changes
+  const goingParts = box ? listFace : [PB.el], comingParts = box ? [PB.el] : listFace;
+  const away = menuTravel(tickets) * menuSign(tickets);
+  const shut = listSpring(1, 0, 0, px);
+  let cut = shut.ms;
+  for (let t = 0; t < shut.ms; t++) if (shut.at(t) <= DRAWER_SWAP_LEFT){ cut = t; break; }
+  const lifted = listLift;
+  showFace();
+  tickets.classList.add("swapface");
+  // the arriving face, its way in, and the card to its drop. the drawer
+  // stands at the arriving face's lift from the first frame, so that face
+  // comes in at the height it will rest at; the leaving face is let down by
+  // as much as the drawer went up, so it leaves from where it stood
+  const to = listDrop, open = listSpring(0, 1, 0, px), toward = menuTravel(tickets) * menuSign(tickets);
+  const refit = Math.abs(to - from) >= .5 ? listSpring(0, 1, 0, Math.abs(to - from)) : null;
+  const ms = Math.max(open.ms, refit ? refit.ms : 0);
+  const drop = t => refit ? from + (to - from) * refit.at(t) : to;
+  const face = (v, travel, down = 0) => ({ transform: `translate3d(${px3((v - 1) * travel)}, ${px3(down)}, 0px)`, opacity: Math.min(v, LIST_FADE_TOP) });
+  const playing = [
+    ...goingParts.map(el => play(el, frames(cut, t => face(shut.at(t), away, listLift - lifted)), cut, "both")),
+    ...comingParts.map(el => play(el, frames(ms, t => face(open.at(t), toward)), ms, "backwards")),
+    play(tickets, frames(ms, t => ({ transform: `translate3d(0px, ${px3(-(drop(t) + listLift))}, 0px)` })), ms, "backwards"),
+    play(tikwin, frames(ms, t => ({ transform: `translate3d(0px, ${px3(drop(t))}, 0px)` })), ms, "backwards"),
+    play(cardPane, frames(ms, t => ({ transform: `translate(0px, ${px3(drop(t))})` })), ms, "backwards"),
+    // the list's arrows fade with the list, going or coming
+    ...tikArrows.map(el => box ? play(el, frames(cut, t => ({ "--list-v": shut.at(t) })), cut, "both")
+      : play(el, frames(ms, t => ({ "--list-v": open.at(t) })), ms, "backwards")),
+  ];
+  // the drawer itself stays the whole way out: a run that cuts in leaves from there
+  listPlay = playing;
+  listRun = null;
+  drawerSwapFirstFrame(playing);
+  Promise.all(playing.map(a => a.finished)).then(() => {
+    if (listPlay !== playing || swap !== drawerSwap) return;
+    // the leaving face is put away first, so it is never seen at rest again
+    tickets.classList.remove("swapface");
+    for (const a of playing) a.cancel();
+    listPlay = [];
+    settleTicketDrawer();
+  }, () => {});
+}
+// keyframes wait for their first frame to be drawn, as playList's do, and
+// stand at their start meanwhile
+function drawerSwapFirstFrame(playing){
+  const now = document.timeline?.currentTime as number | null;
+  if (now == null || typeof requestAnimationFrame !== "function") return;
+  for (const a of playing) a.startTime = now + 60000;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const at = document.timeline.currentTime;
+    if (listPlay === playing && at != null) for (const a of playing) a.startTime = at;
+  }));
+}
+// the page's own script, reached through the names it already has: every
+// reading, every card put on show or taken off it, the cards button, which
+// always brings the list and lets a held box go, the building of the cards
+// near the one on show, which fetches their boxes (phoneMagicAhead) unless it
+// waits out a pull, the drawer's drop, its runs, and the two drawer keys, with
+// the drawers shut and with one out. out for the box, the drop leaves the card as
+// far under the box's bottom edge (phoneMagicFoot) as the list leaves it under
+// the list's own foot: the drawer's spare under that, and the list's air
+// (--list-air, by which the list reaches past the drawer's foot) given back
+{
+  const applyReading = apply, selectCard = select, deselectCard = deselect, openList = openDrawer, listSpare = listSlack;
+  const buildCards = reachCards, moveMenu = runMenu;
+  // the drawer setting out to go back, by any key, tap or menu, puts an
+  // expanded box back in it first
+  runMenu = function(panel, v, ...more){
+    if (panel === tickets && !(v > 0)) phoneMagicSmall();
+    return moveMenu(panel, v, ...more);
+  };
+  apply = function(state){ applyReading(state); phoneMagicSync(); };
+  select = function(id, opts){ selectCard(id, opts); phoneMagicSync(); };
+  deselect = function(){ deselectCard(); phoneMagicSync(); };
+  openDrawer = function(){ PB.held = false; drawerFace(false); openList(); };
+  reachCards = function(){
+    const later = !lastState || pullGoing();
+    buildCards();
+    if (!later) phoneMagicAhead();
+  };
+  // how much further than its air a full list's window reaches down, so its foot
+  // stands GAP_BELOW.list of the gap above over the card (place, under): a bottom
+  // margin on the list itself, the sheet's own (--list-air) and this further
+  let listReach = 0;
+  const reachList = px => {
+    const el = document.getElementById("tiklist");
+    listReach = px > 0 ? px : 0;
+    el.style.marginBottom = listReach ? `calc(var(--list-air) * -1 - ${listReach.toFixed(2)}px)` : "";
+  };
+  const listAir = () => (-parseFloat(getComputedStyle(document.getElementById("tiklist")).marginBottom) || 0) - listReach;
+  for (const keys of [phoneShortcutActions, menuShortcutActions]){
+    keys.cardsDrawer = e => drawerKey(e, false);
+    keys.boxDrawer = e => drawerKey(e, true);
+  }
+  // the drawer's gaps, for the card list and the box alike: above, from the
+  // foot of the notch (or the island) to the first thing the drawer draws (the
+  // list has no edge of its own to see, so its first mark; the box has one, so
+  // its top edge: DRAWN_TOP); below, from the foot of what it shows (the box's
+  // bottom edge) to the card's top. the card list is placed first: the card
+  // is where its drop puts it, so the list goes up by half the difference of its
+  // two gaps and they are equal, both A (--tik-lift, taken from the transform
+  // with the drop; the drawer keeps its size). the box then takes the list's
+  // place, not its own: its top edge stands at the height the list's first mark does,
+  // whatever the list is showing (read with the list put back in place for an
+  // instant, as the swap does, with nothing drawn between), and the card's drop
+  // leaves A under the box's bottom edge, so the two faces have one top and one gap
+  // above. the card goes down no further than the room, as before, so
+  // the box is never taller than reaches A over the card's top at its lowest
+  // (phoneMagicCap): a longer one scrolls inside it. the gap below is then made
+  // GAP_BELOW of A (the list's share and the box's own), for each face at every length, with the top and A left
+  // as they are: what the face shows reaches further down. a box or a list
+  // that shows all it holds cannot, so the card comes up to it; a long box is
+  // let be taller, and a full list's window reaches further (listReach), with
+  // the card where it was, at its lowest. a web page cannot see the notch, only the safe area, which ends at the status bar's
+  // foot: the notch's foot stands NOTCH_GAP above that on the iPhone 13 mini
+  // (notch 37.5, inset 50) and the iPhone 17 (island 50.7, inset 62), read off
+  // their screens with the device mask drawn. in a browser tab, where the page
+  // starts under the status bar and the inset is nothing, the page's own top
+  // stands for it. the foot of the list is the last thing it shows: its last
+  // ticket, or for a section that fills the list the end of the window its
+  // tickets scroll in, where they fade out. that end stands over the card too,
+  // so a full list is lifted to equal gaps as a short one is
+  const NOTCH_GAP = 12;
+  // the gap below as a share of the gap above, for each face: the box 12% less,
+  // the list a fifth less than that (0.88 x 0.8)
+  const GAP_BELOW = { list: 0.704, box: 0.88 };
+  // how far under the drawer's top its first mark starts, in the page's px as it
+  // is laid out (the same on every phone): the top of "Doing" and the section
+  // arrows for the list (read off the screens of both phones, 14.86 and 14.88),
+  // and for the box its own top edge, drawn from the box's top, so nothing
+  // under it: the box's edge line is the first mark it draws
+  const DRAWN_TOP = { list: 14.9, box: 0 };
+  // the drawer's real top is the top edge of the pill behind a section name
+  // while it is pressed (#tikhead .tvb:active), which is higher than the first
+  // mark of the names: the pill is the first thing in #tikhead, so it stands
+  // that header's top padding under the drawer's top, in the page's own units
+  // (--u). the box's top edge stands level with it, so it is raised over the
+  // list's first mark by what lies between the two
+  const pillTop = () => parseFloat(getComputedStyle(document.getElementById("tikhead")).paddingTop) || DRAWN_TOP.list;
+  const boxRaise = () => Math.max(0, DRAWN_TOP.list - pillTop());
+  let notchProbe = null;
+  const notchFoot = () => {
+    if (!notchProbe){
+      notchProbe = document.createElement("div");
+      notchProbe.style.cssText = `position:fixed; top:0; left:0; visibility:hidden; pointer-events:none; padding-top:max(0px, calc(env(safe-area-inset-top, 0px) - ${NOTCH_GAP}px))`;
+      document.body.append(notchProbe);
+    }
+    return notchProbe.getBoundingClientRect().height;
+  };
+  // the list's foot (its last ticket, or the foot of the window the tickets
+  // scroll in if that is higher, from the drawer's top) and what it leaves
+  // spare under it, 0 for a section that fills the list; and for how far it
+  // may reach, the window's foot and the last ticket's with the section
+  // scrolled to its top. the last ticket's foot is the section's laid-out
+  // height less its padding, never the rows or the list as drawn, so neither the scroll
+  // that brings the card on show into view as the drawer opens nor a row
+  // lifted or picked (.trow.on, .drawer-pick) moves it between the drawer's
+  // coming out and its landing. all of it is read with the list's window at its own
+  // length, without listReach, so the reach never moves the top. with the box
+  // out the list is not laid out, so it is put back in place for the reading,
+  // the box out of the way, and put away again: styles only, with no frame
+  // drawn between and nothing the page watches (its class, its sections'
+  // sizes) changed. the box is taken out of the flow (expanded, it already
+  // is), never off the page: one taken off is built and drawn again from
+  // nothing, its picture and shadow with it, and the page's own frame in it
+  const listFoot = () => {
+    const out = tickets.classList.contains("boxface"), tiklist = document.getElementById("tiklist");
+    const put = out ? [document.getElementById("tikhead"), tiklist] : [];
+    const had = put.map(el => el.style.display), reach = tiklist.style.marginBottom;
+    const aside = out && !(PB.view.big || PB.move), flow = PB.el.style.position;
+    if (out){ put[0].style.display = put[1].style.display = "flex"; }
+    if (aside) PB.el.style.position = "absolute";
+    if (reach) tiklist.style.marginBottom = "";
+    const spare = listSpare(), pane = drawerPane(), shown = pane ? [...pane.children as HTMLCollectionOf<HTMLElement>].filter(el => el.offsetParent) : [];
+    // from the drawer's top as drawn, less the list's own shift while the faces
+    // cross (drawerSwapFace lets the list going down by the lift's change), so
+    // no run moves what is read. the tickets' foot is the section's own: its
+    // foot less its padding while it fits, and its whole height while it
+    // scrolls, read off the section and never off a row, which may be drawn
+    // lifted or picked
+    const transform = getComputedStyle(tiklist).transform;
+    const base = tickets.getBoundingClientRect().top + (transform && transform !== "none" ? new DOMMatrixReadOnly(transform).m42 : 0);
+    const end = tiklist.getBoundingClientRect().bottom - base;
+    let full = 0;
+    if (shown.length){
+      const box = pane.getBoundingClientRect(), padB = parseFloat(getComputedStyle(pane).paddingBottom) || 0;
+      full = (pane.scrollHeight > pane.clientHeight + 1 ? box.top + pane.scrollHeight : box.bottom) - padB - base;
+    }
+    const foot = shown.length ? Math.min(full, end) : 0;
+    if (reach) tiklist.style.marginBottom = reach;
+    put.forEach((el, i) => { el.style.display = had[i]; });
+    if (aside) PB.el.style.position = flow;
+    return { foot, spare, end, full };
+  };
+  // where the drawer stands with the face it has: its lift; the spare room
+  // under what it shows that puts the card's top GAP_BELOW (the face's) of A under it
+  // (listSlack); for a full list how much further its window reaches
+  // (listReach); and with either face the most the box may be tall: from its
+  // top edge to that gap over the card's top with the card as low as it goes
+  const place = () => {
+    const box = tickets.classList.contains("boxface");
+    const at = page.getBoundingClientRect().top, px = (el, name) => parseFloat(getComputedStyle(el)[name]) || 0;
+    const top = at + px(tikwin, "top") + px(tickets, "top"), pageTop = at + px(page, "paddingTop");
+    const list = listFoot(), notch = notchFoot();
+    let lift = 0;
+    if (list.foot > 0){
+      const card = pageTop + listRoom - list.spare;
+      lift = Math.max(0, (top + DRAWN_TOP.list - notch - (card - top - list.foot)) / 2);
+    }
+    const gap = top + DRAWN_TOP.list - lift - notch, below = GAP_BELOW.box * gap, low = pageTop + listRoom;
+    const boxLift = lift - (DRAWN_TOP.list - DRAWN_TOP.box) + boxRaise();
+    const most = Math.max(0, low - below - (top - boxLift));
+    if (!box){
+      const under = GAP_BELOW.list * gap;
+      if (!(list.foot > 0)) return { lift, slack: list.spare, most, reach: 0 };
+      // the list as it stands, lifted: a full one's window reaches down to the
+      // gap over the card at its lowest, or to its last ticket if that comes
+      // first; the card stands the gap under whatever it then shows
+      const drawn = top - lift, fills = list.full > list.end;
+      const reach = fills ? Math.max(0, low - under - (drawn + list.end)) : 0;
+      const seen = fills ? Math.min(list.full, list.end + reach) : list.foot;
+      return { lift, slack: Math.min(listRoom, Math.max(0, low - (drawn + seen) - under)), most, reach };
+    }
+    const foot = phoneMagicFoot();
+    if (!(foot > 0)) return { lift: boxLift, slack: null, most };
+    // the card's top at foot + the gap below: its drop, and the room it leaves of the most it may have
+    return { lift: boxLift, slack: Math.max(0, listRoom - (top - boxLift + foot + below - pageTop)), most };
+  };
+  const fitBase = fitList;
+  // one fit reads where the drawer stands once: its lift, its slack, the
+  // list's reach and the box's cap all come from that one reading (held),
+  // since what a fit writes between them, the lift and the drop, are
+  // transforms and move nothing it reads. a reading lays the list out, so
+  // none is made while the drawer is shut or on the move, when nothing is
+  // fitted (fitList): it is read as it comes on show and once it is at rest
+  let held = null, fitting = false;
+  const reading = () => fitting ? held || (held = place()) : place();
+  const fitRead = now => {
+    fitting = true; held = null;
+    try { fitBase(now); return reading(); }
+    finally { fitting = false; held = null; }
+  };
+  phoneMagicCap = () => place().most;
+  listSlack = () => {
+    const box = tickets.classList.contains("boxface"), at = reading().slack;
+    return at !== null ? at : box ? Math.max(0, tickets.clientHeight - phoneMagicFoot() + listAir()) : listSpare();
+  };
+  // the box is fitted again when the list under it moves its top (a new reading
+  // with the box out), so its height keeps to the gaps; fitted, it is the same.
+  // as it comes on show the drawer is then fitted again at once, so the card
+  // goes down as far as the box it opens onto needs
+  // the lift is the page's to write (liftList), with the drop and before any
+  // run is planned, so the runs carry it; this says how far it is
+  listLiftAt = () => reading().lift;
+  fitList = function(now){
+    if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
+    const at = fitRead(now);
+    if (at.reach !== undefined && Math.abs(at.reach - listReach) > .01) reachList(at.reach);
+    if (tickets.classList.contains("boxface") && !(Math.abs(at.most - PB.cap) <= .5)){
+      phoneMagicFit();
+      if (now) fitRead(true);
+    }
+  };
+}

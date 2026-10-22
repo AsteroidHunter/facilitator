@@ -38,7 +38,7 @@ interface CardParts {
   sentKey: string;
   sentItems: SentItem[];
   // the row's own autosize and the send square's seat
-  tick?: () => void;
+  tick?: RowTick;
   // the sent panel's room changed: the band is written again
   sentRoom?: () => void;
 
@@ -49,9 +49,18 @@ interface CardParts {
   hasHistory?: boolean;
   // the onboarding's
   barHint?: HTMLElement;
-  // the phone's
+  // the phone's: the card's body and the row's twin, how far its answer is scrolled,
+  // and the place to scroll it back to once its words are drawn again
   body?: HTMLElement;
   twin?: HTMLElement;
+  replyTop?: number;
+  scrollDue?: { raw: string; top: number };
+  // the phone's watch of the band at the answer's foot and of the card's size, and the
+  // count of its older replies and the request asking for it
+  bandObserver?: ResizeObserver;
+  shownObserver?: ResizeObserver;
+  historyCount?: number | null;
+  historyRequest?: Promise<unknown> | null;
   // the board's and the phone's: the file input, the composer's handle and the tray
   clipfile?: HTMLInputElement;
   field?: ComposeField | null;
@@ -85,7 +94,17 @@ interface CardParts {
   cycleStop?: boolean;
   turnHeld?: number | null;
   liveMeta?: AnsweredMeta | null;
+  // card-logic.js's: the timer that ends an answer's printing, when a send last let
+  // the row go, and two sent bubbles merging into one
+  printTimer?: number;
+  sendGuard?: number;
+  sentMerge?: SentMergeRun | null;
 }
+
+// a card's row fitted to its words (tick): on the phone, anything truthy for typed says a
+// key was just typed, which also brings the caret's line into view; the onboarding's
+// takes nothing, and is handed the font set when the faces land
+type RowTick = (typed?: unknown) => void;
 
 // a card's title (titleEl), marked once editTitle has held it to two lines
 // (titleLimit, titleScrolled)

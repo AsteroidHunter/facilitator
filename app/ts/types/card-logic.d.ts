@@ -142,6 +142,51 @@ interface AnsweredMeta {
   answered: AnsweredMessage[] | null;
 }
 
+// what each card shortcut's value is (CARD_SHORTCUT_DEFINITIONS): a step of -1 or 1,
+// the index of a project's tab, a section's name, which bubble, or true
+interface CardShortcutValues {
+  diagnostic: true;
+  navigate: number;
+  plainNavigate: number;
+  drawerWalk: number;
+  cardsDrawer: true;
+  boxDrawer: true;
+  history: number;
+  place: number;
+  magicJump: number;
+  create: true;
+  tab: number;
+  home: true;
+  escape: true;
+  enter: true;
+  unfold: true;
+  advance: true;
+  random: true;
+  sectionChord: string;
+  sectionKey: string;
+  drawerSection: number;
+  bubble: string;
+  responseScroll: true;
+}
+// what cardShortcut recognized in a key: the action, and its value
+type CardShortcutHit<A extends keyof CardShortcutValues = keyof CardShortcutValues> = { action: A; value: CardShortcutValues[A] };
+// a page's answer to each card shortcut it takes, by the shortcut's action
+// (dispatchCardShortcut): the key's event, aimed at the focused element or the body
+type ShortcutActions = {
+  [A in keyof CardShortcutValues]?: (e: Targeted<KeyboardEvent, HTMLElement>, shortcut: CardShortcutHit<A>) => unknown;
+};
+
+// two sent bubbles merging into one (sentMove): the earlier bubble and the later, the
+// panels it moves, where it stands, its timers, and the shifts it made
+interface SentMergeRun {
+  a: HTMLElement;
+  b: HTMLElement;
+  panels: HTMLElement[];
+  stage: string;
+  timers: number[];
+  shifts: unknown[];
+}
+
 // a cubic bezier's two control points, x1, y1, x2, y2 (sentCurve)
 type CubicCurve = [number, number, number, number];
 

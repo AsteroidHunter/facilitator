@@ -220,7 +220,7 @@ interface OpStatus {
   status: "unknown" | "applied";
   kind?: string;
   box?: string | null;
-  result?: unknown;
+  result?: Record<string, unknown>;
 }
 
 // the live section on every phone reading (_live_section)

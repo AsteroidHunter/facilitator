@@ -15,6 +15,13 @@ interface Document {
 // dispatched in a page's markup is the element it happened in
 type Targeted<E extends Event, T extends EventTarget = Element> = E & { readonly target: T };
 
+// one listener for a key and for the input it makes (beforeinput and keydown): read for
+// the key's name, which an input event has none of
+type KeyOrInput = (InputEvent | KeyboardEvent) & { key?: string };
+// one listener for a press by touch or by the mouse (touchstart and mousedown): read for
+// its touches where it is a touch, and for its place and button only where it is not
+type PressEvent = MouseEvent & Partial<Pick<TouchEvent, "touches">>;
+
 // a listener whose event is more than the event map says (Targeted, above), named as
 // a type argument, el.addEventListener<"click", Targeted<PointerEvent>>("click", e => ...),
 // or by the listener's own annotation. the type must be one of the event's own. the

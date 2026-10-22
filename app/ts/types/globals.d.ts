@@ -40,11 +40,24 @@ interface Window {
   onboardingProfile?: { name: string | null; email: string | null; work: string | null; timeZone: string | null };
   // safari's own name for the audio context, before it had the standard one
   webkitAudioContext?: typeof AudioContext;
+  // the Mac board's narrow view, read off its parent by the phone page inside it
+  // (mac-phone-view.js, m.html)
+  MacPhoneView?: MacPhoneViewApi;
 }
 
 // a function that keeps its own timer on itself, set inside its own body, where
 // typescript sees no property declared (projNote in index.html and page.html)
 type TimedNote = ((msg: string) => void) & { t?: number };
+
+// a date the pages subtract from another: the language subtracts dates by their time in
+// milliseconds, and typescript allows arithmetic only on numbers
+type DateValue = Date & number;
+
+// the pages read the property a css transition moves off any of an element's animations
+// (getAnimations): a CSSTransition names it, and any other animation reads undefined
+interface Animation {
+  readonly transitionProperty?: string;
+}
 
 // Error makes its message a string, whatever it is handed: the pages hand it an http
 // status

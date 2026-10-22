@@ -11,6 +11,14 @@ interface Element extends ElementCSSInlineStyle, HTMLOrSVGElement {}
 // element, a text node at times
 type MaybeElement = Node & Partial<HTMLElement>;
 
+// an element of the page read for an html element's members: an svg element has none of
+// them and reads them as undefined (document.activeElement, a query of any element)
+type PageElement = Element & Partial<HTMLElement>;
+
+// a stop of Tab in a menu (keepTabInMenu): a button, a link, a field or an element with a
+// tabindex, of which the controls may be disabled
+type TabStop = HTMLElement & { disabled?: boolean };
+
 // the focused element, or an event's target, as the pages read it after asking its
 // tagName: an element of the page, with an input's type when it is one
 type FocusedElement = HTMLElement & { type?: string };

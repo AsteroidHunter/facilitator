@@ -155,12 +155,27 @@ interface PhoneViewDraft {
   replyTop?: number;
   top?: number;
 }
-// a page's side of a hand-over: what it holds now, and taking what the other held
+// what a page hands the other at a hand-over (its adapter's capture): the project, the
+// card on show and whether it is being browsed, whether the home page is up, the
+// reading's revision, the list's view, each project's last card, and the drafts
+interface PhoneViewState {
+  owner: string;
+  id: string | null;
+  browsing: boolean;
+  home: boolean;
+  rev?: number;
+  view: string;
+  lastSel: Record<string, string>;
+  drafts: Record<string, PhoneViewDraft>;
+}
+// a page's side of a hand-over: what it holds now, whether it has read the board as far
+// as a state the other held, taking that state, and the focus that came with it
 interface PhoneViewAdapter {
-  capture(): unknown;
-  restore(state: unknown): void;
+  capture(): PhoneViewState;
+  ready(state: PhoneViewState): boolean;
+  restore(state: PhoneViewState): void;
   prepare?(): void;
-  focus?(state: unknown): void;
+  focus?(state: PhoneViewState): void;
   busy(): boolean;
 }
 interface PhoneViewHost {
@@ -584,6 +599,54 @@ interface TokenPanel {
   view(): string;
   overlay(): unknown;
 }
+// what a page, or a test, hands the token panel (panel): the store the chart's choice
+// is kept in and the one its last reading is cached in, the clock, the reading and the
+// timers, and for its picture: how a picture is shared, the profile's first name,
+// whether this phone shares through its share sheet, and the dice
+interface TokenPanelOptions {
+  store?: Storage | null;
+  cacheStore?: Storage | null;
+  now?: () => number;
+  load?: () => Promise<TokensDaily>;
+  later?: (fn: (value?: unknown) => void, ms: number) => number;
+  cancel?: (id: number) => void;
+  sharePicture?: (blob: Blob, name: string) => unknown;
+  profile?: () => Promise<string | null> | null;
+  share?: boolean;
+  random?: () => number;
+}
+// one chart's layer on the panel: the model it last drew, which its pin and tip read,
+// and the way to let go of what it listens to
+interface ChartLayer extends HTMLElement {
+  tkModel?: { kind: string; model: HeatmapModel | LineModel } | null;
+  tkDispose?: () => void;
+}
+// a picture asked of the token charts (picture): the document it is drawn in, its kind
+// and which of its looks, the days, the install day, its inks, and its calm
+interface PictureAsk {
+  doc: Document;
+  kind: string;
+  pick?: number;
+  days: TokenDay[];
+  installed?: string | null;
+  look?: PictureLook;
+  calm?: number;
+}
+// how a picture made on the panel went: its outcome, and the file when there is one
+interface PictureMade {
+  outcome: string;
+  blob?: Blob;
+  name?: string;
+}
+// what a page, or a test, hands the limits box (limits): its store, the clock, the
+// reading and the timers
+interface LimitsOptions {
+  store?: Storage | null;
+  now?: () => number;
+  load?: () => Promise<LimitsAnswer>;
+  later?: (fn: () => void, ms: number) => number;
+  cancel?: (id: number) => void;
+}
 // the limits box on the home page (limits)
 interface LimitsBox {
   root: HTMLElement;
@@ -640,8 +703,7 @@ interface TokenWidgetsApi {
   pictureName(now: number, name?: string | null, n?: number): string;
   pictureCount(store: Storage | null | undefined): { next(now: number): number; take(now: number): number };
   PICTURES_KEY: string;
-  picture(o: { doc: Document; kind: string; pick?: number; days: TokenDay[]; installed?: string | null;
-               look?: PictureLook; calm?: number }): Promise<Blob>;
+  picture(o: PictureAsk): Promise<Blob>;
   overlay(doc: Document, o: object): object;
   nextLook(bags: Record<string, number[]>, kind: string, now: number, random?: () => number): number;
   sharePicture(win: Window, blob: Blob, name: string): Promise<string>;
@@ -664,10 +726,10 @@ interface TokenWidgetsApi {
   drawLine(el: HTMLElement, days: TokenDay[], spot?: ChartSpot | null): LineModel;
   viewHtml(chart: string, pin: string, pinWidth: number): string;
   seat(el: HTMLElement, spot?: ChartSpot | null): void;
-  panel(root: HTMLElement, opts?: object): TokenPanel;
+  panel(root: HTMLElement, opts?: TokenPanelOptions): TokenPanel;
   limitRows(answer: unknown, now?: number | null): { label: string; used: number }[];
   ago(seconds: number): string;
-  limits(root: HTMLElement, opts?: object): LimitsBox;
+  limits(root: HTMLElement, opts?: LimitsOptions): LimitsBox;
   LIMIT_FILL: string;
   LIMIT_TRACK: string;
   LIMITS_KEY: string;

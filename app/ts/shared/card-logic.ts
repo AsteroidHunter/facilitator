@@ -2652,7 +2652,7 @@ async function attach(files, ta){
   } finally { ta.attachmentPending--; }
 }
 
-function wireAttachmentTransfer(ta, pick = files => attach(files, ta)){
+function wireAttachmentTransfer(ta, pick: (files: File[]) => unknown = files => attach(files, ta)){
   ta.addEventListener("dragover", event => {
     if (![...(event.dataTransfer?.types || [])].includes("Files")) return;
     event.preventDefault(); ta.classList.add("dropping");

@@ -159,7 +159,7 @@
     memory.set(owner, saved);
     try { if (store) store.setItem(key, JSON.stringify(kept)); } catch (err) {}
   }
-  function element(doc, tag, cls, text) {
+  function element(doc, tag, cls, text?) {
     const node = doc.createElement(tag);
     node.className = cls;
     if (text != null) node.textContent = text;
@@ -193,7 +193,7 @@
   const grouped = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   function compact(n) {
     n = Math.max(0, Number(n) || 0);
-    const units = [[1e9, "B"], [1e6, "M"], [1e3, "K"]];
+    const units: [number, string][] = [[1e9, "B"], [1e6, "M"], [1e3, "K"]];
     for (let i = 0; i < units.length; i++) {
       const [size, unit] = units[i];
       if (n < size) continue;
@@ -263,8 +263,8 @@
   // how many days to ask the route for: a year and the week of average before
   // it, or, from January 1 to today and that week, if more
   function fetchDays(now) {
-    const d = new Date(now), start = new Date(d.getFullYear(), 0, 1);
-    const sinceJan = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - start) / 864e5) + 1;
+    const d = new Date(now), start = new Date(d.getFullYear(), 0, 1) as DateValue;
+    const sinceJan = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) as DateValue - start) / 864e5) + 1;
     return Math.max(FETCH_DAYS, sinceJan + AVG);
   }
 
@@ -359,7 +359,7 @@
   function heatPin(model) {
     const g = model.geo;
     const out = [`<svg width="${LEFT}" height="${g.height}" viewBox="0 0 ${LEFT} ${g.height}" aria-hidden="true">`];
-    for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]])
+    for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]] as [number, string][])
       out.push(`<text class="tk-axis" x="0" y="${r1(g.top + row * g.step + g.cell / 2 + 4)}">${name}</text>`);
     out.push("</svg>");
     return out.join("");
@@ -498,7 +498,7 @@
   // keeps the marks as they are (0); one used on most days at much the same
   // rate from end to end gets them at their calmest (1)
   const FULL_DAYS = [0.6, 0.8], FULL_EVEN = [0.1, 0.3];
-  const ramp = (v, [a, b]) => Math.max(0, Math.min(1, (v - a) / (b - a)));
+  const ramp = (v, [a, b]: number[]) => Math.max(0, Math.min(1, (v - a) / (b - a)));
   const lerp = (a, b, t) => a + (b - a) * t;
   function fullness(vals) {
     const n = vals.length;
@@ -1189,7 +1189,7 @@
         const h = yearHeat(days, L + 44, R, 5, heatStep(108, 336, 5)), top = heatTop(h, 108, 336);
         put(`${longDate(h.first)} to ${longDate(h.last)}, ${parts(h.last).y}`, L, 101, SUB, F(400, 17));
         for (const mo of h.months) put(mo.label, h.left + mo.col * h.step, top - 12, SUB, F(400, 14));
-        for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]]) put(name, L, top + row * h.step + h.cell / 2 + 5, SUB, F(400, 14));
+        for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]] as [number, string][]) put(name, L, top + row * h.step + h.cell / 2 + 5, SUB, F(400, 14));
         for (const c of h.cells) { ctx.fillStyle = c.fill; ctx.beginPath(); ctx.roundRect(h.left + c.col * h.step, top + c.row * h.step, h.cell, h.cell, 4); ctx.fill(); }
         ctx.fillStyle = "#DDD6CB"; ctx.fillRect(L, 336, R - L, 1);
         total(h.total, L, 366, 17);
@@ -1321,7 +1321,7 @@
         const h = yearHeat(days, L + 40, R, 3, heatStep(98, 326, 3)), top = heatTop(h, 98, 326);
         put(`${shortDate(h.first)} to ${shortDate(h.last)}, ${parts(h.last).y}`, L, 87, SUB, F(400, 13.5, MONO));
         for (const mo of h.months) put(mo.label, h.left + mo.col * h.step, top - 10, SUB, F(400, 13, MONO));
-        for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]]) put(name, L, top + row * h.step + h.cell / 2 + 4.5, SUB, F(400, 13, MONO));
+        for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]] as [number, string][]) put(name, L, top + row * h.step + h.cell / 2 + 4.5, SUB, F(400, 13, MONO));
         for (const c of h.cells) { ctx.fillStyle = c.fill; ctx.beginPath(); ctx.roundRect(h.left + c.col * h.step, top + c.row * h.step, h.cell, h.cell, 1.5); ctx.fill(); }
         total(h.total, L, 364, 16);
         // the colour key with the counts, to two figures, where one shade gives
@@ -1425,7 +1425,7 @@
         const under = tagBox ? tagBox.y1 + 26 : top + 50;
         const plan = axisTop => {
           const g = { xAt, yAt: v => base - v / axisTop * (base - top), top, base }, hx = xAt(hi.i), tops = this.tops(S, c, g);
-          const box = ([side, ny]) => (side === 2
+          const box = ([side, ny]: number[]) => (side === 2
             ? { x0: tagBox.x < hx ? tagBox.x - 10 - nw : tagBox.x + 10, x1: tagBox.x < hx ? tagBox.x - 10 : tagBox.x + 10 + nw, y0: ny - 15, y1: ny + 27 }
             : { x0: side < 0 ? hx - 14 - nw : hx + 14, x1: side < 0 ? hx - 14 : hx + 14 + nw, y0: ny - 15, y1: ny + 27 });
           const inside = b => b.x0 >= x0 && b.x1 <= x1;
@@ -1510,7 +1510,7 @@
         const h = yearHeat(days, L + 42, R, 5, heatStep(160, 380, 5)), top = heatTop(h, 160, 380);
         this.head(h.total, L, R);
         for (const mo of h.months) put(mo.label, h.left + mo.col * h.step, top - 12, SUB, F(500, 14));
-        for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]]) put(name, L, top + row * h.step + h.cell / 2 + 5, SUB, F(400, 14));
+        for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]] as [number, string][]) put(name, L, top + row * h.step + h.cell / 2 + 5, SUB, F(400, 14));
         for (const c of h.cells) { ctx.fillStyle = c.fill; ctx.beginPath(); ctx.roundRect(h.left + c.col * h.step, top + c.row * h.step, h.cell, h.cell, 4); ctx.fill(); }
         heatKey(R, 146, 15);
       },
@@ -1595,7 +1595,7 @@
     return canvas;
   }
   function pictureBlob(canvas) {
-    return new Promise((done, fail) => canvas.toBlob(b => (b ? done(b) : fail(new Error("no picture"))), "image/png"));
+    return new Promise<Blob>((done, fail) => canvas.toBlob(b => (b ? done(b) : fail(new Error("no picture"))), "image/png"));
   }
   // a picture's file name: facilitator_20261020_Robin.png, the day as eight
   // figures and the first word of the profile's name as it was typed (no
@@ -1658,7 +1658,7 @@
     return "downloaded";
   }
   // the PNG of one look of a chart, DICE[kind][pick]; calm is for tests
-  async function picture({ doc, kind, pick = 0, days, installed, look, calm }) {
+  async function picture({ doc, kind, pick = 0, days, installed, look, calm }: PictureAsk) {
     const face = look || lookOf(doc.documentElement);
     const [logo] = await Promise.all([loadLogo(), loadFaces(doc, face)]);
     return pictureBlob(pictureCanvas(doc, kind, pick, days, installed, face, logo, calm));
@@ -1747,7 +1747,7 @@
   // saves one as a new file, answering its outcome and name, and share(blob,
   // name) shares one; later and cancel are the timers, random the dice's luck
   function overlay(doc, { blob, name, kind, saved, make, keep, share, later, cancel, random = Math.random }) {
-    const el = (tag, cls, text) => element(doc, tag, cls, text);
+    const el = (tag, cls, text?) => element(doc, tag, cls, text);
     const veil = el("div", "qn-veil sp-veil tk-shot-veil");
     const box = el("div", "qn-glass tk-shot");
     box.dataset.kind = kind;
@@ -2096,7 +2096,7 @@
     try { const v = store && store.getItem(VIEW_KEY); return VIEWS.some(([k]) => k === v) ? v : "heatmap"; }
     catch (err) { return "heatmap"; }
   }
-  function panel(root, opts = {}) {
+  function panel(root, opts: TokenPanelOptions = {}) {
     const doc = root.ownerDocument || document;
     const store = "store" in opts ? opts.store : localStore();
     // Chart preference can be a synced settings store; data belongs only to
@@ -2105,7 +2105,7 @@
     const clock = opts.now || (() => Date.now());
     const load = opts.load || (() => fetch("/tokens/daily?days=" + fetchDays(clock()))
       .then(r => { if (!r.ok) throw new Error("tokens " + r.status); return r.json(); }));
-    const el = (tag, cls, text) => element(doc, tag, cls, text);
+    const el = (tag, cls, text?) => element(doc, tag, cls, text);
     const box = el("div", "tk-panel");
     const head = el("div", "tk-head");
     const title = el("div", "tk-title");
@@ -2138,7 +2138,7 @@
     head.appendChild(tools);
     let view = readView(store), destroyed = false;
     const stage = el("div", "tk-stage");
-    const layers = {};
+    const layers: Record<string, ChartLayer> = {};
     for (const [key] of VIEWS) {
       // Select before the first layout measurement so restored data does not
       // fade up from a blank frame. Later pill changes still crossfade.
@@ -2257,7 +2257,7 @@
         })
         .catch(() => ({ outcome: "failed" }))
         .then(made => new Promise(done => later(done, Math.max(0, SPIN_MIN - (clock() - began)))).then(() => made))
-        .then(({ outcome, blob, name }) => {
+        .then(({ outcome, blob, name }: PictureMade) => {
           saving = false;
           if (destroyed) return;
           if (outcome !== "ready" && outcome !== "downloaded") return mark("idle");
@@ -2324,7 +2324,7 @@
   // tool the answer leaves out, or a window it has no number for, has no row.
   // given the time in seconds, a window whose reset has passed is 0, since the
   // number kept with it describes a window that is over
-  function limitRows(answer, now) {
+  function limitRows(answer, now?) {
     const rows = [];
     if (!answer || typeof answer !== "object") return rows;
     for (const [tool, span, label] of LIMIT_ROWS) {
@@ -2347,7 +2347,7 @@
     const d = Math.floor(h / 24);
     return d + (d === 1 ? " day ago" : " days ago");
   }
-  function limits(root, opts = {}) {
+  function limits(root, opts: LimitsOptions = {}) {
     const doc = root.ownerDocument || document;
     const store = "store" in opts ? opts.store : localStore();
     const clock = opts.now || (() => Date.now());
@@ -2355,7 +2355,7 @@
     const cancel = opts.cancel || (id => clearTimeout(id));
     const load = opts.load || (() => fetch("/limits")
       .then(r => { if (!r.ok) throw new Error("limits " + r.status); return r.json(); }));
-    const el = (tag, cls, text) => element(doc, tag, cls, text);
+    const el = (tag, cls, text?) => element(doc, tag, cls, text);
     const box = el("div", "tk-panel lm-box");
     box.appendChild(el("span", "lm-title", "Usage Limits"));
     const content = el("div", "lm-rows");

@@ -33,8 +33,10 @@ export default defineConfig(
   { files: PAGE_SCRIPTS, rules: {
     "@typescript-eslint/no-unused-vars": "off",
     // style rules only a change to the page code could satisfy: a wrapper that hands
-    // on its arguments (card-report.js's fetch)
+    // on its arguments (card-report.js's fetch), and a style read for its layout alone
+    // (m.html's getComputedStyle(btn).opacity)
     "prefer-rest-params": "off",
+    "@typescript-eslint/no-unused-expressions": "off",
   } },
   // a global that is a property of the global object is declared with var
   { files: ["**/*.d.ts"], rules: { "no-var": "off" } },
