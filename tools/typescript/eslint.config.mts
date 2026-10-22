@@ -22,7 +22,8 @@ export default defineConfig(
       "@typescript-eslint/ban-ts-comment": "error",
       "@typescript-eslint/no-explicit-any": "warn",
       "@typescript-eslint/no-require-imports": "off",
-      "@typescript-eslint/no-unused-vars": "warn",
+      // catch (e) with e unused is the code's own way, as is an empty catch
+      "@typescript-eslint/no-unused-vars": ["warn", { caughtErrors: "none" }],
       "no-undef": "off",
       "no-empty": "off",
     },
