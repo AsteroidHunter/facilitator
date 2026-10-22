@@ -67,3 +67,8 @@ __pycache__/
 /desktop/electron/out/
 # the shared icon build
 /desktop/shared/build/
+
+# the TypeScript tools' packages, a development install of their own, and what the
+# type checker keeps between runs
+/tools/typescript/node_modules/
+*.tsbuildinfo
