@@ -51,7 +51,7 @@ class GuardClient {
   declare quitting: boolean;
   declare lastUnexpected: number;
   declare waiters: ((result: GuardQuit) => void)[];
-  declare pid: number | undefined;
+  declare pid: number | null | undefined;
   // argv, cwd, env: how to start the guard; onEvent(event) for every event;
   // onFatal(text) when it stopped twice within a minute; log: the app's log
   constructor({ argv, cwd, env, onEvent, onFatal, log, now = Date.now, restartWindowMs = RESTART_WINDOW_MS }: GuardClientOptions) {
@@ -108,7 +108,7 @@ class GuardClient {
   // the error page's Try again: the guard's own retry, or a new guard after it
   // stopped twice
   retry() {
-    if (this.alive()) this.current.send("retry");
+    if (this.alive()) this.current!.send("retry");
     else this.start();
   }
 
@@ -121,7 +121,7 @@ class GuardClient {
     return new Promise(resolve => {
       const timer = setTimeout(() => resolve({ timedOut: true }), Math.max(0, timeoutMs));
       this.waiters.push(result => { clearTimeout(timer); resolve(result); });
-      this.current.send(command);
+      this.current!.send(command);
     });
   }
 
