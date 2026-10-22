@@ -77,3 +77,25 @@ interface UploadJob {
   controller: AbortController | null;
   resolve: ((result: MarkResult) => void) | null;
 }
+
+// the phone's incident history (card-report.js, phoneHistory), on the phone page only;
+// every move is guarded and answers its fallback when it throws
+interface PhoneHistory {
+  setEnabled(on: boolean): void;
+  keyboardScroll(...what: unknown[]): void;
+  jobStart(...what: unknown[]): unknown;
+  jobEnd(...what: unknown[]): void;
+  begin(...what: unknown[]): unknown;
+  end(...what: unknown[]): void;
+  note(kind: string, detail?: object): void;
+  identity(value: unknown): void;
+  worker(value: unknown): void;
+  version(): number;
+  observerSample(...what: unknown[]): void;
+  capability(value: unknown): void;
+  mark(...what: unknown[]): Promise<{ status: string }>;
+  noScroll(...what: unknown[]): boolean;
+  problem(kind: string, message: string): void;
+  freeze(late: number): void;
+  hide(): void;
+}

@@ -228,14 +228,14 @@ function installCardPageGuard(win = window){
   win.addEventListener("mousedown", e => {
     if (e.button === 1 && linkFor(e)) e.preventDefault();
   }, true);
-  win.addEventListener("pointerdown", e => {
+  win.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
     if (menu && !menu.contains(e.target)) close();
     pressedFrom = doc.activeElement;
     const box = e.target?.closest?.(".magicbox");
     pressedBox = box ? { box, held: box.classList.contains("held") } : null;
   }, true);
   const letGo = () => { clearTimeout(hold?.timer); hold = null; };
-  win.addEventListener("touchstart", e => {
+  win.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("touchstart", e => {
     letGo(); held = null;
     const target = e.target?.nodeType === 3 ? e.target.parentElement : e.target;
     const picture = e.touches.length === 1 && !cardPictureShown ? cardPicture(target) : null;
@@ -270,10 +270,10 @@ function installCardPageGuard(win = window){
   // File handlers still receive canceled events and do their own uploads.
   // Text drops into writable fields keep their native/editor insertion. All
   // other targets lose the navigation default, even if they stop propagation.
-  for (const type of ["dragover", "drop"]){
-    win.addEventListener(type, e => {
+  for (const type of ["dragover", "drop"] as const){
+    win.addEventListener<"dragover" | "drop", Targeted<DragEvent, MaybeElement>>(type, e => {
       const target = e.target?.nodeType === 3 ? e.target.parentElement : e.target;
-      const field = target?.closest?.("textarea, input:not([type]), input[type='text'], input[type='search'], input[type='url'], input[type='email'], input[type='tel'], input[type='password'], input[type='number']") ||
+      const field: DropField | null | undefined = target?.closest?.("textarea, input:not([type]), input[type='text'], input[type='search'], input[type='url'], input[type='email'], input[type='tel'], input[type='password'], input[type='number']") ||
         (target?.isContentEditable ? target : null) ||
         target?.closest?.(".cm-editor")?.querySelector(".cm-content[contenteditable='true']");
       const files = [...(e.dataTransfer?.types || [])].includes("Files") || e.dataTransfer?.files?.length;
@@ -429,7 +429,7 @@ function cardPictureSettle(z){
   z.dim.finish();
 }
 // the copy at r, there at once or, with `glide`, carried there from where it was
-function cardPictureMove(z, r, glide){
+function cardPictureMove(z, r, glide?){
   const was = z.at;
   z.at = cardPictureHeld(z, r);
   cardPicturePlace(z.big, z.at);
@@ -439,7 +439,7 @@ function cardPictureMove(z, r, glide){
     { duration: cardPictureStill(win) ? 0 : CARD_PICTURE_MS, easing: CARD_PICTURE_EASE });
 }
 // zoomed to s times its fitted size, the picture's point under (x, y) kept there
-function cardPictureZoom(z, s, x, y, glide){
+function cardPictureZoom(z, s, x, y, glide?){
   const w = z.to.w * Math.min(CARD_PICTURE_ZOOM_MOST, Math.max(1, s)), k = w / z.at.w;
   cardPictureMove(z, { x: x - (x - z.at.x) * k, y: y - (y - z.at.y) * k, w, h: z.to.h * w / z.to.w }, glide);
 }
@@ -597,7 +597,7 @@ function openCardPicture(img, back){
   const to = cardPictureFit(img.naturalWidth, img.naturalHeight, cardPictureBox(layer));
   cardPicturePlace(big, to);
   img.classList.add("picfull-from");
-  const z = cardPictureShown = { img, big, layer, veil, to, at: to, back, closing: false,
+  const z: CardPictureView = cardPictureShown = { img, big, layer, veil, to, at: to, back, closing: false,
     touch: null, drag: null, tapped: null };
   // it stands at full size now; the transform carries it back over the card's
   // picture, cut to the part of it the card shows, and lets go, which is what
@@ -1051,7 +1051,7 @@ const RESPONSE_BOUNCE_MS = 250;
 let responseScrolling = null;
 // Only the phone in developer mode supplies this optional, isolated recorder.
 let responseScrollTiming = null;
-function noteResponseScroll(phase, run, frame, computed, callback){
+function noteResponseScroll(phase, run, frame?, computed?, callback?){
   try { responseScrollTiming(phase, run, frame, computed, callback); } catch (_) {}
 }
 // the last down press, kept so a quick second press can turn it into an up
@@ -1374,7 +1374,7 @@ function listenResponseScroll(){
 }
 
 // ---- the small helpers --------------------------------------------------------
-function h(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function h(tag, cls?, text?){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 // One renderer and one URL policy serve every card surface. The server exposes
 // short and full reply variants separately, so authored Markdown is never
@@ -1672,8 +1672,8 @@ const PICTURE_RETRY_MS = [3000, 10000, 30000];
 const PICTURES = ".cardmd img[src], img.omni-art, img.omni-card-art";
 const PICTURES_HIDDEN = "img.omni-art, img.omni-card-art";
 function watchPictures(){
-  const failed = new Set();        // pictures that have failed and have not loaded since
-  const tries = new WeakMap();     // a picture -> the address and the asks made of it
+  const failed = new Set<HTMLImageElement>();        // pictures that have failed and have not loaded since
+  const tries = new WeakMap<HTMLImageElement, { src: string | null; n: number }>();     // a picture -> the address and the asks made of it
   const ask = image => {
     if (image.isConnected === false){ failed.delete(image); return; }
     if (image.hasAttribute("srcset")) return;
@@ -1906,7 +1906,7 @@ function omniFace(el, title){
 // the light has reached. a row with no size, not drawn or out of the page's
 // layout, simply takes the face it ends on
 function omniRows(id){
-  return [...document.querySelectorAll(".trow")].filter(row => row.dataset && row.dataset.id === id);
+  return [...document.querySelectorAll<HTMLElement>(".trow")].filter(row => row.dataset && row.dataset.id === id);
 }
 // a row's place on the sweep. its light is laid at 45 degrees, so a point's
 // value is how far it has come along that direction: 0 at the bottom left
@@ -1935,7 +1935,7 @@ function omniSweepTo(run){ return omniSweepFresh(run) ? run.latest.title : run.t
 function omniRowsStep(run, at){
   for (const row of omniRows(run.id)){
     const frame = row.getBoundingClientRect();
-    let light = row.querySelector(".omni-sweep");
+    let light = row.querySelector<HTMLElement>(".omni-sweep");
     if (!frame.width || !frame.height){ if (light) light.remove(); omniRowFace(row, omniSweepTo(run)); continue; }
     if (!light){ light = h("div", "omni-sweep"); row.appendChild(light); }
     light.style.setProperty("--omni-p", at.toFixed(4));
@@ -2162,7 +2162,7 @@ function paintViewTabs(){
   }
   const labels = document.getElementById("tiklabels");
   if (labels) labels.style.transform = "translateX(" + (-page * 100) + "%)";
-  for (const [id, target] of [["tik-page-back", 0], ["tik-page", 1]]){
+  for (const [id, target] of [["tik-page-back", 0], ["tik-page", 1]] as [string, number][]){
     const arrow = document.getElementById(id);
     if (!arrow) continue;
     const off = page === target;
@@ -2290,7 +2290,7 @@ function restedSince(b, field){ return b[field] || Number.MAX_SAFE_INTEGER; }
 
 function poolOf(state){
   const keep = poolScope ? poolScope(state) : null;
-  const legacy = (a, b, newest) => {
+  const legacy = (a, b, newest?) => {
     // an untouched new card stays on top; the first send drops it into the
     // waiting group; anything green (in progress) sinks below all of that
     const g = x => ({ "new": 0, yours: 1, queued: 2, working: 3, done: 4 })[queueState(x)];
@@ -2385,7 +2385,7 @@ function labelOf(state, owner){
 // needed. a load that failed is tried afresh on the next ask
 let folderPickerLoad = null;
 function folderPickerBundle(){
-  if (globalThis.FolderPicker && document.getElementById("fpsheet")?.sheet) return Promise.resolve(true);
+  if (globalThis.FolderPicker && document.getElementById<HTMLLinkElement>("fpsheet")?.sheet) return Promise.resolve(true);
   if (folderPickerLoad) return folderPickerLoad;
   folderPickerLoad = new Promise(res => {
     let left = 2, good = true;
@@ -2395,7 +2395,7 @@ function folderPickerBundle(){
       if (!good || !globalThis.FolderPicker) folderPickerLoad = null;
       res(good && !!globalThis.FolderPicker);
     };
-    let sheet = document.getElementById("fpsheet");
+    let sheet = document.getElementById<HTMLLinkElement>("fpsheet");
     if (sheet?.sheet) done(true);
     else {
       if (!sheet){
@@ -2551,7 +2551,7 @@ function clampResize(s, dir, dx, dy, grid, lim){
   const floor = 4 * grid;
   const minW = Math.max(floor, lim ? lim.minW * grid : 0), maxW = lim ? lim.maxW * grid : Infinity;
   const minH = Math.max(floor, lim ? lim.minH * grid : 0), maxH = lim ? lim.maxH * grid : Infinity;
-  const out = {};
+  const out = {} as ResizeOut;
   let w = Math.max(floor, Math.round(s.w / grid) * grid);
   let h = Math.max(floor, Math.round(s.h / grid) * grid);
   if (dir.includes("e")) w = Math.min(maxW, Math.max(minW, Math.round((s.w + dx) / grid) * grid));
@@ -2723,7 +2723,7 @@ function trayAdd(id, files){
   trayOpen(el);
   for (const file of files){
     const info = CardMarkdown.attachmentFile(file);
-    const it = { key: newOpId(), file, name: info.name, kind: info.kind || "document",
+    const it: TrayItem = { key: newOpId(), file, name: info.name, kind: info.kind || "document",
       ext: (info.ext || (/\.([a-z0-9]+)$/i.exec(info.name) || [])[1] || "file").toUpperCase(),
       total: file.size, sent: 0, tries: 0, measured: false, urls: [],
       state: info.error ? "refused" : "queued" };
@@ -2752,7 +2752,7 @@ function trayRestore(el, files){
   trayOpen(el);
   for (const f of back){
     const total = Number(f.total) || 0;
-    const it = { key: newOpId(), file: null, name: f.name, kind: f.kind || "document",
+    const it: TrayItem = { key: newOpId(), file: null, name: f.name, kind: f.kind || "document",
       ext: String(f.ext || "file").toUpperCase(), total, sent: total, tries: 0, measured: true,
       urls: [], state: "done", url: f.url };
     el.trayItems.push(it);
@@ -2831,7 +2831,7 @@ async function trayPreview(it){
         canvas.width = bitmap.width; canvas.height = bitmap.height;
         canvas.getContext("2d").drawImage(bitmap, 0, 0);
         if (bitmap.close) bitmap.close();
-        const blob = await new Promise(resolve => canvas.toBlob(resolve));
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve));
         if (blob) url = URL.createObjectURL(blob);
       }
     } catch (e) {}   // this engine cannot draw this file small: the whole file then
@@ -2865,7 +2865,7 @@ async function trayPreview(it){
 // among the urls the tray lets go
 const TRAY_STILL_AT = 0.1;            // seconds in: the frame the square's player is sent to
 const TRAY_STILL_PX = 960;            // sharp at 3x in the widest bubble
-function trayStill(it, video){
+function trayStill(it, video?){
   if (!video){ trayKeep(it, URL.createObjectURL(it.file)); return; }
   const width = video.videoWidth, height = video.videoHeight;
   if (!width || !height) return;
@@ -2876,7 +2876,7 @@ function trayStill(it, video){
   catch (e) { return; }   // this engine cannot draw this player: the bubble waits for the board
   canvas.toBlob(blob => { if (blob) trayKeep(it, URL.createObjectURL(blob), width, height); }, "image/jpeg", .85);
 }
-function trayKeep(it, url, width, height){
+function trayKeep(it, url, width?, height?){
   const img = new Image();
   img.src = url;
   const keep = () => {
@@ -3351,7 +3351,7 @@ function answeredKey(e, el, which){
 // motion the reader has asked not to see is a plain flip, as the old fold's was,
 // and the view is held for it too
 const FOLD_TIMER_MS = 430;   // behind the sheet's run, for a fold with nothing to transition
-function openAnswered(panel, open, change){
+function openAnswered(panel, open, change?){
   const clip = panel.querySelector(".answclip");
   const mine = panel.answRun = (panel.answRun || 0) + 1;
   // where the run starts: whatever the cut and its dissolve stand at now, mid
@@ -3443,7 +3443,7 @@ function openAnswered(panel, open, change){
 // write left it has been moved by something else, and is not written again
 function followCut(panel, view, clip, at, hidden, from){
   const mine = panel.answRun;
-  const run = { seen: view.scrollTop, moved: false };
+  const run: FollowRun = { seen: view.scrollTop, moved: false };
   const write = height => {
     if (run.moved) return;
     if (Math.abs(view.scrollTop - run.seen) > 1){ run.moved = true; return; }
@@ -3932,17 +3932,17 @@ const SENT_FLIGHT_MS = 650;
 const SENT_FRAME_MS = 1000 / 60;
 const SENT_TRUE_PX = .1;
 const SENT_SIDE_MS = 260;
-const SENT_SIDE = [.3, .6, .4, 1];
+const SENT_SIDE: CubicCurve = [.3, .6, .4, 1];
 const SENT_UP_MS = 430;
-const SENT_UP = [.45, 0, .25, 1];
+const SENT_UP: CubicCurve = [.45, 0, .25, 1];
 const SENT_COMPRESS_MS = 400;
-const SENT_COMPRESS = [.22, 1, .36, 1];
+const SENT_COMPRESS: CubicCurve = [.22, 1, .36, 1];
 // What stood before makes room on the iPhone's own glide, which is quicker
 // than the bubble's rise: 58% of the way at 100ms, 99% by 333ms. One curve
 // fitted to the middle of the six sends' frames, within 0.016 of each.
 const SENT_GLIDE_MS = 340;
 const SENT_GLIDE_EASE = "cubic-bezier(.24,.1,.15,1)";
-const SENT_GLIDE = [.24, .1, .15, 1];   // the same curve, for a flight whose seat glides
+const SENT_GLIDE: CubicCurve = [.24, .1, .15, 1];   // the same curve, for a flight whose seat glides
 
 const sentSideCurve = sentCurve(SENT_SIDE), sentUpCurve = sentCurve(SENT_UP);
 const sentCompressCurve = sentCurve(SENT_COMPRESS), sentGlideCurve = sentCurve(SENT_GLIDE);
@@ -4000,7 +4000,7 @@ const SENT_SNAPSHOT_STYLE = [
 ];
 // badges: a bubble pictured for its merge keeps the badges in its rows, which
 // stay on screen the whole way; the flight's copy has none
-function sentSnapshot(node, badges){
+function sentSnapshot(node, badges?){
   const plain = node.tagName === "TEXTAREA";
   const copy = plain ? document.createElement("div") : node.cloneNode(true);
   if (plain) copy.textContent = node.value;
@@ -4170,7 +4170,7 @@ function armSentMotion(el){
   };
   const layers = box => [[box.left, box.top], [box.width - room.width, 0], [0, box.height - room.height],
     [room.width - box.width, 0], [-box.left, room.height - box.height - box.top]];
-  const move = ([x, y]) => "translate(" + x + "px," + y + "px)";
+  const move = ([x, y]: number[]) => "translate(" + x + "px," + y + "px)";
   const place = box => layers(box).forEach((at, i) => { (clips[i] || ground).style.transform = move(at); });
   const round = radii => clips.forEach((clip, i) => { clip.style[corners[i]] = radii[i] + "px"; });
   const cover = boxes => {
@@ -4321,7 +4321,7 @@ function armSentMotion(el){
       // it, or as the flight lands on it, on whole pixels
       const seat = { base:targetRect, glide:null, since:0, seen:target.sentGlide || null };
       const held = sentHeldMs();
-      const seatAt = (ms, drawn) => {
+      const seatAt = (ms, drawn?) => {
         const { glide, since } = seat, base = drawn ? onPixels(seat.base) : seat.base;
         const left = glide ? 1 - sentGlideCurve((ms - since) / SENT_GLIDE_MS) : 0;
         return left ? { left:base.left + glide.x * left, top:base.top + glide.y * left, width:base.width, height:base.height } : base;
@@ -4356,7 +4356,7 @@ function armSentMotion(el){
         cover(all.map(one => one.box));
         cut();
         const keys = transform => moments.map((ms, i) => ({ offset:ms / SENT_FLIGHT_MS, transform:transform(i) }));
-        const timing = { duration:SENT_FLIGHT_MS, fill:"both", easing:"linear" };
+        const timing: KeyframeAnimationOptions = { duration:SENT_FLIGHT_MS, fill:"both", easing:"linear" };
         const before = flying;
         flying = [...clips, ground].map((node, n) => node.animate(keys(i => move(layers(boxes[i])[n])), timing));
         flying.push(incoming.animate(keys(i => words(frames[i])), timing));
@@ -4458,8 +4458,8 @@ function sentUndelivered(m){ return m.stage === "local"; }
 // asked before the board had the words knows nothing of them. every send is an
 // operation, its id minted here before the first try and kept for every try
 // after it; route is the path it is posted to, without the id
-function sentLaunch(el, text, route){
-  const item = { text, stage: "local", op: newOpId(), ts: Date.now(), route };
+function sentLaunch(el, text, route): SentItem{
+  const item: SentItem = { text, stage: "local", op: newOpId(), ts: Date.now(), route };
   el.sentItems = [...el.sentItems, item];
   el.sendsOut = (el.sendsOut || 0) + 1;
   el.sendGuard = Infinity;
@@ -4810,7 +4810,7 @@ function sentDropPanel(panel){
 function sentKeyOf(msgs){
   return JSON.stringify(msgs.map(m => [answeredText(m), m.op || "", m.state || "", m.badge || "", m.stage || "", sentBy(m)]));
 }
-function syncSent(el, batch, arrive){
+function syncSent(el, batch, arrive?){
   if (!el || !el.sentwrap) return;
   const shown = (batch || []).concat(el.sentHeld || []).filter(m => !ANSWERED_BLANK.test(answeredText(m)));
   if (!shown.length){ dropSent(el); return; }
@@ -4930,7 +4930,7 @@ const MERGE_TRAVEL = .8;
 // its landing, which it never passes (both handles stay inside the unit box).
 // a tenth of the way down at 143ms and half way at 281ms, where the curve
 // below is at 211ms and 370ms, so the fall is seen to start as the word goes
-const FALL_EASE = [.4, 0, .2, 1];
+const FALL_EASE: CubicCurve = [.4, 0, .2, 1];
 const FALL_CURVE = sentCurve(FALL_EASE);
 // the curve two bubbles came together on before the earlier one fell: slow to
 // start and long to settle, with nothing past the end. the tab joint in
@@ -5706,7 +5706,7 @@ function sentMergeShape({ U0, L0, U1, L1, r }, t){
 }
 
 // a css cubic-bezier as a function of its x, found by halving
-function sentCurve([x1, y1, x2, y2]){
+function sentCurve([x1, y1, x2, y2]: CubicCurve){
   const at = (p, q, t) => 3 * (1 - t) * (1 - t) * t * p + 3 * (1 - t) * t * t * q + t * t * t;
   return f => {
     if (f <= 0) return 0;
@@ -7149,7 +7149,7 @@ function titleLimit(e, t){
 
 // a just-created card: the cursor starts in the title; Enter saves the name
 // and drops the cursor into the message input
-function editTitle(id, opts){
+function editTitle(id, opts?){
   opts = opts || {};
   const el = els[id]; if (!el) return;
   const t = el.titleEl, old = t.textContent;
@@ -7366,7 +7366,7 @@ function replyCaretStart(el){
   head.selectNodeContents(r);
   head.collapse(true);
   const words = document.createTreeWalker(r, NodeFilter.SHOW_TEXT);
-  for (let t = words.nextNode(); t; t = words.nextNode()){
+  for (let t = words.nextNode() as Text | null; t; t = words.nextNode() as Text | null){
     const at = t.data.search(/\S/);
     if (at >= 0){ head.setStart(t, at); head.collapse(true); break; }
   }
@@ -7469,7 +7469,7 @@ function jumpNextYellow(fromId, opts, source){
   // else sees this sort, and equal stamps keep the list's own order. the reader's
   // choice of newest first (waitNewestFirst) turns the list over by stamp only,
   // so equal stamps stand as they did and the card this lands on is the same
-  const listOrder = new Map(p.map((b, i) => [b.id, i]));
+  const listOrder = new Map<string, number>(p.map((b, i) => [b.id, i]));
   p.sort((a, b) => waitingSince(a) - waitingSince(b) || listOrder.get(a.id) - listOrder.get(b.id));
   select(p[0].id, opts);
   return p[0].id;
@@ -7602,7 +7602,7 @@ function spinNote(b){
 // the clock every frame is read from: the one the last tick took, so a row and
 // a card drawn between ticks still agree, and the present while no timer runs
 function spinClock(){ return spinTimer != null && spinNow ? spinNow : Date.now(); }
-function spinGlyph(id, b){
+function spinGlyph(id, b?){
   spinNote(b);
   let ts = spinTs.get(id);
   if (ts === undefined && typeof lastState !== "undefined" && lastState && lastState.boxes){
@@ -7784,7 +7784,7 @@ const QUICK_NOTE_SAVE_MS = 600;               // a pause in the typing this long
 // next save. deps: fetch, storage (a localStorage), boxes() (the cards the
 // board holds now), schedule(fn, ms) and cancel(id) (a timer)
 function quickNoteSession(deps){
-  const s = { id: null, text: "", saved: "", card: null, status: "", notes: [], onChange: null };
+  const s: QuickNoteSession = { id: null, text: "", saved: "", card: null, status: "", notes: [], onChange: null };
   let readFrom = "", timer = null, chain = Promise.resolve();
   const changed = () => { if (typeof s.onChange === "function") s.onChange(s); };
   const recall = () => { try { return deps.storage.getItem(QUICK_NOTE_KEY); } catch (e){ return null; } };
@@ -7798,8 +7798,8 @@ function quickNoteSession(deps){
   // ones queued behind it
   const run = step => (chain = chain.then(step).catch(() => {}));
   const unsaved = () => (s.id == null ? s.text.trim() !== "" : s.text !== s.saved);
-  async function post(url, body){
-    const init = { method: "POST" };
+  async function post(url, body?){
+    const init: RequestInit = { method: "POST" };
     if (body != null) init.body = body;
     const r = await deps.fetch(url, init);
     const data = await r.json().catch(() => null);
@@ -8013,7 +8013,7 @@ function quickNoteOverlay(host, opts){
     const shortcut = cardShortcut(e);
     if (!shortcut || shortcut.action !== "history") return;
     e.preventDefault();
-    settle(session.step(shortcut.value)).then(() => { if (open) caretEnd(); });
+    settle(session.step(shortcut.value as number)).then(() => { if (open) caretEnd(); });
   });
   // a press that starts and ends on the veil, outside the card, puts it away;
   // a selection dragged out of the card and let go on the veil does not
@@ -8521,8 +8521,8 @@ function magicSiteName(box){
   try { host = new URL(box.url || "").hostname; } catch (e) {}
   return (site && site !== host ? site : host.replace(/^www\./, "")) || site || box.url || "";
 }
-function magicView(el, hooks = {}){
-  const view = { el, body: el.querySelector(".mbbody"), bar: el.querySelector(".mbbar"), url: "", natural: null, page: null };
+function magicView(el, hooks: MagicHooks = {}){
+  const view: MagicView = { el, body: el.querySelector(".mbbody"), bar: el.querySelector(".mbbar"), url: "", natural: null, page: null };
   // the page guard finds the view by its box, for a click on a picture in it (magicBoxPicture)
   el._view = view;
   const placed = () => { if (hooks.placed) hooks.placed(); };
@@ -8624,7 +8624,7 @@ function magicView(el, hooks = {}){
   };
   // the picture at r, there at once or, with glide, carried there from where
   // it stands on the picture's time and curve
-  const zoomMove = (img, r, glide) => {
+  const zoomMove = (img, r, glide?) => {
     const from = glide ? zoomNow(img) : null;
     if (z.grow){ z.grow.cancel(); z.grow = null; }
     z.at = zoomHeld(r);
@@ -8634,7 +8634,7 @@ function magicView(el, hooks = {}){
       z.grow = img.animate([{ transform: from }, { transform: img.style.transform || "none" }], { duration: CARD_PICTURE_MS, easing: CARD_PICTURE_EASE });
   };
   // zoomed to k times its fitted size, its point under p kept there
-  const zoomBy = (img, k, p, glide) => {
+  const zoomBy = (img, k, p, glide?) => {
     const w = z.to.w * Math.min(CARD_PICTURE_ZOOM_MOST, Math.max(1, k)), f = w / z.at.w;
     zoomMove(img, { x: p.x - (p.x - z.at.x) * f, y: p.y - (p.y - z.at.y) * f, w, h: z.to.h * w / z.to.w }, glide);
   };
@@ -8851,7 +8851,7 @@ function magicView(el, hooks = {}){
     const frame = h("iframe", "mbframe");
     frame.setAttribute("sandbox", MagicBox.PAGE_SANDBOX);
     frame.setAttribute("referrerpolicy", "no-referrer");
-    const run = view.page = { frame, word: "magic-" + Math.random().toString(36).slice(2), loads: 0, said: 0, tries, height: 0,
+    const run: MagicPage = view.page = { frame, word: "magic-" + Math.random().toString(36).slice(2), loads: 0, said: 0, tries, height: 0,
       seen: { top: 0, whole: 0, client: 0 }, sent: 0 };
     // a board that sizes the box to the page waits a moment for its height
     // (view.waiting), then shows it at whatever size it has
@@ -8994,7 +8994,7 @@ function magicView(el, hooks = {}){
       if (!run.height && hooks.pageHeight) run.height = hooks.pageHeight(room.width - edges) || 0;
       return run.height ? { height: run.height + edges + head } : null;
     }
-    const words = view.body.querySelector(".mbtext");
+    const words = view.body.querySelector<HTMLElement>(".mbtext");
     if (!words) return null;
     el.style.width = room.width + "px";
     return { height: words.offsetHeight + edges + head };
@@ -9007,7 +9007,7 @@ function magicView(el, hooks = {}){
   view.waiting = () => {
     const run = view.page;
     if (hooks.sized && !view.big && run && view.body.dataset.kind === "html" && !run.height && Date.now() - run.since < PAGE_WAIT) return true;
-    const img = view.body.dataset.kind === "image" && view.body.querySelector(".mbimg");
+    const img = view.body.dataset.kind === "image" && view.body.querySelector<HTMLImageElement>(".mbimg");
     return !!img && (!view.natural || !img.complete && !view.known);
   };
   // the box expanded over the board by its green button, or back at its own
@@ -9257,8 +9257,8 @@ function searchTrouble(status, body){
 //   hot     the place of the picked card in rows, the first on every answer
 // ask(url, signal) is the page's fetch and answers {status, body}; changed is
 // told after every change to what is on show
-function cardSearch({ ask, lane = null, later = setTimeout, cancel = clearTimeout, changed = () => {} }){
-  const s = { q: "", phase: "empty", groups: [], rows: [], hot: -1, note: "", building: false, waiting: false };
+function cardSearch({ ask, lane = null, later = setTimeout, cancel = clearTimeout, changed = () => {} }: CardSearchOptions){
+  const s: CardSearchState = { q: "", phase: "empty", groups: [], rows: [], hot: -1, note: "", building: false, waiting: false };
   let turn = 0, timer = 0, out = null, onLand = null;
   const halt = () => {
     cancel(timer);
@@ -9504,7 +9504,7 @@ function updateView(host, opts){
     putAway.add(offer);
     startWork();
     const started = await opts.start();
-    if (mode !== "work") return;
+    if (mode as string !== "work") return;
     if (!started || !started.ok){
       tell((started && started.error) || "The board did not start the update.");
       return;

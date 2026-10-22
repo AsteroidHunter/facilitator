@@ -1,0 +1,30 @@
+{
+  "extends": "../../tsconfig.pages.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-onboarding.tsbuildinfo"
+  },
+  "files": [
+    "../../types/data.d.ts",
+    "../../types/apis.d.ts",
+    "../../types/globals.d.ts",
+    "../../types/elements.d.ts",
+    "../../types/dom-overloads.d.ts",
+    "../../types/umd.d.ts",
+    "../../types/host.d.ts",
+    "../../types/reports.d.ts",
+    "../../types/card-logic.d.ts",
+    "page.d.ts",
+    "missing.d.ts",
+    "../../types/caret.d.ts",
+    "../../types/modules/card-markdown.d.ts",
+    "../../types/modules/magic-box.d.ts",
+    "../../types/modules/hover-labels.d.ts",
+    "../../types/modules/folder-picker.d.ts",
+    "../../shared/card-markdown.ts",
+    "../../shared/card-logic.ts",
+    "../../shared/magic-box.ts",
+    "../../shared/hover-labels.ts",
+    "1-onboarding.ts",
+    "../../shared/folder-picker.ts"
+  ]
+}

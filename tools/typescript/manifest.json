@@ -313,6 +313,12 @@
       ]
     },
     {
+      "page": "app/onboarding.html",
+      "regions": [
+        "app/ts/pages/onboarding/1-onboarding.ts"
+      ]
+    },
+    {
       "page": "app/page.html",
       "regions": [
         "app/ts/pages/page/1-folder-picker-keys.ts",

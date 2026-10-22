@@ -14,7 +14,7 @@ interface CardParts {
   meta: HTMLElement;
   ta: HTMLTextAreaElement;
   send: HTMLElement;
-  titleEl: HTMLElement;
+  titleEl: CardTitle;
   sun: HTMLElement;
   dock: HTMLElement;
   arc: HTMLElement;
@@ -22,8 +22,8 @@ interface CardParts {
   pendwrap: HTMLElement;
   bottombar: HTMLElement;
   cardSpin: HTMLElement;
-  histUp: HTMLElement;
-  histDown: HTMLElement;
+  histUp: HTMLButtonElement;
+  histDown: HTMLButtonElement;
   histPos: HTMLElement;
   clip: HTMLElement;
   // the answered panel's wrapper, and the panel while the card shows a reply the
@@ -36,7 +36,7 @@ interface CardParts {
   sentwrap: HTMLElement;
   sent: HTMLElement | null;
   sentKey: string;
-  sentItems: object[];
+  sentItems: SentItem[];
   // the row's own autosize and the send square's seat
   tick?: () => void;
   // the sent panel's room changed: the band is written again
@@ -56,8 +56,13 @@ interface CardParts {
   clipfile?: HTMLInputElement;
   field?: ComposeField | null;
   tray?: HTMLElement;
-  trayItems?: object[];
-  trayHold?: unknown;
+  trayItems?: TrayItem[];
+  trayHold?: TrayHold | null;
+  // card-logic.js's: the card the tray's files are for, the uploads it has held, and
+  // its close still running
+  trayCard?: string;
+  trayHeld?: Set<string>;
+  trayClosing?: Animation | null;
   // the board's: its line in the table of contents, its section, its worktree
   // picker and its history's version
   wstat?: HTMLElement;
@@ -75,7 +80,32 @@ interface CardParts {
   // card-logic.js's band at the answer's foot (watchBand): its last height and its writer
   bandAt?: number;
   bandWrite?: () => void;
+  // card-logic.js's: the loop left the card at its card stop, a turn of the answer held
+  // while it is read, and the answered batch the board last named for the card
+  cycleStop?: boolean;
+  turnHeld?: number | null;
+  liveMeta?: AnsweredMeta | null;
+}
+
+// a card's title (titleEl), marked once editTitle has held it to two lines
+// (titleLimit, titleScrolled)
+interface CardTitle extends HTMLElement {
+  titleLimited?: boolean;
 }
 
 // every card's parts by its id (els)
 type CardEls = Record<string, CardParts>;
+
+// a card as card-logic.js reads it off the page's reading: the board's (BoardBox) and the
+// phone's (PhoneBox) carry these fields, the onboarding's own cards only some of them
+type HostBox = Partial<BoardBox> & { id: string };
+// the page's last reading of the board (lastState): the cards, the board's clock when
+// it was read, and when the page asked for it
+interface HostState {
+  boxes: HostBox[];
+  now?: number;
+  fetchedAt?: number;
+}
+
+// the page's way to show and select a card (select)
+type SelectFn = (id: string, opts?: object) => void;

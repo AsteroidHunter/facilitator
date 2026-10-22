@@ -24,7 +24,7 @@ interface CardMarkdownApi {
   escapeAttribute(value: unknown): string;
   safeLinkTarget(raw: unknown): string | null;
   safeImageTarget(raw: unknown): string | null;
-  copyCodeBlock(button: HTMLElement): Promise<void>;
+  copyCodeBlock(button: Element): Promise<void>;
   renderAttachment(raw: string, alt?: string, imageSyntax?: boolean): string;
   attachmentInfo(name: unknown): AttachmentInfo | null;
   attachmentFile(file: { name?: string; type?: string; size: number }): AttachmentChecked;
@@ -120,7 +120,8 @@ interface MagicWant {
 // scale and offset, and the room kept clear at its sides
 interface MagicFit {
   scale?: number;
-  left: number;
+  // read only for a box standing left of its card
+  left?: number;
   right: number;
   tx: number;
   clear?: number;
@@ -191,6 +192,7 @@ interface CaretBand {
 // textarea, or for a row attached with textValue an element whose words are its text
 interface ComposeField<T extends HTMLElement = HTMLElement> {
   ta: T;
+  view: import("@codemirror/view").EditorView | null;
   changed(reader?: boolean): void;
   text(): string;
   formatted(): boolean;

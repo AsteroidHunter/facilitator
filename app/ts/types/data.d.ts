@@ -125,6 +125,10 @@ interface QuickNoteMeta {
   created: number;
   updated: number;
 }
+// a quick note with its words, as /quicknotes answers it (_get_quicknotes)
+interface QuickNote extends QuickNoteMeta {
+  text: string;
+}
 
 // the whole board, as /state answers it (_ui_state, _get_state)
 interface BoardState {
