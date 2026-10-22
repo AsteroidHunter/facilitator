@@ -284,7 +284,7 @@ interface PickerPlace {
   name: string;
   path: string;
 }
-// a machine the picker may list: this one, or one of the owner's servers (_machines)
+// a machine the picker may list: this one, or one of the board's linked servers (_machines)
 interface PickerMachine {
   id: string;
   name: string;
