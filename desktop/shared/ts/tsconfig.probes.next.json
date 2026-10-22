@@ -1,7 +1,9 @@
 {
   "extends": "./tsconfig.probes.json",
   "compilerOptions": {
-    "strictNullChecks": true,
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/shared-probes.next.tsbuildinfo"
   }
 }

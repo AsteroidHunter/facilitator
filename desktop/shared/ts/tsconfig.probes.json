@@ -6,6 +6,7 @@
     "types": [],
     "noImplicitAny": true,
     "noImplicitThis": true,
+    "strictNullChecks": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/shared-probes.tsbuildinfo"
   },
   "include": ["probes/*.ts", "types/page.d.ts"]

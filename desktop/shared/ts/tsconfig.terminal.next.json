@@ -1,7 +1,9 @@
 {
   "extends": "./tsconfig.terminal.json",
   "compilerOptions": {
-    "strictNullChecks": true,
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/shared-terminal.next.tsbuildinfo"
   }
 }
