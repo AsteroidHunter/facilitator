@@ -6,22 +6,22 @@
 // set. loginSettings is what app.getLoginItemSettings() answers
 const SETTINGS_PANE = "x-apple.systempreferences:com.apple.LoginItems-Settings.extension";
 
-function mayRegister(profileKind) {
+function mayRegister(profileKind: ProfileKind): boolean {
   return profileKind === "default";
 }
 
-function turnOnAtFirstLaunch(profileKind, settings) {
+function turnOnAtFirstLaunch(profileKind: ProfileKind, settings: { loginTurnedOn?: boolean } | null): boolean {
   return mayRegister(profileKind) && !(settings && settings.loginTurnedOn);
 }
 
-function openedAtLogin(loginSettings, env, testRun) {
+function openedAtLogin(loginSettings: LoginSettings | null, env: EnvVars, testRun: boolean): boolean {
   if (testRun) return env.FACILITATOR_APP_AS_LOGIN === "1";
   return !!(loginSettings && loginSettings.wasOpenedAtLogin);
 }
 
 // the item in the app menu and the menu bar item's menu: a checkbox, or, while
 // macOS waits for the person's approval, a way to the Login Items pane
-function loginItem(loginSettings, profileKind) {
+function loginItem(loginSettings: LoginSettings | null, profileKind: ProfileKind): LoginItem {
   const s = loginSettings || {};
   if (s.status === "requires-approval")
     return { label: "Allow Facilitator in System Settings", checked: false, action: "settings" };

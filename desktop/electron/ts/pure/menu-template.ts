@@ -11,8 +11,8 @@
 // Show Terminal is Command+J, which the board leaves alone. Open at Login carries no
 // key (pure/login.js says what it shows). the click handlers come from main.js, so
 // this file stays free of electron
-function buildMenuTemplate({ appName, fullScreen, terminalShown = false, login = null, on }) {
-  const shellItem = (id, label, accelerator, name, enabled = terminalShown) =>
+function buildMenuTemplate({ appName, fullScreen, terminalShown = false, login = null, on }: MenuOptions): MenuSection[] {
+  const shellItem = (id: string, label: string, accelerator: string, name: string, enabled = terminalShown): MenuItem =>
     ({ id, label, accelerator, registerAccelerator: false, enabled, click: () => on.terminal(name) });
   const loginItem = login || { label: "Open at Login", checked: false, action: "skip" };
   return [
@@ -96,8 +96,8 @@ function buildMenuTemplate({ appName, fullScreen, terminalShown = false, login =
 }
 
 // every item of a template with its menu's label, flattened, for checks
-function flatten(template) {
-  const out = [];
+function flatten(template: MenuSection[]): FlatMenuItem[] {
+  const out: FlatMenuItem[] = [];
   for (const menu of template)
     for (const item of menu.submenu || [])
       if (item.type !== "separator") out.push({ menu: menu.label, ...item });

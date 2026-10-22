@@ -2,7 +2,7 @@
 // state as the guard last told it; Open Facilitator; Open at Login (the app menu's
 // own setting, pure/login.js); Quit Facilitator. the click handlers come from
 // main.js, so this file stays free of electron
-function stateLine(board) {
+function stateLine(board: TrayBoard | null): string {
   if (board && board.state === "running") return `Board running on port ${board.port}`;
   if (board && board.state === "stopped") return "The board was stopped";
   if (board && board.state === "failed") return "The board could not start";
@@ -11,7 +11,7 @@ function stateLine(board) {
 
 // the board's state for the line, from one of the guard's events, or the state as
 // it was when the event says nothing new
-function boardStateAfter(board, event) {
+function boardStateAfter(board: TrayBoard, event: GuardEvent | null): TrayBoard {
   if (!event) return board;
   if (event.event === "ready") {
     const m = /:(\d+)\/$/.exec(event.url || "");
@@ -22,7 +22,7 @@ function boardStateAfter(board, event) {
   return board;
 }
 
-function trayTemplate({ board, login, on }) {
+function trayTemplate({ board, login, on }: { board: TrayBoard; login: LoginItem | null; on: TrayHandlers }): MenuItem[] {
   const item = login || { label: "Open at Login", checked: false, action: "skip" };
   return [
     { id: "tray-state", label: stateLine(board), enabled: false },

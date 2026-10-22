@@ -13,7 +13,7 @@ const DROPPED = new Set(["NODE_OPTIONS", "NODE_PATH", "GOOGLE_API_KEY", "GOOGLE_
   "PWD", "OLDPWD", "SHLVL", "_"]);
 
 // the account's shell when it is a path, else SHELL, else zsh, macOS's own default
-function loginShell(accountShell, envShell) {
+function loginShell(accountShell: string | undefined, envShell: string | undefined): string {
   for (const s of [accountShell, envShell])
     if (typeof s === "string" && s.startsWith("/") && !/\s/.test(s)) return s;
   return FALLBACK_SHELL;
@@ -21,18 +21,18 @@ function loginShell(accountShell, envShell) {
 
 // -l is how a login shell is asked for by name (zsh, bash, fish, tcsh and ksh all
 // take it), which Terminal.app gets through login(1)
-function shellArgs() {
+function shellArgs(): string[] {
   return ["-l"];
 }
 
 // "en-US" -> "en_US.UTF-8", for a session that has no LANG, as Terminal.app sets it
-function langFor(locale) {
+function langFor(locale: string | undefined): string {
   const m = /^([a-z]{2,3})(?:[-_]([A-Za-z]{2}))?/.exec(String(locale || ""));
   if (!m) return "en_US.UTF-8";
   return m[2] ? `${m[1]}_${m[2].toUpperCase()}.UTF-8` : `${m[1]}_${m[1].toUpperCase()}.UTF-8`;
 }
 
-function shellEnv(base, { shell, home, user, locale, version }) {
+function shellEnv(base: EnvVars | null, { shell, home, user, locale, version }: ShellFacts): Environment {
   const env: Environment = {};
   for (const [name, value] of Object.entries(base || {})) {
     if (typeof value !== "string") continue;

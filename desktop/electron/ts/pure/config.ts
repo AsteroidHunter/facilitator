@@ -15,7 +15,7 @@ const DEFAULT_PORT = 8877;
 const PORT_MIN = 1024;
 const PORT_MAX = 65534;   // so that port + 1, the phone bridge's, is a port too
 
-function realOrSame(folder, realpath) {
+function realOrSame(folder: string, realpath: (folder: string) => string): string {
   try {
     return realpath(folder);
   } catch (e) {
@@ -25,7 +25,7 @@ function realOrSame(folder, realpath) {
 
 // the board's data/run.config.json as an object, or null when it is missing,
 // unreadable or not one json object
-function readRunConfig(folder, readFile = fs.readFileSync) {
+function readRunConfig(folder: string, readFile: (file: string, encoding: "utf8") => string = fs.readFileSync): RunConfig | null {
   try {
     const value = JSON.parse(readFile(path.join(folder, RUN_CONFIG), "utf8"));
     return value && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -36,7 +36,7 @@ function readRunConfig(folder, readFile = fs.readFileSync) {
 
 // the port in a run config as the server reads it (app/server.py, _configured_port):
 // python's int() of the value, true and false refused, 1 to 65534, else the default
-function configuredPort(config) {
+function configuredPort(config: RunConfig | null): number {
   const value = config ? config.port : undefined;
   let number = null;
   if (typeof value === "number" && Number.isFinite(value)) number = Math.trunc(value);
@@ -46,25 +46,25 @@ function configuredPort(config) {
 
 // whether a first launch opens in full screen: app_fullscreen, as facilitator run
 // reads it (app/facilitator, open_app): only the value true
-function firstFullScreen(config) {
+function firstFullScreen(config: RunConfig | null): boolean {
   return !!config && config.app_fullscreen === true;
 }
 
-function settle(folder, portText, source, env, realpath) {
+function settle(folder: unknown, portText: string, source: ConfigSource, env: unknown, realpath: (folder: string) => string): ResolvedConfig {
   if (typeof folder !== "string" || !path.isAbsolute(folder)) return { error: NO_FOLDER, source };
   const text = String(portText).trim();
   const port = /^\d+$/.test(text) ? Number(text) : NaN;
   if (!Number.isInteger(port) || port < PORT_MIN || port > PORT_MAX)
     return { error: `The board port ${text} is not one this app can use.`, source };
-  const kept = {};
+  const kept: Environment = {};
   for (const [name, value] of Object.entries(env && typeof env === "object" ? env : {}))
     if (typeof value === "string") kept[name] = value;
   return { folder: realOrSame(folder, realpath), port, source, env: kept };
 }
 
-function resolveConfig(env, baked, realpath = fs.realpathSync, readFile = fs.readFileSync) {
+function resolveConfig(env: EnvVars, baked: BakedApp | null, realpath: (folder: string) => string = fs.realpathSync, readFile: (file: string, encoding: "utf8") => string = fs.readFileSync): ResolvedConfig {
   let folder = null;
-  let source = baked ? "file" : "none";
+  let source: ConfigSource = baked ? "file" : "none";
   let extra = {};
   if (env.FACILITATOR_APP_CHECKOUT) {
     folder = env.FACILITATOR_APP_CHECKOUT;
@@ -85,7 +85,7 @@ function resolveConfig(env, baked, realpath = fs.realpathSync, readFile = fs.rea
 // the first of the three files the folder lacks, as the error page's sentence, or
 // null. a checkout whose board files are still at its top, with no data/ yet, is
 // told to run the update that moves them
-function checkFiles(folder, exists = fs.existsSync) {
+function checkFiles(folder: string, exists: (file: string) => boolean = fs.existsSync): { missing: string; text: string } | null {
   if (!exists(path.join(folder, "data")) && UNMOVED.some(name => exists(path.join(folder, name))))
     return { missing: "data", text: `Run facilitator update in ${folder} first.` };
   for (const name of NEEDED)
@@ -94,13 +94,13 @@ function checkFiles(folder, exists = fs.existsSync) {
 }
 
 // the board's address is always the loopback address, never localhost (root S2)
-function originOf(port) {
+function originOf(port: number): string {
   return `http://127.0.0.1:${port}`;
 }
 
 // the board's address from a ready event's url, only when it is exactly the loopback
 // root on a port this app can use; null for anything else, which is never loaded
-function originFromReady(url) {
+function originFromReady(url: unknown): string | null {
   const m = /^http:\/\/127\.0\.0\.1:(\d+)\/$/.exec(typeof url === "string" ? url : "");
   const port = m ? Number(m[1]) : NaN;
   return Number.isInteger(port) && port >= PORT_MIN && port <= PORT_MAX ? originOf(port) : null;
@@ -111,7 +111,7 @@ function originFromReady(url) {
 // run does, only when the port came from the board's own config, so a run that
 // names its port (FACILITATOR_APP_PORT) is refused as before; and a packaged app
 // names its bundle for the record the CLI reads (--bundle)
-function guardFlags(env, bundle) {
+function guardFlags(env: EnvVars, bundle: string | null): string[] {
   const flags = ["--own-board"];
   if (env.FACILITATOR_APP_PORT === undefined || env.FACILITATOR_APP_PORT === "") flags.push("--may-move");
   if (bundle) flags.push("--bundle", bundle);

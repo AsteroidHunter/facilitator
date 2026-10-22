@@ -4,7 +4,7 @@
 // shows it was made; and when the guard will try again by itself (again_in), a line
 // says when. previous is the text of the refusal shown before, or null; clock turns
 // a Date into the time of day as the Mac shows it
-function refusalWords(event, previous, now, clock) {
+function refusalWords(event: GuardEvent, previous: string | null, now: Date, clock: (when: Date) => string): string {
   const text = (event && event.text) || "The board could not start.";
   const lines = [text];
   if (previous === text) lines.push(`Tried again at ${clock(now)}, with the same result.`);

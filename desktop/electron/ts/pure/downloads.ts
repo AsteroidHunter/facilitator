@@ -6,13 +6,13 @@
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 
-function parse(url) {
+function parse(url: string): URL | null {
   try { return new URL(url); } catch (e) { return null; }
 }
 
 // url: the download's address; origin: the board's; fromBoard: whether the board
 // window itself asked for it
-function downloadVerdict(url, origin, fromBoard) {
+function downloadVerdict(url: string, origin: string, fromBoard: boolean): Verdict {
   const u = parse(url);
   if (!u) return { action: "deny", why: "scheme" };
   // a blob: address carries the origin that made it, so only the board's own are kept
@@ -23,14 +23,14 @@ function downloadVerdict(url, origin, fromBoard) {
 }
 
 // the file name chromium suggests, kept to one plain name inside the folder
-function safeName(name) {
+function safeName(name: string): string {
   const base = path.basename(String(name || "")).replace(/^\.+/, "").trim();
   return base || "download";
 }
 
 // the first free path for the name in the folder: name.png, then name (1).png,
 // name (2).png, as chrome numbers them
-function savePath(folder, name, exists = fs.existsSync) {
+function savePath(folder: string, name: string, exists: (file: string) => boolean = fs.existsSync): string {
   const file = safeName(name);
   const ext = path.extname(file);
   const stem = file.slice(0, file.length - ext.length);

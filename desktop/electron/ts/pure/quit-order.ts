@@ -14,18 +14,18 @@
 //               guard is told to detach instead of quit
 const STARTS = new Set(["menu", "signal", "quit-asked", "shutdown", "replace"]);
 
-function quitQuestions(start) {
+function quitQuestions(start: string): QuitAsks {
   const how = STARTS.has(start) ? start : "menu";
   const asks = how !== "signal";
   return { terminal: asks, agents: how === "menu", leave: asks };
 }
 
 // whether this quit leaves the board running for a new copy of the app
-const keepsBoard = start => start === "replace";
+const keepsBoard: (start: string) => boolean = start => start === "replace";
 
 // the projects whose agents would lose the board: an agent listening on it, or a
 // card of it claimed, from the board's own /state
-function lanesAtStake(state) {
+function lanesAtStake(state: UncheckedJson | null): number {
   if (!state || typeof state !== "object") return 0;
   const listening = state.listening && typeof state.listening === "object" ? state.listening : {};
   const busy = state.busy && typeof state.busy === "object" ? state.busy : {};
@@ -35,7 +35,7 @@ function lanesAtStake(state) {
 }
 
 // the agents question's words for n projects
-function agentsQuestion(n) {
+function agentsQuestion(n: number): { message: string; detail: string; buttons: string[]; checkboxLabel: string } {
   return {
     message: "Quit Facilitator?",
     detail: `The board stops: the agents listening on ${n} project${n === 1 ? "" : "s"} lose it, and your phone ` +
@@ -50,7 +50,7 @@ function agentsQuestion(n) {
 // without making itself the active app. anything older or unreadable is no replace
 const REPLACED_MS = 120000;
 
-function replacedLaunch(text, now) {
+function replacedLaunch(text: string | null, now: number): { hidden: boolean } | null {
   if (typeof text !== "string") return null;
   try {
     const note = JSON.parse(text);

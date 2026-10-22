@@ -3,7 +3,7 @@
 // misspelled word, then Cut, Copy, Paste, Paste and Match Style and Select All; on
 // a selection outside a field, Copy; on a web link, Copy Link. never Learn
 // Spelling, which would write the Mac's own dictionary
-function isWeb(url) {
+function isWeb(url: string): boolean {
   try {
     const u = new URL(url);
     return u.protocol === "http:" || u.protocol === "https:";
@@ -12,9 +12,9 @@ function isWeb(url) {
   }
 }
 
-function contextMenuItems(params, actions) {
-  const items = [];
-  const flags = params.editFlags || {};
+function contextMenuItems(params: ContextParams, actions: ContextActions): MenuItem[] {
+  const items: MenuItem[] = [];
+  const flags: ContextEditFlags = params.editFlags || {};
   if (params.isEditable) {
     if (params.misspelledWord) {
       const guesses = (params.dictionarySuggestions || []).slice(0, 5);

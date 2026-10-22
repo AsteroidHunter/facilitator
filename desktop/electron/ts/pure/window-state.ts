@@ -8,7 +8,7 @@ const { insideWorkArea }: import("./floor").Api = require("./floor");
 
 const MIN_OVERLAP = 200;
 
-function parseState(text) {
+function parseState(text: string): SavedState | null {
   try {
     const s = JSON.parse(text);
     const b = s && s.bounds;
@@ -19,12 +19,12 @@ function parseState(text) {
   }
 }
 
-function serializeState(bounds, fullScreen) {
+function serializeState(bounds: Rect, fullScreen: boolean): string {
   return JSON.stringify({ bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
                           fullScreen: !!fullScreen }) + "\n";
 }
 
-function overlap(a, b) {
+function overlap(a: Rect, b: Rect): Size {
   const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
   const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
   return w > 0 && h > 0 ? { w, h } : { w: 0, h: 0 };
@@ -34,9 +34,9 @@ function overlap(a, b) {
 // pointerWorkArea: the work area of the display under the mouse pointer;
 // firstFullScreen: the board's app_fullscreen (facilitator run opens its window full
 // screen with it), which only a launch with no saved place follows
-function chooseBounds(saved, workAreas, pointerWorkArea, firstFullScreen = false) {
+function chooseBounds(saved: SavedState | null, workAreas: Rect[], pointerWorkArea: Rect, firstFullScreen = false): SavedState & { restored: boolean } {
   if (saved) {
-    let best = null, bestArea = 0;
+    let best: Rect | null = null, bestArea = 0;
     for (const wa of workAreas) {
       const o = overlap(saved.bounds, wa);
       if (o.w >= MIN_OVERLAP && o.h >= MIN_OVERLAP && o.w * o.h > bestArea) {

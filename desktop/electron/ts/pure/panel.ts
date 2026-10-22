@@ -29,41 +29,41 @@ const ROUND = 7;
 const BELOW = 2 * ROUND;
 
 // the gap between the panel and the window's sides
-function sideGap(width) {
+function sideGap(width: number): number {
   return Math.round(width * (1 - WIDTH_SHARE) / 2);
 }
 
 // the height of the part that shows
-function panelHeight(wanted, contentHeight) {
+function panelHeight(wanted: number | null, contentHeight: number): number {
   const most = Math.max(MIN_HEIGHT, contentHeight - BOARD_LEFT);
   const want = Number.isFinite(wanted) && wanted > 0 ? wanted : Math.round(contentHeight * FIRST_SHARE);
   return Math.round(Math.max(MIN_HEIGHT, Math.min(most, want)));
 }
 
 // the panel's bounds, its foot BELOW under the window's
-function panelBounds([width, height], wanted, big = false) {
+function panelBounds([width, height]: number[], wanted: number | null, big = false): Rect {
   const gap = sideGap(width);
   const shown = big ? Math.round(height * BIG_SHARE) : Math.min(height, panelHeight(wanted, height));
   return { x: gap, y: height - shown, width: width - 2 * gap, height: shown + BELOW };
 }
 
 // where it slides up from and back down to: the same panel, its top on the window's foot
-function belowBounds([width, height], wanted, big = false) {
+function belowBounds([width, height]: number[], wanted: number | null, big = false): Rect {
   return { ...panelBounds([width, height], wanted, big), y: height };
 }
 
 // a dragged edge: dy points down shortens the part that shows
-function dragged(height, dy, contentHeight) {
+function dragged(height: number, dy: number, contentHeight: number): number {
   return panelHeight(height - dy, contentHeight);
 }
 
 // cubic-bezier(x1, y1, x2, y2) at time t, as a page's own transition reads it: the
 // curve's x solved for t by Newton's steps, bisection where they stall
-function bezier([x1, y1, x2, y2], t) {
+function bezier([x1, y1, x2, y2]: CubicBezier, t: number): number {
   if (t <= 0) return 0;
   if (t >= 1) return 1;
-  const at = (a, b, s) => ((1 - 3 * b + 3 * a) * s + (3 * b - 6 * a)) * s * s + 3 * a * s;
-  const slope = (a, b, s) => 3 * (1 - 3 * b + 3 * a) * s * s + 2 * (3 * b - 6 * a) * s + 3 * a;
+  const at = (a: number, b: number, s: number) => ((1 - 3 * b + 3 * a) * s + (3 * b - 6 * a)) * s * s + 3 * a * s;
+  const slope = (a: number, b: number, s: number) => 3 * (1 - 3 * b + 3 * a) * s * s + 2 * (3 * b - 6 * a) * s + 3 * a;
   let s = t;
   for (let i = 0; i < 8; i++) {
     const d = slope(x1, x2, s);
@@ -85,9 +85,9 @@ function bezier([x1, y1, x2, y2], t) {
 
 // the bounds a move from one place to another has reached at share p of its time:
 // each edge eased on its own, so an edge the two places share stays where it is
-function between(from, to, p) {
+function between(from: Rect, to: Rect, p: number): Rect {
   const k = bezier(BIG_EASE, p);
-  const mix = (a, b) => Math.round(a + (b - a) * k);
+  const mix = (a: number, b: number) => Math.round(a + (b - a) * k);
   const left = mix(from.x, to.x), top = mix(from.y, to.y);
   const right = mix(from.x + from.width, to.x + to.width), bottom = mix(from.y + from.height, to.y + to.height);
   return { x: left, y: top, width: right - left, height: bottom - top };
@@ -95,11 +95,11 @@ function between(from, to, p) {
 
 // the share of the whole time a move takes that sets off back from where another,
 // which had spent spentMs, has got to: all of it when nothing was moving
-function turnShare(spentMs) {
+function turnShare(spentMs: number | null | undefined): number {
   return spentMs === null || spentMs === undefined ? 1 : Math.min(1, Math.max(TURN_LEAST, spentMs / BIG_MS));
 }
 
-function parsePanelState(text) {
+function parsePanelState(text: string): { height: number } | null {
   try {
     const s = JSON.parse(text);
     return s && Number.isFinite(s.height) && s.height > 0 ? { height: s.height } : null;

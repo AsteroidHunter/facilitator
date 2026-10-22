@@ -5,7 +5,7 @@ const EPSILON = 0.001;
 
 // +1 zoom in, -1 zoom out, 0 actual size; a factor between two steps (a pinch)
 // moves to the next step in the chosen direction, and the ends stay where they are
-function zoomStep(current, direction) {
+function zoomStep(current: number, direction: number): number {
   if (direction === 0) return 1;
   if (direction > 0) return ZOOM_STEPS.find(z => z > current + EPSILON) ?? current;
   return ZOOM_STEPS.filter(z => z < current - EPSILON).pop() ?? current;

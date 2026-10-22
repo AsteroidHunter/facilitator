@@ -28,9 +28,9 @@ const TERMINAL_COMMANDS = new Set(["toggle", "new-tab", "close-tab", "clear", "s
   "previous-tab", "font-bigger", "font-smaller", "font-reset", "select-1", "select-2", "select-3", "select-4",
   "select-5", "select-6", "select-7", "select-8", "select-9"]);
 const TYPE_MAX = 4096;
-const whole = (n, least, most) => Number.isInteger(n) && n >= least && n <= most;
+const whole = (n: number, least: number, most: number) => Number.isInteger(n) && n >= least && n <= most;
 
-function parseTerminal(c) {
+function parseTerminal(c: UncheckedJson): TerminalCommand | { error: string } {
   if (!TERMINAL_OPS.has(c.op)) return { error: "terminal's op is " + [...TERMINAL_OPS].join(", ") };
   const out: TerminalCommand = { verb: "terminal", op: c.op };
   if (c.op === "command") {
@@ -60,8 +60,8 @@ function parseTerminal(c) {
   return out;
 }
 
-function parseCommand(text) {
-  let c;
+function parseCommand(text: string): ChannelCommand {
+  let c: UncheckedJson;
   try {
     c = JSON.parse(text);
   } catch (e) {

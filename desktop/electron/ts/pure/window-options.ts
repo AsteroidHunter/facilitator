@@ -6,7 +6,7 @@
 // tabbing identifier, so macOS tabbing stays off
 const PAPER = "#F5F4F1";   // the board's paper, manifest.json:9
 
-function boardWindowOptions(bounds, title, preload) {
+function boardWindowOptions(bounds: Rect, title: string, preload: string): WindowOptions {
   return {
     x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
     show: false,
@@ -28,7 +28,7 @@ function boardWindowOptions(bounds, title, preload) {
 
 // background: a test run's popup, made hidden and then shown without activating the
 // app, since electron's own showing of a new window makes the app the active one
-function popupOptions(parent, background = false) {
+function popupOptions(parent: Electron.BrowserWindow, background = false): WindowOptions {
   return {
     parent,
     show: !background,

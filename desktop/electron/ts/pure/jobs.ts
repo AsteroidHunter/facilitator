@@ -4,13 +4,13 @@
 // pid, parent pid and command, the command a path or a login shell's "-zsh"
 const QUIET = new Set(["screen", "tmux"]);
 
-function commandName(comm) {
+function commandName(comm: string): string {
   return String(comm || "").trim().split("/").pop().replace(/^-/, "");
 }
 
 // "  pid  ppid command" lines, as ps -A -o pid=,ppid=,comm= writes them
-function parsePs(text) {
-  const rows = [];
+function parsePs(text: string): PsRow[] {
+  const rows: PsRow[] = [];
   for (const line of String(text || "").split("\n")) {
     const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
     if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), name: commandName(m[3]) });
@@ -20,13 +20,13 @@ function parsePs(text) {
 
 // the names of the processes under one shell that count as a running job, in the
 // order ps listed them, each once
-function jobsUnder(rows, shellPid) {
-  const children = new Map();
+function jobsUnder(rows: PsRow[], shellPid: number): string[] {
+  const children: Map<number, PsRow[]> = new Map();
   for (const r of rows) {
     if (!children.has(r.ppid)) children.set(r.ppid, []);
     children.get(r.ppid).push(r);
   }
-  const names = [];
+  const names: string[] = [];
   const seen = new Set([shellPid]);
   const queue = [...(children.get(shellPid) || [])];
   while (queue.length) {
@@ -40,7 +40,7 @@ function jobsUnder(rows, shellPid) {
 }
 
 // "sleep (alpha), vim (beta)": what the question names, a shell's lane after its jobs
-function describeJobs(jobs, withLane) {
+function describeJobs(jobs: ShellJobs[], withLane: boolean): string {
   return jobs.map(j => j.names.join(", ") + (withLane && j.lane ? ` (${j.lane})` : "")).join(", ");
 }
 
