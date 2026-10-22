@@ -1,6 +1,14 @@
 {
   "outputs": [
     {
+      "source": "desktop/electron/ts/board/board-preload.ts",
+      "output": "desktop/electron/src/board/board-preload.js"
+    },
+    {
+      "source": "desktop/electron/ts/find/find-preload.ts",
+      "output": "desktop/electron/src/find/find-preload.js"
+    },
+    {
       "source": "desktop/electron/ts/pure/clock.ts",
       "output": "desktop/electron/src/pure/clock.js"
     },
@@ -83,6 +91,18 @@
     {
       "source": "desktop/electron/ts/pure/zoom.ts",
       "output": "desktop/electron/src/pure/zoom.js"
+    },
+    {
+      "source": "desktop/electron/ts/status/status-preload.ts",
+      "output": "desktop/electron/src/status/status-preload.js"
+    },
+    {
+      "source": "desktop/electron/ts/terminal/shade-preload.ts",
+      "output": "desktop/electron/src/terminal/shade-preload.js"
+    },
+    {
+      "source": "desktop/electron/ts/terminal/terminal-preload.ts",
+      "output": "desktop/electron/src/terminal/terminal-preload.js"
     }
   ],
   "pages": [],

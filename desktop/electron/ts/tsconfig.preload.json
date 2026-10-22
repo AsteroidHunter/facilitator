@@ -1,0 +1,15 @@
+{
+  "extends": "../../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025", "dom", "dom.iterable"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "moduleDetection": "force",
+    "verbatimModuleSyntax": true,
+    "types": [],
+    "typeRoots": ["./types/sandbox-node"],
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-preload.tsbuildinfo"
+  },
+  "files": ["../node_modules/electron/electron.d.ts"],
+  "include": ["*/*-preload.ts", "types/sandbox.d.ts", "../../shared/ts/types/bridges.d.ts"]
+}

@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
-    { "path": "./tsconfig.pure.json" }
+    { "path": "./tsconfig.pure.json" },
+    { "path": "./tsconfig.preload.json" }
   ]
 }
