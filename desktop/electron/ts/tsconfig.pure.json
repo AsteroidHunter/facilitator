@@ -1,0 +1,13 @@
+{
+  "extends": "../../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "moduleDetection": "force",
+    "verbatimModuleSyntax": true,
+    "types": ["node"],
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-pure.tsbuildinfo"
+  },
+  "include": ["pure/*.ts", "types/app.d.ts"]
+}

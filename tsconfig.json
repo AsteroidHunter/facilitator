@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "tools/typescript" },
-    { "path": "app/tests" }
+    { "path": "app/tests" },
+    { "path": "desktop/electron/ts" }
   ]
 }

@@ -1,5 +1,90 @@
 {
-  "outputs": [],
+  "outputs": [
+    {
+      "source": "desktop/electron/ts/pure/clock.ts",
+      "output": "desktop/electron/src/pure/clock.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/commands.ts",
+      "output": "desktop/electron/src/pure/commands.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/config.ts",
+      "output": "desktop/electron/src/pure/config.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/context-menu.ts",
+      "output": "desktop/electron/src/pure/context-menu.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/downloads.ts",
+      "output": "desktop/electron/src/pure/downloads.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/floor.ts",
+      "output": "desktop/electron/src/pure/floor.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/jobs.ts",
+      "output": "desktop/electron/src/pure/jobs.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/login.ts",
+      "output": "desktop/electron/src/pure/login.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/menu-template.ts",
+      "output": "desktop/electron/src/pure/menu-template.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/panel.ts",
+      "output": "desktop/electron/src/pure/panel.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/profile.ts",
+      "output": "desktop/electron/src/pure/profile.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/projects.ts",
+      "output": "desktop/electron/src/pure/projects.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/quit-order.ts",
+      "output": "desktop/electron/src/pure/quit-order.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/refusal.ts",
+      "output": "desktop/electron/src/pure/refusal.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/routing.ts",
+      "output": "desktop/electron/src/pure/routing.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/share.ts",
+      "output": "desktop/electron/src/pure/share.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/shell-env.ts",
+      "output": "desktop/electron/src/pure/shell-env.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/tray-menu.ts",
+      "output": "desktop/electron/src/pure/tray-menu.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/window-options.ts",
+      "output": "desktop/electron/src/pure/window-options.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/window-state.ts",
+      "output": "desktop/electron/src/pure/window-state.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/zoom.ts",
+      "output": "desktop/electron/src/pure/zoom.js"
+    }
+  ],
   "pages": [],
   "vendored": [
     "app/cm-markdown.js",
