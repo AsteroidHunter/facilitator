@@ -7,9 +7,9 @@
   try {
     const g = (window.__facilitatorProbes = window.__facilitatorProbes || {});
     if (!g.frames) {
-      const f = (g.frames = { installedAt: Date.now(), frames: 0, over50: 0, over100: 0, over250: 0,
+      const f: ProbeFrames = (g.frames = { installedAt: Date.now(), frames: 0, over50: 0, over100: 0, over250: 0,
                               longest: 0, visibleMs: 0, last: null });
-      const step = t => {
+      const step: FrameRequestCallback = t => {
         if (document.visibilityState === "visible") {
           if (f.last !== null) {
             const gap = t - f.last;

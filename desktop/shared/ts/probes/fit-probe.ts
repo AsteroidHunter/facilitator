@@ -5,7 +5,7 @@
 // from these same readings (index.html:9741-9743, 9824)
 (() => {
   try {
-    const out = {
+    const out: FitReading = {
       innerWidth, innerHeight, devicePixelRatio,
       stageScale: typeof stageScale === "number" ? stageScale : null,
       stageTx: typeof stageTx === "number" ? stageTx : null,

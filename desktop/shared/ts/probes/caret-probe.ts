@@ -7,28 +7,28 @@
 // words are put back afterwards and the navigator's file is closed unchanged
 (async () => { try {
   const began = Date.now();
-  const sleep = ms => new Promise(done => setTimeout(done, ms));
-  const frames = n => new Promise<void>(done => {
-    const step = k => (k ? requestAnimationFrame(() => step(k - 1)) : done());
+  const sleep: (ms: number) => Promise<void> = ms => new Promise(done => setTimeout(done, ms));
+  const frames: (n: number) => Promise<void> = n => new Promise<void>(done => {
+    const step: (k: number) => void = k => (k ? requestAnimationFrame(() => step(k - 1)) : done());
     step(n);
   });
-  const waitFor = async (check, ms) => {
+  const waitFor = async <T,>(check: () => T, ms: number): Promise<T | null> => {
     const end = Date.now() + ms;
     for (;;) {
-      let v = null;
+      let v: T | null = null;
       try { v = check(); } catch (e) { v = null; }
       if (v) return v;
       if (Date.now() > end) return null;
       await sleep(50);
     }
   };
-  const median = xs => {
+  const median: (xs: number[]) => number | null = xs => {
     if (!xs.length) return null;
     const s = xs.slice().sort((a, b) => a - b);
     const m = s.length >> 1;
     return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
   };
-  const round = x => (x === null || x === undefined ? null : Math.round(x * 100) / 100);
+  const round: (x: number | null | undefined) => number | null = x => (x === null || x === undefined ? null : Math.round(x * 100) / 100);
   const COMPOSER_TEXT = "Caret check, the first line\n" +
     "A second line with an emoji \u{1F600} in the middle of it\n" +
     "A long line that has to wrap: " + "words that fill the composer across its whole width ".repeat(6) + "end\n" +
@@ -36,15 +36,15 @@
 
   // twenty positions over a text: every line's start, middle and end, the spot
   // right after the first emoji, and four more inside the longest line
-  function positionsFor(text) {
+  function positionsFor(text: string) {
     const lines = [];
     let at = 0;
     for (const line of text.split("\n")) {
       lines.push({ from: at, to: at + line.length, text: line });
       at += line.length + 1;
     }
-    const out = [];
-    const add = (pos, kind) => {
+    const out: { pos: number; kind: string }[] = [];
+    const add = (pos: number, kind: string) => {
       if (out.length < 20 && pos >= 0 && pos <= text.length && !out.some(p => p.pos === pos)) out.push({ pos, kind });
     };
     for (const l of lines) {
@@ -79,21 +79,21 @@
 
   // put the caret at pos: through the DOM selection when an editor view maps its
   // positions to the DOM, through the field's own selection range otherwise
-  async function placeAt(target, pos) {
+  async function placeAt(target: CaretTarget, pos: number) {
     if (target.view) {
       const at = target.view.domAtPos(pos);
       target.view.focus();
-      getSelection().collapse(at.node, at.offset);
+      getSelection()!.collapse(at.node, at.offset);
     } else {
-      target.field.focus();
-      target.field.setSelectionRange(pos, pos);
+      target.field!.focus();
+      target.field!.setSelectionRange(pos, pos);
     }
     await frames(2);
     await sleep(40);
     await frames(1);
   }
 
-  async function measure(target, text) {
+  async function measure(target: CaretTarget, text: string) {
     const samples = [];
     for (const { pos, kind } of positionsFor(text)) {
       await placeAt(target, pos);
@@ -108,7 +108,7 @@
       }
       samples.push(s);
     }
-    const gaps = samples.filter(s => typeof s.gapX === "number").map(s => s.gapX);
+    const gaps = samples.filter(s => typeof s.gapX === "number").map(s => s.gapX!);
     return {
       positions: samples.length, measured: gaps.length,
       medianGapPx: round(median(gaps)), maxGapPx: gaps.length ? round(Math.max(...gaps)) : null,
@@ -118,14 +118,14 @@
     };
   }
 
-  const result = { composer: null, navigator: null };
+  const result: { composer: CaretResult; navigator: CaretResult } = { composer: null, navigator: null };
   const backTab = typeof activeOwner === "undefined" ? null : activeOwner;
 
   // the selected card's composer, or the first card of the lane on screen
   try {
     let id = selectedId;
     if (!id || !els[id]) {
-      const b = lastState.boxes.find(x => x.owner === activeOwner && els[x.id]);
+      const b = lastState!.boxes.find(x => x.owner === activeOwner && els[x.id]);
       if (b) { select(b.id); id = b.id; }
     }
     if (!id || !els[id]) throw new Error("no card to type in");
@@ -178,7 +178,7 @@
 
   const all = [result.composer, result.navigator]
     .flatMap(r => (r && r.samples ? r.samples : []))
-    .filter(s => typeof s.gapX === "number").map(s => s.gapX);
+    .filter(s => typeof s.gapX === "number").map(s => s.gapX!);
   return {
     composer: result.composer, navigator: result.navigator,
     all: { measured: all.length, medianGapPx: round(median(all)), maxGapPx: all.length ? round(Math.max(...all)) : null },

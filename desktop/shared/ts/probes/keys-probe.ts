@@ -7,16 +7,16 @@
   try {
     const g = (window.__facilitatorProbes = window.__facilitatorProbes || {});
     if (!g.keys) {
-      const rec = (g.keys = { installedAt: Date.now(), events: [] });
-      const where = el => {
+      const rec: ProbeKeys = (g.keys = { installedAt: Date.now(), events: [] });
+      const where: (el: Element | null) => string | null = el => {
         if (!el || !el.tagName) return null;
         const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).slice(0, 3).join(".") : "";
         return el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (cls ? "." + cls : "");
       };
       addEventListener("keydown", e => {
-        const r = {
+        const r: ProbeKey = {
           key: e.key, code: e.code, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey,
-          repeat: e.repeat, trusted: e.isTrusted, t: Date.now(), target: where(e.target),
+          repeat: e.repeat, trusted: e.isTrusted, t: Date.now(), target: where(e.target as Element | null),
           defaultPrevented: null,
         };
         rec.events.push(r);

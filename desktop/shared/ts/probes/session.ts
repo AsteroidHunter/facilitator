@@ -8,9 +8,9 @@
 // and the time it took
 (async () => { try {
   const t0 = Date.now();
-  const sleep = ms => new Promise(done => setTimeout(done, ms));
-  const steps = [];
-  const step = async (name, run) => {
+  const sleep: (ms: number) => Promise<void> = ms => new Promise(done => setTimeout(done, ms));
+  const steps: SessionStep[] = [];
+  const step = async (name: string, run: () => Promise<unknown>) => {
     const began = Date.now();
     const entry: SessionStep = { step: name, startMs: began - t0, ms: 0, ok: true };
     try {
@@ -22,10 +22,10 @@
     entry.ms = Date.now() - began;
     steps.push(entry);
   };
-  const waitFor = async (check, ms) => {
+  const waitFor = async <T,>(check: () => T, ms: number): Promise<T | null> => {
     const end = Date.now() + ms;
     for (;;) {
-      let v = null;
+      let v: T | null = null;
       try { v = check(); } catch (e) { v = null; }
       if (v) return v;
       if (Date.now() > end) return null;
@@ -33,7 +33,7 @@
     }
   };
   const lanes = () => (lastState && typeof rowsOf === "function" ? rowsOf(lastState) : []);
-  const typed = el => el.dispatchEvent(new Event("input", { bubbles: true }));
+  const typed: (el: HTMLElement) => boolean = el => el.dispatchEvent(new Event("input", { bubbles: true }));
 
   await step("open-lanes", async () => {
     const list = lanes();
@@ -44,7 +44,7 @@
   await step("cards", async () => {
     // twenty cards with replies, taken from the lanes in turn
     const byLane = new Map();
-    for (const b of lastState.boxes) {
+    for (const b of lastState!.boxes) {
       if (!els[b.id] || !(b.replies > 0)) continue;
       if (!byLane.has(b.owner)) byLane.set(b.owner, []);
       byLane.get(b.owner).push(b);
