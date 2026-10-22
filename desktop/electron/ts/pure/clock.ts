@@ -6,7 +6,7 @@ function parse(url: string): URL | null {
   try { return new URL(url); } catch (e) { return null; }
 }
 
-function triggerFor(event: UsableEvent, state: { boardCommitted?: boolean }, origin: string): "launch" | "reload" | "reopen" | null {
+function triggerFor(event: UsableEvent, state: { boardCommitted?: boolean }, origin: string | null): UsableTrigger | null {
   if (event.type === "commit") {
     const u = parse(event.url);
     if (!u || u.origin !== origin || u.pathname !== "/") return null;

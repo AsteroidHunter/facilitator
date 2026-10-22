@@ -32,7 +32,7 @@ if (profile.kind === "refuse") {
 } else {
   if (profile.kind === "test" || profile.kind === "scratch") {
     const dir = profile.kind === "test"
-      ? profile.dir
+      ? profile.dir!
       : fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-electron-scratch-"));
     fs.mkdirSync(dir, { recursive: true });
     app.setPath("userData", dir);
@@ -91,9 +91,9 @@ function run() {
   // the board's address: one live value, set again from each ready, since the guard
   // may move the board to a free pair (as facilitator run does), and read at use
   // everywhere through boardOrigin
-  let origin = config.error ? null : originOf(config.port);
+  let origin = config.error ? null : originOf(config.port!);
   const boardOrigin = () => origin;
-  const runConfig = config.error ? null : readRunConfig(config.folder);
+  const runConfig = config.error ? null : readRunConfig(config.folder!);
   // the bundle a packaged app runs from, which the guard writes into the record the
   // CLI reads (data/desktop-app.json)
   const bundle = app.isPackaged ? path.resolve(process.execPath, "..", "..", "..") : null;
@@ -190,10 +190,10 @@ function run() {
         login: toggleLogin,
         terminal: name => { if (terminal) terminal.command(name); },
         zoom: direction => boardWindow && boardWindow.zoom(direction),
-        board: () => { if (origin && boardWindow.alive()) load(origin + "/"); },
-        pageView: () => { if (origin && boardWindow.alive()) load(origin + "/page"); },
-        find: () => { if (findBar && boardWindow.boardLoaded()) findBar.open().catch(() => {}); },
-        devTools: () => { if (boardWindow.alive()) win().webContents.toggleDevTools(); },
+        board: () => { if (origin && boardWindow!.alive()) load(origin + "/"); },
+        pageView: () => { if (origin && boardWindow!.alive()) load(origin + "/page"); },
+        find: () => { if (findBar && boardWindow!.boardLoaded()) findBar.open().catch(() => {}); },
+        devTools: () => { if (boardWindow!.alive()) win()!.webContents.toggleDevTools(); },
       },
     })));
   }
@@ -201,7 +201,7 @@ function run() {
   // the app's own load of an address, which the page's question names as navigate
   function load(url: string) {
     leaving = true;
-    win().loadURL(url).catch(() => {});
+    win()!.loadURL(url).catch(() => {});
   }
 
   function loadBoard() {
@@ -239,13 +239,13 @@ function run() {
         log({ kind: "window", event: "address", port: Number(now.split(":").pop()) });
       }
       if (!boardRequested) {
-        if (status.state === "error") status.show("starting", "Starting the board");
+        if (status!.state === "error") status!.show("starting", "Starting the board");
         loadBoard();
       } else if (!boardCommitted || moved) {
-        if (status.state === "error") status.show("starting", "Starting the board");
+        if (status!.state === "error") status!.show("starting", "Starting the board");
         loadBoard();
-      } else if (status.state !== "none") {
-        status.hide();
+      } else if (status!.state !== "none") {
+        status!.hide();
       }
     } else if (event.event === "moved") {
       log({ kind: "board", event: "moved", from: event.from, to: event.to, why: event.why });
@@ -261,47 +261,47 @@ function run() {
       const words = refusalWords(event, lastRefusal, new Date(),
                                  d => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }));
       lastRefusal = event.text || "The board could not start.";
-      status.show("error", words, () => guard.retry(), event.reason === "board-stopped" ? "Start the board" : "Try again");
+      status!.show("error", words, () => guard!.retry(), event.reason === "board-stopped" ? "Start the board" : "Try again");
     }
   }
 
   function startBoard() {
     if (config.error) {
       log({ kind: "config", source: config.source, port: null, env_names: [], missing: null });
-      status.show("error", config.error, () => status.show("error", config.error, null));
+      status!.show("error", config.error, () => status!.show("error", config.error!, null));
       return;
     }
-    const missing = checkFiles(config.folder);
-    log({ kind: "config", source: config.source, port: config.port, env_names: Object.keys(config.env),
+    const missing = checkFiles(config.folder!);
+    log({ kind: "config", source: config.source, port: config.port, env_names: Object.keys(config.env!),
           missing: missing ? missing.missing : null });
     if (missing) {
-      status.show("error", missing.text, startBoard);
+      status!.show("error", missing.text, startBoard);
       return;
     }
     if (guard && guard.alive()) return;
     guard = new GuardClient({
-      argv: [path.join(config.folder, "data", ".venv", "bin", "python3"), guardScript,
-             "--checkout", config.folder, "--port", String(config.port), "--engine", "electron",
+      argv: [path.join(config.folder!, "data", ".venv", "bin", "python3"), guardScript,
+             "--checkout", config.folder!, "--port", String(config.port), "--engine", "electron",
              ...guardFlags(process.env, bundle)],
-      cwd: config.folder,
+      cwd: config.folder!,
       env: { ...process.env, ...config.env },
       log,
       onEvent: onGuardEvent,
-      onFatal: text => status.show("error", text, () => guard.retry()),
+      onFatal: text => status!.show("error", text, () => guard!.retry()),
     });
     guard.start();
   }
 
   function wireBoardPage(w: Electron.BrowserWindow) {
     const wc = w.webContents;
-    leave.wire(wc);
+    leave!.wire(wc);
     wc.on("did-navigate", (event, url) => {
       leaving = false;
       const trigger = triggerFor({ type: "commit", url }, { boardCommitted }, origin);
       if (trigger) {
         boardCommitted = true;
         loadRetried = false;
-        clock.start(trigger);
+        clock!.start(trigger);
       }
     });
     wc.on("did-fail-load", (event, code, description, url, isMainFrame) => {
@@ -310,9 +310,9 @@ function run() {
       log({ kind: "window", event: "load-failed", code, level: "error" });
       if (!loadRetried) {
         loadRetried = true;
-        setTimeout(() => { if (boardWindow.alive()) w.loadURL(origin + "/").catch(() => {}); }, 1000);
+        setTimeout(() => { if (boardWindow!.alive()) w.loadURL(origin + "/").catch(() => {}); }, 1000);
       } else {
-        status.show("error", "The board page did not load.", () => {
+        status!.show("error", "The board page did not load.", () => {
           loadRetried = false;
           w.loadURL(origin + "/").catch(() => {});
         });
@@ -321,7 +321,7 @@ function run() {
     wc.on("render-process-gone", (event, details) => {
       if (quitState !== "running") return;
       log({ kind: "window", event: "page-gone", reason: details && details.reason, level: "error" });
-      status.show("error", "The board page stopped.", () => wc.reload());
+      status!.show("error", "The board page stopped.", () => wc.reload());
     });
   }
 
@@ -367,11 +367,11 @@ function run() {
   // that does not answer in time, or names none, asks nothing. "Don't ask again"
   // is kept in the profile
   async function askAgents() {
-    let state = null;
+    let state: UncheckedJson | null = null;
     if (origin) {
       try {
         const got = await fetch(origin + "/state", { signal: AbortSignal.timeout(STATE_ASK_MS) });
-        state = await got.json();
+        state = await got.json() as UncheckedJson;
       } catch (e) {
         state = null;
       }
@@ -387,11 +387,11 @@ function run() {
       dontAsk = !!(next && next.dontAsk);
     } else {
       const { dialog }: typeof import("electron") = require("electron");
-      if (boardWindow && boardWindow.alive() && !win().isVisible()) boardWindow.reopen("quit");
+      if (boardWindow && boardWindow.alive() && !win()!.isVisible()) boardWindow.reopen("quit");
       const options: Electron.MessageBoxOptions = { type: "question", message: words.message, detail: words.detail, buttons: words.buttons,
                         defaultId: 0, cancelId: 1, noLink: true, checkboxLabel: words.checkboxLabel,
                         checkboxChecked: false };
-      const got = boardWindow && boardWindow.alive() ? await dialog.showMessageBox(win(), options)
+      const got = boardWindow && boardWindow.alive() ? await dialog.showMessageBox(win()!, options)
                                                      : await dialog.showMessageBox(options);
       answer = got.response === 0 ? "quit" : "cancel";
       dontAsk = !!got.checkboxChecked;
@@ -478,8 +478,8 @@ function run() {
     // the question itself, never from which side won
     const asked = leave ? leave.count : 0;
     if (boardWindow && boardWindow.alive())
-      await Promise.race([win().webContents.loadURL("about:blank").catch(() => {}), delay(UNLOAD_WAIT_MS)]);
-    if (leave && leave.count > asked && leave.last.answer === "stay") return { kept: true };
+      await Promise.race([win()!.webContents.loadURL("about:blank").catch(() => {}), delay(UNLOAD_WAIT_MS)]);
+    if (leave && leave.count > asked && leave.last!.answer === "stay") return { kept: true };
     const deadline = Date.now() + APP_QUIT_WAIT_MS;
     // noted as soon as known: the log is written by the guard, which is quitting too
     const shellsEnded = (terminal ? terminal.endAll(deadline) : Promise.resolve(null)).then(shells => {
@@ -488,7 +488,7 @@ function run() {
     });
     const replacing = keepsBoard(quitStart);
     if (replacing) {
-      const hidden = !(boardWindow && boardWindow.alive() && win().isVisible());
+      const hidden = !(boardWindow && boardWindow.alive() && win()!.isVisible());
       try {
         fs.writeFileSync(path.join(app.getPath("userData"), "replaced.json"), JSON.stringify({ t: Date.now(), hidden }) + "\n");
       } catch (e) { /* the new copy then shows its window as any launch does */ }
@@ -613,7 +613,7 @@ function run() {
       origin: boardOrigin,
       log,
       onFullScreenChange: fullScreen => setMenu(fullScreen),
-      onReopen: () => clock.start("reopen"),
+      onReopen: () => clock!.start("reopen"),
       firstFullScreen: firstFullScreen(runConfig),
       background,
       startHidden: startedHidden,
@@ -625,7 +625,7 @@ function run() {
       log,
       // a test run is answered through its test channel, never by a sheet
       answers: testRun ? [] : null,
-      present: () => boardWindow.reopen("leave"),
+      present: () => boardWindow!.reopen("leave"),
       why: leaveWhy,
       ask: () => quitQuestions(quitStart).leave,
     });
@@ -643,7 +643,7 @@ function run() {
       focus: !background,
       // a test run is answered through its test channel, never by a sheet
       answers: testRun ? [] : null,
-      present: () => boardWindow.reopen("terminal"),
+      present: () => boardWindow!.reopen("terminal"),
       contextMenu: wc => attachContextMenu(w, wc),
       onChange: shown => {
         terminalShown = shown;
@@ -653,16 +653,16 @@ function run() {
       still: testRun && process.env.FACILITATOR_APP_REDUCE_MOTION === "1",
     });
     clock = createClock({
-      frame: () => (boardWindow.alive() && !w.webContents.isDestroyed() ? w.webContents.mainFrame : null),
+      frame: () => (boardWindow!.alive() && !w.webContents.isDestroyed() ? w.webContents.mainFrame : null),
       probe: () => usableText,
       log,
       onUsable: () => {
-        if (status.state === "starting") status.hide();
+        if (status!.state === "starting") status!.hide();
         // focusing the page focuses its window, which can make the app the active one
         if (w.isVisible() && !background && !quietStart) w.webContents.focus();
         quietStart = false;
       },
-      onGiveUp: () => { if (status.state === "starting") status.hide(); },
+      onGiveUp: () => { if (status!.state === "starting") status!.hide(); },
     });
     if (origin) {
       const openOutside = createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log });
@@ -672,8 +672,8 @@ function run() {
                                               isBoard: wc => !!wc && wc === w.webContents });
       wireBoardPage(w);
     }
-    status.show("starting", "Starting the board").then(() => boardWindow.showFirst());
-    setTimeout(() => boardWindow.showFirst(), SHOW_AFTER_MS);
+    status.show("starting", "Starting the board").then(() => boardWindow!.showFirst());
+    setTimeout(() => boardWindow!.showFirst(), SHOW_AFTER_MS);
     // the menu bar item (C2): the board's mark beside the archive, or the shared build
     // folder's in a development launch. a test run makes one only when asked, so
     // agent runs never leave an icon on the menu bar; asked for its menu alone, it
@@ -699,11 +699,11 @@ function run() {
     if (testRun) {
       const { installTestHooks }: import("./test-hooks").Api = require("./test-hooks");
       hooks = installTestHooks({
-        profile: profile.dir,
+        profile: profile.dir!,
         log,
         test: {
           boardWindow: () => w,
-          statusState: () => status.state,
+          statusState: () => status!.state,
           guardPid: () => (guard && guard.alive() ? guard.pid : null),
           origin: () => origin,
           background: () => background,
@@ -715,16 +715,16 @@ function run() {
           share: () => (share ? share.last : null),
         },
         actions: {
-          probe: ({ file }) => w.webContents.mainFrame.executeJavaScript(fs.readFileSync(file, "utf8")),
+          probe: ({ file }) => w.webContents.mainFrame.executeJavaScript(fs.readFileSync(file!, "utf8")),
           "close-window": () => { const t = Date.now(); w.close(); return { ok: true, t }; },
-          reopen: () => { const t = Date.now(); boardWindow.reopen("test"); return { ok: true, t }; },
+          reopen: () => { const t = Date.now(); boardWindow!.reopen("test"); return { ok: true, t }; },
           reload: () => { const t = Date.now(); w.webContents.reload(); return { ok: true, t }; },
           "full-screen": ({ on }) => {
             const t = Date.now();
-            if (!boardWindow.fullScreen(on, "test")) throw new Error("full screen is not entered in a background run");
+            if (!boardWindow!.fullScreen(on!, "test")) throw new Error("full screen is not entered in a background run");
             return { ok: true, t, on };
           },
-          find: ({ text }) => findBar.measure(text),
+          find: ({ text }) => findBar!.measure(text!),
           // the terminal panel as a person drives it: shown or hidden, a key's or a Shell
           // item's command, words typed into the shown tab, its screen read back, the
           // panel's height, its green button expanding it or putting it back, a frame of
@@ -732,24 +732,24 @@ function run() {
           // answer for the next question before a job is ended
           terminal: async ({ op, text, name, answer, height, id, count, on, ms }) => {
             const t = Date.now();
-            if (op === "open") await terminal.show();
-            else if (op === "hide") terminal.hide();
-            else if (op === "expand") terminal.expand(on);
-            else if (op === "hold") terminal.hold(ms);
-            else if (op === "command") await terminal.command(name);
-            else if (op === "type") return { t, typed: await terminal.pageCall("type", text) };
-            else if (op === "lines") return { t, lines: await terminal.pageCall("lines", { id: id === undefined ? null : id,
+            if (op === "open") await terminal!.show();
+            else if (op === "hide") terminal!.hide();
+            else if (op === "expand") terminal!.expand(on!);
+            else if (op === "hold") terminal!.hold(ms!);
+            else if (op === "command") await terminal!.command(name!);
+            else if (op === "type") return { t, typed: await terminal!.pageCall("type", text) };
+            else if (op === "lines") return { t, lines: await terminal!.pageCall("lines", { id: id === undefined ? null : id,
                                                                                             count: count || 40 }) };
-            else if (op === "answer") terminal.answers.push(answer);
-            else if (op === "height") terminal.setHeight(height);
-            else if (op === "jobs") return { t, jobs: terminal.shells.runningJobs() };
-            return { t, ...(await terminal.facts()) };
+            else if (op === "answer") terminal!.answers!.push(answer!);
+            else if (op === "height") terminal!.setHeight(height!);
+            else if (op === "jobs") return { t, jobs: terminal!.shells.runningJobs() };
+            return { t, ...(await terminal!.facts()) };
           },
           // an answer for the page's next "Leave site?", which a test run never shows,
           // and the questions asked so far
           leave: ({ answer }) => {
-            if (answer) leave.answers.push(answer);
-            return { t: Date.now(), queued: leave.answers.length, count: leave.count, last: leave.last };
+            if (answer) leave!.answers!.push(answer);
+            return { t: Date.now(), queued: leave!.answers!.length, count: leave!.count, last: leave!.last };
           },
           // the menu bar item's menu read back, and one of its items clicked through the
           // menu object; the menu is never popped up
@@ -764,15 +764,15 @@ function run() {
           // an answer for the next "Quit Facilitator?" asked while agents listen, and
           // the one asked last, with whether Don't ask again is kept
           "quit-question": ({ answer, dontAsk }) => {
-            if (answer) quitAnswers.push({ answer, dontAsk: !!dontAsk });
-            return { t: Date.now(), queued: quitAnswers.length, last: lastQuitQuestion,
+            if (answer) quitAnswers!.push({ answer, dontAsk: !!dontAsk });
+            return { t: Date.now(), queued: quitAnswers!.length, last: lastQuitQuestion,
                      askBeforeQuit: settings.askBeforeQuit !== false };
           },
           window: ({ op, width, height }) => {
             const t = Date.now();
             // show is showInactive: a test never makes the app the active one
             if (op) ({ minimize: () => w.minimize(), restore: () => w.restore(), hide: () => w.hide(),
-                       show: () => w.showInactive(), size: () => w.setContentSize(width, height) } as Record<string, () => void>)[op]();
+                       show: () => w.showInactive(), size: () => w.setContentSize(width!, height!) } as Record<string, () => void>)[op]();
             return { t, op: op || null, id: Number((/^window:(\d+):/.exec(w.getMediaSourceId()) || [])[1]) || null,
                      bounds: w.getBounds(), content: w.getContentSize(), min: w.getMinimumSize(),
                      visible: w.isVisible(), minimized: w.isMinimized(), background, focusSeen: { ...focusSeen },
@@ -787,18 +787,18 @@ function run() {
             const tries = { attempts: 0 };
             if (view === "window") {
               const image = await captureOf(w.webContents, tries);
-              const shown = terminal.drawn ? terminal.webContents() : null;
-              const shade = terminal.drawn && terminal.shade ? terminal.shade.webContents : null;
+              const shown = terminal!.drawn ? terminal!.webContents() : null;
+              const shade = terminal!.drawn && terminal!.shade ? terminal!.shade.webContents : null;
               const over = [];
-              if (shade) over.push({ image: await captureOf(shade, tries), bounds: terminal.shade.getBounds() });
-              if (shown) over.push({ image: await captureOf(shown, tries), bounds: terminal.view.getBounds() });
-              fs.writeFileSync(png, layOver(image, over, w.getContentSize()[0]).toPNG());
+              if (shade) over.push({ image: await captureOf(shade, tries), bounds: terminal!.shade!.getBounds() });
+              if (shown) over.push({ image: await captureOf(shown, tries), bounds: terminal!.view!.getBounds() });
+              fs.writeFileSync(png!, layOver(image, over, w.getContentSize()[0]).toPNG());
               return { ok: true, path: png, attempts: tries.attempts, terminal: !!shown, shade: !!shade };
             }
-            const found = view === "find" ? findBar.webContents() : view === "terminal" ? terminal.webContents() : null;
+            const found = view === "find" ? findBar!.webContents() : view === "terminal" ? terminal!.webContents() : null;
             if (view && !found) throw new Error(`the ${view === "find" ? "find field" : "terminal"} is not open`);
-            const image = await captureOf(found || status.webContents() || w.webContents, tries);
-            fs.writeFileSync(png, image.toPNG());
+            const image = await captureOf(found || status!.webContents() || w.webContents, tries);
+            fs.writeFileSync(png!, image.toPNG());
             return { ok: true, path: png, attempts: tries.attempts };
           },
         },

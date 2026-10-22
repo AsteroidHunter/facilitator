@@ -18,7 +18,7 @@ function createLog() {
   }
   log.attach = (send: (text: string) => void) => {
     sink = send;
-    while (waiting.length && sink === send) send(waiting.shift());
+    while (waiting.length && sink === send) send(waiting.shift()!);
   };
   log.detach = () => { sink = null; };
   log.pending = () => waiting.length;
