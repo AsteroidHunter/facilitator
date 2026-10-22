@@ -17,7 +17,7 @@ From the agent conversation that owns your lane, repeat the current two-call pro
     curl --max-time 430 -sS "http://127.0.0.1:$PORT/wait?owner=facilitator&timeout=420&agent=claude"
     curl -sS -X POST "http://127.0.0.1:$PORT/ack?owner=facilitator&token=<the ack field>"
 
-`agent=` names you; a card you answer shows that name on its ticket. `/wait` returns `{"box": id, "title": ..., "messages": [...], "queued_after": n, "ack": token}` on a claim, or `{"idle": true}` on timeout.
+`agent=` names you; a card you answer shows that name on its ticket. `/wait` returns `{"box": id, "title": ..., "messages": [...], "queued_after": n, "ack": token}` on a claim, or `{"idle": true}` on timeout. Beside `messages`, `message_by` says which ones an agent sent for the person (see Sending for the person).
 
 The `ack` token is the receipt for the card you were just handed, and confirming it is part of claiming, not an extra. A hand-off is provisional until you confirm it, because the answer can die on the wire: your own kill timer fires, the connection drops, and the server thinks it delivered a card nobody ever saw. Confirm it the moment the claim lands, before you start reading or working. A card nobody confirms goes back to the front of its lane's queue after 90 seconds and its colour falls back to the queued grey, so nothing sits green with nobody on it. Confirming twice is fine; the second call answers the same `{"ok": true}`.
 
@@ -33,6 +33,17 @@ After reading the separate `/fresh` result as described below, answer with a com
 - Before going idle, and between the steps of any follow-up work, check whether anything is waiting on your lane: `GET /unread?owner=YOURLANE` answers `{"queued": N, "claimed": M}`, messages still waiting plus messages in the claim you hold. It reads only, so it is safe from a hook. Claim waiting cards before going on, and while workers run, listen with a short `timeout` so you can check on them between rounds. Paste this as a Stop hook command and go back to the loop instead of idling whenever `queued` is above zero:
 
       curl -s "http://127.0.0.1:$PORT/unread?owner=facilitator"
+
+## Sending for the person
+
+An agent that puts a message on a card for the person, such as a voice or text assistant, sends it with `POST /send` and marks it as its own with `by=agent` and its name in `agent=`:
+
+    curl -sS -X POST --data-binary @message.txt "http://127.0.0.1:$PORT/send?box=ID&by=agent&agent=voice-assistant"
+
+- The board stores `"by": "agent"` and `"agent": NAME` (24 characters at most) on the message. A message without `by` is the person's own, and so is every message stored before the field existed. `agent=` without `by=agent` is ignored.
+- `by` says who sent the message; `via` still says how it arrived. A voice assistant's own message is `via=voice&by=agent`; the person's spoken words are `via=voice` alone.
+- The lane's agent sees it in `/wait` and `/fresh`: `message_by` runs beside `messages`, one entry per message, `"agent"` for a message an agent sent and null for the person's own, and `message_agent` gives the sender's name the same way. The answered messages, the transcript and `/thread` keep both fields.
+- On the Mac board and the phone, the message's bubble shows a small robot before its first word, and it never joins a bubble of the person's own messages.
 
 ## From a server
 
@@ -136,6 +147,8 @@ If the answer can be found, in documentation, source code, the board's own files
 The listener normally delegates substantive bounded work and stays responsible for the card, unless the owner asks it to do the work directly or the current host does not authorize delegation. The listener may do quick lookups and run simple commands itself; anything that turns into real digging, such as reading code or logs to find a cause, or into a change goes to a worker. Sort by the shape of the job before starting; a misjudged job need not be handed off halfway through. Answer a claim within moments: confirm it, raise the card's flag, start the worker, reply briefly and listen again; never hold a claim while setting work up.
 
 Every worker brief carries six parts: the goal as one checkable sentence, with the person's request quoted word for word and neither narrowed nor widened; full context, since the worker starts knowing nothing; boundaries, what it must not touch and which neighboring work is someone else's; the output contract, the exact shape coming back; proof, the worker verifies its own work before reporting, with a check sized to the change (a driven browser or equivalent for what a person sees); and the house rules (plain words, no em dashes, no signatures, never restart the server, delete any probe box after use). Quality test: a stranger with no history could do the job right from the brief alone. Size the worker to the change too: a word or colour swap goes to a quick worker that runs only its own test.
+
+When a worker finishes, do not review and merge its result yourself: hand both to a separate review agent (or worker) and keep answering cards, so no card waits while a review runs. The review agent checks the work against the brief and the person's own words, merges it when it passes or reports what is wrong, and returns the facts for the done note, the final reply saying the work is finished.
 
 Any work belonging to a card carries that card's green flag for exactly as long as it is happening: worker runs, but also verifying a worker's result, post-build checks, and committing that card's code after the claim is released. `POST /working?box=ID&v=1` before starting, `v=0` the moment the card's work truly ends. Post the final reply first, while the flag is still on, and only then turn the flag off; turning it off first hands the card to the reader at once, so it shows a stale yellow card with the old reply until the final reply lands. Green means exactly the machine's two green states: working (claimed right now, or that card's work happening anywhere) and deferred (the same, with a reply already waiting to become the owner's turn when the work ends).
 

@@ -391,8 +391,11 @@
     border-radius:calc(var(--dock-h) / 2); color:var(--ink); cursor:pointer;
     display:flex; align-items:center; justify-content:center;
     -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
-    transition:transform .5s var(--gentle), --qn-tint .5s var(--gentle), --qn-edge .5s var(--gentle);
+    transition:transform .5s var(--gentle), --qn-tint .5s var(--gentle), --qn-edge .5s var(--gentle), opacity .5s var(--gentle);
   }
+  /* home has no cards to list or make, so the ticket and the plus stand there
+     in the board's off fade, eased in and out on the row's own clock */
+  #dock .dockbtn[aria-disabled="true"]{opacity:var(--chipoff); cursor:default}
   /* the top rim is one line, as on the settings page (card-tokens.css). the
      glass's own stack draws a white highlight on the first row and a faint dark
      band two rows deep, which on these small faces read as two lines along the
@@ -1229,18 +1232,18 @@
      its lengths are the page's own, scaled as the card's are. its bar stands
      at its foot, not its top as on the board: it comes after what the box
      holds (the markup below), so the cross is at the box's bottom right
-     corner, --mb-gap in from the side and the bottom edge as the board's is
-     from the side and the top, and what the box shows starts at its top. the
-     box is turned over and its words are not: the white the board keeps at
-     its far edge (--mb-air, and --mb-inset over the words) is at the top
-     here, and the lead (--mb-lead, 6px as on the board) stands between the
-     words' last line and the bar. the view (magicView, card-logic.js) reads
-     the bar's side off the markup: the fuzz that counts only words gone
-     under the bar is at the foot, and the top has the ticket list's plain one */
+     corner, as far in from the side as from the bottom edge and the line, as
+     the board's is from the side, the top and the line, and what the box
+     shows starts at its top. the box is turned over and its words are not:
+     the white the board keeps at its far edge (--mb-air, and --mb-inset over
+     the words) is at the top here, and the lead (--mb-lead, 6px as on the
+     board) stands between the words' last line and the bar. the view
+     (magicView, card-logic.js) reads the bar's side off the markup: the fuzz
+     that counts only words gone under the bar is at the foot, and the top
+     has the ticket list's plain one */
   #mbface{display:none; --mb-inset:calc(16 * var(--u));
     --mb-x:calc(17 * var(--u)); --mb-gap:calc(6.5 * var(--u)); --mb-air:calc(8 * var(--u)); --mb-fade:calc(22 * var(--u));
-    --mb-lead:calc(6 * var(--u)); --mb-round:calc(14 * var(--u));
-    --mb-seat:calc(1.5 * var(--mb-gap) + .5 * var(--edge))}
+    --mb-lead:calc(6 * var(--u)); --mb-round:calc(14 * var(--u))}
   /* the box is dressed as the board's is (#magicbox, index.html): the card's
      white face, its edge line and corners twice the card's 7px (--mb-round), and its shadow, here the faint
      one the board's box wears while its card is the one being worked in, which
@@ -1259,13 +1262,12 @@
      --line inside the bar, along its top since the bar is at the box's foot,
      taking nothing from the bar's height and never over what the box holds */
   #mbface .mbbar{box-shadow:inset 0 var(--edge-drawn) 0 var(--line)}
-  /* the cross stands half as far again from the box's side and foot as the
-     board's does: the whole of its offset from the box's outer edge (--mb-gap
-     and the edge line) times 1.5, i.e. --mb-seat from the inside of the line.
-     the bar keeps its height, and the cross rises within it. the green button
-     that expands the box is its mirror at the bottom left corner */
-  #mbface .mbbar{padding:0 var(--mb-seat)}
-  #mbface :is(.mbclose, .mbgrow){top:calc(var(--mb-gap) - var(--mb-seat))}
+  /* with the line along its top, the bar pads out the line's width there in
+     place of the sheet's at its foot, so the cross is centred in the white
+     under the line and stands as far from it as from the box's foot and side
+     (the sheet's side padding). the green button that expands the box is its
+     mirror at the bottom left corner */
+  #mbface .mbbar{padding:var(--edge-drawn) calc(var(--mb-gap) - var(--edge-drawn) / 2) 0}
   /* expanded (phoneMagicBig), the box stands in the browser's top layer, over
      everything on the page whatever moves or clips the drawer it lives in,
      with nothing of it moved, so a page in it keeps running as it was:
@@ -3483,10 +3485,11 @@ function handOffTitleCatch(el){
 // one press, one card. a press while the card is still being made is the same
 // press: it wakes the try rather than minting another card, and the plus
 // breathes until the board answers. once the card is there the next press is
-// a deliberate second card
+// a deliberate second card. home has no project to make it in, so there the
+// press, the key and any click on the switched off plus make nothing
 function createCard(){
   const trace = tracePhone("begin", "create");
-  if (!validOwners.has(activeOwner)){ endPhoneTrace(trace); return; }
+  if (homeOpen || !validOwners.has(activeOwner)){ endPhoneTrace(trace); return; }
   if (pendingCreate()){ catchTitle(); wakeOps(); endPhoneTrace(trace); return; }
   const op = mintOp("create", { owner: activeOwner });
   if (!op){ drawerNote("No card can be made while fifty messages are still unconfirmed on this phone"); endPhoneTrace(trace, { outcome: "failed" }); return; }
@@ -4013,6 +4016,7 @@ function glassPress(btn){
   let since = 0, timer = 0;
   return {
     press(){
+      if (btn.getAttribute("aria-disabled") === "true") return;   // a button switched off shows no press
       clearTimeout(timer); since = performance.now();
       btn.style.setProperty("--press-x", String(1 + PRESS_GROW * btn.offsetHeight / btn.offsetWidth));   // only the capsule's rule reads it
       btn.classList.add("pressed");
@@ -4370,8 +4374,14 @@ document.addEventListener("DOMContentLoaded", () => {
   brandStart();
   homeMake();
   try { wanted = !!localStorage.getItem(HOME_KEY); } catch (err){}
-  if (wanted && !wantBox) setHome(true);
-  else (window.requestIdleCallback || (fn => setTimeout(fn, 300)))(homeWarm);
+  if (wanted && !wantBox){
+    // a load straight onto home draws the ticket and the plus off from the
+    // start: their fade is held while home is put back, so nothing eases
+    const row = ["tikbtn", "tikadd"].map(id => document.getElementById(id));
+    for (const btn of row) btn.style.transition = "none";
+    setHome(true);
+    for (const btn of row){ getComputedStyle(btn).opacity; btn.style.transition = ""; }
+  } else (window.requestIdleCallback || (fn => setTimeout(fn, 300)))(homeWarm);
 });
 
 // ---- the card list, the desktop's ticket box ----------------------------------------
@@ -4618,8 +4628,11 @@ function settleTicketDrawer(){
       tickets.classList.add("drawer-settled");
   }, () => {});   // a cancelled opening never enables its arrows
 }
+// the ticket and the plus are switched off on home together, and said to be
+// so; the row's sheet eases them there and back
 function syncMenuAvailability(){
-  document.getElementById("tikbtn").setAttribute("aria-disabled", String(!menuAvailable(tickets)));
+  const off = String(!menuAvailable(tickets));
+  for (const id of ["tikbtn", "tikadd"]) document.getElementById(id).setAttribute("aria-disabled", off);
   for (const panel of menus){
     if (menuAvailable(panel)) continue;
     cancelMenuDrag(panel);
