@@ -287,6 +287,7 @@ shown again with no reload) it starts when the window is shown.
 | `FACILITATOR_TEST_PORT` | fixtures | the server's own test port, which wins over `run.config.json` |
 | `FACILITATOR_FAKE_TAILSCALE_APP` | fixtures | a Tailscale app path that does not exist, for the patched fallbacks |
 | `FACILITATOR_POSTHOG_ENDPOINT` | fixtures | usage counts and feedback go to a closed port on this Mac, never to PostHog |
+| `FACILITATOR_UPDATE_SOURCE` | fixtures | the board's look for a newer version reads a closed port on this Mac, never GitHub (a fixture's board is no checkout of its own, so it never looks) |
 | `FACILITATOR_FIXTURE_PORTS` | a test run that wants it | `first-last`: the range a fixture's port pair is picked from |
 
 No remote-debugging port or WebDriver endpoint is in an owner build. One app instance
@@ -344,7 +345,8 @@ board). Inside it:
   nothing into the account's), `USER`, `LOGNAME`, `TMPDIR`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`
   (what a Finder launch gets), the variables of isolation rule 3,
   `FACILITATOR_APP_DOWNLOAD_DIR`, `FACILITATOR_TEST_PORT`,
-  `FACILITATOR_FAKE_TAILSCALE_APP` and `FACILITATOR_POSTHOG_ENDPOINT`.
+  `FACILITATOR_FAKE_TAILSCALE_APP`, `FACILITATOR_POSTHOG_ENDPOINT` and
+  `FACILITATOR_UPDATE_SOURCE`.
 
 After a guard moves the board (`--may-move`), the fixture's `run.config.json` names
 the new port, and the launch's isolation check refuses a `FACILITATOR_TEST_PORT` that

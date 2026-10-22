@@ -383,7 +383,7 @@ while True:
 STANDIN_ENV = """import json, os
 keys = ("PATH", "FACILITATOR_LOG_DIR", "HOME", "FACILITATOR_TEST_PORT",
         "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP", "FACILITATOR_POSTHOG_ENDPOINT",
-        "TAILSCALE_BE_CLI")
+        "FACILITATOR_UPDATE_SOURCE", "TAILSCALE_BE_CLI")
 seen = {k: os.environ.get(k) for k in keys}
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "env-seen.json"), "w") as out:
     json.dump(seen, out)
@@ -685,7 +685,8 @@ class BoardGuardCases(Case):
         self.assertNotIn("TAILSCALE_BE_CLI", env)
         self.assertEqual(seen["TAILSCALE_BE_CLI"], "1")
         for key in ("FACILITATOR_LOG_DIR", "HOME", "FACILITATOR_TEST_PORT",
-                    "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP", "FACILITATOR_POSTHOG_ENDPOINT"):
+                    "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_FAKE_TAILSCALE_APP", "FACILITATOR_POSTHOG_ENDPOINT",
+                    "FACILITATOR_UPDATE_SOURCE"):
             self.assertEqual(seen[key], env[key], key)
 
     def test_g16_log_lines(self):

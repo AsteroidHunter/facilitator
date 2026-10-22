@@ -71,6 +71,9 @@ FINDER_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 FAKE_TAILSCALE_APP = "/nonexistent/tailscale"
 # usage counts and feedback go to a closed port on this Mac, never to PostHog
 DEAD_POSTHOG = "http://127.0.0.1:9/"
+# and the board's look for a newer version, which a fixture's board, no checkout of
+# its own, never makes, would read a closed port on this Mac, never GitHub
+DEAD_UPDATE = "http://127.0.0.1:9"
 START_WAIT = 20.0
 STOP_WAIT = 10.0
 TOKEN_DAYS = 30
@@ -410,6 +413,7 @@ def _fill(root, port, venv):
         "FACILITATOR_TEST_PORT": str(port),
         "FACILITATOR_FAKE_TAILSCALE_APP": FAKE_TAILSCALE_APP,
         "FACILITATOR_POSTHOG_ENDPOINT": DEAD_POSTHOG,
+        "FACILITATOR_UPDATE_SOURCE": DEAD_UPDATE,
     }
     env_file = root / "env.json"
     env_file.write_text(json.dumps(env, indent=2) + "\n")
