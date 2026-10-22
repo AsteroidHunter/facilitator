@@ -1,0 +1,64 @@
+// The card's shared logic: what the desktop board (index.html) and the phone
+// page (m.html) do to a card in common, kept once, as plain global functions.
+// Each page loads it after card-markdown.js and before its own script. The
+// functions here read the names each page declares itself: els (box id to the
+// card's parts), lastState, selectedId, activeOwner, lastSel, and the page's own
+// poll, select, boxBand and boxHasSelection. The chosen list view is the other way round: it is
+// held here, one per project, and each page reads it through curView(). Nothing
+// here runs on load.
+
+// ---- what a page may set ----------------------------------------------------
+// poolScope: a page that narrows the lane's pool further hands back the test to
+// keep a card by, or null for the whole lane. the desktop narrows to the chosen
+// workspace; the phone shows the lane whole
+let poolScope: ((b: Box) => boolean) | null = null;
+// keyPanels: the parts of a page that stand beside the card with work of their
+// own, as a selector. a button focused in one keeps the card's control+s, as
+// their fields do, where a button anywhere else counts as the page. the desktop
+// names its boxes beside the card; the phone has none
+let keyPanels: string | null = null;
+// keyboardTitle: the desktop's keyboard path through a card's title. Tab commits
+// the name and moves on to the composer, shift Tab commits it and moves on to the
+// card itself (cardStop), and Escape hands focus back to the composer. the phone
+// makes the Tab move out of the title in its own listener, and walks the rest of
+// the card with cardTab
+let keyboardTitle = false;
+// cardAnswerOff: where a card's response stands while it is not on the card, for
+// control+option+up and down (cardPlace): a function of the card's id answering
+// {holds(node), go()}, or null while it is on the card. the desktop's is the
+// response piped out beside a long reply; the phone has none
+let cardAnswerOff: ((id: string) => { holds(node: Node): boolean; go(): void }) | null = null;
+// answeredRoomChanged: what a page does once the panel that stands ABOVE the
+// answer, holding the messages that answer was given, has taken its room or
+// given it back. it rides at the head of the answer's own scroller rather than
+// being laid over the answer, so the room it takes is room the answer does not
+// have, and the desktop re-snaps its lines against it whenever the panel
+// arrives, leaves, or is opened or cut back. the panel of sent messages at the
+// foot is told per card instead (el.sentRoom), since its room is a measure
+// each card keeps for itself
+let answeredRoomChanged: (() => void) | null = null;
+// turnAgain: how a page draws its cards again from the board, once a new answer
+// it held back while the reader was busy can be shown. the desktop asks the
+// board; the phone draws the reading it already holds
+let turnAgain: (() => void) | null = null;
+// waitNewestFirst: whether the cards awaiting the reader are listed newest turn
+// first. a page answers from the board's waitnewest setting ("1" is newest
+// first); until it does, and wherever it is not set, they are listed oldest
+// turn first
+let waitNewestFirst = () => false;
+
+// Browser defaults shared by the Mac board and the phone document. Install in
+// the head, before fields, drawers or other handlers can stop an event.
+function cardCommandKey(e: KeyboardEvent): string{
+  // Option uses the physical key; other layouts keep an ASCII character,
+  // falling back to the physical key for non-ASCII or unidentified letters.
+  const raw = (e.key || "").toLowerCase();
+  const physical = /^Key[A-Z]$/.test(e.code || "") ? e.code.slice(3).toLowerCase() :
+    ({ Equal: "=", Minus: "-", Digit0: "0", BracketLeft: "[", BracketRight: "]",
+       Period: ".", Comma: ",", Slash: "/", Backspace: "backspace" } as Record<string, string | undefined>)[e.code];
+  return physical && (e.altKey || raw === "dead" || raw === "unidentified" ||
+    !raw || (raw.length === 1 && !/[\x20-\x7e]/.test(raw))) ? physical : raw;
+}
+function cardCreateShortcut(e: KeyboardEvent): boolean{
+  return e.metaKey && !e.ctrlKey && !e.altKey && cardCommandKey(e) === "t";
+}
