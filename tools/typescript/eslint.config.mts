@@ -26,6 +26,8 @@ export default defineConfig(
       "@typescript-eslint/no-unused-vars": ["warn", { caughtErrors: "none" }],
       "no-undef": "off",
       "no-empty": "off",
+      // a style rule only a change to the code could satisfy, and the code keeps its own
+      "prefer-const": "off",
     },
   },
   { files: PAGE_SCRIPTS, rules: { "@typescript-eslint/no-unused-vars": "off" } },

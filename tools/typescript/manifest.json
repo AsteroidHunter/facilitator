@@ -177,6 +177,34 @@
       "output": "desktop/electron/src/usable.js"
     },
     {
+      "source": "desktop/shared/ts/probes/caret-probe.ts",
+      "output": "desktop/shared/probes/caret-probe.js"
+    },
+    {
+      "source": "desktop/shared/ts/probes/fit-probe.ts",
+      "output": "desktop/shared/probes/fit-probe.js"
+    },
+    {
+      "source": "desktop/shared/ts/probes/frame-probe.ts",
+      "output": "desktop/shared/probes/frame-probe.js"
+    },
+    {
+      "source": "desktop/shared/ts/probes/keys-probe.ts",
+      "output": "desktop/shared/probes/keys-probe.js"
+    },
+    {
+      "source": "desktop/shared/ts/probes/session.ts",
+      "output": "desktop/shared/probes/session.js"
+    },
+    {
+      "source": "desktop/shared/ts/probes/usable.ts",
+      "output": "desktop/shared/probes/usable.js"
+    },
+    {
+      "source": "desktop/shared/ts/probes/visibility-probe.ts",
+      "output": "desktop/shared/probes/visibility-probe.js"
+    },
+    {
       "source": "desktop/shared/ts/terminal/keys.ts",
       "output": "desktop/shared/terminal/keys.js"
     },

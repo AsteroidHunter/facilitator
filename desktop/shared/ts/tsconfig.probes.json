@@ -1,0 +1,10 @@
+{
+  "extends": "../../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025", "dom", "dom.iterable"],
+    "module": "preserve",
+    "types": [],
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/shared-probes.tsbuildinfo"
+  },
+  "include": ["probes/*.ts", "types/page.d.ts"]
+}
