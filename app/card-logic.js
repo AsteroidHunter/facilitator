@@ -1024,6 +1024,16 @@ const RESPONSE_EASE_MS = 100;
 const RESPONSE_EASE_END = 10;
 // the longest frame gap counted, so a stalled page never catches up in a jump
 const RESPONSE_FRAME_MAX_MS = 50;
+// while the motion runs the browser's compositor carries it on between the
+// page's own frames (responseGlide): each frame hands it the curve for this
+// long ahead, so a frame the page is kept from drawing by other work (the
+// board's refresh) costs the words no motion. it is also the longest frame gap
+// counted while a glide runs, since the words have already moved through it
+const RESPONSE_GLIDE_MS = 250;
+// the glide's keyframes, one for each refresh of a 120 Hz screen
+const RESPONSE_GLIDE_STEPS = 30;
+// a scroller with more parts than this (a long list) is moved by its frames alone
+const RESPONSE_GLIDE_PARTS = 4;
 // a press that finds nothing to scroll that way, or a hold that reaches the
 // end, nudges the response's content this far along the pressed direction and
 // back, so the key is seen to have landed
@@ -1043,8 +1053,58 @@ let responseBouncing = [];
 
 function stopResponseScroll(){
   if (responseScrolling && responseScrolling.frame) cancelAnimationFrame(responseScrolling.frame);
+  responseGlideLand(responseScrolling);
   if (responseScrollTiming && responseScrolling) noteResponseScroll("end", responseScrolling);
   responseScrolling = null;
+}
+
+// the compositor's share of the motion: the response's content (its parts, as
+// the bounce moves them) moved along the curve from where this frame leaves
+// the words, for RESPONSE_GLIDE_MS and never past either end, starting at
+// nothing at the frame's own time. the browser runs it off the page's thread,
+// so a page held up by something else leaves the words moving, and the next
+// frame sets the scroll to where they have got to and starts again from
+// nothing. while the page is free every frame is drawn at nothing, exactly as
+// before. an agent's page in its frame, which is not an element of this page,
+// is moved by its own page and does not glide
+function responseGlide(run, view, at, room){
+  if (!view || view.nodeType !== 1) return;
+  const parts = [...(view.children || [])].filter(part => typeof part.animate === "function");
+  if (!parts.length || parts.length > RESPONSE_GLIDE_PARTS) return;
+  const far = run.dir > 0 ? room - run.pos : run.pos;
+  const { held, eased, from } = run;
+  const path = t => Math.min(far, eased == null
+    ? responseHeldPath(held + t) - responseHeldPath(held)
+    : responseEasePath(from, eased + t) - responseEasePath(from, eased));
+  const frames = [];
+  for (let i = 0; i <= RESPONSE_GLIDE_STEPS; i++){
+    const moved = path(i * RESPONSE_GLIDE_MS / RESPONSE_GLIDE_STEPS);
+    frames.push({ translate: "0 " + (moved ? -run.dir * moved : 0) + "px", offset: i / RESPONSE_GLIDE_STEPS });
+  }
+  run.glide = { at, path, runs: parts.map(part => {
+    const glide = part.animate(frames, { duration: RESPONSE_GLIDE_MS, fill: "forwards" });
+    glide.startTime = at;
+    return glide;
+  }) };
+}
+function responseGlideStop(run){
+  if (!run || !run.glide) return;
+  for (const glide of run.glide.runs) glide.cancel();
+  run.glide = null;
+}
+// how far the glide has carried the words by now, or null when none runs
+function responseGlideAt(run, now){
+  if (!run || !run.glide) return null;
+  return run.glide.path(Math.max(0, Math.min(RESPONSE_GLIDE_MS, now - run.glide.at)));
+}
+// a motion that ends between frames ends where the glide has carried the
+// words: the scroll is set there and the content put back in the same go
+function responseGlideLand(run){
+  const moved = responseGlideAt(run, performance.now());
+  if (moved == null) return;
+  responseGlideStop(run);
+  const view = run.el && run.el.replyview;
+  if (view && moved) view.scrollTop = run.pos + run.dir * moved;
 }
 
 function dropResponseScroll(){
@@ -1087,8 +1147,24 @@ function easeResponseScroll(){
     stopResponseScroll();
     return;
   }
+  // the glide has carried the held motion on since the last frame: the ease
+  // starts from where the words stand now, at the speed they have now, and the
+  // compositor is handed the ease from there
+  const now = performance.now();
+  const moved = responseGlideAt(run, now);
+  if (moved != null){
+    run.held += Math.max(0, Math.min(RESPONSE_GLIDE_MS, now - run.last));
+    run.pos += run.dir * moved;
+    run.last = now;
+  }
   run.from = responseHeldSpeed(run.held);
   run.eased = 0;
+  if (moved != null){
+    const view = run.el.replyview;
+    responseGlideStop(run);
+    if (run.pos !== view.scrollTop) view.scrollTop = run.pos;
+    responseGlide(run, view, now, Math.max(0, view.scrollHeight - view.clientHeight));
+  }
 }
 
 // control and s and nothing else, so control+shift+s is not the chord
@@ -1167,7 +1243,10 @@ function responseScrollFrame(at){
     return;
   }
   const view = run.el.replyview;
-  const dt = Math.min(RESPONSE_FRAME_MAX_MS, Math.max(0, at - run.last));
+  // while a glide runs, a long wait for this frame is time the words have
+  // already moved through on the compositor, so it counts in full
+  const dt = Math.min(run.glide ? RESPONSE_GLIDE_MS : RESPONSE_FRAME_MAX_MS, Math.max(0, at - run.last));
+  responseGlideStop(run);
   run.last = at;
   // the position is kept unrounded so slow motion is not lost to whole pixels,
   // and taken afresh when something else has moved the response
@@ -1198,6 +1277,7 @@ function responseScrollFrame(at){
     stopResponseScroll();
     return;
   }
+  responseGlide(run, view, at, room);
   run.frame = requestAnimationFrame(responseScrollFrame);
 }
 
@@ -1236,6 +1316,9 @@ function responseScrollKey(event, find){
     ...press, find, dir, last: at, pos: view.scrollTop, held: 0, eased: null, from: 0,
     frame: requestAnimationFrame(responseScrollFrame),
   };
+  // the words start moving on the compositor from the press itself, so a page
+  // busy when the first frame is due does not hold back the start
+  responseGlide(responseScrolling, view, at, Math.max(0, view.scrollHeight - view.clientHeight));
   if (responseScrollTiming) noteResponseScroll("start", responseScrolling);
   return true;
 }
@@ -5761,10 +5844,15 @@ function sentKeepScroll(el, band){
 // card on the page's one thread, and one landing inside a third of a second of
 // motion costs that motion frames it never gets back. only the timed refresh
 // waits, and only until the motion is over; a refresh asked for by something the
-// reader did goes at once
+// reader did goes at once.
+// the timer asks this on every tick, so it asks two queries of one selector
+// each, which the browser answers in a quick pass over the page; one query of
+// seven selectors matched each of them against every element on the page, 3.5
+// to 15 ms on a board of a thousand cards, all of it on the thread that draws
+const CARD_MOTION = ".answered:is(.motion, .sentflight, .coalesce, .markin, .markout, .markgone)";
 function cardsMoving(){
   return typeof document !== "undefined" && typeof document.querySelector === "function" &&
-    !!document.querySelector(".answered.motion, .answered.sentflight, .answered.coalesce, .answered.markin, .answered.markout, .answered.markgone, .turnsheet");
+    !!(document.querySelector(CARD_MOTION) || document.querySelector(".turnsheet"));
 }
 
 // ---- a still copy, for the fade between projects ---------------------------------------
@@ -5826,6 +5914,14 @@ function stillCopy(el, { noIds = false } = {}){
 // copy. the large card pictures its answer's scroller and the sent panel's
 // seat; the small card, which keeps its panel, its answer and its sent panel as
 // three pieces of one column, pictures the three.
+//
+// an answer to only the first messages leaves the bubbles sent after them at
+// the card's foot, still waiting for the agent (turnStays). the seat stands on
+// the row the reader types in, so they stand where they stood once the bubbles
+// over them have gone. they are not pictured and the sheet stops at the head of
+// the first of them, so on every frame of the glide they are the seat's own,
+// as they stood, and nothing that glides is drawn over them: only the bubbles
+// the answer was given rise, and the new answer comes up under them.
 //
 // the reader is never moved while busy with the card. a new answer is held
 // back, the page left exactly as it was, while the reader is reading (the answer
@@ -5962,7 +6058,7 @@ function turnBegin(el, b){
   if (turnHolding(el, b.id)){ turnHold(el, b.id); return TURN_HELD; }
   if (el.turnHeld){ clearTimeout(el.turnHeld); el.turnHeld = null; }
   const turn = { mode: "print" };
-  if (el.sent && el.sentwrap && el.sentwrap.getBoundingClientRect().height) turnSheet(el, turn);
+  if (el.sent && el.sentwrap && el.sentwrap.getBoundingClientRect().height) turnSheet(el, turn, b);
   // the new page opens at its head
   scrollCardTop(el);
   return turn;
@@ -5995,17 +6091,47 @@ function turnPicture(el, node, turn, shift){
   return copy;
 }
 
+// the bubbles a new answer leaves standing at the card's foot: those holding
+// only messages the board says it was not given (b.answered), matched by their
+// words, each word once, from the oldest bubble down. an agent takes what was
+// sent first, so they stand under the bubbles it answers. a batch the board
+// could not state, a bubble holding both kinds, or one left over a bubble that
+// rises, leaves none, and the whole seat rises as it always did
+function turnStays(el, b){
+  const batch = b && Array.isArray(b.answered) ? b.answered : null;
+  if (!batch) return [];
+  const given = new Map();
+  for (const m of batch){ const text = answeredText(m); given.set(text, (given.get(text) || 0) + 1); }
+  const stays = [];
+  for (const panel of sentPanels(el)){
+    const msgs = panel.sentMsgs || [];
+    let taken = 0;
+    for (const m of msgs){
+      const text = answeredText(m), left = given.get(text) || 0;
+      if (left){ given.set(text, left - 1); taken++; }
+    }
+    if (taken && taken < msgs.length) return [];
+    if (!taken) stays.push(panel);
+    else if (stays.length) return [];
+  }
+  return stays;
+}
+
 // the still picture of the page the reader was on, over the card's column: from
 // the head of the card's body on a large card, where a fade in the white over
 // the answer takes what leaves, and from the first piece down on a small one,
-// to the foot of the sent panel's seat either way
-function turnSheet(el, turn){
+// to the foot of the sent panel's seat either way, or to the head of the first
+// bubble the answer leaves standing there
+function turnSheet(el, turn, b){
   const parts = turnParts(el);
+  const stays = turnStays(el, b);
   // a sent bubble caught open, or part way through a run, is cut to its preview
   // where it stands, since what glides up is what stands at the head of the
-  // new page, and a merge still going lands
+  // new page, and a merge still going lands. a bubble left standing is left
+  // as it is
   sentMergeStop(el);
   for (const sent of sentPanels(el)){
+    if (stays.includes(sent)) continue;
     if (!sent.classList.contains("open") && !sent.classList.contains("motion")) continue;
     sent.answRun = (sent.answRun || 0) + 1;
     settleAnswered(sent);
@@ -6016,13 +6142,30 @@ function turnSheet(el, turn){
   const at = parts.region.getBoundingClientRect(), sr = el.sentwrap.getBoundingClientRect();
   const shown = parts.before.filter(node => node && node.getBoundingClientRect().height);
   const top = el.replyview ? at.top : Math.min(...shown.map(node => node.getBoundingClientRect().top));
+  const foot = stays.length ? stays[0].getBoundingClientRect().top : sr.bottom;
   Object.assign(turn, { mode: "glide", top, left: at.left, from: sr.top });
   const sheet = h("div", "turnsheet");
   sheet.setAttribute("aria-hidden", "true");
   sheet.style.top = (top - at.top) + "px";
-  sheet.style.height = (sr.bottom - top) + "px";
+  sheet.style.height = (foot - top) + "px";
   const page = h("div", "turnpage");
   const pictures = shown.map(node => [node, turnPicture(el, node, turn, 0)]);
+  // the seat's picture holds only the bubbles that rise, and its white ends at
+  // the sheet's foot, so none of it is carried up over the answer coming in
+  // under them. that answer stops where an answer at rest stops over the seat,
+  // its own clear air above the head of the first bubble left standing, which
+  // is the line its own fade lands on as it lands, or as much of that air as
+  // the seat keeps empty there, so the first frame is the page as it stood
+  // (the sheet's --turnair)
+  if (stays.length){
+    const seat = pictures.find(([node]) => node === el.sentwrap)[1], copies = [...seat.children];
+    [...el.sentwrap.children].forEach((node, i) => { if (stays.includes(node)) copies[i].remove(); });
+    seat.style.height = (foot - sr.top) + "px";
+    seat.style.overflow = "hidden";
+    const clear = parseFloat(getComputedStyle(el.replyview || el.reply).marginBottom) || 0;
+    const air = Math.min(clear, parseFloat(getComputedStyle(stays[0]).marginTop) || 0);
+    if (air > 0) sheet.style.setProperty("--turnair", air + "px");
+  }
   page.append(...pictures.map(([, copy]) => copy));
   sheet.appendChild(page);
   parts.region.appendChild(sheet);
@@ -8695,9 +8838,10 @@ function magicView(el, hooks = {}){
   // was laid out at, and hooks.pageHeight(width) answers with a height already
   // known for the page at a width, which the box takes at once (view.want)
   const PAGE_WAIT = 1000;
-  // hooks.tall: the page says its height and the box stays its own size: the
-  // page is laid out that tall, --mb-page on the body (the phone's sheet), and
-  // the box scrolls it as it scrolls words. a page whose height follows its
+  // hooks.tall: the page says its height, the box takes it as it takes words'
+  // (view.want) up to its own most, and the page is laid out that tall,
+  // --mb-page on the body (the phone's sheet), so the box scrolls a taller one
+  // as it scrolls words. a page whose height follows its
   // frame's (a full height in it) would grow for ever: once it has said three
   // heights in a row each the same way past the frame, the frame stays put
   const pageTall = run => {
@@ -8781,7 +8925,8 @@ function magicView(el, hooks = {}){
     } };
   };
   // what the box shows asks for (MagicBox's want), or nothing for a site, or a
-  // page that has not said its height (hooks.sized), which take the whole room. room: the largest box there is room for,
+  // page that has not said its height (hooks.sized, and hooks.tall on the
+  // phone), which take the whole room. room: the largest box there is room for,
   // which a page lays the words out at. scale: screen pixels to the page's own,
   // the board's stage scale. a picture asks for its own size, as many of the
   // page's pixels as it has pixels on screen, so it is never drawn past its
@@ -8809,7 +8954,7 @@ function magicView(el, hooks = {}){
     // or whose height at that width is already known
     if (kind === "html"){
       const run = view.page;
-      if (!hooks.sized || !run) return null;
+      if (!(hooks.sized || hooks.tall) || !run) return null;
       if (!run.height && hooks.pageHeight) run.height = hooks.pageHeight(room.width - edges) || 0;
       return run.height ? { height: run.height + edges + head } : null;
     }
@@ -8831,12 +8976,13 @@ function magicView(el, hooks = {}){
   };
   // the box expanded over the board by its green button, or back at its own
   // size: where it then stands is each page's to say. the button's mark and
-  // words turn with it. an agent's page the board sizes the box to
-  // (hooks.sized) is laid out wider while the box is expanded and says its
-  // height at that width: the height it had said at the box's own width is
-  // kept, and is the box's again as it comes back, until the page says another.
-  // a picture zoomed in it goes back to its fit, carried there as the box
-  // shrinks, and expanded again it opens fitted
+  // words turn with it. an agent's page the box is sized to (hooks.sized, and
+  // hooks.tall on the phone) is laid out wider while the box is expanded and
+  // says its height at that width: the height it had said at the box's own
+  // width is kept, and is the box's again as it comes back, until the page
+  // says another; on the phone the height it was laid out at (--mb-page) comes
+  // back with it. a picture zoomed in it goes back to its fit, carried there
+  // as the box shrinks, and expanded again it opens fitted
   view.big = false;
   view.expand = on => {
     on = !!on;
@@ -8849,9 +8995,14 @@ function magicView(el, hooks = {}){
       grow.setAttribute("aria-label", on ? "Reduce the magic box" : "Expand the magic box");
     }
     const run = view.page;
-    if (!hooks.sized || !run) return;
-    if (on) run.small = run.height;
-    else if (run.small) run.height = run.small;
+    if (!(hooks.sized || hooks.tall) || !run) return;
+    if (on){
+      run.small = run.height;
+      if (hooks.tall) run.laid = view.body.style.getPropertyValue("--mb-page");
+    } else if (run.small){
+      run.height = run.small;
+      if (hooks.tall && run.laid) view.body.style.setProperty("--mb-page", run.laid);
+    }
   };
   // a picture in the words shown alone (img), edge to edge in the body as an
   // image box shows its own (.mbimg), where it zooms the same way; the words
@@ -9131,4 +9282,226 @@ function cardSearch({ ask, lane = null, later = setTimeout, cancel = clearTimeou
   // the panel shut: nothing more goes out, and what was typed and found stays
   s.halt = () => { halt(); turn++; s.waiting = false; };
   return s;
+}
+
+// ---- the update -------------------------------------------------------------------
+// the Mac board's update (server.py, the update). while the board has found a
+// newer version on GitHub, its readings carry update: {offer, version}, and the
+// board puts this pop-up up in the middle of the window over the settings page's
+// veil (the board's ink at 24%), in the board's glass, asking whether to update:
+// Yes on the bar's glass pill, Remind me later beside it and quieter, which the
+// board keeps down until the next day's look (POST /update/later). Yes starts
+// the update (POST /update): the veil frosts over with the glass's own blur, and
+// in the middle stand the board's spinner and the stage the update has reached,
+// with a progress bar under them, read from GET /update every UPDATE_ASK_MS:
+// Downloading update, Setting up, Restarting. the page reloads once the update
+// is done on a board that kept running, or once a board of another run (another
+// epoch) answers: never on an answer from the board that started the update,
+// which can still answer once while it stops. a refusal or a failure puts the
+// update's own one-line message in the pop-up's place, with Close, and changes
+// nothing. another window whose readings say an update is running shows the
+// same progress and reloads the same way
+const UPDATE_WORDS = { downloading: "Downloading update", "setting-up": "Setting up", restarting: "Restarting" };
+// how far along the bar each stage stands; the last stretch fills as the page reloads
+const UPDATE_FILL = { downloading: .3, "setting-up": .62, restarting: .88 };
+const UPDATE_ASK_MS = 400;
+const UPDATE_QUIET_MS = 90000;   // nothing answering for this long: the board did not come back
+const UPDATE_FILLED_MS = 350;    // the bar's last stretch, shown before the reload
+const UPDATE_LOST = "The board did not come back after the update. Start it with: facilitator run";
+
+// what the progress view does with one answer to GET /update. epoch is the run
+// of the board that started the update (null while it is not known yet, in a
+// window that learned of the update from a reading), answer is null when
+// nothing answered, quietMs how long nothing has. the answer is one of:
+// {do: "reload"}, {do: "fail", message}, {do: "stage", stage, epoch} (epoch: the
+// run to wait on from now), or {do: "wait", stage} while the board is down
+function updateNext(epoch, answer, quietMs){
+  if (!answer || typeof answer !== "object" || typeof answer.epoch !== "string"){
+    if (quietMs >= UPDATE_QUIET_MS) return { do: "fail", message: UPDATE_LOST };
+    // nothing answers while the board restarts, or is stopped to rebuild its
+    // Python: either way the next answer comes from the board starting again
+    return { do: "wait", stage: "restarting" };
+  }
+  if (epoch === null){
+    // the first answer names the run to wait on, when it is still running the
+    // update; one that runs none came after the update ended
+    if (answer.state !== "running") return { do: "reload" };
+    epoch = answer.epoch;
+  }
+  if (answer.epoch !== epoch) return { do: "reload" };
+  if (answer.state === "done") return { do: "reload" };
+  if (answer.state === "failed") return { do: "fail", message: answer.message || "The update did not finish." };
+  if (answer.state !== "running") return { do: "fail", message: "The update did not start." };
+  return { do: "stage", stage: UPDATE_WORDS[answer.stage] ? answer.stage : "downloading", epoch };
+}
+
+// the pop-up and the progress view, built once into host. opts: ask() for one
+// answer to GET /update (null when nothing answered), start() for POST /update
+// ({ok, epoch} or {ok: false, error}), later() for POST /update/later and
+// reload(). see(update, held) is handed each reading's update and whether
+// something else covers the board (the onboarding): it puts the pop-up up for
+// an offer this page has not put away, or the progress view for an update that
+// runs, and does nothing while either is up
+function updateView(host, opts){
+  const veil = h("div", "qn-veil sp-veil up-veil");
+  veil.setAttribute("aria-hidden", "true");
+  const box = h("div", "qn-glass up-box");
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "uptitle");
+  // a press on bare glass leaves focus on the box, so Escape still reaches the
+  // veil, and no button holds the focus when the pop-up comes up: an Enter
+  // typed into a card just then must not start an update
+  box.tabIndex = -1;
+  const title = h("div", "up-title");
+  title.id = "uptitle";
+  const line = h("p", "up-line");
+  const row = h("div", "up-row");
+  const later = h("button", "up-later", "Remind me later");
+  later.type = "button";
+  const yes = h("button", "qn-glass up-yes", "Yes");
+  yes.type = "button";
+  row.append(later, yes);
+  box.append(title, line, row);
+  const work = h("div", "up-work");
+  work.setAttribute("role", "status");
+  work.setAttribute("aria-live", "polite");
+  work.tabIndex = -1;   // the focus while the update runs, so no key reaches the board
+  const head = h("div", "up-head");
+  const spin = h("span", "up-spin");
+  spin.setAttribute("aria-hidden", "true");
+  spin.dataset.f = SPIN_FRAMES[0];
+  const words = h("span", "up-words", UPDATE_WORDS.downloading);
+  head.append(spin, words);
+  const bar = h("div", "up-bar");
+  const fill = h("div", "up-fill");
+  bar.appendChild(fill);
+  work.append(head, bar);
+  veil.append(box, work);
+  host.appendChild(veil);
+
+  // shut, ask (the pop-up), work (the progress view) or told (a message and Close)
+  let mode = "shut", offer = null, epoch = null, heard = 0, timer = 0, spinner = 0, turn = 0, back = null;
+  const putAway = new Set();   // the offers this page was told no more about
+  function show(){
+    back = document.activeElement;
+    veil.classList.add("open");
+    veil.setAttribute("aria-hidden", "false");
+    box.focus({ preventScroll: true });
+  }
+  function shut(){
+    mode = "shut";
+    clearTimeout(timer);
+    clearInterval(spinner);
+    veil.classList.remove("open", "frost");
+    veil.setAttribute("aria-hidden", "true");
+    const to = back;
+    back = null;
+    if (to && to.isConnected && typeof to.focus === "function") to.focus({ preventScroll: true });
+  }
+  function ask(update){
+    mode = "ask";
+    offer = update.offer;
+    title.textContent = "Update Facilitator?";
+    line.textContent = update.offer + " is ready. You have " + (update.version || "an older version") + ".";
+    later.hidden = false;
+    yes.textContent = "Yes";
+    show();
+  }
+  function tell(message){
+    mode = "told";
+    clearTimeout(timer);
+    clearInterval(spinner);
+    if (offer) putAway.add(offer);
+    title.textContent = "The update stopped";
+    line.textContent = message;
+    later.hidden = true;
+    yes.textContent = "Close";
+    veil.classList.remove("frost");
+    if (!veil.classList.contains("open")) show();
+    box.focus({ preventScroll: true });
+  }
+  function stage(name){
+    words.textContent = UPDATE_WORDS[name];
+    fill.style.transform = "scaleX(" + UPDATE_FILL[name] + ")";
+  }
+  // the frosted view, from the first stage; watch() then asks the board
+  function startWork(){
+    mode = "work";
+    epoch = null;
+    stage("downloading");
+    let frame = 0;
+    clearInterval(spinner);
+    spinner = setInterval(() => { spin.dataset.f = SPIN_FRAMES[++frame % SPIN_FRAMES.length]; }, SPIN_STEP_MS);
+    if (!veil.classList.contains("open")) show();
+    veil.classList.add("frost");
+    work.focus({ preventScroll: true });
+  }
+  function watch(){
+    heard = Date.now();
+    tick(++turn);
+  }
+  async function tick(mine){
+    if (mode !== "work" || mine !== turn) return;
+    const answer = await opts.ask();
+    if (mode !== "work" || mine !== turn) return;
+    if (answer && typeof answer.epoch === "string") heard = Date.now();
+    const next = updateNext(epoch, answer, Date.now() - heard);
+    if (next.do === "reload"){
+      // the last stretch of the bar, then the new page
+      fill.style.transform = "scaleX(1)";
+      clearInterval(spinner);
+      setTimeout(() => opts.reload(), UPDATE_FILLED_MS);
+      return;
+    }
+    if (next.do === "fail"){ tell(next.message); return; }
+    if (next.epoch) epoch = next.epoch;
+    stage(next.stage);
+    timer = setTimeout(() => tick(mine), UPDATE_ASK_MS);
+  }
+  // the board is asked only once it has answered the yes, so no answer from
+  // before the update started is read as one about it
+  yes.addEventListener("click", async () => {
+    if (mode === "told"){ shut(); return; }
+    if (mode !== "ask") return;
+    putAway.add(offer);
+    startWork();
+    const started = await opts.start();
+    if (mode !== "work") return;
+    if (!started || !started.ok){
+      tell((started && started.error) || "The board did not start the update.");
+      return;
+    }
+    if (typeof started.epoch === "string") epoch = started.epoch;
+    watch();
+  });
+  later.addEventListener("click", () => {
+    if (mode !== "ask") return;
+    putAway.add(offer);
+    opts.later();
+    shut();
+  });
+  // keys stay in the pop-up: Escape is Remind me later, or Close, and nothing
+  // reaches the board behind it, nor while the update runs
+  veil.addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.key !== "Escape" || imeKey(e)) return;
+    e.preventDefault();
+    if (mode === "ask") later.click();
+    else if (mode === "told") shut();
+  });
+  // and focus cannot wander onto the board behind it
+  document.addEventListener("focusin", e => {
+    if (mode === "shut" || veil.contains(e.target)) return;
+    (mode === "work" ? work : box).focus({ preventScroll: true });
+  });
+  return {
+    see(update, held){
+      if (mode !== "shut" || held || !update || typeof update !== "object") return;
+      if (update.running){ startWork(); watch(); return; }
+      if (typeof update.offer === "string" && !putAway.has(update.offer)) ask(update);
+    },
+    mode: () => mode,
+    root: veil,
+  };
 }
