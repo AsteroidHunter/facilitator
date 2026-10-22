@@ -118,20 +118,20 @@ class BoardWindow {
     return win;
   }
 
-  alive() {
+  alive(): this is { win: Electron.BrowserWindow } {
     return !!this.win && !this.win.isDestroyed();
   }
 
   // origin is a function: the board's address now, which a move to another pair changes
-  boardLoaded() {
+  boardLoaded(): this is { win: Electron.BrowserWindow } {
     const origin = this.origin();
     return this.alive() && !!origin && this.win.webContents.getURL().startsWith(origin + "/");
   }
 
   // show() makes the app the active one; showInactive() only puts the window up
   present() {
-    if (this.background) this.win.showInactive();
-    else this.win.show();
+    if (this.background) this.win!.showInactive();
+    else this.win!.show();
   }
 
   // native full screen, except in a background run, where it is only noted

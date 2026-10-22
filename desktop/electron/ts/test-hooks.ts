@@ -48,7 +48,7 @@ function installTestHooks({ profile, test, actions, log }: TestHooksOptions) {
       return;
     }
     Promise.resolve()
-      .then(() => actions[command.verb](command))
+      .then(() => actions[command.verb!](command))
       .then(value => answer(name, { ok: true, value }),
             error => answer(name, { ok: false, error: String((error && error.message) || error) }));
   };

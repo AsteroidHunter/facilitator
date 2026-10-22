@@ -17,7 +17,7 @@ const MAX_COLS = 1000;
 const MAX_ROWS = 500;
 
 function size(value: number | undefined, fallback: number, most: number): number {
-  return Number.isInteger(value) && value >= 2 && value <= most ? value : fallback;
+  return Number.isInteger(value) && value! >= 2 && value! <= most ? value! : fallback;
 }
 
 class Shells {

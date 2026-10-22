@@ -13,7 +13,7 @@ const DROPPED = new Set(["NODE_OPTIONS", "NODE_PATH", "GOOGLE_API_KEY", "GOOGLE_
   "PWD", "OLDPWD", "SHLVL", "_"]);
 
 // the account's shell when it is a path, else SHELL, else zsh, macOS's own default
-function loginShell(accountShell: string | undefined, envShell: string | undefined): string {
+function loginShell(accountShell: string | null | undefined, envShell: string | undefined): string {
   for (const s of [accountShell, envShell])
     if (typeof s === "string" && s.startsWith("/") && !/\s/.test(s)) return s;
   return FALLBACK_SHELL;

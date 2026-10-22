@@ -7,7 +7,7 @@ function parse(url: string): URL | null {
 const web: (u: URL | null) => boolean = u => !!u && (u.protocol === "http:" || u.protocol === "https:");
 
 // a top-level navigation in the board window (will-navigate, will-redirect)
-function boardNavigation(url: string, origin: string): Verdict {
+function boardNavigation(url: string, origin: string | null): Verdict {
   const u = parse(url);
   if (u && u.origin === origin) return { action: "allow" };
   if (web(u)) return { action: "outside" };
@@ -15,7 +15,7 @@ function boardNavigation(url: string, origin: string): Verdict {
 }
 
 // a new window the board asks for (setWindowOpenHandler)
-function boardNewWindow(url: string, frameName: string, origin: string): Verdict {
+function boardNewWindow(url: string, frameName: string, origin: string | null): Verdict {
   const u = parse(url);
   // the spotify sign-in popup, recognised by its window name (app/index.html,
   // "spotify-connect") and an address on accounts.spotify.com or the board itself
@@ -31,7 +31,7 @@ function boardNewWindow(url: string, frameName: string, origin: string): Verdict
 }
 
 // a top-level navigation inside the spotify popup: https anywhere, and back to the board
-function popupNavigation(url: string, origin: string): Verdict {
+function popupNavigation(url: string, origin: string | null): Verdict {
   const u = parse(url);
   if (u && (u.protocol === "https:" || u.origin === origin)) return { action: "allow" };
   if (web(u)) return { action: "outside" };

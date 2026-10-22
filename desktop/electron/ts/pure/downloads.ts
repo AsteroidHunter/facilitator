@@ -12,7 +12,7 @@ function parse(url: string): URL | null {
 
 // url: the download's address; origin: the board's; fromBoard: whether the board
 // window itself asked for it
-function downloadVerdict(url: string, origin: string, fromBoard: boolean): Verdict {
+function downloadVerdict(url: string, origin: string | null, fromBoard: boolean): Verdict {
   const u = parse(url);
   if (!u) return { action: "deny", why: "scheme" };
   // a blob: address carries the origin that made it, so only the board's own are kept
