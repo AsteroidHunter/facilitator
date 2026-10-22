@@ -1,0 +1,809 @@
+// the main process of Facilitator. first the browser profile, before
+// anything reads a path (root S15, S16); then the one-instance lock, which follows
+// that profile; then the menu, the board window, the terminal panel, the board
+// guard, the routing, the share menu, the permissions, the usable clock and the quit
+// sequence
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { app }: typeof import("electron") = require("electron");
+const { chooseProfile, bakedCheckoutOf }: import("./pure/profile").Api = require("./pure/profile");
+
+// a test run never puts electron's error box up for an uncaught error: it says it
+// on standard error and ends, so nothing appears on the Mac's screen
+if (process.env.FACILITATOR_APP_PROFILE) {
+  process.on("uncaughtException", error => {
+    process.stderr.write(`uncaught: ${(error && error.stack) || error}\n`);
+    app.exit(70);
+  });
+}
+
+function readOr(file) {
+  try { return fs.readFileSync(file, "utf8"); } catch (e) { return null; }
+}
+
+const bakedText = app.isPackaged ? readOr(path.join(process.resourcesPath, "facilitator-app.json")) : null;
+const profile = chooseProfile({ envProfile: process.env.FACILITATOR_APP_PROFILE || "", isPackaged: app.isPackaged,
+                                bakedCheckout: bakedCheckoutOf(bakedText) });
+
+if (profile.kind === "refuse") {
+  process.stderr.write("development launches need FACILITATOR_APP_PROFILE\n");
+  app.exit(2);
+} else {
+  if (profile.kind === "test" || profile.kind === "scratch") {
+    const dir = profile.kind === "test"
+      ? profile.dir
+      : fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-electron-scratch-"));
+    fs.mkdirSync(dir, { recursive: true });
+    app.setPath("userData", dir);
+    app.setPath("sessionData", dir);
+    profile.dir = dir;
+  }
+  if (!app.requestSingleInstanceLock()) app.exit(0);
+  else run();
+}
+
+function run() {
+  const { Menu, session }: typeof import("electron") = require("electron");
+  const { resolveConfig, readRunConfig, firstFullScreen, checkFiles, originOf, originFromReady, guardFlags }: import("./pure/config").Api =
+    require("./pure/config");
+  const { buildMenuTemplate }: import("./pure/menu-template").Api = require("./pure/menu-template");
+  const { triggerFor }: import("./pure/clock").Api = require("./pure/clock");
+  const { createLog }: import("./log").Api = require("./log");
+  const { GuardClient }: import("./guard").Api = require("./guard");
+  const { BoardWindow }: import("./board-window").Api = require("./board-window");
+  const { StatusView }: import("./status-view").Api = require("./status-view");
+  const { FindBar }: import("./find-bar").Api = require("./find-bar");
+  const { TerminalPanel }: import("./terminal-panel").Api = require("./terminal-panel");
+  const { createOpenOutside, wireBoard, wireDownloads, attachContextMenu }: import("./routing-wiring").Api = require("./routing-wiring");
+  const { Share }: import("./share").Api = require("./share");
+  const { installPermissions }: import("./permissions").Api = require("./permissions");
+  const { createClock }: import("./usable").Api = require("./usable");
+  const { LeaveQuestion }: import("./leave-question").Api = require("./leave-question");
+  const { quitQuestions, lanesAtStake, agentsQuestion, keepsBoard, replacedLaunch }: import("./pure/quit-order").Api = require("./pure/quit-order");
+  const { readSettings, writeSettings }: import("./app-settings").Api = require("./app-settings");
+  const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem, SETTINGS_PANE }: import("./pure/login").Api = require("./pure/login");
+  const { trayTemplate, boardStateAfter }: import("./pure/tray-menu").Api = require("./pure/tray-menu");
+  const { refusalWords }: import("./pure/refusal").Api = require("./pure/refusal");
+
+  const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT
+  const UNLOAD_WAIT_MS = 1500;      // root S3: UNLOAD_WAIT
+  const SHOW_AFTER_MS = 1000;
+  const STATE_ASK_MS = 1500;        // the agents question's read of /state; a board that is slower asks nothing
+  // the activate macOS may send as it opens the app at login is not a person's
+  // click, so the window it would show stays closed this long after launch
+  const LOGIN_ACTIVATE_MS = 3000;
+  const testRun = !!process.env.FACILITATOR_APP_PROFILE;
+  // a test run never makes the app the active one or takes the keyboard focus,
+  // unless it asks to (FACILITATOR_APP_FOREGROUND=1): someone else is using the Mac
+  const background = testRun && process.env.FACILITATOR_APP_FOREGROUND !== "1";
+  const shared = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, "..", "..", "shared");
+  const guardScript = path.join(shared, "board_guard.py");
+  const usableFile = app.isPackaged ? path.join(process.resourcesPath, "usable.js")
+                                    : path.join(shared, "probes", "usable.js");
+  const usableText = readOr(usableFile) || "false";
+  const delay = ms => new Promise(done => setTimeout(done, ms));
+
+  const log = createLog();
+  let baked = null;
+  try { baked = bakedText ? JSON.parse(bakedText) : null; } catch (e) { baked = null; }
+  const config = resolveConfig(process.env, baked);
+  // the board's address: one live value, set again from each ready, since the guard
+  // may move the board to a free pair (as facilitator run does), and read at use
+  // everywhere through boardOrigin
+  let origin = config.error ? null : originOf(config.port);
+  const boardOrigin = () => origin;
+  const runConfig = config.error ? null : readRunConfig(config.folder);
+  // the bundle a packaged app runs from, which the guard writes into the record the
+  // CLI reads (data/desktop-app.json)
+  const bundle = app.isPackaged ? path.resolve(process.execPath, "..", "..", "..") : null;
+
+  log({ kind: "launch", pid: process.pid, engine: "electron", version: app.getVersion(),
+        electron: process.versions.electron, chrome: process.versions.chrome, packaged: app.isPackaged,
+        background: background || undefined });
+
+  let boardWindow = null;
+  let status = null;
+  let findBar = null;
+  let share = null;
+  let terminal = null;
+  let terminalShown = false;
+  let lastFullScreen = false;
+  let quitConfirmed = false;        // the terminal's question before quit was answered Terminate
+  let agentsConfirmed = false;      // the agents question was answered Quit, or had nothing to ask
+  let quitAsking = false;
+  let quitStart = "menu";           // how the quit started (src/pure/quit-order.js)
+  let lastQuitQuestion = null;      // the agents question last asked, for a test run to read
+  const settingsFile = path.join(app.getPath("userData"), "app-settings.json");
+  const settings = readSettings(settingsFile);
+  // a test run is answered through its test channel, never by a sheet
+  const quitAnswers = testRun ? [] : null;
+  let boardState: TrayBoard = { state: "starting", port: config.error ? null : config.port };   // for the menu bar item
+  let tray = null;
+  let startedHidden = false;        // macOS opened the app at login: no window until asked
+  let quietStart = false;           // a copy opened in place of one that closed for it
+  let readyAt = 0;
+  let leave = null;                 // the page's "Leave site?" (leave-question.js)
+  let leaving = false;              // the app's own load of another address, for the question's why
+  let guard = null;
+  let clock = null;
+  let hooks = null;                 // the test-only hooks, while FACILITATOR_APP_PROFILE is set
+  let quitState = "running";        // running, quitting, done
+  let boardRequested = false;       // the board has been asked for once
+  let boardCommitted = false;       // the board's / has committed once
+  let loadRetried = false;
+  let lastRefusal = null;           // the text of the refusal the error page shows, until a ready
+  const focusSeen = { appActive: 0, windowFocus: 0 };   // what a test run reads back
+
+  const win = () => boardWindow && boardWindow.win;
+
+  function loginSettingsNow() {
+    try { return app.getLoginItemSettings(); } catch (e) { return {}; }
+  }
+
+  // Open at Login, from the app menu or the menu bar item: only the person's own
+  // copy registers with macOS (pure/login.js); while macOS waits for approval the
+  // item opens the Login Items pane instead
+  function toggleLogin() {
+    const item = loginItem(loginSettingsNow(), profile.kind);
+    if (item.action === "settings") {
+      require("electron").shell.openExternal(SETTINGS_PANE).catch(() => {});
+      log({ kind: "login-item", event: "settings" });
+    } else if (item.action === "skip") {
+      log({ kind: "login-item", event: "skipped" });
+    } else {
+      app.setLoginItemSettings({ openAtLogin: !item.checked });
+      settings.loginTurnedOn = true;
+      writeSettings(settingsFile, settings);
+      log({ kind: "login-item", event: item.checked ? "off" : "on" });
+    }
+    setMenu(lastFullScreen);
+    updateTray();
+  }
+
+  // the menu bar item's menu, built again from the board's state and the login setting
+  function updateTray() {
+    if (!tray) return;
+    tray.update(trayTemplate({
+      board: boardState,
+      login: loginItem(loginSettingsNow(), profile.kind),
+      on: {
+        open: () => {
+          if (!boardWindow || !boardWindow.alive()) return;
+          boardWindow.reopen("tray");
+          if (!background) app.focus({ steal: true });
+        },
+        login: toggleLogin,
+        quit: () => app.quit(),
+      },
+    }));
+  }
+
+  function setMenu(fullScreen) {
+    lastFullScreen = fullScreen;
+    Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate({
+      appName: app.name,
+      fullScreen,
+      terminalShown,
+      login: loginItem(loginSettingsNow(), profile.kind),
+      on: {
+        login: toggleLogin,
+        terminal: name => { if (terminal) terminal.command(name); },
+        zoom: direction => boardWindow && boardWindow.zoom(direction),
+        board: () => { if (origin && boardWindow.alive()) load(origin + "/"); },
+        pageView: () => { if (origin && boardWindow.alive()) load(origin + "/page"); },
+        find: () => { if (findBar && boardWindow.boardLoaded()) findBar.open().catch(() => {}); },
+        devTools: () => { if (boardWindow.alive()) win().webContents.toggleDevTools(); },
+      },
+    })));
+  }
+
+  // the app's own load of an address, which the page's question names as navigate
+  function load(url) {
+    leaving = true;
+    win().loadURL(url).catch(() => {});
+  }
+
+  function loadBoard() {
+    boardRequested = true;
+    load(origin + "/");
+  }
+
+  // why the page is being left, asked once per question: the quit's blank page, the
+  // app's own load of another address that has not committed yet, or else a reload
+  function leaveWhy() {
+    if (quitState === "quitting") return "quit";
+    const why = leaving ? "navigate" : "reload";
+    leaving = false;
+    return why;
+  }
+
+  // the guard's events (root S3 to S6); the page's own banner covers a lost board.
+  // over a board that has loaded, a ready takes the status view away, whether it
+  // shows a refusal or the "Starting the board" that Try again put up. a ready on
+  // another address than the page's (the board moved) loads the board there, where
+  // the page's own question about unsaved file work is asked as for any load.
+  // quit-asked is facilitator stop asking the app to quit. a refusal says its text
+  // once, and when it comes back the same, when it was tried (pure/refusal.js)
+  function onGuardEvent(event) {
+    if (hooks) hooks.note({ event: event.event, mode: event.mode, reason: event.reason });
+    const before = boardState;
+    boardState = boardStateAfter(boardState, event);
+    if (boardState !== before) updateTray();
+    if (event.event === "ready") {
+      lastRefusal = null;
+      const now = originFromReady(event.url);
+      const moved = !!now && now !== origin;
+      if (moved) {
+        origin = now;
+        log({ kind: "window", event: "address", port: Number(now.split(":").pop()) });
+      }
+      if (!boardRequested) {
+        if (status.state === "error") status.show("starting", "Starting the board");
+        loadBoard();
+      } else if (!boardCommitted || moved) {
+        if (status.state === "error") status.show("starting", "Starting the board");
+        loadBoard();
+      } else if (status.state !== "none") {
+        status.hide();
+      }
+    } else if (event.event === "moved") {
+      log({ kind: "board", event: "moved", from: event.from, to: event.to, why: event.why });
+    } else if (event.event === "quit-asked") {
+      log({ kind: "quit", stage: "asked" });
+      if (quitState === "running") quitStart = "quit-asked";
+      app.quit();
+    } else if (event.event === "replace-asked") {
+      log({ kind: "quit", stage: "replace-asked" });
+      if (quitState === "running") quitStart = "replace";
+      app.quit();
+    } else if (event.event === "refused") {
+      const words = refusalWords(event, lastRefusal, new Date(),
+                                 d => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }));
+      lastRefusal = event.text || "The board could not start.";
+      status.show("error", words, () => guard.retry(), event.reason === "board-stopped" ? "Start the board" : "Try again");
+    }
+  }
+
+  function startBoard() {
+    if (config.error) {
+      log({ kind: "config", source: config.source, port: null, env_names: [], missing: null });
+      status.show("error", config.error, () => status.show("error", config.error, null));
+      return;
+    }
+    const missing = checkFiles(config.folder);
+    log({ kind: "config", source: config.source, port: config.port, env_names: Object.keys(config.env),
+          missing: missing ? missing.missing : null });
+    if (missing) {
+      status.show("error", missing.text, startBoard);
+      return;
+    }
+    if (guard && guard.alive()) return;
+    guard = new GuardClient({
+      argv: [path.join(config.folder, "data", ".venv", "bin", "python3"), guardScript,
+             "--checkout", config.folder, "--port", String(config.port), "--engine", "electron",
+             ...guardFlags(process.env, bundle)],
+      cwd: config.folder,
+      env: { ...process.env, ...config.env },
+      log,
+      onEvent: onGuardEvent,
+      onFatal: text => status.show("error", text, () => guard.retry()),
+    });
+    guard.start();
+  }
+
+  function wireBoardPage(w) {
+    const wc = w.webContents;
+    leave.wire(wc);
+    wc.on("did-navigate", (event, url) => {
+      leaving = false;
+      const trigger = triggerFor({ type: "commit", url }, { boardCommitted }, origin);
+      if (trigger) {
+        boardCommitted = true;
+        loadRetried = false;
+        clock.start(trigger);
+      }
+    });
+    wc.on("did-fail-load", (event, code, description, url, isMainFrame) => {
+      if (isMainFrame) leaving = false;
+      if (!isMainFrame || code === -3 || !origin || !String(url).startsWith(origin + "/")) return;
+      log({ kind: "window", event: "load-failed", code, level: "error" });
+      if (!loadRetried) {
+        loadRetried = true;
+        setTimeout(() => { if (boardWindow.alive()) w.loadURL(origin + "/").catch(() => {}); }, 1000);
+      } else {
+        status.show("error", "The board page did not load.", () => {
+          loadRetried = false;
+          w.loadURL(origin + "/").catch(() => {});
+        });
+      }
+    });
+    wc.on("render-process-gone", (event, details) => {
+      if (quitState !== "running") return;
+      log({ kind: "window", event: "page-gone", reason: details && details.reason, level: "error" });
+      status.show("error", "The board page stopped.", () => wc.reload());
+    });
+  }
+
+  app.on("window-all-closed", () => { /* closing hides; the app stays until quit */ });
+
+  app.on("activate", () => {
+    if (startedHidden && Date.now() - readyAt < LOGIN_ACTIVATE_MS) {
+      log({ kind: "window", event: "activate-at-login" });
+      return;
+    }
+    if (boardWindow && boardWindow.needsReopen()) boardWindow.reopen("activate");
+  });
+
+  app.on("second-instance", () => {
+    log({ kind: "window", event: "second-instance" });
+    if (boardWindow && boardWindow.alive()) {
+      boardWindow.reopen("second-instance");
+      if (!background) app.focus({ steal: true });
+    }
+  });
+
+  // a test run notes it if the app was ever made the active one, or its window took
+  // the focus, so a run can show it left the Mac's front app alone
+  if (testRun) {
+    app.on("did-become-active", () => {
+      focusSeen.appActive += 1;
+      log({ kind: "window", event: "app-active" });
+    });
+  }
+
+  // a quit someone took back: nothing was ended, and the next quit asks again
+  function keepRunning(why) {
+    quitState = "running";
+    quitConfirmed = false;
+    agentsConfirmed = false;
+    quitStart = "menu";
+    log({ kind: "quit", stage: "kept", why });
+  }
+
+  // "Quit Facilitator?" while an agent listens on a project or holds a card of it:
+  // Quit stops the board for them all, and they do not come back by themselves.
+  // true to go on quitting. the board's /state is read with a short wait; a board
+  // that does not answer in time, or names none, asks nothing. "Don't ask again"
+  // is kept in the profile
+  async function askAgents() {
+    let state = null;
+    if (origin) {
+      try {
+        const got = await fetch(origin + "/state", { signal: AbortSignal.timeout(STATE_ASK_MS) });
+        state = await got.json();
+      } catch (e) {
+        state = null;
+      }
+    }
+    const lanes = lanesAtStake(state);
+    if (!lanes) return true;
+    const words = agentsQuestion(lanes);
+    let answer;
+    let dontAsk = false;
+    if (quitAnswers) {
+      const next = quitAnswers.shift();
+      answer = next ? next.answer : "cancel";
+      dontAsk = !!(next && next.dontAsk);
+    } else {
+      const { dialog }: typeof import("electron") = require("electron");
+      if (boardWindow && boardWindow.alive() && !win().isVisible()) boardWindow.reopen("quit");
+      const options: Electron.MessageBoxOptions = { type: "question", message: words.message, detail: words.detail, buttons: words.buttons,
+                        defaultId: 0, cancelId: 1, noLink: true, checkboxLabel: words.checkboxLabel,
+                        checkboxChecked: false };
+      const got = boardWindow && boardWindow.alive() ? await dialog.showMessageBox(win(), options)
+                                                     : await dialog.showMessageBox(options);
+      answer = got.response === 0 ? "quit" : "cancel";
+      dontAsk = !!got.checkboxChecked;
+    }
+    if (dontAsk) {
+      settings.askBeforeQuit = false;
+      writeSettings(settingsFile, settings);
+    }
+    lastQuitQuestion = { lanes, answer, dontAsk, t: Date.now() };
+    log({ kind: "quit", stage: "agents", lanes, answer, dont_ask: dontAsk || undefined });
+    return answer === "quit";
+  }
+
+  // quit (root S12, src/pure/quit-order.js): while a terminal shell has a job running
+  // the app asks first, as Terminal.app does; then, from the app's own Quit while an
+  // agent listens, whether to stop the board for them (askAgents); then a blank page for at most
+  // UNLOAD_WAIT, which is where the page's own "Leave site?" is asked; then, with the
+  // page gone, the shells are ended and the guard told to quit, and its bye awaited,
+  // all within APP_QUIT_WAIT; nothing else waits. the blank page is also what lets the
+  // board's own pagehide flush its layout settings first. any Cancel keeps the app,
+  // its shells, the guard and the board as they were. a quit facilitator restart asked
+  // for, to bring in a new copy of the app, tells the guard to detach instead, which
+  // leaves the board running for the new copy, and notes for it whether the window
+  // was shown
+  app.on("before-quit", event => {
+    if (quitState === "done") return;
+    event.preventDefault();
+    const asks = quitQuestions(quitStart);
+    if (quitState === "running" && asks.terminal && !quitConfirmed && terminal && terminal.shells.sessions.size) {
+      if (quitAsking) return;
+      quitAsking = true;
+      terminal.confirmQuit().then(ok => {
+        quitAsking = false;
+        if (!ok) {
+          keepRunning("terminal");
+          return;
+        }
+        quitConfirmed = true;
+        app.quit();
+      }, () => { quitAsking = false; });
+      return;
+    }
+    if (quitState === "running" && asks.agents && !agentsConfirmed && settings.askBeforeQuit !== false) {
+      if (quitAsking) return;
+      quitAsking = true;
+      askAgents().then(ok => {
+        quitAsking = false;
+        if (!ok) {
+          keepRunning("agents");
+          return;
+        }
+        agentsConfirmed = true;
+        app.quit();
+      }, () => {
+        quitAsking = false;
+        agentsConfirmed = true;
+        app.quit();
+      });
+      return;
+    }
+    if (quitState === "quitting") return;
+    quitState = "quitting";
+    quitSequence().then(result => {
+      if (result.kept) {
+        keepRunning("unsaved");
+        return;
+      }
+      quitState = "done";
+      if (boardWindow) boardWindow.allowClose = true;
+      app.quit();
+    }, () => {
+      quitState = "done";
+      if (boardWindow) boardWindow.allowClose = true;
+      app.quit();
+    });
+  });
+
+  async function quitSequence() {
+    log({ kind: "quit", stage: "unload" });
+    if (clock) clock.cancel();
+    if (findBar) findBar.close();
+    // the page first. its question holds the main process while it is up, so the
+    // timer can fire late and win a race it would have lost: the answer is read from
+    // the question itself, never from which side won
+    const asked = leave ? leave.count : 0;
+    if (boardWindow && boardWindow.alive())
+      await Promise.race([win().webContents.loadURL("about:blank").catch(() => {}), delay(UNLOAD_WAIT_MS)]);
+    if (leave && leave.count > asked && leave.last.answer === "stay") return { kept: true };
+    const deadline = Date.now() + APP_QUIT_WAIT_MS;
+    // noted as soon as known: the log is written by the guard, which is quitting too
+    const shellsEnded = (terminal ? terminal.endAll(deadline) : Promise.resolve(null)).then(shells => {
+      if (shells && shells.ended) log({ kind: "quit", stage: "shells", ended: shells.ended, left: shells.left });
+      return shells;
+    });
+    const replacing = keepsBoard(quitStart);
+    if (replacing) {
+      const hidden = !(boardWindow && boardWindow.alive() && win().isVisible());
+      try {
+        fs.writeFileSync(path.join(app.getPath("userData"), "replaced.json"), JSON.stringify({ t: Date.now(), hidden }) + "\n");
+      } catch (e) { /* the new copy then shows its window as any launch does */ }
+      log({ kind: "quit", stage: "detach", hidden });
+    }
+    const left = Math.max(0, deadline - Date.now());
+    const waiting = guard && guard.alive() ? (replacing ? guard.detach(left) : guard.quit(left)) : Promise.resolve({ none: true });
+    if (boardWindow) boardWindow.saveNow();
+    if (terminal) terminal.save();
+    session.defaultSession.flushStorageData();
+    const [ended] = await Promise.all([waiting, shellsEnded]);
+    if (hooks) hooks.note({ quit: ended.bye ? "bye" : ended.exited ? "guard-exit" : ended.timedOut ? "timed-out" : "none" });
+    return { kept: false };
+  }
+
+  // whatever ended the app, its shells are told to hang up and its menu bar item goes
+  app.on("will-quit", () => {
+    if (terminal) terminal.endAllNow();
+    if (tray) tray.destroy();
+  });
+
+  // a signal is someone's own word to end the app, so neither the terminal nor the
+  // page asks, as a Mac app sent one does not; the quit sequence is the same.
+  // installed once the app is ready, after electron's own handlers, which it then
+  // stands in for
+  function takeSignals() {
+    for (const signal of ["SIGTERM", "SIGINT"]) {
+      process.on(signal, () => {
+        log({ kind: "quit", stage: "signal", signal });
+        quitStart = "signal";
+        app.quit();
+      });
+    }
+  }
+
+  // the test channel's pictures: a page's own capture, tried again a few times when
+  // a covered window's page has no frame to give for a moment
+  async function captureOf(wc, tries) {
+    for (;;) {
+      tries.attempts += 1;
+      try {
+        return await wc.capturePage();
+      } catch (error) {
+        if (tries.attempts >= 4 || !/surface|viz/i.test(String(error && error.message))) throw error;
+        wc.invalidate();
+        await delay(250);
+      }
+    }
+  }
+
+  // pictures of views laid over a picture of the board's page, at their bounds, each
+  // over what lies under it by its own alpha, as the window shows a clear view such as
+  // the terminal's. a capture's pixels are taken as premultiplied by their alpha, as
+  // chromium gives them, unless many are brighter than their alpha: a few are, by a
+  // step of rounding, in a premultiplied one
+  function layOver(base, over, contentWidth) {
+    const { nativeImage }: typeof import("electron") = require("electron");
+    const size = base.getSize();
+    const scale = size.width / contentWidth;
+    const pixels = Buffer.from(base.toBitmap());
+    for (const { image, bounds } of over) {
+      const part = image.toBitmap();
+      const at = image.getSize();
+      const x0 = Math.round(bounds.x * scale);
+      const y0 = Math.round(bounds.y * scale);
+      const width = Math.min(at.width, size.width - x0);
+      let clear = 0, brighter = 0;
+      for (let i = 0; i < part.length; i += 4) {
+        if (part[i + 3] === 255) continue;
+        clear += 1;
+        if (Math.max(part[i], part[i + 1], part[i + 2]) > part[i + 3] + 2) brighter += 1;
+      }
+      const straight = brighter > clear / 100;
+      for (let row = 0; row < at.height && y0 + row < size.height; row++) {
+        for (let col = 0; col < width; col++) {
+          const from = (row * at.width + col) * 4;
+          const to = ((y0 + row) * size.width + x0 + col) * 4;
+          const alpha = part[from + 3] / 255;
+          for (let c = 0; c < 3; c++)
+            pixels[to + c] = Math.min(255, Math.round((straight ? part[from + c] * alpha : part[from + c]) +
+                                                      pixels[to + c] * (1 - alpha)));
+        }
+      }
+    }
+    return nativeImage.createFromBitmap(pixels, { width: size.width, height: size.height, scaleFactor: scale });
+  }
+
+  app.whenReady().then(() => {
+    takeSignals();
+    // the Mac logging out, restarting or shutting down: its quit comes next, and asks
+    // no agents question, so it never holds that up
+    require("electron").powerMonitor.on("shutdown", () => {
+      log({ kind: "quit", stage: "shutdown" });
+      if (quitState === "running") quitStart = "shutdown";
+    });
+    readyAt = Date.now();
+    // Open at Login (C1): the person's own copy turns it on once, at its first launch;
+    // nothing else registers. a launch macOS made at login starts with no window
+    if (turnOnAtFirstLaunch(profile.kind, settings)) {
+      app.setLoginItemSettings({ openAtLogin: true });
+      settings.loginTurnedOn = true;
+      writeSettings(settingsFile, settings);
+      log({ kind: "login-item", event: "on", why: "first-launch" });
+    } else if (!mayRegister(profile.kind)) {
+      log({ kind: "login-item", event: "skipped" });
+    }
+    // a copy facilitator restart opened in place of one that closed for it starts as
+    // the old window was, shown or closed, without making itself the active app
+    const replacedFile = path.join(app.getPath("userData"), "replaced.json");
+    const replaced = replacedLaunch(readOr(replacedFile), Date.now());
+    fs.rmSync(replacedFile, { force: true });
+    if (replaced) log({ kind: "window", event: "replaced", hidden: replaced.hidden });
+    quietStart = !!replaced;
+    startedHidden = openedAtLogin(loginSettingsNow(), process.env, testRun);
+    if (startedHidden) log({ kind: "window", event: "opened-at-login" });
+    startedHidden = startedHidden || !!(replaced && replaced.hidden);
+    if (origin) installPermissions(session.defaultSession, boardOrigin);
+    setMenu(false);
+    boardWindow = new BoardWindow({
+      stateFile: path.join(app.getPath("userData"), "window-state.json"),
+      title: app.name,
+      origin: boardOrigin,
+      log,
+      onFullScreenChange: fullScreen => setMenu(fullScreen),
+      onReopen: () => clock.start("reopen"),
+      firstFullScreen: firstFullScreen(runConfig),
+      background,
+      startHidden: startedHidden,
+      quietFirst: quietStart,
+    });
+    const w = boardWindow.create();
+    if (testRun) w.on("focus", () => { focusSeen.windowFocus += 1; });
+    leave = new LeaveQuestion(w, {
+      log,
+      // a test run is answered through its test channel, never by a sheet
+      answers: testRun ? [] : null,
+      present: () => boardWindow.reopen("leave"),
+      why: leaveWhy,
+      ask: () => quitQuestions(quitStart).leave,
+    });
+    status = new StatusView(w);
+    findBar = new FindBar(w, { log, focus: !background });
+    // the page's Share (the token chart's pop-up) opens the Mac's share menu; a test
+    // run never pops it up
+    share = new Share(w, { folder: path.join(app.getPath("userData"), "shared"), origin: boardOrigin, log,
+                           show: !testRun });
+    terminal = new TerminalPanel(w, {
+      origin: () => origin || "http://127.0.0.1:0",
+      log,
+      stateFile: path.join(app.getPath("userData"), "terminal-state.json"),
+      version: app.getVersion(),
+      focus: !background,
+      // a test run is answered through its test channel, never by a sheet
+      answers: testRun ? [] : null,
+      present: () => boardWindow.reopen("terminal"),
+      contextMenu: wc => attachContextMenu(w, wc),
+      onChange: shown => {
+        terminalShown = shown;
+        setMenu(lastFullScreen);
+      },
+      // a test run may stand in for the Mac's Reduce motion, which it cannot set
+      still: testRun && process.env.FACILITATOR_APP_REDUCE_MOTION === "1",
+    });
+    clock = createClock({
+      frame: () => (boardWindow.alive() && !w.webContents.isDestroyed() ? w.webContents.mainFrame : null),
+      probe: () => usableText,
+      log,
+      onUsable: () => {
+        if (status.state === "starting") status.hide();
+        // focusing the page focuses its window, which can make the app the active one
+        if (w.isVisible() && !background && !quietStart) w.webContents.focus();
+        quietStart = false;
+      },
+      onGiveUp: () => { if (status.state === "starting") status.hide(); },
+    });
+    if (origin) {
+      const openOutside = createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log });
+      wireBoard(w, { origin: boardOrigin, openOutside, log, background });
+      wireDownloads(session.defaultSession, { origin: boardOrigin, openOutside, log,
+                                              folder: process.env.FACILITATOR_APP_DOWNLOAD_DIR || "",
+                                              isBoard: wc => !!wc && wc === w.webContents });
+      wireBoardPage(w);
+    }
+    status.show("starting", "Starting the board").then(() => boardWindow.showFirst());
+    setTimeout(() => boardWindow.showFirst(), SHOW_AFTER_MS);
+    // the menu bar item (C2): the board's mark beside the archive, or the shared build
+    // folder's in a development launch. a test run makes one only when asked, so
+    // agent runs never leave an icon on the menu bar; asked for its menu alone, it
+    // gets that menu with no item, which the test channel reads and clicks
+    if (testRun && process.env.FACILITATOR_APP_TRAY === "menu") {
+      const { BoardTray }: import("./tray").Api = require("./tray");
+      tray = new BoardTray(null);
+      updateTray();
+      log({ kind: "tray", event: "menu-only" });
+    } else if (!testRun || process.env.FACILITATOR_APP_TRAY === "1") {
+      const image = app.isPackaged ? path.join(process.resourcesPath, "trayTemplate.png")
+                                   : path.join(shared, "build", "trayTemplate.png");
+      if (fs.existsSync(image)) {
+        const { BoardTray }: import("./tray").Api = require("./tray");
+        tray = new BoardTray(image);
+        updateTray();
+        log({ kind: "tray", event: "shown" });
+      } else {
+        log({ kind: "tray", event: "no-image", level: "error" });
+      }
+    }
+
+    if (testRun) {
+      const { installTestHooks }: import("./test-hooks").Api = require("./test-hooks");
+      hooks = installTestHooks({
+        profile: profile.dir,
+        log,
+        test: {
+          boardWindow: () => w,
+          statusState: () => status.state,
+          guardPid: () => (guard && guard.alive() ? guard.pid : null),
+          origin: () => origin,
+          background: () => background,
+          focusSeen: () => ({ ...focusSeen }),
+          findBar: () => findBar,
+          terminal: () => terminal,
+          // the share the page asked for last, which a test run notes instead of
+          // popping the menu up
+          share: () => (share ? share.last : null),
+        },
+        actions: {
+          probe: ({ file }) => w.webContents.mainFrame.executeJavaScript(fs.readFileSync(file, "utf8")),
+          "close-window": () => { const t = Date.now(); w.close(); return { ok: true, t }; },
+          reopen: () => { const t = Date.now(); boardWindow.reopen("test"); return { ok: true, t }; },
+          reload: () => { const t = Date.now(); w.webContents.reload(); return { ok: true, t }; },
+          "full-screen": ({ on }) => {
+            const t = Date.now();
+            if (!boardWindow.fullScreen(on, "test")) throw new Error("full screen is not entered in a background run");
+            return { ok: true, t, on };
+          },
+          find: ({ text }) => findBar.measure(text),
+          // the terminal panel as a person drives it: shown or hidden, a key's or a Shell
+          // item's command, words typed into the shown tab, its screen read back, the
+          // panel's height, its green button expanding it or putting it back, a frame of
+          // its opening slide held for a picture, the jobs under the shells, and an
+          // answer for the next question before a job is ended
+          terminal: async ({ op, text, name, answer, height, id, count, on, ms }) => {
+            const t = Date.now();
+            if (op === "open") await terminal.show();
+            else if (op === "hide") terminal.hide();
+            else if (op === "expand") terminal.expand(on);
+            else if (op === "hold") terminal.hold(ms);
+            else if (op === "command") await terminal.command(name);
+            else if (op === "type") return { t, typed: await terminal.pageCall("type", text) };
+            else if (op === "lines") return { t, lines: await terminal.pageCall("lines", { id: id === undefined ? null : id,
+                                                                                            count: count || 40 }) };
+            else if (op === "answer") terminal.answers.push(answer);
+            else if (op === "height") terminal.setHeight(height);
+            else if (op === "jobs") return { t, jobs: terminal.shells.runningJobs() };
+            return { t, ...(await terminal.facts()) };
+          },
+          // an answer for the page's next "Leave site?", which a test run never shows,
+          // and the questions asked so far
+          leave: ({ answer }) => {
+            if (answer) leave.answers.push(answer);
+            return { t: Date.now(), queued: leave.answers.length, count: leave.count, last: leave.last };
+          },
+          // the menu bar item's menu read back, and one of its items clicked through the
+          // menu object; the menu is never popped up
+          tray: ({ click }) => {
+            if (!tray) throw new Error("this run has no menu bar item");
+            if (click) tray.click(click);
+            return { t: Date.now(), items: tray.items() };
+          },
+          // the Open at Login item as the app menu shows it, and what macOS says
+          login: () => ({ t: Date.now(), item: loginItem(loginSettingsNow(), profile.kind), startedHidden,
+                          settings: loginSettingsNow() }),
+          // an answer for the next "Quit Facilitator?" asked while agents listen, and
+          // the one asked last, with whether Don't ask again is kept
+          "quit-question": ({ answer, dontAsk }) => {
+            if (answer) quitAnswers.push({ answer, dontAsk: !!dontAsk });
+            return { t: Date.now(), queued: quitAnswers.length, last: lastQuitQuestion,
+                     askBeforeQuit: settings.askBeforeQuit !== false };
+          },
+          window: ({ op, width, height }) => {
+            const t = Date.now();
+            // show is showInactive: a test never makes the app the active one
+            if (op) ({ minimize: () => w.minimize(), restore: () => w.restore(), hide: () => w.hide(),
+                       show: () => w.showInactive(), size: () => w.setContentSize(width, height) })[op]();
+            return { t, op: op || null, id: Number((/^window:(\d+):/.exec(w.getMediaSourceId()) || [])[1]) || null,
+                     bounds: w.getBounds(), content: w.getContentSize(), min: w.getMinimumSize(),
+                     visible: w.isVisible(), minimized: w.isMinimized(), background, focusSeen: { ...focusSeen },
+                     url: w.webContents.getURL(),
+                     frames: w.webContents.mainFrame.framesInSubtree.slice(1).map(f => f.url) };
+          },
+          quitMenu: () => Menu.sendActionToFirstResponder("terminate:"),
+          // view: find or terminal for that page alone; window for the board's page with
+          // the terminal's shade and the terminal laid over it where they lie, as the
+          // window shows them
+          capture: async ({ path: png, view }) => {
+            const tries = { attempts: 0 };
+            if (view === "window") {
+              const image = await captureOf(w.webContents, tries);
+              const shown = terminal.drawn ? terminal.webContents() : null;
+              const shade = terminal.drawn && terminal.shade ? terminal.shade.webContents : null;
+              const over = [];
+              if (shade) over.push({ image: await captureOf(shade, tries), bounds: terminal.shade.getBounds() });
+              if (shown) over.push({ image: await captureOf(shown, tries), bounds: terminal.view.getBounds() });
+              fs.writeFileSync(png, layOver(image, over, w.getContentSize()[0]).toPNG());
+              return { ok: true, path: png, attempts: tries.attempts, terminal: !!shown, shade: !!shade };
+            }
+            const found = view === "find" ? findBar.webContents() : view === "terminal" ? terminal.webContents() : null;
+            if (view && !found) throw new Error(`the ${view === "find" ? "find field" : "terminal"} is not open`);
+            const image = await captureOf(found || status.webContents() || w.webContents, tries);
+            fs.writeFileSync(png, image.toPNG());
+            return { ok: true, path: png, attempts: tries.attempts };
+          },
+        },
+      });
+    }
+    startBoard();
+  });
+}

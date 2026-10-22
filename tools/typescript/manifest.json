@@ -37,6 +37,10 @@
       "output": "desktop/electron/src/log.js"
     },
     {
+      "source": "desktop/electron/ts/main.ts",
+      "output": "desktop/electron/src/main.js"
+    },
+    {
       "source": "desktop/electron/ts/permissions.ts",
       "output": "desktop/electron/src/permissions.js"
     },
