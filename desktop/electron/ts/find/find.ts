@@ -5,13 +5,13 @@
 (() => {
   const finder = window.facilitatorFind;
   const text = document.getElementById("text") as HTMLInputElement;
-  const count = document.getElementById("count");
-  const ask = forward => finder.find(text.value, forward);
+  const count = document.getElementById("count")!;
+  const ask: (forward: boolean) => void = forward => finder.find(text.value, forward);
   text.addEventListener("input", () => {
     if (!text.value) count.textContent = "";
     ask(true);
   });
-  document.getElementById("bar").addEventListener("submit", event => event.preventDefault());
+  document.getElementById("bar")!.addEventListener("submit", event => event.preventDefault());
   text.addEventListener("keydown", event => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -21,9 +21,9 @@
       finder.close();
     }
   });
-  document.getElementById("next").addEventListener("click", () => ask(true));
-  document.getElementById("previous").addEventListener("click", () => ask(false));
-  document.getElementById("close").addEventListener("click", () => finder.close());
+  document.getElementById("next")!.addEventListener("click", () => ask(true));
+  document.getElementById("previous")!.addEventListener("click", () => ask(false));
+  document.getElementById("close")!.addEventListener("click", () => finder.close());
   finder.onResult(result => {
     if (!text.value) count.textContent = "";
     else if (!result.matches) count.textContent = "No matches";
