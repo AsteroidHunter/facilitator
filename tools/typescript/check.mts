@@ -41,8 +41,11 @@ function buildCheck(): Part {
            problems: got.problems ?? [done.out.trim()], not_yet_converted: got.not_yet_converted };
 }
 
+// every project is checked afresh (--force): typescript 7's build info can keep a
+// file's old result after a declaration file it reads has changed, in either
+// direction, an error long fixed or one not yet seen
 function typeCheck(): Part {
-  const done = run(path.join(BIN, "tsc"), ["-b", "tsconfig.json", "--pretty", "false"]);
+  const done = run(path.join(BIN, "tsc"), ["-b", "--force", "tsconfig.json", "--pretty", "false"]);
   const errors = done.out.split("\n").filter(l => /error TS\d+/.test(l));
   return { part: "tsc -b tsconfig.json", ok: done.status === 0 && errors.length === 0, errors: errors.length,
            first: errors.slice(0, 20), ...(done.status !== 0 && !errors.length ? { out: done.out.trim().slice(0, 2000) } : {}) };
