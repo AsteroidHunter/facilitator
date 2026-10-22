@@ -9,6 +9,10 @@
       "output": "desktop/electron/src/find/find-preload.js"
     },
     {
+      "source": "desktop/electron/ts/find/find.ts",
+      "output": "desktop/electron/src/find/find.js"
+    },
+    {
       "source": "desktop/electron/ts/pure/clock.ts",
       "output": "desktop/electron/src/pure/clock.js"
     },
@@ -95,6 +99,10 @@
     {
       "source": "desktop/electron/ts/status/status-preload.ts",
       "output": "desktop/electron/src/status/status-preload.js"
+    },
+    {
+      "source": "desktop/electron/ts/status/status.ts",
+      "output": "desktop/electron/src/status/status.js"
     },
     {
       "source": "desktop/electron/ts/terminal/shade-preload.ts",

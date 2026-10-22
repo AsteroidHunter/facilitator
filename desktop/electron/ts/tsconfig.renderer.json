@@ -1,0 +1,10 @@
+{
+  "extends": "../../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025", "dom", "dom.iterable"],
+    "module": "preserve",
+    "types": [],
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-renderer.tsbuildinfo"
+  },
+  "include": ["find/find.ts", "status/status.ts", "../../shared/ts/types/bridges.d.ts"]
+}
