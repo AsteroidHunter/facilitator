@@ -16,7 +16,7 @@ function createLog() {
     waiting.push(text);
     if (waiting.length > WAITING_MAX) waiting.shift();
   }
-  log.attach = send => {
+  log.attach = (send) => {
     sink = send;
     while (waiting.length && sink === send) send(waiting.shift());
   };
