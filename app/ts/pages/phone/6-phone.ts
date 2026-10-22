@@ -3300,7 +3300,7 @@ document.addEventListener("keydown", e => {
   new MutationObserver(changes => {
     if (changes.some(change => change.type === "childList" && panes.includes(change.target as Element) ||
         change.type === "attributes" && (change.target === tickets ||
-          /(?:^|\s)on(?:\s|$)/.test(change.oldValue || "") !== change.target.classList.contains("on")))) refresh();
+          /(?:^|\s)on(?:\s|$)/.test(change.oldValue || "") !== (change.target as Element).classList.contains("on")))) refresh();
   }).observe(tickets, { childList: true, subtree: true, attributes: true,
     attributeFilter: ["class"], attributeOldValue: true });
   // the slide has landed, open or shut: the pick goes where it now belongs
