@@ -41,6 +41,10 @@
       "output": "desktop/electron/src/main.js"
     },
     {
+      "source": "desktop/electron/ts/measure/hook.mts",
+      "output": "desktop/electron/measure/hook.mjs"
+    },
+    {
       "source": "desktop/electron/ts/permissions.ts",
       "output": "desktop/electron/src/permissions.js"
     },
@@ -131,6 +135,38 @@
     {
       "source": "desktop/electron/ts/routing-wiring.ts",
       "output": "desktop/electron/src/routing-wiring.js"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/board-data.mts",
+      "output": "desktop/electron/scripts/board-data.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/build.mts",
+      "output": "desktop/electron/scripts/build.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/dev.mts",
+      "output": "desktop/electron/scripts/dev.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/env.mts",
+      "output": "desktop/electron/scripts/env.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/fetch-electron.mts",
+      "output": "desktop/electron/scripts/fetch-electron.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/pty.mts",
+      "output": "desktop/electron/scripts/pty.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/run-tests.mts",
+      "output": "desktop/electron/scripts/run-tests.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/source.mts",
+      "output": "desktop/electron/scripts/source.mjs"
     },
     {
       "source": "desktop/electron/ts/share.ts",

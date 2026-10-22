@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "verbatimModuleSyntax": true,
+    "types": ["node"],
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-scripts.tsbuildinfo"
+  },
+  "include": ["scripts/*.mts", "measure/*.mts", "types/scripts.d.ts"]
+}
