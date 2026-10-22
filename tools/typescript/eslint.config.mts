@@ -30,7 +30,12 @@ export default defineConfig(
       "prefer-const": "off",
     },
   },
-  { files: PAGE_SCRIPTS, rules: { "@typescript-eslint/no-unused-vars": "off" } },
+  { files: PAGE_SCRIPTS, rules: {
+    "@typescript-eslint/no-unused-vars": "off",
+    // style rules only a change to the page code could satisfy: a wrapper that hands
+    // on its arguments (card-report.js's fetch)
+    "prefer-rest-params": "off",
+  } },
   // a global that is a property of the global object is declared with var
   { files: ["**/*.d.ts"], rules: { "no-var": "off" } },
   { files: TESTS, rules: { "@typescript-eslint/no-explicit-any": "off" } },

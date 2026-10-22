@@ -9,6 +9,18 @@
       "output": "app/card-markdown.js"
     },
     {
+      "source": "app/ts/shared/card-report.ts",
+      "output": "app/card-report.js"
+    },
+    {
+      "source": "app/ts/shared/folder-picker.ts",
+      "output": "app/folder-picker.js"
+    },
+    {
+      "source": "app/ts/shared/graph.ts",
+      "output": "app/graph.js"
+    },
+    {
       "source": "app/ts/shared/hover-labels.ts",
       "output": "app/hover-labels.js"
     },
