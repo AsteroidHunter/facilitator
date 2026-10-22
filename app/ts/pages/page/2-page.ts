@@ -1445,7 +1445,7 @@ function poolOf(state){
 
 function carouselRow(state){
   const w = curWs(state);
-  const pool = poolOf(state);
+  let pool = poolOf(state);
   pool = pool.filter(b => b.id !== selectedId);
   const you = pool.filter(b => !b.done && b.ball === "you")
     .sort((a, b) => (b.agentTs || 0) - (a.agentTs || 0));
