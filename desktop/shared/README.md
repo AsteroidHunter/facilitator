@@ -17,11 +17,16 @@ S17, the isolation rules, and the Testing Strategy).
 | `icon/make_icns.py` | builds the app icon from the board's mark into `build/facilitator.icns` |
 | `icon/make_tray.py` | builds the menu bar item's template images from the board's squid into `build/` |
 | `terminal/` | the terminal panel's page: tabs of real shells per project, drawn by xterm.js (`vendor/`), and its key table |
+| `ts/` | the TypeScript the probes, the terminal page and its key table are written in, and the types of what the app's preloads give its pages (`ts/types/bridges.d.ts`) |
 | `write_manifest.py` | writes `MANIFEST.sha256` |
 | `MANIFEST.sha256` | the hash of every file here except `build/`, `__pycache__/` and itself |
 
 Everything here is Python (standard library only) or plain page JavaScript. Nothing
-here changes a product file. `build/` and `__pycache__/` are never committed.
+here changes a product file. `build/` and `__pycache__/` are never committed. The page
+JavaScript (`probes/*.js`, `terminal/keys.js`, `terminal/terminal.js`) is written in
+TypeScript in `ts/`: each file is its source with the types deleted, committed beside
+it as before, so an engine copies and runs it with no build. Edit the source, then
+`node tools/typescript/build.mts` writes the JavaScript (`tools/typescript/README.md`).
 
 ## The board folder (root S2)
 
