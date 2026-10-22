@@ -5,6 +5,10 @@
       "output": "desktop/electron/src/app-settings.js"
     },
     {
+      "source": "desktop/electron/ts/board-window.ts",
+      "output": "desktop/electron/src/board-window.js"
+    },
+    {
       "source": "desktop/electron/ts/board/board-preload.ts",
       "output": "desktop/electron/src/board/board-preload.js"
     },
@@ -121,8 +125,16 @@
       "output": "desktop/electron/src/pure/zoom.js"
     },
     {
+      "source": "desktop/electron/ts/routing-wiring.ts",
+      "output": "desktop/electron/src/routing-wiring.js"
+    },
+    {
       "source": "desktop/electron/ts/share.ts",
       "output": "desktop/electron/src/share.js"
+    },
+    {
+      "source": "desktop/electron/ts/shells.ts",
+      "output": "desktop/electron/src/shells.js"
     },
     {
       "source": "desktop/electron/ts/status-view.ts",
@@ -143,6 +155,10 @@
     {
       "source": "desktop/electron/ts/terminal/terminal-preload.ts",
       "output": "desktop/electron/src/terminal/terminal-preload.js"
+    },
+    {
+      "source": "desktop/electron/ts/test-hooks.ts",
+      "output": "desktop/electron/src/test-hooks.js"
     },
     {
       "source": "desktop/electron/ts/tray.ts",

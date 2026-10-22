@@ -55,4 +55,4 @@ function shellEnv(base: EnvVars | null, { shell, home, user, locale, version }: 
 }
 
 module.exports = { FALLBACK_SHELL, loginShell, shellArgs, shellEnv, langFor } satisfies Api;
-export type Api = { FALLBACK_SHELL: typeof FALLBACK_SHELL; loginShell: typeof loginShell; shellArgs: typeof shellArgs; shellEnv: typeof shellEnv; langFor: typeof langFor };
+export type Api = { FALLBACK_SHELL: typeof FALLBACK_SHELL; loginShell: typeof loginShell; shellArgs: (shell?: string) => string[]; shellEnv: typeof shellEnv; langFor: typeof langFor };
