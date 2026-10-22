@@ -6,6 +6,8 @@
     "moduleResolution": "nodenext",
     "verbatimModuleSyntax": true,
     "types": ["node"],
+    "noImplicitAny": true,
+    "noImplicitThis": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-scripts.tsbuildinfo"
   },
   "include": ["scripts/*.mts", "measure/*.mts", "types/scripts.d.ts"]

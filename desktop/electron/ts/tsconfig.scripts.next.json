@@ -1,8 +1,7 @@
 {
   "extends": "./tsconfig.scripts.json",
   "compilerOptions": {
-    "noImplicitAny": true,
-    "noImplicitThis": true,
+    "strictNullChecks": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-scripts.next.tsbuildinfo"
   }
 }
