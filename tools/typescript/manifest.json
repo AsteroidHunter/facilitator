@@ -1,0 +1,11 @@
+{
+  "outputs": [],
+  "pages": [],
+  "vendored": [
+    "app/cm-markdown.js",
+    "app/graph-force.js",
+    "desktop/shared/terminal/vendor/addon-fit.js",
+    "desktop/shared/terminal/vendor/xterm.js"
+  ],
+  "coverage": "report"
+}

@@ -72,3 +72,5 @@ __pycache__/
 # type checker keeps between runs
 /tools/typescript/node_modules/
 *.tsbuildinfo
+# the build's tests make their scratch pages and sources here, and remove them
+/tools/typescript/.scratch/
