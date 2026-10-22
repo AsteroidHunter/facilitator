@@ -59,7 +59,7 @@ const LANE_SCRIPT = `(() => {
   try { return localStorage.getItem("activeproj"); } catch (e) { return null; }
 })()`;
 
-let ptyModule = null;
+let ptyModule: typeof import("node-pty") | null = null;
 const pty: PtySpawner = { spawn: (...args) => (ptyModule || (ptyModule = require(PTY))).spawn(...args) };
 
 // the Mac's Reduce motion: the panel then opens, closes, expands and comes back
@@ -91,7 +91,7 @@ class TerminalPanel {
   declare following: boolean;
   declare saveTimer: NodeJS.Timeout | null;
   declare fitTimer: NodeJS.Timeout | undefined;
-  declare lastAsk: { why: string; jobs: ShellJobs[]; answer: string; t: number } | null;
+  declare lastAsk: { why: string; jobs: RunningJobs[]; answer: string; t: number } | null;
   declare big: boolean;
   declare move: PanelMove | null;
   declare lastGlass: object | null;
@@ -106,7 +106,7 @@ class TerminalPanel {
   // it is closed; contextMenu(wc): the app's right-click menu; onChange(shown);
   // origin: a function, the board's address now, which a move to another pair changes;
   // still: a test run's stand-in for the Mac's Reduce motion
-  constructor(win, { origin, log, stateFile, version = "", focus = true, answers = null, present = () => {},
+  constructor(win: Electron.BrowserWindow, { origin, log, stateFile, version = "", focus = true, answers = null, present = () => {},
                      contextMenu = () => {}, onChange = () => {}, still = false }: TerminalPanelOptions) {
     Object.assign(this, { win, origin, log, stateFile, focus, answers, present, contextMenu, onChange });
     this.still = () => still || reducedMotion();
@@ -141,7 +141,7 @@ class TerminalPanel {
     // a board page loaded again has lost the glass under the panel
     win.webContents.on("dom-ready", () => { if (this.drawn && this.view) this.glass(this.view.getBounds()); });
 
-    const mine = event => !!this.view && event.sender === this.view.webContents;
+    const mine: (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => boolean = event => !!this.view && event.sender === this.view.webContents;
     ipcMain.handle("facilitator-terminal-start", async (event, request) => {
       if (!mine(event)) throw new Error("only the terminal starts a shell");
       return this.startShell(request || {});
@@ -236,7 +236,7 @@ class TerminalPanel {
   }
 
   // the shade's strength, at once or over ms on ease
-  dim(to, ms = 0) {
+  dim(to: number, ms = 0) {
     this.dimmed = to;
     const wc = this.shade ? this.shade.webContents : null;
     if (wc && !wc.isDestroyed()) wc.send("facilitator-terminal-shade", { to, ms });
@@ -259,7 +259,7 @@ class TerminalPanel {
   }
 
   // the view at its place, and the board's glass under it while it is up
-  place(bounds) {
+  place(bounds: Rect) {
     this.view.setBounds(bounds);
     if (this.drawn) this.glass(bounds);
   }
@@ -267,10 +267,10 @@ class TerminalPanel {
   // the board's page blurs what lies under the panel (board/board-preload.js): the
   // panel's place in the window's points, the card's corner, the page's zoom and, for
   // a fade, the strength it goes to and over how long; or nothing while it is away
-  glass(bounds, fade = {}) {
+  glass(bounds: Rect | null, fade: { opacity?: number; fade?: number } = {}) {
     const wc = this.win.isDestroyed() ? null : this.win.webContents;
     if (!wc || wc.isDestroyed()) return;
-    const at = bounds && this.drawn ? { shown: true, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
+    const at: TerminalGlass = bounds && this.drawn ? { shown: true, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
                                         radius: ROUND, zoom: wc.getZoomFactor(), ...fade }
                                     : { shown: false };
     this.lastGlass = at;
@@ -278,7 +278,7 @@ class TerminalPanel {
   }
 
   // the panel's strength, the page's and the glass's together: at once, or over ms
-  fade(to, ms) {
+  fade(to: number, ms: number) {
     this.send({ type: "command", name: "fade", to, ms });
     if (this.view) this.glass(this.view.getBounds(), { opacity: to, fade: ms });
   }
@@ -303,14 +303,14 @@ class TerminalPanel {
   // the panel holds the shells' size until it lands, so each is resized once. a slide
   // takes the shade with it to dimTo, from the strength it had, at the same point of
   // the curve as the panel's edges. landed runs when it is there
-  moveTo(kind, to, landed, dimTo = null) {
+  moveTo(kind: PanelMove["kind"], to: () => Rect, landed: () => void, dimTo: number | null = null) {
     const spent = this.move && BACK[this.move.kind] === kind ? Date.now() - this.move.t0 : null;
     const from = this.view.getBounds();
     const dimFrom = this.dimmed;
     this.stopMove();
     const sizes = kind === "expand" || kind === "reduce";
     if (sizes) this.send({ type: "command", name: "moving", on: true });
-    const move = this.move = { kind, sizes, t0: Date.now(), duration: BIG_MS * turnShare(spent), timer: null };
+    const move: PanelMove = this.move = { kind, sizes, t0: Date.now(), duration: BIG_MS * turnShare(spent), timer: null };
     const step = () => {
       if (this.move !== move || this.win.isDestroyed() || !this.view) return;
       const p = Math.min(1, (Date.now() - move.t0) / move.duration);
@@ -339,7 +339,7 @@ class TerminalPanel {
   // the green button: the panel expanded to nine tenths of the window's height at its
   // own width, its foot still out of view, or put back to its own height, on the box's
   // zoom; with Reduce motion it does not travel. answers whether it is now expanded
-  expand(on) {
+  expand(on: boolean) {
     if (!this.visible || !this.view || this.win.isDestroyed() || on === this.big) return this.big;
     this.big = on;
     this.send({ type: "command", name: "big", on });
@@ -401,7 +401,7 @@ class TerminalPanel {
       this.stopMove();
       this.fade(0, FADE_MS);
       this.dim(0, FADE_MS);
-      const move = this.move = { kind: "close", sizes: false, t0: Date.now(), timer: null };
+      const move: PanelMove = this.move = { kind: "close", sizes: false, t0: Date.now(), timer: null };
       move.timer = setTimeout(() => {
         if (this.move !== move) return;
         this.move = null;
@@ -454,7 +454,7 @@ class TerminalPanel {
   // the test channel's held frame: the panel where its opening slide has it ms into
   // its time, with the shade as strong as the slide has it then, left there until a
   // fit or a move takes it on
-  hold(ms) {
+  hold(ms: number) {
     if (!this.visible || !this.view || !this.drawn) return;
     this.stopMove();
     const p = Math.max(0, Math.min(1, ms / BIG_MS));
@@ -467,7 +467,7 @@ class TerminalPanel {
   }
 
   // a terminal key or a Shell menu item: the page acts on its active tab
-  command(name) {
+  command(name: string) {
     if (name === "toggle") return this.toggle();
     if (!this.visible) {
       // the menu's New Tab on a hidden panel shows it, with a shell if it has none
@@ -478,7 +478,7 @@ class TerminalPanel {
     return undefined;
   }
 
-  send(message) {
+  send(message: TerminalMessage) {
     const wc = this.webContents();
     if (wc && !wc.isDestroyed()) wc.send("facilitator-terminal", message);
   }
@@ -486,7 +486,7 @@ class TerminalPanel {
   // the board's lanes and their folders, from its own /state: the checkout for the
   // built-in lanes, run.config.json's lanes, and the projects it keeps, with the
   // server a project's folder is on (pure/projects.js)
-  async folders(fresh) {
+  async folders(fresh: boolean): Promise<Lanes> {
     if (this.known && !fresh) return this.known;
     try {
       const got = await fetch(this.origin() + "/state", { signal: AbortSignal.timeout(STATE_WAIT_MS) });
@@ -498,7 +498,7 @@ class TerminalPanel {
     return this.known;
   }
 
-  async project(lane, fresh) {
+  async project(lane: string, fresh: boolean) {
     let known = await this.folders(fresh);
     if (!fresh && !(lane in known.pwds)) known = await this.folders(true);
     return projectFor(known, lane, os.homedir());
@@ -518,7 +518,7 @@ class TerminalPanel {
   // the shown project, sent when it changes (or always, when forced), and the tabs'
   // foreground processes; and the glass under the panel again, for a board page that
   // was zoomed or loaded again meanwhile
-  async follow(force) {
+  async follow(force: boolean) {
     if (this.following) return;
     this.following = true;
     try {
@@ -537,14 +537,14 @@ class TerminalPanel {
     }
   }
 
-  async startShell({ lane, cols, rows }) {
+  async startShell({ lane, cols, rows }: { lane?: string; cols?: number; rows?: number }) {
     const name = typeof lane === "string" && lane ? lane : this.lane || "facilitator";
     const project = await this.project(name, false);
     const started = this.shells.start({ lane: name, folder: project.folder, cols, rows });
     return { id: started.id, lane: started.lane, folder: started.folder, shell: started.shell };
   }
 
-  async closeShell(id) {
+  async closeShell(id: number) {
     if (!this.shells.get(id)) return true;
     const jobs = this.shells.runningJobs([id]);
     if (jobs.length && !(await this.ask("close", jobs))) return false;
@@ -554,7 +554,7 @@ class TerminalPanel {
 
   // Terminal.app's question before a job is ended. a test run answers through the
   // test channel and nothing is shown; with no answer queued, nothing is ended
-  async ask(why, jobs) {
+  async ask(why: string, jobs: RunningJobs[]) {
     const names = describeJobs(jobs, why === "quit");
     let ok;
     if (this.answers) {
@@ -585,7 +585,7 @@ class TerminalPanel {
     return jobs.length ? this.ask("quit", jobs) : true;
   }
 
-  endAll(deadline) {
+  endAll(deadline?: number) {
     return this.shells.endAll(deadline);
   }
 
@@ -595,7 +595,7 @@ class TerminalPanel {
 
   // the top edge dragged: only at the panel's own size, which is what it sets. the
   // height is the part that shows, from the panel's top to the window's foot
-  drag(dy) {
+  drag(dy: number) {
     if (this.win.isDestroyed() || this.big || this.move) return;
     const [, contentHeight] = this.win.getContentSize();
     const now = this.view && this.drawn ? contentHeight - this.view.getBounds().y : panelHeight(this.height, contentHeight);
@@ -603,7 +603,7 @@ class TerminalPanel {
   }
 
   // the panel's own height, kept while it is expanded for when it comes back
-  setHeight(height) {
+  setHeight(height: number) {
     if (this.win.isDestroyed()) return null;
     const [, contentHeight] = this.win.getContentSize();
     this.height = panelHeight(height, contentHeight);
@@ -630,7 +630,7 @@ class TerminalPanel {
     const wc = this.webContents();
     const page = wc && !wc.isDestroyed()
       ? await wc.executeJavaScript("window.facilitatorTerminalPage ? window.facilitatorTerminalPage.state() : null")
-          .catch(() => null)
+          .catch((): null => null)
       : null;
     return { visible: this.visible, bounds: this.view ? this.view.getBounds() : null, height: this.height,
              content: this.win.isDestroyed() ? null : this.win.getContentSize(), lane: this.lane,
@@ -641,7 +641,7 @@ class TerminalPanel {
 
   // a call on the page's test surface (facilitatorTerminalPage), by name, with JSON
   // arguments; only these few, never a script of the caller's own
-  async pageCall(name, arg) {
+  async pageCall(name: string, arg?: unknown) {
     const wc = this.webContents();
     if (!wc || wc.isDestroyed()) throw new Error("the terminal is not open");
     if (!["lines", "type", "selection", "run"].includes(name)) throw new Error("unknown page call");
