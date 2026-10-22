@@ -5,6 +5,10 @@
       "output": "app/board-settings.js"
     },
     {
+      "source": "app/ts/shared/card-logic.ts",
+      "output": "app/card-logic.js"
+    },
+    {
       "source": "app/ts/shared/card-markdown.ts",
       "output": "app/card-markdown.js"
     },
