@@ -47,6 +47,7 @@ source, fails there.
 | `node tools/typescript/build.mts --same-program <source> <commit>:<path>[#<n>]` | for the rare step that had to add parentheses: the source erased and that file are the same program once parentheses are unwrapped, and the lines that differ |
 | `node tools/typescript/check.mts` | the gate: the tools' tests, `build.mts --check`, `tsc -b tsconfig.json` with TypeScript 7, and ESLint, one JSON line each, then `{"ok": true}` |
 | `node tools/typescript/check.mts --report` | a type-aware lint report about promises, for information; it never fails |
+| `node tools/typescript/port.mts --base <commit> --theirs <commit>` | carries the other side's changes to outputs and page scripts into their sources (below) |
 
 ## Where things are
 
@@ -133,3 +134,20 @@ change, the text after it, and the TypeScript source (`git merge-file`), keeping
 change exactly and putting the types back on it. Then `node tools/typescript/build.mts`
 must leave the merged output unchanged: that proves the source erases to exactly the
 change that arrived.
+
+`tools/typescript/port.mts` does the merges:
+
+1. `git merge --no-commit <branch>`, and note the merge base: `git merge-base HEAD <branch>`.
+2. `node tools/typescript/port.mts --base <merge base> --theirs <branch>` merges each
+   changed output, and each changed inline script of a page (matched by its order),
+   into its source, and prints one line per entry: clean or conflicting, and for a
+   clean one whether the source now erases to exactly what arrived. `--dry` writes
+   nothing.
+3. A conflict is a line the other side changed that the source had typed, or one next
+   to it: keep the other side's code exactly, then put the types back on it.
+4. A page whose number of inline scripts changed is named and left alone: map its
+   scripts to their sources by hand, adding or removing region files. A new JavaScript
+   file the other side added gets a source of its own and a manifest entry; an output
+   it removed loses both.
+5. `node tools/typescript/build.mts`, then `node tools/typescript/check.mts`. `git diff`
+   must show no output changed by the build.

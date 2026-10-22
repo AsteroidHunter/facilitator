@@ -1,4 +1,5 @@
-// the static gate, in order: the tools' own tests, the build's check (every output
+// the static gate, in order: the tools' own tests (the eraser's, the build's and the
+// port's), the build's check (every output
 // is its source erased), the type check of every project in the solution with
 // typescript 7 (tsc -b tsconfig.json), and eslint. one JSON line per part, then
 // {"ok": true} only when every part passed; the exit status says the same.
@@ -25,7 +26,8 @@ function run(command: string, args: string[]) {
 }
 
 function tests(): Part {
-  const done = run(process.execPath, ["--test", "--test-reporter=tap", path.join(HERE, "erase.test.mts"), path.join(HERE, "build.test.mts")]);
+  const done = run(process.execPath, ["--test", "--test-reporter=tap", path.join(HERE, "erase.test.mts"), path.join(HERE, "build.test.mts"),
+                                      path.join(HERE, "port.test.mts")]);
   const count = (key: string) => Number((new RegExp(`^# ${key} (\\d+)$`, "m").exec(done.out) ?? [])[1] ?? -1);
   return { part: "tools tests", ok: done.status === 0, pass: count("pass"), fail: count("fail"),
            failed: done.out.split("\n").filter(l => /^\s*not ok/.test(l)).map(l => l.trim()) };
