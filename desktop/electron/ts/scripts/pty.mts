@@ -17,7 +17,7 @@ export function readyPty(arch = process.arch) {
   return helper;
 }
 
-export function stagePty(dest, arch = "arm64") {
+export function stagePty(dest: string, arch = "arm64") {
   const pkg = JSON.parse(fs.readFileSync(path.join(PTY_SOURCE, "package.json"), "utf8"));
   fs.rmSync(dest, { recursive: true, force: true });
   fs.mkdirSync(path.join(dest, "lib"), { recursive: true });

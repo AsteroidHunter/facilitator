@@ -20,23 +20,23 @@ const COMMAND_TIMEOUT_MS = 30000;
 const PROBE_TIMEOUT_MS = 20 * 60 * 1000;
 const POLL_MS = 50;
 
-const sleep = ms => new Promise(done => setTimeout(done, ms));
+const sleep: (ms: number) => Promise<unknown> = ms => new Promise(done => setTimeout(done, ms));
 
-function readJson(file) {
+function readJson(file: string) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { return null; }
 }
 
-function writeJson(file, value) {
+function writeJson(file: string, value: unknown) {
   const tmp = file + ".tmp";
   fs.writeFileSync(tmp, JSON.stringify(value) + "\n");
   fs.renameSync(tmp, file);
 }
 
-function alive(pid) {
+function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
-function checkBundle(bundle) {
+function checkBundle(bundle: string) {
   const b = real(bundle);
   if (!within(b, real(WORKTREE))) throw new Error("the bundle must lie inside this worktree");
   if (b.startsWith("/Applications/") || b.includes("/out/owner/")) throw new Error("never /Applications, never the owner build");
@@ -44,7 +44,7 @@ function checkBundle(bundle) {
   return b;
 }
 
-export function mainExecutable(bundle) {
+export function mainExecutable(bundle: string) {
   const b = real(bundle);
   const got = spawnSync("/usr/bin/plutil", ["-extract", "CFBundleExecutable", "raw", "-o", "-",
     path.join(b, "Contents", "Info.plist")], { encoding: "utf8" });
@@ -64,12 +64,12 @@ function processes() {
   return rows;
 }
 
-function runs(pid, exe) {
+function runs(pid: number, exe: string) {
   const row = processes().find(r => r.pid === pid);
   return !!row && row.args.startsWith(exe);
 }
 
-export function launch({ bundle, envFile, profile, appDir }) {
+export function launch({ bundle, envFile, profile, appDir }: { bundle: string; envFile: string; profile: string; appDir?: string }) {
   const env = readJson(envFile);
   if (!env) throw new Error("the env file cannot be read");
   if (!profile || real(env.FACILITATOR_APP_PROFILE || "") !== real(profile))
@@ -85,7 +85,7 @@ export function launch({ bundle, envFile, profile, appDir }) {
   const earlier = readJson(stateFile);
   if (earlier && alive(earlier.pid) && runs(earlier.pid, mainExecutable(earlier.bundle)))
     throw new Error("an app the hook launched on this profile still runs");
-  const args = dev ? [path.resolve(WORKTREE, appDir)] : [];
+  const args = dev ? [path.resolve(WORKTREE, appDir!)] : [];
   const t0 = Date.now();
   const child = spawn(exe, args, { env, detached: true, stdio: "ignore" });
   child.unref();
@@ -104,7 +104,7 @@ export function pids({ bundle, profile }: { bundle: string; profile: string; sin
   const main = rows.find(r => r.pid === instance.pid && r.args.startsWith(b + "/Contents/MacOS/"));
   if (!main) throw new Error("the recorded app is not running this bundle");
   const out = [];
-  const name = row => {
+  const name: (row: { args: string }) => string = row => {
     const exe = row.args.split(" --")[0];
     const type = /--type=(\S+)/.exec(row.args);
     return path.basename(exe) + (type ? ` --type=${type[1]}` : "");
@@ -125,7 +125,7 @@ export function pids({ bundle, profile }: { bundle: string; profile: string; sin
 }
 
 // one command through the app's test channel; its answer's value
-export async function command(profile, body, timeoutMs = COMMAND_TIMEOUT_MS) {
+export async function command(profile: string, body: { do: string; [field: string]: unknown }, timeoutMs = COMMAND_TIMEOUT_MS) {
   const dir = path.join(profile, "commands");
   if (!fs.existsSync(dir)) throw new Error("the app's test channel is not there");
   const name = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}.json`;
@@ -151,7 +151,7 @@ export async function command(profile, body, timeoutMs = COMMAND_TIMEOUT_MS) {
 // the event a dock click sends: open -g -a on the running test build, which electron
 // receives as activate, without making it the active app (-g). refused for a
 // development launch, whose Electron.app identifier other programs share
-export async function reopen({ profile, bundle }) {
+export async function reopen({ profile, bundle }: { profile: string; bundle?: string }) {
   const state = readJson(path.join(profile, "hook-state.json"));
   const instance = readJson(path.join(profile, "app-instance.json"));
   const b = real(bundle || (state && state.bundle) || "");
@@ -174,7 +174,7 @@ export async function reopen({ profile, bundle }) {
   return { ok: true, t };
 }
 
-export function kill({ profile }) {
+export function kill({ profile }: { profile: string }) {
   const state = readJson(path.join(profile, "hook-state.json"));
   if (!state) throw new Error("the hook launched nothing on this profile");
   if (!runs(state.pid, mainExecutable(state.bundle))) throw new Error("the launched pid no longer runs the bundle");
@@ -183,7 +183,7 @@ export function kill({ profile }) {
   return { ok: true, t };
 }
 
-function parse(argv) {
+function parse(argv: string[]) {
   const out: HookArgs = { verb: argv[0], rest: [] };
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
@@ -193,13 +193,13 @@ function parse(argv) {
   return out;
 }
 
-export async function main(argv) {
+export async function main(argv: string[]) {
   const a = parse(argv);
   if (!a.profile) throw new Error("--profile is required");
   const profile = path.resolve(a.profile);
   switch (a.verb) {
-    case "launch": return launch({ bundle: a.bundle, envFile: a["env-file"], profile, appDir: a["app-dir"] });
-    case "pids": return pids({ bundle: a.bundle, profile, since: Number(a.since || 0) });
+    case "launch": return launch({ bundle: a.bundle!, envFile: a["env-file"]!, profile, appDir: a["app-dir"] });
+    case "pids": return pids({ bundle: a.bundle!, profile, since: Number(a.since || 0) });
     case "probe": {
       const file = path.resolve(a.rest[0] || "");
       if (!fs.existsSync(file)) throw new Error("no such probe file");

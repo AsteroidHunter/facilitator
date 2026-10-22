@@ -44,3 +44,17 @@ interface HookArgs {
   "app-dir"?: string;
   [option: string]: string | string[] | undefined;
 }
+
+// the fuses a build sets (build.mjs, fuseConfig): every one named, so each is also
+// read back by its place in the wire
+type FuseWanted = import("@electron/fuses").FuseConfig & Record<number, boolean>;
+// the fuse wire as read back from a built app (build.mjs, check): each fuse's byte by
+// its place, 49 ("1") on and 48 ("0") off
+type FuseWire = Record<number, number | undefined>;
+
+// how the app a development launch started ended (dev.mjs)
+interface ChildExit {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  ms: number;
+}

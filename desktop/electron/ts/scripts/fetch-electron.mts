@@ -16,8 +16,8 @@ if (install.status !== 0) {
 }
 const version = spawnSync(process.execPath, [path.join(pkg, "cli.js"), "--version"],
   { cwd: PROJECT, env: childEnv(), encoding: "utf8" });
-const zips = [];
-const walk = dir => {
+const zips: string[] = [];
+const walk: (dir: string) => void = dir => {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) walk(full);

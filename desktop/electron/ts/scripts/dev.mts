@@ -19,17 +19,17 @@ const at = argv.indexOf("--seconds");
 const seconds = at >= 0 ? Number(argv[at + 1]) : 60;
 
 // the owner build's profile folder, before and after (E17's isolation check)
-const ownerProfile = { before: ownerProfileExists(), after: null };
+const ownerProfile: { before: boolean; after: boolean | null } = { before: ownerProfileExists(), after: null };
 const info = makeFixture();
 const env = { ...info.env };
 if (noProfile) delete env.FACILITATOR_APP_PROFILE;
-let status = null;
+let status: ChildExit | null = null;
 try {
   checkLaunch({ env, executable: DEV_EXECUTABLE, allowNoProfile: noProfile });
   const child = spawn(DEV_EXECUTABLE, [PROJECT], { env: { ...env, electron_config_cache: CACHE },
                                                     stdio: ["ignore", "inherit", "inherit"] });
   const began = Date.now();
-  status = await new Promise(resolve => {
+  status = await new Promise<ChildExit>(resolve => {
     const timer = setTimeout(() => { child.kill("SIGTERM"); }, seconds * 1000);
     child.on("exit", (code, signal) => { clearTimeout(timer); resolve({ code, signal, ms: Date.now() - began }); });
   });

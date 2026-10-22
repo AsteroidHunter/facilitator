@@ -16,15 +16,15 @@ export const BOARD_DATA = ["state.json", "transcript.jsonl", "settings.json", "p
 // refuse anywhere but in a folder named remote
 export const REMOTE_DATA = ["servers.json", "keys.json"];
 
-function isBoardData(name, parent) {
+function isBoardData(name: string, parent: string) {
   return BOARD_DATA.includes(name) || /^usage-.*\.json$/.test(name) || name === "uploads" ||
          (parent === "remote" && REMOTE_DATA.includes(name));
 }
 
 // every file or folder under dir the board would have written, relative to dir
-export function boardDataIn(dir) {
-  const found = [];
-  const walk = here => {
+export function boardDataIn(dir: string) {
+  const found: string[] = [];
+  const walk: (here: string) => void = here => {
     for (const entry of fs.readdirSync(here, { withFileTypes: true })) {
       const full = path.join(here, entry.name);
       if (isBoardData(entry.name, path.basename(here))) found.push(path.relative(dir, full));

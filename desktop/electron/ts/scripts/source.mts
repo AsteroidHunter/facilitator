@@ -34,12 +34,12 @@ export const SOURCE = [
 ];
 const PACKAGES = "desktop/electron/package-lock.json";
 
-function sha256(buf) {
+function sha256(buf: Buffer) {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
 // every file under a name, relative and sorted; hidden names and caches left out
-function filesUnder(root, rel) {
+function filesUnder(root: string, rel: string): string[] {
   const full = path.join(root, rel);
   let stat;
   try { stat = fs.statSync(full); } catch (e) { return [rel]; }   // a missing file counts as "-"

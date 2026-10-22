@@ -73,7 +73,7 @@ const FUSE_NAMES = ["RunAsNode", "EnableCookieEncryption", "EnableNodeOptionsEnv
   "EnableNodeCliInspectArguments", "EnableEmbeddedAsarIntegrityValidation", "OnlyLoadAppFromAsar",
   "LoadBrowserProcessSpecificV8Snapshot", "GrantFileProtocolExtraPrivileges", "WasmTrapHandlers"];
 
-function fuseConfig(inspect) {
+function fuseConfig(inspect: boolean): FuseWanted {
   return {
     version: FuseVersion.V1,
     strictlyRequireAllFuses: true,
@@ -90,21 +90,21 @@ function fuseConfig(inspect) {
   };
 }
 
-function run(cmd, args) {
+function run(cmd: string, args: string[]) {
   const got = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return { status: got.status, out: (got.stdout || "") + (got.stderr || "") };
 }
 
-function say(step, value) {
+function say(step: string, value: object) {
   console.log(JSON.stringify({ step, ...value }));
 }
 
-function plist(app, key, file = path.join(app, "Contents", "Info.plist")) {
+function plist(app: string, key: string, file = path.join(app, "Contents", "Info.plist")) {
   const got = run("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", file]);
   return got.status === 0 ? got.out.trim() : null;
 }
 
-function sign(app) {
+function sign(app: string) {
   const identity = SIGN_IDENTITY || "-";
   const signed = run("/usr/bin/codesign", ["--force", "--deep", "--sign", identity, app]);
   say(`codesign --force --deep --sign ${SIGN_IDENTITY ? "<FACILITATOR_SIGN_IDENTITY>" : "-"}`,
@@ -113,7 +113,7 @@ function sign(app) {
                                                          : "the ad hoc signature failed");
 }
 
-async function check(app, inspect) {
+async function check(app: string, inspect: boolean) {
   const results: Record<string, boolean> = {};
   const verify = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
   results.verify = verify.status === 0;
@@ -131,8 +131,8 @@ async function check(app, inspect) {
   results.noQuarantine = !attrs.out.includes("com.apple.quarantine");
   say("xattr -lr", { status: attrs.status, quarantine: !results.noQuarantine,
                      attributes: [...new Set((attrs.out.match(/com\.apple\.[a-zA-Z.]+/g) || []))] });
-  const wire = await getCurrentFuseWire(app);
-  const fuses = {};
+  const wire: FuseWire = await getCurrentFuseWire(app);
+  const fuses: Record<string, string> = {};
   const want = fuseConfig(inspect);
   let fusesOk = true;
   for (let i = 0; i < FUSE_NAMES.length; i++) {
@@ -202,14 +202,14 @@ async function check(app, inspect) {
   return { ok, results, baked };
 }
 
-function sha256(buf) {
+function sha256(buf: Buffer) {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
 // every file of a bundle, relative, with its hash (a link by its target)
-function inventory(app) {
-  const out = new Map();
-  const walk = dir => {
+function inventory(app: string) {
+  const out: Map<string, string> = new Map();
+  const walk: (dir: string) => void = dir => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       const rel = path.relative(app, full);
@@ -288,12 +288,12 @@ async function buildTest() {
 }
 
 // --checkout <folder> and --install <folder> after "owner"
-function ownerOptions(argv) {
-  const at = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
+function ownerOptions(argv: string[]) {
+  const at: (name: string) => string | undefined = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
   const checkout = path.resolve(at("--checkout") || OWNER_CHECKOUT);
   if (!fs.existsSync(path.join(checkout, "app", "facilitator")))
     throw new Error("--checkout must name a board's checkout (a folder with app/facilitator)");
-  const install = at("--install") === undefined ? null : path.resolve(at("--install"));
+  const install = at("--install") === undefined ? null : path.resolve(at("--install")!);
   return { checkout: fs.realpathSync(checkout), install };
 }
 
@@ -302,11 +302,11 @@ function ownerOptions(argv) {
 // whole with ditto beside the installed one (.Facilitator.app.new, which is no
 // bundle) and compares it file by file; switch, once nothing runs from the installed
 // copy, renames it aside, renames the staged one into its place and removes the old
-const installedIn = folder => path.join(folder, `${NAME}.app`);
-const stagedIn = folder => path.join(folder, `.${NAME}.app.new`);
-const runningFrom = target => run("/usr/bin/pgrep", ["-f", path.join(target, "Contents", "MacOS") + "/"]).status === 0;
+const installedIn: (folder: string) => string = folder => path.join(folder, `${NAME}.app`);
+const stagedIn: (folder: string) => string = folder => path.join(folder, `.${NAME}.app.new`);
+const runningFrom: (target: string) => boolean = target => run("/usr/bin/pgrep", ["-f", path.join(target, "Contents", "MacOS") + "/"]).status === 0;
 
-function stage(folder) {
+function stage(folder: string) {
   if (!fs.existsSync(OWNER_CHECKED)) throw new Error("build and check the owner copy first");
   const staged = stagedIn(folder);
   fs.mkdirSync(folder, { recursive: true });
@@ -327,7 +327,7 @@ function stage(folder) {
 
 // a copy that has just quit can leave a helper behind for a moment, so the check
 // that nothing runs from the installed copy waits a few seconds before it refuses
-async function switchIn(folder) {
+async function switchIn(folder: string) {
   const target = installedIn(folder);
   const staged = stagedIn(folder);
   if (!fs.existsSync(staged)) throw new Error("nothing is staged in " + folder);
@@ -347,13 +347,13 @@ async function switchIn(folder) {
   return target;
 }
 
-async function install(folder) {
+async function install(folder: string) {
   if (runningFrom(installedIn(folder))) throw new Error(`${NAME} is running from ${folder}; quit it first`);
   stage(folder);
   return switchIn(folder);
 }
 
-async function buildOwner(argv) {
+async function buildOwner(argv: string[]) {
   if (!fs.existsSync(CHECKED)) throw new Error("build and check the test build first");
   const options = ownerOptions(argv);
   fs.rmSync(path.join(OUT, "owner"), { recursive: true, force: true });
