@@ -8,6 +8,8 @@
       "@xterm/xterm": ["../../../tools/typescript/node_modules/@xterm/xterm"],
       "@xterm/addon-fit": ["../../../tools/typescript/node_modules/@xterm/addon-fit"]
     },
+    "noImplicitAny": true,
+    "noImplicitThis": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/shared-terminal.tsbuildinfo"
   },
   "include": ["terminal/keys.ts", "terminal/terminal.ts", "types/xterm.d.ts", "types/umd.d.ts", "types/bridges.d.ts",

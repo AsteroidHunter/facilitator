@@ -4,6 +4,8 @@
     "lib": ["es2025", "dom", "dom.iterable"],
     "module": "preserve",
     "types": [],
+    "noImplicitAny": true,
+    "noImplicitThis": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/shared-probes.tsbuildinfo"
   },
   "include": ["probes/*.ts", "types/page.d.ts"]
