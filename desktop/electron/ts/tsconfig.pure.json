@@ -7,6 +7,8 @@
     "moduleDetection": "force",
     "verbatimModuleSyntax": true,
     "types": ["node"],
+    "noImplicitAny": true,
+    "noImplicitThis": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-pure.tsbuildinfo"
   },
   "include": ["pure/*.ts", "types/app.d.ts"]
