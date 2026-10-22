@@ -1,6 +1,9 @@
 {
   "files": [],
   "references": [
-    { "path": "./types" }
+    { "path": "./types" },
+    { "path": "./shared" },
+    { "path": "./workers/board" },
+    { "path": "./workers/phone" }
   ]
 }

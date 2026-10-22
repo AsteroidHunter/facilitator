@@ -1,6 +1,38 @@
 {
   "outputs": [
     {
+      "source": "app/ts/shared/board-settings.ts",
+      "output": "app/board-settings.js"
+    },
+    {
+      "source": "app/ts/shared/card-markdown.ts",
+      "output": "app/card-markdown.js"
+    },
+    {
+      "source": "app/ts/shared/hover-labels.ts",
+      "output": "app/hover-labels.js"
+    },
+    {
+      "source": "app/ts/shared/m-splash.ts",
+      "output": "app/m-splash.js"
+    },
+    {
+      "source": "app/ts/shared/mac-phone-view.ts",
+      "output": "app/mac-phone-view.js"
+    },
+    {
+      "source": "app/ts/shared/magic-box.ts",
+      "output": "app/magic-box.js"
+    },
+    {
+      "source": "app/ts/workers/m-sw.ts",
+      "output": "app/m-sw.js"
+    },
+    {
+      "source": "app/ts/workers/sw.ts",
+      "output": "app/sw.js"
+    },
+    {
       "source": "desktop/electron/ts/app-settings.ts",
       "output": "desktop/electron/src/app-settings.js"
     },

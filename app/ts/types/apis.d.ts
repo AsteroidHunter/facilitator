@@ -74,7 +74,7 @@ interface HoverLabelSpot {
   top: number;
   w: number;
   h: number;
-  side: "above" | "below";
+  side: string;
   px: number;
 }
 interface HoverLabelsApi {
