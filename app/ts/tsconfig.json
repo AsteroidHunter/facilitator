@@ -6,6 +6,7 @@
     { "path": "./workers/board" },
     { "path": "./workers/phone" },
     { "path": "./pages/gate" },
-    { "path": "./pages/page" }
+    { "path": "./pages/page" },
+    { "path": "./pages/onboarding" }
   ]
 }
