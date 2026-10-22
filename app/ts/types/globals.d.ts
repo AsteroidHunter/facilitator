@@ -1,0 +1,50 @@
+// what the server writes in front of a script it serves, what the pages hang on
+// window and read off it, and the browsers' own extras the pages ask about. the
+// globals each page module sets are in modules/, one file per module, so a page's
+// project names exactly the modules the page loads. pages only, global, types only
+
+// written in front of board-settings.js (_get_board_settings_js): the board's
+// settings, the background colour the board starts from and, while no profile is
+// kept, that the onboarding is up
+declare var BOARD_SETTINGS: SettingsAnswer | undefined;
+declare var BOARD_BGCOLOR_DEFAULT: string | undefined;
+declare var BOARD_ONBOARDING: boolean | undefined;
+// written in front of compose-format.js (_get_compose_format): the board's choice
+// for formatting while typing
+declare var COMPOSE_FORMAT_DEFAULT: boolean | undefined;
+
+// the board's settings store, on a page the server wrote them in front of
+// board-settings.js for (index.html, page.html); a page without one keeps its
+// settings in its browser's own storage
+declare var boardSettings: BoardSettingsStore | undefined;
+
+interface Window {
+  // card-logic.js's page guard is on (installCardPageGuard)
+  cardPageGuardInstalled?: boolean;
+  // the page hands its keys to the folder picker while it is open (card-logic.js,
+  // page.html)
+  folderPickerKeys?: boolean;
+  // card-logic.js's way to let one download link past its link guard
+  clickDownload?: (link: HTMLAnchorElement) => void;
+  // hover-labels.js has put its listeners on this window
+  hoverLabelsInstalled?: boolean;
+  // the phone's web font sheets, each settled when it has landed or failed (m.html)
+  webFontSheets?: Promise<unknown[]>;
+  // the phone page inside the Mac's narrow view is not the one on show
+  macPhoneInactive?: boolean;
+  // the Mac board's host of its narrow view, and the project the board is locked
+  // to (index.html)
+  macPhoneHost?: PhoneViewHost;
+  macPhoneProject?: string | null;
+  // the onboarding's answers, held until they are saved (onboarding.html)
+  onboardingProfile?: { name: string | null; email: string | null; work: string | null; timeZone: string | null };
+  // safari's own name for the audio context, before it had the standard one
+  webkitAudioContext?: typeof AudioContext;
+}
+
+interface Navigator {
+  // safari's: the page runs from the home screen
+  standalone?: boolean;
+  // chromium's client hints, where the browser has them
+  userAgentData?: { platform?: string; mobile?: boolean; brands?: { brand: string; version: string }[] };
+}

@@ -1,0 +1,16 @@
+{
+  "extends": "../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025", "dom", "dom.iterable"],
+    "module": "preserve",
+    "types": [],
+    "paths": {
+      "@codemirror/*": ["../../tools/typescript/node_modules/@codemirror/*"],
+      "codemirror-live-markdown": ["../../tools/typescript/node_modules/codemirror-live-markdown"],
+      "d3-dispatch": ["../../tools/typescript/node_modules/@types/d3-dispatch"],
+      "d3-quadtree": ["../../tools/typescript/node_modules/@types/d3-quadtree"],
+      "d3-timer": ["../../tools/typescript/node_modules/@types/d3-timer"],
+      "d3-force": ["../../tools/typescript/node_modules/@types/d3-force"]
+    }
+  }
+}

@@ -3,6 +3,7 @@
   "references": [
     { "path": "tools/typescript" },
     { "path": "app/tests" },
+    { "path": "app/ts" },
     { "path": "desktop/electron/ts" },
     { "path": "desktop/shared/ts" }
   ]
