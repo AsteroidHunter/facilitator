@@ -24,9 +24,9 @@ const { contextBridge, ipcRenderer }: typeof import("electron/renderer") = requi
 const GLASS = { blur: "blur(15px) saturate(180%)",
                 shadow: "0 1px 2px -1px rgba(0,0,0,.18), 0 1px 3px rgba(0,0,0,.07), 0 8px 20px rgba(0,0,0,.06)" };
 const CLEAR = "(prefers-reduced-transparency: reduce)";
-let piece = null;
-let last = null;
-function terminalGlass(at) {
+let piece: HTMLElement | null = null;
+let last: TerminalGlass | null = null;
+function terminalGlass(at: TerminalGlass | null) {
   last = at;
   if (!at || !at.shown) {
     if (piece) Object.assign(piece.style, { display: "none", transition: "none", opacity: "1" });
@@ -49,7 +49,7 @@ function terminalGlass(at) {
   });
   if (typeof at.opacity === "number") {
     void piece.offsetWidth;   // the strength it has now is where a fade sets off from
-    piece.style.transition = at.fade > 0 ? `opacity ${at.fade}ms ease` : "none";
+    piece.style.transition = at.fade! > 0 ? `opacity ${at.fade}ms ease` : "none";
     piece.style.opacity = String(at.opacity);
   }
 }
@@ -65,7 +65,7 @@ contextBridge.executeInMainWorld({
     const MOST_FILES = 10;
     const MOST_BYTES = 50 * 1024 * 1024;
     // the pictures of a share's data, or null when it holds anything else
-    const pictures = data => {
+    const pictures: (data: ShareData | undefined) => File[] | null = data => {
       if (!data || typeof data !== "object" || data.text !== undefined || data.url !== undefined) return null;
       const files = Array.isArray(data.files) ? data.files : null;
       if (!files || !files.length || files.length > MOST_FILES) return null;
@@ -77,10 +77,10 @@ contextBridge.executeInMainWorld({
       return total <= MOST_BYTES ? files : null;
     };
     let sharing = false;
-    function canShare(data) {
+    function canShare(data?: ShareData) {
       return !!pictures(data);
     }
-    async function share(data) {
+    async function share(data?: ShareData) {
       const files = pictures(data);
       if (!files) throw new TypeError("Failed to execute 'share' on 'Navigator': only pictures can be shared.");
       if (!navigator.userActivation || !navigator.userActivation.isActive)
@@ -99,4 +99,4 @@ contextBridge.executeInMainWorld({
     for (const [name, value] of [["canShare", canShare], ["share", share]] as const)
       Object.defineProperty(Navigator.prototype, name, { value, writable: true, configurable: true, enumerable: true });
   },
-});
+} satisfies ShareScript);

@@ -46,6 +46,27 @@ interface FacilitatorTerminal {
   on: (listen: (message: TerminalMessage) => void) => void;
 }
 
+// where the board's page draws the terminal's glass (board/board-preload.js), as the
+// main process tells it (terminal-panel.js): the panel's place in the window's points,
+// its corner and the page's zoom, and for a fade the strength it goes to over fade ms
+// (the two always together); or nothing shown while the panel is away
+type TerminalGlass = ({ shown: false } | { shown: true; x: number; y: number; width: number; height: number; radius: number; zoom: number }) &
+  { opacity?: number; fade?: number };
+
+// what the board's page sends the app to share: pictures, read into bytes
+// (board/board-preload.js, pure/share.js)
+interface ShareRequest {
+  files: { name: string; type: string; bytes: Uint8Array }[];
+}
+// the board preload's way to the app's share menu, from the page's own world
+type ShareSend = (request: ShareRequest) => Promise<unknown>;
+// the script the board preload runs in the page's own world: it is given the way to
+// the share menu, and puts navigator.share and navigator.canShare on the page
+interface ShareScript {
+  args: [ShareSend];
+  func: (send: ShareSend) => void;
+}
+
 // a key event in either shape keys.js reads: a page's KeyboardEvent (metaKey, ctrlKey)
 // or electron's before-input-event input (meta, control)
 interface TerminalKeyEvent {
