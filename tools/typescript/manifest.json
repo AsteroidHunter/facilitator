@@ -149,6 +149,10 @@
       "output": "desktop/electron/src/status/status.js"
     },
     {
+      "source": "desktop/electron/ts/terminal-panel.ts",
+      "output": "desktop/electron/src/terminal-panel.js"
+    },
+    {
       "source": "desktop/electron/ts/terminal/shade-preload.ts",
       "output": "desktop/electron/src/terminal/shade-preload.js"
     },
