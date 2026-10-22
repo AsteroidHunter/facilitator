@@ -1,8 +1,16 @@
 {
   "outputs": [
     {
+      "source": "desktop/electron/ts/app-settings.ts",
+      "output": "desktop/electron/src/app-settings.js"
+    },
+    {
       "source": "desktop/electron/ts/board/board-preload.ts",
       "output": "desktop/electron/src/board/board-preload.js"
+    },
+    {
+      "source": "desktop/electron/ts/find-bar.ts",
+      "output": "desktop/electron/src/find-bar.js"
     },
     {
       "source": "desktop/electron/ts/find/find-preload.ts",
@@ -11,6 +19,22 @@
     {
       "source": "desktop/electron/ts/find/find.ts",
       "output": "desktop/electron/src/find/find.js"
+    },
+    {
+      "source": "desktop/electron/ts/guard.ts",
+      "output": "desktop/electron/src/guard.js"
+    },
+    {
+      "source": "desktop/electron/ts/leave-question.ts",
+      "output": "desktop/electron/src/leave-question.js"
+    },
+    {
+      "source": "desktop/electron/ts/log.ts",
+      "output": "desktop/electron/src/log.js"
+    },
+    {
+      "source": "desktop/electron/ts/permissions.ts",
+      "output": "desktop/electron/src/permissions.js"
     },
     {
       "source": "desktop/electron/ts/pure/clock.ts",
@@ -97,6 +121,14 @@
       "output": "desktop/electron/src/pure/zoom.js"
     },
     {
+      "source": "desktop/electron/ts/share.ts",
+      "output": "desktop/electron/src/share.js"
+    },
+    {
+      "source": "desktop/electron/ts/status-view.ts",
+      "output": "desktop/electron/src/status-view.js"
+    },
+    {
       "source": "desktop/electron/ts/status/status-preload.ts",
       "output": "desktop/electron/src/status/status-preload.js"
     },
@@ -111,6 +143,14 @@
     {
       "source": "desktop/electron/ts/terminal/terminal-preload.ts",
       "output": "desktop/electron/src/terminal/terminal-preload.js"
+    },
+    {
+      "source": "desktop/electron/ts/tray.ts",
+      "output": "desktop/electron/src/tray.js"
+    },
+    {
+      "source": "desktop/electron/ts/usable.ts",
+      "output": "desktop/electron/src/usable.js"
     }
   ],
   "pages": [],

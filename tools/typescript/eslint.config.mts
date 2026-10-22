@@ -29,5 +29,7 @@ export default defineConfig(
     },
   },
   { files: PAGE_SCRIPTS, rules: { "@typescript-eslint/no-unused-vars": "off" } },
+  // a global that is a property of the global object is declared with var
+  { files: ["**/*.d.ts"], rules: { "no-var": "off" } },
   { files: TESTS, rules: { "@typescript-eslint/no-explicit-any": "off" } },
 );

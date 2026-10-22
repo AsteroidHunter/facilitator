@@ -1,0 +1,82 @@
+// the status view (root S2, S7): a separate small page laid over the board window's
+// content, on the board's paper, saying "Starting the board" until the board is
+// usable, or showing a refusal with Try again. over a board that has loaded once it
+// shows without unloading it, so nothing on the page is lost. its renderer is closed
+// whenever the view goes, so it costs nothing once the board is up
+const path: typeof import("node:path") = require("node:path");
+const { WebContentsView, app, ipcMain }: typeof import("electron") = require("electron");
+const { PAPER }: import("./pure/window-options").Api = require("./pure/window-options");
+
+// a packaged app keeps the page beside app.asar: with the file protocol's extra
+// privileges fused off, chromium's own file loader reads file:// pages, and it cannot
+// look inside the archive. the preload is read by electron itself, from the archive
+const PAGE = app.isPackaged ? path.join(process.resourcesPath, "status.html")
+                            : path.join(__dirname, "status", "status.html");
+const PRELOAD = path.join(__dirname, "status", "status-preload.js");
+
+class StatusView {
+  declare win: Electron.BrowserWindow;
+  declare view: Electron.WebContentsView | null;
+  declare state: "none" | "starting" | "error";
+  declare onRetry: (() => void) | null;
+  declare fit: () => void;
+  constructor(win) {
+    this.win = win;
+    this.view = null;
+    this.state = "none";
+    this.onRetry = null;
+    this.fit = () => this._fit();
+    win.on("resize", this.fit);
+    ipcMain.on("facilitator-status-retry", event => {
+      if (this.view && event.sender === this.view.webContents && this.state === "error" && this.onRetry) {
+        const retry = this.onRetry;
+        this.show("starting", "Starting the board");
+        retry();
+      }
+    });
+  }
+
+  _fit() {
+    if (!this.view || this.win.isDestroyed()) return;
+    const [width, height] = this.win.getContentSize();
+    this.view.setBounds({ x: 0, y: 0, width, height });
+  }
+
+  // state is starting or error; button is the error's button words (Try again, or
+  // Start the board for a board someone stopped); the promise settles once the page
+  // has loaded
+  show(state, text, onRetry = null, button = "Try again") {
+    this.state = state;
+    this.onRetry = state === "error" ? onRetry : null;
+    if (!this.view) {
+      this.view = new WebContentsView({
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: PRELOAD,
+                          spellcheck: false },
+      });
+      this.view.setBackgroundColor(PAPER);
+      const wc = this.view.webContents;
+      wc.setWindowOpenHandler(() => ({ action: "deny" }));
+      wc.on("will-navigate", event => event.preventDefault());
+      this.win.contentView.addChildView(this.view);
+      this._fit();
+    }
+    return this.view.webContents.loadFile(PAGE, { query: { state, text, button } }).catch(() => {});
+  }
+
+  hide() {
+    this.state = "none";
+    this.onRetry = null;
+    const view = this.view;
+    if (!view) return;
+    this.view = null;
+    try { this.win.contentView.removeChildView(view); } catch (e) { /* the window is gone */ }
+    try { view.webContents.close(); } catch (e) { /* already closed */ }
+  }
+
+  webContents() {
+    return this.view ? this.view.webContents : null;
+  }
+}
+
+module.exports = { StatusView } satisfies Api;
+export type Api = { StatusView: typeof StatusView };

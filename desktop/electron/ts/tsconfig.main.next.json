@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.main.json",
+  "compilerOptions": {
+    "noImplicitAny": true,
+    "noImplicitThis": true,
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-main.next.tsbuildinfo"
+  }
+}

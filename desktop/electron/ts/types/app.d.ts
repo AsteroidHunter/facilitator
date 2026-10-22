@@ -1,4 +1,5 @@
-// shapes shared by the app's main-process modules (global, types only)
+// shapes the app's main-process modules share, the pure ones (pure/*.js) and the
+// ones that use them (global, types only)
 
 // a rectangle in points: a window's bounds, a display's work area
 interface Rect {
@@ -18,44 +19,45 @@ interface Size {
 type CubicBezier = [x1: number, y1: number, x2: number, y2: number];
 
 // json as it is parsed, before the code that reads it has checked a field: the
-// readers below check every field they use, by its type, before trusting it
+// modules that read it check every field they use, by its type, before trusting it
 type UncheckedJson = Record<string, any>;
 
-// a terminal command of the test channel, as pure/commands.js reads it
-interface TerminalCommand {
-  verb: "terminal";
-  op: string;
-  name?: string;
+// a test-channel command once checked (pure/commands.js): its verb and the options
+// that verb takes, or, refused, why
+interface ChannelCommand {
+  error?: string;
+  verb?: string;
+  file?: string;
+  path?: string;
+  view?: "find" | "terminal" | "window";
+  on?: boolean;
   text?: string;
+  op?: string;
+  width?: number;
+  height?: number;
+  name?: string;
   id?: number;
   count?: number;
   answer?: string;
-  height?: number;
-  on?: boolean;
   ms?: number;
+  click?: string;
+  dontAsk?: boolean;
 }
-
-// a test-channel command once checked (pure/commands.js): its verb and options, or
-// why it was refused
-type ChannelCommand =
-  | { error: string }
-  | { verb: "probe"; file: string }
-  | { verb: "capture"; path: string; view?: "find" | "terminal" | "window" }
-  | { verb: "full-screen"; on: boolean }
-  | { verb: "find"; text: string }
-  | { verb: "window"; op?: string; width?: number; height?: number }
-  | TerminalCommand
-  | { verb: "leave"; answer?: "leave" | "stay" }
-  | { verb: "tray"; click?: string }
-  | { verb: "quit-question"; answer?: "quit" | "cancel"; dontAsk?: boolean }
-  | { verb: string };
+// a terminal command of the test channel, as pure/commands.js reads it
+interface TerminalCommand extends ChannelCommand {
+  verb: "terminal";
+  op: string;
+}
 
 // an environment as a process is given it: names to values
 type Environment = Record<string, string>;
+// the environment as the app reads it: process.env, or a test's own
+type EnvVars = Record<string, string | undefined>;
 
 // what starts the usable clock (pure/clock.js): a main-frame commit of an address,
-// or the window shown again
+// or the window shown again; and the trigger it starts with
 type UsableEvent = { type: "commit"; url: string } | { type: "shown"; wasClosed: boolean };
+type UsableTrigger = "launch" | "reload" | "reopen";
 
 // where the board folder came from (pure/config.js): the environment, the file baked
 // into the bundle, or nowhere
@@ -78,9 +80,6 @@ interface ResolvedConfig {
   env?: Environment;
 }
 
-// the environment as the app reads it: process.env, or a test's own
-type EnvVars = Record<string, string | undefined>;
-
 // Contents/Resources/facilitator-app.json as the build bakes it
 interface BakedApp {
   checkout?: string | null;
@@ -100,10 +99,11 @@ interface GuardEvent {
   [field: string]: unknown;
 }
 
-// the menu bar item's line about the board (pure/tray-menu.js)
+// the menu bar item's line about the board (pure/tray-menu.js); no port while the
+// board folder is not set
 interface TrayBoard {
   state: "running" | "starting" | "stopped" | "failed";
-  port?: number;
+  port?: number | null;
 }
 
 // what app.getLoginItemSettings() answers, the parts pure/login.js reads
@@ -168,6 +168,12 @@ interface PictureKind {
   marks: [at: number, bytes: number[]][];
 }
 
+// a picture the page hands to the share menu, once checked (pure/share.js)
+interface SharedPicture {
+  name: string;
+  bytes: Uint8Array;
+}
+
 // the questions a quit asks, by how it started (pure/quit-order.js)
 interface QuitAsks {
   terminal: boolean;
@@ -189,7 +195,6 @@ interface MenuOptions {
   login?: LoginItem | null;
   on: MenuHandlers;
 }
-
 // the handlers main.js gives the app menu's and the menu bar item's templates
 interface MenuHandlers {
   terminal: (name: string) => void;
@@ -241,10 +246,4 @@ interface ProjectMessage {
   name: string;
   folder: string;
   server?: string;
-}
-
-// a picture the page hands to the share menu, once checked (pure/share.js)
-interface SharedPicture {
-  name: string;
-  bytes: Uint8Array;
 }

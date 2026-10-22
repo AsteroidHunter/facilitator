@@ -1,0 +1,213 @@
+// shapes of the main process's own modules, the ones electron runs beside the pure
+// ones (global, types only)
+
+// node's clearTimeout and clearInterval take null, as they take undefined, and do nothing
+// with it; the modules here keep a timer that is not running as null
+declare function clearTimeout(timeout: NodeJS.Timeout | null | undefined): void;
+declare function clearInterval(timeout: NodeJS.Timeout | null | undefined): void;
+
+// one line of the app's own log: its kind and that kind's fields; the guard adds
+// ts, level and src (desktop/shared/README.md, The app log)
+interface LogLine {
+  kind: string;
+  level?: "error";
+  [field: string]: unknown;
+}
+// what most modules are given of the log: writing a line
+type Logger = (line: LogLine) => void;
+// the app's log itself (log.js): a line is sent to the guard, or kept until one listens
+interface AppLog extends Logger {
+  attach: (send: (text: string) => void) => void;
+  detach: () => void;
+  pending: () => number;
+}
+
+// the app's own few settings in its profile (app-settings.js)
+interface AppSettings {
+  askBeforeQuit?: boolean;
+  loginTurnedOn?: boolean;
+  [setting: string]: unknown;
+}
+
+// what the usable clock is made with (usable.js)
+interface ClockOptions {
+  frame: () => Electron.WebFrameMain | null;
+  probe: () => string;
+  log: Logger;
+  onUsable: (trigger: UsableTrigger) => void;
+  onGiveUp: (trigger: UsableTrigger) => void;
+}
+
+// what the page's "Leave site?" is made with (leave-question.js)
+interface LeaveQuestionOptions {
+  log: Logger;
+  answers?: string[] | null;
+  present?: () => void;
+  why?: () => string;
+  ask?: () => boolean;
+}
+
+// what the share menu is made with (share.js)
+interface ShareOptions {
+  folder: string;
+  origin: () => string | null;
+  log: Logger;
+  show?: boolean;
+}
+
+// a running board guard as guard.js holds it
+interface GuardProcess {
+  pid: number | undefined;
+  send: (line: string) => void;
+  end: () => void;
+  exited: () => boolean;
+}
+// how a guard's exit is told: its status or signal, and the end of its standard error
+interface GuardExit {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  tail: string;
+}
+// how a quit or a detach of the guard settled
+interface GuardQuit {
+  none?: boolean;
+  timedOut?: boolean;
+  bye?: boolean;
+  exited?: boolean;
+  code?: number | null;
+  signal?: NodeJS.Signals | null;
+}
+// how a board guard is started (guard.js)
+interface GuardStart {
+  argv: string[];
+  cwd: string;
+  env: EnvVars;
+  onEvent: (event: GuardEvent) => void;
+  onExit: (info: GuardExit) => void;
+}
+// what the app's guard client is made with (guard.js)
+interface GuardClientOptions {
+  argv: string[];
+  cwd: string;
+  env: EnvVars;
+  onEvent: (event: GuardEvent) => void;
+  onFatal: (text: string, tail?: string) => void;
+  log: AppLog;
+  now?: () => number;
+  restartWindowMs?: number;
+}
+
+// what the board window is made with (board-window.js)
+interface BoardWindowOptions {
+  stateFile: string;
+  title: string;
+  origin: () => string | null;
+  log: Logger;
+  onFullScreenChange: (entered: boolean) => void;
+  onReopen: () => void;
+  firstFullScreen?: boolean;
+  background?: boolean;
+  startHidden?: boolean;
+  quietFirst?: boolean;
+}
+// what the page answers once the board window's full screen has settled
+// (board-window.js, refitScript)
+interface RefitResult {
+  innerHeight: number;
+  dm: boolean;
+}
+
+// a web address handed outside the app (routing-wiring.js): the default browser, or
+// in agent runs a line in FACILITATOR_APP_OPEN_LOG
+type OpenOutside = (url: string, why: string, kind?: string) => void;
+// what the routing is wired with (routing-wiring.js)
+interface RouteWiring {
+  origin: () => string | null;
+  openOutside: OpenOutside;
+  log: Logger;
+}
+// what routing-wiring.js's download handling is given
+interface DownloadWiring extends RouteWiring {
+  folder?: string;
+  isBoard?: (wc: Electron.WebContents) => boolean;
+}
+// a top-level navigation or redirect as electron tells it, the parts the routing reads
+type NavigationDetails = Electron.Event<{ url: string; isMainFrame: boolean }>;
+
+// globalThis.facilitatorTest: what a test that drives the main process reads (main.js)
+interface FacilitatorTestApi {
+  [name: string]: () => unknown;
+}
+declare var facilitatorTest: FacilitatorTestApi | undefined;
+// the test channel's verbs, by name, each given the checked command (main.js)
+type TestActions = Record<string, (command: ChannelCommand) => unknown>;
+// what the test hooks are installed with (test-hooks.js)
+interface TestHooksOptions {
+  profile: string;
+  test: FacilitatorTestApi;
+  actions: TestActions & { quitMenu: () => void };
+  log: Logger;
+}
+
+// what shells.js needs of node-pty: its spawn, which terminal-panel.js loads at the
+// first shell
+type PtySpawner = Pick<typeof import("node-pty"), "spawn">;
+// a shell's pseudo terminal: node-pty's, with the device name its unix terminal also has
+type ShellPty = import("node-pty").IPty & { ptsName?: string };
+// one terminal shell as shells.js keeps it
+interface ShellSession {
+  id: number;
+  lane: string;
+  folder: string;
+  shell: string;
+  pty: ShellPty;
+  pid: number;
+  cols: number;
+  rows: number;
+  alive: boolean;
+  out: string;
+  timer: NodeJS.Timeout | null;
+  exit: { code: number; signal: number | undefined } | null;
+  process: string;
+  ending: Promise<void> | null;
+  ended: (() => void) | null;
+  killTimer: NodeJS.Timeout | null;
+}
+// what shells.js is made with (its constructor)
+interface ShellsOptions {
+  pty: PtySpawner;
+  env?: EnvVars;
+  locale?: string;
+  version?: string;
+  log?: Logger;
+  onData?: (id: number, text: string) => void;
+  onExit?: (id: number, code: number, signal: number) => void;
+}
+// the jobs under one of the terminal's shells (shells.js, runningJobs)
+interface RunningJobs extends ShellJobs {
+  id: number;
+  lane: string;
+}
+
+// what the terminal panel is made with (terminal-panel.js, its constructor)
+interface TerminalPanelOptions {
+  origin: () => string;
+  log: Logger;
+  stateFile: string;
+  version?: string;
+  focus?: boolean;
+  answers?: string[] | null;
+  present?: () => void;
+  contextMenu?: (wc: Electron.WebContents) => void;
+  onChange?: (shown: boolean) => void;
+  still?: boolean;
+}
+// a move of the terminal panel (terminal-panel.js): its kind, whether it sizes the
+// shells, when it set off, how long it takes, and its next frame
+interface PanelMove {
+  kind: "open" | "close" | "expand" | "reduce";
+  sizes: boolean;
+  t0: number;
+  duration?: number;
+  timer: NodeJS.Timeout | null;
+}
