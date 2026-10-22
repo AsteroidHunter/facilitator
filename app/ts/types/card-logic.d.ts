@@ -76,6 +76,12 @@ interface SentItem {
   field?: string;
 }
 
+// the page's global scope as attach reads the composer off it (globalThis.ComposeFormat):
+// the board and the phone load compose-format.js, which sets it there; the onboarding
+// keeps a stand-in of its own in a const, which is not on globalThis, so there it is
+// undefined
+type ComposerGlobal = typeof globalThis & { ComposeFormat?: ComposeFormatApi };
+
 // a box's new place and size from a drag of its edge (clampResize): its left and top
 // only where the drag moved them
 interface ResizeOut {

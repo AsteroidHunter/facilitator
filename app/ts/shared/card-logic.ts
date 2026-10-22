@@ -2641,7 +2641,7 @@ async function attach(files, ta){
         const start = ta.selectionStart, end = ta.selectionEnd, direction = ta.selectionDirection;
         ta.value += (ta.value && !ta.value.endsWith("\n") ? "\n" : "") + url + "\n";
         ta.setSelectionRange(start, end, direction);
-        const field = globalThis.ComposeFormat?.fieldOf(ta);
+        const field = (globalThis as ComposerGlobal).ComposeFormat?.fieldOf(ta);
         if (field) field.changed();
         else ta.dispatchEvent(new Event("input"));
       } catch (error){
