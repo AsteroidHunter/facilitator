@@ -305,7 +305,14 @@
       "output": "desktop/shared/terminal/terminal.js"
     }
   ],
-  "pages": [],
+  "pages": [
+    {
+      "page": "app/m-gate.html",
+      "regions": [
+        "app/ts/pages/gate/1-gate.ts"
+      ]
+    }
+  ],
   "vendored": [
     "app/cm-markdown.js",
     "app/graph-force.js",

@@ -70,7 +70,7 @@ function splashLayout(inp){
 // horizontal answer is "the middle" and needs no number. the ratio is the
 // canvas-to-screen one rather than a bare 1/dpr, since the canvas is rounded to
 // whole device pixels and that can leave the two axes a hair apart
-function splashHandleBox(g, screenH){
+function splashHandleBox(g, screenH?: number){
   const sy = (screenH === undefined ? g.screenH : screenH) / g.canvasH;
   const fontPx = g.handleFont * sy;
   return { top: g.handleCenterY * sy - fontPx / 2, height: fontPx, fontPx };

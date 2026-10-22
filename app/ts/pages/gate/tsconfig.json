@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.pages.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-gate.tsbuildinfo"
+  },
+  "files": [
+    "../../types/globals.d.ts",
+    "../../types/elements.d.ts",
+    "../../types/dom-overloads.d.ts",
+    "../../shared/m-splash.ts",
+    "1-gate.ts"
+  ]
+}
