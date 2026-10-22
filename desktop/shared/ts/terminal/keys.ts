@@ -2,7 +2,7 @@
 // the terminal page (a script tag, facilitatorTerminalKeys) and an engine that takes
 // the keys before the page does (electron's main process, require). a key is named by
 // its physical code where a shift changes the character it types
-(function (root) {
+(function (root: typeof globalThis) {
   "use strict";
   // [command name, code or key, meta, shift, ctrl]; alt never takes part, so an
   // option chord stays the shell's
@@ -25,7 +25,7 @@
 
   // a key event in either shape: a page's KeyboardEvent (metaKey, ctrlKey) or
   // electron's before-input-event input (meta, control); the command, or null
-  function commandFor(e) {
+  function commandFor(e: TerminalKeyEvent | null | undefined): string | null {
     if (!e) return null;
     const meta = !!(e.metaKey || e.meta);
     const shift = !!e.shiftKey || e.shift === true;
@@ -38,7 +38,7 @@
     return null;
   }
 
-  const api = { TABLE, commandFor };
+  const api: FacilitatorTerminalKeys = { TABLE, commandFor };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.facilitatorTerminalKeys = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

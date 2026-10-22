@@ -22,7 +22,7 @@
   const SCROLLBACK = 10000;
   // the magic box's two marks for its green button (MAGIC_GROW and MAGIC_SHRINK in
   // app/card-logic.js), and the card bar's cross (MAGIC_CROSS) for a tab's own
-  const MARK = d => '<svg viewBox="0 0 10 10" fill="currentColor" stroke="currentColor" stroke-width=".6" ' +
+  const MARK: (d: string) => string = d => '<svg viewBox="0 0 10 10" fill="currentColor" stroke="currentColor" stroke-width=".6" ' +
     'stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"></path></svg>';
   const GROW = MARK("M1.8 1.8H6L1.8 6ZM8.2 8.2H4L8.2 4Z");
   const SHRINK = MARK("M4.2 4.2H0.8L4.2 0.8ZM5.8 5.8H9.2L5.8 9.2Z");
@@ -41,19 +41,19 @@
     brightBlue: "#4F74A6", brightMagenta: "#B5647F", brightCyan: "#3E8C90", brightWhite: "#E6E2DA",
   };
 
-  const tabsEl = document.getElementById("tabs");
-  const screens = document.getElementById("screens");
-  const where = document.getElementById("where");
-  const grow = document.getElementById("grow");
-  const panel = document.getElementById("panel");
-  const groups = new Map();   // lane -> { lane, name, folder, server, tabs, active }
-  const byId = new Map();     // shell id -> tab
-  const early = new Map();    // shell id -> output that came before its start was answered
-  let shown = null;           // the lane on screen
+  const tabsEl = document.getElementById("tabs")!;
+  const screens = document.getElementById("screens")!;
+  const where = document.getElementById("where")!;
+  const grow = document.getElementById("grow")!;
+  const panel = document.getElementById("panel")!;
+  const groups: Map<string, TerminalGroup> = new Map();   // lane -> { lane, name, folder, server, tabs, active }
+  const byId: Map<number, TerminalTab> = new Map();     // shell id -> tab
+  const early: Map<number, string[]> = new Map();    // shell id -> output that came before its start was answered
+  let shown: string | null = null;           // the lane on screen
   let fontSize = FONT_SIZE;
   let fontFamily = MONO;
   let face = "";
-  let fontsReady = null;
+  let fontsReady: Promise<void> | null = null;
   let starting = 0;
   let big = false;      // the engine expanded the panel
   let moving = false;   // the engine is moving the panel, and the shells keep their size until it lands
@@ -66,21 +66,21 @@
     return;
   }
 
-  const basename = p => String(p || "").replace(/\/+$/, "").split("/").pop() || "/";
+  const basename: (p: string) => string = p => String(p || "").replace(/\/+$/, "").split("/").pop() || "/";
 
   // whether this Mac has a family installed: a line set in it, with a system face
   // to fall back on, measures other than that system face alone. a font the page
   // does not load cannot be asked of document.fonts, which says yes to any name
-  function installed(family) {
-    const pen = document.createElement("canvas").getContext("2d");
-    const width = font => { pen.font = font; return pen.measureText("mmmmmmmmmmlli10OQ@#").width; };
+  function installed(family: string) {
+    const pen = document.createElement("canvas").getContext("2d")!;
+    const width: (font: string) => number = font => { pen.font = font; return pen.measureText("mmmmmmmmmmlli10OQ@#").width; };
     return ["monospace", "serif"].some(base => width(`72px "${family}", ${base}`) !== width(`72px ${base}`));
   }
 
   // Berkeley Mono at once where it is installed; else the board's mono once its
   // sheet and face have come, or the system's when they take too long: xterm
   // measures its cells once, so the face must not change later
-  function fonts() {
+  function fonts(): Promise<void> {
     if (fontsReady) return fontsReady;
     face = BERKELEY.find(installed) || "";
     if (face) return (fontsReady = Promise.resolve());
@@ -92,7 +92,7 @@
     });
     const plex = `${FONT_SIZE}px "IBM Plex Mono"`;
     fontsReady = Promise.race([sheetLoaded.then(() => document.fonts.load(plex)), cap])
-      .catch(() => null)
+      .catch((): null => null)
       .then(() => {
         const ready = [...document.fonts].some(f => f.family.replace(/"/g, "") === "IBM Plex Mono" && f.status === "loaded");
         fontFamily = ready ? MONO : SYSTEM_MONO;
@@ -101,7 +101,7 @@
     return fontsReady;
   }
 
-  function groupFor(lane) {
+  function groupFor(lane: string): TerminalGroup {
     let g = groups.get(lane);
     if (!g) {
       g = { lane, name: lane, folder: "", server: "", tabs: [], active: null };
@@ -111,7 +111,7 @@
   }
 
   // the shown project's line: where its folder is, when that is a server
-  function whereLine(g) {
+  function whereLine(g: TerminalGroup | null | undefined) {
     return g && g.server ? `${g.name}'s folder is on ${g.server}. This shell runs on this Mac.` : "";
   }
 
@@ -120,10 +120,10 @@
     return g ? g.active : null;
   }
 
-  function label(tab) {
+  function label(tab: TerminalTab) {
     if (!tab.button) return;
-    tab.button.querySelector(".name").textContent = tab.title || basename(tab.folder) || tab.lane;
-    tab.button.querySelector(".what").textContent = tab.ended ? "ended" : tab.process;
+    tab.button.querySelector(".name")!.textContent = tab.title || basename(tab.folder) || tab.lane;
+    tab.button.querySelector(".what")!.textContent = tab.ended ? "ended" : tab.process;
     tab.button.classList.toggle("ended", tab.ended);
     tab.button.title = tab.folder || "";
   }
@@ -133,9 +133,9 @@
   // still shows it, and a pill grows across by the pixels a 32px circle grows by
   const GLASS_PRESS_MIN = 120;
   const GLASS_GROW = 32 * 0.06;
-  function pressable(el) {
+  function pressable(el: HTMLElement & NamedEventListeners) {
     let since = 0, timer = 0;
-    el.addEventListener("pointerdown", e => {
+    el.addEventListener<PointerEvent & { target: Element }>("pointerdown", e => {
       if (e.button !== 0 || e.target.closest(".x")) return;
       clearTimeout(timer);
       since = performance.now();
@@ -151,7 +151,7 @@
   }
 
   // a tab is one of the board's glass pills (terminal.css)
-  function makeButton(tab) {
+  function makeButton(tab: TerminalTab) {
     const b = document.createElement("div");
     b.className = "tab";
     b.setAttribute("role", "tab");
@@ -178,7 +178,7 @@
     const g = shown ? groups.get(shown) : null;
     const want = g ? g.tabs.map(t => t.button || makeButton(t)) : [];
     tabsEl.replaceChildren(...want);
-    if (g) for (const t of g.tabs) t.button.setAttribute("aria-selected", String(t === g.active));
+    if (g) for (const t of g.tabs) t.button!.setAttribute("aria-selected", String(t === g.active));
     const line = whereLine(g);
     if (where.textContent !== line) where.textContent = line;
     if (where.hidden !== !line) {
@@ -189,12 +189,12 @@
 
   // the cols and rows that fit, told to the shell when they change; while the panel
   // moves they wait for it to land, so the shell is resized once and not at every step
-  function refit(tab) {
+  function refit(tab: TerminalTab | null) {
     if (moving || !tab || !tab.opened || tab.lane !== shown || !tab.el.classList.contains("shown")) return;
-    try { tab.fit.fit(); } catch (e) { return; }
-    if (tab.term.cols !== tab.cols || tab.term.rows !== tab.rows) {
-      tab.cols = tab.term.cols;
-      tab.rows = tab.term.rows;
+    try { tab.fit!.fit(); } catch (e) { return; }
+    if (tab.term!.cols !== tab.cols || tab.term!.rows !== tab.rows) {
+      tab.cols = tab.term!.cols;
+      tab.rows = tab.term!.rows;
       if (tab.id !== null && !tab.ended) bridge.resize(tab.id, tab.cols, tab.rows);
     }
   }
@@ -203,26 +203,26 @@
   // is not told its size until it is drawn again, so the screen's box is taken to
   // grow by what the panel grew (the pills and the margins stay put), and the
   // cells are counted as the fit addon counts them. a page on screen fits itself
-  function fitTo(tab, width, height) {
+  function fitTo(tab: TerminalTab | null, width: number, height: number) {
     if (moving || !tab || !tab.opened || tab.lane !== shown || !tab.el.classList.contains("shown")) return;
     if (!(width > 0 && height > 0) || (width === innerWidth && height === innerHeight)) {
       refit(tab);
       return;
     }
-    const cell = tab.term._core._renderService.dimensions.css.cell;   // what the fit addon reads
+    const cell = tab.term!._core._renderService.dimensions.css.cell;   // what the fit addon reads
     if (!cell.width || !cell.height) return;
     const box = getComputedStyle(tab.el);
-    const ruler = tab.term.options.scrollback === 0 ? 0 : (tab.term.options.overviewRuler || {}).width || 14;
+    const ruler = tab.term!.options.scrollback === 0 ? 0 : (tab.term!.options.overviewRuler || {} as TerminalRulerOptions).width || 14;
     const cols = Math.max(2, Math.floor((parseInt(box.width) + width - innerWidth - ruler) / cell.width));
     const rows = Math.max(1, Math.floor((parseInt(box.height) + height - innerHeight) / cell.height));
-    if (cols === tab.term.cols && rows === tab.term.rows) return;
-    tab.term.resize(cols, rows);
+    if (cols === tab.term!.cols && rows === tab.term!.rows) return;
+    tab.term!.resize(cols, rows);
     tab.cols = cols;
     tab.rows = rows;
     if (tab.id !== null && !tab.ended) bridge.resize(tab.id, cols, rows);
   }
 
-  function select(tab) {
+  function select(tab: TerminalTab) {
     const g = groups.get(tab.lane);
     if (!g || !g.tabs.includes(tab)) return;
     g.active = tab;
@@ -230,10 +230,10 @@
     for (const t of g.tabs) t.el.classList.toggle("shown", t === tab);
     render();
     refit(tab);
-    if (tab.opened) tab.term.focus();
+    if (tab.opened) tab.term!.focus();
   }
 
-  function showLane(project) {
+  function showLane(project: TerminalProject) {
     const g = groupFor(project.lane);
     g.name = project.name || project.lane;
     if (project.folder) g.folder = project.folder;
@@ -249,13 +249,13 @@
 
   // a new tab in the lane: its record at once, so no second one is started for the
   // same lane meanwhile, then its xterm once the face is known, then its shell
-  function newTab(lane) {
+  function newTab(lane: string | null) {
     if (!lane) return null;
     const g = groupFor(lane);
     const el = document.createElement("div");
     el.className = "screen";
     screens.appendChild(el);
-    const tab = { id: null, lane, folder: g.folder, shell: "", process: "", title: "", term: null, fit: null, el,
+    const tab: TerminalTab = { id: null, lane, folder: g.folder, shell: "", process: "", title: "", term: null, fit: null, el,
                   button: null, opened: false, ended: false, closing: false, cols: 0, rows: 0 };
     g.tabs.push(tab);
     select(tab);
@@ -264,7 +264,7 @@
     return tab;
   }
 
-  async function openTab(tab) {
+  async function openTab(tab: TerminalTab) {
     const term = new Terminal({
       fontFamily, fontSize, scrollback: SCROLLBACK, theme: THEME, cursorBlink: false, cursorStyle: "block",
       macOptionIsMeta: false, rightClickSelectsWord: true, minimumContrastRatio: 4.5,
@@ -289,7 +289,7 @@
     term.onBell(() => { if (typeof bridge.bell === "function") bridge.bell(); });
     // the terminal's own keys are taken on the document, before xterm sees them
     term.attachCustomKeyEventHandler(e => !keys.commandFor(e));
-    let started;
+    let started: TerminalStarted;
     try {
       started = await bridge.start({ lane: tab.lane, cols: term.cols, rows: term.rows });
     } catch (error) {
@@ -316,7 +316,7 @@
 
   // asks the engine, which asks the person first when a job runs; the tab goes when
   // its shell's exit comes back
-  async function closeTab(tab) {
+  async function closeTab(tab: TerminalTab | null) {
     if (!tab || tab.closing) return;
     if (tab.ended) { removeTab(tab); return; }
     tab.closing = true;
@@ -328,25 +328,25 @@
 
   // the last tab of the shown project closing hides the panel, as closing the last
   // tab closes a Terminal window
-  function removeTab(tab) {
+  function removeTab(tab: TerminalTab) {
     const g = groups.get(tab.lane);
     const at = g ? g.tabs.indexOf(tab) : -1;
     if (at < 0) return;
-    g.tabs.splice(at, 1);
+    g!.tabs.splice(at, 1);
     if (tab.id !== null) byId.delete(tab.id);
     if (tab.term) tab.term.dispose();
     tab.el.remove();
     if (tab.button) tab.button.remove();
-    if (g.active === tab) g.active = g.tabs[Math.min(at, g.tabs.length - 1)] || null;
+    if (g!.active === tab) g!.active = g!.tabs[Math.min(at, g!.tabs.length - 1)] || null;
     if (tab.lane !== shown) return;
-    if (g.active) select(g.active);
+    if (g!.active) select(g!.active);
     else {
       render();
       bridge.hide();
     }
   }
 
-  function exited(id, code, signal) {
+  function exited(id: number, code: number, signal: number) {
     const tab = byId.get(id);
     if (!tab) return;
     tab.ended = true;
@@ -354,32 +354,32 @@
       removeTab(tab);
       return;
     }
-    tab.term.write("\r\n[Process completed]\r\n");
+    tab.term!.write("\r\n[Process completed]\r\n");
     label(tab);
   }
 
-  function step(by) {
+  function step(by: number) {
     const g = shown ? groups.get(shown) : null;
     if (!g || !g.active || g.tabs.length < 2) return;
     const at = g.tabs.indexOf(g.active);
     select(g.tabs[(at + by + g.tabs.length) % g.tabs.length]);
   }
 
-  function setFont(size) {
+  function setFont(size: number) {
     fontSize = Math.max(FONT_RANGE[0], Math.min(FONT_RANGE[1], size));
     for (const g of groups.values())
       for (const t of g.tabs) if (t.term) t.term.options.fontSize = fontSize;
     refit(activeTab());
   }
 
-  function fade(to, ms) {
+  function fade(to: number, ms: number) {
     if (!(to >= 0 && to <= 1)) return;
     void panel.offsetWidth;   // the strength it has now is where a fade sets off from
     panel.style.transition = ms > 0 ? `opacity ${ms}ms ease` : "none";
     panel.style.opacity = String(to);
   }
 
-  function showBig(on) {
+  function showBig(on: boolean) {
     big = on;
     document.body.classList.toggle("big", on);
     const words = on ? "Reduce the terminal" : "Expand the terminal";
@@ -411,7 +411,7 @@
     else if (name === "shown") ensureTab();
     // the engine moved or sized the panel: a page nobody sees draws no frames, so its
     // resize observer waits, while the shell should have its new size at once
-    else if (name === "fit") fitTo(activeTab(), message.width, message.height);
+    else if (name === "fit") fitTo(activeTab(), message.width!, message.height!);
     // the engine expanded the panel or put it back (the green button's mark and
     // words follow it, as the magic box's do), and is moving it or has landed it
     else if (name === "big") showBig(message.on === true);
@@ -425,7 +425,7 @@
     else if (/^select-[1-9]$/.test(name) && g && g.tabs.length) {
       // Command+9 is the last tab, as in Safari and Terminal
       const n = Number(name.slice(7));
-      select(n === 9 ? g.tabs[g.tabs.length - 1] : g.tabs[n - 1] || tab);
+      select(n === 9 ? g.tabs[g.tabs.length - 1] : g.tabs[n - 1] || tab!);
     }
   }
 
@@ -442,10 +442,10 @@
     if (!message || typeof message !== "object") return;
     if (message.type === "data") {
       const tab = byId.get(message.id);
-      if (tab) tab.term.write(message.data);
+      if (tab) tab.term!.write(message.data);
       else if (starting > 0) {
         if (!early.has(message.id)) early.set(message.id, []);
-        early.get(message.id).push(message.data);
+        early.get(message.id)!.push(message.data);
       }
     } else if (message.type === "exit") {
       exited(message.id, message.code, message.signal);
@@ -467,20 +467,20 @@
   new ResizeObserver(() => requestAnimationFrame(() => refit(activeTab()))).observe(screens);
   // a press on the panel's buttons leaves the keys in the shell, as a press on a tab does
   for (const id of ["grow", "add", "hide"])
-    document.getElementById(id).addEventListener("mousedown", e => e.preventDefault());
-  pressable(document.getElementById("add"));
-  document.getElementById("add").addEventListener("click", () => run("new-tab"));
-  document.getElementById("hide").addEventListener("click", () => bridge.hide());
+    document.getElementById(id)!.addEventListener("mousedown", e => e.preventDefault());
+  pressable(document.getElementById("add")!);
+  document.getElementById("add")!.addEventListener("click", () => run("new-tab"));
+  document.getElementById("hide")!.addEventListener("click", () => bridge.hide());
   // the green button asks the engine, which expands the panel or puts it back; an
   // engine that cannot leaves it out
-  if (typeof bridge.expand === "function") grow.addEventListener("click", () => bridge.expand());
+  if (typeof bridge.expand === "function") grow.addEventListener("click", () => bridge.expand!());
   else grow.hidden = true;
 
   // the panel's top edge drags it taller or shorter, when the engine can do that
-  const edge = document.getElementById("edge");
+  const edge = document.getElementById("edge")!;
   if (typeof bridge.resizePanel !== "function") edge.classList.add("off");
   else {
-    let last = null;
+    let last: number | null = null;
     edge.addEventListener("pointerdown", e => {
       last = e.screenY;
       edge.setPointerCapture(e.pointerId);
@@ -490,9 +490,9 @@
       if (last === null || e.screenY === last) return;
       const dy = e.screenY - last;
       last = e.screenY;
-      bridge.resizePanel(dy);
+      bridge.resizePanel!(dy);
     });
-    const end = e => {
+    const end: (e: PointerEvent) => void = e => {
       last = null;
       try { edge.releasePointerCapture(e.pointerId); } catch (err) { /* not captured */ }
     };
@@ -503,10 +503,10 @@
   fonts();
 
   // what a test reads and does, the same things a person sees and types
-  const linesOf = (tab, count) => {
+  const linesOf = (tab: TerminalTab | null | undefined, count: number): string[] => {
     if (!tab || !tab.term) return [];
     const buffer = tab.term.buffer.active;
-    const out = [];
+    const out: string[] = [];
     for (let i = 0; i < buffer.length; i++) {
       const line = buffer.getLine(i);
       out.push(line ? line.translateToString(true) : "");
