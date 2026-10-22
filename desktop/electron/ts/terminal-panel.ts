@@ -196,7 +196,7 @@ class TerminalPanel {
       this.view = null;
       this.hide();
       this.shells.endAll();
-      try { this.win.contentView.removeChildView(view); } catch (e) { /* the window is gone */ }
+      try { this.win.contentView.removeChildView(view!); } catch (e) { /* the window is gone */ }
     });
     this.contextMenu(wc);
     this.createShade();
@@ -220,7 +220,7 @@ class TerminalPanel {
     wc.on("render-process-gone", () => {
       const shade = this.shade;
       this.shade = null;
-      try { this.win.contentView.removeChildView(shade); } catch (e) { /* the window is gone */ }
+      try { this.win.contentView.removeChildView(shade!); } catch (e) { /* the window is gone */ }
     });
     this.shade.setVisible(false);
     this.win.contentView.addChildView(this.shade);
@@ -260,7 +260,7 @@ class TerminalPanel {
 
   // the view at its place, and the board's glass under it while it is up
   place(bounds: Rect) {
-    this.view.setBounds(bounds);
+    this.view!.setBounds(bounds);
     if (this.drawn) this.glass(bounds);
   }
 
@@ -305,7 +305,7 @@ class TerminalPanel {
   // the curve as the panel's edges. landed runs when it is there
   moveTo(kind: PanelMove["kind"], to: () => Rect, landed: () => void, dimTo: number | null = null) {
     const spent = this.move && BACK[this.move.kind] === kind ? Date.now() - this.move.t0 : null;
-    const from = this.view.getBounds();
+    const from = this.view!.getBounds();
     const dimFrom = this.dimmed;
     this.stopMove();
     const sizes = kind === "expand" || kind === "reduce";
@@ -313,7 +313,7 @@ class TerminalPanel {
     const move: PanelMove = this.move = { kind, sizes, t0: Date.now(), duration: BIG_MS * turnShare(spent), timer: null };
     const step = () => {
       if (this.move !== move || this.win.isDestroyed() || !this.view) return;
-      const p = Math.min(1, (Date.now() - move.t0) / move.duration);
+      const p = Math.min(1, (Date.now() - move.t0) / move.duration!);
       this.place(between(from, to(), p));
       if (dimTo !== null) this.dim(dimFrom + (dimTo - dimFrom) * bezier(BIG_EASE, p));
       if (p < 1) {
@@ -359,23 +359,23 @@ class TerminalPanel {
     const was = this.drawn;
     this.drawn = true;
     if (!this.shade) this.createShade();
-    this.win.contentView.addChildView(this.shade);   // under the panel, over the rest
-    this.win.contentView.addChildView(this.view);
-    this.shade.setVisible(true);
+    this.win.contentView.addChildView(this.shade!);   // under the panel, over the rest
+    this.win.contentView.addChildView(this.view!);
+    this.shade!.setVisible(true);
     if (this.still()) {
       this.stopMove();
       this.fade(0, 0);
       this.dim(0);
       this.place(this.target());
-      this.view.setVisible(true);
+      this.view!.setVisible(true);
       this.fade(1, FADE_MS);
       this.dim(1, FADE_MS);
       this.fit();
       return;
     }
-    if (!was) this.view.setBounds(this.below());
+    if (!was) this.view!.setBounds(this.below());
     this.fade(1, 0);
-    this.view.setVisible(true);
+    this.view!.setVisible(true);
     this.moveTo("open", () => this.target(), () => this.fit(), 1);
   }
 
@@ -490,7 +490,7 @@ class TerminalPanel {
     if (this.known && !fresh) return this.known;
     try {
       const got = await fetch(this.origin() + "/state", { signal: AbortSignal.timeout(STATE_WAIT_MS) });
-      this.known = readLanes(await got.json());
+      this.known = readLanes(await got.json() as UncheckedJson);
     } catch (e) {
       this.log({ kind: "terminal", event: "folders-unread", level: "error" });
       if (!this.known) return readLanes({});
