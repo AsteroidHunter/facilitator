@@ -102,7 +102,12 @@ first), and the build sets it in the bundle.
   new copy does not open, the board keeps running and the command says how to open
   the app. `facilitator app restart` does the same by hand, and opens the app again
   even when nothing changed; both refuse in the app's own terminal, which closing
-  the app would end. `facilitator stop` asks the app to quit
+  the app would end. The board's own update question ("Update Facilitator?", Yes)
+  runs `facilitator update` from the board's server, and its restart is this one:
+  through the app's guard (after bringing in a rebuilt app when the update changed
+  the app's own code), so no Chrome window is opened or asked about, and the board's
+  page in the window reloads itself onto the new version once the new server
+  answers. `facilitator stop` asks the app to quit
   (`facilitator stop` in the app's own terminal refuses, since it would end that
   shell). A board an older `facilitator stop` stopped shows "The board was stopped."
   with Start the board.
