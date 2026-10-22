@@ -18,7 +18,7 @@ if (process.env.FACILITATOR_APP_PROFILE) {
   });
 }
 
-function readOr(file) {
+function readOr(file: string): string | null {
   try { return fs.readFileSync(file, "utf8"); } catch (e) { return null; }
 }
 
@@ -82,7 +82,7 @@ function run() {
   const usableFile = app.isPackaged ? path.join(process.resourcesPath, "usable.js")
                                     : path.join(shared, "probes", "usable.js");
   const usableText = readOr(usableFile) || "false";
-  const delay = ms => new Promise(done => setTimeout(done, ms));
+  const delay: (ms: number) => Promise<void> = ms => new Promise(done => setTimeout(done, ms));
 
   const log = createLog();
   let baked = null;
@@ -102,37 +102,37 @@ function run() {
         electron: process.versions.electron, chrome: process.versions.chrome, packaged: app.isPackaged,
         background: background || undefined });
 
-  let boardWindow = null;
-  let status = null;
-  let findBar = null;
-  let share = null;
-  let terminal = null;
+  let boardWindow: InstanceType<typeof BoardWindow> | null = null;
+  let status: InstanceType<typeof StatusView> | null = null;
+  let findBar: InstanceType<typeof FindBar> | null = null;
+  let share: InstanceType<typeof Share> | null = null;
+  let terminal: InstanceType<typeof TerminalPanel> | null = null;
   let terminalShown = false;
   let lastFullScreen = false;
   let quitConfirmed = false;        // the terminal's question before quit was answered Terminate
   let agentsConfirmed = false;      // the agents question was answered Quit, or had nothing to ask
   let quitAsking = false;
   let quitStart = "menu";           // how the quit started (src/pure/quit-order.js)
-  let lastQuitQuestion = null;      // the agents question last asked, for a test run to read
+  let lastQuitQuestion: { lanes: number; answer: string; dontAsk: boolean; t: number } | null = null;      // the agents question last asked, for a test run to read
   const settingsFile = path.join(app.getPath("userData"), "app-settings.json");
   const settings = readSettings(settingsFile);
   // a test run is answered through its test channel, never by a sheet
-  const quitAnswers = testRun ? [] : null;
+  const quitAnswers: { answer: string; dontAsk: boolean }[] | null = testRun ? [] : null;
   let boardState: TrayBoard = { state: "starting", port: config.error ? null : config.port };   // for the menu bar item
-  let tray = null;
+  let tray: InstanceType<import("./tray").Api["BoardTray"]> | null = null;
   let startedHidden = false;        // macOS opened the app at login: no window until asked
   let quietStart = false;           // a copy opened in place of one that closed for it
   let readyAt = 0;
-  let leave = null;                 // the page's "Leave site?" (leave-question.js)
+  let leave: InstanceType<typeof LeaveQuestion> | null = null;                 // the page's "Leave site?" (leave-question.js)
   let leaving = false;              // the app's own load of another address, for the question's why
-  let guard = null;
-  let clock = null;
-  let hooks = null;                 // the test-only hooks, while FACILITATOR_APP_PROFILE is set
+  let guard: InstanceType<typeof GuardClient> | null = null;
+  let clock: ReturnType<typeof createClock> | null = null;
+  let hooks: ReturnType<import("./test-hooks").Api["installTestHooks"]> | null = null;                 // the test-only hooks, while FACILITATOR_APP_PROFILE is set
   let quitState = "running";        // running, quitting, done
   let boardRequested = false;       // the board has been asked for once
   let boardCommitted = false;       // the board's / has committed once
   let loadRetried = false;
-  let lastRefusal = null;           // the text of the refusal the error page shows, until a ready
+  let lastRefusal: string | null = null;           // the text of the refusal the error page shows, until a ready
   const focusSeen = { appActive: 0, windowFocus: 0 };   // what a test run reads back
 
   const win = () => boardWindow && boardWindow.win;
@@ -179,7 +179,7 @@ function run() {
     }));
   }
 
-  function setMenu(fullScreen) {
+  function setMenu(fullScreen: boolean) {
     lastFullScreen = fullScreen;
     Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate({
       appName: app.name,
@@ -199,7 +199,7 @@ function run() {
   }
 
   // the app's own load of an address, which the page's question names as navigate
-  function load(url) {
+  function load(url: string) {
     leaving = true;
     win().loadURL(url).catch(() => {});
   }
@@ -225,7 +225,7 @@ function run() {
   // the page's own question about unsaved file work is asked as for any load.
   // quit-asked is facilitator stop asking the app to quit. a refusal says its text
   // once, and when it comes back the same, when it was tried (pure/refusal.js)
-  function onGuardEvent(event) {
+  function onGuardEvent(event: GuardEvent) {
     if (hooks) hooks.note({ event: event.event, mode: event.mode, reason: event.reason });
     const before = boardState;
     boardState = boardStateAfter(boardState, event);
@@ -292,7 +292,7 @@ function run() {
     guard.start();
   }
 
-  function wireBoardPage(w) {
+  function wireBoardPage(w: Electron.BrowserWindow) {
     const wc = w.webContents;
     leave.wire(wc);
     wc.on("did-navigate", (event, url) => {
@@ -353,7 +353,7 @@ function run() {
   }
 
   // a quit someone took back: nothing was ended, and the next quit asks again
-  function keepRunning(why) {
+  function keepRunning(why: string) {
     quitState = "running";
     quitConfirmed = false;
     agentsConfirmed = false;
@@ -495,7 +495,7 @@ function run() {
       log({ kind: "quit", stage: "detach", hidden });
     }
     const left = Math.max(0, deadline - Date.now());
-    const waiting = guard && guard.alive() ? (replacing ? guard.detach(left) : guard.quit(left)) : Promise.resolve({ none: true });
+    const waiting = guard && guard.alive() ? (replacing ? guard.detach(left) : guard.quit(left)) : Promise.resolve<GuardQuit>({ none: true });
     if (boardWindow) boardWindow.saveNow();
     if (terminal) terminal.save();
     session.defaultSession.flushStorageData();
@@ -526,7 +526,7 @@ function run() {
 
   // the test channel's pictures: a page's own capture, tried again a few times when
   // a covered window's page has no frame to give for a moment
-  async function captureOf(wc, tries) {
+  async function captureOf(wc: Electron.WebContents, tries: { attempts: number }) {
     for (;;) {
       tries.attempts += 1;
       try {
@@ -544,7 +544,7 @@ function run() {
   // the terminal's. a capture's pixels are taken as premultiplied by their alpha, as
   // chromium gives them, unless many are brighter than their alpha: a few are, by a
   // step of rounding, in a premultiplied one
-  function layOver(base, over, contentWidth) {
+  function layOver(base: Electron.NativeImage, over: { image: Electron.NativeImage; bounds: Rect }[], contentWidth: number) {
     const { nativeImage }: typeof import("electron") = require("electron");
     const size = base.getSize();
     const scale = size.width / contentWidth;
@@ -772,7 +772,7 @@ function run() {
             const t = Date.now();
             // show is showInactive: a test never makes the app the active one
             if (op) ({ minimize: () => w.minimize(), restore: () => w.restore(), hide: () => w.hide(),
-                       show: () => w.showInactive(), size: () => w.setContentSize(width, height) })[op]();
+                       show: () => w.showInactive(), size: () => w.setContentSize(width, height) } as Record<string, () => void>)[op]();
             return { t, op: op || null, id: Number((/^window:(\d+):/.exec(w.getMediaSourceId()) || [])[1]) || null,
                      bounds: w.getBounds(), content: w.getContentSize(), min: w.getMinimumSize(),
                      visible: w.isVisible(), minimized: w.isMinimized(), background, focusSeen: { ...focusSeen },
