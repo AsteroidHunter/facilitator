@@ -42,6 +42,13 @@ interface Window {
   webkitAudioContext?: typeof AudioContext;
 }
 
+// Error makes its message a string, whatever it is handed: the pages hand it an http
+// status
+interface ErrorConstructor {
+  new (message?: string | number, options?: ErrorOptions): Error;
+  (message?: string | number, options?: ErrorOptions): Error;
+}
+
 interface Navigator {
   // safari's: the page runs from the home screen
   standalone?: boolean;

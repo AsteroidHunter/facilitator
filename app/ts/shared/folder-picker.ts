@@ -56,7 +56,7 @@
     list: '<path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/>',
     columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>'
   };
-  const mark = (k, cls) => '<svg class="fp-i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+  const mark = (k, cls?) => '<svg class="fp-i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + MARKS[k] + "</svg>";
   const CROSS = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3333" stroke-linecap="round" ' +
     'aria-hidden="true"><path d="M1.936 1.936L8.064 8.064M8.064 1.936L1.936 8.064"></path></svg>';
@@ -116,10 +116,37 @@
 
   // ---- one picker: its state, its moves and its drawing ------------------------
   class Picker {
+    declare kind: "panel" | "drop";
+    declare chooseFn: ((folder: ChosenFolder) => unknown) | null;
+    declare ask: (url: string, init?: RequestInit) => Promise<PickerAnswer>;
+    declare store: Storage | BoardSettingsStore | null;
+    declare now: () => number;
+    declare view: string;
+    declare machines: PickerMachine[];
+    declare machineId: string;
+    declare place: string;
+    declare at: PickerListing | null;
+    declare cache: Map<string, PickerListing>;
+    declare fwd: string[];
+    declare base: string | null;
+    declare hot: number;
+    declare menu: string | null;
+    declare typed: string | null;
+    declare note: string;
+    declare edit: boolean;
+    declare naming: PickerNaming | null;
+    declare waiting: number;
+    declare loading: boolean;
+    declare busy: boolean;
+    declare failed: string;
+    declare fresh: boolean;
+    declare targets: string[];
+    declare seq: number;
+    declare onchange: () => void;
     // opts: kind ("panel" or "drop") and choose, which is handed the chosen
     // folder and may answer words to show instead of closing. deps: ask
     // (url, init) -> {ok, status, json}, store and now, for the tests
-    constructor(opts = {}, deps = {}){
+    constructor(opts: FolderPickerOptions = {}, deps: PickerDeps = {}){
       this.kind = opts.kind === "drop" ? "drop" : "panel";
       this.chooseFn = typeof opts.choose === "function" ? opts.choose : null;
       this.ask = deps.ask || askBoard;
@@ -167,14 +194,14 @@
       return this.go(list[0].home, { place: "home", base: list[0].top });
     }
 
-    async listing(path, from){
+    async listing(path: string, from?: string | null): Promise<{ listing?: PickerListing; error?: string }>{
       const q = new URLSearchParams({ path: path || "" });
       if (from) q.set("from", from);
       if (this.machineId !== "this") q.set("machine", this.machineId);
       const r = await this.ask("/dirs?" + q);
       if (r.ok && r.json && typeof r.json.path === "string" && Array.isArray(r.json.dirs)){
-        this.cache.set(r.json.path, r.json);
-        return { listing: r.json };
+        this.cache.set(r.json.path, r.json as PickerListing);
+        return { listing: r.json as PickerListing };
       }
       return { error: (r.json && r.json.error) || (r.status ? "the board refused that folder" : "the board did not answer") };
     }
@@ -183,7 +210,7 @@
     // forward list), typed (the words a typed path came from), from (what a
     // relative path is taken from), place, base (the first column) or up (the
     // first column this many folders above), hotPath (the row to reach)
-    async go(path, how = {}){
+    async go(path: string, how: PickerGo = {}){
       if (this.busy) return false;   // a choice is being acted on: the folder stays
       const seq = ++this.seq;
       this.menu = null;

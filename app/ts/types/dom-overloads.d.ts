@@ -28,6 +28,8 @@ interface Document {
   addEventListener<K extends keyof DocumentEventMap>(type: K, listener: (this: Document, ev: DocumentEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
   addEventListener<K extends keyof DocumentEventMap, E extends DocumentEventMap[K]>(type: K, listener: (this: Document, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
 }
+// the same for a listener the page puts on its window by a bare addEventListener
+declare function addEventListener<K extends keyof WindowEventMap, E extends WindowEventMap[K]>(type: K, listener: (this: Window, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
 interface Window {
   addEventListener<K extends keyof WindowEventMap>(type: K, listener: (this: Window, ev: WindowEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
   addEventListener<K extends keyof WindowEventMap, E extends WindowEventMap[K]>(type: K, listener: (this: Window, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;

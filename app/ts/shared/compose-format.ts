@@ -69,8 +69,8 @@
   const STORE_KEY = "composeformat";   // "1" on, "0" off, absent means the board's default
   const BUNDLE_URL = "/cm-markdown.js";
 
-  const fields = new Set();
-  const watchers = new Set();
+  const fields = new Set<ComposeField>();
+  const watchers = new Set<(on: boolean) => void>();
   let bundleLoad = null;
   let bundleFailed = false;
   // the input events the editor sends a page for a change the reader made, as
@@ -106,7 +106,7 @@
   }
   function settled() {
     if (settling === 0) return Promise.resolve(true);
-    return new Promise(resolve => settleWaiters.push(resolve));
+    return new Promise<boolean>(resolve => settleWaiters.push(resolve));
   }
   // False once the editor has been asked for and could not be had. A page can
   // say so; nothing here draws anything about it.
@@ -153,7 +153,7 @@
     if (window.CM6) return Promise.resolve(true);
     if (bundleFailed) return Promise.resolve(false);
     if (bundleLoad) return bundleLoad;
-    bundleLoad = new Promise(resolve => {
+    bundleLoad = new Promise<boolean>(resolve => {
       const tag = document.createElement("script");
       tag.src = BUNDLE_URL;
       tag.onload = () => resolve(!!window.CM6);
@@ -164,7 +164,7 @@
   }
 
   // ---- what the editor draws ------------------------------------------------
-  let layerExtension = null;
+  let layerExtension: ComposeLayerField | null = null;
   let hideDeco = null;          // the drawing's one way of taking markup out of sight
   let awakeEffect = null;
   let holdEffect = null;
@@ -423,7 +423,7 @@
       // one line decoration per line the walk marked, and the quote angles
       // taken off every line that is drawn as a quote
       for (const n of new Set([...quote.keys(), ...hang.keys(), ...heading.keys()])) {
-        const line = doc.line(n), classes = [], attributes = {};
+        const line = doc.line(n), classes = [], attributes: Record<string, string> = {};
         if (heading.has(n)) classes.push("cf-h" + heading.get(n));
         if (hang.has(n)) {
           classes.push("cf-li");
@@ -1592,7 +1592,7 @@
   // keep: the editor is coming off a row that will want it back (want(false)).
   // Its state is put aside for that, and the page is not told the words
   // changed, because they did not.
-  function unmount(field, keep) {
+  function unmount(field, keep?) {
     if (!field.view) return;
     const view = field.view, hadFocus = hasCaret(view);
     const pick = view.state.selection.main;

@@ -58,6 +58,15 @@ interface BoardSettingsStore {
   readonly rev: number;
   readonly busy: boolean;
 }
+// a page's settings store: the board's (boardSettings) or this browser's own
+// (localStorage), either of which keeps a value as a string
+interface SettingsStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: unknown): void;
+  removeItem(key: string): void;
+  // the board's store alone: /state's settingsRev, a newer one read
+  notice?(serverRev: unknown): void;
+}
 interface BoardSettingsModule {
   create(deps: BoardSettingsDeps): BoardSettingsStore;
   isSetting(key: unknown): boolean;
@@ -178,9 +187,10 @@ interface CaretBand {
   last: boolean;
 }
 // what a page keeps for one composer row: its field, the editor when it wears one,
-// and the moves a page makes on it, whichever face it wears (attach)
-interface ComposeField {
-  ta: HTMLTextAreaElement;
+// and the moves a page makes on it, whichever face it wears (attach). the row is a
+// textarea, or for a row attached with textValue an element whose words are its text
+interface ComposeField<T extends HTMLElement = HTMLElement> {
+  ta: T;
   changed(reader?: boolean): void;
   text(): string;
   formatted(): boolean;
@@ -193,6 +203,18 @@ interface ComposeField {
   want(on: boolean): boolean;
   detach(): void;
 }
+// what the composer's editor draws, the value of its state field (layer): whether
+// the caret's span is on show, held still under a press, the pick it was drawn for,
+// and the drawing and the ranges the caret steps over whole
+interface ComposeLayer {
+  awake: boolean;
+  held: boolean;
+  shown: boolean;
+  picked: import("@codemirror/state").EditorSelection;
+  deco: import("@codemirror/view").DecorationSet;
+  atoms: import("@codemirror/view").DecorationSet;
+}
+type ComposeLayerField = import("@codemirror/state").StateField<ComposeLayer>;
 // how a page attaches a row (attach)
 interface ComposeOptions {
   held?: boolean;
@@ -207,7 +229,7 @@ interface ComposeFormatApi {
   enabled(): boolean;
   setEnabled(on: unknown): boolean;
   onChange(fn: (on: boolean) => void): void;
-  attach(ta: HTMLTextAreaElement, options?: ComposeOptions): ComposeField;
+  attach<T extends HTMLElement>(ta: T, options?: ComposeOptions): ComposeField<T>;
   focused(ta: unknown): boolean;
   fieldOf(ta: unknown): ComposeField | null;
   readerInput(event: Event | null | undefined): boolean;
@@ -238,6 +260,81 @@ interface FolderPickerOptions {
   back?: HTMLElement | null;
   ask?: (url: string, init?: RequestInit) => Promise<unknown>;
   store?: Storage | BoardSettingsStore | null;
+}
+// a place in a machine's sidebar (/machines, _machines)
+interface PickerPlace {
+  id: string;
+  name: string;
+  path: string;
+}
+// a machine the picker may list: this one, or one of the owner's servers (_machines)
+interface PickerMachine {
+  id: string;
+  name: string;
+  kind?: string;
+  online?: boolean;
+  top: string;
+  home: string;
+  sep?: string;
+  places?: PickerPlace[];
+}
+// one folder of a listing (/dirs, _get_dirs); draft is the picker's own row for a
+// new folder being named
+interface PickerRow {
+  name: string;
+  path?: string;
+  modified?: number;
+  items?: number | null;
+  itemsCut?: boolean;
+  draft?: boolean;
+}
+// one folder's listing (/dirs, _get_dirs)
+interface PickerListing {
+  machine: string;
+  path: string;
+  name: string;
+  short: string;
+  top: string;
+  parent: string | null;
+  trail: { name: string; path: string }[];
+  dirs: PickerRow[];
+  more: number;
+  cut: boolean;
+  unreadable: boolean;
+}
+// what the board answered one of the picker's requests (askBoard): the json, when
+// there was any, is one of its routes' answers or an error
+interface PickerAnswer {
+  ok: boolean;
+  status: number;
+  json: (Partial<PickerListing> & { machines?: PickerMachine[]; error?: string }) | null;
+}
+// a new folder being named (newFolder)
+interface PickerNaming {
+  name: string;
+  at: string;
+  value: string;
+  sending: boolean;
+  focused: boolean;
+}
+// how the picker opens a folder (go): keepFwd keeps the forward list, typed is the
+// words a typed path came from, from what a relative path is taken from, place the
+// sidebar row, base the first column, up the first column this many folders above,
+// hotPath the row to reach
+interface PickerGo {
+  keepFwd?: boolean;
+  typed?: string;
+  from?: string | null;
+  place?: string;
+  base?: string;
+  up?: number;
+  hotPath?: string;
+}
+// what a picker is made with for tests: its way to ask the board, its store, its clock
+interface PickerDeps {
+  ask?: (url: string, init?: RequestInit) => Promise<PickerAnswer>;
+  store?: Storage | BoardSettingsStore | null;
+  now?: () => number;
 }
 interface FolderPickerApi {
   open(opts?: FolderPickerOptions): Promise<ChosenFolder | null>;
@@ -583,5 +680,6 @@ interface ReportPulse {
   lateMax: number;
   error: unknown;
 }
-// a page's report of a problem it caught: what kind, the error, and anything more
-type ReportProblem = (kind: string, error: unknown, extra?: Record<string, unknown>) => void;
+// a page's report of a problem it caught: what kind, the error it caught (anything
+// thrown, read for its message and its stack), and anything more
+type ReportProblem = (kind: string, error: Partial<Error> | null | undefined, extra?: Record<string, unknown>) => void;

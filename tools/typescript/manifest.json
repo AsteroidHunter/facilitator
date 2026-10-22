@@ -311,6 +311,13 @@
       "regions": [
         "app/ts/pages/gate/1-gate.ts"
       ]
+    },
+    {
+      "page": "app/page.html",
+      "regions": [
+        "app/ts/pages/page/1-folder-picker-keys.ts",
+        "app/ts/pages/page/2-page.ts"
+      ]
     }
   ],
   "vendored": [

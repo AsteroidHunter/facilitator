@@ -113,7 +113,7 @@
       return;
     }
     if (queued.size >= BATCH) return;   // the batch is full; that is what the cap is for
-    const report = { kind: kind, message: message, file: file, line: line,
+    const report: ClientReport = { kind: kind, message: message, file: file, line: line,
                      col: Number(detail.col) || 0, box: openBox(), count: 1 };
     if (detail.route) report.route = cut(detail.route);
     if (detail.late != null) report.late = Number(detail.late) || 0;
@@ -139,7 +139,7 @@
   function watchFetch() {
     const real = window.fetch;
     if (typeof real !== "function") return;
-    window.fetch = function (input, init) {
+    window.fetch = function (input: FetchInput, init?: RequestInit) {
       return real.apply(this, arguments).catch(function (error) {
         add("fetch", {
           message: (error && error.message) || "the request failed",
@@ -360,7 +360,7 @@
     // it, so a report for one leaves these out (withoutV5).
     const v5Fields = new Set(["top", "range", "view", "edge", "hist", "focus", "lag", "dir",
       "far", "wait", "moved", "same", "prevented", "by"]);
-    const v5Parts = new Set(["taken", "reply-swap"]);
+    const v5Parts = new Set<HistoryValue>(["taken", "reply-swap"]);
     // the board read's wait for headers and its download, timed on the phone's link
     const networkParts = new Set(["fetch-headers", "json"]);
     const routineProblems = new Set(["ResizeObserver loop limit exceeded",
@@ -379,13 +379,13 @@
     const opPattern = /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
     let ring = [], lost = 0, sparseLost = 0, suppressed = 0, seq = 0, generation = 0;
     const important = [], work = [], life = [], pollBuckets = [], observerBuckets = [];
-    const collecting = new Set();   // saves still recording their 20 seconds of recovery
+    const collecting = new Set<HistoryCollection>();   // saves still recording their 20 seconds of recovery
     let worker = "unknown", activeRequest = null;
     const session = windowId;
     let lastResume = -Infinity, lastAuto = -Infinity, attempts = [];
     const stuck = new Map();   // card -> when its last no-scroll save was made
     let viewport = null, viewportTimer = null, viewportAt = -Infinity, viewportKey = "";
-    let held = null, beaconed = null, busy = false, sending = null, inflight = Promise.resolve();
+    let held: IncidentReport | null = null, beaconed: IncidentReport | null = null, busy = false, sending: IncidentReport | null = null, inflight: Promise<MarkResult | void> = Promise.resolve();
     let build = "phone-diag-unidentified", schema = 1;
     let lastFrame = null, frameEpoch = generation, watching = false, watchUntil = -Infinity, watchedRev = null;
     let modeEpoch = 0, uploadJob = null;
@@ -393,7 +393,7 @@
     const cap = (n, max) => Math.min(max, Math.max(0, Math.round(n)));
     // Even a broken getter, unavailable clock, or disabled reporter must never
     // escape into a send, focus, navigation or keyboard reconciliation.
-    const safe = (fn, fallback) => (...args) => {
+    const safe = (fn, fallback?) => (...args) => {
       try { return fn(...args); } catch (_) { return fallback; }
     };
     // This switch belongs only to the phone recorder. Ordinary page/error and
@@ -516,8 +516,8 @@
         timing.lost = cap(timing.lost + 1, 1000000000);
       }
     }
-    function clean(detail) {
-      const out = {};
+    function clean(detail?: Record<string, HistoryValue> | null): HistoryFields {
+      const out: HistoryFields = {};
       for (const [key, value] of Object.entries(detail || {})) {
         if ((key === "box" || key === "selected") && typeof value === "string" && value.length <= 32 && boxPattern.test(value)) out[key] = value;
         else if (key === "op" && typeof value === "string" && opPattern.test(value)) out.op = value;
@@ -670,7 +670,7 @@
       recent = recent.filter(e => permittedEvents.has(e.event) &&
         (e.event !== "lifecycle" || oldLifecycles.has(e.lifecycle))).map(e =>
         Object.fromEntries(Object.entries(e).filter(([key]) => permittedFields.has(key))));
-      const report = { kind: "incident", v: schema, reason, marked: Date.now(),
+      const report: IncidentReport = { kind: "incident", v: schema, reason, marked: Date.now(),
         box: [...recent].reverse().find(e => e.box)?.box || "",
         lost, suppressed, events: recent.map(({ time, ...e }) => ({ ...e, at: -cap(now - time, AGE) })) };
       if (schema >= 2) report.build = build;
@@ -700,7 +700,7 @@
       if (schema < 4) recent = recent.filter(e => e.event !== "enter");
       let scrollOmitted = false;
       if (schema < 5) ({ kept: recent, omitted: scrollOmitted } = withoutV5(recent));
-      const report = { kind: "incident", v: schema, reason, marked,
+      const report: IncidentReport = { kind: "incident", v: schema, reason, marked,
         box: [...recent].reverse().find(e => e.box)?.box || "", lost: sparseLost, suppressed,
         build, worker, session, events: recent.map(({ time, ...e }) =>
           ({ ...e, at: Math.max(-SPARSE_AGE, Math.min(POST_MS, Math.round(time - markAt))) })) };
@@ -804,13 +804,13 @@
     // Events as a schema 3 or 4 receiver reads them: the gesture parts it has
     // no name for are left out, a cancelled touch is the touch-end it always
     // was, and an Enter record keeps its own fields.
-    function withoutV5(list) {
+    function withoutV5(list: HistoryFields[]) {
       let omitted = false;
       const kept = [];
       for (const e of list) {
         if (e.event === "enter") { kept.push(e); continue; }
         if (v5Parts.has(e.part)) { omitted = true; continue; }
-        const out = {};
+        const out: HistoryFields = {};
         for (const [key, value] of Object.entries(e)) {
           if (v5Fields.has(key)) omitted = true;
           else out[key] = value;
@@ -847,11 +847,11 @@
       if (navigator.onLine === false) return Promise.resolve({ status: "offline" });
       if (!permit()) return Promise.resolve({ status: "limited" });
       busy = true; sending = report;
-      const job = { task: null, timeout: null, controller: null, resolve: null };
+      const job: UploadJob = { task: null, timeout: null, controller: null, resolve: null };
       uploadJob = job;
       const current = () => enabled && epoch === modeEpoch && uploadJob === job;
       // JSON and transport start on a later task, after the triggering work.
-      inflight = new Promise(resolve => {
+      inflight = new Promise<MarkResult>(resolve => {
         job.resolve = resolve;
         job.task = setTimeout(async () => {
           try {
@@ -890,7 +890,7 @@
       });
       return inflight;
     }
-    function automatic(reason, detail) {
+    function automatic(reason, detail?) {
       if (!enabled) return false;
       const now = performance.now();
       if (!reasons.has(reason) || document.hidden || busy || collecting.size ||
@@ -917,8 +917,8 @@
     }
     function collect(initial, manual) {
       const markAt = initial._markAt;
-      return new Promise(resolve => {
-        const current = { initial, markAt, resolve, timer: null, manual };
+      return new Promise<MarkResult>(resolve => {
+        const current: HistoryCollection = { initial, markAt, resolve, timer: null, manual };
         collecting.add(current);
         current.timer = setTimeout(() => {
           if (!collecting.delete(current)) return;
