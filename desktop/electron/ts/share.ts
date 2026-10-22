@@ -21,7 +21,7 @@ class Share {
   declare last: { t: number; shown: boolean; files: { name: string; path: string; bytes: number }[] } | null;
   // win: the board window; folder: the profile's shared/; origin: the board's address
   // now, a function; show: whether the menu is popped up (never in a test run)
-  constructor(win, { folder, origin, log, show = true }) {
+  constructor(win: Electron.BrowserWindow, { folder, origin, log, show = true }: ShareOptions) {
     Object.assign(this, { win, folder, origin, log, show });
     this.last = null;
     this.clear();
@@ -33,7 +33,7 @@ class Share {
   }
 
   // the board's own page, in the board window's own frame, on the board's address
-  fromBoard(event) {
+  fromBoard(event: Electron.IpcMainInvokeEvent) {
     const wc = this.win.isDestroyed() ? null : this.win.webContents;
     const frame = event.senderFrame;
     if (!wc || event.sender !== wc || !frame || frame !== wc.mainFrame) return false;
@@ -46,7 +46,7 @@ class Share {
 
   // done once the menu is put away (or, in a test run, at once); refused for a
   // request that is not the board's or not pictures; failed when they cannot be written
-  async share(event, request) {
+  async share(event: Electron.IpcMainInvokeEvent, request: UncheckedJson | null) {
     if (!this.fromBoard(event)) {
       this.log({ kind: "share", state: "refused", why: "sender" });
       return "refused";

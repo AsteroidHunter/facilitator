@@ -27,7 +27,7 @@ class FindBar {
   declare loaded: Promise<void>;
   // focus: whether opening and closing move the keyboard focus, which test runs
   // never do, since focusing a window can make the app the active one
-  constructor(win, { log, focus = true }) {
+  constructor(win: Electron.BrowserWindow, { log, focus = true }: { log: Logger; focus?: boolean }) {
     Object.assign(this, { win, log, focus });
     this.view = null;
     this.text = "";
@@ -94,7 +94,7 @@ class FindBar {
 
   // look for the words, or step to the next (forward) or previous match of the same
   // words; the board window's request id, or null when there is nothing to find
-  find(text, forward = true) {
+  find(text: string, forward = true) {
     if (this.win.isDestroyed()) return null;
     const board = this.win.webContents;
     const words = String(text || "");
@@ -123,13 +123,13 @@ class FindBar {
 
   // the test channel's find: the field opened with the words in it and the final
   // count of a new search, without moving the focus
-  async measure(text) {
+  async measure(text: string) {
     const board = this.win.webContents;
     const result: Promise<{ matches?: number; active?: number; timedOut?: boolean }> = new Promise(resolve => {
-      let id = null;
+      let id: number | null = null;
       const timer = setTimeout(() => { board.removeListener("found-in-page", done); resolve({ timedOut: true }); },
                                MEASURE_WAIT_MS);
-      const done = (event, found) => {
+      const done = (event: Electron.Event, found: Electron.Result) => {
         if (id === null || found.requestId !== id || !found.finalUpdate) return;
         clearTimeout(timer);
         board.removeListener("found-in-page", done);

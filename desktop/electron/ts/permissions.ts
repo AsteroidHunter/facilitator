@@ -5,7 +5,7 @@
 // each request, since a board moved to another pair answers on another address
 const ALLOWED = new Set(["clipboard-sanitized-write", "fullscreen"]);
 
-function allowed(permission, url, origin) {
+function allowed(permission: string, url: string, origin: string | null): boolean {
   try {
     return ALLOWED.has(permission) && !!origin && new URL(url).origin === origin;
   } catch (e) {
@@ -14,7 +14,7 @@ function allowed(permission, url, origin) {
 }
 
 // origin: the board's address now, a function
-function installPermissions(ses, origin) {
+function installPermissions(ses: Electron.Session, origin: () => string | null) {
   ses.setPermissionRequestHandler((wc, permission, callback, details) =>
     callback(allowed(permission, (details && details.requestingUrl) || "", origin())));
   ses.setPermissionCheckHandler((wc, permission, requestingOrigin) => allowed(permission, requestingOrigin, origin()));

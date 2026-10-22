@@ -20,7 +20,7 @@ class StatusView {
   declare state: "none" | "starting" | "error";
   declare onRetry: (() => void) | null;
   declare fit: () => void;
-  constructor(win) {
+  constructor(win: Electron.BrowserWindow) {
     this.win = win;
     this.view = null;
     this.state = "none";
@@ -45,7 +45,7 @@ class StatusView {
   // state is starting or error; button is the error's button words (Try again, or
   // Start the board for a board someone stopped); the promise settles once the page
   // has loaded
-  show(state, text, onRetry = null, button = "Try again") {
+  show(state: "starting" | "error", text: string, onRetry: (() => void) | null = null, button = "Try again") {
     this.state = state;
     this.onRetry = state === "error" ? onRetry : null;
     if (!this.view) {

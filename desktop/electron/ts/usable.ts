@@ -6,9 +6,9 @@
 const USABLE_POLL_MS = 50;       // root S3: USABLE_POLL
 const USABLE_GIVE_UP_MS = 60000; // root S13: until true or 60 s
 
-function createClock({ frame, probe, log, onUsable, onGiveUp }) {
+function createClock({ frame, probe, log, onUsable, onGiveUp }: ClockOptions) {
   let run = 0;
-  function start(trigger) {
+  function start(trigger: UsableTrigger) {
     const mine = ++run;
     const began = Date.now();
     const tick = async () => {

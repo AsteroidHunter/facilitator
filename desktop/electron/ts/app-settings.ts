@@ -4,7 +4,7 @@
 // so turning it off sticks). a file that cannot be read is no settings
 const fs: typeof import("node:fs") = require("node:fs");
 
-function readSettings(file) {
+function readSettings(file: string): AppSettings {
   try {
     const value = JSON.parse(fs.readFileSync(file, "utf8"));
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -13,7 +13,7 @@ function readSettings(file) {
   }
 }
 
-function writeSettings(file, settings) {
+function writeSettings(file: string, settings: AppSettings): boolean {
   try {
     const tmp = file + ".tmp";
     fs.writeFileSync(tmp, JSON.stringify(settings) + "\n");

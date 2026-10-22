@@ -12,11 +12,11 @@ const readline: typeof import("node:readline") = require("node:readline");
 const TWICE_TEXT = "The board helper stopped twice within a minute.";
 const RESTART_WINDOW_MS = 60000;
 
-function startGuard({ argv, cwd, env, onEvent, onExit }) {
+function startGuard({ argv, cwd, env, onEvent, onExit }: GuardStart): GuardProcess {
   const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   let exited = false;
   let tail = "";
-  const finish = info => {
+  const finish: (info: GuardExit) => void = info => {
     if (exited) return;
     exited = true;
     onExit(info);
@@ -54,7 +54,7 @@ class GuardClient {
   declare pid: number | undefined;
   // argv, cwd, env: how to start the guard; onEvent(event) for every event;
   // onFatal(text) when it stopped twice within a minute; log: the app's log
-  constructor({ argv, cwd, env, onEvent, onFatal, log, now = Date.now, restartWindowMs = RESTART_WINDOW_MS }) {
+  constructor({ argv, cwd, env, onEvent, onFatal, log, now = Date.now, restartWindowMs = RESTART_WINDOW_MS }: GuardClientOptions) {
     Object.assign(this, { argv, cwd, env, onEvent, onFatal, log, now, restartWindowMs });
     this.current = null;
     this.quitting = false;
@@ -78,14 +78,14 @@ class GuardClient {
     return !!this.current && !this.current.exited();
   }
 
-  _event(guard, event) {
+  _event(guard: GuardProcess, event: GuardEvent) {
     if (guard !== this.current) return;
     if (event.event === "hello") this.log.attach(line => guard.send("log " + line));
     if (event.event === "bye") this._settle({ bye: true });
     this.onEvent(event);
   }
 
-  _exit(guard, info) {
+  _exit(guard: GuardProcess, info: GuardExit) {
     if (guard !== this.current) return;
     this.log.detach();
     if (this.quitting) {
@@ -115,7 +115,7 @@ class GuardClient {
   // quit: send `quit` and resolve on `bye`, on the guard's exit, or after timeoutMs,
   // whichever comes first (root S12, step 3). detach is the same with `detach`, which
   // leaves the board running for a new copy of the app (facilitator restart)
-  quit(timeoutMs, command = "quit") {
+  quit(timeoutMs: number, command = "quit"): Promise<GuardQuit> {
     this.quitting = true;
     if (!this.alive()) return Promise.resolve({ none: true });
     return new Promise(resolve => {
@@ -125,11 +125,11 @@ class GuardClient {
     });
   }
 
-  detach(timeoutMs) {
+  detach(timeoutMs: number) {
     return this.quit(timeoutMs, "detach");
   }
 
-  _settle(result) {
+  _settle(result: GuardQuit) {
     const waiting = this.waiters.splice(0);
     for (const done of waiting) done(result);
   }

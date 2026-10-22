@@ -5,9 +5,9 @@
 const WAITING_MAX = 500;
 
 function createLog() {
-  let sink = null;
-  const waiting = [];
-  function log(line) {
+  let sink: ((text: string) => void) | null = null;
+  const waiting: string[] = [];
+  function log(line: LogLine) {
     const text = JSON.stringify(line);
     if (sink) {
       sink(text);

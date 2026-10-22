@@ -10,13 +10,13 @@ const { Menu, Tray, nativeImage }: typeof import("electron") = require("electron
 class BoardTray {
   declare tray: Electron.Tray | null;
   declare menu: Electron.Menu | null;
-  constructor(image) {
+  constructor(image: string | null) {
     this.tray = image ? new Tray(nativeImage.createFromPath(image)) : null;
     if (this.tray) this.tray.setToolTip("Facilitator");
     this.menu = null;
   }
 
-  update(template) {
+  update(template: MenuItem[]) {
     this.menu = Menu.buildFromTemplate(template);
     if (this.tray) this.tray.setContextMenu(this.menu);
   }
@@ -27,7 +27,7 @@ class BoardTray {
       .map(i => ({ id: i.id, label: i.label, enabled: i.enabled, type: i.type, checked: i.checked })) : [];
   }
 
-  click(id) {
+  click(id: string) {
     const item = this.menu && this.menu.getMenuItemById(id);
     if (!item) throw new Error("no such item in the menu bar item's menu");
     item.click();

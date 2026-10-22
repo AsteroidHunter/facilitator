@@ -30,13 +30,13 @@ class LeaveQuestion {
   // answers: a test run's queue of "leave" and "stay", else null; present(): puts the
   // window up before a sheet; why(): reload, navigate or quit; ask(): false when this
   // quit asks nothing (a signal)
-  constructor(win, { log, answers = null, present = () => {}, why = () => "reload", ask = () => true }) {
+  constructor(win: Electron.BrowserWindow, { log, answers = null, present = () => {}, why = () => "reload", ask = () => true }: LeaveQuestionOptions) {
     Object.assign(this, { win, log, answers, present, why, ask });
     this.count = 0;
     this.last = null;
   }
 
-  wire(wc) {
+  wire(wc: Electron.WebContents) {
     wc.on("will-prevent-unload", event => { if (this.answer()) event.preventDefault(); });
   }
 
