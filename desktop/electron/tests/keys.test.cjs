@@ -468,7 +468,7 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       await board.keyboard.press("Escape");
       await h.waitFor(() => pageValue(board, () => !searchOpen), ok => ok, 5000);
       await board.evaluate(() => setHome(true));
-      await board.locator("#npstart").click();
+      await board.locator("#homenew").click();
       await h.waitFor(() => pageValue(board, () => !!document.querySelector(".fp-panel")), ok => ok, 15000);
       panels.folderPicker = await both();
       await board.keyboard.press("Escape");

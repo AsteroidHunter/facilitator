@@ -298,7 +298,7 @@ test("the terminal's look is the board's: its glass, the card's corner, the magi
   has(shadePreload, 'addEventListener("click", () => ipcRenderer.send("facilitator-terminal-shade-click"), true);', "a click");
 
   // the bar's glass pill and circles: 32px, the pill's 16px corner, 14px in, its words
-  has(board, "body.focus #projpill, body.focus #npstart.qn-glass{flex:none; position:relative; box-sizing:border-box; height:32px; max-width:260px;",
+  has(board, "body.focus #projpill{flex:none; position:relative; box-sizing:border-box; height:32px; max-width:260px;",
       "the project pill");
   has(board, "margin:0; padding:0 14px; border-radius:16px;", "the pill's corner");
   has(board, "font:400 14px/17px var(--sans); color:var(--ink);", "the pill's words");

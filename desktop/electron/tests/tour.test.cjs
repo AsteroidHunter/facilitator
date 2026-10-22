@@ -307,11 +307,12 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
     });
 
     // the board draws its own folder picker (app/folder-picker.js), fed by its own
-    // /machines and /dirs and fenced to the home folder, the fixture's fake one here
+    // /machines and /dirs and fenced to the home folder, the fixture's fake one here,
+    // opened from the home list's last row, "Open a new folder"
     await item("the board's folder picker on the home page: Go to, then Choose", async () => {
       await board.evaluate(() => setHome(true));
       await until(() => document.body.classList.contains("home"));
-      await board.locator("#npstart").click();
+      await board.locator("#homenew").click();
       await until(() => !!document.querySelector(".fp-panel #fp-goto") && !document.querySelector(".fp-panel .fp-ld"),
                   undefined, 15000);
       await h.sleep(300);
