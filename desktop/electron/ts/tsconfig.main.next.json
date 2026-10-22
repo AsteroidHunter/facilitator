@@ -1,7 +1,9 @@
 {
   "extends": "./tsconfig.main.json",
   "compilerOptions": {
-    "strictNullChecks": true,
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-main.next.tsbuildinfo"
   }
 }
