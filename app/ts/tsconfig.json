@@ -5,6 +5,7 @@
     { "path": "./shared" },
     { "path": "./workers/board" },
     { "path": "./workers/phone" },
-    { "path": "./pages/gate" }
+    { "path": "./pages/gate" },
+    { "path": "./pages/page" }
   ]
 }
