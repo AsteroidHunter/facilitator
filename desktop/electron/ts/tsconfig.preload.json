@@ -8,9 +8,10 @@
     "verbatimModuleSyntax": true,
     "types": [],
     "typeRoots": ["./types/sandbox-node"],
+    "strict": true,
     "noImplicitAny": true,
-    "noImplicitThis": true,
-    "strictNullChecks": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-preload.tsbuildinfo"
   },
   "files": ["../node_modules/electron/electron.d.ts"],

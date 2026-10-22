@@ -4,9 +4,10 @@
     "lib": ["es2025", "dom", "dom.iterable"],
     "module": "preserve",
     "types": [],
+    "strict": true,
     "noImplicitAny": true,
-    "noImplicitThis": true,
-    "strictNullChecks": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-renderer.tsbuildinfo"
   },
   "include": ["find/find.ts", "status/status.ts", "../../shared/ts/types/bridges.d.ts"]

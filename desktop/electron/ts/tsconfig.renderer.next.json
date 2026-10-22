@@ -1,9 +1,0 @@
-{
-  "extends": "./tsconfig.renderer.json",
-  "compilerOptions": {
-    "strict": true,
-    "useUnknownInCatchVariables": false,
-    "noImplicitOverride": true,
-    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-renderer.next.tsbuildinfo"
-  }
-}
