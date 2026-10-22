@@ -7,9 +7,10 @@
     "moduleDetection": "force",
     "verbatimModuleSyntax": true,
     "types": ["node"],
+    "strict": true,
     "noImplicitAny": true,
-    "noImplicitThis": true,
-    "strictNullChecks": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-pure.tsbuildinfo"
   },
   "include": ["pure/*.ts", "types/app.d.ts"]
