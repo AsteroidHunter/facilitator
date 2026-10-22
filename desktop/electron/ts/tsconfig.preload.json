@@ -10,6 +10,7 @@
     "typeRoots": ["./types/sandbox-node"],
     "noImplicitAny": true,
     "noImplicitThis": true,
+    "strictNullChecks": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-preload.tsbuildinfo"
   },
   "files": ["../node_modules/electron/electron.d.ts"],

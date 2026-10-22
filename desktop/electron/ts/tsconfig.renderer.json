@@ -6,6 +6,7 @@
     "types": [],
     "noImplicitAny": true,
     "noImplicitThis": true,
+    "strictNullChecks": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-renderer.tsbuildinfo"
   },
   "include": ["find/find.ts", "status/status.ts", "../../shared/ts/types/bridges.d.ts"]
