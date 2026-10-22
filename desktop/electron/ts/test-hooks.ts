@@ -9,24 +9,24 @@ const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const { parseCommand }: import("./pure/commands").Api = require("./pure/commands");
 
-function writeAtomic(file, text) {
+function writeAtomic(file: string, text: string) {
   const tmp = file + ".tmp";
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
 }
 
-function installTestHooks({ profile, test, actions, log }) {
+function installTestHooks({ profile, test, actions, log }: TestHooksOptions) {
   globalThis.facilitatorTest = test;
   writeAtomic(path.join(profile, "app-instance.json"), JSON.stringify({ pid: process.pid, exe: process.execPath }) + "\n");
   const dir = path.join(profile, "commands");
   const results = path.join(dir, "results");
   fs.mkdirSync(results, { recursive: true });
 
-  const answer = (name, result) => {
+  const answer = (name: string, result: object) => {
     try { writeAtomic(path.join(results, name), JSON.stringify(result)); } catch (e) { /* the profile went away */ }
   };
 
-  const take = name => {
+  const take: (name: string) => void = name => {
     const file = path.join(dir, name);
     let text;
     try {
@@ -64,7 +64,7 @@ function installTestHooks({ profile, test, actions, log }) {
     try {
       do {
         again = false;
-        let names = [];
+        let names: string[] = [];
         try { names = fs.readdirSync(dir).filter(n => n.endsWith(".json")).sort(); } catch (e) { names = []; }
         for (const name of names) take(name);
       } while (again);
@@ -79,7 +79,7 @@ function installTestHooks({ profile, test, actions, log }) {
   // the guard's event names as the app received them, with the app's clock, so a run
   // with no driver can still show the guard said bye (root 6.5); no texts, no pids
   const events = path.join(profile, "guard-events.jsonl");
-  const note = record => {
+  const note: (record: object) => void = record => {
     try { fs.appendFileSync(events, JSON.stringify({ ...record, t: Date.now() }) + "\n"); } catch (e) { /* gone */ }
   };
   return { close: () => watcher.close(), note };

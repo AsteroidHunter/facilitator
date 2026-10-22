@@ -11,7 +11,7 @@ const { downloadVerdict, savePath }: import("./pure/downloads").Api = require(".
 const { popupOptions }: import("./pure/window-options").Api = require("./pure/window-options");
 const { contextMenuItems }: import("./pure/context-menu").Api = require("./pure/context-menu");
 
-function createOpenOutside({ openLog, log }) {
+function createOpenOutside({ openLog, log }: { openLog: string; log: Logger }): OpenOutside {
   return function openOutside(url, why, kind = "open-outside") {
     const d = describe(url);
     if (d.scheme !== "http" && d.scheme !== "https") return;   // only web addresses ever leave
@@ -24,7 +24,7 @@ function createOpenOutside({ openLog, log }) {
   };
 }
 
-function attachContextMenu(win, wc) {
+function attachContextMenu(win: Electron.BrowserWindow, wc: Electron.WebContents) {
   wc.on("context-menu", (event, params) => {
     const items = contextMenuItems(params, {
       replaceMisspelling: word => wc.replaceMisspelling(word),
@@ -34,17 +34,17 @@ function attachContextMenu(win, wc) {
   });
 }
 
-function denyNavigation(details, verdict, openOutside, log, why) {
+function denyNavigation(details: NavigationDetails, verdict: Verdict, openOutside: OpenOutside, log: Logger, why: string) {
   if (verdict.action === "allow") return;
   details.preventDefault();
   if (verdict.action === "outside") openOutside(details.url, why);
   else log({ kind: "nav-denied", why: verdict.why, ...describe(details.url) });
 }
 
-function wirePopup(popup, url, { origin, openOutside, log }) {
+function wirePopup(popup: Electron.BrowserWindow, url: string, { origin, openOutside, log }: RouteWiring) {
   const wc = popup.webContents;
   log({ kind: "popup", event: "opened", why: "spotify" });
-  const onNav = details => {
+  const onNav: (details: NavigationDetails) => void = details => {
     if (!details.isMainFrame) return;
     denyNavigation(details, popupNavigation(details.url, origin()), openOutside, log, "popup-navigation");
   };
@@ -61,7 +61,7 @@ function wirePopup(popup, url, { origin, openOutside, log }) {
   popup.on("closed", () => log({ kind: "popup", event: "closed", why: "spotify" }));
 }
 
-function wireBoard(win, { origin, openOutside, log, background = false }) {
+function wireBoard(win: Electron.BrowserWindow, { origin, openOutside, log, background = false }: RouteWiring & { background?: boolean }) {
   const wc = win.webContents;
   wc.setWindowOpenHandler(details => {
     const verdict = boardNewWindow(details.url, details.frameName, origin());
@@ -73,7 +73,7 @@ function wireBoard(win, { origin, openOutside, log, background = false }) {
   });
   // only the main frame's navigations are the board's: the magic box shows websites
   // and the narrow phone view in frames, and those load where they are
-  const onNav = details => {
+  const onNav: (details: NavigationDetails) => void = details => {
     if (!details.isMainFrame) return;
     denyNavigation(details, boardNavigation(details.url, origin()), openOutside, log, "navigation");
   };

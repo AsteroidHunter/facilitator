@@ -19,7 +19,7 @@ const HIDE_FROM_FULL_MS = 2000;
 // electron never flips (display-mode: fullscreen), so the page's own settle
 // (app/index.html, its native full screen refit) never arms; the page's
 // fullscreenchange listener is told once, when the renderer has the final height
-function refitScript(wantHeight) {
+function refitScript(wantHeight: number): string {
   return `new Promise(done => {
     const t0 = performance.now();
     (function wait() {
@@ -59,7 +59,7 @@ class BoardWindow {
   // opened in place of one that closed for it, whose first showing neither activates
   // the app nor goes full screen
   constructor({ stateFile, title, origin, log, onFullScreenChange, onReopen, firstFullScreen = false,
-                background = false, startHidden = false, quietFirst = false }) {
+                background = false, startHidden = false, quietFirst = false }: BoardWindowOptions) {
     Object.assign(this, { stateFile, title, origin, log, onFullScreenChange, onReopen, firstFullScreen, background,
                           quietFirst });
     this.win = null;
@@ -135,7 +135,7 @@ class BoardWindow {
   }
 
   // native full screen, except in a background run, where it is only noted
-  fullScreen(on, why) {
+  fullScreen(on: boolean, why: string) {
     if (!this.alive()) return false;
     if (this.background) {
       this.log({ kind: "window", event: "full-screen-skipped", why, on });
@@ -172,7 +172,7 @@ class BoardWindow {
 
   // the floor after the display cap, set on the window's frame (root S7); nothing in
   // full screen, which fills the screen
-  applyFloor(reason) {
+  applyFloor(reason: string) {
     if (!this.alive() || this.win.isFullScreen()) return null;
     const frame = this.measureFrame();
     if (frame) this.frame = frame;
@@ -190,16 +190,16 @@ class BoardWindow {
     return f;
   }
 
-  async fullScreenChanged(entered) {
+  async fullScreenChanged(entered: boolean) {
     if (!entered) this.applyFloor("leave-full-screen");
     this.saveSoon(0);
     this.onFullScreenChange(entered);
     if (!this.boardLoaded()) return;
-    let result = null;
+    let result: RefitResult | null = null;
     try {
       const [, h] = this.win.getContentSize();
       const want = h / this.win.webContents.getZoomFactor();
-      result = await this.win.webContents.mainFrame.executeJavaScript(refitScript(want));
+      result = await this.win.webContents.mainFrame.executeJavaScript(refitScript(want)) as RefitResult;
     } catch (e) {
       result = null;
     }
@@ -207,7 +207,7 @@ class BoardWindow {
                display_mode: result ? result.dm : null });
   }
 
-  zoom(direction) {
+  zoom(direction: number) {
     if (!this.alive()) return;
     const wc = this.win.webContents;
     wc.setZoomFactor(zoomStep(wc.getZoomFactor(), direction));
@@ -241,7 +241,7 @@ class BoardWindow {
   }
 
   // app activate (a dock click, open -a) and second-instance
-  reopen(why) {
+  reopen(why: string) {
     if (!this.alive()) return;
     const wasClosed = this.hiddenByClose;
     this.hiddenByClose = false;
@@ -261,7 +261,7 @@ class BoardWindow {
     return this.alive() && (this.hiddenByClose || this.win.isMinimized());
   }
 
-  saveSoon(ms) {
+  saveSoon(ms: number) {
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.saveNow(), ms);
   }

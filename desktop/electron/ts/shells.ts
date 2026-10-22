@@ -16,7 +16,7 @@ const KILL_AFTER_MS = 2000;
 const MAX_COLS = 1000;
 const MAX_ROWS = 500;
 
-function size(value, fallback, most) {
+function size(value: number | undefined, fallback: number, most: number): number {
   return Number.isInteger(value) && value >= 2 && value <= most ? value : fallback;
 }
 
@@ -45,7 +45,7 @@ class Shells {
 
   // the project's folder when it is one, else the home folder, where a new Terminal
   // window opens
-  folderFor(folder) {
+  folderFor(folder: string) {
     try {
       if (typeof folder === "string" && path.isAbsolute(folder) && fs.statSync(folder).isDirectory()) return folder;
     } catch (e) { /* gone or unreadable */ }
@@ -61,7 +61,7 @@ class Shells {
     const c = size(cols, 80, MAX_COLS);
     const r = size(rows, 24, MAX_ROWS);
     const p = this.pty.spawn(shell, shellArgs(shell), { name: "xterm-256color", cols: c, rows: r, cwd, env });
-    const s = { id: this.next++, lane: String(lane), folder: cwd, shell, pty: p, pid: p.pid, cols: c, rows: r,
+    const s: ShellSession = { id: this.next++, lane: String(lane), folder: cwd, shell, pty: p, pid: p.pid, cols: c, rows: r,
                 alive: true, out: "", timer: null, exit: null, process: commandName(shell), ending: null,
                 ended: null, killTimer: null };
     this.sessions.set(s.id, s);
@@ -71,12 +71,12 @@ class Shells {
     return { id: s.id, lane: s.lane, folder: cwd, shell, pid: s.pid };
   }
 
-  gather(s, data) {
+  gather(s: ShellSession, data: string) {
     s.out += data;
     if (!s.timer) s.timer = setTimeout(() => this.flush(s), FLUSH_MS);
   }
 
-  flush(s) {
+  flush(s: ShellSession) {
     clearTimeout(s.timer);
     s.timer = null;
     const data = s.out;
@@ -84,7 +84,7 @@ class Shells {
     if (data) this.onData(s.id, data);
   }
 
-  exited(s, code, signal) {
+  exited(s: ShellSession, code: number, signal: number | undefined) {
     if (!s.alive) return;
     this.flush(s);
     s.alive = false;
@@ -96,19 +96,19 @@ class Shells {
     if (s.ended) s.ended();
   }
 
-  get(id) {
+  get(id: number) {
     const s = this.sessions.get(id);
     return s && s.alive ? s : null;
   }
 
-  write(id, text) {
+  write(id: number, text: string) {
     const s = this.get(id);
     if (!s || typeof text !== "string" || !text) return false;
     s.pty.write(text);
     return true;
   }
 
-  resize(id, cols, rows) {
+  resize(id: number, cols: number, rows: number) {
     const s = this.get(id);
     if (!s || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 2 ||
         cols > MAX_COLS || rows > MAX_ROWS) return false;
@@ -120,7 +120,7 @@ class Shells {
   }
 
   // a promise that settles once the shell has gone
-  end(id) {
+  end(id: number): Promise<void> {
     const s = this.sessions.get(id);
     if (!s || !s.alive) return Promise.resolve();
     if (s.ending) return s.ending;
@@ -138,7 +138,7 @@ class Shells {
   endAll(deadline = Date.now() + KILL_AFTER_MS + 1000) {
     const all = [...this.sessions.keys()].map(id => this.end(id));
     if (!all.length) return Promise.resolve({ ended: 0, left: 0 });
-    let timer;
+    let timer: NodeJS.Timeout | undefined;
     const late = new Promise(done => { timer = setTimeout(done, Math.max(0, deadline - Date.now())); });
     return Promise.race([Promise.all(all), late]).then(() => {
       clearTimeout(timer);
@@ -152,7 +152,7 @@ class Shells {
   }
 
   // [{ id, lane, names }] for each shell with a job under it; none when ps fails
-  runningJobs(ids = null) {
+  runningJobs(ids: number[] | null = null): RunningJobs[] {
     const live = [...this.sessions.values()].filter(s => s.alive && (!ids || ids.includes(s.id)));
     if (!live.length) return [];
     let rows;
