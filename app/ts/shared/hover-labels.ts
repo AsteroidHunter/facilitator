@@ -28,7 +28,7 @@
     root.HoverLabels = api;
     api.install(root);
   }
-})(typeof window === "object" ? window : null, function hoverLabelsFactory() {
+})(typeof window === "object" ? window : null, function hoverLabelsFactory(): HoverLabelsApi {
   "use strict";
 
   const DELAY = 600;    // ms the pointer rests on a control before its label shows
@@ -42,7 +42,7 @@
   const ROUND = 8;      // px of the chip's corners
 
   // "Name (Key)" as its two parts; a label with no key in brackets is all name
-  function parse(text) {
+  function parse(text: unknown) {
     const s = String(text == null ? "" : text).trim();
     const m = /^(.*\S)\s+\((.+)\)$/.exec(s);
     return m ? { name: m[1], key: m[2] } : { name: s, key: "" };
@@ -52,11 +52,11 @@
   // control at rect r in the window view: centred on it and inside the window,
   // above it where it fits and under it where it does not, and above again when
   // neither side has room. px is where the pointer's tip falls along the label
-  function place(r, w, h, view) {
+  function place(r: DOMRectReadOnly, w: number, h: number, view: HoverLabelView) {
     const cx = r.left + r.width / 2;
     const left = Math.round(Math.max(view.left + INSET, Math.min(cx - w / 2, view.right - INSET - w)));
-    const at = side => Math.round(side === "below" ? r.bottom + GAP : r.top - GAP - h);
-    const fits = top => top >= view.top + EDGE && top + h <= view.bottom - EDGE;
+    const at: (side: string) => number = side => Math.round(side === "below" ? r.bottom + GAP : r.top - GAP - h);
+    const fits: (top: number) => boolean = top => top >= view.top + EDGE && top + h <= view.bottom - EDGE;
     const side = fits(at("above")) || !fits(at("below")) ? "above" : "below";
     return { left, top: at(side), w, h, side, px: cx - left };
   }
@@ -65,9 +65,9 @@
   // the ring and the shadow drawn along it: a chip w by bh with corners of r and
   // a pointer P tall at px, its tip rounded and its foot kept clear of the
   // corners. down puts the pointer under the chip, for a label above its control
-  function bubble(w, bh, P, px, down, r) {
+  function bubble(w: number, bh: number, P: number, px: number, down: boolean, r: number) {
     const hw = 6, x = Math.max(r + hw + 1, Math.min(w - r - hw - 1, px));
-    const f = n => Math.round(n * 100) / 100;
+    const f: (n: number) => number = n => Math.round(n * 100) / 100;
     if (down) {
       const b = bh;
       return `M${r} 0H${f(w - r)}A${r} ${r} 0 0 1 ${f(w)} ${r}V${f(b - r)}A${r} ${r} 0 0 1 ${f(w - r)} ${f(b)}` +
@@ -80,17 +80,17 @@
       `H${r}A${r} ${r} 0 0 1 0 ${f(b - r)}V${t + r}A${r} ${r} 0 0 1 ${r} ${t}Z`;
   }
 
-  function install(win) {
+  function install(win: Window) {
     if (win.hoverLabelsInstalled) return;
     win.hoverLabelsInstalled = true;
     const doc = win.document;
     // the label and its parts, made on first use
-    let tip = null, glass = null, face = null, uid = 0;
+    let tip: HTMLElement | null = null, glass: HTMLElement | null = null, face: HTMLElement | null = null, uid = 0;
     // cur is the control the label is for, under the pointer (via "pointer")
     // or holding a key's focus (via "focus"); held is a control pressed, which
     // shows no label until the pointer leaves it; rest is where the pointer
     // came to rest, and the wait starts again when it drifts further than STILL
-    let cur = null, via = "", held = null, rest = null;
+    let cur: Element | null = null, via = "", held: Element | null = null, rest: { x: number; y: number } | null = null;
     let timer = 0, shown = false, warmUntil = 0;
 
     function make() {
@@ -107,7 +107,7 @@
 
     // the outline cuts the glass, the ring is drawn on it, and the shadow is
     // drawn under it and masked to fall outside it only
-    function shape(p) {
+    function shape(p: HoverLabelSpot) {
       const path = bubble(p.w, p.h - POINTER, POINTER, p.px, p.side === "above", ROUND);
       tip.style.width = p.w + "px";
       tip.style.height = p.h + "px";
@@ -127,7 +127,7 @@
         `<svg class="hl-ring" width="${p.w}" height="${p.h}" aria-hidden="true"><path d="${path}" fill="none" stroke="#c7c7cc" stroke-width="1"/></svg>`);
     }
 
-    function show(t, warm) {
+    function show(t: Element, warm: boolean) {
       timer = 0;
       if (t !== cur || !t.isConnected) return;
       const { name, key } = parse(t.getAttribute("data-tip"));
@@ -162,7 +162,7 @@
     }
 
     // now takes it away at once rather than fading it
-    function hide(now) {
+    function hide(now: boolean) {
       clearTimeout(timer);
       timer = 0;
       if (!shown) return;
@@ -178,16 +178,16 @@
       via = "";
     }
 
-    function arm(t) {
+    function arm(t: Element) {
       clearTimeout(timer);
       timer = 0;
       if (shown || performance.now() < warmUntil) show(t, true);
       else timer = win.setTimeout(() => show(t, false), DELAY);
     }
 
-    const tipOf = node => (node && node.closest ? node.closest("[data-tip]") : null);
+    const tipOf: (node: Element | null) => Element | null = node => (node && node.closest ? node.closest("[data-tip]") : null);
 
-    doc.addEventListener("pointerover", e => {
+    doc.addEventListener<"pointerover", Targeted<PointerEvent>>("pointerover", e => {
       if (e.pointerType === "touch") return;
       const t = tipOf(e.target);
       if (t === cur && via === "pointer") return;
@@ -214,7 +214,7 @@
       arm(cur);
     }, { capture: true, passive: true });
 
-    doc.addEventListener("pointerout", e => {
+    doc.addEventListener<"pointerout", Crossing<PointerEvent>>("pointerout", e => {
       if (!cur || via !== "pointer") return;
       const to = e.relatedTarget;
       if (to && cur.contains(to)) return;
@@ -234,7 +234,7 @@
       hide(true);
     }, true);
 
-    doc.addEventListener("focusin", e => {
+    doc.addEventListener<"focusin", Targeted<FocusEvent>>("focusin", e => {
       const t = e.target;
       if (!t || !t.matches || !t.matches("[data-tip]")) return;
       let keyed = false;
@@ -251,7 +251,7 @@
     }, true);
 
     // a scroll that carries the control away from under its label
-    doc.addEventListener("scroll", e => {
+    doc.addEventListener<"scroll", Targeted<Event, Node>>("scroll", e => {
       if (!cur || (!shown && !timer)) return;
       const s = e.target;
       if (s !== doc && !(s && s.contains && s.contains(cur))) return;

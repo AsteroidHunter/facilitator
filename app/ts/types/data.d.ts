@@ -334,7 +334,11 @@ interface AllLinksAnswer {
 // front of board-settings.js as BOARD_SETTINGS
 interface SettingsAnswer {
   rev: number;
-  values: Record<string, unknown>;
+  values: Record<string, string>;
+  // a write's answer (POST /settings): taken, and for a browser's one-time copy whether
+  // it was the one the board kept
+  ok?: boolean;
+  seeded?: boolean;
 }
 
 // the person's profile (_profile_answer)

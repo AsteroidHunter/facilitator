@@ -61,3 +61,27 @@ interface PushLogReport {
   ago?: number;
   n?: number;
 }
+
+// what one tap on a notification came to, as the click handler gathers it for its record
+// (tapNote): the windows it found, the way it took, whether a window took the focus, what
+// opening one gave, and how long it took
+interface TapSeen {
+  windows: number;
+  route: string;
+  focus: string;
+  opened: string;
+  ms: number | null;
+}
+// the white screen's line under its words, as the count to its next try reads it
+// (downRetry): its words' span and its class. the worker never runs the count, which
+// the down screen carries as its source and the phone page runs a copy of
+interface DownRetryLine {
+  querySelector(selectors: string): { textContent: string | null };
+  readonly classList: { add(token: string): void; remove(token: string): void };
+}
+
+// the time a notification was shown, in the browsers that still give it one; the push
+// handler writes its own in the notification's data
+interface Notification {
+  readonly timestamp?: number;
+}

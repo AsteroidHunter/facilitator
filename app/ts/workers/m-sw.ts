@@ -187,9 +187,9 @@ function downPage() {
 // read, however slowly it comes. The request is passed on exactly as the
 // navigation made it (a signal would make it a script's fetch, which the board
 // tells apart), so a request cut off here is left to settle on its own.
-async function openPage(request) {
+async function openPage(request: Request) {
   let timer = null;
-  const silence = new Promise(resolve => { timer = setTimeout(resolve, FIRST_ANSWER_MS, null); });
+  const silence = new Promise<null>(resolve => { timer = setTimeout(resolve, FIRST_ANSWER_MS, null); });
   let answer;
   try {
     answer = await Promise.race([fetch(request), silence]);
@@ -213,13 +213,13 @@ async function openPage(request) {
    screen goes; one that is not resolves false and the count starts again, once
    the spinner has made at least one whole turn, so a try refused at once is
    still seen being made. now() skips what is left of a count. */
-function downRetry(line, ask){
+function downRetry(line: DownRetryLine, ask: () => Promise<boolean>){
   const GAP_S = 3, FADE_MS = 260, TURN_MS = 800;
   const words = line.querySelector(".in");
-  let timers = [], on = false, trying = null;
-  const at = (ms, then) => { timers.push(setTimeout(then, ms)); };
+  let timers: number[] = [], on = false, trying: object | null = null;
+  const at = (ms: number, then: () => void) => { timers.push(setTimeout(then, ms)); };
   const clear = () => { for (const timer of timers) clearTimeout(timer); timers = []; };
-  const say = n => { words.textContent = " in " + n + (n === 1 ? " second" : " seconds"); };
+  const say: (n: number) => void = n => { words.textContent = " in " + n + (n === 1 ? " second" : " seconds"); };
   function count(){
     clear();
     say(GAP_S);
@@ -246,7 +246,7 @@ function downRetry(line, ask){
   };
 }
 
-function bounded(request, ms) {
+function bounded(request: Request, ms: number) {
   return fetch(request, { signal: AbortSignal.timeout(ms) });
 }
 
@@ -276,7 +276,7 @@ async function pushLogRun<T>(mode: IDBTransactionMode, work: (store: PushLogStor
   }
 }
 
-function pushLogAdd(record) {
+function pushLogAdd(record: PushLogRecord) {
   return pushLogRun("readwrite", store => {
     store.add(record);
     store.getAllKeys().onsuccess = event => {
@@ -292,11 +292,11 @@ function pushLogRows(): Promise<PushLogRecord[]> {
   });
 }
 
-function pushLogDrop(ids) {
+function pushLogDrop(ids: IDBValidKey[]) {
   return pushLogRun("readwrite", store => { for (const id of ids) store.delete(id); });
 }
 
-function pushLogWhole(value, most) {
+function pushLogWhole(value: unknown, most: number) {
   return Math.max(0, Math.min(most, Math.round(Number(value)) || 0));
 }
 
@@ -328,7 +328,7 @@ function tapReadyReport(row: PushLogRecord): PushLogReport {
 
 // The oldest records go first, 20 to a request, and a request the board did not
 // take leaves its records where they are. Nothing here ever throws.
-let pushLogSending = null;
+let pushLogSending: Promise<void> | null = null;
 function pushLogFlush() {
   if (pushLogSending) return pushLogSending;
   pushLogSending = (async () => {
@@ -367,7 +367,7 @@ function pushLogFlush() {
 }
 
 // Keep one record, and when the board has just answered, send what is kept.
-async function pushLogNote(record, reachable) {
+async function pushLogNote(record: PushLogRecord, reachable: boolean) {
   try {
     await pushLogAdd({ ...record, worker: CACHE });
     if (reachable) await pushLogFlush();
@@ -495,7 +495,7 @@ function tapId() {
 const TAP_BOX = /^(?:[mt]?\d+(?:\.\d+)*|q)$/;
 
 // How many windows this worker controls on the page, as the loop below sees them.
-function tapWindows(windows) {
+function tapWindows(windows: readonly WindowClient[]) {
   try { return windows.filter(client => new URL(client.url).pathname === "/m").length; }
   catch (error) { return 0; }
 }
@@ -503,7 +503,7 @@ function tapWindows(windows) {
 // What one tap did, kept and sent like a push's record. It is written after the
 // tap has been acted on and never throws. The notification's own time is the
 // one the push handler gave it, or the browser's if an older worker showed it.
-async function tapNote(notification, tap, box, began, seen) {
+async function tapNote(notification: Notification, tap: string, box: unknown, began: number, seen: TapSeen) {
   try {
     const shownAt = Number(notification.data && notification.data.shown) || Number(notification.timestamp) || 0;
     const record: PushLogRecord = {
@@ -548,7 +548,7 @@ self.addEventListener("notificationclick", event => {
   event.waitUntil((async () => {
     // What was done, for the line the finally block keeps. "failed" stands until
     // the windows have been listed; "rejected" until a window has been opened.
-    const seen = { windows: 0, route: "failed", focus: "none", opened: "rejected", ms: null };
+    const seen: TapSeen = { windows: 0, route: "failed", focus: "none", opened: "rejected", ms: null };
     try {
       // Only a page controlled by this worker is known to have the matching
       // message listener. postMessage has no delivery acknowledgement, so a

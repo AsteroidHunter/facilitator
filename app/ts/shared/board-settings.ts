@@ -42,7 +42,7 @@
     root.boardSettings = store;
     root.addEventListener("pagehide", () => store.flush(true));
   }
-})(typeof globalThis === "object" ? globalThis : this, function boardSettingsFactory() {
+})(typeof globalThis === "object" ? globalThis : this, function boardSettingsFactory(): BoardSettingsModule {
   "use strict";
 
   // the keys that are the board's settings, the same list as SETTINGS_KEY in
@@ -55,14 +55,14 @@
   const RETRY = 2000;           // ms before a write the board did not answer goes again
   const COPIED = "settings.copied";   // this browser has handed its settings over, once
 
-  const isSetting = key => typeof key === "string" && SETTINGS_KEY.test(key);
+  const isSetting: (key: unknown) => boolean = key => typeof key === "string" && SETTINGS_KEY.test(key);
 
   // deps: seed ({rev, values}, what the server wrote in front of this file),
   // local (this browser's localStorage), fetch, and for tests now and later
-  function create(deps) {
+  function create(deps: BoardSettingsDeps): BoardSettingsStore {
     const local = deps.local;
     const now = deps.now || (() => Date.now());
-    const later = deps.later || ((fn, ms) => setTimeout(fn, ms));
+    const later: (fn: () => void, ms: number) => unknown = deps.later || ((fn, ms) => setTimeout(fn, ms));
     let rev = Number(deps.seed && deps.seed.rev) || 0;
     let values = Object.assign({}, deps.seed && deps.seed.values);
     const unsent = new Map();   // key -> its value, or null for a removal, not sent yet
@@ -70,15 +70,15 @@
     const held = new Map();     // key -> until when this window's own write stands
     let seeding = false, sending = false, asking = false, due = false;
 
-    const readLocal = key => { try { return local.getItem(key); } catch (err) { return null; } };
-    const writeLocal = (key, value) => { try { local.setItem(key, value); } catch (err) {} };
+    const readLocal: (key: string) => string | null = key => { try { return local.getItem(key); } catch (err) { return null; } };
+    const writeLocal = (key: string, value: string) => { try { local.setItem(key, value); } catch (err) {} };
 
     if (Object.keys(values).length) {
       // the board already has settings: this browser's old ones are never
       // handed over, now or later
       writeLocal(COPIED, "1");
     } else if (!readLocal(COPIED)) {
-      const mine = {};
+      const mine: Record<string, string> = {};
       try {
         for (let i = 0; i < local.length; i++) {
           const key = local.key(i);
@@ -105,7 +105,7 @@
     // a reading of the board's settings: taken in whole, except the keys this
     // window wrote and is still holding or has not sent, and never one older
     // than what is already here
-    function adopt(answer) {
+    function adopt(answer: SettingsAnswer | null) {
       if (!answer || typeof answer.rev !== "number" || !answer.values || answer.rev < rev) return;
       rev = answer.rev;
       const t = now();
@@ -118,7 +118,7 @@
       values = next;
     }
 
-    function note(key, value) {
+    function note(key: string, value: string | null) {
       unsent.set(key, value);
       held.set(key, now() + SETTINGS_HOLD);
       schedule();

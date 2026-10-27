@@ -8,15 +8,15 @@
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.CardMarkdown = api;
-})(typeof globalThis === "object" ? globalThis : this, function cardMarkdownFactory() {
+})(typeof globalThis === "object" ? globalThis : this, function cardMarkdownFactory(): CardMarkdownApi {
   "use strict";
 
   const COPY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
   const COPIED_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5 10 18.5 20 6"/></svg>';
-  const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   const MAX_BLOCK_DEPTH = 32;
 
-  const ATTACHMENT_TYPES = Object.freeze({
+  const ATTACHMENT_TYPES = Object.freeze<Record<string, string[]>>({
     png: ["image", "image/png"], jpg: ["image", "image/jpeg"], jpeg: ["image", "image/jpeg"],
     gif: ["image", "image/gif"], webp: ["image", "image/webp"], svg: ["image", "image/svg+xml"],
     mp4: ["video", "video/mp4"], m4v: ["video", "video/x-m4v"], mov: ["video", "video/quicktime"],
@@ -31,18 +31,18 @@
     "," + [...new Set(Object.values(ATTACHMENT_TYPES).map(info => info[1]))].join(",");
   const MAX_ATTACHMENT_SIZE = 100 * 1024 * 1024;
 
-  function attachmentInfo(name) {
+  function attachmentInfo(name: unknown) {
     const ext = /\.([a-z0-9]+)$/i.exec(String(name))?.[1].toLowerCase();
     const info = Object.hasOwn(ATTACHMENT_TYPES, ext) ? ATTACHMENT_TYPES[ext] : null;
     return info ? { ext, kind: info[0], type: info[1] } : null;
   }
 
-  function attachmentFile(file) {
+  function attachmentFile(file: { name?: string; type?: string; size: number }) {
     let name = file.name || "attachment";
     let info = attachmentInfo(name);
     // Clipboard files sometimes have a MIME type but no extension.
     if (!info && !/\.[^.]+$/.test(name)) {
-      const type = ({ "audio/x-wav": "audio/wav", "audio/x-m4a": "audio/mp4" })[file.type] || file.type;
+      const type = ({ "audio/x-wav": "audio/wav", "audio/x-m4a": "audio/mp4" } as Record<string, string>)[file.type] || file.type;
       const ext = Object.keys(ATTACHMENT_TYPES).find(ext => ATTACHMENT_TYPES[ext][1] === type);
       if (ext) { name += "." + ext; info = attachmentInfo(name); }
     }
@@ -52,22 +52,22 @@
     return { ...info, name, error };
   }
 
-  function escapeHTML(value) {
+  function escapeHTML(value: unknown) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, ch => ESCAPES[ch]);
   }
 
   // Kept separate by name so every attribute construction is easy to audit.
-  function escapeAttribute(value) {
+  function escapeAttribute(value: unknown) {
     return escapeHTML(value);
   }
 
-  function unwrapTarget(raw) {
+  function unwrapTarget(raw: unknown) {
     let value = String(raw == null ? "" : raw).trim();
     if (value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1).trim();
     return value;
   }
 
-  function safeLinkTarget(raw) {
+  function safeLinkTarget(raw: unknown) {
     const value = unwrapTarget(raw);
     if (!value || /[\u0000-\u001f\u007f\\]/.test(value)) return null;
     if (value[0] === "#" && !/\s/.test(value)) return value;
@@ -89,7 +89,7 @@
   // Cards have always auto-rendered only files uploaded to this Facilitator.
   // Markdown images keep that boundary. Remote, data, and traversal targets are
   // left as text, which also means the renderer never makes a third-party fetch.
-  function safeImageTarget(raw) {
+  function safeImageTarget(raw: unknown) {
     const value = unwrapTarget(raw);
     if (!value || /[\u0000-\u001f\u007f\\]/.test(value)) return null;
     try {
@@ -103,7 +103,7 @@
     }
   }
 
-  function renderAttachment(raw, alt = "", imageSyntax = false) {
+  function renderAttachment(raw: string, alt = "", imageSyntax = false) {
     const target = safeImageTarget(raw);
     if (!target) return escapeHTML(raw);
     let name;
@@ -129,7 +129,7 @@
   // Build all bracket and parenthesis relationships once per inline run. A
   // failed [label](target) must be constant-time at each byte; rescanning the
   // remaining string for every unmatched [ made malformed input quadratic.
-  function inlineStructure(text) {
+  function inlineStructure(text: string): MarkdownStructure {
     const escaped = new Uint8Array(text.length);
     let slashes = 0;
     for (let i = 0; i < text.length; i++) {
@@ -156,7 +156,7 @@
     return { escaped, nextBracket, parenClose };
   }
 
-  function closingDelimiter(text, delimiter, from, structure) {
+  function closingDelimiter(text: string, delimiter: string, from: number, structure: MarkdownStructure) {
     let at = text.indexOf(delimiter, from);
     while (at >= 0) {
       if (!structure.escaped[at] && text.slice(from, at).trim()) return at;
@@ -165,7 +165,7 @@
     return -1;
   }
 
-  function bracketTarget(text, start, image, structure) {
+  function bracketTarget(text: string, start: number, image: boolean, structure: MarkdownStructure) {
     const labelStart = start + (image ? 2 : 1);
     const close = structure.nextBracket[labelStart];
     if (close < 0 || text[close + 1] !== "(" || structure.escaped[close + 1]) return null;
@@ -179,8 +179,8 @@
     };
   }
 
-  function trimBareEnd(raw) {
-    const counts = { "(": 0, ")": 0, "[": 0, "]": 0, "{": 0, "}": 0 };
+  function trimBareEnd(raw: string) {
+    const counts: Record<string, number> = { "(": 0, ")": 0, "[": 0, "]": 0, "{": 0, "}": 0 };
     for (const ch of raw) if (Object.hasOwn(counts, ch)) counts[ch]++;
     let end = raw.length;
     while (end) {
@@ -203,11 +203,11 @@
     return { value: raw.slice(0, end), trailing: raw.slice(end) };
   }
 
-  function inlineBoundary(text, at) {
+  function inlineBoundary(text: string, at: number) {
     return at === 0 || /[\s(\[{<"'\u2018\u201c]/.test(text[at - 1]);
   }
 
-  function bareToken(text, start) {
+  function bareToken(text: string, start: number) {
     let end = start;
     while (end < text.length && !/[\s<>]/.test(text[end])) end++;
     const raw = text.slice(start, end);
@@ -215,11 +215,11 @@
     return { ...trimmed, end: end - trimmed.trailing.length };
   }
 
-  function plainAlt(label) {
+  function plainAlt(label: string) {
     return label.replace(/\\([\\`*_[\]{}()#+\-.!~|])/g, "$1").replace(/[`*_~]/g, "");
   }
 
-  function renderInline(source, depth) {
+  function renderInline(source: unknown, depth?: number) {
     const text = String(source == null ? "" : source);
     if ((depth || 0) > 12) return escapeHTML(text);
     const structure = inlineStructure(text);
@@ -336,11 +336,11 @@
     return html;
   }
 
-  function fenceStart(line) {
+  function fenceStart(line: string) {
     return /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
   }
 
-  function headingStart(line) {
+  function headingStart(line: string) {
     const match = /^ {0,3}(#{1,6})(.*)$/.exec(line);
     if (!match || (match[2] && !/^[\t ]/.test(match[2]))) return null;
     let text = match[2].replace(/^[\t ]+/, "");
@@ -351,22 +351,22 @@
     return { level: match[1].length, text };
   }
 
-  function horizontalRule(line) {
+  function horizontalRule(line: string) {
     const compact = line.trim().replace(/\s/g, "");
     return compact.length >= 3 && (/^-+$/.test(compact) || /^\*+$/.test(compact) || /^_+$/.test(compact));
   }
 
-  function indentWidth(value) {
+  function indentWidth(value: string) {
     let width = 0;
     for (const ch of value) width += ch === "\t" ? 4 - (width % 4) : 1;
     return width;
   }
 
-  function leadingWidth(line) {
+  function leadingWidth(line: string) {
     return indentWidth((/^[\t ]*/.exec(line) || [""])[0]);
   }
 
-  function removeIndent(line, wanted) {
+  function removeIndent(line: string, wanted: number) {
     let width = 0;
     let at = 0;
     while (at < line.length && width < wanted && (line[at] === " " || line[at] === "\t")) {
@@ -376,7 +376,7 @@
     return line.slice(at);
   }
 
-  function listStart(line) {
+  function listStart(line: string) {
     const match = /^([\t ]*)([-+*]|\d+[.)])([\t ]+)(.*)$/.exec(line);
     if (!match) return null;
     const indent = indentWidth(match[1]);
@@ -389,7 +389,7 @@
     };
   }
 
-  function splitTableRow(line) {
+  function splitTableRow(line: string) {
     const cells = [];
     let cell = "";
     let codeRun = 0;
@@ -417,7 +417,7 @@
     return cells;
   }
 
-  function tableAt(lines, at) {
+  function tableAt(lines: string[], at: number) {
     if (at + 1 >= lines.length || !lines[at].includes("|") || !lines[at + 1].includes("-")) return null;
     const head = splitTableRow(lines[at]);
     const rule = splitTableRow(lines[at + 1]);
@@ -425,13 +425,13 @@
     return { head, rule };
   }
 
-  function blockStart(lines, at) {
+  function blockStart(lines: string[], at: number) {
     const line = lines[at] || "";
     return !!(fenceStart(line) || headingStart(line) || horizontalRule(line) ||
       /^ {0,3}> ?/.test(line) || listStart(line) || /^( {4}|\t)/.test(line) || tableAt(lines, at));
   }
 
-  function codeBlock(code, language) {
+  function codeBlock(code: string, language: string) {
     const label = String(language || "").trim();
     const languageHTML = label ? '<span class="codelang">' + escapeHTML(label) + "</span>" : "";
     const languageData = label ? ' data-language="' + escapeAttribute(label) + '"' : "";
@@ -443,7 +443,7 @@
   // The older way to copy, for a page the clipboard API will not serve (a plain
   // connection has no navigator.clipboard, and a refusal rejects): the block's
   // text is selected where it stands and copied, then the selection is dropped.
-  function copySelected(code) {
+  function copySelected(code: Element) {
     const selection = globalThis.getSelection();
     const range = document.createRange();
     range.selectNodeContents(code);
@@ -457,7 +457,7 @@
 
   // A press on a block's copy button puts the block's text on the clipboard and
   // shows a tick for a moment where the icon was.
-  function copyCodeBlock(button) {
+  function copyCodeBlock(button: Element) {
     const code = button.parentElement.querySelector("code");
     const shown = () => {
       button.innerHTML = COPIED_ICON;
@@ -468,7 +468,7 @@
     return navigator.clipboard.writeText(code ? code.textContent : "").then(shown, selected);
   }
 
-  function imageGrid(lines) {
+  function imageGrid(lines: string[]) {
     const rendered = lines.map(line => renderInline(line, 0));
     const image = /<img class="shot"[^>]*>/g;
     let total = 0;
@@ -485,14 +485,14 @@
     }).join("");
   }
 
-  function compactListItem(html) {
+  function compactListItem(html: string) {
     if (html.startsWith("<p>") && html.endsWith("</p>") && html.indexOf("</p>") === html.length - 4) {
       return html.slice(3, -4);
     }
     return html;
   }
 
-  function renderList(lines, start, depth) {
+  function renderList(lines: string[], start: number, depth: number) {
     const first = listStart(lines[start]);
     const tag = first.ordered ? "ol" : "ul";
     let attrs = first.ordered && first.start !== 1 ? ' start="' + first.start + '"' : "";
@@ -533,10 +533,10 @@
     return { html: "<" + tag + attrs + ">" + items.join("") + "</" + tag + ">", at };
   }
 
-  function renderTable(lines, start, table) {
+  function renderTable(lines: string[], start: number, table: { head: string[]; rule: string[] }) {
     const alignments = table.rule.map(cell => cell.startsWith(":") && cell.endsWith(":") ? "center" :
       cell.endsWith(":") ? "right" : cell.startsWith(":") ? "left" : "");
-    const cell = (tag, value, index) => "<" + tag + (alignments[index] ? ' class="md-align-' + alignments[index] + '"' : "") +
+    const cell = (tag: string, value: string, index: number) => "<" + tag + (alignments[index] ? ' class="md-align-' + alignments[index] + '"' : "") +
       ">" + renderInline(value, 0) + "</" + tag + ">";
     let html = '<div class="tablewrap"><table><thead><tr>' +
       table.head.map((value, index) => cell("th", value, index)).join("") + "</tr></thead><tbody>";
@@ -553,7 +553,7 @@
     return { html: html + "</tbody></table></div>", at };
   }
 
-  function renderBlocks(sourceLines, depth) {
+  function renderBlocks(sourceLines: string[] | string, depth: number) {
     const lines = Array.isArray(sourceLines) ? sourceLines : String(sourceLines || "").split("\n");
     const blockDepth = depth || 0;
     if (blockDepth >= MAX_BLOCK_DEPTH) {
@@ -636,7 +636,7 @@
     return html;
   }
 
-  function render(source) {
+  function render(source: unknown) {
     return renderBlocks(String(source == null ? "" : source).replace(/\r\n?/g, "\n").split("\n"), 0);
   }
 

@@ -6,6 +6,8 @@
     "types": [],
     // its declaration files are checked too: the base skips them
     "skipLibCheck": false,
+    "noImplicitAny": true,
+    "noImplicitThis": true,
     "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-worker-board-line.tsbuildinfo"
   },
   "files": ["../../types/workers/board-line.d.ts", "../board-line-worker.ts"]

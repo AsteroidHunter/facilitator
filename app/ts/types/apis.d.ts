@@ -17,6 +17,13 @@ interface AttachmentChecked extends Partial<AttachmentInfo> {
   name: string;
   error: string;
 }
+// an inline run's escapes and brackets, found once (inlineStructure): which bytes are
+// escaped, the next unescaped ] from each byte, and each ( to its )
+interface MarkdownStructure {
+  escaped: Uint8Array;
+  nextBracket: Int32Array;
+  parenClose: Int32Array;
+}
 interface CardMarkdownApi {
   render(source: unknown): string;
   renderInline(source: unknown, depth?: number): string;
@@ -77,6 +84,8 @@ interface BoardSettingsModule {
 
 // ---- hover-labels.js (HoverLabels) ---------------------------------------------------
 
+// the window a label keeps inside (place)
+type HoverLabelView = { left: number; top: number; right: number; bottom: number };
 // where a label stands for a control (place)
 interface HoverLabelSpot {
   left: number;
@@ -89,8 +98,7 @@ interface HoverLabelSpot {
 interface HoverLabelsApi {
   install(win: Window): void;
   parse(text: unknown): { name: string; key: string };
-  place(r: DOMRectReadOnly, w: number, h: number,
-        view: { left: number; top: number; right: number; bottom: number }): HoverLabelSpot;
+  place(r: DOMRectReadOnly, w: number, h: number, view: HoverLabelView): HoverLabelSpot;
   bubble(w: number, bh: number, P: number, px: number, down: boolean, r: number): string;
   DELAY: number;
   RISE: number;

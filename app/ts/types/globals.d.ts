@@ -82,7 +82,7 @@ interface Navigator {
 // the pages hand parseFloat a number where a style is empty (vcs.paddingTop || 0), which
 // it reads as the number's own words
 declare function parseFloat(string: string | number): number;
-// and a store a number to keep, which it keeps as its words
+// and a store a number or a flag to keep, which it keeps as its words (String(value))
 interface Storage {
-  setItem(key: string, value: string | number): void;
+  setItem(key: string, value: unknown): void;
 }

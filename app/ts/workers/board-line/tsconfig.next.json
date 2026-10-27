@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strictNullChecks": true,
+    "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-worker-board-line.next.tsbuildinfo"
+  }
+}
