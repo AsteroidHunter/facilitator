@@ -42,7 +42,7 @@ const SPLASH_FONT_LADDER = [
 // pure: screen + dpr + logo aspect -> the exact device-pixel canvas, the centred
 // logo rect, the credit line's size and anchor, and the device-matching media
 // query. no DOM and no canvas, so it can be checked on its own
-function splashLayout(inp){
+function splashLayout(inp: SplashInput): SplashLayout{
   const canvasW = Math.round(inp.screenW * inp.dpr);
   const canvasH = Math.round(inp.screenH * inp.dpr);
   const shortEdge = Math.min(canvasW, canvasH);
@@ -70,7 +70,7 @@ function splashLayout(inp){
 // horizontal answer is "the middle" and needs no number. the ratio is the
 // canvas-to-screen one rather than a bare 1/dpr, since the canvas is rounded to
 // whole device pixels and that can leave the two axes a hair apart
-function splashHandleBox(g, screenH?: number){
+function splashHandleBox(g: SplashLayout, screenH?: number){
   const sy = (screenH === undefined ? g.screenH : screenH) / g.canvasH;
   const fontPx = g.handleFont * sy;
   return { top: g.handleCenterY * sy - fontPx / 2, height: fontPx, fontPx };
@@ -81,7 +81,7 @@ function splashHandleBox(g, screenH?: number){
 // size coming back is the proof the shorthand parsed at all. the size is read as
 // a NUMBER rather than looked for as a piece of the string, because the size
 // asked for is a repeating fraction on most screens and comes back rounded
-function applySplashFont(ctx, px){
+function applySplashFont(ctx: CanvasRenderingContext2D, px: number){
   for (const family of SPLASH_FONT_LADDER){
     ctx.font = px + "px " + family;
     const back = /(\d+(?:\.\d+)?)px/.exec(ctx.font);
@@ -98,7 +98,7 @@ function applySplashFont(ctx, px){
 // large one. The line is therefore asked for at the size it occupies on the
 // SCREEN and the canvas is scaled to put it on the device pixels the launch
 // image needs. "middle" is the point CSS puts at the middle of a line box.
-function drawSplashHandle(ctx, text, fontPx, sx, sy, deviceX, deviceY){
+function drawSplashHandle(ctx: CanvasRenderingContext2D, text: string, fontPx: number, sx: number, sy: number, deviceX: number, deviceY: number){
   ctx.save();
   ctx.scale(1 / sx, 1 / sy);
   applySplashFont(ctx, fontPx);
@@ -110,7 +110,7 @@ function drawSplashHandle(ctx, text, fontPx, sx, sy, deviceX, deviceY){
 }
 
 // paint solid white, then the logo centred, then the credit line near the bottom
-function paintSplash(ctx, logo, g){
+function paintSplash(ctx: CanvasRenderingContext2D, logo: CanvasImageSource, g: SplashLayout){
   ctx.fillStyle = SPLASH_BG;
   ctx.fillRect(0, 0, g.canvasW, g.canvasH);
   ctx.drawImage(logo, g.logoX, g.logoY, g.logoW, g.logoH);
@@ -123,7 +123,7 @@ function paintSplash(ctx, logo, g){
 // already-installed window: the only places these tags do anything. the
 // installed test is the board page's own isInstalledWindow, written out here
 // because the sign-in page has none of that page's script
-function isAppleHomeScreenTarget(nav){
+function isAppleHomeScreenTarget(nav: Navigator){
   const ua = nav.userAgent;
   const iOS = /iP(hone|od|ad)/.test(ua) || (/Macintosh/.test(ua) && nav.maxTouchPoints > 1);
   const installed = nav.standalone === true ||
@@ -136,7 +136,7 @@ let splashStarted = false;
 // swallows its own errors, since a launch image is cosmetic and must never break
 // a start. A missing or unreadable file simply leaves the phone with whatever it
 // had before, which is its plain white default.
-function installStartupImage(src){
+function installStartupImage(src: string){
   if (splashStarted) return;
   splashStarted = true;
   try {

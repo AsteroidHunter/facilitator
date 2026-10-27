@@ -19,6 +19,7 @@
     "../../types/card-logic.d.ts",
     "../../types/vendored.d.ts",
     "../../types/stubs/highlight.d.ts",
+    "../../types/splash.d.ts",
     "page.d.ts",
     "drawer-host.d.ts",
     "drawer-check.d.ts",

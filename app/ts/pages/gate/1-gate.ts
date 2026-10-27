@@ -58,12 +58,12 @@
   const LOCKUP_MARGIN = 8;    // the least room kept between the lockup and the safe area's top
   const LOCKUP_GAP_MIN = 10;  // the least gap kept between the lockup and the card
   const SETTLE_MS = 250;      // the viewport can stop moving without a last event: read it once more
-  let keyboardUp = false, applied = '', settleTimer = null, natural = null;
+  let keyboardUp = false, applied = '', settleTimer: number | null = null, natural: GateMeasure | null = null;
   // the lockup's and the card's places in the page's box with no lift, read once
   // as the keyboard arrives (and again at a new width) with the lifts and their
   // motion off for the one read: WebKit's computed transform in the middle of a
   // transition is not the one painted, so a place read through a lift drifts
-  function measure(body){
+  function measure(body: HTMLElement): GateMeasure{
     body.classList.add('kb-measure');
     const origin = body.getBoundingClientRect().top;
     const lockup = document.querySelector('.identity').getBoundingClientRect();
