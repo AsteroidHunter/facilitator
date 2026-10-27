@@ -373,8 +373,9 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   assert.ok(!/fetch\(/.test(fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.js"), "utf8")));
   // the board's server has no terminal route, and since the board this branch last
   // took in nothing under app/ changed but the command (which goes through the app
-  // that owns the board), its runbook and their tests: never the server, the pages
-  // or the page scripts
+  // that owns the board), its runbook and their tests: never the server. the pages
+  // and their scripts change only as the outputs of their TypeScript sources
+  // (app/ts, named in tools/typescript/manifest.json, which the build holds equal)
   const server = fs.readFileSync(path.join(WORKTREE, "app", "server.py"), "utf8");
   assert.ok(!/Route\("\/(terminal|pty|shell)/.test(server));
   const base = spawnSync("git", ["-C", WORKTREE, "merge-base", "HEAD", "premain"], { encoding: "utf8" });
@@ -382,7 +383,10 @@ test("no terminal file opens a port, serves a page or names a route; the board's
     const changed = spawnSync("git", ["-C", WORKTREE, "diff", "--name-only", base.stdout.trim(), "--", "app", "data"],
                               { encoding: "utf8" });
     assert.equal(changed.status, 0);
-    const allowed = name => name === "app/facilitator" || name === "app/RUNBOOK.md" || name.startsWith("app/tests/");
+    const manifest = JSON.parse(fs.readFileSync(path.join(WORKTREE, "tools", "typescript", "manifest.json"), "utf8"));
+    const built = new Set([...manifest.outputs.map(o => o.output), ...manifest.pages.map(p => p.page)]);
+    const allowed = name => name === "app/facilitator" || name === "app/RUNBOOK.md" || name.startsWith("app/tests/") ||
+      name.startsWith("app/ts/") || built.has(name);
     const others = changed.stdout.split("\n").filter(Boolean).filter(name => !allowed(name));
     assert.deepEqual(others, [], "the board's server or pages changed on this branch");
   }
