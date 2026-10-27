@@ -193,15 +193,19 @@ for (const pane of document.querySelectorAll(".tikpane")){
   // in lower case, but for the first word of one that starts a sentence or a
   // list item, and a letter key is a capital
   const key = name => "**" + name.replace(/ /g, "\u00a0") + "**";
-  const HI = "Hi there 👋";
-  const BLURB = "Facilitator helps you ship more by making it easier to interact with and orchestrate subagents.";
-  const WELCOME = BLURB + "\n\nPress " + key("→") + " to continue.";
+  const HI = "Hi there!";
+  const BLURB = "Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n" +
+    "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.";
+  const WELCOME = BLURB + "\n\nPress " + key("→") + " to begin onboarding.";
   const TAB_HINT = "Press " + key("tab") + " to answer.";
   const TAB_HINT_PLAIN = "Press tab to answer";
   // the way back to an earlier question, once, on the last page, under the
   // answers it would change
   const BACK_LINE = "To change any of the previous answers, press " + key("control + shift + ↑");
   const NEXT = "Press " + key("control + shift + →") + " to continue!";
+  // the last page's key to go on, set off from the answers above it by the
+  // last card's three stars
+  const NEXT_KEPT = "If the entered information looks correct, press " + key("control + shift + →") + " to continue!";
   // the phone card's key to go on, with the full stop it was given
   const NEXT_PHONE = "Press " + key("control + shift + →") + " to continue.";
   // the FIN card's key to end the run
@@ -236,7 +240,7 @@ for (const pane of document.querySelectorAll(".tikpane")){
     "The Facilitator comes with a phone companion app!\n\n" +
     "The phone app is also hotkey-enabled and works as well as the mac version with a small keyboard, " +
     "allowing you to get work done even when you don't have your laptop!\n\n" +
-    "Currently, the phone app connects to your Facilitator board on the laptop via **Tailscale**. " +
+    "Currently, the phone app connects to your Facilitator board on the laptop via **Tailscale**.\n\n" +
     "Once Tailscale is installed on your Mac and iPhone, setting up the phone app should take <5 minutes. " +
     "Just run the following on the terminal:\n\n" +
     "```\nfacilitator bridge setup\n```";
@@ -265,7 +269,8 @@ for (const pane of document.querySelectorAll(".tikpane")){
            "- " + MARK.cross + " Done: Tasks that are complete\n\n" +
            "Bonus: after you iterate on a project for a while, tickets/cards act as a knowledge base for your projects." },
     { id: "hotkeys", title: "101: Hotkeys",
-      say: "The Facilitator <3 hotkeys!\n\n" +
+      // the heart in the text's own black: the text-style heart, never the red emoji
+      say: "The Facilitator \u2665\uFE0E hotkeys!\n\n" +
            "Pro-tip: hover your cursor over the bolded hotkeys\n\n" +
            "Here are some basic hotkeys:\n" +
            "- " + key("←") + " and " + key("→") + " switches cards\n" +
@@ -274,9 +279,12 @@ for (const pane of document.querySelectorAll(".tikpane")){
            "- " + key("Command + T") + " creates a new card\n" +
            "- Holding " + key("control + S") + " scrolls the agent's answer down, or " + key("double tap S") +
            " and hold it to scroll up\n" +
+           "- To organize cards:\n" +
+           "  - " + MARK.sun + " Doing: " + key("Control + shift + [") + "\n" +
+           "  - " + MARK.dock + " Docked: " + key("Control + shift + ]") + "\n" +
            // the backslash is doubled so the markdown keeps it
-           "- " + key("Control + shift + [") + ", " + key("]") + ", " + key("\\\\") + " and " + key("delete") +
-           " move the card to Doing, Docked, Deferred or Done, respectively" },
+           "  - " + MARK.moon + " Deferred: " + key("Control + shift + \\\\") + "\n" +
+           "  - " + MARK.cross + " Done: " + key("Control + shift + delete") },
     { id: "phone", title: "101: Phone App", next: NEXT_PHONE, say: PHONE_APP },
     { id: "fin", title: "You are all set up", closing: true,
       say: "Thank you for trying out the facilitator!\n\n" +
@@ -692,7 +700,7 @@ for (const pane of document.querySelectorAll(".tikpane")){
       parts.push(q.ask, q.note, card.askingAt === i && card.asking);
       // the Tab hint only while the first question is the newest page; stepped back to, the caret is in the box
       if (!i && HINT === "reply" && card.pages.length === 1) parts.push(TAB_HINT);
-    } else parts.push(keptRaw(), BACK_LINE, NEXT);
+    } else parts.push(keptRaw(), BACK_LINE, MARK.stars, NEXT_KEPT);
     return parts.filter(Boolean).join("\n\n");
   }
   function keptRaw(){
@@ -1001,11 +1009,20 @@ for (const pane of document.querySelectorAll(".tikpane")){
   }
   function stepHistory(card, dir){
     if (!card.spec.questions || card.spec.id !== selectedId) return;
-    histStep(card.spec.id, dir);
+    histStep(card.spec.id, dir).then(() => liveMarks(card.el));
   }
   function leaveHistory(){
     if (!hist) return;
+    const el = els[hist.id];
     histExit(hist.id);
+    liveMarks(el);
+  }
+  // the way back to the live page (histExit in card-logic.js) draws it with
+  // the board's fmt, which leaves the board's marks as their own characters,
+  // so the last page's three stars are drawn again
+  function liveMarks(el){
+    if (!el || el.box.classList.contains("histview") || !/[\uE001-\uE005]/.test(el.reply.textContent)) return;
+    el.reply.innerHTML = withMarks(el.reply.innerHTML);
   }
   // an answer sent from an older page brings the card back to the newest one:
   // the step back ends where it stands, with the older page still drawn, so the
@@ -1021,25 +1038,10 @@ for (const pane of document.querySelectorAll(".tikpane")){
   }
 
   // ---- the end: the profile, and the board ------------------------------------
-  // the run opens the sample project as its project at the start: the folder
-  // made the first time it is missing (POST /onboarding/sample), then its tab,
-  // found where it is already the board's or made the way the home page's
-  // "Open a new folder" makes one. the board lands on that tab at the end
-  const projectReady = (async () => {
-    try {
-      const made = await (await fetch("/onboarding/sample", { method: "POST" })).json();
-      if (!made || !made.path) return null;
-      const st = await (await fetch("/state")).json();
-      const open = Object.entries(st.pwds || {}).find(([, dir]) => dir === made.path);
-      if (open) return open[0];
-      const name = made.path.split("/").filter(Boolean).pop();
-      const px = await fetch("/project?name=" + encodeURIComponent(name), { method: "POST", body: made.path });
-      const pr = await px.json().catch(() => null);
-      return px.ok && pr && pr.id ? pr.id : null;
-    } catch (e) {
-      return null;
-    }
-  })();
+  // the run makes the sample project at the start (POST /onboarding/sample):
+  // the folder the first time it is missing, and its lane, which the board
+  // keeps but never lists or opens. the board lands on its home page at the end
+  fetch("/onboarding/sample", { method: "POST" }).catch(() => {});
   // the same rule as the board's (clean_email in usage_counts.py): the email
   // question takes only an address, and the save carries no email, with no yes,
   // for anything else
@@ -1066,7 +1068,8 @@ for (const pane of document.querySelectorAll(".tikpane")){
   }
   // the last card closed: the answers are saved as the profile, again if they
   // were, and the card goes, the ticket list
-  // with it. the board then takes the frame away onto the sample project.
+  // with it, or in the board's frame both stay for the board's globe to come
+  // over. the board then takes the frame away onto its home page.
   // every answer is needed, so the key with one missing goes to the first
   // question not answered, which is the onboarding card's newest page, since a
   // page comes only with the answer before it: the first question is called
@@ -1092,11 +1095,10 @@ for (const pane of document.querySelectorAll(".tikpane")){
     if (!saved){ printReply(cards[at].el); return; }
     finished = true;
     unlight();
-    document.body.classList.add("obdone");
+    document.body.classList.add(parent !== window ? "obleft" : "obdone");
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     caretQueue();
-    const project = await projectReady;
-    if (parent !== window) parent.postMessage({ onboarding: "done", project }, location.origin);
+    if (parent !== window) parent.postMessage({ onboarding: "done" }, location.origin);
     else setTimeout(() => location.replace("/"), 180);
   }
 

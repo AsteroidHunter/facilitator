@@ -19,6 +19,8 @@
       or when it already was; when it cannot (Tailscale not connected, say) it
       prints one line saying the phone link is off and why, and the board is
       up all the same. With no password set it does nothing about the bridge.
+      When the board stopped itself after three days unused, run says so
+      first, in one line, once (see stop below).
       --attach types the attach
       instruction into the lane's existing tmux claude (send-keys), and
       --spawn additionally creates a fresh session
@@ -34,10 +36,11 @@
       process is stopped: the one holding the listening socket, read back as
       this folder's server.py first, by SIGTERM and never by SIGKILL, and the
       port is polled until it is really free before the replacement starts.
-      The browser is read, never driven: a window or tab already showing the
-      board is left exactly as it is and a line asks for a reload, and a new
-      chromeless app window is opened only when nothing is showing the board.
-      When the browser cannot be read nothing is opened and nothing is said.
+      Every Chrome tab already showing the board then loads it again on a
+      launch link, in the tab it is in, so a window from before the board's
+      lock is let in too, and a new chromeless app window is opened only when
+      nothing is showing the board. When Chrome cannot be asked, a window is
+      opened only if the board has let no window in yet, and nothing is said.
       Touches no lane, no tmux session and no bridge, and never moves the
       board to another port. --dry-run says what it would do and does nothing.
   facilitator stop [--dry-run] [--force]
@@ -65,9 +68,15 @@
       that leaves the server running leaves the bridge as it is. With no
       password set it only notes an active bridge. Touches no lane, no tmux
       session and no saved file. --dry-run says what it would do and does
-      nothing.
+      nothing. The board also starts this command itself after three days
+      with no activity, with the from-board mark, and that stop asks Chrome
+      nothing and prints nothing anyone reads; the next run or status says
+      "The board stopped itself after three days unused." once. That
+      three-day timer is a temporary fix for the Chrome-window version and
+      will not be in the native Mac app.
   facilitator status
-      one-line board state, saying when the Facilitator app runs it
+      one-line board state, saying when the Facilitator app runs it; on a
+      board that is down after stopping itself, the line saying so first, once
   facilitator app install
       build the Facilitator Mac app from this checkout's desktop/electron and
       put it in ~/Applications; facilitator run opens it from then on. The app
@@ -79,8 +88,10 @@
       copy in place and open it in the background, where it takes the board
       over; with no change, open it again as it is. Refused in the app's own
       terminal, which closing the app would end.
-  facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE]
+  facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE] [--widget NAME]
   facilitator magic CARD close|reopen|show
+  facilitator magic CARD answer ABOUT (TEXT | --file PATH | -) [--agent NAME]
+  facilitator magic CARD widget
       fill a card's magic box, the box beside the card on the Mac
       board and above it on the phone, and open it in place of what it held,
       so an agent can show the owner what words carry badly without being
@@ -94,10 +105,15 @@
       CONTENT is
       the words or the address; --file sends a file's contents and - reads
       standard input. close hides the box and keeps it, reopen shows it
-      again, show prints what the board says it holds. Prints the board's
-      answer as one JSON line; exits 1 with the board's own words when it
-      refuses, and with the status line when the board is down.
-  facilitator remote pair [--name NAME]
+      again, show prints what the board says it holds. --widget makes an
+      html page a widget, which sends the owner's messages typed in it to
+      the card's agent beside the card's own; answer puts the agent's answer
+      about ABOUT, one of the page's own ids, into the widget and never on
+      the card, and widget prints the widget's messages, answers and memory.
+      Prints the board's answer as one JSON line; exits 1 with the board's
+      own words when it refuses, and with the status line when the board is
+      down.
+  facilitator remote pair --name NAME
   facilitator remote list
   facilitator remote remove NAME
       connect one of the owner's own servers to this board, so an agent
@@ -109,13 +125,13 @@
       hand, and the code it asks for: that puts the skill, the runbook and
       the docs in ~/.facilitator on the server, trades the code for the
       server's own key and starts the server's link, which keeps connecting
-      out to the board from then on. --name names the server; otherwise it
-      takes the server's host name, and pairing a name again pairs that
-      server afresh. The server's folders are then on the board's folder
-      picker. list shows each server and whether its link is connected;
-      remove forgets a server on this Mac, with its projects' keys, and
-      leaves the server's own files for the owner to delete. add is retired:
-      the board no longer logs in to servers.
+      out to the board from then on. --name is needed and names the
+      server; the name is never taken from the server itself. Pairing a name
+      already paired pairs that server again. The server's folders are then
+      on the board's folder picker. list shows each server and whether its
+      link is connected; remove forgets a server on this Mac, with its
+      projects' keys, and leaves the server's own files for the owner to
+      delete. add is retired: the board no longer logs in to servers.
   facilitator bridge [on|off] [--dry-run]
       switch the persistent phone bridge on or off. With no on/off word it
       toggles the current Tailscale Serve state. Turning it on prints a QR
@@ -143,7 +159,7 @@
   facilitator uninstall [--keep-attachments | --remove-attachments]
       remove what install made: the .venv, app/tests/node_modules and the
       generated config files, owned shell command, owned agent-skill links, and
-      any Claude Code status line entry an older install added. Keeps the
+      the Claude Code status line entry install added. Keeps the
       board's data in data/ (state.json, transcript.jsonl, settings.json, logs,
       bridge credentials, vapid-key.pem and the backups).
       After its banner it asks whether to keep the card
@@ -207,7 +223,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlencode, urlparse
+from urllib.parse import unquote_plus, urlencode, urlparse
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -217,6 +233,12 @@ if str(HERE) not in sys.path:
 CLONE = HERE.parent
 DATA = CLONE / "data"
 CONFIG = DATA / "run.config.json"
+# the board's agent key, which it makes at its first start: every call this
+# command makes to the board's own port carries it, as an agent's calls do,
+# and never through a proxy
+AGENT_KEY = DATA / "agent.key"
+AGENT_KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 RETIRED_OWNERS = frozenset({"triage"})
 # the Mac app keeps its command line inside the bundle and off PATH
 TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
@@ -227,7 +249,9 @@ LOG_KEEP = 30   # dated bridge files kept, oldest deleted
 # set by the board on an update it starts when the person says yes to its
 # pop-up (server.py, the update): the update then writes the stage it has
 # reached on lines of their own for the page's progress bar, and its restart
-# opens no window
+# asks Chrome only when macOS lets it without asking the person (cmd_restart).
+# The board sets it too on the stop it starts after three days unused
+# (server.py, the idle stop), which then asks Chrome nothing (cmd_stop)
 FROM_BOARD_VARIABLE = "FACILITATOR_UPDATE_FROM_BOARD"
 FROM_BOARD = os.environ.get(FROM_BOARD_VARIABLE) == "1"
 TAILSCALE_STATUS_TIMEOUT = 30
@@ -425,9 +449,29 @@ def lane_value(lane, key):
     return lane[key]
 
 
+def agent_key():
+    """The board's agent key from data/agent.key, or None when there is no
+    such file or it holds something else."""
+    try:
+        key = AGENT_KEY.read_text().strip()
+    except OSError:
+        return None
+    return key if AGENT_KEY_SHAPE.fullmatch(key) else None
+
+
+def local_request(port, route, data=None, method=None):
+    """A request for the board's own port carrying its agent key, for LOCAL
+    to open."""
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=data, method=method)
+    key = agent_key()
+    if key:
+        request.add_header("Authorization", "Bearer " + key)
+    return request
+
+
 def state(port, timeout=2):
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/state", timeout=timeout) as f:
+        with LOCAL.open(local_request(port, "/state"), timeout=timeout) as f:
             return json.load(f)
     # no answer, an answer that is not JSON, or something on the port that
     # does not speak HTTP at all
@@ -749,6 +793,25 @@ def window_url(cfg):
     return cfg.get("app_url") or f"http://127.0.0.1:{cfg['port']}"
 
 
+def launch_url(cfg, url):
+    """The address the window is opened on: this board's own page with a
+    launch code the running board gave for it, which leaves the window's
+    cookie in Chrome, or the page as it is when the window shows another
+    page or the board gives no code (one older than the code, or not up)."""
+    if not same_board_page(url, f"http://127.0.0.1:{cfg['port']}"):
+        return url
+    try:
+        with LOCAL.open(local_request(cfg["port"], "/window/launch", b"", "POST"), timeout=5) as answer:
+            code = json.load(answer).get("code")
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return url
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", code):
+        return url
+    bits = urlparse(url)
+    return bits._replace(path=bits.path or "/",
+                         query=(bits.query + "&" if bits.query else "") + "launch=" + code).geturl()
+
+
 def open_app(cfg, dry):
     url = window_url(cfg)
     # a config without the app_fullscreen key launches exactly as it always did
@@ -757,7 +820,7 @@ def open_app(cfg, dry):
         kind = "a chromeless full-screen app window" if full else "a chromeless app window"
         print(f"window: would open {url} as {kind}")
         return
-    command = ["open", "-na", "Google Chrome", "--args", f"--app={url}"]
+    command = ["open", "-na", "Google Chrome", "--args", f"--app={launch_url(cfg, url)}"]
     if full:
         command.append("--start-fullscreen")
     opened = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -1711,35 +1774,71 @@ def start_and_confirm(port, wait=START_WAIT):
         time.sleep(POLL_EVERY)
 
 
-def chrome_page_urls():
-    """Every URL Chrome is showing right now, ordinary tabs and chromeless app
-    windows alike, or None when that could not be established.
+# --- restart: Chrome's tabs, read and sent on --------------------------------
+# After a restart every Chrome tab showing the board is sent, where it is, to
+# its own page with a launch code (relaunch_board_tabs). These two scripts are
+# all of it, and they ask Chrome alone: whether Chrome is running is read by
+# AppleScript itself, which neither starts Chrome nor asks System Events, so
+# the one permission they can ever need is the one to control Chrome. A tab
+# is named by its window's id and its place in that window, both going in as
+# arguments with the page it must still show and the address, never as script
+# text. Chrome opens the address in that tab as one typed there: the window is
+# not brought to the front.
+CHROME_TABS_SCRIPT = "\n".join([
+    'if not (application "Google Chrome" is running) then return "NOTRUNNING"',
+    # inside Chrome's block the bare word tab means Chrome's tab class, so the
+    # separator is made out here
+    'set sep to character id 9',
+    'set listed to {}',
+    'tell application "Google Chrome"',
+    '  repeat with w in every window',
+    '    set entry to ((id of w) as text)',
+    '    repeat with t in every tab of w',
+    '      set entry to entry & sep & (URL of t as text)',
+    '    end repeat',
+    '    set end of listed to entry',
+    '  end repeat',
+    'end tell',
+    "set AppleScript's text item delimiters to linefeed",
+    'return listed as text',
+])
+SEND_TAB_SCRIPT = "\n".join([
+    'on run argv',
+    '  if (count of argv) is not 4 then return "BADARGS"',
+    '  set wanted to (item 1 of argv) as integer',
+    '  set place to (item 2 of argv) as integer',
+    '  set expected to item 3 of argv',
+    '  set goal to item 4 of argv',
+    '  if not (application "Google Chrome" is running) then return "GONE"',
+    '  tell application "Google Chrome"',
+    '    set candidates to (every window whose id is wanted)',
+    '    if (count of candidates) is not 1 then return "GONE"',
+    '    set win to item 1 of candidates',
+    '    if (count of tabs of win) < place then return "GONE"',
+    '    set seen to (URL of (tab place of win)) as text',
+    '    set agreed to false',
+    '    considering case',
+    '      set agreed to (seen = expected)',
+    '    end considering',
+    '    if not agreed then return "CHANGED"',
+    '    set URL of (tab place of win) to goal',
+    '  end tell',
+    '  return "SENT"',
+    'end run',
+])
 
-    This only reads. Nothing is activated, navigated, reloaded or closed, and
-    Chrome is not started either: System Events is asked whether it is running
-    first, and when it is not the answer is an empty list, which is a real
-    absence. A refusal (no automation permission) comes back as None, which is
-    an unknown and not an absence."""
+
+def chrome_tabs():
+    """Every Chrome window as (id, [tab URLs]), ordinary windows and chromeless
+    app windows alike, or None when that could not be established. An empty
+    list is a real absence: Chrome is not running, which is read without
+    starting it. A refusal (no automation permission) is None, an unknown and
+    not an absence. This only reads."""
     osascript = shutil.which("osascript")
     if not osascript:
         return None
-    script = "\n".join([
-        'tell application "System Events"',
-        '  if not (exists process "Google Chrome") then return "NOTRUNNING"',
-        'end tell',
-        'set found to {}',
-        'tell application "Google Chrome"',
-        '  repeat with w in every window',
-        '    repeat with t in every tab of w',
-        '      set end of found to (URL of t as text)',
-        '    end repeat',
-        '  end repeat',
-        'end tell',
-        "set AppleScript's text item delimiters to linefeed",
-        'return found as text',
-    ])
     try:
-        seen = subprocess.run([osascript, "-e", script],
+        seen = subprocess.run([osascript, "-e", CHROME_TABS_SCRIPT],
                               capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -1748,7 +1847,31 @@ def chrome_page_urls():
     out = seen.stdout.strip()
     if out == "NOTRUNNING":
         return []
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    windows = []
+    for line in out.splitlines():
+        first, *urls = line.strip("\r\n").split("\t")
+        if first.strip().isdigit():
+            windows.append((int(first), [u.strip() for u in urls]))
+    return windows
+
+
+def send_tab(wid, place, expected, goal):
+    """Send one tab, by its window's id and its place there counted from 1, to
+    that address: "SENT" when it went, "GONE" when no such tab (or no Chrome)
+    is there any more, "CHANGED" when the tab no longer shows the page it was
+    read showing and was left alone, None when Chrome could not be asked."""
+    osascript = shutil.which("osascript")
+    if not osascript:
+        return None
+    try:
+        done = subprocess.run([osascript, "-e", SEND_TAB_SCRIPT, str(wid), str(place), expected, goal],
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    answer = done.stdout.strip()
+    return answer if answer in ("SENT", "GONE", "CHANGED") else None
 
 
 def loopback_host(host):
@@ -1793,16 +1916,107 @@ def same_board_page(url, board):
     return here is not None and here == there
 
 
-def board_page_open(cfg):
-    """True when Chrome is already showing this board, False when it is
-    certainly showing it nowhere, None when Chrome could not be asked. A
-    refusal is never read as absence: reading it that way is exactly how a
-    second window gets opened on top of the first."""
-    urls = chrome_page_urls()
-    if urls is None:
+def board_tabs(cfg, windows):
+    """Every tab of those windows that shows this board, as (window id, place
+    counted from 1, URL)."""
+    boards = board_addresses(cfg, cfg["port"])
+    return [(wid, place, url) for wid, urls in windows for place, url in enumerate(urls, 1)
+            if any(same_board_page(url, board) for board in boards)]
+
+
+def launch_link(cfg, url):
+    """That tab's own page and query (a pulled-out window's project) with a
+    fresh launch code in place of any code it was left holding (launch_url)."""
+    bits = urlparse(url)
+    kept = "&".join(part for part in bits.query.split("&")
+                    if part and unquote_plus(part.split("=", 1)[0]) != "launch")
+    return launch_url(cfg, bits._replace(query=kept).geturl())
+
+
+def relaunch_board_tabs(cfg):
+    """After a restart, send every Chrome tab showing this board to its own
+    page with a launch code of its own. A window the board opened before its
+    lock came in (v0.3.37) carries no window cookie, and the board started
+    again refuses it; it gets the cookie this way, the way a window facilitator
+    run opens gets it, and a tab that has the cookie already just loads the
+    board again, which is the reload a restart needs anyway. Each code still
+    comes from the board for its key alone. Returns how many board tabs there
+    were, or None when Chrome could not be asked, or could not be asked to
+    send any of them."""
+    windows = chrome_tabs()
+    if windows is None:
         return None
-    board = window_url(cfg)
-    return any(same_board_page(url, board) for url in urls)
+    tabs = board_tabs(cfg, windows)
+    answers = [send_tab(wid, place, url, launch_link(cfg, url)) for wid, place, url in tabs]
+    if tabs and all(answer is None for answer in answers):
+        return None
+    return len(tabs)
+
+
+# macOS's own check of whether one app may send another Apple Events, asked
+# with asking turned off: the numbers and the bundle id it takes
+CHROME_BUNDLE = "com.google.Chrome"
+AE_BUNDLE_TYPE = int.from_bytes(b"bund", "big")   # typeApplicationBundleID
+AE_ANY = int.from_bytes(b"****", "big")           # typeWildCard: every event
+
+
+def chrome_allowed():
+    """True when this command may script Chrome without macOS asking the
+    person first: Chrome is running and the app this command runs under was
+    already allowed to control it. macOS answers for the app at the head of
+    the process chain, so for an update the board started that is the app
+    that started the board (Terminal, for a board facilitator run started
+    there). Nothing is sent to Chrome and nothing comes up on the screen.
+    False for every other answer (not allowed, never asked, Chrome not
+    running) and when the check cannot be made."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        services = ctypes.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
+        create, dispose = services.AECreateDesc, services.AEDisposeDesc
+        check = services.AEDeterminePermissionToAutomateTarget
+    except (OSError, AttributeError):
+        return False
+
+    class Desc(ctypes.Structure):
+        _fields_ = [("descriptorType", ctypes.c_uint32), ("dataHandle", ctypes.c_void_p)]
+
+    create.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_long, ctypes.POINTER(Desc)]
+    create.restype = ctypes.c_int16
+    dispose.argtypes = [ctypes.POINTER(Desc)]
+    dispose.restype = ctypes.c_int16
+    check.argtypes = [ctypes.POINTER(Desc), ctypes.c_uint32, ctypes.c_uint32, ctypes.c_bool]
+    check.restype = ctypes.c_int32
+    target = Desc()
+    bundle = CHROME_BUNDLE.encode()
+    try:
+        if create(AE_BUNDLE_TYPE, bundle, len(bundle), ctypes.byref(target)) != 0:
+            return False
+        try:
+            return check(ctypes.byref(target), AE_ANY, AE_ANY, False) == 0
+        finally:
+            dispose(ctypes.byref(target))
+    except (OSError, ValueError, ctypes.ArgumentError):
+        return False
+
+
+# the hashes of the window cookies the board keeps (server.py, _lock_up), read
+# as the server reads them
+WINDOW_KEYS = DATA / "window-keys.json"
+WINDOW_HASH_SHAPE = re.compile(r"[0-9a-f]{64}")
+
+
+def window_key_kept():
+    """Whether the board keeps any window's cookie. None kept means no window
+    was ever let in, so the board refuses every window open on it."""
+    try:
+        raw = json.loads(WINDOW_KEYS.read_text())
+    except (OSError, ValueError):
+        return False
+    keys = raw.get("keys") if isinstance(raw, dict) else None
+    return isinstance(keys, list) and any(
+        isinstance(k, dict) and isinstance(k.get("hash"), str) and WINDOW_HASH_SHAPE.fullmatch(k["hash"])
+        for k in keys)
 
 
 # --- stop: closing the board's own window ------------------------------------
@@ -2020,6 +2234,27 @@ def spawn(lane, dry):
     print(f"lane {owner}: spawned NEW session ({how})")
 
 
+# --- the idle stop: TEMPORARY, the Chrome-window version only ---------------
+# The board stops itself after three days with no activity (server.py, the
+# idle stop) and writes this marker before it starts the stop; run and status
+# say so once and take it away, and every start of the board takes away one
+# still there. The three-day timer is a temporary fix for the Chrome-window
+# version and will not be in the native Mac app.
+IDLE_STOP_MARK = DATA / "idle-stop.json"
+IDLE_STOP_LINE = "The board stopped itself after three days unused."
+
+
+def idle_stop_note():
+    """The line saying the board stopped itself, when it did, and never twice:
+    the marker is taken away as it is read, and one that cannot be taken away
+    is not said, since it would then be said every time."""
+    try:
+        IDLE_STOP_MARK.unlink()
+    except OSError:
+        return None
+    return IDLE_STOP_LINE
+
+
 def cmd_run(args):
     """Server and window only, by default. The CLI never touches tmux unless
     asked: --attach types the instruction into existing lane sessions, --spawn
@@ -2028,13 +2263,19 @@ def cmd_run(args):
     longer account. A board that had to move to a free pair gets one line more
     saying so, and the phone's link is pointed at the new pair with it. On a
     checkout with a phone password the link is then left on, silently when it
-    is, and in one line when it cannot be."""
+    is, and in one line when it cannot be. A board that stopped itself after
+    three days unused is said first, once, before the board starts."""
     cfg = load_config()
     check_lanes(cfg)
     dry = "--dry-run" in args
     force = "--force" in args
     do_spawn = "--spawn" in args
     do_attach = "--attach" in args or do_spawn
+    if not dry:
+        # read before the board starts, since a start takes the marker away
+        said = idle_stop_note()
+        if said:
+            print(said)
     # on a Mac with this checkout's app installed, the app runs the board; --chrome
     # keeps the old way, for an app that will not start
     if "--chrome" not in args:
@@ -2132,10 +2373,16 @@ def follow_lanes(cfg, port, dry, force, do_attach, do_spawn):
                   f"or rerun with --spawn: {lane['instruction']}")
 
 
+# set once a restart has sent the board's own tabs on (cmd_restart), so an
+# update's last lines do not ask for a reload that has already happened
+tabs_reloaded = False
+
+
 def cmd_restart(args):
-    """Stop this board's server, start it again, and leave the browser as it
-    is. Nothing here touches a lane, a tmux session or the bridge: restart is
-    about the server and, at most, one new window. Unknown words are refused
+    """Stop this board's server, start it again, and load the board again in
+    every Chrome tab showing it (relaunch_board_tabs). Nothing here touches a
+    lane, a tmux session or the bridge: restart is about the server, the
+    board's own tabs and, at most, one new window. Unknown words are refused
     rather than ignored, so a run flag typed here cannot quietly turn into
     attaching, spawning or forcing anything."""
     extra = [a for a in args[1:] if a != "--dry-run"]
@@ -2176,12 +2423,14 @@ def cmd_restart(args):
             print(f"restart: would SIGTERM pid {owner[0]} on {port}, wait up to "
                   f"{STOP_WAIT:.0f}s for the port to be free, then start "
                   f"{HERE / 'server.py'} again")
-        showing = board_page_open(cfg)
-        if showing is None:
-            print("window: cannot read Chrome's pages, so a real run would open "
-                  f"nothing and say to open or reload {url} by hand")
-        elif showing:
-            print(f"window: {url} is already open; would leave it alone")
+        windows = chrome_tabs()
+        tabs = None if windows is None else board_tabs(cfg, windows)
+        if tabs is None:
+            print("window: cannot read Chrome's tabs, so a real run would open "
+                  + ("nothing" if window_key_kept()
+                     else "one app window, since the board has let no window in yet"))
+        elif tabs:
+            print(f"window: {url} is open; would load it again on a launch link, in the tab it is in")
         else:
             print(f"window: nothing is showing {url}; would open one app window")
         return
@@ -2210,15 +2459,22 @@ def cmd_restart(args):
         stop_here(refusal)
     print("Board restarted." if owner is not None else "Board started.")
 
-    # an update the board started opens no window and asks Chrome nothing: the
-    # page that said yes reloads itself, and a window opened here would come up
-    # on the Mac's screen whoever said yes and wherever
-    if FROM_BOARD:
-        return
-    showing = board_page_open(cfg)
-    if showing:
-        print("Reload the board (command + R).")
-    elif showing is False:
+    # every tab showing the board loads it again on a launch link, so a window
+    # from before the lock is let in and needs nothing from the person. An
+    # update the board started asks Chrome only when macOS lets it without
+    # asking the person, who is at the board and not here
+    global tabs_reloaded
+    if FROM_BOARD and not chrome_allowed():
+        found = None
+    else:
+        found = relaunch_board_tabs(cfg)
+    tabs_reloaded = bool(found)
+    # a window opens when Chrome shows the board nowhere, and, when no tab
+    # could be reached, only if the board has let no window in yet: then every
+    # window open on it is one it refuses. An update the board started opens
+    # one only in that second case, since the page that said yes is open
+    # somewhere, in Chrome or not
+    if (found == 0 and not FROM_BOARD) or (not found and not window_key_kept()):
         app = desktop_app()
         if app["installed"]:
             open_desktop_app(app["bundle"], False)
@@ -2320,8 +2576,10 @@ def cmd_stop(args):
     window is touched, and a Chrome permission prompt cannot delay the stop.
     Nothing here touches a lane, a tmux session or a saved file. On a checkout
     with a phone password the phone link is taken off last, once the server is
-    gone, and left alone when the stop was refused. Unknown words are refused
-    rather than ignored."""
+    gone, and left alone when the stop was refused. The stop the board starts
+    itself after three days unused, with the from-board mark, asks Chrome
+    nothing and leaves out the phone-link note, which nobody would read.
+    Unknown words are refused rather than ignored."""
     extra = [a for a in args[1:] if a not in ("--dry-run", "--force")]
     if extra:
         sys.exit("stop takes --dry-run, --force and nothing else; got " + " ".join(extra))
@@ -2395,14 +2653,18 @@ def stop_directly(cfg, args):
         if refusal:
             sys.exit(f"stop: {refusal}")
         print("Board stopped.")
-    for line in close_board_windows(cfg, port):
-        print(line)
+    # the board's own stop after three days unused asks Chrome nothing: a
+    # board window still open would have kept the board in use, and nobody is
+    # at the Mac to answer a permission prompt
+    if not FROM_BOARD:
+        for line in close_board_windows(cfg, port):
+            print(line)
     # last, because it can be slow, and it must never change the outcome
     if bridge_set_up():
         said = follow_bridge("off", port)
         if said:
             print(said)
-    elif owner is not None:
+    elif owner is not None and not FROM_BOARD:
         try:
             note = bridge_note(port)
         except Exception:
@@ -2415,6 +2677,9 @@ def cmd_status():
     cfg = load_config()
     st = state(cfg["port"])
     if st is None:
+        said = idle_stop_note()
+        if said:
+            print(said, flush=True)
         sys.exit(f"server: DOWN (port {cfg['port']})")
     lanes = ", ".join(
         f"{ow}: " + ("attached" if st["listening"][ow]
@@ -2425,16 +2690,25 @@ def cmd_status():
 
 
 MAGIC_KINDS = ("text", "markdown", "html", "image", "url")
-MAGIC_ACTIONS = ("close", "reopen", "show")
-MAGIC_HELP = """usage: facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE]
+MAGIC_ACTIONS = ("close", "reopen", "show", "widget")
+MAGIC_HELP = """usage: facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE] [--widget NAME]
        facilitator magic CARD close|reopen|show
+       facilitator magic CARD answer ABOUT (TEXT | --file PATH | -) [--agent NAME]
+       facilitator magic CARD widget
 
 Fill a card's magic box on the Mac board and open it, in place of what it
 held. KIND is text, markdown, html, image or url. CONTENT is the words, or one
 https address for url and image; --file sends a file's contents (a picture's
 bytes for image) and - reads standard input. close hides the box and keeps
-it, reopen shows it again, show prints what it holds. Prints the board's
-answer as one JSON line; exits 1 with the board's words when it refuses."""
+it, reopen shows it again, show prints what it holds.
+
+--widget NAME (lowercase letters, digits and -) makes an html page a widget:
+the owner's messages typed in it reach you in /wait and /fresh as
+widget_messages, and never on the card. answer puts your answer about ABOUT,
+one of the page's own ids ("" for none), into the open widget, never on the
+card; --agent names you. widget prints the widget's messages, answers and
+memory. Prints the board's answer as one JSON line; exits 1 with the board's
+words when it refuses."""
 
 
 def cmd_magic(args):
@@ -2447,54 +2721,69 @@ def cmd_magic(args):
             print(MAGIC_HELP)
             return
         sys.exit(MAGIC_HELP)
-    title, path, rest = None, None, []
+    named, rest = {"--title": None, "--file": None, "--widget": None, "--agent": None}, []
     at = 0
     while at < len(words):
         word = words[at]
-        if word in ("--title", "--file"):
+        if word in named:
             if at + 1 == len(words):
                 sys.exit(f"magic: {word} needs a value")
-            if word == "--title":
-                title = words[at + 1]
-            else:
-                path = words[at + 1]
+            named[word] = words[at + 1]
             at += 2
             continue
         rest.append(word)
         at += 1
+    title, path, widget, agent = named["--title"], named["--file"], named["--widget"], named["--agent"]
     if len(rest) < 2:
         sys.exit(MAGIC_HELP)
     card, what, content = rest[0], rest[1], rest[2:]
-    if what in MAGIC_ACTIONS:
-        if content or path is not None or title is not None:
-            sys.exit(f"magic: {what} takes only the card")
-        method, route, body, query = ("GET" if what == "show" else "POST",
-                                      "/magic" if what == "show" else "/magic/" + what,
-                                      None if what == "show" else b"", {"box": card})
-    elif what in MAGIC_KINDS:
+
+    def given(content):
+        """The content, given once: one argument, --file PATH or - for
+        standard input."""
         if len(content) + (path is not None) != 1:
             sys.exit("magic: give the content once: as one argument, as --file PATH, or as - to read standard input")
         if path is not None:
             try:
-                body = Path(path).expanduser().read_bytes()
+                return Path(path).expanduser().read_bytes()
             except OSError as error:
                 sys.exit(f"magic: {path} cannot be read: {error.strerror or error}")
-        elif content[0] == "-":
-            body = sys.stdin.buffer.read()
-        else:
-            body = content[0].encode("utf-8")
+        if content[0] == "-":
+            return sys.stdin.buffer.read()
+        return content[0].encode("utf-8")
+
+    if what == "answer":
+        if title is not None or widget is not None:
+            sys.exit("magic: answer takes the card, the id it is about, the answer and --agent")
+        if not content:
+            sys.exit("magic: answer needs the id it is about (\"\" for none), then the answer")
+        body = given(content[1:])
+        method, route, query = "POST", "/magic/answer", {"box": card, "about": content[0]}
+        if agent is not None:
+            query["agent"] = agent
+    elif what in MAGIC_ACTIONS:
+        if content or path is not None or title is not None or widget is not None or agent is not None:
+            sys.exit(f"magic: {what} takes only the card")
+        method, route, body, query = ("GET" if what in ("show", "widget") else "POST",
+                                      {"show": "/magic", "widget": "/magic/widget"}.get(what, "/magic/" + what),
+                                      None if what in ("show", "widget") else b"", {"box": card})
+    elif what in MAGIC_KINDS:
+        if agent is not None:
+            sys.exit("magic: --agent goes with answer")
+        body = given(content)
         method, route, query = "POST", "/magic", {"box": card, "kind": what}
         if title is not None:
             query["title"] = title
+        if widget is not None:
+            query["widget"] = widget
     else:
-        sys.exit(f"magic: {what} is not one of {', '.join(MAGIC_KINDS)}, {', '.join(MAGIC_ACTIONS)}")
+        sys.exit(f"magic: {what} is not one of {', '.join(MAGIC_KINDS)}, {', '.join(MAGIC_ACTIONS)}, answer")
     port = board_port()
-    request = urllib.request.Request(f"http://127.0.0.1:{port}{route}?{urlencode(query)}",
-                                     data=body, method=method)
+    request = local_request(port, f"{route}?{urlencode(query)}", body, method)
     try:
         # a website or a web picture is fetched by the board before it answers,
         # within its own 15 seconds, so this waits a little longer than that
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with LOCAL.open(request, timeout=60) as response:
             answer = json.load(response)
     except urllib.error.HTTPError as refused:
         try:
@@ -2507,24 +2796,25 @@ def cmd_magic(args):
     print(json.dumps(answer, ensure_ascii=False))
 
 
-REMOTE_HELP = """usage: facilitator remote pair [--name NAME]
+REMOTE_HELP = """usage: facilitator remote pair --name NAME
        facilitator remote list
        facilitator remote remove NAME
 
 Connect one of your own servers to this board, so an agent running there can
 work a project's cards. Nothing logs in to the server: the server connects out
 to the board over Tailscale. pair prints one line to run on the server, logged
-in there yourself, and the pairing code it asks for. list shows each server and
-whether it is connected; remove forgets a server on this Mac."""
+in there yourself, and the pairing code it asks for. --name is needed and is
+what the board calls that server; pairing with a name already paired pairs
+that server again, with a newer skill. list shows each server and whether it
+is connected; remove forgets a server on this Mac."""
 
 
 def board_call(method, route, timeout=5):
     """One local call to the board's own port: (status, answer), or (None,
     None) when nothing answers there."""
-    request = urllib.request.Request(f"http://127.0.0.1:{board_port()}{route}",
-                                     data=b"" if method == "POST" else None, method=method)
+    request = local_request(board_port(), route, b"" if method == "POST" else None, method)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with LOCAL.open(request, timeout=timeout) as response:
             return response.status, json.load(response)
     except urllib.error.HTTPError as refused:
         try:
@@ -2536,12 +2826,15 @@ def board_call(method, route, timeout=5):
 
 
 def remote_pair(words):
-    name = None
-    if words:
-        if len(words) != 2 or words[0] != "--name" or not words[1].strip():
-            sys.exit(REMOTE_HELP)
-        name = words[1].strip()
-    status, said = board_call("POST", "/remote/pair/new" + ("?" + urlencode({"name": name}) if name else ""))
+    # the name is always the owner's, given here: a server that named itself
+    # could take the name of one already paired, and that server's record
+    if not words:
+        sys.exit(problem("Pairing needs the server's name: run facilitator remote pair --name NAME, "
+                         "for example --name lab.", blank=False))
+    if len(words) != 2 or words[0] != "--name" or not words[1].strip():
+        sys.exit(REMOTE_HELP)
+    name = words[1].strip()
+    status, said = board_call("POST", "/remote/pair/new?" + urlencode({"name": name}))
     if status is None:
         sys.exit(problem("The board is not running.",
                          "Start it with facilitator run, then pair again: the server connects to the running board.",
@@ -2589,7 +2882,7 @@ def remote_list():
         # the board is down, or older than pairing and in need of a restart
         servers, door = [{"name": s["name"]} for s in remote_link.Store(DATA).servers()], None
     if not servers:
-        print("No servers. Pair one with: facilitator remote pair")
+        print("No servers. Pair one with: facilitator remote pair --name NAME")
     for s in servers:
         if not running:
             state = "not connected (" + ("board not running" if status is None else "restart the board") + ")"
@@ -2644,7 +2937,7 @@ def cmd_remote(args):
         remote_remove(rest[0])
     elif action == "add":
         sys.exit(problem("facilitator remote add is retired: the board no longer logs in to servers.",
-                         "Run facilitator remote pair, then run the line it prints on the server,",
+                         "Run facilitator remote pair --name NAME, then run the line it prints on the server,",
                          "logged in there yourself.", blank=False))
     else:
         sys.exit(REMOTE_HELP)
@@ -3256,26 +3549,14 @@ INSTALL_ARTIFACTS = (".venv", "tests/node_modules", "node_modules", "package.jso
                      "package-lock.json", "run.config.json", "seed.json")
 INSTALL_HELP = """usage: ./install.sh [--dev]
 
-Check that Claude Code or Codex and Chrome are here, then make this checkout
-runnable: find or install uv (0.9.0 or newer; uv's own installer is fetched
-for one exact release and run only when it matches its fingerprint), build
-the private data/.venv on a
-Python 3.14 that uv manages, rebuilding a .venv that is missing, broken or on
-another Python (a board running on the old one is stopped first), and sync
-requirements, and write data/run.config.json and data/seed.json from
-the examples when they are missing. In an interactive terminal it asks about
-the phone client (Tailscale, then an app password). It ends by registering
-the facilitator command and the shared agent skill. Safe to run again; a
-second run changes nothing.
---dev also installs the packages only the tests need, into
-app/tests/node_modules, from app/tests/package-lock.json with npm ci and
-without running any package's scripts. It needs node and npm; without --dev
-they are not used."""
+Installs Facilitator on this Mac.
+
+  --dev   also install what the test suite needs (needs node and npm)"""
 UNINSTALL_HELP = """usage: facilitator uninstall [--keep-attachments | --remove-attachments]
 
 Remove what install made: data/.venv, app/tests/node_modules, generated
-config, owned command and agent-skill links, and any Claude Code status line
-entry an older install added. Keeps the board's data in data/ and the bridge
+config, owned command and agent-skill links, and the Claude Code status line
+entry install added. Keeps the board's data in data/ and the bridge
 credentials. Never removes this folder or stops a running server.
 Card attachments are asked about after the banner and kept unless the
 answer is a clear no; with no terminal they are kept.
@@ -4631,7 +4912,10 @@ def cmd_update_steps(args):
         print(f"{green} Facilitator updated.\n")
         print(f"Old version: {old_version or 'unknown'}")
         print(f"New version: {new_version}\n")
-        print("Reload the board in your browser and reopen the phone app.\n")
+        if tabs_reloaded:
+            print("The board has reloaded in Chrome. Reopen the phone app.\n")
+        else:
+            print("Reload the board in your browser and reopen the phone app.\n")
     else:
         print(f"{green} Already up to date ({new_version}).\n")
     if not restarted:

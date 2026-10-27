@@ -71,4 +71,7 @@ interface Navigator {
   standalone?: boolean;
   // chromium's client hints, where the browser has them
   userAgentData?: { platform?: string; mobile?: boolean; brands?: { brand: string; version: string }[] };
+  // the network information api's, where the browser has it (not safari): the kind
+  // of network the device is on
+  readonly connection?: { readonly type?: string };
 }

@@ -262,21 +262,24 @@ test("the page hands the box the workspace's own edges, the fit's clearance and 
   const start = html.indexOf("function magicPlace(){"), fn = html.slice(start, html.indexOf("\n}\n", start));
   const roomAt = html.indexOf("function magicRoom(){"), room = html.slice(roomAt, html.indexOf("\n}\n", roomAt));
   assert.match(room, /const fit = \{ scale: S, tx: stageTx, right: lim\.right \+ FRAME_CLEAR, clear: FRAME_CLEAR \};/);
-  assert.match(room, /return \{ S, sr, rect, fit, most: MagicBox\.place\(rect, fit\) \};/);
+  // right of the card, and left of it in the new layout, where the room on the
+  // right is the ticket list's and the typing box's
+  assert.match(room, /const side = document\.body\.classList\.contains\("newlayout"\) \? "left" : undefined;\n  if \(side\) fit\.left = lim\.left - FRAME_CLEAR;/);
+  assert.match(room, /return \{ S, sr, rect, fit, side, most: MagicBox\.place\(rect, fit, undefined, side\) \};/);
   // no room beside the card: hidden where it is, before anything is sized
   // or asked of what it shows, and nothing else is done with it
   assert.match(fn, /const room = magicRoom\(\);\n  if \(!room\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n  const \{ S, rect, fit, most \} = room;\n  if \(!most\.shown\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n/);
-  assert.match(fn, /MagicBox\.place\(rect, fit, MB\.view\.want\(most, S\)\)/);
+  assert.match(fn, /MagicBox\.place\(rect, fit, MB\.view\.want\(most, S\), room\.side\)/);
   // shown, it draws the line to the card from the card's and the box's own
   // rectangles, with no workspace edge to keep it under
-  assert.match(fn, /magicLine\(rect, at\);\n  boxRise\(MB\);/);
+  assert.match(fn, /magicLine\(rect, at\);\n  boxRise\(MB\);\n  if \(room\.side === "left"\) magicLineLeft\(rect, at\);/);
   assert.match(fn, /visibility: MB\.view\.waiting\(\) \? "hidden" : ""/);
   assert.ok(!/floating|--cardbar-h/.test(fn), "a float is left in the placing");
   // still open: hiding it closes nothing and takes nothing off the page, and
   // every fit and every reading of the board place it again
   assert.ok(!/magicOff|magicClose|MB\.el\.classList\.remove/.test(fn), "hiding it puts it away");
   assert.match(html, /magicSync\(\);      \/\/ and the card's magic box follows the card/);
-  assert.match(html, /function magicSync\(\)\{[\s\S]*?\n  else \{[\s\S]*?\n    magicPlace\(\);\n  \}\n\}/);
+  assert.match(html, /function magicSync\(\)\{[\s\S]*?\n  else \{[\s\S]*?\n    magicPlace\(\);\n(?:    \/\/[^\n]*\n)*    MB\.view\.widgetSync\(b\.magic\);\n  \}\n\}/);
   assert.match(html, /const FRAME_CLEAR = 16;/);
   // what it shows asks for, in the shared view (card-logic.js): a picture as
   // many of the page's pixels as it has pixels on screen, its size read once off
@@ -710,7 +713,7 @@ test("flipping to a card shows its box and lines in the same frame: what it hold
   assert.match(view, /if \(tall > 0 && hooks\.heard && !view\.big\) hooks\.heard\(tall, run\.frame\.clientWidth\);/);
   const measure = html.slice(html.indexOf("function magicMeasure(){"), html.indexOf("function magicDraw("));
   assert.match(measure, /frame\.setAttribute\("sandbox", MagicBox\.PAGE_SANDBOX\);/);
-  assert.match(measure, /frame\.srcdoc = MagicBox\.pageDoc\(have\.box\.html \|\| "", word, true\);/);
+  assert.match(measure, /frame\.srcdoc = MagicBox\.holderDoc\(MagicBox\.pageDoc\(have\.box\.html \|\| "", word, true, false, !!have\.box\.widget\)\);/);
   assert.match(measure, /frame\.inert = true;/);
   assert.match(measure, /visibility: "hidden", pointerEvents: "none"/);
   assert.match(measure, /frame\.remove\(\);/);
@@ -832,8 +835,9 @@ test("every box draws these same lines: nothing is picked, kept or read from the
   assert.ok(!/\.2205|\.0601|\.436|\.0413|\.887|\.0959/.test(code), "an old layout's numbers are in the line's code");
   for (const gone of ["MAGIC_LINES", "_magic_lines", "magic_lines_last"])
     assert.ok(!server.includes(gone), gone + " is still in the server");
-  // what a box record keeps is no longer a style
-  assert.match(server, /box\["magic"\] = \{"open": True, "kind": kind, "rev": rev, "ts": now\}/);
+  // what a box record keeps is no longer a style: a widget's name and record
+  // revision are all it adds, and only for a widget
+  assert.match(server, /box\["magic"\] = \{"open": True, "kind": kind, "rev": rev, "ts": now,\s*\*\*\(\{"widget": widget, "wrev": wrev\} if widget else \{\}\)\}/);
 });
 
 test("the lines are plain dashes: no barbell, tabs, dots, brush, dabs or beads", () => {
@@ -1171,6 +1175,58 @@ test("an agent's page cannot focus anything until the owner has just clicked or 
   assert.deepEqual(calls, ["field", "drawing", "window"], "taken right after the owner's own click or key");
 });
 
+test("an agent's page clicked into cannot zoom the whole board: a pinch or command with = - 0 in it is stopped as on the board", () => {
+  const { ZOOM_GUARD, pageDoc } = api();
+  for (const doc of [pageDoc("<p>x</p>"), pageDoc("<p>x</p>", "w", true), pageDoc("<p>x</p>", "w", false, true)])
+    assert.ok(doc.indexOf(ZOOM_GUARD) > 0 && doc.indexOf(ZOOM_GUARD) < doc.indexOf("<p>x</p>"), "it runs before anything the agent wrote");
+  // the page on a Mac or a phone: its window's listeners, and an event fired at them
+  const page = platform => {
+    const on = {};
+    vm.runInContext(ZOOM_GUARD, vm.createContext({ navigator: { platform },
+      addEventListener: (type, fn, opts) => { (on[type] = on[type] || []).push({ fn, opts }); } }));
+    const fire = (type, e = {}) => {
+      const ev = { cancelable: true, defaultPrevented: false, stopped: false, ...e,
+        preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+      for (const l of on[type] || []) l.fn(ev);
+      assert.equal(ev.stopped, false, "the page's own listeners still hear it");
+      return ev.defaultPrevented;
+    };
+    return { on, fire };
+  };
+  const mac = page("MacIntel");
+  for (const type of ["wheel", "keydown", "gesturestart", "gesturechange"]) {
+    const { opts } = mac.on[type][0];
+    assert.ok(opts === true || (opts.capture && opts.passive === false), type + " is heard first and can be cancelled");
+  }
+  assert.equal(mac.fire("wheel", { ctrlKey: true }), true, "a pinch, as Chrome sends it, or control and the wheel");
+  assert.equal(mac.fire("wheel", { ctrlKey: true, cancelable: false }), false, "one that cannot be cancelled is left alone");
+  assert.equal(mac.fire("wheel", {}), false, "the wheel alone still scrolls the page");
+  assert.equal(mac.fire("wheel", { metaKey: true }), false, "command and the wheel are left as the board leaves them");
+  assert.equal(mac.fire("gesturestart"), true, "Safari's pinch");
+  assert.equal(mac.fire("gesturechange"), true);
+  // the keys read as the board's own page reads them (chromeShortcutBlocked)
+  const html = read("index.html"), logic = read("card-logic.js");
+  const start = html.indexOf("function chromeShortcutBlocked(e){");
+  const board = vm.createContext({});
+  vm.runInContext(logic.slice(logic.indexOf("function cardCommandKey(e){"), logic.indexOf("function cardCreateShortcut(e){")) +
+    html.slice(start, html.indexOf("\n}\n", start) + 3), board);
+  const keys = [["=", "Equal"], ["+", "Equal"], ["-", "Minus"], ["_", "Minus"], ["0", "Digit0"], ["Dead", "Equal"], ["à", "Digit0"], ["a", "KeyA"]];
+  let stopped = 0;
+  for (const [key, code] of keys) for (let held = 0; held < 32; held++) {
+    const e = { key, code, metaKey: !!(held & 1), ctrlKey: !!(held & 2), altKey: !!(held & 4), shiftKey: !!(held & 8),
+      isComposing: !!(held & 16), composedPath: () => [] };
+    const zoom = key !== "a" && vm.runInContext("chromeShortcutBlocked", board)(e);
+    assert.equal(mac.fire("keydown", e), zoom, JSON.stringify(e));
+    if (zoom) stopped++;
+  }
+  assert.ok(stopped >= 6, "command with = + - 0, and shift with = and +");
+  // the phone's page stops Safari's pinch and no key or wheel (m.html), so the page does the same
+  const phone = page("iPhone");
+  assert.equal(phone.fire("gesturestart"), true);
+  assert.equal(phone.fire("gesturechange"), true);
+  assert.ok(!phone.on.wheel && !phone.on.keydown);
+});
+
 test("an agent's page gets the sealing policy first, before anything it wrote", () => {
   const { pageDoc, PAGE_POLICY, PAGE_SANDBOX, SITE_SANDBOX } = api();
   const doc = pageDoc('<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src *"><script>1</script>');
@@ -1196,10 +1252,116 @@ test("an agent's page gets the sealing policy first, before anything it wrote", 
 test("the shared view builds its frames from those lists, and a site's frame carries no logins", () => {
   const view = read("card-logic.js");
   assert.match(view, /frame\.setAttribute\("sandbox", MagicBox\.PAGE_SANDBOX\)/);
-  assert.match(view, /frame\.srcdoc = MagicBox\.pageDoc\(html, run\.word, !!hooks\.sized, !!hooks\.tall\)/);
+  assert.match(view, /frame\.srcdoc = MagicBox\.holderDoc\(MagicBox\.pageDoc\(html, run\.word, !!hooks\.sized, !!hooks\.tall, !!view\.widget\)\)/);
   assert.match(view, /frame\.setAttribute\("credentialless", ""\)/);
   assert.match(view, /frame\.setAttribute\("sandbox", MagicBox\.SITE_SANDBOX\)/);
   assert.equal((view.match(/frame\.setAttribute\("referrerpolicy", "no-referrer"\)/g) || []).length, 2);
+});
+
+// the holder an agent's page stands in, run with stand-ins for its window: the
+// page's frame it makes, the board above it and whatever else posts to it
+function holderSide(page) {
+  const { holderDoc } = api();
+  const doc = holderDoc(page);
+  const scripts = [...doc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  const up = [], down = [], on = {}, attrs = {}, appended = [];
+  const inner = { postMessage: (...a) => down.push(a) };
+  const frame = { contentWindow: null, srcdoc: "", setAttribute: (k, v) => { attrs[k] = v; },
+    addEventListener: (type, f) => { on["frame " + type] = f; } };
+  const parent = { postMessage: (...a) => up.push(a) };
+  const ctx = vm.createContext({ parent, addEventListener: (type, f) => { on[type] = f; },
+    document: { createElement: tag => (assert.equal(tag, "iframe"), frame),
+      body: { append: f => { appended.push(f); frame.contentWindow = inner; } } } });
+  for (const s of scripts) vm.runInContext(s, ctx);
+  return { doc, scripts, up, down, on, attrs, appended, frame, inner, parent };
+}
+
+test("an agent's page stands in a holder whose policy lets its frame be sent nowhere", () => {
+  const { PAGE_POLICY, PAGE_SANDBOX } = api();
+  // the page sending its own frame away is checked against the frame-src of
+  // the document the frame stands in: the holder's, which is the page's own
+  // policy, frame-src 'none' with it
+  const page = 'x</script><script>top.hacked = 1</script> <!-- y';
+  const h = holderSide(page);
+  assert.ok(h.doc.startsWith(`<!doctype html><meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}">`));
+  assert.ok(PAGE_POLICY.includes("frame-src 'none'"));
+  assert.match(h.doc, /<meta name="referrer" content="no-referrer">/);
+  // the page is the holder's frame's srcdoc, exactly as given, and nothing in
+  // it can close the holder's script or add one of its own
+  assert.equal(h.scripts.length, 1);
+  assert.ok(h.doc.endsWith("</script>") && h.doc.indexOf("</script>") === h.doc.length - 9);
+  assert.equal(h.frame.srcdoc, page);
+  assert.deepEqual(h.appended, [h.frame]);
+  // the page's frame is sealed as the holder is, scripts and nothing else
+  assert.deepEqual({ ...h.attrs }, { sandbox: PAGE_SANDBOX, referrerpolicy: "no-referrer" });
+  // the holder sizes the frame to itself, with nothing of its own to scroll
+  assert.match(h.doc, /html,body\{margin:0;height:100%;overflow:hidden\}iframe\{display:block;border:0;width:100%;height:100%\}/);
+});
+
+test("the holder hands on what the page and the board post to each other, as it is, and says the page's loads itself", () => {
+  const h = holderSide("<p>x</p>");
+  const port = { id: "port" };
+  // up from the page: words, anything else that can be posted, and its ports
+  for (const data of ["w 120", { jsonrpc: "2.0", id: 1, method: "m" }, 7])
+    h.on.message({ source: h.inner, data, ports: [] });
+  h.on.message({ source: h.inner, data: "w", ports: [port] });
+  assert.deepEqual(h.up.map(a => [a[0], a[1], [...a[2]]]),
+    [["w 120", "*", []], [{ jsonrpc: "2.0", id: 1, method: "m" }, "*", []], [7, "*", []], ["w", "*", [port]]]);
+  // true is the holder's alone: the page saying it is never handed on
+  h.up.length = 0;
+  h.on.message({ source: h.inner, data: true, ports: [] });
+  assert.deepEqual(h.up, []);
+  // down from the board, to the page alone
+  h.on.message({ source: h.parent, data: "w to 40 1", ports: [] });
+  assert.deepEqual(h.down.map(a => [a[0], a[1], [...a[2]]]), [["w to 40 1", "*", []]]);
+  // and nothing from anyone else, either way
+  h.on.message({ source: {}, data: "w to 0 2", ports: [] });
+  assert.equal(h.up.length + h.down.length, 1);
+  // each load of the page's frame is said to the board as true
+  h.on["frame load"]();
+  h.on["frame load"]();
+  assert.deepEqual(h.up.map(a => a.slice(0, 2)), [[true, "*"], [true, "*"]]);
+});
+
+test("the board counts the page's loads as its holder says them, and puts back a page that loaded without its word", () => {
+  const timers = [], frames = [];
+  let onMessage = null;
+  const body = { style: { setProperty() {}, removeProperty() {} }, textContent: "", dataset: {}, append() {},
+    addEventListener() {}, querySelector() { return null; } };
+  const ctx = vm.createContext({
+    MagicBox: api(), getComputedStyle: () => ({ getPropertyValue: () => "0" }), setTimeout: f => timers.push(f), Date,
+    addEventListener: (type, f) => { if (type === "message") onMessage = f; },
+    h: tag => { const f = { listens: [], setAttribute() {}, addEventListener(type) { this.listens.push(type); },
+      clientWidth: 398, isConnected: true, contentWindow: { id: frames.length } }; if (tag === "iframe") frames.push(f); return f; },
+  });
+  vm.runInContext(read("card-logic.js").match(/function magicView\(el, hooks = \{\}\)\{[\s\S]*?\n  return view;\n\}/)[0] + ";this.magicView = magicView;", ctx);
+  const view = ctx.magicView({ querySelector: s => s === ".mbbody" ? body : null, lastElementChild: null }, { placed() {} });
+  view.draw({ kind: "html", html: "<p>x</p>" });
+  const first = view.page;
+  assert.ok(first.frame.srcdoc.startsWith(api().holderDoc("")
+    .slice(0, api().holderDoc("").indexOf("<body>"))), "the page is shown in its holder");
+  assert.ok(!frames.some(f => f.listens.includes("load")), "the holder's own load is not the page's");
+  // a load and its word: the page stays
+  onMessage({ source: first.frame.contentWindow, data: true });
+  onMessage({ source: first.frame.contentWindow, data: first.word });
+  timers.splice(0).forEach(f => f());
+  assert.equal(view.page, first);
+  // true from any other window is nobody's load
+  onMessage({ source: {}, data: true });
+  assert.equal(timers.length, 0);
+  // a load the word does not follow: the page tried to send its frame away,
+  // and a fresh frame with the page takes its place
+  onMessage({ source: first.frame.contentWindow, data: true });
+  timers.splice(0).forEach(f => f());
+  assert.notEqual(view.page, first);
+  assert.equal(view.page.tries, 1);
+  assert.equal(frames.length, 2);
+  // and a page that keeps trying is taken down after three tries
+  for (let i = 0; i < 3; i++){
+    onMessage({ source: view.page.frame.contentWindow, data: true });
+    timers.splice(0).forEach(f => f());
+  }
+  assert.equal(view.page, null);
 });
 
 test("the board's own policy holds nothing a sealed page would inherit and be stopped by", () => {
@@ -1257,11 +1419,13 @@ function phoneBoxScript(page, { drawn = true } = {}) {
   // the box, 89px tall, whose words (16px of white under their last line) end
   // 8px over its foot, where the window they scroll in ends; and the list's
   // two parts, its names and its rows, the rows reaching 7px past the drawer
-  const box = { offsetHeight: 89, style: {}, querySelector: () => ({ addEventListener() {} }), animate: animate("box"),
+  const box = { offsetHeight: 89, style: { setProperty(name, value) { this[name] = value; }, getPropertyValue(name) { return this[name] || ""; } },
+    querySelector: () => ({ addEventListener() {}, style: { left: "0px" }, animate: animate("button") }), animate: animate("box"),
     getBoundingClientRect: () => ({ top: 0, bottom: 89, height: 89 }), on: {},
     addEventListener(type, fn) { (box.on[type] = box.on[type] || []).push(fn); } };
   const words = { getBoundingClientRect: () => ({ bottom: 81 }), style: { paddingBottom: "16px" } };
-  const body = { scrollHeight: 60, clientHeight: 60, querySelector: () => words, getBoundingClientRect: () => ({ bottom: 81 }) };
+  const body = { scrollHeight: 60, clientHeight: 60, querySelector: () => words, getBoundingClientRect: () => ({ bottom: 81 }),
+    matches: () => false };
   const parts = { mbface: box, tikhead: { animate: animate("list names"), style: {} },
     tiklist: { animate: animate("list rows"), style: { marginBottom: "-7px" }, getBoundingClientRect: () => ({ bottom: parts.listEnd }) },
     listEnd: 1e9 };
@@ -1287,7 +1451,7 @@ function phoneBoxScript(page, { drawn = true } = {}) {
     settleTicketDrawer: () => calls.push("settled"), renderTickets() {},
     lastState: { boxes: [{ id: "a", owner: "p", done: false, magic: { open: true, rev: 1 } }, { id: "b", owner: "p", done: false }] },
     magicView: () => ({ body, want: () => ({ height: 89 }), waiting: () => false,
-      draw: (box, seen) => draws.push([box, seen]), clear() {}, solo() {} }),
+      draw: (box, seen) => draws.push([box, seen]), clear() {}, solo() {}, widgetSync() {} }),
     MagicBox: { fit: (room, want) => ({ width: room.width, height: Math.min(room.height, want.height) }) },
     menuOut: () => classes.has("open") ? tickets : drawer.settings ? settings : null,
     drawerOpen: () => classes.has("open"),
@@ -1719,35 +1883,38 @@ test("a pull from the right edge on a card with no box dips the card once, and n
   assert.ok(dipped(), "the mouse follows the same rule, once its touch's leftovers are past");
 });
 
-// the phone's box script with every box a picture: what it fetched (asked),
-// the pictures it let go (revoked), and pictures that come only when the test
-// lets them (slow), each read as 640 x 400
+// the phone's box script with every box a picture: what it fetched or loaded
+// (asked), and pictures that come only when the test lets them (slow), each
+// read as 640 x 400. a picture is loaded from its own address, never fetched
+// into a copy of the page's own
 function phoneBoxPictures({ slow = false } = {}) {
   const page = phoneBoxScript(read("m.html"), { drawn: false });
   const { ctx } = page;
-  const asked = [], revoked = [], waiting = [];
-  let made = 0;
+  const asked = [], waiting = [];
   ctx.fetch = url => {
     asked.push(url);
+    if (url.startsWith("/magic/img")) return Promise.reject(new Error("a picture fetched into a copy: " + url));
     const id = new URL(url, "http://phone").searchParams.get("box");
-    if (url.startsWith("/magic/img")) {
-      const picture = { ok: true, blob: async () => ({}) };
-      return slow ? new Promise(r => waiting.push(() => r(picture))) : Promise.resolve(picture);
-    }
     const rev = ctx.lastState.boxes.find(b => b.id === id).magic.rev;
     return Promise.resolve({ ok: true, json: async () => ({ box: id, rev, kind: "image", src: `/magic/img?box=${id}&rev=${rev}` }) });
   };
-  ctx.URL = { createObjectURL: () => "blob:" + ++made, revokeObjectURL: u => revoked.push(u) };
-  ctx.Image = class { decode() { return Promise.resolve(); } get naturalWidth() { return 640; } get naturalHeight() { return 400; } };
+  ctx.Image = class {
+    set src(url) {
+      asked.push(url);
+      const load = () => this.onload && this.onload();
+      if (slow) waiting.push(load); else Promise.resolve().then(load);
+    }
+    decode() { return Promise.resolve(); } get naturalWidth() { return 640; } get naturalHeight() { return 400; }
+  };
   const fetched = kind => asked.filter(u => u.startsWith("/magic/" + kind)).map(u => new URL(u, "http://phone").searchParams.get("box"));
   const near = (build, keep = build) => { ctx.nearbyCards = () => ({ build: new Set(build), keep: new Set(keep) }); };
   const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
   const land = async () => { while (waiting.length) waiting.shift()(); await tick(); };
-  return { ...page, asked, revoked, fetched, near, tick, land };
+  return { ...page, asked, fetched, near, tick, land };
 }
 
 test("the phone fetches boxes only for the cards it builds, once for each revision, and lets go of the ones it no longer keeps", async () => {
-  const { ctx, PB, draws, fetched, near, tick, revoked } = phoneBoxPictures();
+  const { ctx, PB, draws, fetched, near, tick } = phoneBoxPictures();
   const card = (id, more = {}) => ({ id, owner: "p", done: false, magic: { open: true, rev: 1 }, ...more });
   ctx.lastState = { boxes: ["a", "b", "c", "d", "e", "f", "g"].map(id => card(id)).concat(
     card("shut", { magic: { open: false, rev: 1 } }), card("done", { done: true }), card("other", { owner: "q" }),
@@ -1764,17 +1931,23 @@ test("the phone fetches boxes only for the cards it builds, once for each revisi
   await tick();
   assert.equal(fetched("body").length, 3, "a box was fetched again at the same revision");
   // a new revision on a card beside it: that box alone, once, and its old picture let go
+  const oldC = PB.bodies.get("c");
+  assert.ok(oldC.seen, "a picture fetched was not kept");
   ctx.lastState.boxes.find(b => b.id === "c").magic = { open: true, rev: 2 };
   ctx.reachCards(); ctx.reachCards();
   await tick();
   assert.deepEqual(fetched("body").sort(), ["a", "b", "c", "c"]);
-  assert.equal(revoked.length, 1, "the old revision's picture was kept");
-  // the card on show's box is drawn at once, picture and size in hand
+  assert.equal(oldC.seen, null, "the old revision's picture was kept");
+  assert.equal(PB.bodies.get("c").seen.src, "/magic/img?box=c&rev=2", "the new revision's picture");
+  // the card on show's box is drawn at once, picture and size in hand, the
+  // picture shown from its own address, which the server sandboxes
   ctx.select();
   assert.equal(draws.length, 1, "the box waited for a fetch it already had");
   assert.deepEqual([...draws[0][1].natural], [640, 400]);
+  assert.equal(draws[0][1].src, "/magic/img?box=b&rev=1", "the picture is shown from a copy of the page's own");
   // a swipe to c: d is built and fetched, a leaves the cards kept and is let go; f, never
   // near, and g, kept but never built, are never fetched
+  const oldA = PB.bodies.get("a");
   ctx.shownId = "c";
   near(["b", "c", "d"], ["b", "c", "d", "e"]);
   ctx.select();
@@ -1783,7 +1956,7 @@ test("the phone fetches boxes only for the cards it builds, once for each revisi
   await tick();
   assert.deepEqual(fetched("body").sort(), ["a", "b", "c", "c", "d"]);
   assert.ok(!PB.bodies.has("a"), "a card no longer kept still holds its box");
-  assert.equal(revoked.length, 2, "its picture was kept");
+  assert.equal(oldA.seen, null, "its picture was kept");
   assert.ok(!fetched("body").some(id => ["e", "f", "g", "shut", "done", "other", "none"].includes(id)), "a box fetched for a card never built");
   // while a pull or a swipe is going, the building waits, and the fetching with it
   ctx.pullGoing = () => true;
@@ -1945,12 +2118,13 @@ test("on the phone a page taller than the box is laid out at its own height, tak
 // ---- the box expanded ---------------------------------------------------------
 // a green button at the other end of the box's bar from the cross, the top left
 // on the board and the bottom left on the phone, expands the box over the
-// dimmed board: nine tenths of the Mac's window and 95% of the phone's screen,
-// in the middle, with what it holds laid out again at that size. the same
-// button, Escape or a click on the shade puts it back
+// dimmed board: nine tenths of the Mac's window, in the middle, and the
+// phone's whole screen, its buttons where they stand at 95% of it, with what
+// it holds laid out again at that size. the same button, Escape or a click on
+// the shade puts it back
 const flat = o => JSON.parse(JSON.stringify(o));
 
-test("expanded, the box is nine tenths of the Mac's window and 95% of the phone's screen, in the middle", () => {
+test("expanded, the box is nine tenths of the Mac's window, and its buttons stand at 95% of the phone's screen, in the middle", () => {
   const { BIG, grow } = api();
   assert.equal(BIG.mac, 0.9);
   assert.equal(BIG.phone, 0.95);
@@ -1965,7 +2139,7 @@ test("expanded, the box is nine tenths of the Mac's window and 95% of the phone'
   assert.ok(close(off.left + off.width / 2, 600) && close(off.top + off.height / 2, 340));
 });
 
-test("on the phone the expanded box keeps inside the safe areas, clear of the notch and the home bar", () => {
+test("on the phone the expanded box's buttons keep inside the safe areas, clear of the notch and the home bar", () => {
   const { BIG, grow } = api();
   const screen = { left: 0, top: 0, width: 375, height: 812 }, safe = { left: 0, top: 50, width: 375, height: 812 - 50 - 34 };
   const at = flat(grow(screen, BIG.phone, false, safe));
@@ -1976,7 +2150,7 @@ test("on the phone the expanded box keeps inside the safe areas, clear of the no
   for (const k of ["left", "top", "width", "height"]) assert.ok(close(whole[k], exact[k]), "no safe areas, 95% exactly: " + k);
 });
 
-test("a site that will not be framed stays a square when expanded, as large as the shorter side allows, in the middle", () => {
+test("a site that will not be framed stays a square when expanded on the Mac, as large as the shorter side allows, in the middle", () => {
   const { BIG, grow } = api();
   const at = flat(grow({ left: 0, top: 0, width: 1512, height: 982 }, BIG.mac, true));
   assert.ok(close(at.width, 883.8) && close(at.height, 883.8));
@@ -1984,6 +2158,43 @@ test("a site that will not be framed stays a square when expanded, as large as t
   const phone = flat(grow({ left: 0, top: 0, width: 375, height: 812 }, BIG.phone, true, { left: 0, top: 50, width: 375, height: 728 }));
   assert.ok(close(phone.width, 356.25) && close(phone.height, 356.25));
   assert.ok(close(phone.top + phone.height / 2, 50 + 728 / 2), "in the middle of the safe part");
+  // the phone's own box fills its screen whatever it holds, and asks for no square
+  assert.match(read("m.html"), /MagicBox\.grow\(\{ left: 0, top: 0, width: innerWidth, height: innerHeight \}, MagicBox\.BIG\.phone,\s*false,/);
+});
+
+test("expanded on the phone, the box is the whole screen: square corners, no edge or shadow, its buttons where they stood, laid out as the move's last frame draws it", () => {
+  const page = read("m.html"), sty = code(page.slice(0, page.indexOf("</style>")));
+  // nothing is eased as a registered number: the move eases the box's own rectangle (phoneMagicMove)
+  assert.ok(!/--mb-full/.test(page), "no number eased through the box");
+  // on the way, what it holds is cut to the box's corners, which ease to square on their own
+  assert.match(sty, /\n  #mbface:is\(\.big, \.moving\) :is\(\.mbbody, \.mbbar\)\{border-radius:0\}/);
+  // landed (.full), square, no edge, no shadow
+  assert.match(sty, /\n  #mbface\.full\{--mb-round:0px; border-width:0; box-shadow:none\}/);
+  // the drawer's own corner is the one it comes back to
+  assert.match(sty, /#mbface\{display:none;[^}]*--mb-round:calc\(14 \* var\(--u\)\)/);
+  // the bar pads out from the screen's sides and foot to where its buttons stood, and grows by the foot's share
+  const bar = sty.match(/\n  #mbface\.full \.mbbar\{([^}]*)\}/);
+  assert.ok(bar, "the landed bar has no rule of its own");
+  const decl = bar[1].replace(/\s+/g, " ");
+  assert.match(decl, /^height:calc\(var\(--mb-bar\) \+ var\(--mb-big-b, 0px\)\);/);
+  assert.match(decl, /padding:var\(--edge-drawn\) calc\(var\(--mb-gap\) - var\(--edge-drawn\) \/ 2 \+ var\(--mb-big-r, 0px\)\) var\(--mb-big-b, 0px\) calc\(var\(--mb-gap\) - var\(--edge-drawn\) \/ 2 \+ var\(--mb-big-l, 0px\)\)$/);
+  // words, a page and a site start under the status bar; a picture fills to the top
+  assert.match(sty, /\n  #mbface\.full \.mbbody\{margin-top:calc\(var\(--mb-air\) \+ env\(safe-area-inset-top, 0px\)\)\}/);
+  assert.match(sty, /\n  #mbface\.full \.mbbody:is\(\[data-kind="html"\], \[data-kind="url"\]\):has\(> \.mbframe\)\{margin-top:env\(safe-area-inset-top, 0px\)\}/);
+  assert.match(sty, /\n  #mbface\.full \.mbbody:is\(\[data-kind="image"\], \.alone\)\{margin-top:0\}/);
+  // the box is placed on the whole screen once landed, and its buttons' insets read off where the 95% box stood
+  const place = page.match(/function phoneMagicPlaceBig\(\)\{[\s\S]*?\n\}/)[0];
+  assert.match(place, /left: "0px", top: "0px", width: innerWidth \+ "px", height: innerHeight \+ "px"/);
+  for (const side of ["l", "r", "b"]) assert.ok(place.includes('s.setProperty("--mb-big-' + side + '", '), side);
+  assert.match(page.match(/function phoneMagicSafe\(\)\{[\s\S]*?\n\}/)[0], /border-top:var\(--edge\) solid transparent/);
+  // the move's last frame is that box: the screen with its edge line past it, the status bar's height
+  // and the bar's extra foot as padding, the buttons moved to where they stand, nothing else laid out again
+  const travel = page.match(/function phoneMagicTravel\(\)\{[\s\S]*?\n\}/)[0];
+  assert.match(travel, /borderRadius: "0px", borderColor: "transparent"/);
+  assert.match(travel, /paddingTop: PB\.view\.body\.matches\('\[data-kind="image"\], \.alone'\) \? "0px" : safe\.top \+ "px", paddingBottom: big\("b"\) \+ "px"/);
+  assert.match(travel, /grow: \{ left: big\("l"\) \+ "px" \}, close: \{ left: -big\("r"\) \+ "px" \}/);
+  // the Mac's box is left as it was
+  assert.ok(!/--mb-full|--mb-big-/.test(read("index.html") + read("card-tokens.css") + read("magic-box.js")));
 });
 
 test("the green button mirrors the cross at the bar's other end: its seat, ink, shade, outline and reach, in a soft green", () => {
@@ -2468,7 +2679,7 @@ test("a picture clicked open in the box expands it through the page, a picture i
 test("both pages hand the view their expand, say when the box is moving, and show the words again as it lands", () => {
   const html = read("index.html"), page = read("m.html");
   assert.match(html, /expand: from => \{ magicBig\(from\); return MB\.view\.big; \},\s*moving: \(\) => !!MB\.move,/);
-  assert.match(page, /expand: from => \{ phoneMagicBig\(from\); return PB\.view\.big; \},\s*moving: \(\) => !!PB\.move \}\);/);
+  assert.match(page, /expand: from => \{ phoneMagicBig\(from\); return PB\.view\.big; \},\s*moving: \(\) => !!PB\.move,/);
   // the Mac: the words come back as the box lands beside the card, or at once when it does not travel
   const { ctx, MB } = boardBig();
   const solos = [];
@@ -2669,7 +2880,7 @@ test("on the Mac the block caret of a field under the expanded box is not drawn 
   assert.match(html, /if \(!cur \|\| !cur\.isConnected\)\{ cur = null; hide\(\); return; \}\n    if \(underBox\(cur\)\)\{ hide\(\); return; \}/);
 });
 
-test("on the phone the button lifts the box into the top layer over a shade, inside the safe areas, and the drawer puts it back first", () => {
+test("on the phone the button lifts the box into the top layer over a shade, to the whole screen with its buttons inside the safe areas, and the drawer puts it back first", () => {
   const { ctx, PB, box, body, listeners } = phoneBoxScript(read("m.html"));
   const order = [];
   const popover = (el, name) => Object.assign(el, { attrs: {}, up: false,
@@ -2677,9 +2888,13 @@ test("on the phone the button lifts the box into the top layer over a shade, ins
     showPopover() { el.up = true; order.push(name + " up"); }, hidePopover() { el.up = false; order.push(name + " down"); },
     matches: s => s === ":popover-open" && el.up, getAnimations: () => [], animate() {} });
   popover(box, "box");
+  const boxClasses = new Set();
+  box.classList = { add: c => boxClasses.add(c), remove: c => boxClasses.delete(c), contains: c => boxClasses.has(c) };
+  // the shade, and the probe of the safe areas, which wears the box's edge line at the width it is drawn at
   let shade = null;
   ctx.document.createElement = () => {
-    const el = popover({ style: {}, addEventListener() {}, getBoundingClientRect: () => ({ left: 0, top: 47, width: 402, height: 874 - 47 - 34 }) }, "shade");
+    const el = popover({ style: { borderTopWidth: "0.5px" }, addEventListener() {},
+      getBoundingClientRect: () => ({ left: 0, top: 47, width: 402, height: 874 - 47 - 34 }) }, "shade");
     if (!shade) shade = el;
     return el;
   };
@@ -2695,9 +2910,18 @@ test("on the phone the button lifts the box into the top layer over a shade, ins
   assert.deepEqual(order, ["shade up", "box up"], "the shade goes up first, under the box");
   assert.equal(box.attrs.popover, "manual");
   const px = v => parseFloat(v);
-  assert.ok(close(px(box.style.width), 402 * .95) && close(px(box.style.left), 402 * .025), "95% of the screen across");
-  assert.equal(px(box.style.top), 47, "under the notch");
-  assert.equal(px(box.style.top) + px(box.style.height), 874 - 34, "over the home bar");
+  assert.ok(boxClasses.has("full"), "one that does not travel is landed at once");
+  assert.deepEqual([box.style.left, box.style.top, box.style.width, box.style.height], ["0px", "0px", "402px", "874px"], "the whole screen");
+  // its buttons stand where the box's own corners stood at 95% of the screen across, under the
+  // notch and over the home bar, the edge line it no longer draws counted in
+  assert.ok(close(px(box.style["--mb-big-l"]), 402 * .025 + .5) && close(px(box.style["--mb-big-r"]), 402 * .025 + .5), "95% of the screen across");
+  assert.equal(px(box.style["--mb-big-b"]), 34 + .5, "over the home bar");
+  // a site that will not be framed fills the screen too, its buttons in the same places
+  body.querySelector = s => s === ".mbaway" ? {} : { getBoundingClientRect: () => ({ bottom: 81 }), style: { paddingBottom: "16px" } };
+  ctx.phoneMagicPlaceBig();
+  assert.deepEqual([box.style.left, box.style.top, box.style.width, box.style.height], ["0px", "0px", "402px", "874px"]);
+  assert.equal(px(box.style["--mb-big-b"]), 34 + .5);
+  body.querySelector = s => s === ".mbaway" ? null : { getBoundingClientRect: () => ({ bottom: 81 }), style: { paddingBottom: "16px" } };
   // the drawer under the shade keeps the foot the box had in it
   box.offsetHeight = 793;
   assert.equal(ctx.phoneMagicFoot(), 89);
@@ -2933,22 +3157,38 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   Object.assign(ctx.MagicBox, { BIG, grow });
   Object.assign(PB.view, { big: false, expand(on) { this.big = !!on; } });
   body.querySelector = s => s === ".mbaway" ? null : { getBoundingClientRect: () => ({ bottom: 81 }), style: { paddingBottom: "16px" } };
+  // how the box is drawn in the drawer: its corner, its edge line's colour and its padding, or
+  // wherever a move caught on its way had got to
+  ctx.getComputedStyle = el => el !== box ? el.style
+    : { ...box.style, borderTopLeftRadius: mid ? "5px" : "14px", borderTopColor: mid ? "rgb(9, 9, 9)" : "rgb(7, 7, 7)",
+      paddingTop: mid ? "20px" : "0px", paddingBottom: mid ? "10px" : "0px" };
   const moves = () => anims.filter(a => a.part === "box");
   const keys = i => flat(moves()[i].keys), opts = i => flat(moves()[i].opts);
   const rect = s => ({ left: s.left, top: s.top, width: s.width, height: s.height });
   ctx.phoneMagicFit();
   const inDrawer = { left: "28px", top: "140px", width: box.style.width, height: box.style.height };
+  const drawn = { borderRadius: "14px", borderColor: "rgb(7, 7, 7)", paddingTop: "0px", paddingBottom: "0px" };
   ctx.phoneMagicBig(null);
-  const big = rect(box.style);
-  assert.deepEqual(keys(0), [inDrawer, big], "out of its place in the drawer to 95% of the screen");
-  assert.deepEqual(opts(0), { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)" });
-  assert.ok(box.up && PB.move === moves()[0]);
+  // the box's own rectangle on the way, the safe probe wearing no edge line here, so the screen itself
+  const last = { left: "0px", top: "0px", width: "402px", height: "874px", borderRadius: "0px", borderColor: "transparent",
+    paddingTop: "0px", paddingBottom: box.style["--mb-big-b"] };
+  assert.deepEqual(keys(0), [{ ...inDrawer, ...drawn }, last], "out of its place in the drawer to the whole screen, its corner, edge line and padding with it");
+  assert.deepEqual(opts(0), { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "forwards" });
+  // its two buttons go from the bar's ends to where they stand, on their own left only
+  const buttons = () => anims.filter(a => a.part === "button");
+  assert.deepEqual(buttons().map(a => flat(a.keys)), [[{ left: "0px" }, { left: box.style["--mb-big-l"] }], [{ left: "0px" }, { left: "-" + box.style["--mb-big-r"] }]]);
+  assert.ok(box.up && PB.move === moves()[0] && !boxClasses.has("full"));
   moves()[0].onfinish();
   assert.ok(!PB.move);
+  assert.ok(boxClasses.has("full") && moves()[0].cancelled && buttons().every(a => a.cancelled), "landed on the whole screen, the move's animations let go");
+  assert.deepEqual(rect(box.style), { left: "0px", top: "0px", width: "402px", height: "874px" }, "the whole screen");
+  const big = rect(box.style);
   // back: lifted over the shade again where it stands in the drawer, and carried there
   ctx.phoneMagicSmall(true);
-  assert.deepEqual(keys(1), [big, inDrawer], "from the expanded place back into its own in the drawer");
-  assert.deepEqual(opts(1), { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)" });
+  assert.ok(!boxClasses.has("full"));
+  assert.deepEqual(keys(1), [last, { ...inDrawer, ...drawn }], "from the expanded place back into its own in the drawer");
+  assert.deepEqual(opts(1), { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "forwards" });
+  assert.deepEqual(buttons().slice(2, 4).map(a => flat(a.keys)), [[{ left: box.style["--mb-big-l"] }, { left: "0px" }], [{ left: "-" + box.style["--mb-big-r"] }, { left: "0px" }]]);
   assert.ok(box.up && box.attrs.popover === "manual" && boxClasses.has("moving"), "up over the shade on its way");
   // the drawer keeps the foot the box lands with, whatever the moving box measures
   box.offsetHeight = 400;
@@ -2966,7 +3206,8 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   ctx.phoneMagicBig(null);
   mid = null;
   assert.ok(moves()[3].cancelled);
-  assert.deepEqual(keys(4), [{ left: "20px", top: "80px", width: "360px", height: "500px" }, big]);
+  assert.deepEqual(keys(4), [{ left: "20px", top: "80px", width: "360px", height: "500px", borderRadius: "5px",
+    borderColor: "rgb(9, 9, 9)", paddingTop: "20px", paddingBottom: "10px" }, last]);
   assert.equal(opts(4).duration, 150);
   moves()[4].onfinish();
   // the drawer setting out to go back lands a box still on its way at once

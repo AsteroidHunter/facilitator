@@ -18,11 +18,13 @@
     "../../types/modules/compose-format.d.ts",
     "../../types/modules/hover-labels.d.ts",
     "../../types/modules/folder-picker.d.ts",
+    "../../types/modules/board-line.d.ts",
     "../../shared/board-settings.ts",
     "../../shared/card-markdown.ts",
     "../../shared/card-report.ts",
     "../../shared/compose-format.ts",
     "../../shared/hover-labels.ts",
+    "../../shared/board-line.ts",
     "1-folder-picker-keys.ts",
     "2-page.ts",
     "../../shared/folder-picker.ts"

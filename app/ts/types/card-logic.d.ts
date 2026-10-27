@@ -235,6 +235,33 @@ interface MagicPage {
   // for a card's answer
   small?: number;
   scroller?: MagicScroller;
+  // the page's own holder said it loaded (MagicBox.holderDoc)
+  loaded?: () => void;
+  // a widget's page (widgetNote): whether it has asked widget/ready, the record's
+  // revision it was last told, when it last sent (the last minute's), its saves, and
+  // the reading its asks share and whether a fresh one is on its way
+  ready: boolean;
+  wrev: number | null;
+  sends: number[];
+  save: MagicWidgetSave | null;
+  reads?: Promise<{ status: number; body: MagicWidgetRecord | null }>;
+  readAt?: number;
+  reading?: boolean;
+}
+// a widget's saves of its memory (widgetSave): one on its way, the latest asked, when
+// the last one went and the timer for the next
+interface MagicWidgetSave {
+  busy: boolean;
+  next: { id: string; state: unknown } | null;
+  at: number;
+  timer: number;
+}
+// the widget a magic box's page is (view.widget): its card, the box's revision and its
+// name
+interface MagicWidget {
+  box: string;
+  rev: number;
+  name: string;
 }
 // a page's stand-in for a card's answer, so the board's scroll motion runs on it
 // (pageScroller): the box, and a scroller whose writes are asked of the page
@@ -273,6 +300,8 @@ interface MagicHooks {
   heard?: (tall: number, width: number) => void;
   pageHeight?: (width: number) => number;
   expand?: (back?: unknown) => boolean;
+  // whether the person is at the box now, for a widget's message to be passed on
+  atBox?: () => boolean;
 }
 // a magic box's view (magicView): its parts, what it shows, and its moves
 interface MagicView {
@@ -298,6 +327,8 @@ interface MagicView {
   expand?: (on: boolean) => void;
   solo?: (img: HTMLImageElement | null) => void;
   picture?: (img: HTMLImageElement, back?: unknown) => boolean;
+  widget?: MagicWidget | null;
+  widgetSync?: (magic: CardMagic | null | undefined) => void;
 }
 
 // the card search's state (cardSearch): the words, its phase, the groups and rows

@@ -90,10 +90,12 @@
   // the box expanded over the dimmed board, by the green button at the other
   // end of its bar from the cross: BIG of the room's width and of its height,
   // centred in it. the room is the Mac's window and the phone's screen,
-  // {left, top, width, height}. inside: the part of the room it must keep to
-  // (the phone's screen inside its safe areas, clear of the notch and the home
-  // bar), whose edges cut it. square: a site that will not be framed, which
-  // stays a square, as large as the shorter side allows, in the middle
+  // {left, top, width, height}; the phone's box itself fills its whole screen,
+  // and keeps its bar's buttons where they stand in this one (m.html).
+  // inside: the part of the room it must keep to (the phone's screen inside
+  // its safe areas, clear of the notch and the home bar), whose edges cut it.
+  // square: a site that will not be framed, which stays a square, as large as
+  // the shorter side allows, in the middle
   const BIG = { mac: 0.9, phone: 0.95 };
   function grow(room, share, square, inside) {
     let width = room.width * share, height = room.height * share;
@@ -134,6 +136,25 @@
     "Object.defineProperty(P, 'focus', { value: function focus(o) { if (asked()) return real.call(this, o); } }); }" +
     "const win = window.focus;" +
     "Object.defineProperty(window, 'focus', { value: function focus() { if (asked()) return win.call(window); } });" +
+    "})();";
+  // nor may the page zoom the whole board. the Mac board stops a pinch and
+  // command with = + - or 0 on its own page (installMacZoomGuard and
+  // chromeShortcutBlocked in index.html), and the phone stops Safari's pinch
+  // (m.html), but neither reaches into a frame: once the page is clicked in
+  // the keys go to the page, and a pinch over it is the page's. Run
+  // ahead of anything the agent wrote, this stops the same in the page: on the
+  // Mac a wheel with control, which is how Chrome sends a pinch, and command
+  // with = + - or 0 read as the board reads them (cardCommandKey); everywhere
+  // Safari's pinch. Only the browser's zoom is stopped, so the page's own
+  // listeners still hear each of them
+  const ZOOM_GUARD = "(() => {" +
+    "const stop = e => { if (e.cancelable) e.preventDefault(); };" +
+    "for (const t of ['gesturestart', 'gesturechange']) addEventListener(t, stop, { capture: true, passive: false });" +
+    "if (!/^Mac/.test(navigator.platform) && !(navigator.userAgentData && navigator.userAgentData.platform === 'macOS')) return;" +
+    "addEventListener('wheel', e => { if (e.ctrlKey) stop(e); }, { capture: true, passive: false });" +
+    "addEventListener('keydown', e => { const raw = (e.key || '').toLowerCase(), code = { Equal: '=', Minus: '-', Digit0: '0' }[e.code];" +
+    "const k = code && (!raw || raw === 'dead' || raw === 'unidentified' || (raw.length === 1 && !/[ -~]/.test(raw))) ? code : raw;" +
+    "if (e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && (e.shiftKey ? k === '+' || k === '=' : ['+', '=', '-', '0'].includes(k))) stop(e); }, true);" +
     "})();";
   // the page's own height, for a board that sizes the box to it: how far down
   // its words and pictures reach, with the body's own white under them, which
@@ -220,27 +241,97 @@
   // there. It stands ahead of the agent's own styles, which may still say
   // otherwise
   const TAPS = "<style>*{touch-action:manipulation}</style>";
+  // a widget's page (an html box its agent named a widget) talks with the
+  // board in plain JSON objects, JSON-RPC 2.0's shape, over the same channel:
+  // a request {jsonrpc, id, method, params} is answered once with {jsonrpc, id,
+  // result} or {jsonrpc, id, error: {code, message}}, and the board's own notes
+  // carry no id. This gives the page one way to do it, window.facilitator,
+  // ahead of the agent's own script:
+  //   facilitator.ready()            -> {thread, trev, state, srev}: what was
+  //                                     said in it so far and its own memory
+  //   facilitator.send(text, about)  -> {id}: the person's message, about one
+  //                                     of the page's own ids; the board takes
+  //                                     it only just after the person's own
+  //                                     click or key in the box
+  //   facilitator.save(state)        -> {srev}: the widget's own memory
+  //   facilitator.on("data", fn)     -> fn({thread, trev}) each time the
+  //                                     agent answers, or another copy of the
+  //                                     page sends, with no reload
+  // It adds no power: a page could post the same objects itself. Its requests
+  // go once the page has said its word on load, so the board has heard the
+  // word first (magicView)
+  const WIDGET = "(() => {" +
+    "const waiting = new Map(), early = [], heard = { data: [] }; let n = 0, loaded = false, ready = null;" +
+    "const post = m => parent.postMessage(m, '*');" +
+    "addEventListener('load', () => { loaded = true; for (const m of early.splice(0)) post(m); });" +
+    "const ask = (method, params) => new Promise((resolve, reject) => {" +
+    "const id = 'w' + (++n).toString(36) + Math.random().toString(36).slice(2, 10); waiting.set(id, { resolve, reject });" +
+    "const m = { jsonrpc: '2.0', id, method, params }; if (loaded) post(m); else early.push(m); });" +
+    "addEventListener('message', e => { const m = e.data;" +
+    "if (e.source !== parent || !m || typeof m !== 'object' || m.jsonrpc !== '2.0') return;" +
+    "if (typeof m.id === 'string' && waiting.has(m.id)) { const w = waiting.get(m.id); waiting.delete(m.id);" +
+    "if (m.error) w.reject(m.error); else w.resolve(m.result); return; }" +
+    "if (m.method === 'widget/data') for (const fn of heard.data) { try { fn(m.params); } catch (_) {} } });" +
+    "Object.defineProperty(window, 'facilitator', { value: Object.freeze({" +
+    "ready: () => ready || (ready = ask('widget/ready', {}))," +
+    "send: (text, about) => ask('widget/send', { text: String(text == null ? '' : text), about: about == null ? '' : String(about) })," +
+    "save: state => ask('widget/state', { state })," +
+    "on: (what, fn) => { if (heard[what] && typeof fn === 'function') heard[what].push(fn); } }) });" +
+    "})();";
   // word: when given, the page tells the board it is still itself each time it
-  // finishes loading, by posting the word to it. A page that has sent its frame
-  // elsewhere loads without saying it, and the board puts the page back.
+  // finishes loading, by posting the word to it. A page that has tried to send
+  // its frame elsewhere (which its holder refuses, holderDoc) loads without
+  // saying it, and the board puts the page back.
   // sized: the page says its own height too (PAGE_HEIGHT), and relays the
   // board's keys a sealed frame keeps (PAGE_BACK, PAGE_CREATE, PAGE_ESCAPE) and
   // scrolls and says its keys for control+S (PAGE_SCROLL); the Mac's box asks
   // for it. tall: the page says its height and Escape and nothing more, for the
   // phone's drawer, which lays the page out that tall and scrolls the box, and
-  // keeps a second tap from zooming (TAPS)
-  function pageDoc(html, word, sized, tall) {
+  // keeps a second tap from zooming (TAPS). widget: the page is a widget and is
+  // given its way to talk with the board (WIDGET), after the word, so the word
+  // is said first on load
+  function pageDoc(html, word, sized, tall, widget) {
     const W = JSON.stringify(String(word)).replace(/</g, "\\u003c");
     const told = sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT + PAGE_ESCAPE : "";
     const hello = word ? '<script>addEventListener("load", () => parent.postMessage(' + W + ', "*"))' +
-      (told ? ';(() => { const W = ' + W + '; ' + told + ' })()' : "") + '</script>' : "";
+      (told ? ';(() => { const W = ' + W + '; ' + told + ' })()' : "") + (widget ? ";" + WIDGET : "") + '</script>' : "";
     return '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_POLICY + '">' +
-      '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS : "") + '<script>' + KEYS_GUARD + '</script>' + hello +
+      '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS : "") + '<script>' + KEYS_GUARD + ZOOM_GUARD + '</script>' + hello +
       String(html == null ? "" : html);
+  }
+  // the page may still send its own frame to another address, carrying
+  // anything in the address: a sandbox lets a frame move itself, no policy in
+  // the page reaches its own frame, and the request is out before the board
+  // could put the page back. What a frame may be sent to is the frame-src of
+  // the document it stands in, which Chrome and Safari check each move of the
+  // frame against before anything is fetched (CSP's frame-src, which
+  // "restricts the URLs which may be loaded into child navigables"). The
+  // board's own page cannot say none there, since a website's box frames the
+  // site. So the page stands in a holder, sealed as the page is (PAGE_SANDBOX)
+  // and under the page's own policy, with its frame-src 'none': the page, a
+  // srcdoc, is never fetched and loads, and every address it sends its frame
+  // to is refused before it is asked for. The page cannot move the holder,
+  // which is not its own frame (its sandbox). The holder hands on whatever the
+  // page and the board post to each other, as it is, so each hears the other
+  // as before, and says true, which it never hands on from the page, each
+  // time the page in it has loaded, which the board takes as the page's load
+  const HOLDER = "<style>html,body{margin:0;height:100%;overflow:hidden}" +
+    "iframe{display:block;border:0;width:100%;height:100%}</style>";
+  function holderDoc(page) {
+    const P = JSON.stringify(String(page)).replace(/</g, "\\u003c");
+    return '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_POLICY + '">' +
+      '<meta name="referrer" content="no-referrer">' + HOLDER + '<body><script>(() => {' +
+      'const f = document.createElement("iframe");' +
+      'f.setAttribute("sandbox", ' + JSON.stringify(PAGE_SANDBOX) + '); f.setAttribute("referrerpolicy", "no-referrer");' +
+      'addEventListener("message", e => {' +
+      'if (e.source === f.contentWindow && e.data !== true) parent.postMessage(e.data, "*", [...e.ports]);' +
+      'else if (e.source === parent && f.contentWindow) f.contentWindow.postMessage(e.data, "*", [...e.ports]); });' +
+      'f.addEventListener("load", () => parent.postMessage(true, "*"));' +
+      'f.srcdoc = ' + P + '; document.body.append(f); })();</script>';
   }
   // a website runs as itself, on its own origin, which is never the board's;
   // its frame is credentialless, so the owner's cookies, storage and saved
   // passwords stay out of it, and it may not open windows or move the board
   const SITE_SANDBOX = "allow-scripts allow-same-origin allow-forms";
-  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, pageDoc, SITE_SANDBOX };
+  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, WIDGET, pageDoc, holderDoc, SITE_SANDBOX };
 })(globalThis);

@@ -592,23 +592,23 @@ test("each chart keeps its own place when the pill switches, and a refresh keeps
   const view = () => activeLayer(stage).querySelector(".tk-scroll");
   const room = W.geometry(W.VIEW_H, W.yearWeeks(data.days)).width - 540;
   await p.refresh();
-  assert.equal(view().scrollLeft, room, "the heatmap opens on its latest weeks");
+  assert.equal(view().scrollLeft, room, "the line opens on its latest weeks");
   scrollTo(view(), 100);
-  line.click();
-  assert.match(activeLayer(stage).innerHTML, /class="tk-line"/);
-  assert.equal(view().scrollLeft, room, "the line opens on its own latest weeks, not where the heatmap was");
-  scrollTo(view(), 10);
   heat.click();
-  assert.equal(view().scrollLeft, 100, "the heatmap is back where it was left");
+  assert.match(activeLayer(stage).innerHTML, /class="tk-heat"/);
+  assert.equal(view().scrollLeft, room, "the heatmap opens on its own latest weeks, not where the line was");
+  scrollTo(view(), 10);
   line.click();
-  assert.equal(view().scrollLeft, 10, "and so is the line");
+  assert.equal(view().scrollLeft, 100, "the line is back where it was left");
+  heat.click();
+  assert.equal(view().scrollLeft, 10, "and so is the heatmap");
   await p.refresh();
-  assert.equal(view().scrollLeft, 10, "a refresh redraws the line where it stood");
+  assert.equal(view().scrollLeft, 10, "a refresh redraws the heatmap where it stood");
   // a new panel, as after a reload, opens on the latest weeks again
   const again = new El("div", doc);
   const q = W.panel(again, { load: async () => data, store });
   await q.refresh();
-  assert.equal(q.view(), "line");
+  assert.equal(q.view(), "heatmap");
   assert.equal(activeLayer(again).querySelector(".tk-scroll").scrollLeft, room);
 });
 
@@ -910,22 +910,22 @@ test("one pill switches the panel between the two charts and the choice is remem
   assert.deepEqual([thumb.tagName, thumb.className, thumb.textContent], ["SPAN", "tk-thumb", ""]);
   assert.deepEqual(opts.map(b => [b.tagName, b.type, b.dataset.view, b.textContent]),
                    [["BUTTON", "button", "heatmap", "Heatmap"], ["BUTTON", "button", "line", "Line"]]);
-  assert.equal(pills[0].dataset.on, "heatmap");
+  assert.equal(pills[0].dataset.on, "line", "opens on the line when no chart was chosen");
   const stage = walk(box).find(n => n.className === "tk-stage");
   const asking = p.refresh();
   assert.match(stage.textContent, /Counting tokens/);
   await asking;
   const pressed = () => opts.map(b => b.getAttribute("aria-pressed"));
-  assert.deepEqual(pressed(), ["true", "false"]);
-  assert.ok(opts[0].classList.contains("on") && !opts[1].classList.contains("on"));
-  assert.match(activeLayer(stage).innerHTML, /class="tk-heat"/);
-  assert.equal((activeLayer(stage).innerHTML.match(/class="tk-day"/g) || []).length, 270, "January 1 to September 27");
-  assert.match(activeLayer(stage).innerHTML, /tokens this year/);
-
-  opts[1].click();
   assert.deepEqual(pressed(), ["false", "true"]);
   assert.ok(!opts[0].classList.contains("on") && opts[1].classList.contains("on"));
-  assert.equal(pills[0].dataset.on, "line", "the seat is sent to the line");
+  assert.match(activeLayer(stage).innerHTML, /class="tk-line"/);
+  assert.doesNotMatch(activeLayer(stage).innerHTML, /class="tk-heat"/);
+  assert.match(activeLayer(stage).innerHTML, /tokens this year/);
+
+  opts[0].click();
+  assert.deepEqual(pressed(), ["true", "false"]);
+  assert.ok(opts[0].classList.contains("on") && !opts[1].classList.contains("on"));
+  assert.equal(pills[0].dataset.on, "heatmap", "the seat is sent to the heatmap");
   // the seat is the pill's white; the names sit over it, one width each, and
   // it slides one name's width and the gap between them on the board's curve,
   // with no slide where motion is reduced
@@ -936,21 +936,21 @@ test("one pill switches the panel between the two charts and the choice is remem
   assert.match(sheet, /@media \(prefers-reduced-motion: reduce\)\{ \.tk-thumb\{transition:none\} \}/);
   assert.match(sheet, /\.tk-opt\{position:relative; z-index:1;[^}]*background:transparent;/);
   assert.match(sheet, /\.tk-opt\.on\{color:var\(--ink\)\}/, "the name shown has no fill of its own; the seat is under it");
-  assert.match(activeLayer(stage).innerHTML, /class="tk-line"/);
-  assert.doesNotMatch(activeLayer(stage).innerHTML, /class="tk-heat"/);
-  assert.equal(store.getItem("home.chart"), "line");
-  assert.equal(p.view(), "line");
+  assert.match(activeLayer(stage).innerHTML, /class="tk-heat"/);
+  assert.equal((activeLayer(stage).innerHTML.match(/class="tk-day"/g) || []).length, 270, "January 1 to September 27");
+  assert.equal(store.getItem("home.chart"), "heatmap");
+  assert.equal(p.view(), "heatmap");
 
   // a second panel in the same browser opens on the chart last chosen
   const again = W.panel(new El("div", doc), { load: async () => data, store });
   await again.refresh();
-  assert.equal(again.view(), "line");
+  assert.equal(again.view(), "heatmap");
 
-  opts[0].click();
-  assert.match(activeLayer(stage).innerHTML, /class="tk-heat"/);
-  assert.equal(store.getItem("home.chart"), "heatmap");
+  opts[1].click();
+  assert.match(activeLayer(stage).innerHTML, /class="tk-line"/);
+  assert.equal(store.getItem("home.chart"), "line");
   p.show("pie");
-  assert.equal(p.view(), "heatmap", "an unknown chart changes nothing");
+  assert.equal(p.view(), "line", "an unknown chart changes nothing");
 });
 
 test("the panel says so when the counts cannot be read or no logs were found", async () => {
@@ -1068,7 +1068,7 @@ test("the house opens its prepared widgets and a project tab leaves it", async (
   const panel = h.byId.homeplot.children[0];
   assert.equal(panel.className, "tk-panel");
   const stage = walk(panel).find(n => n.className === "tk-stage");
-  assert.equal((activeLayer(stage).innerHTML.match(/class="tk-day"/g) || []).length, 270);
+  assert.match(activeLayer(stage).innerHTML, /class="tk-line"/);
   assert.equal([...h.timers.values()].filter(t => t.ms === 5 * 60 * 1000).length, 1, "asks again every five minutes");
 
   // the house is a place: pressing it again changes nothing
@@ -1199,7 +1199,7 @@ test("the picture is 3:1 for the heatmap and 2:1 for the line, drawn three times
   });
 });
 
-test("the dice rolls through six line looks and all three heatmaps, never the three the owner left out", () => {
+test("the dice rolls through six line looks and all three heatmaps, never the three left out", () => {
   const { W } = widgets();
   assert.deepEqual(JSON.parse(JSON.stringify(W.DICE)), {
     line: [["poster", "band"], ["editorial", "daily"], ["editorial", "band"], ["lab", "daily"], ["lab", "dots"], ["poster", "dots"]],
@@ -1207,10 +1207,11 @@ test("the dice rolls through six line looks and all three heatmaps, never the th
   });
   const pairs = W.DICE.line.map(p => p.join(" "));
   for (const left of ["poster daily", "lab band", "editorial dots"]) assert.ok(!pairs.includes(left), `${left} is left out`);
+  assert.deepEqual({ ...W.SHOW_NAMES }, { daily: "daily and 7-day average", band: "7-day average and band", dots: "weekly dots" });
   // the first of each is what the download saves and the pop-up opens on: the
-  // Poster two-week median with its band (the owner's choice, 20261020), and
-  // the Editorial heatmap as before
-  assert.deepEqual([...W.DICE.line[0]], ["poster", "band"], "the download saves the Poster median and band");
+  // Poster 7-day average with its band (20261020), and the Editorial heatmap
+  // as before
+  assert.deepEqual([...W.DICE.line[0]], ["poster", "band"], "the download saves the Poster 7-day average and band");
   assert.deepEqual([...W.DICE.heatmap[0]], ["editorial"], "the heatmap's stays Editorial");
   // each roll turns up another look, every other one before any comes round again
   let seed = 7;
@@ -1292,6 +1293,50 @@ test("the picture's line marks the install day, and leaves the mark out when tha
   for (const pick of [0, 1, 2]) assert.equal(paintOf(W, "heatmap", pick, days, inside).calls.some(c => c[1] === "Facilitator installed"), false, "never on the heatmap");
 });
 
+test("the install mark stands on whichever day the route names, run.config.json's installed_on or the transcript's, and the charts stay as they were", async () => {
+  const { W } = widgets();
+  // use from April 6 to October 22; the transcript's first day is August 3 and
+  // installed_on names August 12
+  const days = daysEnding("2026-10-22", 371).map(d => (d.date < "2026-04-06" ? { ...d, total: 0 } : d));
+  const unset = "2026-08-03", set = "2026-08-12";
+  const at = { unset: W.seriesOf(days, W.pictureStart(days), unset), set: W.seriesOf(days, W.pictureStart(days), set) };
+  assert.equal(at.unset.shown[at.unset.install].date, unset);
+  assert.equal(at.set.shown[at.set.install].date, set);
+  // the picture's range, numbers and total are the same whichever day it marks
+  assert.equal(at.unset.first.slice(0, 7), "2026-04");
+  for (const S of [at.unset, at.set]) assert.equal(S.total, days.slice(W.yearStart(days)).reduce((n, d) => n + d.total, 0));
+  const plain = S => JSON.stringify({ ...S, install: null });
+  assert.equal(plain(at.set), plain(at.unset));
+  const MONTH = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/;
+  const tags = r => r.calls.filter(c => c[0] === "fillText" && c[1] === "Facilitator installed");
+  W.DICE.line.forEach((look, pick) => {
+    const named = look.join(" "), before = paintOf(W, "line", pick, days, unset), after = paintOf(W, "line", pick, days, set);
+    assert.equal(tags(after).length, 1, `${named}: marked once`);
+    assert.ok(tags(after)[0][2] > tags(before)[0][2], `${named}: the mark moves right, to August 12`);
+    assert.deepEqual(after.texts().filter(s => MONTH.test(s)), before.texts().filter(s => MONTH.test(s)), `${named}: the same months`);
+    if (look[0] === "editorial") assert.ok(after.texts().includes("August 12") && !after.texts().includes("August 3"), named);
+    if (look[0] === "lab") assert.ok(after.texts().includes("Aug 12, 2026") && !after.texts().includes("Aug 3, 2026"), named);
+  });
+  // a day the reading does not hold, or not a calendar day at all, draws no
+  // mark and paints every look as with none
+  for (const bad of ["", "2026-8-12", "2026-02-30", "August 12", "2026-12-01"])
+    W.DICE.line.forEach((look, pick) =>
+      assert.equal(JSON.stringify(paintOf(W, "line", pick, days, bad).calls), JSON.stringify(paintOf(W, "line", pick, days, null).calls), `${look.join(" ")}, ${bad}`));
+  // the heatmaps and both charts on the screen never take the day
+  for (const pick of [0, 1, 2])
+    assert.equal(JSON.stringify(paintOf(W, "heatmap", pick, days, set).calls), JSON.stringify(paintOf(W, "heatmap", pick, days, unset).calls));
+  for (const view of ["heatmap", "line"]) {
+    const drawn = [];
+    for (const installed of [unset, set, "2026-02-30"]) {
+      const root = new El("div", makeDocument());
+      const p = W.panel(root, { load: async () => ({ days, installed }), store: makeStore({ "home.chart": view }), cacheStore: makeStore() });
+      await p.refresh();
+      drawn.push(JSON.stringify(activeLayer(root).tkModel.model));
+    }
+    assert.equal(new Set(drawn).size, 1, `${view} on the screen`);
+  }
+});
+
 test("a board first started not long ago keeps its install label inside the picture and clear of the high point's note", () => {
   const { W } = widgets();
   // use growing all year, so the high point is the last days, just after the install day
@@ -1317,7 +1362,7 @@ test("a board first started not long ago keeps its install label inside the pict
     if (look[0] === "lab") assert.ok(label[0].x1 <= 1164, `${named}: Lab's label ends inside the plot`);
     // Poster's note keeps clear of the tag
     if (look[0] === "poster") {
-      const note = words.filter(b => /^(Highest median|Busiest week)$/.test(b.s) || / around | median, /.test(b.s));
+      const note = words.filter(b => /^(Highest 7-day average|Busiest week)$/.test(b.s) || /^[\d.,]+[KMB]? on [A-Z][a-z]{2} \d+$| median, /.test(b.s));
       assert.equal(note.length, 2, `${named}: the note is there`);
       for (const b of note) assert.ok(!meet(b, label[0]), `${named}: "${b.s}" is clear of the tag`);
     }
@@ -1358,7 +1403,9 @@ test("the line's picture starts where use began, on each year the rule was chose
   const S = pictureDays(W, real, "2026-08-03");
   assert.equal(S.first, "2026-04-01");
   assert.equal(S.last, "2026-10-19");
-  assert.deepEqual([S.since[0], S.span[0]], ["2026-03-26", 7], "the first average still takes the six days before");
+  // the quiet weeks before it are a gap on the screen, so its first average
+  // is the one day's there, and so it is in the picture
+  assert.deepEqual([S.since[0], S.span[0], S.avg[0]], ["2026-04-01", 1, 1000], "the first average is the screen's");
   assert.equal(S.shown[S.install].date, "2026-08-03", "the install day comes after the start, so it is drawn");
   assert.equal(S.total, real.slice(W.yearStart(real)).reduce((n, d) => n + d.total, 0), "the total from January 1");
   assert.equal(W.lineModel(real).points[0].date, "2026-01-01", "the line on screen starts on January 1");
@@ -1373,8 +1420,8 @@ test("the line's picture skips an early trial but not a holiday, and always show
   const t = pictureDays(W, trial, "2026-02-02");
   assert.equal(t.first, "2026-05-11");
   assert.equal(t.install, -1, "the install day is before the start, so the mark is left out");
-  assert.deepEqual([t.since[0], t.span[0]], ["2026-05-05", 7]);
-  assert.equal(t.avg[0], 5e6 / 7, "the six days before it count, as they did");
+  assert.deepEqual([t.since[0], t.span[0]], ["2026-05-11", 1]);
+  assert.equal(t.avg[0], 5e6, "the weeks before it are a gap, so the day's own average, as the screen draws it");
   assert.equal(t.total, trial.slice(W.yearStart(trial)).reduce((n, d) => n + d.total, 0), "the trial is still in this year's total");
   assert.equal(W.lineModel(trial).points[0].date, "2026-01-01", "the screen keeps January 1");
   assert.ok(pictureDays(W, trial, "2026-06-01").install > 0, "a later install day is still marked");
@@ -1399,6 +1446,95 @@ test("the line's picture skips an early trial but not a holiday, and always show
   for (const kind of ["line", "heatmap"]) W.DICE[kind].forEach((_, pick) => paintOf(W, kind, pick, none));
   W.DICE.line.forEach((_, pick) => paintOf(W, "line", pick, usedOn("2026-01-01", 371, () => true)));
   assert.equal(W.useStart([]), 0);
+});
+
+// a canvas context that writes down each path it strokes or fills, with its
+// colour, as the points it was built through
+function pathed() {
+  const strokes = [], fills = [];
+  let path = [];
+  const ctx = new Proxy({}, {
+    get: (t, k) => {
+      if (k === "measureText") return s => ({ width: String(s).length * 7, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
+                                              actualBoundingBoxLeft: 0, actualBoundingBoxRight: String(s).length * 7 });
+      if (k === "createLinearGradient") return () => ({ addColorStop() {} });
+      if (k in t) return t[k];
+      if (k === "beginPath") return () => { path = []; };
+      if (k === "moveTo" || k === "lineTo") return (x, y) => path.push([x, y]);
+      if (k === "bezierCurveTo") return (...a) => path.push([a[4], a[5]]);
+      if (k === "stroke") return () => strokes.push({ colour: t.strokeStyle, points: path });
+      if (k === "fill") return () => fills.push({ colour: t.fillStyle, points: path });
+      return () => {};
+    },
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  return { ctx, strokes, fills };
+}
+
+test("every line picture with a 7-day line draws the screen's own average, day for day, and the band looks keep their 1 sigma range", () => {
+  const { W } = widgets();
+  // a quiet winter, use from March 2 with a weekly rhythm and a slow climb, a
+  // few quiet days that count as 0, and nine days off in August, a gap
+  const days = daysEnding("2026-10-22", 371).map((d, k) => {
+    const off = d.date < "2026-03-02" || (d.date >= "2026-08-10" && d.date <= "2026-08-18") ||
+                ["2026-04-19", "2026-06-07", "2026-09-13"].includes(d.date);
+    return { ...d, total: off ? 0 : Math.round(2e8 * (1 + k / 90) * (weekday(d.date) % 6 ? 1 : 0.35) * (1.4 + Math.sin(k * 1.7))) };
+  });
+  const start = days[W.pictureStart(days)].date;
+  assert.equal(start, "2026-03-02", "the picture starts where use began");
+  // the screen's line from that day on, leaving out the days in a gap
+  const live = W.lineModel(days).points.filter(p => p.date >= start);
+  const drawn = live.filter(p => !p.gap);
+  assert.equal(live.length - drawn.length, 9, "the nine days off are the one gap");
+  assert.deepEqual([drawn[0].avg, drawn[0].span], [days.find(d => d.date === start).total, 1], "its first day averages that day alone");
+  // the band, its median and its 1 sigma range of the two weeks around each day
+  const S = W.spreadOf(W.seriesOf(days, W.pictureStart(days)));
+  const band = S.band.filter((_, i) => !S.gap[i]);
+  assert.ok(band.some((b, i) => Math.abs(b.mid - drawn[i].avg) > 1e6), "the median is not the 7-day average on these days");
+  const floors = { editorial: 484, lab: 474, poster: 528 };
+  const lined = W.DICE.line.filter(([, shows]) => shows !== "dots");
+  assert.deepEqual(Array.from(lined, p => p.join(" ")), ["poster band", "editorial daily", "editorial band", "lab daily"]);
+  W.DICE.line.forEach(([look, shows], pick) => {
+    if (shows === "dots") return;
+    const named = `${look} ${shows}`;
+    const r = pathed();
+    W.paintLook(r.ctx, "line", pick, days, "2026-04-14", W.LOOK, null);
+    // the 7-day line: the deep strokes through more points than a key's two
+    const points = r.strokes.filter(s => s.colour === W.PALETTE[6] && s.points.length > 2).flatMap(s => s.points);
+    assert.equal(points.length, drawn.length, `${named}: one point for each day the screen draws`);
+    // every point stands at its day across and at the screen's average up, on
+    // one scale with zero on the look's floor
+    const dayOf = p => live.indexOf(p), end = drawn.length - 1;
+    const xk = (points[end][0] - points[0][0]) / (dayOf(drawn[end]) - dayOf(drawn[0]));
+    const high = drawn.reduce((m, p, i) => (p.avg > drawn[m].avg ? i : m), 0);
+    const yk = (floors[look] - points[high][1]) / drawn[high].avg;
+    const up = y => (floors[look] - y) / yk;
+    drawn.forEach((p, i) => {
+      assert.ok(Math.abs(points[i][0] - (points[0][0] + xk * (dayOf(p) - dayOf(drawn[0])))) < 1e-6, `${named}: ${p.date} across`);
+      assert.ok(Math.abs(up(points[i][1]) - p.avg) < 1e-3, `${named}: ${p.date} is the screen's ${p.avg}`);
+    });
+    if (shows !== "band") return;
+    // the shaded range under it, run by run: along its top and back along its
+    // bottom, the band's 84.1st and 15.9th percentiles as before
+    const shade = r.fills.filter(f => f.points.length > 2);
+    assert.deepEqual(shade.map(f => f.points.length), Array.from(S.runs, ([a, b]) => 2 * (b - a + 1)), `${named}: the band in each run`);
+    const along = shade.flatMap(f => { const k = f.points.length / 2; return f.points.slice(0, k).map((q, j) => [q, f.points[2 * k - 1 - j]]); });
+    assert.equal(along.length, band.length);
+    along.forEach(([hi, lo], i) => {
+      assert.ok(Math.abs(up(hi[1]) - band[i].hi) < 1e-3, `${named}: ${drawn[i].date}'s top`);
+      assert.ok(Math.abs(up(lo[1]) - band[i].lo) < 1e-3, `${named}: ${drawn[i].date}'s bottom`);
+    });
+    // the key and the high point's note name the 7-day average
+    const said = paintOf(W, "line", pick, days, "2026-04-14").texts().map(t => String(t).trim());
+    assert.ok(said.includes("7-day average") && said.includes("1 sigma range"), `${named}: the key`);
+    assert.ok(!said.some(t => /2-week|median/i.test(t)), `${named}: no median`);
+  });
+  // Poster's note: the highest 7-day average and its day
+  const said = paintOf(W, "line", 0, days, "2026-04-14").texts();
+  const top = drawn.reduce((m, p) => (p.avg > m.avg ? p : m));
+  const short = d => `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+d.slice(5, 7) - 1]} ${+d.slice(8)}`;
+  assert.ok(said.includes("Highest 7-day average"));
+  assert.ok(said.includes(`${W.compact(top.avg)} on ${short(top.date)}`), "the note names the highest 7-day average and its day");
 });
 
 // a canvas context that writes down each fill and stroke with the colour it
@@ -1456,7 +1592,7 @@ test("every picture stands on pure white, and everything in it painted with the 
     if (kind === "line") assert.ok(flat.slice(1).some(m => m.colour === "#FFFFFF"), `${named}: its paper marks are white`);
   });
   // the line's first look, the one saved, by what it paints white: the ring
-  // under its median, the halo round its note, its install tag and the point's dot
+  // under its 7-day line, the halo round its note, its install tag and the point's dot
   const r = inked();
   W.paintLook(r.ctx, "line", 0, days, installed, face, null);
   const white = new Set(r.marks.slice(1).filter(m => m.colour === "#FFFFFF").map(m => m.op));
@@ -1566,7 +1702,7 @@ async function savingPanel({ share = false, canShare = true, closed = false, nam
   return { W, seen, shot, flush, count };
 }
 
-test("pressing the button saves the chart on show in its first look, the Poster median and band for the line, named for the day and the first name, and opens the overlay on it", async () => {
+test("pressing the button saves the chart on show in its first look, the Poster 7-day average and band for the line, named for the day and the first name, and opens the overlay on it", async () => {
   const board = await savingPanel();
   const { seen } = board;
   assert.equal(seen.start, "idle");
@@ -1580,14 +1716,15 @@ test("pressing the button saves the chart on show in its first look, the Poster 
   assert.deepEqual(board.count(), { day: "20261016", count: 1 });
   assert.equal(seen.overlays, 1, "one overlay for the two presses");
   assert.equal(seen.title, "Chart downloaded!");
-  assert.equal(seen.look, "poster-band", "the Poster line, the two-week median and its band");
-  // the file itself is that look: its key names the median and the band, and
-  // nothing of the Editorial daily line is in it
+  assert.equal(seen.look, "poster-band", "the Poster line, the 7-day average and its band");
+  // the file itself is that look: its key names the 7-day average and the
+  // band, and nothing of a median or the Editorial daily line is in it
   const saved = seen.painted[0].texts().map(t => String(t).trim());
-  for (const words of ["2-week median", "1 sigma range", "Token consumption per day", " tokens this year".trim()])
+  for (const words of ["7-day average", "1 sigma range", "Token consumption per day", " tokens this year".trim()])
     assert.ok(saved.includes(words), `the saved picture says ${words}`);
-  assert.ok(!saved.includes("7-day average") && !saved.includes("Daily"), "not the Editorial daily line");
-  assert.equal(board.shot.image().alt, "Token consumption per day, line chart, Poster, median and band");
+  assert.ok(!saved.some(t => /2-week|median/i.test(t)), "no median");
+  assert.ok(!saved.includes("Daily"), "not the Editorial daily line");
+  assert.equal(board.shot.image().alt, "Token consumption per day, line chart, Poster, 7-day average and band");
   assert.equal(board.shot.dice.children[0].dataset.face, "1", "the die shows the first look's number");
   // the overlay's download button saves the chart on show as the day's second file
   board.shot.keep.click();
@@ -1694,7 +1831,7 @@ test("the overlay is the board's glass over the settings page's veil: Chart down
   assert.equal(veil.getAttribute("aria-hidden"), "false");
   assert.equal(box.className, "qn-glass tk-shot", "the board's glass");
   assert.equal(box.dataset.kind, "line");
-  assert.equal(box.dataset.look, "poster-band", "it opens on the line's first look, the Poster median and band");
+  assert.equal(box.dataset.look, "poster-band", "it opens on the line's first look, the Poster 7-day average and band");
   assert.equal(box.getAttribute("role"), "dialog");
   assert.equal(box.getAttribute("aria-modal"), "true");
   assert.equal(box.tabIndex, -1, "a press on bare glass keeps the focus in the box");
@@ -1724,7 +1861,7 @@ test("the overlay is the board's glass over the settings page's veil: Chart down
   assert.equal(frame.children[1], shot.cover);
   assert.equal(shot.cover.className, "tk-shot-cover");
   assert.equal(shot.cover.getAttribute("aria-hidden"), "true");
-  assert.equal(pic.alt, "Token consumption per day, line chart, Poster, median and band");
+  assert.equal(pic.alt, "Token consumption per day, line chart, Poster, 7-day average and band");
   // the dice and the download button in the board's round glass, then Share, a glass pill with the link mark
   assert.deepEqual(foot.children.map(n => n.className), ["tk-shot-side", "qn-glass tk-shot-share", "tk-shot-note"]);
   assert.deepEqual(foot.children[0].children.map(n => n.className),
@@ -1813,7 +1950,7 @@ test("the dice tumbles and swaps in each of the chart's other looks in turn, and
     lines.push(at.pick);
   }
   assert.deepEqual([...lines].sort(), [0, 1, 2, 3, 4, 5], "five rolls show all six line looks");
-  assert.ok(!lines.slice(1).includes(0), "from the Poster median and band, the five rolls are the other five looks");
+  assert.ok(!lines.slice(1).includes(0), "from the Poster 7-day average and band, the five rolls are the other five looks");
   assert.equal(o.made.length, 5, "each look is made once");
   // the pill: the heatmap in its first look, Editorial, and the dice then rolls through its three
   shot.kinds.heatmap.click();
@@ -1984,7 +2121,7 @@ test("a dice look turned round to comes back as that look, and once its fade is 
   m.finish();
   shot.kinds.line.click();
   await settle();
-  assert.deepEqual({ ...shot.at() }, { kind: "line", pick: 0 }, "a settled switch shows the line's first look, the Poster median and band");
+  assert.deepEqual({ ...shot.at() }, { kind: "line", pick: 0 }, "a settled switch shows the line's first look, the Poster 7-day average and band");
 });
 
 test("the dice covers the picture with the paper and a spinner until the next look is drawn, then fades the look in as the cover goes", async () => {

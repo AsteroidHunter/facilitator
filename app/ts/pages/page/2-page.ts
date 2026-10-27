@@ -1668,6 +1668,28 @@ function focusedCaretContext(){
     font: cs.font + "|" + cs.letterSpacing + "|" + cs.wordSpacing };
 }
 let queueFatCaret = () => {};
+// a 401 is the board's lock refusing this window, as on the board (index.html
+// lockRefused). It is no reading, so it is thrown rather than drawn, and the
+// window goes to / once: the board answers an open of / with its own page
+// saying to open the board with facilitator run, and an open of /page with
+// the bare refusal, so this page is not opened again. The mark kept for this
+// tab stops a refused window from going round, and the next good reading lets
+// it go
+const LOCK_RELOAD_MARK = "facilitator-lock-reload";
+function lockRefused(){
+  try {
+    if (!sessionStorage.getItem(LOCK_RELOAD_MARK)){
+      sessionStorage.setItem(LOCK_RELOAD_MARK, "1");
+      location.replace("/");
+    }
+  } catch (e) {}
+  return new Error("the board's lock refused this window");
+}
+async function lockChecked(answer){
+  if (answer.status === 401) throw lockRefused();
+  if (answer.ok) try { sessionStorage.removeItem(LOCK_RELOAD_MARK); } catch (e) {}
+  return answer.json();
+}
 let pollFails = 0;
 // the fetch and the render each get their own try, as on the board and the
 // phone: the banner is for a server that did not answer, and nothing else
@@ -1675,7 +1697,7 @@ async function poll(){
   noteDoing("poll");
   let state;
   try {
-    state = await (await fetch("/state")).json();
+    state = await lockChecked(await fetch("/state"));
   } catch (e) {
     if (++pollFails >= 3){   // the server itself, distinct from listener-offline
       document.body.classList.add("offline");
@@ -1822,54 +1844,6 @@ document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
     addEventListener("mousemove", move); addEventListener("mouseup", up);
   });
 }
-
-// quick chat: the q box's thread as text-message bubbles, served by the qchat
-// lane; the panel is dormant in the current board but the machinery stays
-let qSig = "";
-async function pollQ(){
-  if (!FOCUS) return;
-  try {
-    const r = await (await fetch("/thread?box=q&n=60")).json();
-    const sig = JSON.stringify(r.messages.map(m => m.ts));
-    const writing = !!lastState?.boxes.find(b => b.id === "q")?.writing;
-    if (sig + writing !== qSig){
-      qSig = sig + writing;
-      const qm = document.getElementById("qmsgs");
-      qm.textContent = "";
-      let prev = null;
-      for (const m of r.messages){
-        const side = m.kind === "user" ? "me" : "ag";
-        const row = h("div", "qrow " + side + (prev === m.kind ? " cont" : ""));
-        const bubble = h("div", "qb cardmd " + side);
-        bubble.innerHTML = fmt(m.kind === "user" ? m.text : (m.replyFull ?? m.text));
-        row.appendChild(bubble);
-        qm.appendChild(row);
-        prev = m.kind;
-      }
-      if (writing){
-        const t = h("div", "qtyping");
-        t.append(h("i"), h("i"), h("i"));
-        qm.appendChild(t);
-      }
-      qm.scrollTop = qm.scrollHeight;
-    }
-  } catch (e) {}
-}
-const qta = document.getElementById<HTMLTextAreaElement>("qta"), qsend = document.getElementById<HTMLButtonElement>("qsend");
-async function doQSend(){
-  const t = qta.value.trim();
-  if (!t) return;
-  qsend.disabled = true;
-  try {
-    await fetch("/send?box=q", { method: "POST", body: t });
-    qta.value = "";
-    pollQ();
-  } finally { qsend.disabled = false; }
-}
-qsend.addEventListener("click", doQSend);
-qta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.altKey){ e.preventDefault(); doQSend(); } });
-
-if (!MOCK){ setInterval(pollQ, 2500); pollQ(); }   // the sandbox asks the server for nothing
 
 tickClock();
 setInterval(tickClock, 1000);
@@ -2217,8 +2191,8 @@ document.getElementById("taskstatus").addEventListener("click", () => {
 
 // ---- the fat caret --------------------------------------------------------
 // a terminal style block cursor stands in for the native caret on every
-// typing surface: card reply boxes, the title while naming, the to-do input,
-// quick chat and the document view. its left edge sits exactly on the
+// typing surface: card reply boxes, the title while naming, the to-do input
+// and the document view. its left edge sits exactly on the
 // insertion point. a visible character sets the block's width from the same
 // rendered text; empty positions keep the established half-em cell.
 {
@@ -3154,5 +3128,46 @@ if (DOC){
 }
 
 applySavedLayout();
+// ---- the board's live line ---------------------------------------------------
+// as on the board (index.html, board-line.js): a ring reads the board, the same
+// whole reading the 1.2 s timer made and drawn whole, on screen or hidden, and
+// while the line is down, and until the first line comes, that timer runs
+// exactly as it did (pageTimed). The ages and the line naming a lane whose
+// agent has gone quiet move with the clock alone: while the line is up and the
+// page is on screen the reading held is drawn again every PAGE_TICK_MS, and at
+// once when the page is shown again, each lane's quiet counted on from the
+// board's clock in that reading. Never while the banner says the board is
+// unreachable, which the draw would take down
+let pageTicker = 0;
+function pageTimed(on){
+  if (on && !pageTicker) pageTicker = setInterval(poll, 1200);
+  else if (!on && pageTicker){ clearInterval(pageTicker); pageTicker = 0; }
+}
+const PAGE_TICK_MS = 30000;
+let pageLine = null;
+function pageTick(){
+  if (document.hidden || !pageLine || !pageLine.up || pollFails >= 3 || !lastState) return;
+  const gone = typeof lastState.now === "number" ? Math.max(0, Date.now() / 1000 - lastState.now) : 0;
+  const listenerGap = {};
+  for (const [ow, gap] of Object.entries<number>(lastState.listenerGap || {})) listenerGap[ow] = gap + gone;
+  try { apply({ ...lastState, listenerGap }); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("render", e);
+  }
+}
 if (MOCK) docMockBoot();   // no poll in the sandbox: the clock ticks off the browser, the rest is fake
-else { poll(); setInterval(poll, 1200); }
+else {
+  // the reading at load is the first; a page whose board-line.js did not load
+  // keeps the timer for good
+  pageLine = typeof BoardLine === "object" ? BoardLine.connect({
+    held: () => lastState ? lastState.rev : null,
+    read: poll,
+    failed: () => pollFails > 0,
+    up: () => pageTimed(false),
+    down: () => pageTimed(true),
+    first: poll(),
+  }) : null;
+  if (!pageLine){ poll(); pageTimed(true); }
+  setInterval(pageTick, PAGE_TICK_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) pageTick(); });
+}
+// ---- the board's live line ends

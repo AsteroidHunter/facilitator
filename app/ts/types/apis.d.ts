@@ -101,6 +101,55 @@ interface HoverLabelsApi {
   EDGE: number;
 }
 
+// ---- board-line.js (BoardLine) -------------------------------------------------------
+
+// what the board's live line says to whoever hears it (board-line.js's hub): a line the
+// board wrote, with the revision on disk and the board clock's mark of what moves with
+// no save; that the line is down; or, from a worker that can hold no line, that it has
+// none
+type BoardLineMessage = { type: "line"; rev: number; quiet: string } | { type: "down" } | { type: "none" };
+// one that hears them: a page's client, or a page inside it through its relay
+type BoardLineListener = (message: BoardLineMessage) => void;
+// what a page tells its client (connect): the revision of the reading it holds, how it
+// reads, whether a card is moving, whether its last reading did not get through, what
+// it does as the line comes up and goes down, its reading at load, and for a page
+// inside another, the relay it hears that page's line through
+interface BoardLinePage {
+  held?: () => number | null;
+  read: () => unknown;
+  moving?: () => boolean;
+  failed?: () => boolean;
+  up?: () => void;
+  down?: () => void;
+  first?: unknown;
+  feed?: (hear: BoardLineListener) => () => void;
+}
+// a page's client (connect's answer): whether the line is up, one reading now through
+// the same gate, a client for a page inside this one, and its end
+interface BoardLineClient {
+  readonly up: boolean;
+  check(): void;
+  relay(child: BoardLinePage): BoardLineClient;
+  stop(): void;
+}
+// the one line itself, in the worker or in a page with no worker (hub)
+interface BoardLineHub {
+  start(): void;
+  stop(): void;
+  now(): BoardLineMessage;
+}
+interface BoardLineApi {
+  connect(page: BoardLinePage): BoardLineClient;
+  worker(scope: EventTarget): void;
+  hub(say: BoardLineListener): BoardLineHub;
+  FLOOR_MS: number;
+  RING_WAIT_MS: number;
+  RETRY_MS: number;
+  DEAD_MS: number;
+  CLOSED_MS: number;
+  WORKER_DEAD_MS: number;
+}
+
 // ---- magic-box.js (MagicBox) ----------------------------------------------------------
 
 // a box's size and place, in the stage's units or the screen's
@@ -138,7 +187,10 @@ interface MagicBoxApi {
   PAGE_SANDBOX: string;
   PAGE_POLICY: string;
   KEYS_GUARD: string;
-  pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean): string;
+  ZOOM_GUARD: string;
+  WIDGET: string;
+  pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean): string;
+  holderDoc(page: unknown): string;
   SITE_SANDBOX: string;
 }
 

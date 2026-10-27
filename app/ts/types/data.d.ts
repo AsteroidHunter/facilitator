@@ -24,12 +24,15 @@ interface AnsweredMessage extends MessageSender {
 }
 
 // a card's magic box, only on a card that has one: whether it is open, what it holds
-// and its revision (box["magic"])
+// and its revision (box["magic"]); a page its agent named a widget carries the widget's
+// name and its record's revision (wrev), which moves with every message and answer
 interface CardMagic {
   open: boolean;
   kind: string;
   rev: number;
   ts?: number;
+  widget?: string;
+  wrev?: number;
 }
 
 // a card as /state carries it (_ui_state)
@@ -397,4 +400,19 @@ interface MagicBody {
   shown?: string;
   reason?: string;
   preview?: unknown;
+  widget?: string;
+}
+
+// a widget's record, for the page showing it (_get_magic_widget): the card, the widget's
+// name, the box's revision and the record's, what was said in it and its revision, and
+// the widget's own memory and its revision
+interface MagicWidgetRecord {
+  box: string;
+  widget: string;
+  rev: number;
+  wrev: number;
+  thread: unknown[];
+  trev: number;
+  state: unknown;
+  srev: number;
 }

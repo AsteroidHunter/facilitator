@@ -36,8 +36,9 @@
 //            that day comes before the start, or less than a week before the
 //            last day, where it would stand at the right edge with nothing
 //            after it to show (MARK_AFTER). Every picture is on pure white.
+//            A 7-day average in a picture is the screen's own (averageOf).
 //            The download button saves the chart on show in its first look,
-//            the Poster median and band for the line and the Editorial
+//            the Poster 7-day average and band for the line and the Editorial
 //            heatmap, named by pictureName. The Mac saves it as a download,
 //            as does a phone whose browser cannot share a file; then the
 //            overlay shows it
@@ -436,16 +437,15 @@
   // line follow it; before that the mark would stand at the right edge with
   // nothing after it to show
   const MARK_AFTER = 7;
-  // the days from `from` (January 1 on the screen, pictureStart in a
-  // picture), each day's total and the board's 7-day average, and for each
-  // day the first day and the number of days its average was taken over. The
-  // gaps are found first, and the lines are drawn in the runs of days between
-  // them. Nothing is drawn in a gap, so a day in one has no average, and a
-  // 7-day average whose week reaches into a gap averages only the days
+  // the board's 7-day average over the days from `from`, January 1 unless
+  // told otherwise: for each day its average, the first day and the number
+  // of days it was taken over, and whether the day is in a gap. The gaps are
+  // found first. Nothing is drawn in a gap, so a day in one has no average,
+  // and a 7-day average whose week reaches into a gap averages only the days
   // outside it, the way a reading's first days average what there is, so the
   // line does not climb out of the gap from zero
-  function seriesOf(days, from = yearStart(days), installed = null) {
-    const shown = days.slice(from), vals = shown.map(d => d.total || 0), n = shown.length;
+  function averageOf(days, from = yearStart(days)) {
+    const vals = days.slice(from).map(d => d.total || 0), n = vals.length;
     const avg = rolling(days.map(d => d.total || 0)).slice(from);
     const firsts = vals.map((_, i) => Math.max(0, from + i - AVG + 1));
     const since = vals.map((_, i) => days[firsts[i]].date);
@@ -458,6 +458,28 @@
       if (j - i >= GAP_DAYS) for (let k = i; k < j; k++) gap[k] = true;
       i = j;
     }
+    vals.forEach((_, i) => {
+      if (gap[i]) { avg[i] = 0; span[i] = 0; return; }
+      const week = [];
+      for (let j = Math.max(0, i - AVG + 1); j <= i; j++) week.push(j);
+      if (!week.some(j => gap[j])) return;
+      const use = week.filter(j => !gap[j]);
+      avg[i] = use.reduce((s, j) => s + vals[j], 0) / use.length;
+      since[i] = days[from + use[0]].date;
+      span[i] = use.length;
+    });
+    return { avg, since, span, gap };
+  }
+  // the days from `from` (January 1 on the screen, pictureStart in a
+  // picture), each day's total and the board's 7-day average (averageOf),
+  // and the runs of days between the gaps that the lines are drawn in. The
+  // average and the gaps are taken from January 1 whichever day the days
+  // start on, so a picture that starts where use began draws the screen's
+  // own average on every day it shows
+  function seriesOf(days, from = yearStart(days), installed = null) {
+    const shown = days.slice(from), vals = shown.map(d => d.total || 0), n = shown.length;
+    const start = Math.min(from, yearStart(days)), line = averageOf(days, start);
+    const [avg, since, span, gap] = [line.avg, line.since, line.span, line.gap].map(a => a.slice(from - start));
     const runs = [];
     for (let i = 0; i < n; ) {
       if (gap[i]) { i++; continue; }
@@ -466,16 +488,6 @@
       runs.push([i, j - 1]);
       i = j;
     }
-    vals.forEach((_, i) => {
-      if (gap[i]) { avg[i] = 0; span[i] = 0; return; }
-      const week = [];
-      for (let j = Math.max(0, i - AVG + 1); j <= i; j++) week.push(j);
-      if (!week.some(j => gap[j])) return;
-      const use = week.filter(j => !gap[j]);
-      avg[i] = use.reduce((s, j) => s + vals[j], 0) / use.length;
-      since[i] = shown[use[0]].date;
-      span[i] = use.length;
-    });
     const months = [];
     shown.forEach((d, i) => { const p = parts(d.date); if (p.d === 1) months.push({ i, label: MONTHS[p.m - 1] }); });
     const at = installed ? shown.findIndex(d => d.date === installed) : -1;
@@ -843,13 +855,13 @@
   // still the year's. Each picture is one of the looks of the chart looks mock
   // (20261020) the dice can pick (DICE): the Editorial, Lab and Poster
   // heatmaps, and six line pictures, each a look and one of the three things
-  // a line can show: the days and their 7-day average, a two-week median
-  // over its 1 sigma range, or each week's median as a dot. The words use the
-  // board's own faces (the sheet's --sans and --mono, and Inter for the name
-  // at the top right and the repo link under it, which the file carries
-  // itself so it is set the same with or without the network) and its inks,
-  // and every look carries the squid, the name, the link, and on the line the
-  // day the board was first started
+  // a line can show: the days and their 7-day average, the 7-day average over
+  // the 1 sigma range of the two weeks around each day, or each week's median
+  // as a dot. The words use the board's own faces (the sheet's --sans and
+  // --mono, and Inter for the name at the top right and the repo link under
+  // it, which the file carries itself so it is set the same with or without
+  // the network) and its inks, and every look carries the squid, the name,
+  // the link, and on the line the day the board was first started
   const SHAPES = { "3:1": [1200, 400], "2:1": [1200, 600] };
   const SHAPE_OF = { heatmap: "3:1", line: "2:1" };
   const PIC_SCALE = 3;
@@ -866,7 +878,7 @@
                  mono: '"IBM Plex Mono", ui-monospace, monospace' };
   // what the dice rolls through, by chart, each a look and what the line
   // shows. The first of each is the one the download button saves and the
-  // pop-up opens on: the Poster two-week median with its band for the line
+  // pop-up opens on: the Poster 7-day average with its band for the line
   // (20261020), the Editorial heatmap
   const DICE = {
     line: [["poster", "band"], ["editorial", "daily"], ["editorial", "band"], ["lab", "daily"],
@@ -874,7 +886,7 @@
     heatmap: [["editorial"], ["lab"], ["poster"]],
   };
   const LOOK_NAMES = { editorial: "Editorial", lab: "Lab", poster: "Poster" };
-  const SHOW_NAMES = { daily: "daily and 7-day average", band: "median and band", dots: "weekly dots" };
+  const SHOW_NAMES = { daily: "daily and 7-day average", band: "7-day average and band", dots: "weekly dots" };
 
   // ---- what a line picture shows -----------------------------------------------
   // the band and the weekly dots run from the 15.9th to the 84.1st
@@ -929,15 +941,16 @@
     return S;
   }
   // the highest count drawn at each day or bin, as [day, count]: the day and
-  // its 7-day average, the band's top, or a bin's top
+  // its 7-day average, the band's top and the 7-day average over it, or a
+  // bin's top
   function highsOf(S, c) {
     if (c === "dots") return S.bins.map(b => [b.at, b.hi]);
-    return S.vals.map((v, i) => [i, c === "daily" ? Math.max(v, S.avg[i]) : S.band[i].hi]);
+    return S.vals.map((v, i) => [i, Math.max(c === "daily" ? v : S.band[i].hi, S.avg[i])]);
   }
   // the highest value a content draws, for its axis
   function peakOf(S, c) {
     if (c === "daily") return Math.max(0, ...S.vals);
-    if (c === "band") return Math.max(0, ...S.band.map(b => b.hi));
+    if (c === "band") return Math.max(0, ...S.band.map(b => b.hi), ...S.avg);
     return Math.max(0, ...S.bins.map(b => b.hi));
   }
   const LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -947,10 +960,10 @@
   const shortRange = (a, b) => (parts(a).m === parts(b).m ? `${shortDate(a)} to ${parts(b).d}` : `${shortDate(a)} to ${shortDate(b)}`);
   const spanWords = S => `${longDate(S.first)} to ${longDate(S.last)}, ${parts(S.last).y}`;
   // the content's own high point, for a note: the busiest day, the highest
-  // median, the bin with the highest median
+  // 7-day average, the bin with the highest median
   function highOf(S, c) {
     if (c === "daily") { const i = S.vals.indexOf(Math.max(...S.vals)); return { i, v: S.vals[i], words: ["Busiest day", `${compact(S.vals[i])} on ${shortDate(S.shown[i].date)}`] }; }
-    if (c === "band") { const m = S.band.map(b => b.mid), i = m.indexOf(Math.max(...m)); return { i, v: m[i], words: ["Highest median", `${compact(m[i])} around ${shortDate(S.shown[i].date)}`] }; }
+    if (c === "band") { const i = S.avg.indexOf(Math.max(...S.avg)); return { i, v: S.avg[i], words: ["Highest 7-day average", `${compact(S.avg[i])} on ${shortDate(S.shown[i].date)}`] }; }
     if (!S.bins.length) return { i: 0, v: 0, words: ["", ""] };
     const b = S.bins.reduce((p, q) => (q.mid > p.mid ? q : p));
     return { i: b.at, v: b.mid, words: ["Busiest week", `${compact(b.mid)} median, ${shortRange(S.shown[b.u0].date, S.shown[b.u1].date)}`] };
@@ -1114,7 +1127,7 @@
       keyRow(c) {
         const k = this.keys;
         if (c === "daily") return [k.col(), "Daily", k.gap(), k.line(M.colLine), "7-day average"];
-        return [k.line(3), "2-week median", k.gap(), k.band(), "1 sigma range"];
+        return [k.line(3), "7-day average", k.gap(), k.band(), "1 sigma range"];
       },
       // the content itself: g has xAt, yAt, base and the day step
       draw(S, c, g) {
@@ -1135,7 +1148,7 @@
             curve(idx.map(i => [g.xAt(i), g.yAt(S.band[i].lo)]), { move: false, back: true });
             ctx.closePath(); ctx.fillStyle = rgba(LIGHT, 0.8); ctx.fill();
           }
-          for (const idx of runs) stroked(() => curve(idx.map(i => [g.xAt(i), g.yAt(S.band[i].mid)])), DEEP, 3, PAPER, 6);
+          for (const idx of runs) stroked(() => curve(idx.map(i => [g.xAt(i), g.yAt(S.avg[i])])), DEEP, 3, PAPER, 6);
         }
       },
       head(L, R) {
@@ -1362,7 +1375,7 @@
             ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
           }
           ctx.restore();
-          for (const idx of runs) stroked(() => curve(idx.map(i => [g.xAt(i), g.yAt(S.band[i].mid)])), DEEP, 3, PAPER, 6);
+          for (const idx of runs) stroked(() => curve(idx.map(i => [g.xAt(i), g.yAt(S.avg[i])])), DEEP, 3, PAPER, 6);
         } else {
           const w = 18;
           for (const b of S.bins) {
@@ -1381,7 +1394,7 @@
         const band = { w: 30, draw: (x, y) => { ctx.save(); ctx.globalAlpha = 0.8; ctx.fillStyle = this.shade(y - 14, y + 2); ctx.beginPath(); ctx.roundRect(x, y - 13, 22, 15, 3); ctx.fill(); ctx.restore(); } };
         const ring = { w: 16, draw: (x, y) => { ctx.beginPath(); ctx.arc(x + 7, y - 5, 5, 0, 7); ctx.fillStyle = PAPER; ctx.fill(); ctx.lineWidth = 2.6; ctx.strokeStyle = DEEP; ctx.stroke(); } };
         const capsule = { w: 16, draw: (x, y) => { ctx.fillStyle = this.shade(y - 18, y + 4); ctx.beginPath(); ctx.roundRect(x + 1, y - 17, 12, 24, 6); ctx.fill(); } };
-        if (c === "band") return [line, "2-week median", "      ", band, "1 sigma range"];
+        if (c === "band") return [line, "7-day average", "      ", band, "1 sigma range"];
         return [ring, "Weekly median", "      ", capsule, "1 sigma range"];
       },
       // the headline: the year's total, large, then "tokens this year", and
@@ -1437,7 +1450,7 @@
           return { g, hx, box, spot: spots.find(sp => clear(box(sp))),
                    first: spots.find(sp => inside(box(sp)) && offTag(box(sp))) || spots.find(sp => inside(box(sp))) || spots[0] };
         };
-        // a high point of zero (a year whose median day is a day off) has no note
+        // a high point of zero (no use, or weeks whose median day is a day off) has no note
         const noted = hi.v > 0;
         // the tag itself keeps clear of the data under it first
         let axis = niceAxis(peakOf(S, c));
@@ -1501,7 +1514,7 @@
       // the top of what is drawn at each place across, for the notes to keep clear of
       tops(S, c, g) {
         if (c === "dots") return S.bins.flatMap(b => [[g.xAt(b.at) - 9, g.yAt(b.hi) - 9], [g.xAt(b.at) + 9, g.yAt(b.hi) - 9]]);
-        return S.vals.map((v, i) => [g.xAt(i), g.yAt(S.band[i].hi)]);
+        return S.vals.map((v, i) => [g.xAt(i), g.yAt(Math.max(S.band[i].hi, S.avg[i]))]);
       },
       // the heatmap's days are squares, as in the other two looks
       heat(days) {
@@ -2093,8 +2106,8 @@
   // one rectangle: a heading and the pill on top, the chart under them. load
   // answers the route's reading; the default asks the board for it
   function readView(store) {
-    try { const v = store && store.getItem(VIEW_KEY); return VIEWS.some(([k]) => k === v) ? v : "heatmap"; }
-    catch (err) { return "heatmap"; }
+    try { const v = store && store.getItem(VIEW_KEY); return VIEWS.some(([k]) => k === v) ? v : "line"; }
+    catch (err) { return "line"; }
   }
   function panel(root, opts: TokenPanelOptions = {}) {
     const doc = root.ownerDocument || document;
@@ -2464,7 +2477,7 @@
   window.TokenWidgets = {
     PALETTE, LINE, AVG_LINE, YEAR, WEEKS, FETCH_DAYS, VIEW_H, MIN_STEP,
     compact, longDay, scale, rolling, niceAxis, geometry, yearWeeks, totalLine, yearStart, fetchDays,
-    useStart, pictureStart, MIN_SILENCE, MIN_SHOWN, GAP_DAYS, MARK_AFTER, seriesOf, spreadOf,
+    useStart, pictureStart, MIN_SILENCE, MIN_SHOWN, GAP_DAYS, MARK_AFTER, averageOf, seriesOf, spreadOf,
     fullness, calmOf, FULL_DAYS, FULL_EVEN, screenMarks, pictureMarks,
     SHAPES, SHAPE_OF, PIC_SCALE, DICE, LOOK_NAMES, SHOW_NAMES, LOOK, lookOf, paintLook, pictureCanvas,
     pictureName, pictureCount, PICTURES_KEY, picture, overlay, nextLook, sharePicture, ROLL_MS, SHOT_TITLES,

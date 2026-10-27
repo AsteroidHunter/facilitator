@@ -1,6 +1,10 @@
 {
   "outputs": [
     {
+      "source": "app/ts/shared/board-line.ts",
+      "output": "app/board-line.js"
+    },
+    {
       "source": "app/ts/shared/board-settings.ts",
       "output": "app/board-settings.js"
     },
@@ -47,6 +51,10 @@
     {
       "source": "app/ts/shared/magic-box.ts",
       "output": "app/magic-box.js"
+    },
+    {
+      "source": "app/ts/workers/board-line-worker.ts",
+      "output": "app/board-line-worker.js"
     },
     {
       "source": "app/ts/workers/m-sw.ts",

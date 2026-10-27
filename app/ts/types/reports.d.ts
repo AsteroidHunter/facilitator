@@ -57,6 +57,7 @@ interface IncidentReport {
   _timingOmitted?: boolean;
   _timingSerial?: number;
   _markAt?: number;
+  _streamOmitted?: boolean;
 }
 // what a save of the history came to (mark, upload)
 interface MarkResult {
@@ -98,4 +99,13 @@ interface PhoneHistory {
   problem(kind: string, message: string): void;
   freeze(late: number): void;
   hide(): void;
+}
+// one of the live line's moments in a line report (lineCount): when, which, how long it
+// took and whether the phone was online, and for a line lost, why
+interface LineStreamItem {
+  at: number;
+  event: string;
+  ms: number;
+  online: boolean;
+  why?: string;
 }

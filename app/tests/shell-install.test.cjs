@@ -185,11 +185,22 @@ test('a preexisting command and edited profile block remain untouched', async ()
   } finally { await f.clean(); }
 });
 
-test('an existing Facilitator bin on PATH needs no profile change', async () => {
+test('installing again in the window an uninstall ran in puts the block back for a new window', async () => {
   const f = await fixture();
   try {
-    await integration(f, 'install', { ...f.env, PATH: `${f.home}/.local/share/facilitator/bin:${f.env.PATH}` });
-    await assert.rejects(fs.lstat(path.join(f.home, '.zshrc')), { code: 'ENOENT' });
+    const rc = path.join(f.home, '.zshrc');
+    await fs.writeFile(rc, 'export OTHER=kept\n');
+    await integration(f, 'install');
+    await integration(f, 'uninstall');
+    assert.equal(await fs.readFile(rc, 'utf8'), 'export OTHER=kept\n');
+    // that window still has the folder on PATH from the block uninstall took out
+    const stale = { ...f.env, PATH: `${f.home}/.local/share/facilitator/bin:${f.env.PATH}` };
+    const result = await integration(f, 'install', stale);
+    assert.match(result.stdout, /Open a new terminal to use facilitator\./);
+    assert.match(await fs.readFile(rc, 'utf8'), /# >>> Facilitator installer >>>/);
+    const window = await exec('zsh', ['-lic', 'command -v facilitator'],
+      { env: { HOME: f.home, SHELL: '/bin/zsh', TERM: 'xterm-256color', PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } });
+    assert.equal(window.stdout.trim(), path.join(f.home, '.local/share/facilitator/bin/facilitator'));
   } finally { await f.clean(); }
 });
 
@@ -350,13 +361,14 @@ test('./install.sh sets up a fake checkout and exposes the real CLI command', as
     }
     assert.doesNotMatch(first.text, /\n\n\n/, 'two blank lines in a row');
     assert.match(first.text, /⊘ Skipped the phone client: there is no interactive terminal\./);
-    assert.doesNotMatch(first.text, /Claude limits|facilitator password set/);
-    await assert.rejects(fs.lstat(path.join(f.home, '.claude', 'settings.json')), { code: 'ENOENT' });
-    assert.match(first.text, /✓ facilitator command and agent skill installed\nOpen a new terminal to use facilitator\.\n\n✦ Facilitator is installed!\n\nNext steps:\n\n1\. Start the board: facilitator run\n2\. Complete the quick onboarding to start using the Facilitator!\n\n$/);
+    assert.doesNotMatch(first.text, /facilitator password set/);
+    const settings = path.join(f.home, '.claude', 'settings.json');
+    assert.equal(JSON.parse(await fs.readFile(settings, 'utf8')).statusLine.type, 'command');
+    assert.match(first.text, /✓ facilitator command and agent skill installed\n✓ Claude limits added to .*settings\.json\.\nOpen a new terminal to use facilitator\.\n\n✦ Facilitator is ready!\n\nNext steps:\n\n1\. Open a new terminal window\n2\. Start the board: facilitator run\n3\. Complete the quick onboarding to start using the Facilitator!\n\n$/);
     const second = await f.piped();
     assert.equal(second.code, 0, second.text);
-    assert.match(second.text, /✓ facilitator command and agent skill installed\n\n✦ Facilitator is installed!/);
-    assert.doesNotMatch(second.text, /Open a new terminal/);
+    assert.match(second.text, /✓ facilitator command and agent skill installed\n\n✦ Facilitator is ready!/);
+    assert.doesNotMatch(second.text, /Open a new terminal to use facilitator/);
     const terminal = await f.terminal([['phone client? (y / n) ', 'n']], [], { color: true });
     assert.equal(terminal.code, 0, terminal.text);
     assert.match(terminal.text, /\x1b\[38;2;190;55;30m█/, 'terminal banner lacks the reddish-orange gradient');

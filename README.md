@@ -4,14 +4,21 @@
 
 ## About 
 
-Facilitator is a natural language development environment. It is an interface built to resolve *the* bottleneck when coding with agents: [understanding](https://www.geoffreylitt.com/2026/07/02/understanding-is-the-new-bottleneck).
+Facilitator is an open-source alternative to the Claude Code/Codex desktop app, and it works with your existing subscriptions. 
 
-**Facilitator makes it super easy to atomize your asks and orchestrate dozens of subagents.** The interface speeds up your development and helps you ship faster and better in following ways:
-1. If you are working on a large spec, you can develop different parts of the spec independently, quickly delegating the portions that are simple, and spending more time on parts that require greater attention
-2. If you want to ship *n* features or resolve *n* bugs, you can do so independently on *n* different cards, where the task on each is handled by a subagent in a worktree
-3. The tickets on the left show you which cards are waiting for your input and which ones are busy
-4. Hotkeys make it easy to triage tasks; you can quickly defer features and bugs that should be dealt with later
-5. After iterating a bit on a project using the Facilitator, the cards serve as that project's knowledge bank, owned by you, and easily queryable by agents
+It is an interface built to resolve *the* bottleneck when coding with agents: [understanding](https://www.geoffreylitt.com/2026/07/02/understanding-is-the-new-bottleneck). 
+
+It does **not** have a traditional chat interface. Instead, each project on the app is linked to an orchestrator agent. To build a feature or resolve a bug, you create a card (Command + T), send a message, and the orchestrator assigns that task to a subagent in a worktree. Repeat this a bunch until you have several tasks running in the background, and you will be surprised how quickly you can iterate on a product!
+
+The Facilitator makes it super easy to:
+
+- **Parallelize work**. There are often feature builds or bugs that do not require a lot of discussion and can be dealt with by agents while you work on heftier tasks.
+- **See which subagents/tasks are awaiting further instructions**. It is easy to lose track of several terminal windows, but color-coded UI in a box? Hard to miss.
+- **Stay in the loop**. I genuinely don't think you can build anything substantive without understanding what is going on. Active cards on the Facilitator keep your mental model up-to-date. Have a doubt? Want to explore multiple approaches for a feature? Just ask!
+- **Triage**. Choosing what to build later or what not to build at all is important if you want to ship! Click the moon or hit Ctrl + Shift + \ to defer a card!
+- **Bonus**: after a while, all the cards and the conversations within them act as a searchable knowledge base for that project!
+
+![The Facilitator board with notes pointing to the cards, the task drawer, the triage buttons and the free space](docs/images/facilitator_20261022_social_3.png)
 
 Facilitator is meant to complement your existing development workflow. **To make the best of the Facilitator**:
 - Atomize your asks
@@ -24,7 +31,7 @@ Facilitator is meant to complement your existing development workflow. **To make
 **Pre-requisites**:
 - Claude Code or Codex
 - Google Chrome
-- macOS 11 or later (the installer sets up its own Python 3.14 for the board; your own Python is not changed)
+- macOS 11 or later
 
 Installing the Facilitator is easy:
 ```
@@ -35,21 +42,43 @@ cd facilitator
 
 **Once installed**
 
-1. On your favorite terminal:
-`facilitator run` (or open the [Facilitator app](docs/app.md), once `facilitator app install` has put it on your Mac)
-2. Start a Claude or Codex session, and run `/facilitator onboard` in Claude Code and `$facilitator onboard` in Codex
-3. Open a project on the facilitator, press `command + T` to open a new card, and start shipping!
+1. On a new tab on your favorite terminal, then run:
+`facilitator run`
+2. Open the project you want to work one via the facilitator
+3. Navigate to that folder on your terminal, start your terminal agent you usually do, and run `/facilitator onboard` on claude (or `$facilitator onboard` on codex)
+
+You are ready to start shipping!
 
 ### Mobile version
+
+<p align="center">
+  <img src="docs/images/facilitator_20261022_social_1.jpg" width="50%">
+</p>
+
 The Facilitator comes with a mobile version. The mobile version is fun to use when paired with an external keyboard. 
 
-If you have an always on machine (or like to leave your laptop running), you can access your project on the Facilitator and direct agents as long as you have **Tailscale**. 
+If you have an always on machine (or like to leave your laptop running), you can access your project on the Facilitator and direct agents as long as you have **Tailscale** installed on both your mac and the iPhone. 
 
-To use the mobile version:
+**If you skipped the mobile client set up during the regular installation**, you can set up the phone client by running:
+```
+facilitator bridge setup
+```
+
+**If you set up the mobile during the initial installation**, here's how to use the mobile version (one time set up):
 1. Run `facilitator bridge`
 2. Scan the QR code using your phone
-3. Follow the steps to set up the web app
-4. Continue shipping!
+3. Add the web app to your home screen
+4. Enter the password you set during installation
+5. Continue shipping!
+
+Once the mobile app is set up, you can use it like a regular app and *it will work as long as Tailscale is active on both your home device and the phone.* 
+
+---
+
+The password is required once during the initial set up; it prevents other members in your tailscale account from accessing your data. If you ever accidentally log out of the phone app and forget the password, or wish to update it, you can do so by running the following on your mac's terminal:
+```
+facilitator password set
+```
 
 ## Updating the Facilitator
 
@@ -58,14 +87,11 @@ Facilitator is still in development and will be constantly updated. When a new v
 facilitator update
 ```
 
-## What leaves your Mac
+## Bonus
 
-- Once a day, counts about the day before: messages sent, cards made and closed, projects added, agent replies and phone app openings, with the app version and the main macOS version number, under a random id made for your install. Never a word you typed, a card title, a folder or a path.
-- Your profile (the email you give when you set up, your name, what you use Facilitator for and your time zone) goes only after you have given an email, and only while the daily counts switch is on.
-- The switch is "Share daily usage counts" in Settings, under Improvements. With it off, nothing leaves your Mac, except feedback you send.
-- Feedback is the one thing sent with words: a message you write in the feedback box in Settings, under Improvements, goes with your name and email only when you press send, after three seconds in which you can cancel.
-- Nothing you type into a card or the magic box is ever sent.
-- When the board starts and once a day, it reads the version number of the newest Facilitator on GitHub. Nothing is sent with that request. "Check for updates" in Settings, under Improvements, turns it off.
+The Facilitator's home page charts how many tokens your Claude Code and Codex sessions use each day, read from their session logs on your Mac. Press the download button on the chart to save a shareable picture of your year, like this one:
+
+![A chart of tokens used per day this year, with the Facilitator logo](docs/images/facilitator_20261022_social_2.png)
 
 ## License
 
