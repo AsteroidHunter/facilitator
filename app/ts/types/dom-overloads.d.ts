@@ -15,6 +15,10 @@ interface Document {
 // dispatched in a page's markup is the element it happened in
 type Targeted<E extends Event, T extends EventTarget = Element> = E & { readonly target: T };
 
+// an event that crosses from one node to another (pointerover, pointerout, focusin):
+// the node it came from or goes to, read as the page's nodes are
+type Crossing<E extends Event> = E & { readonly relatedTarget: MaybeElement | null };
+
 // one listener for a key and for the input it makes (beforeinput and keydown): read for
 // the key's name, which an input event has none of
 type KeyOrInput = (InputEvent | KeyboardEvent) & { key?: string };
@@ -34,6 +38,19 @@ interface HTMLElement {
 interface Document {
   addEventListener<K extends keyof DocumentEventMap>(type: K, listener: (this: Document, ev: DocumentEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
   addEventListener<K extends keyof DocumentEventMap, E extends DocumentEventMap[K]>(type: K, listener: (this: Document, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
+}
+// the kinds of element the pages make with card-logic.js's h and put such a listener on
+interface HTMLDivElement {
+  addEventListener<K extends keyof HTMLElementEventMap>(type: K, listener: (this: HTMLDivElement, ev: HTMLElementEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
+  addEventListener<K extends keyof HTMLElementEventMap, E extends HTMLElementEventMap[K]>(type: K, listener: (this: HTMLDivElement, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
+}
+interface HTMLButtonElement {
+  addEventListener<K extends keyof HTMLElementEventMap>(type: K, listener: (this: HTMLButtonElement, ev: HTMLElementEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
+  addEventListener<K extends keyof HTMLElementEventMap, E extends HTMLElementEventMap[K]>(type: K, listener: (this: HTMLButtonElement, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
+}
+interface HTMLSpanElement {
+  addEventListener<K extends keyof HTMLElementEventMap>(type: K, listener: (this: HTMLSpanElement, ev: HTMLElementEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
+  addEventListener<K extends keyof HTMLElementEventMap, E extends HTMLElementEventMap[K]>(type: K, listener: (this: HTMLSpanElement, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
 }
 // the same for a listener the page puts on its window by a bare addEventListener
 declare function addEventListener<K extends keyof WindowEventMap, E extends WindowEventMap[K]>(type: K, listener: (this: Window, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;

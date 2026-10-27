@@ -30,3 +30,9 @@ interface HTMLElement {
   _air?: number;
   _up?: number;
 }
+
+// chrome's credentialless frame (the magic box's website frame, card-logic.js): a frame
+// that runs with none of the browser's cookies or storage for its site
+interface HTMLIFrameElement {
+  credentialless?: boolean;
+}

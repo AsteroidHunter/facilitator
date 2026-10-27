@@ -207,6 +207,16 @@ interface PhoneViewDraft {
   replyTop?: number;
   top?: number;
 }
+// a card's parts as the narrow view reads its draft from them and writes one back
+// (readDrafts, writeDraft): the typing row, the answer and its words, the field the
+// editor wears, and the row's own redraw
+interface PhoneViewParts {
+  ta?: HTMLTextAreaElement;
+  reply?: HTMLElement;
+  field?: { focused(): boolean };
+  replyview?: HTMLElement;
+  tick?: () => void;
+}
 // what a page hands the other at a hand-over (its adapter's capture): the project, the
 // card on show and whether it is being browsed, whether the home page is up, the
 // reading's revision, the list's view, each project's last card, and the drafts
@@ -234,7 +244,7 @@ interface PhoneViewHost {
   request(on: boolean): void;
   connect(source: Window, adapter: PhoneViewAdapter): boolean;
   accepts(source: unknown): boolean;
-  current(): unknown;
+  current(): PhoneViewState | null;
   active(): boolean;
   refresh(): void;
   lost(source: Window): void;
@@ -441,6 +451,13 @@ interface GraphNode {
   first: number | null;
   firstStep: number;
 }
+// a card as the link graph's simulation moves it (the graph view's layout): its place,
+// where it is held, its speed, and its radius on the drawing
+type GraphSimNode = GraphNode & import("d3-force").SimulationNodeDatum & { r?: number };
+// a link as the simulation reads it: made from one card's id to another's, which the
+// simulation replaces with the cards themselves as it starts (forceLink's
+// initialize), before its accessors read them
+type GraphSimLink = import("d3-force").SimulationLinkDatum<GraphSimNode> & { source: GraphSimNode; target: GraphSimNode };
 // a link as the link graph holds it (model)
 interface GraphEdge {
   from: string;
@@ -660,7 +677,7 @@ interface TokenPanel {
 // timers, and for its picture: how a picture is shared, the profile's first name,
 // whether this phone shares through its share sheet, and the dice
 interface TokenPanelOptions {
-  store?: Storage | null;
+  store?: Storage | BoardSettingsStore | null;
   cacheStore?: Storage | null;
   now?: () => number;
   load?: () => Promise<TokensDaily>;

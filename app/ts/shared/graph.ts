@@ -80,7 +80,7 @@ function model(answer, lanes){
     edges.push({ from: l.from, to: l.to, ts: isTime(l.ts) ? l.ts : null,
       agent: typeof l.agent === "string" ? l.agent : "", step: edges.length + 1, mutual: false, at: null });
   }
-  const adj = new Map(nodes.map(n => [n.id, new Set()]));
+  const adj = new Map(nodes.map(n => [n.id, new Set<string>()]));
   for (const e of edges){
     e.mutual = seen.has(e.to + " " + e.from);
     const a = byId.get(e.from), b = byId.get(e.to);
@@ -103,7 +103,7 @@ function model(answer, lanes){
 
 // the cards within depth links of one, either way, the card itself included
 function neighbours(m, id, depth){
-  const out = new Set();
+  const out = new Set<string>();
   if (!m.byId.has(id)) return out;
   out.add(id);
   let ring = [id];
@@ -124,7 +124,7 @@ function within(m, ids){
 // and the cards they touch. step past the end is all of them
 function upTo(edges, step){
   const shown = edges.slice(0, Math.max(0, step));
-  const ids = new Set();
+  const ids = new Set<string>();
   for (const e of shown){ ids.add(e.from); ids.add(e.to); }
   return { edges: shown, ids, last: shown.length ? shown[shown.length - 1] : null };
 }
@@ -147,7 +147,7 @@ function timeline(m, ids){
   const rows = m.nodes.filter(n => !ids || ids.has(n.id));
   const key = n => (n.made != null ? n.made : n.first != null ? n.first : Number.MAX_VALUE);
   rows.sort((a, b) => (key(a) - key(b)) || idOrder(a.id, b.id));
-  const index = new Map(rows.map((n, i) => [n.id, i]));
+  const index = new Map<string, number>(rows.map((n, i) => [n.id, i]));
   const arcs = m.edges.filter(e => index.has(e.from) && index.has(e.to))
     .map(e => ({ edge: e, a: index.get(e.from), b: index.get(e.to) }));
   let t0 = Infinity, t1 = -Infinity;
@@ -163,7 +163,7 @@ function timeline(m, ids){
 // at the least: hours, days, weeks (from a Monday), months or years, each on
 // its own boundary in the board's local time. major marks start a day (for
 // hours), a month (for days and weeks) or a year (for months)
-const TICK_STEPS = [[HOUR, "h", 1], [3 * HOUR, "h", 3], [6 * HOUR, "h", 6], [12 * HOUR, "h", 12],
+const TICK_STEPS: [number, string, number][] = [[HOUR, "h", 1], [3 * HOUR, "h", 3], [6 * HOUR, "h", 6], [12 * HOUR, "h", 12],
   [DAY, "d", 1], [2 * DAY, "d", 2], [7 * DAY, "w", 7], [14 * DAY, "w", 14],
   [30 * DAY, "m", 1], [91 * DAY, "m", 3], [365 * DAY, "y", 1]];
 function ticks(t0, t1, px, gap = 84){
@@ -248,11 +248,11 @@ const FIT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
 const CROSS = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3333" stroke-linecap="round" ' +
   'aria-hidden="true"><path d="M1.936 1.936L8.064 8.064M8.064 1.936L1.936 8.064"></path></svg>';
 
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const el = (tag, cls, text?) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
 const S = {
-  built: false, open: false, opts: {}, ui: null, m: null, error: "",
+  built: false, open: false, opts: {} as LinkGraphOptions, ui: null, m: null, error: "",
   view: "graph", scope: "global", depth: 1, colour: "lane", find: "", hidden: new Set(),
   focus: null, ids: null, edges: [], step: 0, shown: null, hits: null,
   play: 0, pulse: { step: 0, at: 0 },
@@ -456,7 +456,7 @@ async function open(opts){
   refresh(true);
 }
 
-function close(how){
+function close(how?){
   if (!S.open) return;
   S.open = false;
   stopPlay();
@@ -482,7 +482,7 @@ function pickCard(id){
   if (!S.opts.openCard(id)) open(S.opts);
 }
 
-function say(head, line, retry){
+function say(head, line?, retry?){
   const n = S.ui.note;
   n.textContent = "";
   if (!head){ n.hidden = true; return; }
@@ -587,7 +587,7 @@ function paintLegend(){
 }
 
 // ---- the replay -------------------------------------------------------------
-function setStep(step, quiet){
+function setStep(step, quiet?){
   const n = S.edges.length;
   const prev = S.step;
   S.step = clamp(Math.round(step), 0, n);
@@ -727,7 +727,7 @@ function placeTip(){
   const timeline = S.view === "timeline";
   const left = timeline ? LABEL_W + TIP_GAP : TIP_GAP, top = timeline ? AXIS_H + TIP_GAP : TIP_GAP;
   const right = W - w - TIP_GAP, bottom = H - h - (timeline ? LEGEND_H : 0) - (timeline ? 8 : 56);
-  const corners = [[right, top], [left, top], [timeline ? right : right - 44, bottom], [left, bottom]];
+  const corners: [number, number][] = [[right, top], [left, top], [timeline ? right : right - 44, bottom], [left, bottom]];
   const keep = litBoxes();
   const cost = ([x, y]) => keep.reduce((sum, b) => sum + Math.max(0, Math.min(b.x1, x + w) - Math.max(b.x0, x)) *
     Math.max(0, Math.min(b.y1, y + h) - Math.max(b.y0, y)), 0);
@@ -789,15 +789,15 @@ function layout(){
     const at = S.pos.get(n.id);
     if (at && n.x == null){ n.x = at.x; n.y = at.y; }
   }
-  const links = S.edges.map(e => ({ source: e.from, target: e.to }));
+  const links = S.edges.map(e => ({ source: e.from, target: e.to })) as unknown as GraphSimLink[];
   const local = S.ids && S.focus && m.byId.get(S.focus.id);
   if (local){ local.fx = 0; local.fy = 0; }
   S.sim = d3.forceSimulation(nodes)
-    .force("link", d3.forceLink(links).id(n => n.id).distance(l => 30 + 2.2 * (l.source.r + l.target.r)))
-    .force("charge", d3.forceManyBody().strength(n => -60 - 14 * Math.sqrt(n.degree)).distanceMax(520))
+    .force("link", d3.forceLink<GraphSimNode, GraphSimLink>(links).id(n => n.id).distance(l => 30 + 2.2 * (l.source.r + l.target.r)))
+    .force("charge", d3.forceManyBody<GraphSimNode>().strength(n => -60 - 14 * Math.sqrt(n.degree)).distanceMax(520))
     .force("x", d3.forceX(0).strength(0.045))
     .force("y", d3.forceY(0).strength(0.045))
-    .force("collide", d3.forceCollide(n => n.r + 4))
+    .force("collide", d3.forceCollide<GraphSimNode>(n => n.r + 4))
     .alphaDecay(0.035)
     .stop();
   // settle most of the way before the first frame, so the sheet opens on a
@@ -845,7 +845,7 @@ function fit(animate){
   };
   requestAnimationFrame(step);
 }
-function zoomBy(f, at){
+function zoomBy(f, at?){
   if (S.view !== "graph"){
     const c = at ? at.x : LABEL_W + (W - LABEL_W) / 2;
     zoomTime(f, c);

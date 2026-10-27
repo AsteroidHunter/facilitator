@@ -12,8 +12,8 @@ interface CardParts {
   reply: HTMLElement;
   replyview: HTMLElement;
   meta: HTMLElement;
-  ta: HTMLTextAreaElement;
-  send: HTMLElement;
+  ta: CardTextarea;
+  send: HTMLButtonElement;
   titleEl: CardTitle;
   sun: HTMLElement;
   dock: HTMLElement;
@@ -77,7 +77,7 @@ interface CardParts {
   wstat?: HTMLElement;
   toc?: HTMLElement;
   tage?: HTMLElement | null;
-  sec?: HTMLElement;
+  sec?: string;
   tocTitle?: HTMLElement | null;
   branch?: HTMLElement;
   bname?: HTMLElement;
@@ -99,6 +99,43 @@ interface CardParts {
   printTimer?: number;
   sendGuard?: number;
   sentMerge?: SentMergeRun | null;
+  // card-logic.js's: what was sent while the card's earlier sends were still on their
+  // way, held to go after them, and how many sends are on their way
+  sentHeld?: SentItem[];
+  sendsOut?: number;
+  // card-logic.js's: the title's sweep across its ticket while it runs (omniSweep)
+  omniSweep?: OmniSweepRun | null;
+  // the board's typing row grown out into the pipe: the row's height for its words and
+  // its first step, how tall it is drawn and how high it stood, its rise, and the answer's
+  // scroll kept while the pipe holds it
+  rowWords?: number;
+  rowFirst?: number;
+  rowTall?: number;
+  rowHigh?: number;
+  rowRise?: { t: number; dir: number; raf: number; last: number };
+  pipeScroll?: number | null;
+}
+// a card's typing row: the attachments it is still reading in (card-logic.js's attach)
+interface CardTextarea extends HTMLTextAreaElement {
+  attachmentPending?: number;
+}
+// a title's sweep across its ticket (card-logic.js's omniSweep): the card, its way, the
+// title it goes to, its light, the latest card it was asked for, whether it has crossed
+// and its glint, the title the row starts from and whether the row has crossed, and its
+// start, frame and timer
+interface OmniSweepRun {
+  id: string;
+  dir: string;
+  title: string;
+  light: HTMLElement | null;
+  latest: HostBox | null;
+  crossed: boolean;
+  glint: HTMLElement | null;
+  rowFrom: string;
+  rowCrossed: boolean;
+  start: number | null;
+  frame: number;
+  timer: number;
 }
 
 // a card's row fitted to its words (tick): on the phone, anything truthy for typed says a

@@ -1,0 +1,11830 @@
+
+// what this page throws, what it fails to fetch and what it fails to draw goes
+// to the board's own log; without it a failure leaves nothing behind at all
+if (typeof startReporter === "function") startReporter("board");
+// the marker a freeze report carries; it goes nowhere if the reporter is absent
+if (typeof noteDoing !== "function") window.noteDoing = () => {};
+// the board's own settings: box places, sizes and hides, the background
+// colour, the outline's width and the rest the reader arranges, kept beside
+// the board by board-settings.js so every address the board is opened at
+// shows the same board. It reads and writes the way localStorage does; a page
+// served without that file goes on with this browser's own storage
+const settingsStore = globalThis.boardSettings || localStorage;
+const SECTIONS = [["toolmeta", "Tool meta"], ["triagemeta", "Triage meta"],
+                  ["now", "Now"], ["done", "Done"], ["later", "Later"]];
+// the two meta sections: the tool's own lane on top, the active project lane
+// below. the project section's owner is whichever tab is open, so no project id
+// is written here and a fresh board with only the tool lane shows just it
+const METAS = ["toolmeta", "triagemeta"];
+function metaOwnerOf(key){
+  return key === "toolmeta" ? "facilitator" : (activeOwner !== "facilitator" ? activeOwner : null);
+}
+const NAME = { facilitator: "facilitator agent" };
+const laneName = ow => NAME[ow] || (ow + " agent");   // project lanes name themselves
+/* the dormant worktree selector's mark: a branch fork drawn in stroke only,
+   so it takes the name's own muted ink through currentColor
+const WT_ICON = '<svg class="wt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>';
+*/
+// the new-card plus's mark: two runs crossing at the middle of a 24 box, drawn
+// at the same 17px, the same 1.9 stroke, the same round caps and the same
+// currentColor the rest of the card's stroke work uses, so no new size and no
+// new colour enter. 14 units of the 24, which leaves the mark clear ground
+const PLUS_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>';
+// the attach button's mark: Feather's paperclip (MIT), its path as published,
+// drawn at the plus's 17px, 1.9 stroke, round caps and currentColor
+const CLIP_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>';
+// the send arrow, the chat panel's own path drawn at 14px in the square's black
+const SEND_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 11.5V3.5M3.6 6.9 7 3.5l3.4 3.4" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const els: CardEls = {};       // box id -> {box, reply, meta, ta, send, toc, sec}
+const secEls = {}, tocGroups = {};
+let lastState = null;
+
+// focus mode: one discussion fills the page. Cards form a grid: each project
+// (owner) is a row, its conversations the columns; arrows walk it, the left
+// bar jumps anywhere directly.
+const FOCUS = document.body.classList.contains("focus");
+// developer mode belongs to this browser, not the board's shared settings, the
+// way the phone's belongs to the phone (m.html): seven quick clicks on the
+// home page's version turn it on or off (the listener by homeversion below).
+// while it is off, Settings shows no New layout switch
+const MAC_DEVELOPER_KEY = "macDeveloperMode";
+let macDeveloperMode = false;
+try { macDeveloperMode = localStorage.getItem(MAC_DEVELOPER_KEY) === "on"; } catch (_) {}
+document.body.classList.toggle("mac-developer-mode", macDeveloperMode);
+// the new layout (Settings, Appearance): the project tabs show the card on the
+// left, the ticket list at the upper right and the card's typing row in a box
+// of its own under the list (fitNewLayout). it is the board's newlayout
+// setting, "1" for on, and it is drawn only in developer mode; with that off
+// the board keeps today's layout and the setting waits as it was kept. the
+// class goes on with the page's first lines, so a page opened in it never
+// draws the other layout first
+const newLayoutWanted = () => macDeveloperMode && settingsStore.getItem("newlayout") === "1";
+document.body.classList.toggle("newlayout", FOCUS && newLayoutWanted());
+let selectedId = localStorage.getItem("selbox") || null;
+let shownId = null;   // the card the page is actually showing, so a selection
+                      // that changed without a click can be noticed
+let browsing = false; // the card on screen is only browsed to, not selected: see setBrowsing
+const lastSel = {};   // owner -> the card you were on when you left its row
+
+// project tabs: one owner shown at a time; ?project=owner locks a pulled-out
+// window to that project alone
+const LOCKED = new URLSearchParams(location.search).get("project");
+let activeOwner = LOCKED || localStorage.getItem("activeproj") || "facilitator";
+let ownerReady = false;
+let ownerRefused = false;
+let knownOwnerIds = new Set<string>();
+let validActiveOwnerIds = new Set<string>();
+if (LOCKED) document.body.classList.add("locked");
+
+// the onboarding: a board with no complete profile (GET /profile in server.py)
+// has had nobody's first run on it yet. the server says so in front of
+// board-settings.js (BOARD_ONBOARDING), and the onboarding (/onboarding,
+// onboarding.html) is laid over the whole window before anything here can be
+// used. it stands in a frame of its own, so its cards keep their own state and
+// keys, and the board under it loads as it always does but takes no focus,
+// pointer or key (inert). its closing card saves the profile; the startup
+// globe then comes over it, the frame goes and the board shows its home page
+// under the globe, which fades into it (leaveOnboarding). opened as the page
+// loads, it comes in from the startup globe (introBegin).
+// whether it is needed is asked twice over: by that flag as the page loads, so
+// a board that needs it never shows itself first, and by every reading of
+// /state (onboarding: true, onboardingWatch below). the flag alone is read
+// once, so a page already open when the profile went missing, a window left
+// open across facilitator restart above all, would never put it up; the
+// reading puts it up there within a second, with no reload. once the profile
+// is saved, here or in another window, the readings stop saying so and a frame
+// still up takes itself away
+// (saved: the frame has saved the profile before its last card, so that card's
+// bug can send feedback; the readings then stop asking for the onboarding while
+// its cards are still being read, and only its done message ends it)
+const onboard = { frame: null, away: null, failed: false, leaving: 0, ended: 0, saved: false };
+if (globalThis.BOARD_ONBOARDING) openOnboarding();
+function openOnboarding(){
+  if (onboard.frame || onboard.failed) return;
+  const frame = document.createElement("iframe");
+  frame.id = "onboard";
+  frame.title = "Welcome to Facilitator";
+  frame.src = "/onboarding";
+  // beside the body rather than in it, so the whole board can be inert while
+  // the frame stays live
+  document.documentElement.appendChild(frame);
+  document.body.inert = true;
+  onboard.frame = frame;
+  // the frame's window, kept: its done message must still be known as its own
+  const source = frame.contentWindow;
+  const away = onboard.away = () => {
+    if (onboard.frame !== frame) return;
+    onboard.frame = onboard.away = null;
+    clearTimeout(onboard.leaving);
+    onboard.leaving = 0;
+    onboard.saved = false;
+    onboard.ended = Date.now();
+    document.body.inert = false;
+    frame.classList.add("gone");
+    frame.addEventListener("transitionend", () => frame.remove(), { once: true });
+    setTimeout(() => frame.remove(), 400);   // reduced motion has no transition to end
+  };
+  // a frame that did not get the onboarding (a server without the page, say)
+  // is taken away rather than left over the board as a wall, and not put up
+  // again by this page
+  frame.addEventListener("load", () => {
+    if (!frame.contentDocument?.getElementById("obstage")){ onboard.failed = true; away(); }
+    else frame.contentWindow.focus();
+  });
+  addEventListener("message", function done(e){
+    if (e.source === source && e.origin === location.origin && e.data?.onboarding === "saved"){
+      onboard.saved = true;
+      clearTimeout(onboard.leaving);
+      onboard.leaving = 0;
+      return;
+    }
+    if (e.source !== source || e.origin !== location.origin || e.data?.onboarding !== "done") return;
+    removeEventListener("message", done);
+    // the run ends on the home page, as the house opens it; the sample project
+    // it made stays on the board unopened. the startup globe comes over the
+    // last card first, and the frame goes and home opens under it
+    leaveOnboarding(() => {
+      if (FOCUS && !LOCKED && !homeOpen) setHome(true);
+      away();
+    });
+  });
+}
+// every reading of the board: the onboarding up while the board says it is
+// needed, and taken away two seconds after it stops saying so, which leaves
+// this window's own closing card the time to say it is done. a
+// reading asked before the onboarding last ended here is older than the save
+// and is not believed
+function onboardingWatch(state){
+  if (state.onboarding){
+    if (onboard.ended && !(state.fetchedAt > onboard.ended)) return;
+    clearTimeout(onboard.leaving);
+    onboard.leaving = 0;
+    openOnboarding();
+  } else if (onboard.frame && !onboard.leaving && !onboard.saved){
+    onboard.leaving = setTimeout(() => onboard.away?.(), 2000);
+  }
+}
+
+function showOwnerRefusal(message){
+  ownerReady = false;
+  ownerRefused = true;
+  let notice = document.getElementById("owner-refused");
+  if (!notice){
+    notice = document.createElement("div");
+    notice.id = "owner-refused";
+    notice.style.cssText = "position:fixed;inset:0;z-index:100000;display:grid;place-items:center;" +
+      "padding:40px;background:#f4f0e8;color:#28231d;font:600 18px ui-monospace,monospace;text-align:center";
+    document.body.appendChild(notice);
+  }
+  notice.textContent = message;
+}
+function clearOwnerRefusal(){
+  ownerRefused = false;
+  document.getElementById("owner-refused")?.remove();
+}
+function validateActiveOwner(state){
+  knownOwnerIds = new Set<string>(Object.keys(state.pwds || {}));
+  // the onboarding's sample project is never opened (sampleLane in card-logic.js)
+  validActiveOwnerIds = new Set([...knownOwnerIds].filter(owner => owner !== "qchat" && !sampleLane(state, owner)));
+  if (LOCKED){
+    if (!validActiveOwnerIds.has(LOCKED)){
+      showOwnerRefusal('Project "' + LOCKED + '" is not available.');
+      return false;
+    }
+    activeOwner = LOCKED;
+  } else if (activeOwner !== DRAFT || !draft){
+    if (!validActiveOwnerIds.has(activeOwner)){
+      // the sample project an older onboarding left open gives way to home,
+      // where the onboarding ends now
+      if (sampleLane(state, activeOwner)) sampleLeft = true;
+      try { localStorage.removeItem("activeproj"); } catch (err) {}
+      activeOwner = validActiveOwnerIds.has("facilitator")
+        ? "facilitator" : ([...validActiveOwnerIds][0] || null);
+    }
+    if (!activeOwner){
+      showOwnerRefusal("No available project owner was returned by the server.");
+      return false;
+    }
+  }
+  const first = !ownerReady;
+  ownerReady = true;
+  clearOwnerRefusal();
+  if (first){
+    migrateLegacyVisibility();
+    migratePlayerVisibility();
+    applySavedLayout();
+  }
+  return true;
+}
+for (const type of ["click", "pointerdown", "keydown", "submit"]){
+  addEventListener(type, event => {
+    if (!ownerRefused) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+}
+
+
+// ---- the lane's worktrees -------------------------------------------------
+// the card's top bar names a worktree, and the names come from git by way of
+// /worktrees rather than from anything typed here. one entry per lane, held for
+// the life of the page: the answer changes only when the reader adds or removes a
+// worktree, and the bar redraws on every poll, so a fetch per redraw would put
+// a git process on the server several times a second. the cached map is read
+// synchronously by the redraw and filled by the promise behind it, so a lane
+// whose answer has not landed yet simply shows no name for a poll or two
+const wtLanes = {};      // owner -> {current, names}, once it has landed
+const wtPending = {};    // owner -> the promise in flight, so one fetch serves all askers
+function laneWorktrees(owner){
+  if (!ownerReady || !knownOwnerIds.has(owner))
+    return Promise.resolve({ current: "", names: [] });
+  if (wtLanes[owner]) return Promise.resolve(wtLanes[owner]);
+  if (!wtPending[owner]){
+    wtPending[owner] = fetch("/worktrees?owner=" + encodeURIComponent(owner))
+      .then(r => r.json())
+      .then(r => { wtLanes[owner] = { current: r.current || "", names: r.names || [] };
+                   return wtLanes[owner]; })
+      .catch(() => ({ current: "", names: [] }))
+      .finally(() => { delete wtPending[owner]; });
+  }
+  return wtPending[owner];
+}
+// the name the bar prints: the card's own worktree when it has been moved, and
+// otherwise the lane's standing branch, which is what an empty field means
+function branchLabel(b){
+  if (b.worktree) return b.worktree;
+  const lane = wtLanes[b.owner];
+  if (lane) return lane.current;
+  laneWorktrees(b.owner);   // fill it for the next poll
+  return "";
+}
+// whether this lane has anything for the bar's fork to offer. an empty list is
+// what /worktrees answers for a lane with no git repository under its folder,
+// and it is also what a repository whose worktrees are all detached answers, so
+// the one question the bar has to ask is the same for both: is there a name to
+// pick. a lane whose answer has not landed yet counts as none, so the fork
+// arrives once when the answer does rather than flashing and going away
+function laneHasBranches(owner){
+  const lane = wtLanes[owner];
+  if (!lane){ laneWorktrees(owner); return false; }   // fill it for the next poll
+  return lane.names.length > 0;
+}
+function shutWtMenu(pick, menu){
+  menu.classList.remove("open");
+  pick.setAttribute("aria-expanded", "false");
+}
+// a click anywhere else shuts every open list and leaves its label alone
+document.addEventListener("click", () => {
+  for (const k of Object.keys(els))
+    if (els[k].wtmenu) shutWtMenu(els[k].wtpick, els[k].wtmenu);
+});
+
+// ---- the board's crossfade between projects ---------------------------------
+// the stage is one set of boxes that every project draws into, so a switch has
+// no old board left to fade out. a still copy of it (stillCopy, card-logic.js)
+// is taken before the switch, kept off the page while the new project draws
+// into the live stage, and then stood just after the live one, where it covers
+// it and fades out as the live stage fades in (the stylesheet holds the fade,
+// beside home's). it stands after on purpose: an id looked up on the page
+// finds the live box first, never the copy's. no copy is taken while the
+// board is not on screen (home, a new tab, a blank page, a hidden window) or
+// when the reader has asked for less motion, and the switch is the cut it
+// always was
+let boardGhost = null;
+function boardFadeTake(){
+  if (!FOCUS || homeOpen || draft || document.hidden) return null;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
+  const body = document.body, stage = document.getElementById("stage");
+  if (!stage || body.classList.contains("pageblank") || !body.classList.contains("layout-ready")) return null;
+  const still = stillCopy(stage);
+  still.copy.classList.add("boardghost");
+  return { ...still, owner: activeOwner };
+}
+// the new project is drawn: the copy goes up and the two fades start together
+function boardFadeLand(fade){
+  if (!fade || activeOwner === fade.owner || homeOpen || draft) return;
+  const body = document.body, stage = document.getElementById("stage");
+  if (!stage || body.classList.contains("pageblank")) return;   // a blank page fades on its own
+  // a switch that lands during a fade takes the copy before it down first,
+  // and the live stage's fade begins again
+  boardFadeStop();
+  const ghost = boardGhost = fade.copy;
+  stage.after(ghost);
+  void stage.offsetWidth;
+  body.classList.add("boardswap");
+  fade.settle();   // the copy is laid out from here, so it can take its scroll
+  const end = e => { if (e.target === ghost && ghost === boardGhost) boardFadeStop(); };
+  ghost.addEventListener("animationend", end);
+  ghost.addEventListener("animationcancel", end);
+}
+function boardFadeStop(){
+  if (boardGhost) boardGhost.remove();
+  boardGhost = null;
+  document.body.classList.remove("boardswap");
+}
+
+function setTab(owner){
+  if (!ownerReady || !validActiveOwnerIds.has(owner)) return;
+  // the board being left, for the crossfade; none when it is not on screen
+  const fade = owner !== activeOwner ? boardFadeTake() : null;
+  if (LOCKED && owner !== LOCKED) return;
+  if (homeOpen) setHome(false);   // a project tab leaves home for its board
+  if (draft) endDraft();   // an unfinished new tab disappears on switching away
+  // the project being left leads the faint suggestions beside the pill
+  if (owner !== activeOwner && validActiveOwnerIds.has(activeOwner)){
+    projLeft = activeOwner;
+    try { localStorage.setItem("projleft", activeOwner); } catch (err) {}
+  }
+  // the card on screen is the one this project comes back to. select() records
+  // it, but a card can be on screen without select() (the one saved from the
+  // last session, or applySelection's pick), so leaving records it too. this
+  // runs when the project is the same one as well: coming back from the home
+  // page is a tab choice on the open project, and would otherwise find nothing
+  // recorded and take the first card
+  if (lastState && selectedId){
+    const shown = lastState.boxes.find(b => b.id === selectedId);
+    if (shown && shown.owner === activeOwner && shown.id !== "q") lastSel[activeOwner] = shown.id;
+  }
+  activeOwner = owner; localStorage.setItem("activeproj", owner);
+  const pick = lastState && pickInRow(lastState, owner);
+  // the tab's card is shown, not selected: switching tabs is looking, the way
+  // the arrow keys are, so it marks nothing read
+  if (pick) browse(pick.id);
+  else deselect();   // a lane with no cards shows plain paper, never another lane's card
+  applySavedLayout();
+  panelPoll();   // magic box 3 carries this tab's picture, not the last tab's
+  // and this tab's chat, not the last tab's. after panelPoll on purpose: the
+  // two share one box, and whichever arrives empties it first. going in this
+  // order the chat is always the one leaving second, and its teardown is the
+  // one that checks for the picture panel's mark before putting the stub line
+  // back, so the panel that just arrived is never wiped by the one leaving
+  chatPoll();
+  // and this tab's file navigator, last of the three for the same reason: its
+  // teardown is the one that has to look for the other two before it puts
+  // the stub line back
+  fileNavPoll();
+  if (lastState) apply(lastState);   // refilter the bar, outline and counters now
+  boardFadeLand(fade);
+}
+
+// clear the selection entirely: without this, a lane with no cards kept
+// rendering the previously selected card from another lane
+function deselect(){
+  cancelAutoNext();
+  selectedId = null; shownId = null; localStorage.removeItem("selbox");
+  setBrowsing(false);   // no card on screen, so none is browsed either
+  for (const k of Object.keys(els)){
+    els[k].box.classList.remove("sel");
+    els[k].toc.classList.remove("t-sel");
+  }
+  for (const r of document.querySelectorAll("#tiklist .trow")) r.classList.remove("on");
+  magicSync();   // no card on screen, so no magic box either
+}
+
+// the tabs the reader has closed: the reader's view of the bar, never anything about the lanes
+// themselves. it rides in the board's own tab record beside the order, so the
+// bar a tab was closed in is the bar the phone draws too, and a closed tab is
+// as cheap to undo as it ever was. TABHIDE is the key the closed set used to
+// live under, read once by the carry-over below and written nowhere
+const TABHIDE = "tabhide.";
+function tabClosed(ow, st?){
+  return tabShut(st || lastState, ow);
+}
+// ---- the one-time carry-over out of this browser's own storage ---------------
+// the bar's arrangement and the read marks used to live in localStorage, one
+// browser at a time; they live on the board now. the first load after the move
+// hands this browser's arrangement and read marks over, once, so nothing the reader
+// had set up is lost. after that the old keys are never read again
+function seedTabsOnce(st){
+  if (!st || tabRecord(st).order.length) return;   // the board already holds an arrangement
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem("taborder") || "[]"); } catch (err) {}
+  if (!Array.isArray(saved)) saved = [];
+  const rows = allRowsOf(st);
+  if (!rows.length) return;
+  const lead = saved.filter(ow => rows.includes(ow));
+  const closed = rows.filter(ow => {
+    try { return !!localStorage.getItem(TABHIDE + ow); } catch (err) { return false; }
+  });
+  writeTabs({ order: [...lead, ...rows.filter(ow => !lead.includes(ow))], closed });
+}
+const SEEN_SEEDED = "seenseeded";
+function seedSeenOnce(st){
+  if (!st) return;
+  try { if (localStorage.getItem(SEEN_SEEDED)) return; } catch (err) { return; }
+  let old = {};
+  try { old = JSON.parse(localStorage.getItem("seenReplies") || "{}"); } catch (err) {}
+  if (!old || typeof old !== "object") old = {};
+  const marks = {};
+  for (const b of st.boxes){
+    // the old mark was the time of the viewing: a card last opened after its
+    // last answer landed was read, and being read is what carries over
+    if ((old[b.id] || 0) >= (b.agentTs || 0)) marks[b.id] = b.replies || 0;
+  }
+  try { localStorage.setItem(SEEN_SEEDED, "1"); } catch (err) {}
+  setSeenMany(marks);
+}
+// ---- the project pill, its list and the faint suggestions ---------------------
+// the bar names the open project on a glass pill beside the house, and a click
+// on the pill opens the list of every open project in the board's order, the
+// phone's project list on the Mac. after the pill stand a few faint names,
+// open projects worth one click, so switching stays quick without a row of
+// every project. the list and the names are built again only when the
+// projects, their names or the suggestions change, so a poll that changes
+// nothing touches only the marks
+const projPill = document.getElementById<HTMLButtonElement>("projpill");
+const projName = document.getElementById("projname");
+const projChev = document.getElementById("projchev");
+const projMenu = document.getElementById("projmenu");
+const projList = document.getElementById("projlist");
+// the project last left (setTab), which always leads the suggestions. it is
+// this browser's own, like the open project, so a reload keeps it
+let projLeft = null;
+try { projLeft = localStorage.getItem("projleft"); } catch (err) {}
+let projCarry = null;    // the press on a row of the list, before and during its carry
+let projCarried = false; // a carry just ended: the release is not a choice
+function renderTabs(st){
+  if (!FOCUS || !st) return;
+  if (projCarry?.rects) return;   // a row being carried owns the list; the repaint lands after the drop
+  // a board with no project to show opens on the home page, where one is added,
+  // and so does one whose open project was the onboarding's sample.
+  // asked once per load, so leaving home for a new folder is not undone on the next paint
+  if (!homeChecked){
+    homeChecked = true;
+    if (!LOCKED && !draft && !homeOpen && (!allRowsOf(st).length || sampleLeft)) setHome(true);
+  }
+  // a project closed while the reader was on it, or closed in another window:
+  // the board steps to the first project still open. it may never sit on a
+  // lane the bar is not showing. setTab repaints on its own, and the paint
+  // below is the same paint either way, so this falls through rather than
+  // returning
+  if (!LOCKED && !draft){
+    let open = rowsOf(st);
+    // the list may not be empty while lanes exist: Close refuses to take the
+    // last project, but the lane behind it can still go away on the server,
+    // and then the first lane left comes back. an unread reply never does
+    // this, only an empty list does
+    if (!open.length && allRowsOf(st).length){
+      const rec = tabRecord(st), first = allRowsOf(st)[0];
+      writeTabs({ order: rec.order.length ? rec.order : allRowsOf(st),
+                  closed: rec.closed.filter(ow => ow !== first) });
+      open = rowsOf(st);
+    }
+    if (open.length && tabClosed(activeOwner, st)) setTab(open[0]);
+  }
+  const owners = LOCKED ? [LOCKED] : rowsOf(st);
+  const name = draft ? "New Project" : owners.includes(activeOwner) ? labelOf(st, activeOwner) : "";
+  if (projName.textContent !== name){ projName.textContent = name; projName.dataset.label = name; }
+  projPill.hidden = !name;
+  // while the home page is up the pill still names the project the reader came
+  // from (the house at the bar's left says where they are), a click on the name
+  // opens that project, and the chevron after it, which the sheet fades in and
+  // out with this class, opens the list
+  const atHome = homeOpen && !LOCKED && !!name;
+  projPill.classList.toggle("athome", atHome);
+  projChev.tabIndex = atHome ? 0 : -1;
+  projChev.setAttribute("aria-hidden", String(!atHome));
+  projPill.setAttribute("aria-haspopup", String(!atHome));
+  // the open project's name takes the bold as every other name does
+  projPill.classList.toggle("unread", !draft && owners.includes(activeOwner) && laneUnread(st, activeOwner));
+  // a project's own window shows its name and nothing to choose
+  projPill.disabled = !!LOCKED;
+  const others = owners.some(ow => ow !== activeOwner && laneUnread(st, ow));
+  projPill.setAttribute("aria-label", name + (others ? ", unread replies elsewhere" : "") + (LOCKED ? "" : atHome ? ", open project" : ", choose a project"));
+  renderProjList(st, owners);
+  renderHomeList(st, owners);
+  renderSuggestions(st);
+}
+// the list's rows: the project's number, the name, bold while it holds a reply
+// not yet read, and the cross that fades in on the row under the pointer. the
+// numbers are rebuilt with the rows, so a reorder renumbers them. the open project's row
+// (none while home is up) is marked for assistive tech only (aria-current)
+function renderProjList(st, owners){
+  const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
+  if (projList.dataset.sig !== sig){
+    projList.dataset.sig = sig;
+    projList.textContent = "";
+    // the number column is as wide as the longest number, the plus row's too
+    projMenu.style.setProperty("--pnum", String(owners.length).length + "ch");
+    for (const [i, ow] of owners.entries()){
+      const row = h("button", "projrow");
+      row.type = "button";
+      row.dataset.owner = ow;
+      // its place in the list, which is its Command + number up to 9
+      const num = h("span", "pnum", String(i + 1));
+      num.setAttribute("aria-hidden", "true");
+      // the number and the name share one baseline (.pline)
+      const line = h("span", "pline");
+      line.appendChild(num);
+      line.appendChild(h("span", "pname", labelOf(st, ow)));
+      row.appendChild(line);
+      row.appendChild(projCloseMark(ow));
+      projList.appendChild(row);
+    }
+  }
+  // closing a project rebuilds the list, so the cross that is suddenly the
+  // only one left learns here that it goes pale
+  const alone = owners.length < 2;
+  for (const row of projList.querySelectorAll(".projrow")){
+    const ow = row.dataset.owner, on = ow === activeOwner && !homeOpen && !draft;
+    row.classList.toggle("on", on);
+    row.setAttribute("aria-current", String(on));
+    row.classList.toggle("unread", laneUnread(st, ow));
+    const kill = row.querySelector(".projx");
+    kill.classList.toggle("off", alone);
+    kill.dataset.tip = alone ? "Stays Open" : "Close Project";
+  }
+}
+// the home page's list: the pill's list's rows in home's glass box, built from
+// the same projects in the same paint, so an order, a name, a close or a new
+// project shows in both at once. what a row does is what the pill's list's
+// rows do: a click opens its project, a row held and carried reorders the
+// projects or, carried out of the box, opens in a window of its own, and the
+// cross on the row under the pointer closes it. the names take the bold while
+// a reply is unread, as there. with no project open the box says so
+const homeRows = document.getElementById<HomeRows>("homerows");
+const homeListBox = document.getElementById("homelistbox");
+const homeGlass = document.getElementById("homeglass");
+const homeEmpty = document.getElementById("homeempty");
+function renderHomeList(st, owners){
+  const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
+  if (homeRows.dataset.sig !== sig){
+    homeRows.dataset.sig = sig;
+    homeRows.textContent = "";
+    homeListBox.style.setProperty("--pnum", String(owners.length).length + "ch");
+    for (const [i, ow] of owners.entries()){
+      const row = h("button", "homerow");
+      row.type = "button";
+      row.dataset.owner = ow;
+      const num = h("span", "homenum", String(i + 1));
+      num.setAttribute("aria-hidden", "true");
+      row.appendChild(num);
+      row.appendChild(h("span", "homename", labelOf(st, ow)));
+      row.appendChild(projCloseMark(ow));
+      homeRows.appendChild(row);
+    }
+    homeFitSoon();
+  }
+  const alone = owners.length < 2;
+  for (const row of homeRows.querySelectorAll(".homerow")){
+    const unread = laneUnread(st, row.dataset.owner);
+    if (row.classList.contains("unread") !== unread){ row.classList.toggle("unread", unread); homeFitSoon(); }
+    const kill = row.querySelector(".projx");
+    kill.classList.toggle("off", alone);
+    kill.dataset.tip = alone ? "Stays Open" : "Close Project";
+  }
+  homeEmpty.hidden = owners.length > 0;
+}
+// a click on a home row opens its project, as a row of the pill's list does;
+// the release that ends a carry is not a choice. the folder row opens the
+// board's folder picker, as the pill's list's does
+homeRows.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+  const row = e.target.closest?.(".homerow");
+  if (!row || projCarried) return;
+  if (row.dataset.owner) chooseProject(row.dataset.owner);
+});
+document.getElementById("homenew").addEventListener("click", () => pickFolder(homePick));
+// the rows fade at the box's top and bottom edges as the ticket list's sections
+// do (tickBands): how far they have scrolled, --upband, and how far they still
+// can, --downband, in whole pixels and capped at homeFadeDepth, the ramp's
+// depth, which homeFit sets to 1.6 names' height. an end with nothing past it
+// wears no band, and a number is only written when it changes
+let homeFadeDepth = 0;
+function homeFades(){
+  const up = Math.min(Math.round(homeRows.scrollTop), homeFadeDepth);
+  const down = Math.min(Math.max(0, Math.round(homeRows.scrollHeight - homeRows.clientHeight - homeRows.scrollTop)), homeFadeDepth);
+  if (up !== homeRows._up){ homeRows._up = up; homeRows.style.setProperty("--upband", up + "px"); }
+  if (down !== homeRows._down){ homeRows._down = down; homeRows.style.setProperty("--downband", down + "px"); }
+}
+homeRows.addEventListener("scroll", homeFades, { passive: true });
+// the faint names: every open project in one order, those holding a reply not
+// yet read first and then the rest, each group by its most recent activity,
+// the newest first. the bar shows that order without the open project, with
+// the project just left moved to the front, and never more than SUGGEST_MAX.
+// so a switch only swaps the open project and the one just left, and the
+// other names stay as they were. a project's activity is the newest message
+// on any of its cards, the reader's or an agent's; a project with none stands
+// last, in the board's order, and shows if there is room. unread is the same
+// test the names' bold uses (laneUnread)
+const SUGGEST_MAX = 4;
+function laneActiveAt(st, ow){
+  let at = 0;
+  for (const b of st.boxes) if (b.owner === ow && b.id !== "q") at = Math.max(at, b.ts || 0, b.agentTs || 0);
+  return at;
+}
+function suggestedProjects(st, active, left){
+  const ranked = rowsOf(st)
+    .map(ow => ({ ow, unread: laneUnread(st, ow), at: laneActiveAt(st, ow) }))
+    .sort((a, b) => b.unread - a.unread || b.at - a.at)
+    .map(p => p.ow).filter(ow => ow !== active);
+  const out = left && ranked.includes(left) ? [left, ...ranked.filter(ow => ow !== left)] : ranked;
+  return out.slice(0, SUGGEST_MAX);
+}
+function renderSuggestions(st){
+  const bar = document.getElementById("tabbar");
+  // on Home the project the reader came from (still the active one) is named in
+  // the pill, so it is not repeated here: the names are the same on Home as on it
+  const owners = LOCKED || draft ? [] : suggestedProjects(st, activeOwner, projLeft);
+  const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
+  if (bar.dataset.sig !== sig){
+    bar.dataset.sig = sig;
+    bar.textContent = "";
+    for (const ow of owners){
+      const b = h("button", "psug");
+      b.type = "button";
+      b.dataset.owner = ow;
+      // no data-label: a faint name holds no room for its bold self (see .psug)
+      b.appendChild(h("span", "plabel", labelOf(st, ow)));
+      b.addEventListener("click", () => chooseProject(ow));
+      bar.appendChild(b);
+    }
+  }
+  for (const b of bar.querySelectorAll(".psug")) b.classList.toggle("unread", laneUnread(st, b.dataset.owner));
+}
+// a project chosen by a click on its row or its faint name. the open project's
+// own row, with home shut, lets go of the selected card on screen, which stays
+// there browsed, as a click on its tab did; any other switches to its lane,
+// leaving home for it
+function chooseProject(ow){
+  closeProjMenu();
+  if (ow === activeOwner && !homeOpen && !draft && selectedId && !browsing) unselectShown();
+  else setTab(ow);
+}
+function projOpen(){ return document.body.classList.contains("projopen"); }
+function openProjMenu(){
+  if (projOpen() || LOCKED || !lastState) return;
+  renderTabs(lastState);
+  // just under the pill, from its left edge
+  const r = projPill.getBoundingClientRect();
+  projMenu.style.left = Math.max(0, r.left) + "px";
+  projMenu.style.top = (r.bottom + 6) + "px";
+  document.body.classList.add("projopen");
+  projPill.setAttribute("aria-expanded", "true");
+  projChev.setAttribute("aria-expanded", "true");
+  projList.querySelector(".projrow.on")?.scrollIntoView({ block: "nearest" });
+}
+function closeProjMenu(){
+  endProjCarry();
+  if (!projOpen()) return;
+  document.body.classList.remove("projopen");
+  projPill.setAttribute("aria-expanded", "false");
+  projChev.setAttribute("aria-expanded", "false");
+  for (const row of projList.querySelectorAll(".projrow.hot")) row.classList.remove("hot");
+}
+// a click on the pill opens the list and shuts it while it is open. opened by a
+// key, the open project's row takes the focus. on the home page only the
+// chevron does that: a click on the name opens the project it names
+projPill.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+  if (projPill.classList.contains("athome") && !e.target.closest?.("#projchev")){
+    chooseProject(activeOwner);
+    return;
+  }
+  if (projOpen()){ closeProjMenu(); return; }
+  openProjMenu();
+  if (projOpen() && e.detail === 0)
+    (projList.querySelector(".projrow.on") || projMenu.querySelector(".projrow"))?.focus({ preventScroll: true });
+});
+// the chevron is a button inside the pill's button, so it answers Enter and Space itself
+projChev.addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  e.preventDefault(); e.stopPropagation();
+  projChev.click();
+});
+// the list's own clicks: a row chooses its project, the last row opens the
+// board's folder picker as the home page's button does. the release that ends
+// a carry is not a choice
+projMenu.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+  const row = e.target.closest?.(".projrow");
+  if (!row || projCarried) return;
+  if (row.id === "projnew"){ closeProjMenu(); pickFolder(menuPick); return; }
+  if (row.dataset.owner) chooseProject(row.dataset.owner);
+});
+// the cross on the row under the pointer, and on that row alone
+projMenu.addEventListener<"mouseover", Targeted<MouseEvent, MaybeElement>>("mouseover", e => {
+  const row = projCarry?.rects ? null : e.target.closest?.("#projlist .projrow");
+  for (const r of projList.querySelectorAll(".projrow.hot")) if (r !== row) r.classList.remove("hot");
+  row?.classList.add("hot");
+});
+projMenu.addEventListener("mouseleave", () => {
+  for (const r of projList.querySelectorAll(".projrow.hot")) r.classList.remove("hot");
+});
+// a press anywhere else, Escape, the house or a project's key shuts the list.
+// while it is open the up and down arrows walk its rows rather than the cards
+document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+  if (projOpen() && !projMenu.contains(e.target) && !projPill.contains(e.target)) closeProjMenu();
+}, true);
+addEventListener("keydown", e => {
+  if (!projOpen()) return;
+  if (e.key === "Escape"){
+    e.preventDefault(); e.stopImmediatePropagation();
+    closeProjMenu();
+    projPill.focus({ preventScroll: true });
+    return;
+  }
+  if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const rows = [...projMenu.querySelectorAll(".projrow")], step = e.key === "ArrowDown" ? 1 : -1;
+  const at = rows.indexOf(document.activeElement);
+  rows[at < 0 ? (step > 0 ? 0 : rows.length - 1) : (at + step + rows.length) % rows.length]?.focus({ preventScroll: true });
+}, true);
+// the cross, built with every row and held out of its flow. its presses stop
+// here, so the row under it never reads one as a choice or as the start of a
+// carry: the cross closes the project and does nothing else
+function projCloseMark(ow){
+  const b = h("span", "projx");
+  b.setAttribute("role", "button");
+  b.setAttribute("aria-label", "close project");
+  b.dataset.tip = "Close Project";
+  b.addEventListener("mousedown", ev => ev.stopPropagation());
+  b.addEventListener("click", ev => {
+    ev.preventDefault(); ev.stopPropagation();   // never a switch on the way
+    if (b.classList.contains("off")) return;     // closeTab refuses this too
+    closeTab(ow);
+  });
+  return b;
+}
+// ---- carrying a project along the list -----------------------------------------
+// a row held down and dragged up or down reorders the projects, as on the
+// phone, and the order goes to the board, so the phone follows on its next
+// poll. dragged out past the list's edge it fades, and let go there it opens
+// in a window of its own, as a tab tugged down out of the bar did. the pill's
+// list and the home page's carry alike: the carry knows which list its rows
+// are in and which box it is pulled out of
+const ROW_PULL = 24;   // px past the list's edge that make a carried row a window of its own
+function endProjCarry(){
+  const t = projCarry;
+  if (!t) return;
+  projCarry = null;
+  for (const el of (t.rows || [])) el.style.transform = "";
+  t.el.classList.remove("lifted", "tearing");
+  t.box.classList.remove("carrying");
+}
+// the press has moved: the resting spots are measured once, the held row
+// lifts, and every swap reads against those fixed midpoints
+function liftRow(){
+  const t = projCarry;
+  t.rows = [...t.list.querySelectorAll(t.row)];
+  t.idx = t.rows.indexOf(t.el);
+  if (t.idx < 0){ projCarry = null; return; }   // the list rebuilt under the pointer
+  t.rects = t.rows.map(el => el.getBoundingClientRect());
+  t.slot = t.idx;
+  for (const r of projList.querySelectorAll(".projrow.hot")) r.classList.remove("hot");
+  t.box.classList.add("carrying");
+  t.el.classList.add("lifted");
+}
+function moveRow(y){
+  const t = projCarry, r = t.rects, i = t.idx;
+  const raw = y - t.y;
+  // the held row pins at the ends of the list
+  const dy = Math.max(r[0].top - r[i].top, Math.min(r[r.length - 1].bottom - r[i].bottom, raw));
+  t.el.style.transform = "translateY(" + dy + "px)";
+  const center = r[i].top + r[i].height / 2 + raw;
+  let slot = 0;
+  for (let j = 0; j < r.length; j++)
+    if (j !== i && center > r[j].top + r[j].height / 2) slot++;
+  if (slot === t.slot) return;
+  t.slot = slot;
+  const shift = r[i].height;   // the rows stand edge to edge
+  for (let j = 0; j < t.rows.length; j++){
+    if (j === i) continue;
+    const move = j < i ? (j >= slot ? shift : 0) : (j <= slot ? -shift : 0);
+    t.rows[j].style.transform = move ? "translateY(" + move + "px)" : "";
+  }
+}
+function dropRow(e){
+  const t = projCarry;
+  if (!t?.rects){ projCarry = null; return; }   // a press that never moved is the row's own click
+  projCarried = true;
+  setTimeout(() => { projCarried = false; }, 0);
+  if (t.out){
+    endProjCarry();
+    if (!e) return;   // let go outside the window: nothing opens
+    closeProjMenu();
+    open(location.pathname + "?project=" + t.ow, "_blank",
+         "popup=yes,width=1100,height=850,left=" + Math.max(0, e.screenX - 200) + ",top=" + Math.max(0, e.screenY - 20));
+    return;
+  }
+  if (t.slot === t.idx){ endProjCarry(); return; }   // put back where it was
+  const strip = t.rows.map(el => el.dataset.owner);
+  strip.splice(t.slot, 0, strip.splice(t.idx, 1)[0]);
+  // closed projects sat out of the carry, so the strip is not the whole order:
+  // the held lane is lifted out of the full order and set down behind the
+  // visible lane it now follows, which leaves every closed lane where it was
+  const rec = tabRecord(lastState);
+  const order = (lastState ? allRowsOf(lastState) : strip).filter(ow => ow !== t.ow);
+  const prev = strip[strip.indexOf(t.ow) - 1];
+  order.splice(prev ? order.indexOf(prev) + 1 : 0, 0, t.ow);
+  endProjCarry();
+  writeTabs({ order, closed: rec.closed });
+  projList.dataset.sig = "";
+  homeRows.dataset.sig = "";
+  if (lastState) renderTabs(lastState);
+}
+// a press on a project's row, in the pill's list or on home, may become a carry
+function carryFrom(list, box, row){
+  list.addEventListener("mousedown", e => {
+    if (e.button !== 0 || LOCKED) return;
+    const el = e.target.closest?.(row);
+    if (!el) return;
+    projCarry = { el, ow: el.dataset.owner, x: e.clientX, y: e.clientY, rects: null, out: false, list, box, row };
+  });
+}
+carryFrom(projList, projMenu, ".projrow");
+carryFrom(homeRows, homeGlass, ".homerow");
+addEventListener("mousemove", e => {
+  const t = projCarry;
+  if (!t) return;
+  if (!e.buttons){ dropRow(null); return; }   // let go outside the window
+  if (!t.rects){
+    if (Math.abs(e.clientX - t.x) < 5 && Math.abs(e.clientY - t.y) < 5) return;
+    liftRow();
+    if (!projCarry) return;
+  }
+  const m = t.box.getBoundingClientRect();
+  const out = e.clientX < m.left - ROW_PULL || e.clientX > m.right + ROW_PULL ||
+    e.clientY < m.top - ROW_PULL || e.clientY > m.bottom + ROW_PULL;
+  if (out !== t.out){ t.out = out; t.el.classList.toggle("tearing", out); }
+  moveRow(out ? t.y : e.clientY);   // pulled out, the others go back to their places
+});
+addEventListener("mouseup", e => { if (projCarry) dropRow(e); });
+addEventListener("blur", () => endProjCarry());
+// ---- the press on the bar's glass --------------------------------------------
+// the phone's row press (glassPress in m.html): a piece of the bar's glass
+// takes .pressed while the pointer holds it, for at least GLASS_PRESS_MIN so a
+// quick click still shows it, and the stylesheet eases it in and out. the end
+// of a press is heard wherever the pointer lets go, and a page put away with a
+// button still held drops every press, so nothing comes back grown
+const GLASS_PRESS_MIN = 120;
+const GLASS_GROW = 32 * 0.06;   // the px a 32px circle grows by at the press's scale of 1.06
+const glassPresses = [];
+function glassPress(el){
+  let since = 0, timer = 0;
+  const glass = {
+    press(){
+      clearTimeout(timer); since = performance.now();
+      el.style.setProperty("--press-x", String(1 + GLASS_GROW / el.offsetWidth));   // only the pill's rule reads it
+      el.classList.add("pressed");
+    },
+    release(){
+      if (!el.classList.contains("pressed")) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => el.classList.remove("pressed"), Math.max(0, since + GLASS_PRESS_MIN - performance.now()));
+    },
+    drop(){ clearTimeout(timer); el.classList.remove("pressed"); },
+  };
+  glassPresses.push(glass);
+  return glass;
+}
+for (const btn of ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"].map(id => document.getElementById(id))){
+  const glass = glassPress(btn);
+  btn.addEventListener("pointerdown", e => { if (e.button === 0 && btn.classList.contains("qn-glass")) glass.press(); });
+  for (const type of ["pointerup", "pointercancel", "pointerleave"]) btn.addEventListener(type, glass.release);
+}
+for (const type of ["pointerup", "pointercancel"])
+  addEventListener(type, () => { for (const glass of glassPresses) glass.release(); }, { passive: true });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") for (const glass of glassPresses) glass.drop();
+});
+// closing a project works exactly as putting a box away works: the bar's record
+// is written and nothing else. no card and no lane moves, so the project that
+// comes back brings itself back as it was, cards, layout and pictures included.
+// the record is the board's, so the phone's list loses it on its next poll
+function closeTab(ow){
+  if (LOCKED || !lastState || tabClosed(ow)) return;
+  const open = rowsOf(lastState);
+  if (open.length < 2) return;   // the last project stays: the board must always have a lane to sit on
+  const rec = tabRecord(lastState);
+  writeTabs({ order: rec.order.length ? rec.order : allRowsOf(lastState),
+              closed: [...rec.closed, ow] });
+  // the open project was closed: the board takes the one after it in the
+  // list, or the one before it at the end
+  if (activeOwner === ow){
+    const i = open.indexOf(ow);
+    const next = open[i + 1] || open[i - 1];
+    if (next) setTab(next);
+  }
+  renderTabs(lastState);
+}
+// the way back: the home page's rows and the folder chooser land here holding
+// the lane whose folder was chosen. the key is dropped, the project is in the
+// list in its own place again, and the board steps onto it
+function reopenTab(ow){
+  if (lastState){
+    const rec = tabRecord(lastState);
+    writeTabs({ order: rec.order.length ? rec.order : allRowsOf(lastState),
+                closed: rec.closed.filter(x => x !== ow) });
+  }
+  setTab(ow);   // this ends the choosing tab and lands on the card left here
+  if (lastState) renderTabs(lastState);
+}
+
+// the new project tab: a fresh tab in a choosing state. It becomes a real lane
+// only when a folder is picked; switching away first drops it, no half-made
+// lanes. The bar's plus that opened it is gone: "Open a new folder" in the
+// pill's list goes straight to the folder chooser (pickFolder).
+const DRAFT = "__new__";
+let draft = null;   // {path} while the new tab is choosing its folder
+function projNote(msg){
+  const n = document.getElementById("projnote");
+  n.textContent = msg;
+  n.classList.add("show");
+  clearTimeout(projNote.t);
+  projNote.t = setTimeout(() => n.classList.remove("show"), 6000);
+}
+function endDraft(){
+  draft = null;
+  document.body.classList.remove("choosing");
+}
+// the new tab's picker: every project the board holds as a row by its display
+// name, the one it came from marked. the open projects' rows are plain
+// information (the tab bar owns switching), but a closed project's row is
+// itself the way back: clicking it reopens that tab on the spot, no folder
+// chooser needed. the home page has its own list (renderHomeList)
+function renderHome(st){
+  if (!st || !(draft && draft.screen === "home")) return;
+  const box = document.getElementById("nprows");
+  const owners = allRowsOf(st);
+  const from = draft.from;
+  const sig = owners.map(ow => ow + labelOf(st, ow) + lanePlace(st, ow) + (tabClosed(ow, st) ? "~" : "")).join(",") + "|" + from;
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.textContent = "";
+  for (const ow of owners){
+    const shut = tabClosed(ow, st);
+    const row = h("div", "nprow" + (ow === from ? " sel" : "") + (shut ? " shut" : ""));
+    row.appendChild(h("span", "npname", labelOf(st, ow)));
+    row.appendChild(h("span", "nppath", lanePlace(st, ow)));
+    if (shut){
+      row.dataset.tip = "Reopen Project";
+      row.setAttribute("aria-description", "click to reopen this project");
+      row.addEventListener("click", () => reopenTab(ow));
+    }
+    box.appendChild(row);
+  }
+}
+// the house leaves an unfinished new tab behind, back on the tab it came from.
+// this runs before the home block's own listener opens the page. it shuts the
+// pill's list too, which a press on the house does already but Command + 0
+// does not
+document.getElementById("homeico").addEventListener("click", () => {
+  closeProjMenu();
+  if (homeOpen) return;
+  if (draft){
+    const back = draft.from;
+    endDraft();
+    if (validActiveOwnerIds.has(back)) activeOwner = back;
+  }
+});
+// the start button opens the board's own folder picker (folder-picker.js), the
+// panel with its list and column views, and the folder chosen in it then
+// creates the lane the same way the old in-page browser did. "+ Open a new
+// folder" at the foot of the home page's list asks the same way and ends the
+// same way, on the new project's own board, and so does the one at the foot of
+// the pill's list, from wherever it is. the picker gives the focus back to
+// where it was, or to the pill when the list it was opened from has shut
+const homePick = { picking: false }, menuPick = { picking: false };
+document.getElementById("npstart").addEventListener("click", () => pickFolder(draft));
+async function pickFolder(slot){
+  if (!slot || slot.picking) return;   // one picker at a time
+  slot.picking = true;
+  const here = () => slot === menuPick || (slot === homePick ? homeOpen : !!draft);
+  try {
+    // a live server from before the picker's routes answers 404: only a
+    // restart adds them
+    if (!await folderPickerBundle()){ projNote("the folder picker needs the server restart"); return; }
+    if (!here()) return;
+    const r = await FolderPicker.open({ kind: "panel",
+      back: slot === menuPick ? projPill : document.getElementById(slot === homePick ? "homenew" : "npstart") });
+    if (!here()) return;   // the page was left while the picker sat open
+    if (!r?.path) return;  // closed without a choice: nothing to say
+    // the server names the folder and writes its path, so nothing here takes
+    // a path apart, whatever system the board runs on; r.machine is this Mac
+    // or one of the owner's servers. a folder already behind a tab, the same
+    // path on the same machine (folderProject, card-logic.js): name that tab
+    // instead of refusing. a folder whose tab was closed is the reopening
+    // itself, not a refusal: the lane is still the server's, and picking its
+    // folder here says which one is wanted back
+    const open = folderProject(lastState, r);
+    if (open){
+      if (tabClosed(open)) reopenTab(open);
+      else projNote("that folder is already open as " + labelOf(lastState, open));
+      return;
+    }
+    const px = await fetch(projectRoute(r), { method: "POST", body: r.path }).catch(() => null);
+    const pr = px ? await px.json().catch(() => null) : null;
+    if (!px?.ok || !pr?.id){
+      // the server states its refusal; the note repeats it in plain words
+      // (folderRefusal, card-logic.js, which the phone says them with too)
+      projNote(folderRefusal(pr, lastState, r));
+      return;
+    }
+    const fade = boardFadeTake();   // the board being left, as in setTab; none from home or a new tab
+    endDraft();
+    if (validActiveOwnerIds.has(activeOwner)){
+      projLeft = activeOwner;   // the project left leads the suggestions, as in setTab
+      try { localStorage.setItem("projleft", activeOwner); } catch (err) {}
+    }
+    activeOwner = pr.id; localStorage.setItem("activeproj", pr.id);
+    await poll();   // the new lane arrives with its tab label and directory
+    boardFadeLand(fade);
+    // home stays up until the lane is drawn, so the old board never shows
+    if ((slot === homePick || slot === menuPick) && homeOpen) setHome(false);
+  } finally {
+    slot.picking = false;
+  }
+}
+
+// ---- the home page's sizes ---------------------------------------------------
+// the page's look was set at a full-screen window of 1512 by 982 points, and
+// every size here is that look's times --home-u, the smaller of this frame's
+// width and height over the frame that window had, so the page keeps the look
+// at any size. the look (HOME_LOOK): the list's part a third of the frame
+// wide, holding the glass box 375px wide and 526px tall, 215px from where the
+// charts' ink ends, and in it names 24px, 21px apart, with "+ Open a new
+// folder" under it at 30px; the charts as the board draws them, 35% of the
+// reference frame wide and the token box 35% tall, 35.1px apart (the board's
+// own gap, twice --sp-m), with the phone's logo cluster at 144% 16px over
+// them, the three together at 111%. the left part is never touched by the
+// right: its size and place are what they are on every screen, and the right
+// part takes its sizes, its gap and its middle from them, so the two halves
+// keep one proportion to each other whatever shape the window is: every
+// length on the right is the look's times k, how large the group is drawn as
+// a share of the look's, which is --home-u (the smaller of this frame's width
+// and height over the reference's) unless the part's room took from the group.
+// the names never stand under the pill's list's own 14px, in the smallest
+// window. the box, the names and the split keep those sizes whatever the names
+// are, so the logo and the charts never move for a name: a name too long for
+// the box is cut where its row ends with a soft fade, never with dots.
+// the charts' words never stand smaller than the board draws them (scale 1)
+// while the heading's line has room for the heading, the switch and the
+// download button side by side; past that they shrink with the rest, so the
+// three never meet. the group is centred in its part by what it shows.
+// the box and "+ Open a new folder" stand as one block, centred down the part
+// on the middle of the logo's top to the last "Last updated" line's foot,
+// whatever the count. a name too long for the box slides while the pointer
+// rests on its row: after slideWait seconds it runs left at slide px a second
+// until its end shows, holds slideHold seconds, runs back, holds, and goes again
+const HOME_REF = { w: 1512, h: 982 };
+const HOME_LOOK = { split: 1 / 3, font: 24, folder: 30, rows: 21 / 24, box: 375, boxH: 526, boxGap: 215, pad: 34 / 28, fontMin: 14,
+  scale: 1.11, logo: 1.44, logoGap: 16, chartGap: 35.1, chartW: .35, chartH: .35,
+  slide: 40, slideWait: .4, slideHold: .8 };
+// what the group shows, which is what is centred: the mark and the words, and
+// each chart's heading, drawing and "Last updated" line, not their boxes' clear
+// edges (the panels' own padding, the logo's room for its version)
+const HOME_INK = ["#homemark", "#homebrandcopy", "#homeversion", "#home .tk-head", "#home .tk-stage", "#home .tk-status",
+  "#homelimits .lm-title", "#homelimits .lm-rows", "#homelimits .tk-status"];
+let homeUnit = 1;   // --home-u as homeFit last set it, which the slide's speed follows
+const homeSide = document.getElementById("homeside");
+const homeListPart = document.getElementById("homelist");
+const homePair = document.getElementById("homepair");
+const homeNewName = document.querySelector("#homenew .homename");
+// the landing's own mark and version, so the version is written in one place
+document.getElementById<HTMLImageElement>("homemark").src = document.getElementById<HTMLImageElement>("npmark").src;
+document.getElementById("homeversion").textContent = document.getElementById("npversion").textContent;
+// seven clicks on the home page's version, each within a second of the last,
+// turn developer mode on or off (MAC_DEVELOPER_KEY), as seven taps on the
+// phone's do, and the layout follows at once. another window of this browser
+// turning it is heard too
+let developerClicks = 0, developerClickAt = -Infinity;
+function setMacDeveloperMode(on){
+  macDeveloperMode = on;
+  document.body.classList.toggle("mac-developer-mode", on);
+  applyNewLayout();
+}
+document.getElementById("homeversion").addEventListener("click", () => {
+  const now = performance.now();
+  developerClicks = now - developerClickAt < 1000 ? developerClicks + 1 : 1;
+  developerClickAt = now;
+  if (developerClicks !== 7) return;
+  developerClicks = 0;
+  setMacDeveloperMode(!macDeveloperMode);
+  try { localStorage.setItem(MAC_DEVELOPER_KEY, macDeveloperMode ? "on" : "off"); } catch (_) {}
+});
+addEventListener("storage", e => {
+  if (e.key === MAC_DEVELOPER_KEY && (e.newValue === "on") !== macDeveloperMode) setMacDeveloperMode(e.newValue === "on");
+});
+// set only when it changes, so a fit that changes nothing lays nothing out again
+function homeSet(el, name, value, unit = "px"){
+  const v = Math.round(value * 1000) / 1000 + unit;
+  if (el.style.getPropertyValue(name) !== v) el.style.setProperty(name, v);
+}
+// where a line of words' ink starts and ends down the screen, drawn at scale
+// k: its glyphs' own height above and below the baseline, from the face, and
+// the baseline read off a box of no size set on it for that moment. a line's
+// box holds room the ink does not reach, more of it the larger the face
+const homeFace = document.createElement("canvas").getContext("2d");
+function homeInk(el, k){
+  if (!el?.textContent.trim() || !el.getClientRects().length) return null;
+  const cs = getComputedStyle(el);
+  homeFace.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+  const m = homeFace.measureText(el.textContent);
+  const pin = el.appendChild(document.createElement("span"));
+  pin.style.cssText = "display:inline-block; width:0; height:0; vertical-align:baseline";
+  const base = pin.getBoundingClientRect().bottom;
+  pin.remove();
+  return { top: base - m.actualBoundingBoxAscent * k, bottom: base + m.actualBoundingBoxDescent * k };
+}
+function homeFit(){
+  if (!homeOpen || !FOCUS) return;
+  const frame = document.getElementById("appframe").getBoundingClientRect();
+  if (!(frame.width > 0 && frame.height > 0)) return;
+  // the reference frame: the reference window less the same bar and insets this one has
+  const refW = HOME_REF.w - (innerWidth - frame.width), refH = HOME_REF.h - (innerHeight - frame.height);
+  const u = Math.min(frame.width / refW, frame.height / refH), L = HOME_LOOK;
+
+  // the list's part is a third of the frame whatever the names are, so the
+  // charts never move for a name
+  const split = L.split;
+  homeSet(homeListPart, "--home-split", split, "");
+  homeSet(homeSide, "--home-split", split, "");
+
+  // the group: the look's sizes times u as drawn on screen, laid out at those over
+  // the scale t its words stand at, never under the board's own while the
+  // heading's line has room
+  const width = L.chartW * refW * L.scale * u, chartH = L.chartH * refH * L.scale * u;
+  let t = Math.max(1, L.scale * u);
+  const head = homePair.querySelector("#home .tk-head");
+  if (head){
+    const panel = getComputedStyle(head.parentElement);
+    const sides = parseFloat(panel.paddingLeft) + parseFloat(panel.paddingRight) +
+      parseFloat(panel.borderLeftWidth) + parseFloat(panel.borderRightWidth);
+    // the heading, the switch and the button, with the row's own gap between them twice over
+    const line = head.querySelector<HTMLElement>(".tk-name").offsetWidth + head.querySelector<HTMLElement>(".tk-tools").offsetWidth + sides +
+      2 * parseFloat(getComputedStyle(head).columnGap);
+    if (width / t < line) t = width / line;
+  }
+  homeSet(homePair, "--home-w", width / t);
+  homeSet(homePair, "--home-chart-h", chartH / t);
+  homeSet(homePair, "--home-logo", L.logo * L.scale * u / t, "");
+  homeSet(homePair, "--home-logo-gap", L.logoGap * L.scale * u / t);
+  homeSet(homePair, "--home-gap", L.chartGap * L.scale * u / t);
+  // a window too short or too narrow for the group at that scale takes it
+  // smaller still, with a twentieth of its part clear on every side
+  const part = homeSide.getBoundingClientRect(), t0 = t;
+  t = Math.min(t, part.width * .9 / homePair.offsetWidth, part.height * .9 / homePair.offsetHeight);
+  homeSet(homePair, "--home-t", t, "");
+  // how large the group is drawn as a share of the look's: u, less what that
+  // took from it. the right half is drawn at the same share
+  const k = u * t / t0;
+
+  // centred by what it shows
+  homeSet(homePair, "--home-x", 0);
+  homeSet(homePair, "--home-y", 0);
+  const ink = HOME_INK.map(s => document.querySelector(s)?.getBoundingClientRect()).filter(r => r && r.width > 0 && r.height > 0);
+  let shown = null;
+  if (ink.length){
+    const left = Math.min(...ink.map(r => r.left)), right = Math.max(...ink.map(r => r.right));
+    const top = Math.min(...ink.map(r => r.top)), bottom = Math.max(...ink.map(r => r.bottom));
+    const dy = (part.top + part.bottom) / 2 - (top + bottom) / 2;
+    const dx = (part.left + part.right) / 2 - (left + right) / 2;
+    homeSet(homePair, "--home-x", dx);
+    homeSet(homePair, "--home-y", dy);
+    shown = { top: top + dy, bottom: bottom + dy, right: right + dx };
+  }
+
+  // the right half at the look's sizes times k, whatever the names are, so
+  // the charts never move for a name: the names, the folder row, the rows'
+  // spacing and the box; a name too long for the box fades at its end. the
+  // box stands the look's gap from where the left half's ink ends, so the two
+  // halves keep their proportion wherever the left half lands in the window
+  const font = Math.max(L.fontMin, L.font * k), boxW = L.box * k;
+  const list = homeListPart.getBoundingClientRect();
+  homeUnit = k;
+  homeSet(homeListPart, "--home-u", k, "");
+  homeSet(homeListPart, "--home-font", font);
+  homeSet(homeListPart, "--home-folder-font", Math.max(L.fontMin, L.folder * k));
+  homeSet(homeListPart, "--home-rows", font * L.rows);
+  homeSet(homeListPart, "--home-box-w", boxW);
+  homeSet(homeListPart, "--home-box-h", L.boxH * k);
+  if (shown) homeSet(homeListPart, "--home-box-right", Math.max(0, list.right - (shown.right + L.boxGap * k + boxW)));
+  homeFadeDepth = Math.round(font * 1.6);
+  for (const name of homeListBox.querySelectorAll(".homename"))
+    name.classList.toggle("cut", name.scrollWidth > name.clientWidth);
+
+  // the box and the folder row are one block, the box's top to the folder
+  // row's ink foot, and it stands centred down the part on the middle of what
+  // the left part shows: the top of the logo (its mark or its word, whichever
+  // stands higher) to the ink of the last "Last updated" line under the
+  // charts (before either is drawn, with what the group shows). the block
+  // moves by the difference of the two middles from where it stands now, so
+  // the same fit answers the same whatever came before
+  const word = homeInk(document.getElementById("homebrandname"), t);
+  const updated = [...homePair.querySelectorAll(".tk-updated, .lm-updated")].map(el => homeInk(el, t)).filter(Boolean).pop();
+  const mark = document.getElementById("homemark").getBoundingClientRect();
+  const logoAt = word ? (mark.height > 0 ? Math.min(word.top, mark.top) : word.top) : shown?.top;
+  const lastAt = updated?.bottom ?? shown?.bottom;
+  const box = homeListBox.getBoundingClientRect(), folder = homeInk(homeNewName, 1);
+  if (logoAt != null && lastAt != null && folder){
+    const standsAt = parseFloat(getComputedStyle(homeListBox).marginTop) || 0;
+    homeSet(homeListPart, "--home-list-top", Math.max(0, standsAt + (logoAt + lastAt) / 2 - (box.top + folder.bottom) / 2));
+  }
+  homeFades();
+}
+// fitted on the frame after anything that moves it: the window's size, the
+// faces arriving, the list's names, and the two parts' own sizes, which also
+// change when home opens. that first frame is the start of home's fade, still
+// clear, so the page is never seen unfitted
+let homeFitFrame = 0;
+function homeFitSoon(){
+  cancelAnimationFrame(homeFitFrame);
+  homeFitFrame = requestAnimationFrame(() => { homeFitFrame = 0; homeFit(); });
+}
+window.addEventListener("resize", homeFitSoon);
+if (typeof ResizeObserver === "function"){
+  const watch = new ResizeObserver(homeFitSoon);
+  watch.observe(homePair);
+  watch.observe(homeListPart);
+}
+if (document.fonts){
+  document.fonts.ready.then(homeFitSoon);
+  document.fonts.addEventListener?.("loadingdone", homeFitSoon);
+}
+
+// a name too long for its box slides while the pointer rests on its row (see
+// HOME_LOOK): to its end, a hold, back to its start, a hold, and again. each
+// slide runs at the look's speed times --home-u, easing in over its first
+// HOME_EASE share and out over its last, so it never jerks at an end; the
+// pointer leaving takes the name back to its start the same way. a name that
+// fits never moves. the fade follows the slide (--lead, --trail: see the
+// sheet's .homename.cut), up to a name's height each
+const HOME_EASE = .3;
+const homeSlides = new WeakMap();
+function homeSlideFade(name, depth){
+  const room = name.scrollWidth - name.clientWidth;
+  homeSet(name, "--lead", Math.min(depth, name.scrollLeft));
+  homeSet(name, "--trail", Math.min(depth, Math.max(0, room - name.scrollLeft)));
+}
+function homeSlideStop(name){
+  const s = homeSlides.get(name);
+  if (!s) return;
+  cancelAnimationFrame(s.frame);
+  clearTimeout(s.timer);
+  homeSlides.delete(name);
+}
+// back at rest: the start's place and the end's fade, as the sheet draws them
+function homeSlideClear(name){
+  name.scrollLeft = 0;
+  name.style.removeProperty("--lead");
+  name.style.removeProperty("--trail");
+}
+// one slide of the name's text to `to`, then `next`. the distance covered at
+// time k of the whole: the speed climbs over the first HOME_EASE, holds, and
+// falls over the last HOME_EASE, so the cruise speed is the look's
+function homeSlideTo(name, to, next){
+  const s = homeSlides.get(name), from = name.scrollLeft, far = Math.abs(to - from);
+  if (!s) return;
+  if (far < 1){ next(); return; }
+  const r = HOME_EASE, began = performance.now(), depth = parseFloat(getComputedStyle(name).fontSize);
+  const ms = far / (HOME_LOOK.slide * homeUnit * (1 - r)) * 1000;
+  const step = now => {
+    if (!name.isConnected){ homeSlideStop(name); return; }
+    const k = Math.min(1, (now - began) / ms);
+    const done = k < r ? k * k / (2 * r * (1 - r)) : k > 1 - r ? 1 - (1 - k) ** 2 / (2 * r * (1 - r)) : (k - r / 2) / (1 - r);
+    name.scrollLeft = from + (to - from) * done;
+    homeSlideFade(name, depth);
+    if (k < 1) s.frame = requestAnimationFrame(step); else next();
+  };
+  s.frame = requestAnimationFrame(step);
+}
+function homeSlideRest(name){
+  if (!name?.classList.contains("cut")) return;
+  homeSlideStop(name);
+  const s = { frame: 0, timer: 0 };
+  homeSlides.set(name, s);
+  const hold = (seconds, then) => { s.timer = setTimeout(then, seconds * 1000); };
+  const run = () => {
+    const room = name.scrollWidth - name.clientWidth;
+    if (!name.isConnected || room < 1){ homeSlideStop(name); return; }
+    homeSlideTo(name, room, () => hold(HOME_LOOK.slideHold, () =>
+      homeSlideTo(name, 0, () => hold(HOME_LOOK.slideHold, run))));
+  };
+  hold(HOME_LOOK.slideWait, run);
+}
+function homeSlideLeave(name){
+  if (!name) return;
+  homeSlideStop(name);
+  if (name.scrollLeft < 1){ homeSlideClear(name); return; }
+  homeSlides.set(name, { frame: 0, timer: 0 });
+  homeSlideTo(name, 0, () => { homeSlideStop(name); homeSlideClear(name); });
+}
+const homeNameOf = e => e.target.closest?.(".homerow")?.querySelector(".homename");
+homeRows.addEventListener<"pointerover", Targeted<Crossing<PointerEvent>, MaybeElement>>("pointerover", e => {
+  const row = e.target.closest?.(".homerow");
+  if (row && e.pointerType !== "touch" && !row.contains(e.relatedTarget)) homeSlideRest(homeNameOf(e));
+});
+homeRows.addEventListener<"pointerout", Targeted<Crossing<PointerEvent>, MaybeElement>>("pointerout", e => {
+  const row = e.target.closest?.(".homerow");
+  if (row && !row.contains(e.relatedTarget)) homeSlideLeave(homeNameOf(e));
+});
+// a row pressed stands still, whether it opens or is carried
+homeRows.addEventListener("pointerdown", e => {
+  const name = homeNameOf(e);
+  if (name){ homeSlideStop(name); homeSlideClear(name); }
+});
+
+// ---- the home page ---------------------------------------------------------
+// The house at the head of the bar opens it: one blank page above every
+// project, holding the board's logo, the token panel and the limits box
+// (home-widgets.js) and the list of projects (renderHomeList). Being on
+// it is this browser's own, like the open tab, so a reload comes back to it.
+// Choosing any project leaves it for that project's board, and so does a new folder.
+// The counts are asked for when home opens and every few minutes while it
+// stays open and in view; the panel keeps its last drawing while it asks.
+// The limits box under it (the same file) is asked for every minute over the
+// same time: the server answers at once from the reading it keeps, renewing it
+// in the background every five minutes, so the minute picks up what Claude
+// Code's status line has written since and a renewal that has finished. The
+// box keeps its last answer in this browser and draws it as soon as it is made,
+// and its "Last updated" line is counted again every few seconds while home is up.
+// Both panels are made from saved readings on load, then renewed at idle
+// (homeWarm), so a press of the house finds both drawn.
+const HOME_KEY = "homeopen";
+const HOME_EVERY = 5 * 60 * 1000;
+const LIMITS_EVERY = 60 * 1000;
+const LIMITS_TICK = 15 * 1000;
+let homeOpen = false;
+let homeChecked = false;
+let sampleLeft = false;   // the saved open project was the onboarding's sample (validateActiveOwner)
+let homePanel = null;
+let homeLimits = null;
+let homeTimer = null;
+let limitsTimer = null;
+let limitsTick = null;
+let homeLoad = null;
+// The shared assets load with the page so cached panels can be built in the
+// same frame as Home opens. Retry a failed script when connectivity returns.
+function homeBundle(){
+  if (window.TokenWidgets) return Promise.resolve(true);
+  if (homeLoad) return homeLoad;
+  if (!document.getElementById("homesheet")){
+    const sheet = document.createElement("link");
+    sheet.id = "homesheet";
+    sheet.rel = "stylesheet";
+    sheet.href = "/home-widgets.css";
+    document.head.append(sheet);
+  }
+  homeLoad = new Promise(res => {
+    const s = document.createElement("script");
+    s.src = "/home-widgets.js";
+    s.onload = () => res(!!window.TokenWidgets);
+    s.onerror = () => { homeLoad = null; s.remove(); res(false); };
+    document.head.append(s);
+  });
+  return homeLoad;
+}
+function homeMake(){
+  if (!window.TokenWidgets) return false;
+  const plot = document.getElementById("homeplot");
+  if (!homePanel) homePanel = TokenWidgets.panel(plot, { store: settingsStore });
+  homeLimitsMake();
+  return true;
+}
+function homeTick(){
+  if (homePanel) homePanel.tick();
+  if (homeLimits) homeLimits.tick();
+}
+async function homeShow(){
+  // No await on the warm path: cached content is present before the next paint.
+  if (!homeMake()){
+    if (!await homeBundle()) return;
+    homeMake();
+  }
+  if (!homeOpen) return;
+  homeTick();
+  homePanel.refresh();
+  clearInterval(homeTimer);
+  homeTimer = setInterval(() => { if (!document.hidden) homePanel.refresh(); }, HOME_EVERY);
+  if (homeLimits){
+    homeLimits.refresh();
+    clearInterval(limitsTimer);
+    limitsTimer = setInterval(() => { if (!document.hidden) homeLimits.refresh(); }, LIMITS_EVERY);
+  }
+  clearInterval(limitsTick);
+  limitsTick = setInterval(() => { if (!document.hidden) homeTick(); }, LIMITS_TICK);
+}
+function homeLimitsMake(){
+  const spot = document.getElementById("homelimits");
+  if (spot && !homeLimits && window.TokenWidgets && TokenWidgets.limits) homeLimits = TokenWidgets.limits(spot);
+}
+// Prepare both cached drawings and renew them once while the page is idle.
+async function homeWarm(){
+  if (!homeMake()){
+    if (!await homeBundle()) return;
+    homeMake();
+  }
+  homePanel.refresh();
+  if (homeLimits) homeLimits.refresh();
+}
+function homePause(){
+  if (homeLimits) homeLimits.pause();
+}
+function homeWake(){
+  if (homeOpen && !document.hidden) homeShow();
+  else homePause();
+}
+window.addEventListener("online", homeWake);
+window.addEventListener("pageshow", homeWake);
+document.addEventListener("visibilitychange", homeWake);
+function setHome(on){
+  boardFadeStop();   // home has its own fade, and a board crossing to another project gives way to it
+  homeOpen = !!on;
+  try {
+    if (homeOpen) localStorage.setItem(HOME_KEY, "1");
+    else localStorage.removeItem(HOME_KEY);
+  } catch (err){}
+  document.body.classList.toggle("home", homeOpen);
+  document.getElementById("homeico").setAttribute("aria-pressed", String(homeOpen));
+  clearInterval(homeTimer);
+  homeTimer = null;
+  clearInterval(limitsTimer);
+  limitsTimer = null;
+  clearInterval(limitsTick);
+  limitsTick = null;
+  if (!homeOpen) homePause();
+  if (homeOpen){
+    // the board's own arranging and typing go with the board
+    if (editMode) setEditMode(false);
+    const at = document.activeElement;
+    if (at && at !== document.body && document.getElementById("stage").contains(at)) at.blur();
+    homeShow();
+  }
+  if (lastState) renderTabs(lastState);   // no row of the pill's list is the open one while home is up
+  magicSync();   // a magic box goes with the board, and comes back with it
+}
+// the house is a place, like a tab: pressing it while home is up changes nothing
+document.getElementById("homeico").addEventListener("click", () => { if (!homeOpen) setHome(true); });
+// put back once the whole script has run, since leaving the board touches
+// state declared further down
+document.addEventListener("DOMContentLoaded", () => {
+  let wanted = false;
+  if (FOCUS) homeMake();
+  try { wanted = !!localStorage.getItem(HOME_KEY); } catch (err){}
+  if (FOCUS && wanted) setHome(true);
+  else if (FOCUS) (window.requestIdleCallback || (fn => setTimeout(fn, 300)))(homeWarm);
+});
+
+// ---- the project's pages ---------------------------------------------------
+// A project is looked at through one of its pages. Every project starts with
+// the board page, which is this board and its own workspace filter; a page
+// added since is blank, an empty canvas in the same project. Which pages a
+// project has and in what order is the board's record (state.pages), so two
+// windows of one project always show the same row of dots. Which page this
+// browser is on is this browser's own, one remembered page per project, the
+// way the open tab is: choosing a page here never moves another project's.
+// A page holds nothing. Deleting one takes the view record and only that: the
+// project's cards, their conversations, its internal workspaces and their
+// tasks are all somewhere else and are not touched by any of this.
+const pageKey = ow => "activepage." + ow;
+let pageMenu = null;     // {pid, dot} while the right-click menu is open
+let pageWarn = null;     // {pid, owner, from} while the confirmation is up
+let pageBusy = false;    // one create or one delete at a time
+// the settings page is up, and covers the board the same way (see settings, near
+// the end of this script)
+let setOpen = false;
+// a page this browser has just made, held until a reading of the board is new
+// enough to speak for it. Without a hold, a reading already in flight when the
+// page was made comes back without it, the row falls back to the first page,
+// and the new blank one flashes back to the board.
+// The hold ends on the board's revision rather than on seeing the page,
+// because those two are not the same thing. Every saved change moves the
+// revision, the answer that made the page names the revision it landed at, and
+// any reading at or past that revision knows whether the page is still there.
+// A reading below it is older than the page and says nothing about it, so the
+// hold stands. A reading at or above it is the whole truth: the page is in it,
+// or the page has been deleted, and either way the hold is done. Ending the
+// hold on sight alone left a page deleted in another window before this one
+// had read the board even once drawn as a dot until the window was reloaded,
+// since the reading that should have retired it is exactly the one that no
+// longer names it.
+let pageHold = null;     // {owner, id, rev}
+
+function pagesOf(state, owner){
+  const list = (state && state.pages && state.pages[owner]) || [];
+  return Array.isArray(list) ? list.filter(p => p && typeof p.id === "string") : [];
+}
+// the row the pill draws: the board's own list, plus a just-made page no
+// reading old enough to matter has answered with yet. This is where the hold
+// ends, so every reader of the row gets the same answer from it
+function pageRow(state, owner){
+  const ow = owner || activeOwner;
+  const list = pagesOf(state, ow);
+  if (!pageHold || pageHold.owner !== ow) return list;
+  if (list.some(p => p.id === pageHold.id)){
+    pageHold = null;        // the reading carries it; the hold has nothing left to do
+    return list;
+  }
+  // a board with no revision at all cannot be told stale from current, so the
+  // hold ends at the first reading rather than standing on nothing
+  const rev = state && Number.isFinite(state.rev) ? state.rev : Infinity;
+  if (rev >= pageHold.rev){
+    pageHold = null;        // new enough to know, and it does not have the page
+    return list;
+  }
+  return [...list, { id: pageHold.id, kind: "blank" }];
+}
+function readPageId(ow){
+  try { return localStorage.getItem(pageKey(ow)); } catch (err){ return null; }
+}
+function writePageId(ow, pid){
+  try {
+    if (pid) localStorage.setItem(pageKey(ow), pid);
+    else localStorage.removeItem(pageKey(ow));
+  } catch (err){}
+}
+// the page this project is showing: the remembered one while it is still in
+// the row, and otherwise the first page of it. A project whose pages have all
+// been deleted shows none, and that is an answer rather than a gap
+function curPage(state, owner){
+  const ow = owner || activeOwner;
+  const row = pageRow(state, ow);   // and the hold ends in there when it is done
+  if (!row.length) return null;
+  const want = readPageId(ow);
+  return row.find(p => p.id === want) || row[0];
+}
+// only a page that says it is blank hides the board: an unknown kind from a
+// newer board still shows what this one knows how to show
+function onBoardPage(state?){
+  const st = state || lastState;
+  if (!st || !st.pages) return true;   // an older board has no pages; this is the board
+  const p = curPage(st, activeOwner);
+  return !!p && p.kind !== "blank";
+}
+// whether the board's own keys are live: a blank page has no cards to walk,
+// and the confirmation window owns the keyboard while it is up
+function boardKeysLive(){ return !pageWarn && !pageMenu && !setOpen && !homeOpen && onBoardPage(); }
+
+async function addPage(){
+  if (!ownerReady || draft || activeOwner === DRAFT || pageBusy) return;
+  pageBusy = true;
+  const ow = activeOwner;
+  try {
+    const r = await fetch("/pages/new?owner=" + encodeURIComponent(ow), { method: "POST" })
+      .then(x => x.json()).catch(() => null);
+    if (!r || !r.id) return;
+    // the revision the page landed at: readings below it are older than the
+    // page, readings at or above it settle whether it is still there. A board
+    // that names no revision leaves -1, which the first reading clears
+    pageHold = { owner: ow, id: r.id, rev: Number.isFinite(r.rev) ? r.rev : -1 };
+    writePageId(ow, r.id);      // the new page is the one being looked at at once
+    if (lastState) apply(lastState);
+    await poll();
+  } finally {
+    pageBusy = false;
+  }
+}
+
+// the page goes; what to look at afterwards is decided here rather than left
+// to the fallback, so removing the page you are on lands you on its neighbour
+// instead of always on the first one
+async function dropPage(pid){
+  if (pageBusy) return false;
+  pageBusy = true;
+  const ow = activeOwner;
+  try {
+    const row = pageRow(lastState, ow);
+    const at = row.findIndex(p => p.id === pid);
+    const wasOn = curPage(lastState, ow)?.id === pid;
+    const r = await fetch("/pages/del?owner=" + encodeURIComponent(ow) +
+        "&id=" + encodeURIComponent(pid), { method: "POST" })
+      .then(x => x.json()).catch(() => null);
+    if (!r || !r.ok) return false;
+    if (pageHold && pageHold.owner === ow && pageHold.id === pid) pageHold = null;
+    if (wasOn){
+      // the one after it takes over; the one before it when it was last in the
+      // row; nothing at all when it was the only one
+      const left = row.filter(p => p.id !== pid);
+      const next = left[Math.min(Math.max(at, 0), left.length - 1)];
+      writePageId(ow, next ? next.id : null);
+    }
+    if (lastState) apply(lastState);
+    await poll();
+    return true;
+  } finally {
+    pageBusy = false;
+  }
+}
+
+function setPage(pid){
+  if (!ownerReady || draft || activeOwner === DRAFT) return;
+  if (!pageRow(lastState, activeOwner).some(p => p.id === pid)) return;
+  shutPageMenu();
+  writePageId(activeOwner, pid);
+  if (lastState) apply(lastState);
+}
+
+// ---- the menu one dot opens ------------------------------------------------
+function shutPageMenu(){
+  if (!pageMenu) return;
+  const back = pageMenu.dot;
+  pageMenu = null;
+  document.getElementById("pagemenu").classList.remove("on");
+  if (back && back.isConnected && document.activeElement &&
+      document.activeElement.closest && document.activeElement.closest("#pagemenu")) back.focus();
+}
+function openPageMenu(pid, x, y, dot){
+  shutPageMenu();
+  const menu = document.getElementById("pagemenu");
+  menu.textContent = "";
+  const item = h("button", "pagemenuitem", "Delete page");
+  item.type = "button";
+  item.setAttribute("role", "menuitem");
+  item.addEventListener("click", () => {
+    const from = pageMenu && pageMenu.dot;
+    shutPageMenu();
+    openPageWarn(pid, from);
+  });
+  menu.appendChild(item);
+  menu.classList.add("on");
+  pageMenu = { pid, dot: dot || null };
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.max(6, Math.min(x, innerWidth - r.width - 6)) + "px";
+  menu.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 6)) + "px";
+  item.focus();
+}
+
+// ---- the window a deletion goes through ------------------------------------
+function openPageWarn(pid, from){
+  if (!pageRow(lastState, activeOwner).some(p => p.id === pid)) return;
+  pageWarn = { pid, owner: activeOwner,
+               from: from || (document.activeElement !== document.body ? document.activeElement : null) };
+  document.body.classList.add("pagewarn");
+  document.getElementById("pagewarnno").focus();
+}
+// cancelling and confirming both end here; nothing is changed on the way out
+function shutPageWarn(){
+  if (!pageWarn) return;
+  const back = pageWarn.from;
+  pageWarn = null;
+  document.body.classList.remove("pagewarn");
+  if (back && back.isConnected && typeof back.focus === "function") back.focus();
+  else document.querySelector("#pagepill .pageadd")?.focus();
+}
+document.getElementById("pagewarnno").addEventListener("click", () => shutPageWarn());
+document.getElementById("pagewarnyes").addEventListener("click", async () => {
+  const pid = pageWarn && pageWarn.pid;
+  shutPageWarn();
+  if (pid) await dropPage(pid);
+});
+// the keys while it is up: Escape is cancel, and Tab cannot leave the two
+// buttons, so the keyboard cannot wander into a board nobody can see
+document.getElementById("pagewarn").addEventListener("keydown", e => {
+  if (e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); shutPageWarn(); return; }
+  if (e.key !== "Tab") return;
+  const stops = [document.getElementById("pagewarnno"), document.getElementById("pagewarnyes")];
+  const at = stops.indexOf(document.activeElement as HTMLElement);
+  e.preventDefault();
+  stops[(at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
+});
+
+// Escape shuts the menu wherever the keys happen to be; capture, so nothing
+// else on the board answers it first
+addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !pageMenu) return;
+  e.preventDefault(); e.stopPropagation();
+  shutPageMenu();
+}, true);
+// a press anywhere else shuts it, and so does the window moving under it
+addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+  if (!pageMenu) return;
+  if (e.target.closest && e.target.closest("#pagemenu")) return;
+  shutPageMenu();
+}, true);
+addEventListener("resize", () => shutPageMenu());
+addEventListener("blur", () => shutPageMenu());
+
+// ---- drawing the pill ------------------------------------------------------
+// what the row held on the last draw, so a page that has just joined it can be
+// told from one that was already there. Keyed by project: switching projects
+// swaps the whole row at once and that is not something arriving
+let pageDrawn = { owner: null, ids: [] };
+const gentleMotion = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+// a mark that grows in: it is put on the page with no width and no ink, and
+// handed back its own size on the next frame, so the pill widens under it
+// instead of arriving already wide. Two frames, because the collapsed state has
+// to be painted before the transition to the open one can start
+function growDot(dot){
+  if (!gentleMotion()) return;   // no width to interpolate and nothing to fade
+  dot.classList.add("fresh");
+  requestAnimationFrame(() => requestAnimationFrame(() => dot.classList.remove("fresh")));
+}
+
+// what a mark says it is: its kind, and where it stands in the row. The place
+// moves when a page before it goes, so it is written from the row every time
+// rather than baked in when the mark is made
+function pageLabel(p, i, total){
+  return (p.kind === "blank" ? "Blank page " : "Board page ") + (i + 1) + " of " + total;
+}
+function labelDot(dot, p, i, total){
+  const said = pageLabel(p, i, total);
+  if (dot.getAttribute("aria-label") === said) return;
+  dot.setAttribute("aria-label", said);
+  dot.dataset.tip = (p.kind === "blank" ? "Blank Page " : "Board Page ") + (i + 1);
+}
+
+function pageDot(p, i, total){
+  const dot = h("button", "pdot");
+  dot.type = "button";
+  dot.dataset.page = p.id;
+  labelDot(dot, p, i, total);
+  dot.addEventListener("click", () => setPage(p.id));
+  dot.addEventListener("contextmenu", e => {
+    e.preventDefault(); e.stopPropagation();
+    openPageMenu(p.id, e.clientX, e.clientY, dot);
+  });
+  // the keyboard's way to the same menu: the menu key, and the shift F10 every
+  // desktop browser maps to it
+  dot.addEventListener("keydown", e => {
+    if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+    e.preventDefault();
+    const r = dot.getBoundingClientRect();
+    openPageMenu(p.id, r.left, r.top, dot);
+  });
+  return dot;
+}
+
+function renderPages(state){
+  if (!FOCUS) return;
+  const pill = document.getElementById("pagepill");
+  if (!pill) return;
+  // no pill on the new-project landing, and none before the board has said
+  // which projects there are
+  const away = !ownerReady || !!draft || activeOwner === DRAFT;
+  pill.classList.toggle("off", away);
+  if (away){
+    shutPageMenu(); shutPageWarn();
+    document.body.classList.remove("pageblank");
+    return;
+  }
+  const row = pageRow(state, activeOwner);
+  const cur = curPage(state, activeOwner);
+  // a page removed in another window takes its menu and its question with it
+  if (pageMenu && !row.some(p => p.id === pageMenu.pid)) shutPageMenu();
+  if (pageWarn && (pageWarn.owner !== activeOwner || !row.some(p => p.id === pageWarn.pid)))
+    shutPageWarn();
+  const blank = !onBoardPage(state);
+  if (blank && editMode) setEditMode(false);   // there is no board here to arrange
+  document.body.classList.toggle("pageblank", blank);
+  // the plus is made once and never again. It is the leftmost thing in the
+  // pill and the only one that is always there, so rebuilding it with the row
+  // would take the keys off it every time a page is added: press it twice and
+  // the second press would land on a button that had already been replaced
+  let add = pill.querySelector<HTMLButtonElement>(".pageadd");
+  if (!add){
+    // no text in it: the cross is painted by the stylesheet, centred on the
+    // button's own box rather than sitting on a font's baseline
+    add = h("button", "pageadd");
+    add.type = "button";
+    add.setAttribute("aria-label", "New page in this project");
+    add.dataset.tip = "New Page";
+    add.addEventListener("click", addPage);
+    pill.appendChild(add);
+  }
+  const sig = activeOwner + "|" + row.map(p => p.id + ":" + (p.kind || "")).join(",");
+  if (pill.dataset.sig !== sig){
+    pill.dataset.sig = sig;
+    // only a row this project was already showing can have gained a page; a
+    // first draw and a project switch both put their marks down as they are
+    const had = pageDrawn.owner === activeOwner ? pageDrawn.ids : null;
+    // the row is reconciled by page, not rebuilt. A mark whose page is still
+    // there is the same element afterwards: it keeps the keys if it had them,
+    // and it is never taken out and put back, because a focused element that
+    // is re-inserted is a focused element no longer. Only a page that has gone
+    // takes its mark with it, and only a page that has arrived is made and
+    // grown in. This matters on a poll: a page added or deleted in another
+    // window arrives here as a row change like any other
+    const alive = new Map([...pill.querySelectorAll(".pdot")].map(d => [d.dataset.page, d]));
+    for (const [id, node] of alive){
+      if (row.some(p => p.id === id)) continue;
+      node.remove();
+      alive.delete(id);
+    }
+    let mark = null;   // the mark the next one goes after; the plus for the first
+    row.forEach((p, i) => {
+      let dot = alive.get(p.id);
+      if (dot) labelDot(dot, p, i, row.length);
+      else {
+        dot = pageDot(p, i, row.length);
+        if (had && !had.includes(p.id)) growDot(dot);
+      }
+      const want = mark ? mark.nextSibling : add.nextSibling;
+      if (want !== dot) pill.insertBefore(dot, want);   // never moves one already in place
+      mark = dot;
+    });
+    pageDrawn = { owner: activeOwner, ids: row.map(p => p.id) };
+  }
+  // the mark of the page being looked at is written on its own, so switching
+  // pages never rebuilds the row under the dot that was just pressed
+  for (const dot of pill.querySelectorAll(".pdot")){
+    const on = !!cur && dot.dataset.page === cur.id;
+    dot.classList.toggle("on", on);
+    if (on) dot.setAttribute("aria-current", "page");
+    else dot.removeAttribute("aria-current");
+  }
+  seatPagePill();
+}
+
+// Where the pill sits. Its seat is 8px inside the foot of the app the window is
+// actually showing: the stage's own foot when the window is tall enough to hold
+// the whole of it, the window's foot when it is not. If that seat would land on
+// the card or on the rail under it, the pill steps up to sit clear above
+// whichever of them reaches lowest, so it never covers either.
+function seatPagePill(){
+  if (!FOCUS) return;
+  const pill = document.getElementById("pagepill");
+  if (!pill || pill.classList.contains("off") || getComputedStyle(pill).display === "none") return;
+  const stage = document.getElementById("stage");
+  const gap = 8;
+  const own = pill.getBoundingClientRect();
+  // the foot of the app the window is actually showing: the stage's own foot
+  // while the window is tall enough to hold all of it, and the window's foot
+  // when it is not
+  const foot = stage ? Math.min(stage.getBoundingClientRect().bottom, innerHeight) : innerHeight;
+  const seat = Math.max(gap, innerHeight - foot + gap);
+  let bottom = seat;
+  const topAt = b => innerHeight - b - own.height;
+  const rest = topAt(seat);
+  // The one thing the switcher steps over is the rail, the thin track under the
+  // card. It is a strip, so stepping over it costs a few pixels and leaves it
+  // whole. Nothing large is ever stepped over: a region the size of the card is
+  // held out of the switcher's way instead, below, because hopping the height
+  // of a card is how the switcher used to end up at the top of the screen.
+  const rail = document.getElementById("rail");
+  if (rail){
+    const r = rail.getBoundingClientRect();
+    if (r.height <= 2 * own.height &&        // a footer strip, not a region
+        r.bottom > rest && r.top < rest + own.height &&
+        r.right > own.left && r.left < own.right)
+      bottom = Math.max(bottom, innerHeight - r.top + gap);
+  }
+  // the invariant behind all of it, kept whatever the measurements say: the
+  // foot of a workspace is never near its top, so the switcher never leaves the
+  // lower half of the window
+  if (topAt(bottom) < innerHeight / 2) bottom = seat;
+  if (pill.style.bottom !== bottom + "px") pill.style.bottom = bottom + "px";
+  reserveFootRoom(topAt(bottom) - gap);
+}
+
+// The room the switcher keeps for itself. The card is the one region that can
+// reach the foot of a short window, so the card is what gives the room back: it
+// is held to a height that ends above the switcher, and its reply pane scrolls
+// inside whatever height that leaves. In any window tall enough to hold the
+// whole board this asks for more height than the card has and nothing moves at
+// all, so the board only ever gives up room it does not have.
+function reserveFootRoom(floor){
+  const card = document.querySelector("main");
+  if (!card) return;
+  // floor and the card top are screen pixels; the card lives in the scaled
+  // stage, so its max-height is a stage-local number and the screen gap has to
+  // be divided by the stage scale before it is written back
+  const room = Math.max(MIN_CARD_H, Math.round((floor - card.getBoundingClientRect().top) / stageScale));
+  if (card.style.maxHeight !== room + "px") card.style.maxHeight = room + "px";
+}
+const MIN_CARD_H = 160;   // a card is never squeezed past being a card
+// leaving or entering fullscreen resizes the window, but the event that says so
+// first is this one, and on some paths it is the only one: the switcher is
+// re-seated on both so the foot is never a frame behind the window
+addEventListener("fullscreenchange", () => { fitStage(); seatPagePill(); });
+
+// a press anywhere on the large card, or the keyboard's focus landing in it,
+// selects the card on screen where it stands, and reads it. the page is
+// listened to, first, before anything on it can stop the press. in edit mode a
+// press is a drag
+{
+  const frame = document.querySelector("main");
+  const inCard = e => !editMode && (e.target === frame || !!e.target.closest?.("#sections"));
+  for (const type of ["pointerdown", "focusin"])
+    document.addEventListener(type, e => { if (inCard(e) && selectedId) useCard(selectedId); }, true);
+}
+// a double click on the bare board, the paper beside and below the panels,
+// lowers the card on screen: it lets go of the caret, loses its drop shadow and
+// stays, browsed. one click there does nothing. a click on a panel, the ticket
+// list, a button or the card itself is not a click on the paper
+document.addEventListener("dblclick", e => {
+  if (e.button || editMode || homeOpen) return;
+  const t = e.target;
+  if (t === document.getElementById("stage") || t === document.body || t === document.documentElement) lowerShown();
+}, true);
+// the house leaves the board for the home page the way another tab does: the
+// card on screen is no longer selected, so coming back through a tab shows it
+// browsed, and a reply that landed meanwhile waits until the reader selects it
+document.getElementById("homeico")?.addEventListener("click", () => unselectShown());
+
+// browsing: the card on screen was reached without being chosen, by the arrow
+// keys, a tab switch, a load or a fallback pick. selectedId still names it, so
+// every key that acts on the card acts on it, but it is not selected: nothing
+// on it counts as read. a click on its ticket or into it, or Enter, selects it;
+// Escape puts it back. the card stands raised either way (see lowerShown in
+// card-logic.js), and every showing or choosing of a card comes through here,
+// so each one raises a card a double click had lowered
+function setBrowsing(on){
+  browsing = on;
+  document.body.classList.toggle("browsing", on);
+  setLowered(false);
+}
+
+// a click on a ticket, a chip or an outline entry, the caret carried along by
+// a step, a new card: the card is shown and selected, and so read. opts.browse
+// shows it without selecting it (browse, below). the hop a close or a snooze
+// makes to the next card shows it browsed, since the board picked that card
+// and the reader did not
+// a card wears the typing editor once it has been shown: every row is attached
+// held (makeBox), so loading the board puts no editor on the thousand cards
+// nobody has looked at. the card on show is given its editor in the same turn
+// it is shown, before it is drawn, as the phone's rows are (wearEditor in
+// m.html), and keeps it, so going back to a card costs nothing. the phone takes
+// a card's editor off again as it leaves reach; the Mac has the room to keep the
+// few a sitting opens
+function wearShownEditor(){
+  const el = selectedId && els[selectedId];
+  if (!el) return;
+  const was = el.field.formatted();
+  if (el.field.want(true) && !was) el.tick();
+}
+function select(id, opts?){
+  if (!els[id]) return;
+  const chosen = !opts?.browse && !opts?.hop;
+  cancelAutoNext();
+  cardTabAfresh(els[id]);
+  if (hist && hist.id !== id) histExit(hist.id);   // every card opens on its live reply
+  selectedId = id; shownId = id; localStorage.setItem("selbox", id);
+  setBrowsing(!chosen);
+  if (chosen) markSeen(id);
+  const b = lastState?.boxes.find(x => x.id === id);
+  if (b) lastSel[b.owner] = id;
+  // a chosen card is read now, so its tab drops its bold on the click, not up
+  // to a poll later. the bar itself is only rebuilt when its lanes change
+  if (lastState) renderTabs(lastState);
+  for (const k of Object.keys(els)){
+    els[k].box.classList.toggle("sel", k === id);
+    els[k].toc.classList.toggle("t-sel", k === id);
+  }
+  wearShownEditor();
+  openAtHead(els[id]);
+  // the card is laid out again now that it wears .sel. a draft it kept while it
+  // was hidden may carry a stale inline height, since the guarded autosize
+  // skips the write on a display:none card, so re-measure the composer once
+  // here. this reflects a draft that also grew while hidden, an upload that
+  // landed on it, without waiting for a keystroke. the tick guards itself, so a
+  // card whose row has no field is a no-op.
+  if (els[id].tick) els[id].tick();
+  syncDesktopHistoryAvailability(id);
+  // the ticket rows re-render on the poll, up to a second later; the selection
+  // shadow must move the instant of the click, so flip the class directly,
+  // and bring the chosen row into the panel's view in the same breath
+  for (const r of document.querySelectorAll("#tiklist .trow")){
+    r.classList.toggle("on", r.dataset.id === id);
+    if (chosen && r.dataset.id === id && r.classList.contains("yours")) r.classList.add("seen");
+  }
+  document.querySelector("#tiklist .trow.on")?.scrollIntoView({ block: "nearest" });
+  if (chosen && opts?.focus) els[id].ta.focus({ preventScroll: true });
+  updatePwd();
+  scrollTo({ top: 0, behavior: "instant" });
+  // a card switch is a new answer of a new length in the same room, so the phase
+  // the last card's snap set means nothing here. once now and once on the next
+  // frame, since the card was display:none until the line above
+  snapCard();
+  requestAnimationFrame(snapCard);
+  magicSync();   // this card's magic box, or none, in place of the last card's
+}
+// the arrow keys and a tab switch: the card is shown and its ticket marked,
+// and nothing is selected or read. the card already on screen and selected
+// stays so: a lane of one card, or a tab's own key, has nowhere else to go
+function browse(id){
+  if (id === shownId && !browsing) return;
+  select(id, { browse: true });
+}
+// the browsed card on screen becomes the selected one where it stands: nothing
+// on it moves, it stands raised again if a double click had lowered it, and it
+// counts as read. while the home page is up the board is not on screen, so
+// nothing on it is selected
+function chooseShown(){
+  const id = selectedId;
+  if (homeOpen || !browsing || !id || !els[id]) return;
+  setBrowsing(false);
+  markSeen(id);
+  if (lastState) renderTabs(lastState);
+  for (const r of document.querySelectorAll("#tiklist .trow"))
+    if (r.dataset.id === id && r.classList.contains("yours")) r.classList.add("seen");
+}
+
+// Escape with nothing being typed: the card stays on screen, browsed, and still
+// raised. whatever held the focus inside it lets go, so the Enter that selects
+// it again is never a press on one of its buttons
+function unselectShown(){
+  const id = selectedId;
+  if (browsing || !id || !els[id]) return;
+  setBrowsing(true);
+  const held = document.activeElement;
+  if (held && held !== document.body && document.querySelector("main")?.contains(held)) held.blur();
+}
+
+// the reader is in this card's composer, by a click, the caret landing there
+// or a key typed: the card on screen is selected if it was only browsed, and
+// the card counts as read
+function useCard(id){
+  if (homeOpen) return;   // nor read, while the home page covers the board
+  if (id === selectedId) chooseShown();
+  markSeen(id);
+}
+
+function updatePwd(st?){
+  st = st || lastState;
+  if (!FOCUS || !st) return;
+  // no selection (an empty lane): the active tab's own folder, never the global default
+  const owner = st.boxes.find(x => x.id === selectedId)?.owner
+             || (activeOwner !== DRAFT ? activeOwner : null);
+  const dir = (st.pwds || {})[owner] || st.pwd || "";
+  const p = document.getElementById("pwdline");
+  if (p.textContent !== dir) p.textContent = dir;
+}
+
+// the lanes the bar is showing, which is what the keys walk and what counts as
+// a neighbour: a closed tab is simply not among them
+function rowsOf(state){
+  return allRowsOf(state).filter(ow => !tabClosed(ow, state));
+}
+
+function nav(dx, dy, opts?){
+  if (!FOCUS || !lastState) return;
+  const st = lastState;
+  const cur = st.boxes.find(b => b.id === selectedId) || st.boxes[0];
+  if (!cur) return;
+  if (dy){
+    const owners = rowsOf(st);
+    const oi = Math.min(Math.max(owners.indexOf(activeOwner) + dy, 0), owners.length - 1);
+    if (owners[oi] !== activeOwner) setTab(owners[oi]);
+  } else if (dx){
+    const pool = viewPool(st);
+    if (!pool.length) return;
+    const i = pool.findIndex(b => b.id === selectedId);
+    const pick = pool[(i + dx + pool.length) % pool.length];
+    // a step that carries the caret into the next card's composer selects that
+    // card, since the caret there is using it; a plain arrow only browses
+    if (pick && opts?.focus) select(pick.id, opts);
+    else if (pick) browse(pick.id);
+  }
+}
+
+// keep a valid selection within the active project: fall back when the
+// selected box is gone, unset, or belongs to another tab
+function applySelection(state){
+  if (!FOCUS || !state.boxes.length || draft) return;   // a choosing tab holds no card
+  const pool = state.boxes.filter(b => b.owner === activeOwner);
+  if (!pool.length){ deselect(); updatePwd(state); return; }   // an empty lane shows plain paper, never another lane's card
+  if (!selectedId || !pool.some(b => b.id === selectedId)){
+    // prefer a card from the tab being looked at, and only fall back to the
+    // whole lane if that tab is empty, so the pick is never a deferred card
+    // while the doing tab is open
+    const inView = viewPool(state);
+    const pick = inView.find(awaitsYou)
+              || inView.find(b => !b.done && !b.parked)
+              || inView[0]
+              || pool.find(awaitsYou)
+              || pool.find(b => !b.done && !b.parked)
+              || pool[0];
+    selectedId = pick.id; localStorage.setItem("selbox", selectedId);
+  }
+  if (hist && hist.id !== selectedId) histExit(hist.id);   // selection moved without select()
+  const moved = shownId !== selectedId;
+  for (const k of Object.keys(els)) els[k].box.classList.toggle("sel", k === selectedId);
+  wearShownEditor();
+  openAtHead(els[selectedId]);
+  syncDesktopHistoryAvailability(selectedId);
+  updatePwd(state);
+  // a selection that arrived without going through select(), which is the first
+  // load and any fallback pick, still lands on a card that was display:none a
+  // moment ago and has never been measured. nobody chose it, so it is shown
+  // browsed, and nothing on it is read until the reader selects it
+  if (moved){ shownId = selectedId; setBrowsing(true); requestAnimationFrame(snapCard); }
+}
+
+function statusOf(b){
+  if (b.bucket === "meta") return b.owner === "facilitator" ? "toolmeta" : "triagemeta";
+  // the left-tab group comes from the one state too: done -> Done, parked ->
+  // Later, everything live -> Now
+  const s = cardState(b);
+  return s === "done" ? "done" : s === "parked" ? "later" : "now";
+}
+
+// ---- the two message panels -------------------------------------------------
+// the panel of messages the answer was given, over the answer, and the panel of
+// messages sent and not answered yet, at the card's foot, are one panel, built,
+// cut, opened and filled in card-logic.js for this page and the phone alike, and
+// so is the page turn that takes the one up to the other when an answer lands.
+// what the desktop tells them: the panel over the answer taking or giving back
+// its room re-snaps the answer's lines against it (the sent panel's own word is
+// sentRoom, below, which only writes its band again), and a new answer held back while the
+// reader was busy is shown by asking the board again
+answeredRoomChanged = snapCard;
+turnAgain = () => poll();
+
+// the chevron the top-bar history buttons draw, the phone page's same path and
+// dimensions
+const CHEV_PATH = '<path d="M1 5.5 5.5 1.5 10 5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
+function historyChevronSVG(){
+  return '<svg class="histchev" width="11" height="7" viewBox="0 0 11 7"' +
+         ' fill="none" aria-hidden="true">' + CHEV_PATH + "</svg>";
+}
+
+// the sent panel's room on one card: the band the answer is cut to is written
+// again, for a change in the seat the band's watch would not see. the answer
+// is not snapped again: the snap leaves the sent bubbles' seat out, so nothing
+// they do moves the answer
+function sentRoom(el){
+  if (el.bandWrite) el.bandWrite();
+}
+
+// true when a live selection touches el. intersectsNode catches a cross-boundary
+// pick whose commonAncestorContainer sits outside el; collapsed/empty give false.
+function boxHasSelection(el){
+  const sel = getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
+  for (let i = 0; i < sel.rangeCount; i++){
+    const r = sel.getRangeAt(i);
+    if (!r.collapsed && r.intersectsNode(el)) return true;
+  }
+  return false;
+}
+
+// ---- the fade, the snap and the title's air --------------------------------
+// three passes that hold one number between them, and they are the fragile part
+// of the card. the mock ran them over three fixed panes with one fixed answer
+// and no box until a send; here the answer, the card's furniture and the message
+// count all vary, and every difference below is written down where it is made.
+
+// the strip of the answer that stands below its room, measured off the wrapper
+// and written in whole pixels. it is the one thing both passes below need, so it
+// is worked out once here: the line the ramp is cut on and the line the snap
+// counts to are the same line by construction.
+// the wrapper and not the box: the box does not exist until the first send, and
+// the typing bar under it stands in the same place, so the wrapper's top edge is
+// the one edge that is there from the first frame.
+// whole pixels, and that is not tidiness. this band becomes a gradient stop in
+// the middle of the answer, and chrome does not paint a stop asked for at a
+// fraction of a pixel where it was asked; at every whole number it does. the
+// rounding spends at most half a pixel of the clear air over the box, and the
+// snap reads the same rounded number, so the answer's last line keeps its phase
+// to the pixel
+// skip is a depth at the wrapper's head left out of the band: the seat of the
+// sent bubbles, which the snap below does not count. scale: the screen's pixels
+// to the answer's own, for the band the ramp is cut to (watchBand): the edges
+// are read on screen and the mask counts in the answer's pixels, so on a stage
+// drawn smaller the band read unscaled came short of the foot, by more the
+// taller the row, and the answer ran on at full ink into the row's line
+function boxBand(reply, wrap, skip = 0, scale = 1){
+  const clear = parseFloat(getComputedStyle(reply).marginBottom) || 0;
+  const b = (reply.getBoundingClientRect().bottom -
+             (wrap.getBoundingClientRect().top + skip)) / scale + clear;
+  return Math.max(0, Math.round(b));
+}
+
+// the ramp's own top edge, written on the answer as --boxband. a ResizeObserver
+// and not a timer or a hook on each send: it delivers after layout and before
+// paint on every frame the wrapper's height changes, a sent panel arriving or
+// leaving, the row growing, a window resize, so the ramp's top edge and the
+// panel's top edge are the same line on every frame rather than one frame
+// behind it
+function watchBand(el){
+  // --boxband is what the sent panel and the row the reader types on cover at the
+  // foot of the answer: the depth the answer's own ramp is cut to. it is written
+  // on the CARD and the answer inherits it, so every rule that reads --boxband
+  // reads the number it always read.
+  // while a sent bubble opens or is cut back the band follows it on every frame
+  // (sentBand in card-logic.js), so the fade rides the bubble's top edge and
+  // does not jump once it stops; a band that has not changed is not written again
+  const write = () => {
+    const band = sentBand(el, boxBand(el.replyview, el.pendwrap, 0, stageScale || 1));
+    if (band === el.bandAt) return;
+    el.bandAt = band;
+    el.box.style.setProperty("--boxband", band + "px");
+  };
+  el.bandWrite = write;
+  if (window.ResizeObserver){
+    const ro = new ResizeObserver(write);
+    ro.observe(el.pendwrap);
+    ro.observe(el.replyview);
+    // the card's own room changes with the window and with the card's furniture
+    // above the body, neither of which has to touch the two above
+    if (el.replyview.parentElement) ro.observe(el.replyview.parentElement);
+  }
+  write();
+}
+
+// how much of a scroller has gone up out of sight, written back on it as
+// --upband, which is the depth the ramp at its top edge is cut to. two of them
+// wear it: the answer, which dissolves under the title, and the row the reader types in,
+// which dissolves under the bar's hairline.
+// capped at the ramp's own depth, except on the typing row where the matching
+// clear strip is added to that cap. both are read off --replyfade and --replyair
+// on the element rather than typed here, so a change in the sheet is followed
+// without a second number to keep in step. the reads are kept on the node once
+// they land: the two depths are constants in the sheet, and a getComputedStyle
+// on every scroll event would be a style recalc per frame for numbers that never
+// change. only numbers are kept, though, and never an empty read: the values are
+// written on the selected card and a card is built before it is selected, so the
+// first read on a fresh card comes back with nothing and has to be taken again.
+// whole pixels, for the reason boxBand is in whole pixels: this becomes a
+// gradient stop, and chrome paints a stop asked for at a whole number where it
+// was asked. it also means the property is only written on the pixels of scroll
+// that change it, and none at all once the cap is reached, so a long scroll
+// costs one number read and nothing written.
+// nothing here can move ink: it feeds a mask, and a mask changes what is
+// painted, never what is measured
+function riseBand(node){
+  if (!node._fade || node._air == null){
+    const cs = getComputedStyle(node);
+    const fade = parseFloat(cs.getPropertyValue("--replyfade")) || 0;
+    if (fade){
+      node._fade = fade;
+      node._air = node.tagName === "TEXTAREA" ? parseFloat(cs.getPropertyValue("--replyair")) || 0 : 0;
+    }
+  }
+  const up = Math.min(Math.round(node.scrollTop), (node._fade || 0) + (node._air || 0));
+  if (up === node._up) return;
+  node._up = up;
+  node.style.setProperty("--upband", up + "px");
+  // and the mark the typing row's mask is hung on, so that row carries no mask
+  // at all while nothing has gone up out of sight. the answer does not read it:
+  // its mask is there for the ramp at its foot whatever the scroll is doing
+  node.classList.toggle("upfade", up > 0);
+}
+
+// armed on the scroll itself, passive, since the only thing it does is read a
+// number the scroll has already settled and hand it to a gradient. once at the
+// start too, so a card built with its answer already part way down opens with
+// the right band rather than the wrong one until the first wheel
+function watchRise(node){
+  node.addEventListener("scroll", () => riseBand(node), { passive: true });
+  riseBand(node);
+}
+
+// the same two bands for each section of the ticket list: how far the section
+// has scrolled, --upband, and how far it still can, --downband, in whole pixels
+// and capped at --listfade, the depth of the ramp. a section at the top of its
+// scroll wears no band at the top, one at its end none at the foot, and one that
+// fits none at all. a number is only written when it changes. the bands are
+// read again when the rows are rebuilt and when a section changes size, since
+// either moves how far it can scroll without a scroll event. this feeds a mask
+// and nothing else, so it changes what is painted and never what is measured
+function tickBands(pane){
+  if (!pane._fade) pane._fade = parseFloat(getComputedStyle(pane).getPropertyValue("--listfade")) || 0;
+  const up = Math.min(Math.round(pane.scrollTop), pane._fade);
+  const down = Math.min(Math.max(0, Math.round(pane.scrollHeight - pane.clientHeight - pane.scrollTop)), pane._fade);
+  if (up !== pane._up){ pane._up = up; pane.style.setProperty("--upband", up + "px"); }
+  if (down !== pane._down){ pane._down = down; pane.style.setProperty("--downband", down + "px"); }
+}
+for (const pane of document.querySelectorAll(".tikpane")){
+  const read = () => tickBands(pane);
+  pane.addEventListener("scroll", read, { passive: true });
+  new MutationObserver(read).observe(pane, { childList: true });
+  if (window.ResizeObserver) new ResizeObserver(read).observe(pane);
+  read();
+}
+
+// the ticket list is as tall as the section on show needs, up to the most the
+// holder leaves it (the stylesheet shrinks it to that, and the section scrolls
+// there). the need is the section's own padding and rows, read from the rows'
+// computed heights and not from a scroll height, which never reads below the
+// list's present height. it is written as --tik-fit and the list takes it at
+// once: no height animation, and the rows keep their own glide. it is read again
+// whenever a section is drawn or shown and when the holder is sized
+function fitTicketList(){
+  const list = document.getElementById("tiklist");
+  const pane = list && list.querySelector('.tikpane[data-view="' + curView() + '"]');
+  if (!pane) return;
+  const cs = getComputedStyle(pane), rows = pane.children, first = rows[0];
+  let need = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  if (first){
+    // the rows share one height, so one read stands for all of them
+    need += rows.length * parseFloat(getComputedStyle(first).height) + (rows.length - 1) * (parseFloat(cs.rowGap) || 0);
+  }
+  const fit = Math.ceil(need) + "px";
+  if (list.style.getPropertyValue("--tik-fit") !== fit) list.style.setProperty("--tik-fit", fit);
+}
+if (window.ResizeObserver && document.getElementById("tickets")) new ResizeObserver(fitTicketList).observe(document.getElementById("tickets"));
+
+// every answer must end evenly against its box: the answer's room snaps down to
+// a whole number of its own text lines, so the last visible line always sits at
+// the same depth of the fade band. that snap is the whole reason the fade reads
+// clean: it stands the line the ramp is cut on on a whole line of type, so a
+// whole line's ink always lies inside the ramp and always dissolves to nothing.
+// the room's foot is the band and not the answer's own bottom edge, because on
+// this card the box is laid over the answer: the room runs from the answer's
+// first line down to the 3.5px of clear air above the box's top edge, and that
+// 3.5 is the answer's own margin-bottom read off the sheet rather than typed in
+// here, so the two feet are one measure by construction.
+// the remainder is spent as a margin at the top of the answer, and as the NEARER
+// whole line rather than always the next one down, so the move is at most half a
+// line and the air under the title is disturbed as little as the parity allows.
+// the answer's own foot is no help: the cut is the box's top edge less the clear
+// air, the box is pinned to the card's floor, and the answer scrolls from its own
+// first line, so a margin at the foot moves neither of those.
+//
+// three differences from the mock, and all three are the real board being
+// variable where the sheet was fixed.
+// the mock walks every .reply on its page. here that is 259 answers, all but one
+// of them inside a card that is display:none, whose every rect reads zero. so
+// this walks the one card on screen, which is also the only one whose numbers
+// mean anything.
+// the mock has four moments to run at, because nothing else on its page can
+// change. here the answer's room also changes when the reader switches cards and
+// when a new reply lands, so those call it too. the sent bubbles at the foot are
+// left out of the room altogether, so nothing they do calls it. the panel over
+// the answer open or running does not let it run: re-snapping mid fold would
+// slide the answer's lines under the reader while the panel moves, and a panel
+// cut back returns to the height it was snapped against
+function snapCard(){
+  if (!FOCUS) return;
+  const el = els[selectedId];
+  if (!el || !el.box.classList.contains("sel")) return;
+  // the title is fitted to its two lines first (fitTitle, card-logic.js), since
+  // the head it stands in is part of the room measured below
+  fitTitle(el.titleEl);
+  // the sent bubbles at the foot are not counted at all: the answer is snapped
+  // against the bar under them as though their seat stood empty, so a send, a
+  // merge or a bubble opened never moves it (the owner's word:
+  // the answer is a thing of its own, and nothing the
+  // bubbles do is a reason for it to move). the fade at its foot still ends
+  // on the bubbles' top edge (--boxband), which is a mask and moves no ink
+  const seat = el.sentwrap ? el.sentwrap.getBoundingClientRect().height : 0;
+  // the panel of answered messages above the answer: while it stands open, or
+  // moves, the answer keeps the
+  // phase it was snapped to with the panel cut, so opening moves the answer
+  // down by the panel's growth on the panel's own curve and nothing more, and
+  // cutting it back always brings the answer back to the same line. the panel
+  // says so itself once its run has landed
+  const answ = el.answ;
+  if (answ && (answ.classList.contains("open") || answ.classList.contains("motion"))) return;
+  // the snap reads the answer at its own top, the state every gap is measured in.
+  // a card scrolled down is left as it stands: the line grid it was snapped to at
+  // the top rides with the scroll, so re-snapping against the scrolled lines would
+  // only slide the visible line by the difference between two viewport measurements
+  if (el.replyview && el.replyview.scrollTop > 1) return;
+  const r = el.reply;            // the answer prose, a block inside the scroller
+  const view = el.replyview;     // the scroller that owns the scroll and the fades
+  const head = el.box.querySelector(".head");
+  // the title's slide is undone before a single measurement is taken, so every
+  // run reads the sheet's own head and not the head the last run left
+  head.style.paddingTop = "";
+  el.titleEl.style.marginBottom = "";
+  r.style.marginTop = "";
+  r.style.marginBottom = "";
+  view.style.marginTop = "";
+  view.style.marginBottom = "";
+  const cs = getComputedStyle(r);
+  const vcs = getComputedStyle(view);
+  const line = parseFloat(cs.lineHeight);
+  const rect = view.getBoundingClientRect();
+  if (!line || !rect.height) return;     // a card that is not laid out yet
+  // an answer with no ink has no line grid to snap to, and pushing an empty box
+  // down by a fraction of a line would only move the title for nothing
+  const first = [...r.children].find(n => n.getBoundingClientRect().height > 2);
+  if (!first) return;
+  // the room is the answer's first line down to the cut. the panel above the answer
+  // rides inside this same scroller, so the height it holds is room the prose
+  // does not have; the run-out at the foot is the scroll's own and no part
+  // of it either. subtracting both leaves the whole number of lines the ramp needs
+  const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height : 0;
+  const room = rect.height - boxBand(view, el.pendwrap, seat) - answH - parseFloat(vcs.paddingTop || 0);
+  const rem = room % line;
+  // the remainder is spent as air at the head of the answer, and on a card with
+  // nothing standing over the answer it goes to the NEARER whole line, so the
+  // air under the title is disturbed by at most half a line either way.
+  // with the answered panel standing there the remainder may only be GIVEN, so
+  // the answer's first line always clears the panel above it rather than pulling
+  // up under it.
+  const s = (rem > line / 2 && !answ) ? rem - line : rem;
+  if (Math.abs(s) > 0.5){
+    if (answ){
+      // The answered panel and the waiting box frame the answer as a pair. Share
+      // the spare room between those two edges: the upper share pushes the prose
+      // down off the panel above (a margin on the prose block, inside the
+      // scroller), the lower share lifts the scroller's own foot off the waiting
+      // box. The two add back to exactly s, so the answer keeps its snapped line
+      // count. Balance the white the eye sees, from the foot of the panel's room for
+      // its delivery mark to the first glyph and from the last unobscured glyph to
+      // the waiting box. A Range describes the font box, not its ink; canvas
+      // supplies this face's actual ink bounds. Moving one pixel from the lower
+      // share to the upper moves every glyph down one, so half the measured
+      // difference is the balanced share.
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      context.font = cs.font;
+      const metrics = context.measureText(r.textContent || "M");
+      const inkTop = q => q.top + metrics.fontBoundingBoxAscent - metrics.actualBoundingBoxAscent;
+      const inkBottom = q => q.top + metrics.fontBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+      const firstRange = document.createRange();
+      firstRange.selectNodeContents(first);
+      const firstLine = [...firstRange.getClientRects()].find(x => x.height > 2);
+      const pendingTop = el.pendwrap.getBoundingClientRect().top + seat;
+      const lines = [];
+      const walker = document.createTreeWalker(r, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()){
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        lines.push(...range.getClientRects());
+      }
+      const lastLine = lines.filter(q => q.height > 2 && q.bottom > rect.top &&
+        q.top < rect.bottom && inkBottom(q) <= pendingTop)
+        .sort((a, b) => inkBottom(b) - inkBottom(a))[0];
+      const markRoom = parseFloat(getComputedStyle(answ).marginBottom) || 0;
+      const top0 = firstLine ? inkTop(firstLine) - (answ.getBoundingClientRect().bottom + markRoom) : 0;
+      const bottom0 = lastLine ? pendingTop - inkBottom(lastLine) : top0;
+      // When the answer is short, the large body region below its only line is
+      // content room rather than a boundary gap; it cannot be made equal by moving
+      // the line. In that case keep the line at the smallest top gap and put the
+      // snap remainder below it.
+      const balanced = bottom0 > line * 2 ? 0 : (bottom0 - top0) / 2;
+      const upper = Math.max(0, Math.min(s, balanced));
+      const lower = s - upper;
+      r.style.marginTop = upper.toFixed(2) + "px";
+      view.style.marginBottom = (parseFloat(vcs.marginBottom) + lower).toFixed(2) + "px";
+    } else {
+      view.style.marginTop = s.toFixed(2) + "px";
+    }
+  }
+  // the answer has moved, so the title's two gaps are no longer a pair. this
+  // runs from inside the snap and not beside it, so the two can never be a
+  // frame apart
+  tiltTitleAir(el, first);
+}
+
+// the card gives the title one measure of air over it and the same measure under
+// it, and the snap above has just spent its remainder in the lower of the two.
+// this puts the pair back level by sliding the title itself, and nothing else.
+// the slide is taken entirely inside the head: half comes off the head's own
+// padding and the same half goes onto the title's bottom margin, so the head's
+// height is the number it always was. that matters more than it looks: the head
+// is the one thing standing over the answer in the column, so a head that does
+// not change height is an answer that does not move, an unchanged room for the
+// snap to measure, an unchanged remainder, and a fade that cannot be touched by
+// anything written here. it also means this can never argue with itself, since
+// nothing it writes can change what it read.
+// the gaps are read off the type's own boxes and not off the elements'. a Range
+// over the words hands back the line's content box, which is where the letters
+// live; the element box is not. the two ways of measuring disagree by about
+// three and a half pixels and only one of them is white the reader can see.
+// the mock always finds a <p> under the answer. here fmt writes lists, quotes
+// and fenced blocks too, so the first line of ink is taken off whatever the
+// first laid-out child turns out to be
+function tiltTitleAir(el, first){
+  const head = el.box.querySelector(".head"), title = el.titleEl,
+        bar = el.topbar, reply = el.reply;
+  if (!head || !title || !bar || !first) return;
+  // the card's own padding, which is what stands here: the pass this is called
+  // from wound the last slide back before it measured anything
+  const hp = parseFloat(getComputedStyle(head).paddingTop);
+  const rg = document.createRange();
+  rg.selectNodeContents(title);
+  let t: { top: number; bottom: number; height?: number } = rg.getBoundingClientRect();
+  if (!t.height) return;
+  // a title cut at the foot of its second line (fitTitle, card-logic.js) is
+  // measured over the words left showing, not the hidden ones under it or, while
+  // it is renamed and scrolled to the caret, over it
+  if (title.style.maxHeight){
+    const cut = title.getBoundingClientRect();
+    const shown = [...rg.getClientRects()].filter(q => q.height > 0 && q.bottom > cut.top && q.top < cut.bottom);
+    if (shown.length) t = { top: Math.max(cut.top, Math.min(...shown.map(q => q.top))),
+                            bottom: Math.min(cut.bottom, Math.max(...shown.map(q => q.bottom))) };
+  }
+  const over = t.top - bar.getBoundingClientRect().bottom;
+  // what stands under the title. on a card carrying the answered panel over its
+  // answer it is that panel, and a panel is not type: its own top edge is where
+  // the white under the title ends, so the edge is what the gap is measured to.
+  // measuring past it to the answer's first line would count the whole panel as
+  // air under the title and slide the title down by half of it.
+  // with no panel it is the answer's own first line, measured off the type's box
+  // and not the element's exactly as it always was, and its scrollTop is added
+  // back because the rect says where that line is now while what this needs is
+  // where it is with the answer at its own top, which is the state every moment
+  // below is read in
+  // the panel and the first line both ride in the scroller, so the scroll is
+  // added back to read where each stands with the answer at its own top, which is
+  // the state every measure here is taken in
+  let under;
+  if (el.answ && el.answwrap){
+    under = el.answwrap.getBoundingClientRect().top + el.replyview.scrollTop - t.bottom;
+  } else {
+    rg.selectNodeContents(first);
+    const lines = rg.getClientRects();
+    let a = null;
+    for (let i = 0; i < lines.length && !a; i++) if (lines[i].height > 2) a = lines[i];
+    if (!a) return;
+    under = a.top + el.replyview.scrollTop - t.bottom;
+  }
+  const tilt = (under - over) / 2;
+  if (!isFinite(tilt) || Math.abs(tilt) < 0.02) return;
+  // both halves are written on the sixty fourth of a pixel the engine lays out
+  // on, and that is not tidiness either. chrome cuts every length down to that
+  // grid rather than rounding it, so two numbers asked for off the grid come
+  // back a unit short of the one they were cut from, and a head one unit shorter
+  // is an answer one unit higher, which is a whole line re-drawn a device pixel
+  // off. asked for on the grid, the padding and the margin add back to exactly
+  // the sixty fourths the padding alone stood on
+  const GRID = 64;
+  const whole = Math.floor(hp * GRID);
+  const pad = Math.floor((hp + tilt) * GRID);
+  head.style.paddingTop = (pad / GRID) + "px";
+  title.style.marginBottom = ((whole - pad) / GRID) + "px";
+}
+
+// fmt and replyFull are shared with the phone page in card-logic.js; the short
+// reply variant is the desktop's own
+function replyShort(b){ return b.replyShort == null ? replyFull(b) : b.replyShort; }
+
+// how many older replies the card holds, the live one excluded: the board's
+// own count, and the length of the list GET /history hands the stepper, since
+// one rule on the board decides both. It rides in with the card, so the marks
+// are right in the frame the card first draws in instead of a history request
+// later, and the list that arrives says the same thing rather than taking them
+// away again. b.replies counts progress notes as well and is no answer to
+// this. A board too old to send the count answers none here, and the history
+// request the open card makes still fills the marks in as it used to
+function olderReplies(b){ return Math.max(b.olderReplies || 0, 0); }
+
+function build(state){
+  const sections = document.getElementById("sections");
+  const toc = document.getElementById("toc");
+  for (const [key, label] of SECTIONS){
+    const group = h("div", "toc-group");
+    const bucketRow = h("div", "toc-bucket");
+    bucketRow.appendChild(h("span", null, label));
+    if (METAS.includes(key)){   // the plus lives in the left bar: the page shows one box at a time
+      const plus = h("button", "tocadd", "＋");
+      plus.setAttribute("aria-label", "new box");
+      plus.dataset.tip = "New Box";
+      plus.addEventListener("click", () => {
+        const metaOwner = metaOwnerOf(key);
+        if (metaOwner) newCard(metaOwner);
+      });
+      bucketRow.appendChild(plus);
+    }
+    group.appendChild(bucketRow);
+    toc.appendChild(group);
+    tocGroups[key] = group;
+
+    const shead = h("div", "bucket " + key);
+    shead.appendChild(h("h2", null, label));
+    shead.appendChild(h("span", "rule"));
+    const cnt = h("span", "tag", "");
+    shead.appendChild(cnt);
+    sections.appendChild(shead);
+    const list = h("div");
+    sections.appendChild(list);
+    secEls[key] = { list, cnt };
+  }
+
+  // the cards are made with the two lists out of the page and put back once. a
+  // card is display:none until it is shown, so nothing measured on one while it
+  // is made means anything, and each measure taken with the lists in the page
+  // laid the whole page out again: several times a card, thousands of times on
+  // a board of a thousand cards
+  const outside = [sections, toc].map<[HTMLElement, ParentNode, ChildNode]>(el => [el, el.parentNode, el.nextSibling]);
+  for (const [el] of outside) el.remove();
+  state.boxes.forEach((b, i) => makeBox(b, i, state));
+  addRows();
+  for (const [el, parent, next] of outside) parent.insertBefore(el, next);
+  landFocus();
+}
+
+// one box + its outline entry, inserted at its position within its section
+function makeBox(b, i, state){
+  noteDoing("card");
+    const entry = h("div", "toc-entry");
+    entry.appendChild(h("span", "tage"));
+    // the outline shows the card's id as its number. a change to how cards are
+    // numbered has to be carried into the quick note system as well: card-logic.js
+    // ticketNum, quickNoteRef and QUICK_NOTE_REF (the "card N" / "cN" parser) and
+    // quickNoteCard; server.py _post_quicknote_new and _post_quicknote_attach; and
+    // syncQuickNoteChip in parked/quick-note.js (the note chip). the quick note
+    // is hidden in this version, and these are kept so it can come back
+    entry.appendChild(h("span", "tnum", (b.id === "0" || b.id === "t0") ? "•" : b.id));
+    entry.appendChild(h("span", "tdot"));
+    entry.appendChild(h("span", "ttitle", b.title));
+    entry.addEventListener("click", () => {
+      if (FOCUS) select(b.id);
+      else document.getElementById("box-" + b.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+
+    const box = h("article", "box" + (b.bucket === "meta" ? " metabox" : ""));
+    box.style.animationDelay = (i * 22) + "ms";
+    box.id = "box-" + b.id;
+
+    // The card's own top bar stands above the head. Its flexible left-hand item
+    // is the phone page's reply-history control; defer and close stay on the
+    // right. It belongs to the card, so each card keeps its own history state.
+    const topbar = h("div", "topbar");
+    /* Worktree selector UI, intentionally dormant. The card and server retain
+       their worktree data and endpoints; this block is kept intact so the old
+       selector can be restored without reconstructing its behavior.
+    const branch = h("span", "branch");
+    // the fork starts hidden and the redraw below uncovers it once the lane's
+    // names have landed. this way round on purpose: a lane with no repository
+    // never shows a fork at all, not even for the one frame before the answer
+    // arrives, which is the whole complaint being fixed here
+    branch.classList.add("norepo");
+    const wtpick = h("span", "wtpick");
+    wtpick.setAttribute("role", "button");
+    wtpick.tabIndex = 0;
+    wtpick.setAttribute("aria-haspopup", "listbox");
+    wtpick.setAttribute("aria-expanded", "false");
+    wtpick.innerHTML = WT_ICON;
+    const bname = h("span", "bname");
+    wtpick.appendChild(bname);
+    branch.appendChild(wtpick);
+    const wtmenu = h("div", "wtmenu");
+    wtmenu.setAttribute("role", "listbox");
+    topbar.append(branch, wtmenu);
+    */
+    const branch = null, bname = null, wtpick = null, wtmenu = null;
+    const histctl = h("div", "histctl");
+    histctl.setAttribute("role", "group");
+    histctl.setAttribute("aria-label", "reply history");
+    const histUp = h("button", "histbtn older");
+    histUp.type = "button";
+    histUp.setAttribute("aria-label", "older reply");
+    histUp.dataset.tip = "Older Reply (Ctrl + Shift + Up)";
+    histUp.innerHTML = historyChevronSVG();
+    const histDown = h("button", "histbtn newer");
+    histDown.type = "button";
+    histDown.setAttribute("aria-label", "newer reply");
+    histDown.dataset.tip = "Newer Reply (Ctrl + Shift + Down)";
+    histDown.innerHTML = historyChevronSVG();
+    const histPos = h("span", "histpos");
+    // The marks are set here, before this card has ever been shown, so a card
+    // that already holds older replies draws them in its first frame rather
+    // than fading them in once a history request has answered. The card is
+    // display:none until it is the selected one, and a class written while it
+    // is starts no transition, so the fade is left for history that genuinely
+    // arrives on a card already on screen.
+    const hasHistory = olderReplies(b) > 0;
+    box.classList.toggle("hashist", hasHistory);
+    histctl.setAttribute("aria-hidden", hasHistory ? "false" : "true");
+    histUp.disabled = !hasHistory;
+    histDown.disabled = true;
+    histctl.append(histUp, histDown, histPos);
+    histUp.addEventListener("click", () => histStep(b.id, 1));
+    histDown.addEventListener("click", () => histStep(b.id, -1));
+    // the working spinner is placed with the chips below, in the sun's square.
+    // apply() turns it on with the ticket's own green
+    const cardSpin = makeCardSpinner();
+    topbar.appendChild(histctl);
+    box.appendChild(topbar);
+
+    const head = h("div", "head");
+    // the remove cross now renders on every card, not just meta boxes, so all cards share one design
+    const x = h("button", "xbtn", "×");
+    x.setAttribute("aria-label", "done");
+    x.dataset.tip = SECTION_CHIP_TIPS.done;
+    x.addEventListener("click", async e => {
+      e.stopPropagation();
+      if (chipOff(x)) return;   // a done card: the cross has nothing left to do
+      const { order, section } = cardDeparture(lastState, b.id);   // the list as it stands, before the close
+      // the server reads the current record atomically, so a handler born with
+      // an empty card can never erase replies that arrived on later polls
+      await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
+      // dismiss this card from the center and jump to the next ongoing chat, so no extra click is needed
+      selectNextCard(b.id, order, section);
+      poll();
+    });
+    topbar.appendChild(x);   // the done mark is an item of the bar now, not a pinned corner
+    // the card's own number, its id; the same number the quick note's "card N" /
+    // "cN" names. a change to the numbering has to be carried into the quick
+    // note system as well: see the note on the outline's number above
+    head.appendChild(h("span", "num", b.id));
+    const titleEl = h("span", "title", omniCardTitle(b.title));   // Omni Card #N on the card itself
+    titleEl.tabIndex = 0;
+    // clicking or tabbing into the title starts an inline rename
+    titleEl.addEventListener("mousedown", () => editTitle(b.id, { fromClick: true }));
+    titleEl.addEventListener("focus", () => { if (!titleEl.isContentEditable) editTitle(b.id); });
+    titleEl.addEventListener("paste", pasteIntoTitle);
+    head.appendChild(titleEl);
+    const wstat = h("span", "wstat");
+    head.appendChild(wstat);
+    // orange archive button: defers the card into the deferred tab (parks it)
+    const arc = h("button", "arcbtn");
+    arc.setAttribute("aria-label", "defer to the deferred tab");
+    arc.dataset.tip = SECTION_CHIP_TIPS.deferred;
+    arc.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+    arc.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(arc)) toggleFlag(b.id, "park"); });
+    // the chip stands before the cross in the bar, the order the two corners
+    // held: defer on the left of close
+    topbar.insertBefore(arc, x);
+    // and the sun before the moon, so the four read doing, docked, deferred, done
+    // left to right, the order of the four sections
+    const sun = sunChip("sunbtn", b.id);
+    topbar.insertBefore(sun, arc);
+    const dock = dockChip("dockbtn", b.id);
+    topbar.insertBefore(dock, arc);
+    // the working spinner follows the sun, and the bar's grid seats it in the
+    // sun's own cell
+    topbar.insertBefore(cardSpin, arc);
+    box.appendChild(head);
+
+
+    const body = h("div", "body");
+    // the answer's own scroller, and the two things that ride inside it: the panel
+    // holding what the answer was given, and the answer itself. the panel is the
+    // first line of the scroll, so it leaves under the title as the reader scrolls
+    // down exactly as the first paragraphs do, and the fades and the run-out below
+    // stay on this one element that owns the scroll
+    const replyview = h("div", "replyview");
+    const reply = h("div", "reply cardmd");
+    reply.dataset.raw = replyFull(b);
+    reply.innerHTML = fmt(reply.dataset.raw);
+    // the seat the panel holding what this answer was given is mounted into. it
+    // is built with the card and stands empty until the board has a batch to
+    // show for the reply the card is showing, so nothing is ever inserted
+    // between the title and the answer on the frame the panel arrives, and an
+    // empty seat takes no room of its own
+    const answwrap = h("div", "answwrap");
+    const meta = h("div", "meta");
+    // transient notes (send failures) get their own span
+    const metaNote = h("span");
+    meta.append(metaNote);
+    // the foot of the card: one wrapper laid over the answer, holding the send
+    // failure note, the seat of the panel of sent messages, and the bar. the
+    // seat stands empty and takes no room until something is sent
+    const pendwrap = h("div", "pendwrap");
+    const sentwrap = h("div", "sentwrap");
+    // the files picked for the next message, over the typing row
+    const tray = h("div", "tray");
+    const bottombar = h("div", "bottombar");
+    const clipfile = h("input", "clipfile");
+    clipfile.type = "file";
+    clipfile.accept = CardMarkdown.ATTACHMENT_ACCEPT;
+    clipfile.multiple = true;
+    clipfile.tabIndex = -1;
+    clipfile.setAttribute("aria-hidden", "true");
+    const clip = h("button", "clipbtn");
+    clip.type = "button";
+    clip.setAttribute("aria-label", "attach a file");
+    clip.dataset.tip = "Attach File";
+    clip.innerHTML = CLIP_ICON;
+    const compose = h("div", "compose");
+    const ta = h("textarea");
+    ta.rows = 1;
+    ta.placeholder = composeLine(b.id);
+    const send = h("button", "sendbtn");
+    send.type = "button";
+    send.setAttribute("aria-label", "send");
+    send.dataset.tip = "Send (Enter)";
+    send.innerHTML = SEND_ICON;
+    compose.append(ta, send);
+    bottombar.append(clipfile, clip, compose);
+    // the tray and the row together: a box of their own under the ticket list
+    // in the new layout, and in the other one nothing at all, so the two lay
+    // out in the card's foot as they always have (.composebox)
+    const composebox = h("div", "composebox");
+    composebox.append(tray, bottombar);
+    pendwrap.append(meta, sentwrap, composebox);
+    // the column: the scroller holding the answered panel over the answer, and laid
+    // over the answer at the card's floor the sent panel and the row the reader types in
+    replyview.append(answwrap, reply);
+    body.append(replyview, pendwrap);
+    box.appendChild(body);
+
+    const sec = statusOf(b);
+    // slot in where the state array says this box belongs; during the initial
+    // build the next box does not exist yet, so this appends in order. the next
+    // box of the section is looked for from this one on, not by sorting every
+    // box into its section for each card made
+    let nextB;
+    for (let k = state.boxes.indexOf(b) + 1; k < state.boxes.length && !nextB; k++)
+      if (statusOf(state.boxes[k]) === sec) nextB = state.boxes[k];
+    const nextEl = nextB && els[nextB.id];
+    if (nextEl && nextEl.box.parentNode === secEls[sec].list){
+      secEls[sec].list.insertBefore(box, nextEl.box);
+      tocGroups[sec].insertBefore(entry, nextEl.toc);
+    } else {
+      const addRow = secEls[sec].list.querySelector(":scope > .addrow");
+      if (addRow) secEls[sec].list.insertBefore(box, addRow);
+      else secEls[sec].list.appendChild(box);
+      tocGroups[sec].appendChild(entry);
+    }
+
+    // the row's typed formatting, on when the setting says so. it is
+    // wired before anything is hung on the field, because the field keeps one
+    // public face whichever of the two it is wearing and the handle is what
+    // carries a listener across a change of face. enter is the card's own
+    // command here, so only shift enter is a new line for the list to carry.
+    // the row is held: it wears the editor once its card has been shown
+    // (wearShownEditor), as the phone's rows do
+    const field = ComposeFormat.attach(ta, { held: true, newline: e => e.shiftKey,
+      placeholder: () => composeLine(b.id) });
+
+    // the row's own autosize: back to auto, then up to the content, and the css
+    // max-height caps it. the square's seat, its coming and going, and the ramp
+    // at the row's head are read off the same keystroke, so the four can never
+    // be a frame apart. the ramp is read here as well as on the scroll because a
+    // keystroke at the cap moves the field's scroll without the wheel touching
+    // it, and the height going to auto and back in the two lines above resets
+    // that scroll under it
+    const tick = () => {
+      // a card that is not the selected one is display:none in focus mode, so
+      // nothing on it is laid out and its field, or its editor scroller when the
+      // row wears its formatted face, measures a zero height. an async caller
+      // that lands after the reader has switched away, a web font settling or an
+      // upload finishing, would then write that zero over a retained draft's
+      // kept height and leave one line behind until the next keystroke. skip the
+      // write while the row has no box; select() re-measures it on the way back.
+      // clientHeight reads the active scroller through the field's own proxy, so
+      // it is the visible surface that is checked and not the hidden textarea,
+      // and offsetParent catches a display:none anywhere above it.
+      if (!ta.offsetParent || !ta.clientHeight) return;
+      ta.style.height = "auto";
+      ta.style.height = ta.scrollHeight + "px";
+      pipeStep(b.id);   // past the cap, the row's second step and the response piped out
+      // past the cap, words written at the end bring the row's foot with them,
+      // as the phone's row does (revealCaret in m.html). the field's own reveal
+      // stops at the caret's line and leaves the bottom padding out of sight,
+      // the line pressed on the card's edge and the square, which is seated for
+      // a row at its foot, standing a padding above it
+      if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
+          ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
+      seatSquare(ta, send, stageScale || 1);
+      send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
+      riseBand(ta);
+    };
+    ta.addEventListener("input", () => {
+      cancelAutoNext();
+      tick();
+      // the moment of the last key, which is what holds a new answer back
+      // while the reader is typing (turnHolding in card-logic.js)
+      noteTyping(ta);
+      draftSave(b.id);   // kept on this Mac as it is typed (card-logic.js)
+    });
+    // a focus moves no scroll inside the field, so a caret put at the end of a
+    // draft past the cap by the keys (Enter, Tab, the place keys, a draft just
+    // restored) would stand out of sight: the rule above is asked once more a
+    // frame later, after a click has put the caret where it fell
+    ta.addEventListener("focus", () => requestAnimationFrame(tick));
+    // a click into the composer or a key typed there is using the card
+    readOnCompose(ta, b.id, useCard);
+    // and each change typed or moved in it holds the card back from the agents
+    watchTyping(ta, b.id);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(tick);
+    tick();
+    // picked, pasted or dropped, a file goes into the tray and starts uploading
+    wireAttachmentTransfer(ta, files => trayAdd(b.id, files));
+    ta.addEventListener("keydown", e => composerEnter(e, b.id));
+    // both controls swallow the press while the box has the focus, the way the
+    // chat bar does it, so the caret never leaves the words
+    send.addEventListener("pointerdown", e => { if (ComposeFormat.focused(ta)) e.preventDefault(); });
+    send.addEventListener("click", () => composerArrow(b.id));
+    // the plus hands the press straight to the hidden picker, and what comes
+    // back goes into the tray, the same place a dropped or pasted image goes,
+    // so a picked file and a dropped one land in exactly one place
+    clip.addEventListener("pointerdown", e => { if (ComposeFormat.focused(ta)) e.preventDefault(); });
+    clip.addEventListener("click", () => clipfile.click());
+    clipfile.addEventListener("change", () => {
+      const files = [...(clipfile.files || [])];
+      clipfile.value = "";   // so the same file picked twice fires twice
+      trayAdd(b.id, files);
+    });
+    head.addEventListener("click", () => {
+      if (box.classList.contains("done") || box.classList.contains("waiting") || box.classList.contains("parked"))
+        box.classList.toggle("peek");
+    });
+
+    /* Worktree selector event wiring, intentionally dormant with its UI above.
+    // the worktree list, one per card and reaching only into its own bar, so
+    // opening one card's list can never write another card's name. the names
+    // are the lane's own, fetched from git through /worktrees and never typed:
+    // a worktree name has to point at a worktree that exists
+    wtpick.addEventListener("click", async e => {
+      e.stopPropagation();   // or the document handler below shuts it again
+      const open = !wtmenu.classList.contains("open");
+      wtmenu.classList.toggle("open", open);
+      wtpick.setAttribute("aria-expanded", open ? "true" : "false");
+      if (!open) return;
+      const wt = await laneWorktrees(b.owner);
+      wtmenu.textContent = "";
+      for (const n of wt.names){
+        const row = h("button", null, n);
+        row.type = "button";
+        wtmenu.appendChild(row);
+      }
+    });
+    wtpick.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " "){ e.preventDefault(); wtpick.click(); }
+    });
+    wtmenu.addEventListener("click", async e => {
+      const row = e.target.closest("button");
+      if (!row) return;
+      e.stopPropagation();
+      shutWtMenu(wtpick, wtmenu);
+      // the name lands on the card and not only on the label: the server holds
+      // it, so a reload or another window shows the same name. the poll below
+      // writes the label back from the state either way
+      bname.textContent = row.textContent;
+      await fetch("/worktree?box=" + encodeURIComponent(b.id) +
+                  "&name=" + encodeURIComponent(row.textContent),
+                  { method: "POST" }).catch(() => {});
+      poll();
+    });
+    */
+
+    els[b.id] = { box, reply, replyview, meta, metaNote, histctl, histPos, histUp, histDown,
+                  ta, send, wstat, toc: entry, tage: entry.querySelector(".tage"), sec,
+                  titleEl, tocTitle: entry.querySelector(".ttitle"), sun, dock, arc, x,
+                  topbar, cardSpin, branch, bname, wtpick, wtmenu, hasWt: false, hasHistory,
+                  historyVersion: null,
+                  // answ is null until the card shows a reply the board recorded
+                  // a batch for, and null again the moment it shows one it did
+                  // not. answId is the name of the reply the panel is drawn for,
+                  // which is what a poll compares against
+                  answwrap, answ: null, answId: null,
+                  // sent is null until something is sent and null again the moment
+                  // the answer to it lands. sentItems is what it was drawn from,
+                  // each message with where it stands with the agent, which a
+                  // send adds to before the board's next reading says so
+                  sentwrap, sent: null, sentKey: "", sentItems: [],
+                  pendwrap, bottombar, clip, clipfile, tick, field,
+                  // the tray's files, in the order they were picked, and a send
+                  // pressed while some were still uploading (trayAdd, in card-logic.js)
+                  tray, trayItems: [], trayHold: null };
+    const sentCard = els[b.id];
+    sentCard.sentRoom = () => sentRoom(sentCard);
+    // the words and files left unsent on this card before a reload or a close
+    draftRestore(sentCard, b.id);
+    syncOmniCard(els[b.id], b);
+    paintSectionChips(els[b.id], b);
+    // the ramp's top edge follows the wrapper from the card's first frame, panel
+    // or no panel, so it is armed here and not when a panel is built
+    watchBand(els[b.id]);
+    // and the ramps at the head of the two things that scroll on this card: the
+    // answer under the title, and the row the reader types in under the bar's hairline
+    watchRise(replyview);
+    watchRise(ta);
+    // in the new layout the tray stands over the words in the typing box, so
+    // its opening and shutting moves them, and the block caret is laid again
+    if (window.ResizeObserver) new ResizeObserver(() => {
+      if (document.body.classList.contains("newlayout")) queueFatCaret();
+    }).observe(tray);
+    // and the reader's own scrolling of the answer, which holds a page turn back
+    watchReading(els[b.id]);
+
+    // Tab on the card walks the title, the text box and the card and nothing else (cardTab),
+    // and no other part of the card is a stop of the browser's own Tab (quietStops); a
+    // press on the card starts that walk afresh (cardTabAfresh)
+    box.addEventListener("keydown", e => cardTab(e, b.id, el => el.ta.focus()));
+    box.addEventListener("pointerdown", () => cardTabAfresh(els[b.id]), true);
+    quietStops(els[b.id]);
+    watchTitle(els[b.id]);
+}
+
+// "+" row under each meta section: one click = new box owned by that section,
+// its first message names it
+function addRows(){
+  for (const key of METAS){
+    const addRow = h("div", "addrow");
+    const addBtn = h("button", "addbtn", "＋ new box");
+    addBtn.addEventListener("click", () => {
+      const owner = metaOwnerOf(key);
+      if (owner) newCard(owner);
+    });
+    addRow.appendChild(addBtn);
+    secEls[key].list.appendChild(addRow);
+  }
+
+}
+
+// land the cursor in a box the user just created
+function landFocus(){
+  const fb = localStorage.getItem("focusbox");
+  if (fb && els[fb]){
+    localStorage.removeItem("focusbox");
+    if (FOCUS) select(fb);
+    else els[fb].box.scrollIntoView({ block: "center" });
+    editTitle(fb);
+  }
+}
+
+// one way to make a card, for the plus buttons and the new card key alike. Landing
+// on it does not wait for a reading: one already in flight can have drawn the
+// card before this answer got here, and then no later draw is left to land on it
+async function newCard(owner){
+  const r = await fetch("/create?owner=" + encodeURIComponent(owner), { method: "POST" })
+    .then(x => x.json()).catch(() => null);
+  if (!r?.id) return;
+  // a reading asked for before this answer may not have the card, and once it is
+  // on the page a reading that lacks it would take it away again (see poll)
+  createSeq = pollSeq;
+  localStorage.setItem("focusbox", r.id);
+  if (els[r.id]) landFocus();
+  else await poll();   // the reading that draws the card lands on it
+}
+
+// a new card in the open project: command+T (boardShortcutActions.create) and the plus
+// under the ticket list both make it here, so the plus's card is the key's,
+// in the same place and with the same focus
+function newCardHere(){
+  if (!ownerReady || draft) return;
+  newCard(activeOwner);
+}
+const tikNew = document.getElementById("tiknew");
+tikNew.innerHTML = PLUS_ICON;
+tikNew.addEventListener("click", newCardHere);
+
+// a copied line ends in a break that the title's wrapping hides, leaving the caret no spot to draw at.
+// the words go in as far as the title's two lines hold them (titleRoomAt, card-logic.js)
+function pasteIntoTitle(e){
+  if (!e.currentTarget.isContentEditable) return;
+  const words = e.clipboardData && e.clipboardData.getData("text/plain");
+  if (!words) return;
+  e.preventDefault();
+  const line = words.replace(/^\s*[\r\n\u2028\u2029]\s*|\s*[\r\n\u2028\u2029]\s*$/g, "")
+    .replace(/\s*[\r\n\u2028\u2029]\s*/g, " ");
+  const room = line && titleRoomAt(e.currentTarget, line);
+  if (room) document.execCommand("insertText", false, room);
+}
+
+// editTitle is shared with the phone page in card-logic.js. the desktop's
+// keyboard path through the title, Tab commits and moves on and Escape hands
+// focus back to the composer, is switched on here
+keyboardTitle = true;
+
+// Enter and the card's send arrow each send and stay on their first press.
+// Their separate second presses inside this window move after confirmation.
+let autoNext = null;
+const AUTONEXT_MS = 0;   // future user setting: quiet time after a send before moving on
+const ENTER_AGAIN_MS = 700;
+let enterAgain = null;   // transient by design; a reload never revives a move
+function enterViewKey(id){
+  const ws = lastState && curWs(lastState);
+  return [id, activeOwner, curView(), ws ? ws.id : ""].join("|");
+}
+function clearEnterAgain(intent = enterAgain){
+  if (!intent) return;
+  clearTimeout(intent.timer);
+  intent.active = false;
+  if (enterAgain === intent) enterAgain = null;
+  if (intent.source === "arrow") els[intent.id]?.tick();
+}
+function arrowAgainFor(id){
+  return !!(enterAgain?.active && !enterAgain.advance && enterAgain.source === "arrow" &&
+    enterAgain.id === id && enterViewKey(id) === enterAgain.view &&
+    Date.now() <= enterAgain.deadline);
+}
+function cancelAutoNext(){
+  clearTimeout(autoNext); autoNext = null;
+  clearEnterAgain();
+}
+function scheduleDesktopAdvance(id, intent = null){
+  clearTimeout(autoNext);
+  autoNext = setTimeout(() => {
+    autoNext = null;
+    if (intent){
+      const valid = intent.active && enterAgain === intent && intent.advance &&
+        enterViewKey(id) === intent.view;
+      clearEnterAgain(intent);
+      if (!valid) return;
+    }
+    boardAdvance(id);
+  }, AUTONEXT_MS);
+}
+// the move a double Enter's second press makes, and control+shift+enter makes
+// at once: to the card that has waited longest, with the caret in its composer
+function boardAdvance(id){
+  if (FOCUS && selectedId === id) jumpNextYellow(id, { focus: true });
+}
+function armEnterAgain(id, source = "enter"){
+  cancelAutoNext();
+  const intent = {
+    id, source, view: enterViewKey(id), deadline: Date.now() + ENTER_AGAIN_MS,
+    delivered: false, advance: false, active: true, timer: null,
+  };
+  intent.timer = setTimeout(() => {
+    if (enterAgain === intent && !intent.advance) clearEnterAgain(intent);
+  }, ENTER_AGAIN_MS);
+  enterAgain = intent;
+  if (source === "arrow") els[id]?.tick();
+  return intent;
+}
+function askEnterAdvance(id, source = "enter"){
+  const intent = enterAgain;
+  if (!intent || !intent.active || intent.source !== source || intent.id !== id || enterViewKey(id) !== intent.view) return false;
+  if (intent.advance) return true;
+  if (Date.now() > intent.deadline) return false;
+  intent.advance = true;
+  clearTimeout(intent.timer);
+  if (source === "arrow") els[id]?.tick();
+  if (intent.delivered) scheduleDesktopAdvance(id, intent);
+  return true;
+}
+function composerArrow(id){
+  if (arrowAgainFor(id) && askEnterAdvance(id, "arrow")) return;
+  const el = els[id];
+  if (!el?.ta.value.trim() && !traySendable(el)) return;
+  // a send held for a file still on its way arms no second press: it goes by
+  // itself once the file lands
+  const intent = trayBusy(el) ? null : armEnterAgain(id, "arrow");
+  doSend(id, { advance: false, enterIntent: intent });
+}
+function composerEnter(e, id){
+  const now = controlShiftEnter(e);
+  if (e.key !== "Enter" || (e.shiftKey && !now) || e.altKey || imeKey(e) || bareControlEnter(e)) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  const el = els[id];
+  if (!el) return;
+  // control+shift+enter is a double Enter pressed at once: the send, then the
+  // move once the board has the message
+  if (!el.ta.value.trim() && !traySendable(el)){
+    if (askEnterAdvance(id)) return;
+    cancelAutoNext();
+    if (now) boardAdvance(id);
+    return;
+  }
+  const intent = trayBusy(el) ? null : armEnterAgain(id);
+  doSend(id, { advance: false, enterIntent: intent });
+  if (intent && now) askEnterAdvance(id);
+}
+
+// jumpNextYellow and stampText live in card-logic.js, shared with the phone page
+
+// writing to a done, docked or parked card takes it back to doing. /send clears docked and parked
+// on the server for every sender. The done flag is read here before the send
+// and flipped after the message is in, so a flip that fails can never eat it
+function undone(id){
+  fetch("/done?box=" + encodeURIComponent(id) + "&v=0", { method: "POST" })
+    .then(() => poll()).catch(() => {});
+}
+
+// the message as this board has always carried a file: the words, then the
+// file's address on a line of its own, which is what the box held when the
+// address was written into it. the phone puts its pictures ahead of the words
+// (trayMessage), and a sent bubble on either page shows the files over the
+// words whichever way round they came (sentOrder)
+function deskMessage(el, typed){
+  const urls = el.trayItems.filter(it => it.state === "done").map(it => it.url);
+  return [typed, ...urls].filter(Boolean).join("\n");
+}
+
+async function doSend(id, opts){
+  opts = opts || {};
+  const el = els[id];
+  const typed = el.ta.value.trim();
+  if (!typed && !traySendable(el)) return;
+  // a file still on its way holds the send: the words stay in the row and go
+  // with their files the moment the last one lands (trayLanded)
+  if (trayBusy(el)){ trayHoldSend(id, opts); return; }
+  const text = deskMessage(el, typed);
+  if (!text) return;
+  const reopen = boxDone(id);   // before the send; the poll below clears the flag
+  const followView = captureSentView(id);
+  // the words leave the row at the press and stand in the sent panel; one that
+  // does not get through stays there under its mark, and the cross gives them back
+  const motion = armSentMotion(el);
+  el.ta.value = "";
+  composeTurn(id, el);   // a send gives the empty box its next line
+  trayTake(el);       // the files that went leave the tray with the words
+  draftClear(id);     // and the kept draft with them
+  el.tick();
+  // The empty arrow remains tappable while its first delivery is in flight.
+  const send = el.send;
+  send.disabled = !opts.enterIntent || opts.enterIntent.source !== "arrow";
+  // the message comes into a bubble of its own at the press, faded and cut to
+  // its preview, under any bubble already standing, which is cut back if it
+  // stood open; the two join once they stand in one place (sentCoalesce). it is
+  // faded until the board has saved it, which is what would be lost if the
+  // page closed now. it goes under an operation id of its own, so the arrow on
+  // a failed one sends it again without it ever landing twice
+  const sentItem = sentLaunch(el, text, "/send?box=" + encodeURIComponent(id));
+  motion?.play();
+  sentItem.landed = () => {
+    if (followView()) renderCarousel(lastState);
+    if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+    if (reopen) undone(id);   // the message is in; the flip rides behind it
+    poll();
+  };
+  try {
+    const result = await sentTry(sentItem);
+    if (result === "landed"){
+      // the board has it: Delivered, at full ink, until the board says more. the
+      // list is marked as the one on screen, so the reading behind this brings
+      // nothing it does not already hold, and a reading asked for before the
+      // board had it may not take it away again
+      sentLanded(el, sentItem);
+      sentItem.landed();
+      if (opts.enterIntent){
+        opts.enterIntent.delivered = true;
+        if (opts.enterIntent.active && opts.enterIntent.advance)
+          scheduleDesktopAdvance(id, opts.enterIntent);
+      } else if (opts.advance !== false){
+        cancelAutoNext();
+        scheduleDesktopAdvance(id);
+      }
+    } else {
+      sentFailed(el, sentItem, result === "refused");
+      if (opts.enterIntent) clearEnterAgain(opts.enterIntent);
+    }
+  } finally {
+    el.send.disabled = false;
+  }
+}
+// the arrow and the cross on a message of this page that did not get through,
+// on the large card and on the small one alike (sentRetry, sentCross)
+function sentMarkAct(el, id, act){
+  const item = (el.sentHeld || []).find(m => m.op === id);
+  if (!item) return;
+  if (act === "retry") sentRetry(el, item);
+  else if (act === "cross") sentCross(el, item);
+}
+
+// ---- older replies --------------------------------------------------------
+// control shift up steps the selected card back through its past agent
+// replies, control shift down returns toward live: histStep, histExit and
+// histList are shared with the phone page in card-logic.js
+
+function setDesktopHistoryAvailability(id, hasHistory){
+  const el = els[id];
+  if (!el || el.hasHistory === hasHistory) return;
+  if (!hasHistory && hist && hist.id === id) histExit(id);
+  el.hasHistory = hasHistory;
+  el.box.classList.toggle("hashist", hasHistory);
+  el.histctl.setAttribute("aria-hidden", hasHistory ? "false" : "true");
+  el.histUp.disabled = !hasHistory;
+  el.histDown.disabled = true;
+}
+
+async function syncDesktopHistoryAvailability(id){
+  const el = els[id];
+  if (!el) return;
+  const raw = el.reply.dataset.raw;
+  const version = el.historyVersion;
+  const list = await histList(id);
+  // A reply or note can land while the history request is in flight. Only the
+  // result for the still-current card version may change its controls.
+  if (els[id] !== el || el.reply.dataset.raw !== raw || el.historyVersion !== version) return;
+  // A request that failed knows nothing about this card and must not take the
+  // marks off a card the board itself said has older replies; the poll after
+  // it asks again. Only an answer the board gave may change them.
+  if (list === HIST_UNKNOWN) return;
+  setDesktopHistoryAvailability(id, list.length > 0);
+}
+
+// the whole draw at once, for the first reading and the page's own redraws (a
+// click, a key, a tab). it draws over a sliced draw still under way, which then
+// stops where it stands
+function apply(state){
+  drawGen++;
+  const pass = applyPass(state);
+  while (!pass.next().done);
+}
+
+// the timed refresh's draw: the same pass, a few ms at a time in the idle time
+// between the page's frames, so a frame never waits on more than one slice of
+// it (a control+S scroll moves the words from those frames). a draw begun
+// after it, whole or sliced, stops it where it stands, since that one draws
+// everything again. false when it was stopped
+const DRAW_SLICE_MS = 3;
+let drawGen = 0;
+async function applySliced(state){
+  const gen = ++drawGen;
+  const pass = applyPass(state);
+  for (;;){
+    const left = await drawIdle();
+    if (gen !== drawGen) return false;
+    const end = performance.now() + Math.min(DRAW_SLICE_MS, left);
+    let step;
+    do step = pass.next(); while (!step.done && performance.now() < end);
+    if (step.done) return true;
+  }
+}
+// the next stretch of idle time between frames and how long it has, or, where
+// the browser has no idle callback, the next task
+function drawIdle(){
+  if (typeof requestIdleCallback === "function")
+    return new Promise<number>(done => requestIdleCallback(idle => done(Math.max(1, idle.timeRemaining())), { timeout: 200 }));
+  return new Promise<number>(done => setTimeout(() => done(DRAW_SLICE_MS), 0));
+}
+
+// the draw, as a pass that stops after each card and between the parts drawn
+// after them, so apply can run it whole and applySliced a slice at a time
+function* applyPass(state){
+  const onBoard = new Set(state.boxes.map(b => b.id));
+  composeKeep(onBoard);   // a deleted card's saved line goes with it
+  for (const id of Object.keys(els)){    // deleted boxes leave the page
+    if (!onBoard.has(id)){
+      if (hist && hist.id === id) hist = null;
+      delete histCache[id];
+      // the row's typed formatting is held by the formatter as well as by this
+      // card, so the card takes it with it: without this the editor and the
+      // removed card stay reachable for the rest of the page's life
+      els[id].field?.detach();
+      // and the watches on its two panels' sizes go with it
+      dropAnswered(els[id], null);
+      els[id].sentRoom = null;
+      dropSent(els[id]);
+      // an upload for a card that is gone has nowhere to land
+      trayDrop(els[id]);
+      els[id].box.remove(); els[id].toc.remove(); delete els[id];
+    }
+  }
+  // and so does its kept draft, after the row's last word on the way out
+  draftKeep(onBoard);
+  // a project on a server whose link has been down for 30 seconds is faded,
+  // on every reading and at once on a switch to it or away
+  showRemoteFade(remoteFaded(state, activeOwner));
+  // a selection carried over from another lane (a reload into an empty lane,
+  // or the selected card's lane changing) never renders on this tab
+  if (FOCUS && selectedId && activeOwner !== DRAFT){
+    const sb = state.boxes.find(x => x.id === selectedId);
+    if (!sb || sb.owner !== activeOwner) deselect();
+  }
+  yield;
+
+  // scroll anchor: whatever you're typing in (else the box under the viewport
+  // center — what you're reading) must not move when boxes above fold/expand.
+  // Focus mode shows one box, so there is nothing to anchor against.
+  let anchorEl = null, anchorTop = 0;
+  if (!FOCUS){
+    // whatever is being typed in, which is the plain field or the editor the
+    // typed formatting puts in its place
+    const typing = document.activeElement;
+    const focusEl = typing && (typing.tagName === "TEXTAREA" ||
+      (typing.closest && typing.closest(".cffield"))) ? typing : null;
+    anchorEl = focusEl ? focusEl.closest(".box") : null;
+    if (!anchorEl) anchorEl = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest(".box") || null;
+    if (!anchorEl) anchorEl = [...document.querySelectorAll(".box")].find(x => x.getBoundingClientRect().bottom > 60);
+    anchorTop = anchorEl ? anchorEl.getBoundingClientRect().top : 0;
+  }
+
+  // new boxes appear in place (no reload, no white flash); the anchor
+  // correction below absorbs any shift they cause above the viewport
+  for (const b of state.boxes){
+    if (!els[b.id]){
+      makeBox(b, 0, state);
+      landFocus();
+      yield;
+    }
+  }
+
+  for (const b of state.boxes){
+    const el = els[b.id];
+    if (!el) continue;
+    const rawReply = replyFull(b);
+    // a new answer on the card on show turns the page (card-logic.js): the sheet
+    // over the page the reader was on is laid here, before anything of the new
+    // one is drawn, and turnGo below glides it once the new page stands under
+    // it. while the reader is busy with the card the new answer is held back,
+    // and this pass leaves the answer and both panels exactly as they stand
+    const turn = el.reply.dataset.raw !== rawReply ? turnBegin(el, b) : null;
+    const held = turn === TURN_HELD;
+    if (!held && el.reply.dataset.raw !== rawReply){
+      el.reply.dataset.raw = rawReply;
+      delete histCache[b.id];   // a fresh reply outdates the cached history
+      if (hist && hist.id === b.id) histExit(b.id);   // and snaps a history view back to live
+      else{
+        el.reply.innerHTML = fmt(rawReply);
+        if (!turn) headOnSwap(el, b);
+      }
+      // a new answer is a new line count in the same room, so the phase goes
+      if (b.id === selectedId) requestAnimationFrame(snapCard);
+    }
+    // Notes and final replies both change the aggregate count, including when
+    // their visible text happens to match, and both change what the stepper
+    // can walk. Drop the cached list in either case and take the marks from
+    // the count the board sent until the new list lands: a note over the one
+    // reply makes that reply an older page, a second reply on the open card
+    // makes one too and fades its marks in.
+    const historyVersion = b.replies || 0;
+    if (el.historyVersion !== historyVersion){
+      el.historyVersion = historyVersion;
+      delete histCache[b.id];
+      setDesktopHistoryAvailability(b.id, olderReplies(b) > 0);
+    }
+    // a reply landing on the selected card while the window is in front is read
+    // as it lands. a browsed card is not read
+    readOnArrival(el, b, b.id === selectedId && !browsing);
+    // the card reads its own name, Omni Card #N for an Omni ticket, and the
+    // outline keeps the stored title. an Omni sweep in flight writes both itself
+    if (!el.titleEl.isContentEditable && !el.omniSweep){
+      const shown = omniCardTitle(b.title);
+      if (el.titleEl.textContent !== shown){ el.titleEl.textContent = shown; fitTitle(el.titleEl); }   // first message just named a new box
+      if (el.tocTitle.textContent !== b.title) el.tocTitle.textContent = b.title;
+    }
+    syncOmniCard(el, b);
+    /* Worktree selector redraw, intentionally dormant with its UI and wiring.
+    // the bar's worktree name, written only when it has actually changed: this
+    // runs on every poll and rewriting a text node under a pointer is enough to
+    // drop a hover
+    const wtl = branchLabel(b);
+    if (el.bname.textContent !== wtl) el.bname.textContent = wtl;
+    // and whether the bar carries a fork at all. this runs on every poll too,
+    // so the class is written only on the flip, which happens once per lane when
+    // its names land. an open list on a lane that has just lost its names is
+    // shut in the same breath, since the thing that opened it is going away
+    const hasWt = laneHasBranches(b.owner);
+    if (el.hasWt !== hasWt){
+      el.hasWt = hasWt;
+      el.branch.classList.toggle("norepo", !hasWt);
+      if (!hasWt) shutWtMenu(el.wtpick, el.wtmenu);
+    }
+    */
+    // the sent panel, drawn from what the board still holds unanswered and
+    // where each of those messages stands with the agent (sentFrom). a pass
+    // bringing the same list touches no dom at all, and a reading asked for
+    // before this page's own last send landed knows nothing of it and may not
+    // take it away
+    if (!held && (state.fetchedAt || 0) >= (el.sendGuard || 0)){
+      el.sentItems = sentFrom(b);
+      syncSent(el, el.sentItems);
+    }
+    // and the panel over the answer: the reply the card is showing, and the
+    // messages the board recorded that reply was given. while an older page is
+    // on show the stepper owns that panel, so the poll leaves it alone and
+    // histExit is what hands it back to the live reply. the pass compares the
+    // reply's own name, so a poll carrying the same reply again touches no dom
+    // at all and nothing near the composer moves
+    if (!held){
+      el.liveMeta = liveAnswered(b);
+      if (!(hist && hist.id === b.id)) syncAnswered(el, el.liveMeta);
+    }
+    // the new page stands under the sheet: the glide and the print
+    turnGo(el, turn);
+    const cs = cardState(b);   // one state: box color, left tab, and toc all read it
+    el.box.classList.toggle("done", cs === "done");
+    el.box.classList.toggle("parked", cs === "parked");
+    el.box.classList.toggle("docked", cardSection(b) === "docked");
+    paintSectionChips(el, b);
+    setCardSpinner(el.cardSpin, cardSpinning(b));
+    const s = statusOf(b);
+    if (el.sec !== s){
+      secEls[s].list.appendChild(el.box);
+      tocGroups[s].appendChild(el.toc);
+      el.sec = s;
+    }
+    // waiting is the box's own liveness overlay: writing is the live claim
+    // (bg alone never collapses the box) and pending is the unread count,
+    // neither of which the collapsed state carries; the done gate reads state
+    const waiting = cs !== "done" && (b.writing || b.pending > 0);
+    el.box.classList.toggle("waiting", waiting);
+    if (!waiting && cs !== "done") el.box.classList.remove("peek");
+    const ws = b.writing ? '<span class="w2">' + laneName(b.owner) + ' is writing</span>'
+             : (b.queuePos ? "sent ✓ " + ord(b.queuePos) + " in line" : "");
+    if (el.wstat.innerHTML !== ws) el.wstat.innerHTML = ws;  // rewriting every poll restarts the dots and re-wraps the title row
+    // the queue chatter (sent, nth in line, messages since) is gone. a click on
+    // the moon the board refused or never answered leaves its own note; it says
+    // what the card is NOT, so a poll may not take it away
+    if (el.metaNote.textContent && el.metaNote.dataset.flagnote !== "1") el.metaNote.textContent = "";
+    if (el.toc){
+      // quirk kept: pending queues the entry even when the ball sits with you;
+      // otherwise yours (or a new card whose ball is with you) paints t-you,
+      // all off the one state. each is written only when it reads differently,
+      // so a pass that brings the same card writes nothing to its entry
+      const tocClass = "toc-entry " + (
+        cs === "done" ? "t-done" : cs === "parked" ? "t-later" : cs === "working" ? "t-writing" : b.pending > 0 ? "t-queued" :
+        (cs === "yours" || (cs === "new" && b.ball === "you")) ? "t-you" : "") + (FOCUS && b.id === selectedId ? " t-sel" : "");
+      if (el.toc.className !== tocClass) el.toc.className = tocClass;
+      const tocShow = (FOCUS && b.owner !== activeOwner) ? "none" : "";
+      if (el.toc.style.display !== tocShow) el.toc.style.display = tocShow;
+      writeAge(el, b);
+    }
+    yield;
+  }
+  if (anchorEl){
+    const delta = anchorEl.getBoundingClientRect().top - anchorTop;
+    // behavior:"instant" — the page's smooth scroll-behavior would animate the
+    // correction into a visible glide, which IS the shift we're preventing
+    if (delta) window.scrollBy({ top: delta, left: 0, behavior: "instant" });
+  }
+  applySelection(state);
+  yield;
+  // board title comes from state (seeded via seed.json), not from the page
+  if (state.title && document.title !== state.title){
+    document.title = state.title;
+    const nm = document.getElementById("boardname");
+    const sp = state.title.indexOf(" ");
+    nm.textContent = "";
+    if (sp > 0){
+      nm.append(state.title.slice(0, sp) + " ");
+      const em = document.createElement("em");
+      em.textContent = state.title.slice(sp + 1);
+      nm.append(em);
+    } else nm.textContent = state.title;
+  }
+  // the per-section counts still speak for the active tab only
+  const scope = FOCUS ? state.boxes.filter(x => x.owner === activeOwner) : state.boxes;
+  for (const [key] of SECTIONS){
+    secEls[key].cnt.textContent = scope.filter(x => statusOf(x) === key).length;
+    const visible = [...tocGroups[key].children]
+      .filter(c => c.classList.contains("toc-entry") && c.style.display !== "none").length;
+    tocGroups[key].style.display = visible ? "" : "none";
+  }
+  yield;
+  renderTabs(state);
+  yield;
+  renderPages(state);   // the foot of the workspace, and whether the board is on this page at all
+  if (draft && draft.screen === "home") renderHome(state);   // new lanes join the landing card live
+  yield;
+  if (FOCUS){
+    renderWorkspaces(state);
+    renderTrio(state);
+    yield;
+    renderCarousel(state);
+    yield;
+    renderMiniCards(state);
+    yield;
+  }
+
+  drawListeners(state);
+  // the board's own word while Tailscale Serve is held: what is off and why
+  const phoneOff = typeof state.phoneOff === "string" ? state.phoneOff : "";
+  document.body.classList.toggle("phoneoff", !!phoneOff);
+  const phoneLine = document.getElementById("phoneoff");
+  if (phoneLine.textContent !== phoneOff) phoneLine.textContent = phoneOff;
+}
+
+// listener presence, per agent: each is either long-polling (listening),
+// composing a claimed reply (busy), or recently between the two. Otherwise: offline.
+// gone is how many seconds have passed since the board answered the reading,
+// for a reading drawn again later from what is held (deskTick): each lane's
+// quiet is the reading's own plus that
+function drawListeners(state, gone = 0){
+  const offOwners = Object.keys(state.listening || NAME).filter(ow =>
+    (state.everListened || {})[ow] &&
+    !state.listening[ow] && !state.busy[ow] && state.listenerGap[ow] + gone > 300);
+  document.body.classList.toggle("offline", offOwners.length > 0);
+  if (offOwners.length){
+    document.getElementById("offline").textContent =
+      "Offline: " + offOwners.map(ow => laneName(ow) + " (last heard " +
+      Math.round((state.listenerGap[ow] + gone) / 60) + " min ago)").join(", ") +
+      ". Messages still queue safely; replies resume when that terminal side wakes.";
+    // the bar's own status line went with the strip; the banner below says it
+  }
+}
+
+// a card's age in the outline, written only when it reads differently: a
+// thousand cards written every 1.2 s with the same words cost a whole pass
+function writeAge(el, b){
+  const text = age(b.ts);
+  if (el.tageText === text) return;
+  el.tageText = text;
+  el.tage.textContent = text;
+}
+
+// what the clock alone moves, for a timed reading that found the board
+// standing still (poll), and for the reading held while the line is up
+// (deskTick, with gone as drawListeners takes it): each card's age in the
+// outline and each row's in the list (the ones paintTicketPane keeps; a
+// working row's spinner has its own clock), each written only where it now
+// reads differently, and the line that names a lane whose agent has gone quiet
+function drawClock(state, gone = 0){
+  const cards = new Map();
+  for (const b of state.boxes){
+    cards.set(b.id, b);
+    const el = els[b.id];
+    if (el && el.tage) writeAge(el, b);
+  }
+  for (const pane of document.querySelectorAll<TicketPane>("#tiksheet .tikpane")){
+    for (const row of pane.ages || []){
+      const b = cards.get(row.id);
+      const text = b ? shortAge(ticketTs(b)) : row.text;
+      if (row.text !== text){ row.text = text; row.span.textContent = text; }
+    }
+  }
+  drawListeners(state, gone);
+}
+
+// ---- the clock: day, time, date, plain text, upper left -------------------
+const DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const MONTHS = ["January","February","March","April","May","June","July",
+                "August","September","October","November","December"];
+function tickClock(){
+  const n = new Date();
+  let hr = n.getHours();
+  const ap = hr >= 12 ? "PM" : "AM";
+  hr = hr % 12 || 12;
+  const day = DAYS[n.getDay()];
+  const time = hr + ":" + String(n.getMinutes()).padStart(2, "0") + ":" +
+               String(n.getSeconds()).padStart(2, "0") + " " + ap;
+  const date = MONTHS[n.getMonth()] + " " + ord(n.getDate());
+  document.getElementById("ck-day").textContent = day;
+  document.getElementById("ck-time").textContent = time;
+  document.getElementById("ck-date").textContent = date;
+}
+
+// ---- workspaces and the trio (rail / goal box / task box) -----------------
+// One class of element: all three render from the same workspace record and
+// post to the same endpoints the agent uses.
+let selectedWs = null;    // workspace within the active project
+let selectedTask = null;  // task picked by clicking its dot
+let taskFilter = null;    // when set, the carousel shows that task's chats
+// the left panel's tab (doing, docked, deferred, done) is one choice per project and
+// lives in card-logic.js; curView() answers with the open project's own
+
+function curWs(state){
+  const list = (state.workspaces || {})[activeOwner] || [];
+  return list.find(w => w.id === selectedWs) || list[0] || null;
+}
+
+async function api(path, body?){
+  try { await fetch(path, { method: "POST", body: body || "" }); } catch (e) {}
+  poll();
+}
+
+function renderWorkspaces(state){
+  const el = document.getElementById("wslist");
+  const list = (state.workspaces || {})[activeOwner] || [];
+  const cur = curWs(state);
+  const sig = activeOwner + "|" + list.map(w => w.id + w.name).join(",") + "|" + (cur && cur.id);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.textContent = "";
+  for (const w of list){
+    const r = h("div", "wsrow" + (cur && w.id === cur.id ? " on" : ""), w.name);
+    r.addEventListener("click", () => {
+      cancelAutoNext();
+      selectedWs = w.id; selectedTask = taskFilter = null; apply(lastState);
+    });
+    el.appendChild(r);
+  }
+}
+
+function fmtStart(ts){
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  return MONTHS3[d.getMonth()] + " " + ord(d.getDate());
+}
+
+function taskOf(w, tid){ return w ? w.tasks.find(t => t.id === tid) : null; }
+
+function selectTask(tid){
+  selectedTask = selectedTask === tid ? null : tid;
+  taskFilter = null;   // selection highlights chats now, never filters them
+  if (lastState) apply(lastState);
+}
+
+function renderTrio(state){
+  const w = curWs(state);
+  const dots = document.getElementById("rail-dots");
+  const start = document.getElementById("rail-start");
+  const goalT = document.getElementById("goaltext");
+  const taskT = document.getElementById("tasktext");
+  start.textContent = w ? fmtStart(w.started) : "";
+  goalT.dataset.empty = "goal";
+  taskT.dataset.empty = "current task";
+  if (!goalT.querySelector("input")) goalT.textContent = (w && w.goal) || "";
+  const shown = w && (taskOf(w, selectedTask) || taskOf(w, w.current));
+  if (!taskT.querySelector("input")) taskT.textContent = shown ? shown.text : "";
+  const sig = w ? w.id + "|" + w.tasks.map(t => t.id + t.status).join(",") + "|" + selectedTask : "";
+  if (dots.dataset.sig === sig) return;
+  dots.dataset.sig = sig;
+  dots.textContent = "";
+  if (!w) return;
+  for (const t of w.tasks){
+    const d = h("span", "dotk " + t.status + (t.id === selectedTask ? " sel" : ""));
+    d.title = t.text || "(unnamed task)";
+    d.addEventListener("click", () => selectTask(t.id));
+    dots.appendChild(d);
+  }
+  const line = document.getElementById("rail-line");
+  line.querySelector(".dotk.goal")?.remove();
+  const g = h("span", "dotk goal");
+  g.title = (w.goal || "the goal") + " (the reason this workspace exists)";
+  g.addEventListener("mouseenter", () => document.getElementById("goalbox").classList.add("lit"));
+  g.addEventListener("mouseleave", () => document.getElementById("goalbox").classList.remove("lit"));
+  line.appendChild(g);
+  document.getElementById("taskchip").textContent = "";
+}
+
+// inline edit for the trio's texts: swap the span for an input; Enter saves
+function inlineEdit(spanEl, initial, onSave){
+  if (spanEl.querySelector("input")) return;
+  spanEl.textContent = "";
+  const inp = document.createElement("input");
+  inp.value = initial || "";
+  spanEl.appendChild(inp);
+  inp.focus();
+  inp.select();
+  const finish = save => {
+    const v = inp.value.trim();
+    spanEl.textContent = initial || "";
+    if (save) onSave(v);
+  };
+  inp.addEventListener("keydown", e => {
+    // control+shift+enter saves as Enter does, then goes on to the board's own
+    // control+shift+enter, the move to the card that has waited longest.
+    // control+enter alone is the system's
+    if (bareControlEnter(e)) return;
+    if (controlShiftEnter(e)){ finish(true); return; }
+    if (e.key === "Enter"){ e.preventDefault(); finish(true); }
+    if (e.key === "Escape") finish(false);
+    // the box keeps the keys it is typed with; a command of the page's goes on
+    if (!pageChord(e)) e.stopPropagation();
+  });
+  inp.addEventListener("blur", () => finish(false));
+}
+
+// ---- card state: the single home of state decisions -----------------------
+// one name per card: done, parked, working, new, yours, queued. consumers
+// map the name to their own classes, group numbers, and colors; the two
+// helpers under it keep old per-site quirks exactly as they were.
+// magic box 1: a Spotify player on the same liquid glass the board's down
+// button uses. signs in with the flow Spotify calls PKCE, which needs no
+// secret. the app id is machine-local: it rides in on the board state from
+// run.config.json, so the page ships without one and each board uses its own
+let SPOT_ID = "";
+// where Spotify sends the sign-in back: this page's own address, so it follows
+// the board to whatever port it is on. Spotify takes only the return addresses
+// registered for the app id; a loopback one registered with no port stands for
+// every port
+const SPOT_REDIRECT = location.origin + "/";
+const SPOT_SCOPES = "user-read-playback-state user-modify-playback-state "
+  + "user-read-currently-playing user-library-read user-library-modify";
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf)))
+  .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const SPOT_ICON = {
+  // drawn off the reference: solid, chunky, double triangles, no disc
+  prev: '<svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M11.4 6.6v10.8L3.6 12zM21 6.6v10.8L13.2 12z"/></svg>',
+  next: '<svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M12.6 6.6v10.8L20.4 12zM3 6.6v10.8L10.8 12z"/></svg>',
+  play: '<svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor"><path d="M6.6 4.4l13.4 7.6-13.4 7.6z"/></svg>',
+  pause:'<svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor"><rect x="6.2" y="4" width="4.6" height="16" rx="1.5"/><rect x="13.2" y="4" width="4.6" height="16" rx="1.5"/></svg>',
+  heart:'<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9z"/></svg>',
+  heartO:'<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 19.5s-6.3-4-6.3-8.3a3.5 3.5 0 0 1 6.3-2.2 3.5 3.5 0 0 1 6.3 2.2c0 4.3-6.3 8.3-6.3 8.3z"/></svg>',
+};
+
+async function spotConnect(){
+  const bytes = crypto.getRandomValues(new Uint8Array(64));
+  const verifier = b64url(bytes.buffer);
+  localStorage.setItem("spot.verifier", verifier);
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  const url = "https://accounts.spotify.com/authorize?" + new URLSearchParams({
+    client_id: SPOT_ID, response_type: "code", redirect_uri: SPOT_REDIRECT,
+    scope: SPOT_SCOPES, code_challenge_method: "S256", code_challenge: challenge,
+  });
+  window.open(url, "spotify-connect", "width=520,height=720");
+}
+function spotCreateAppId(){
+  // no app id is configured yet, so there is nothing to sign into. open
+  // Spotify's dashboard in a new tab to make an app and copy its id into the
+  // machine-local config
+  window.open("https://developer.spotify.com/dashboard", "_blank", "noopener");
+}
+function spotResetStub(){
+  // the connect and create stubs differ only by whether an id is set. when the
+  // id arrives on the state after the stub was already drawn, redraw it so a
+  // configured board never keeps the create prompt. a built player never wears
+  // the stub and is left untouched
+  const host = document.getElementById<HomeSeat>("magic1");
+  if (host && host.querySelector(".spconnect")){
+    host.classList.remove("filled");
+    spotBuild();
+  }
+}
+addEventListener("message", async e => {
+  if (e.origin !== location.origin || !e.data || !e.data.spotifyCode) return;
+  await spotExchange(e.data.spotifyCode);
+  const host = document.getElementById<HomeSeat>("magic1");
+  if (host){ host.classList.remove("filled"); host.dataset.ready = ""; }
+  spotBuild(); spotPoll();
+});
+async function spotExchange(code){
+  const verifier = localStorage.getItem("spot.verifier") || "";
+  try {
+    const r = await fetch("https://accounts.spotify.com/api/token", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: SPOT_ID, grant_type: "authorization_code",
+        code, redirect_uri: SPOT_REDIRECT, code_verifier: verifier }),
+    }).then(x => x.json());
+    if (r.access_token) spotStore(r);
+  } catch (e) {}
+}
+async function spotClaimCode(){
+  const code = new URLSearchParams(location.search).get("code");
+  if (!code) return;
+  history.replaceState({}, "", location.pathname);
+  await spotExchange(code);
+}
+// the sign-in is the board's, kept beside its settings (/spotify/session), so
+// the board opened at another port needs no new sign-in. Only a page on this
+// Mac is answered there: the board opened any other way, through the phone
+// bridge say, or against an older server, keeps its sign-in in this browser's
+// storage as it always did. spotSession is what the player reads; until the
+// board has answered it is empty and the stub is drawn, and the stub is drawn
+// again once a sign-in arrives (spotResetStub)
+const SPOT_KEYS = { access: "spot.access", refresh: "spot.refresh", expires: "spot.expires", scopes: "spot.scopes" };
+let spotSession: SpotSession = {};
+let spotOnBoard = false;
+function spotFromBrowser(){
+  const out: SpotSession = {};
+  for (const [field, key] of Object.entries(SPOT_KEYS)){
+    const v = localStorage.getItem(key);
+    if (v !== null) out[field] = v;
+  }
+  return out;
+}
+async function spotLoad(){
+  try {
+    const r = await fetch("/spotify/session");
+    if (!r.ok) throw new Error("the board keeps no sign-in here");
+    spotSession = await r.json();
+    spotOnBoard = true;
+    // the one-time copy of a sign-in this browser already held, offered only
+    // while the board keeps none; the browser's own copy is left as it was
+    const mine = spotFromBrowser();
+    if (!spotSession.refresh && mine.refresh && !localStorage.getItem("spot.copied")){
+      const res = await fetch("/spotify/session?seed=1", { method: "POST", body: JSON.stringify(mine) });
+      if (res.ok){
+        const { ok, seeded, ...kept } = await res.json();
+        spotSession = kept;
+      }
+    }
+    localStorage.setItem("spot.copied", "1");
+  } catch (e) {
+    spotOnBoard = false;
+    spotSession = spotFromBrowser();
+  }
+  spotResetStub();
+}
+const spotLoaded = spotLoad();
+function spotStore(r){
+  spotSession = { scopes: SPOT_SCOPES, access: r.access_token,
+                  refresh: r.refresh_token || spotSession.refresh || "",
+                  expires: String(Date.now() + (r.expires_in || 3600) * 1000 - 60000) };
+  if (spotOnBoard){
+    fetch("/spotify/session", { method: "POST", body: JSON.stringify(spotSession) }).catch(() => {});
+    return;
+  }
+  for (const [field, key] of Object.entries(SPOT_KEYS))
+    if (spotSession[field]) localStorage.setItem(key, spotSession[field]);
+}
+async function spotToken(){
+  await spotLoaded;
+  const fresh = () => spotSession.access && Date.now() < +(spotSession.expires || 0) ? spotSession.access : null;
+  if (fresh()) return fresh();
+  // another window may have renewed it already, and a renewal can retire the
+  // renewal token it used, so the board is asked again before renewing here
+  if (spotOnBoard){
+    try {
+      const r = await fetch("/spotify/session");
+      if (r.ok) spotSession = await r.json();
+    } catch (e) {}
+    if (fresh()) return fresh();
+  }
+  const rt = spotSession.refresh;
+  if (!rt) return null;
+  try {
+    const r = await fetch("https://accounts.spotify.com/api/token", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: SPOT_ID, grant_type: "refresh_token", refresh_token: rt }),
+    }).then(x => x.json());
+    if (r.access_token){ spotStore(r); return r.access_token; }
+  } catch (e) {}
+  return null;
+}
+async function spotCall(path, method?){
+  const t = await spotToken();
+  if (!t) return null;
+  const r = await fetch("https://api.spotify.com/v1" + path,
+    { method: method || "GET", headers: { Authorization: "Bearer " + t } }).catch(() => null);
+  if (!r) return null;
+  if (r.status === 204 || r.status === 202) return {};
+  if (!r.ok) return null;
+  return r.json().catch(() => ({}));
+}
+
+let spotState = { playing:false, id:null, kind:"track", shuffle:false, repeat:"off", saved:false, dur:0, progress:0 };
+// the two library endpoints, one for songs and one for podcast episodes. saving
+// an episode against the song endpoint just fails, so the heart has to know
+// which of the two it is holding
+const spotLib = kind => kind === "episode" ? "/me/episodes" : "/me/tracks";
+let spotTintFor = null;                  // the cover the current tint came from
+
+// spotify pushes nothing, so the panel has to keep asking. it asks once a
+// second while a song is running and every five seconds when nothing is, and it
+// also asks again right as the running song is due to end, which is what makes
+// a song change land as it happens instead of up to a whole poll later
+let spotTimer = null, spotBusy = false, spotHold = 0;
+function spotSchedule(){
+  clearTimeout(spotTimer);
+  let ms = spotState.playing ? 1000 : 5000;
+  const left = spotState.dur - spotState.progress;
+  if (spotState.playing && spotState.dur && left > 0)
+    ms = Math.max(250, Math.min(ms, left + 200));
+  spotTimer = setTimeout(spotPoll, ms);
+}
+// a press is answered on the panel at once and spotify is told afterwards, so
+// these quick follow ups exist only to pick up what the press caused, the new
+// song above all. spotHold is what stops one of them overturning the press
+// itself while spotify is still catching up with it
+function spotBurst(ms?){
+  spotHold = Date.now() + (ms || 0);
+  [200, 550, 1100].forEach(d => setTimeout(spotPoll, d));
+}
+
+// the panel takes its colour from the album art, the way Spotify's own embed
+// does. it used to average the whole cover, and an average is always grey,
+// because a cover's opposite colours cancel each other out. Frank Ocean's
+// "Blonde" averaged to 167,158,156, saturation .07, which is a grey. so this
+// hunts for the one strong colour the cover uses most instead of blending
+// everything together. only the hue and the saturation of what it finds ever
+// reach the glass, because of the blend mode the wash is laid on in, so the
+// panel is lit by the album rather than painted with it
+function spotTint(host, url){
+  if (spotTintFor === url) return;
+  spotTintFor = url;
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    try {
+      // 32 across, so 1024 pixels vote into 512 possible buckets. at the old 20
+      // some sleeves had only a handful of coloured pixels left to count, too
+      // few to trust: Unknown Pleasures kept 3 of them at 20 and 34 at 32. 48
+      // costs twice the work and picked no better, so 32 is the middle
+      const N = 32;
+      const c = document.createElement("canvas");
+      c.width = c.height = N;
+      const x = c.getContext("2d", { willReadFrequently: true });
+      x.drawImage(img, 0, 0, N, N);
+      const d = x.getImageData(0, 0, N, N).data;
+      let ar = 0, ag = 0, ab = 0, an = 0;   // the old average, kept as the fallback
+      const bins = new Map();
+      for (let i = 0; i < d.length; i += 4){
+        const r = d[i], g = d[i+1], b = d[i+2];
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        const w = 1 + (mx - mn) / 255 * 2.5;   // lean toward the colourful pixels
+        ar += r * w; ag += g * w; ab += b * w; an += w;
+        // a pixel with no colour in it gets no vote. .30 is the highest bar that
+        // still keeps a pastel sleeve, since IGOR's pink measures .30 and a bar
+        // of .35 threw that whole cover away. both lightness ends go too: down
+        // there the three channels sit within a few levels of each other and the
+        // hue is really jpeg noise, up there there is no room left below white
+        const sat = mx ? (mx - mn) / mx : 0;
+        const lit = (mx + mn) / 510;
+        if (sat < .30 || lit < .10 || lit > .90) continue;
+        // count coarsely, 8 levels a channel, so one flat region of the cover
+        // lands in one bucket and votes as a block. 16 levels split a region
+        // across several buckets and the winner turned into an accident of where
+        // the region happened to straddle an edge; 4 levels merged colours that
+        // are not the same and read Unknown Pleasures' navy as a dark grey
+        const key = (r >> 5) * 64 + (g >> 5) * 8 + (b >> 5);
+        const e = bins.get(key) || [0, 0, 0, 0];
+        e[0] += r; e[1] += g; e[2] += b; e[3]++;
+        bins.set(key, e);
+      }
+      let top = null;
+      bins.forEach(e => { if (!top || e[3] > top[3]) top = e; });
+      let r, g, b;
+      // six votes of the 1024 is about a 23 by 23 patch of the cover, so a
+      // winner that small is still a real part of the picture, not one stray pixel
+      if (top && top[3] >= 6){
+        // average inside the winning bucket only, which puts the colour back at
+        // full precision after the coarse count
+        r = Math.round(top[0] / top[3]);
+        g = Math.round(top[1] / top[3]);
+        b = Math.round(top[2] / top[3]);
+        // what reaches the glass is the gap between this colour's three
+        // channels, not its own darkness: the color blend mode takes the hue
+        // and the saturation and leaves the lightness behind. that gap closes
+        // at both ends of the lightness range: a near black or a pastel winner
+        // reads as grey again. so a winner outside .42 to .62 is moved into it, where it
+        // keeps at least three quarters of the gap its hue and saturation allow.
+        // rescaling the channels around a new midpoint moves neither of those,
+        // because hue only depends on where each channel sits between the lowest
+        // and the highest, and that stays put
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), lit = (mx + mn) / 510;
+        const want = Math.min(.62, Math.max(.42, lit));
+        if (want !== lit && mx > mn){
+          const k = (1 - Math.abs(2 * want - 1)) / (1 - Math.abs(2 * lit - 1));
+          const lo = want * 255 - (mx - mn) * k / 2;
+          const fix = v => Math.max(0, Math.min(255, Math.round(lo + (v - mn) * k)));
+          r = fix(r); g = fix(g); b = fix(b);
+        }
+      } else {
+        // a black and white sleeve has no strong colour to find. the old average
+        // still tints it, faintly and neutrally, which beats no tint at all. it
+        // is left exactly where it is: pulling an average with no hue in it
+        // toward the middle would invent a colour out of jpeg noise
+        r = Math.round(ar / an); g = Math.round(ag / an); b = Math.round(ab / an);
+      }
+      // the colour goes out as itself, at no strength at all. it used to go out
+      // as a gradient of it at 14% and 5% alpha, to be laid over the panel as a
+      // film, and a film of a colour this dark can only ever grey the face down.
+      // the css rule on #magic1.filled is what turns this into a face: it keeps
+      // the hue, clamps the chroma and pins the lightness near white. how strong
+      // the tint is lives there now, in one number, min(c, .03)
+      host.style.setProperty("--sp-tint", "rgb(" + r + "," + g + "," + b + ")");
+    } catch (e) {
+      // the cover blocked the read. dropping the property rather than setting a
+      // colour hands the face back to the rule's own default, the page's white
+      host.style.removeProperty("--sp-tint");
+    }
+  };
+  img.onerror = () => host.style.removeProperty("--sp-tint");
+  img.src = url;
+}
+
+// spotify stops reporting a player once the device has been quiet for a while,
+// so the last track it did report is kept here and stays on the panel rather
+// than the panel emptying itself. kept in the browser so a reload keeps it too
+function spotRemember(t){
+  try { localStorage.setItem("spot.last", JSON.stringify(t)); } catch (e) {}
+}
+function spotRecall(){
+  try { return JSON.parse(localStorage.getItem("spot.last") || "null"); } catch (e) { return null; }
+}
+// swap the album cover by fading the new one up over the old one, rather than
+// replacing it in a single frame. the arriving layer is raised first, so the
+// dissolve reads the same way whichever of the two layers is arriving
+function spotCover(el, url){
+  const front = el.front, back = front === el.artA ? el.artB : el.artA;
+  if ((front.dataset.url || "") === (url || "")) return;
+  if (!url){ front.classList.remove("on"); front.dataset.url = ""; return; }
+  const show = () => {
+    back.dataset.url = url;
+    back.style.zIndex = "2"; front.style.zIndex = "1";
+    back.classList.add("on");
+    front.classList.remove("on");
+    el.front = back;
+  };
+  // only once the new cover has actually decoded, or the fade runs against an
+  // empty frame and the panel blinks
+  back.onload = show;
+  back.src = url;
+  if (back.complete && back.naturalWidth) show();   // already cached, no load event
+}
+
+// the words are swapped at the halfway point of their own fade, so the old name
+// is never seen turning into the new one
+let spotTextTimer = null;
+function spotSwapText(el, name, artist, tip){
+  const set = () => {
+    el.title.firstChild.textContent = name;
+    el.artist.textContent = artist;
+    el.artist.title = tip;
+  };
+  if (el.title.firstChild.textContent === name && el.artist.textContent === artist){
+    el.artist.title = tip;
+    return;
+  }
+  // the first paint has nothing to fade away from
+  if (!el.title.firstChild.textContent && !el.artist.textContent){ set(); return; }
+  clearTimeout(spotTextTimer);
+  el.meta.classList.add("swap");
+  spotTextTimer = setTimeout(() => { set(); el.meta.classList.remove("swap"); }, 190);
+}
+
+// paint one track onto the panel, the same way whether it came from a live poll
+// or from the remembered one
+function spotPaint(host, el, t){
+  host.classList.remove("empty");
+  spotSwapText(el, t.name, t.artist, t.album ? t.artist + " — " + t.album : t.artist);
+  spotCover(el, t.img);
+  if (t.img) spotTint(host, t.img);
+}
+
+function spotBuild(){
+  const host = document.getElementById<HomeSeat>("magic1");
+  if (!host || host.classList.contains("filled")) return host;
+  host.textContent = "";
+  host.classList.add("filled");
+  if (!spotSession.refresh || spotSession.scopes !== SPOT_SCOPES){
+    const btn = h("button", "spconnect");
+    // the same mark and stub either way: with an id set this signs in; with
+    // none it opens Spotify's dashboard to make one. only the word and the
+    // press target change, never the shape or the colours
+    const mark = '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">'
+      + '<path d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z"/></svg>';
+    if (SPOT_ID){
+      btn.innerHTML = mark + '<span>Connect Spotify</span>';
+      btn.addEventListener("click", spotConnect);
+    } else {
+      btn.innerHTML = mark + '<span>Create Spotify App ID</span>';
+      btn.addEventListener("click", spotCreateAppId);
+    }
+    host.appendChild(btn);
+    return host;
+  }
+  const wrap = h("div", "spwrap");
+  const row = h("div", "sprow");
+  const cover = h("div", "spcover");
+  cover.setAttribute("aria-label", "double click to save or unsave");
+  cover.dataset.tip = "Save Or Unsave";
+  // two layers, so one album cover can dissolve into the next instead of being
+  // replaced in a single frame. the src below never fails, so a cover that has
+  // not arrived can never show a broken image icon
+  const mkArt = () => {
+    const a = document.createElement("img");
+    a.className = "spart"; a.alt = "";
+    a.src = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+    return a;
+  };
+  const artA = mkArt(), artB = mkArt();
+  const flash = h("div", "spflash");
+  cover.append(artA, artB, flash);
+  cover.addEventListener("dblclick", () => {
+    if (!spotState.id) return;
+    const was = spotState.saved;
+    spotState.saved = !was;
+    // the flash says which way it went: filled going in, hollow coming out
+    flash.innerHTML = spotState.saved
+      ? SPOT_ICON.heart.replace('width="14" height="14"', 'width="54" height="54"')
+      : SPOT_ICON.heartO.replace('width="14" height="14"', 'width="54" height="54"');
+    flash.classList.remove("go");
+    void flash.offsetWidth;          // restart the animation on a second click
+    flash.classList.add("go");
+    spotCall(spotLib(spotState.kind) + "?ids=" + spotState.id, was ? "DELETE" : "PUT");
+    setTimeout(spotPoll, 300);
+  });
+  const meta = h("div", "spmeta");
+  const title = h("div", "sptitle");
+  // starts empty: a panel with no track to show hides this whole side and
+  // carries the spotify mark instead, so there is no wording to place here
+  title.appendChild(h("i", null, ""));
+  const titleLine = h("div", "sptop");
+  const artist = h("div", "spartist");
+  titleLine.append(title);
+  meta.append(titleLine, artist);
+  row.append(meta);
+
+  const ctl = h("div", "spctl");
+  const mk = (cls, icon, fn) => {
+    const b = h("button", "spbtn " + cls);
+    b.innerHTML = icon;
+    b.addEventListener("click", fn);
+    ctl.appendChild(b);
+    return b;
+  };
+  const prev = mk("", SPOT_ICON.prev, async () => {
+    spotCall("/me/player/previous", "POST");
+    spotBurst();
+  });
+  const play = mk("play", SPOT_ICON.play, async () => {
+    const wasPlaying = spotState.playing;
+    spotState.playing = !wasPlaying;      // flip it here and now, not after the round trip
+    play.innerHTML = spotState.playing ? SPOT_ICON.pause : SPOT_ICON.play;
+    spotCall(wasPlaying ? "/me/player/pause" : "/me/player/play", "PUT");
+    // hold the flip for a moment: spotify keeps answering with the old value
+    // for a beat after a press, and an answer that lands in that beat used to
+    // snap the button back before the next poll put it right again
+    spotBurst(1600);
+  });
+  const next = mk("", SPOT_ICON.next, async () => {
+    spotCall("/me/player/next", "POST");
+    spotBurst();
+  });
+
+  wrap.append(row, ctl);
+  // the stub for a panel that has nothing to show: the same mark the connect
+  // button draws, larger, and on its own
+  const logo = h("div", "splogo");
+  logo.innerHTML = '<svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true">'
+    + '<path d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z"/></svg>';
+  host.append(cover, wrap, logo);   // the cover is the left hand element, the rest beside it
+  host.dataset.ready = "1";
+  host._sp = { artA, artB, front: artA, meta, title, artist, play };
+  // the remembered track goes up before the first poll answers, so a reload
+  // never flashes an empty panel on the way back to the same song
+  const last = spotRecall();
+  if (last) spotPaint(host, host._sp, last); else host.classList.add("empty");
+  return host;
+}
+
+async function spotPoll(){
+  // one ask at a time: the quick follow ups after a press would otherwise
+  // overlap the running one and answer out of order
+  if (spotBusy) return;
+  spotBusy = true;
+  try {
+    await spotAsk();
+  } finally {
+    spotBusy = false;
+    spotSchedule();     // in the finally, so a thrown error can never end the loop
+  }
+}
+
+async function spotAsk(){
+  const host = spotBuild();
+  if (!host || host.dataset.ready !== "1" || !host._sp) return;
+  const el = host._sp;
+  // /me/player rather than currently-playing: it still answers while playback
+  // is paused, which is what stopped the panel going blank after a while.
+  // additional_types=episode is what makes podcasts come back at all: without
+  // it spotify answers with an empty item the whole time one is playing
+  const r = await spotCall("/me/player?additional_types=episode");
+  const item = r && r.item;
+  const fresh = Date.now() < spotHold;   // a press just happened, keep its answer
+  let t;
+  if (item){
+    // a podcast episode is a different shape from a song: the show stands in
+    // for the artist and the cover hangs off the episode rather than an album
+    const pod = item.type === "episode" || !!item.show;
+    // spotify lists covers largest first: take the biggest, not the 64px thumb,
+    // or it renders soft on a retina screen
+    t = { id: item.id || null, name: item.name || "", kind: pod ? "episode" : "track",
+          artist: pod ? (item.show?.name || "")
+                      : (item.artists || []).map(a => a.name).join(", "),
+          album: pod ? (item.show?.publisher || "") : (item.album?.name || ""),
+          img: ((pod ? item.images : item.album?.images) || [])[0]?.url || "" };
+    spotRemember(t);
+    if (!fresh) spotState.playing = !!r.is_playing;
+    spotState.dur = item.duration_ms || 0;
+    spotState.progress = r.progress_ms || 0;
+  } else {
+    // the device went quiet and spotify stopped reporting a player at all. the
+    // last track it named stays up instead of the panel wiping itself
+    t = spotRecall();
+    if (!fresh) spotState.playing = false;
+    spotState.dur = 0;
+    spotState.progress = 0;
+  }
+  if (!t){
+    host.classList.add("empty");
+    host.style.removeProperty("--sp-tint"); spotTintFor = null;   // back to the page's own white
+    el.play.innerHTML = SPOT_ICON.play;
+    spotState = { playing:false, id:null, kind:"track", shuffle:false, repeat:"off", saved:false, dur:0, progress:0 };
+    return;
+  }
+  el.play.innerHTML = spotState.playing ? SPOT_ICON.pause : SPOT_ICON.play;
+  spotPaint(host, el, t);
+  // the heart: ask Spotify whether this one is already in the library. songs and
+  // podcast episodes are two separate libraries with two separate endpoints
+  if (t.id && t.id !== spotState.id){
+    spotState.id = t.id;
+    spotState.kind = t.kind || "track";
+    const c = await spotCall(spotLib(t.kind) + "/contains?ids=" + t.id);
+    spotState.saved = Array.isArray(c) ? !!c[0] : false;
+  }
+}
+// no fixed interval: every poll books the next one itself, at a distance that
+// depends on whether a song is running and how much of it is left
+spotClaimCode().then(() => { spotBuild(); spotPoll(); });
+
+// magic box 3: a picture panel an agent can fill. it writes a file called
+// panel.<ext> into the tab's own project folder, in <lane dir>/<lane
+// id>-internal/, and it shows up here. one picture per tab, so a plot drawn for
+// one project never appears on another, and an agent working in that project
+// never has to reach into this repo to show something. the server hands that
+// folder over at /laneimg/<lane>/<file>. deleting the file empties the panel
+// again. P3_LANE below is the one tab the panel belongs to. every other tab
+// keeps the plain stub magic box 3 always was. the lane comes from the board
+// state (imagePanelLane, from run.config.json); empty leaves the panel off
+let P3_LANE = "";
+const P3_EXT = ["png", "svg", "jpg", "jpeg", "gif", "webp"];
+const P3_ICON = {
+  // an axis with three bars, and a framed picture: the two things that belong here
+  plot: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v17h17"/><path d="M8 17v-5M12.5 17V7.5M17 17v-7"/></svg>',
+  image: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.6" cy="9.6" r="1.5"/><path d="M20.6 15.6l-4.8-4.6L4.6 19.4"/></svg>',
+};
+let p3For = null;    // the tab the panel is currently drawn for
+let p3Ext = null;    // the extension that answered last time, tried first next time
+let p3Src = null;    // and which of the two places it came from, for the same reason
+let p3Size = -1;     // bytes of what is on screen, which is how a redrawn plot is spotted
+let p3Look = 0;      // polls counted, so the lane folder gets looked at now and then
+                     // even while the pre-restart path is the one holding the panel up
+
+function panelBuild(){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host || host.dataset.p3 === "1") return host;
+  host.textContent = "";
+  host.dataset.p3 = "1";
+  const stub = h("div", "p3stub");
+  stub.innerHTML = P3_ICON.plot + "<span>/</span>" + P3_ICON.image;
+  const img = document.createElement("img");
+  img.className = "p3img"; img.alt = ""; img.hidden = true;
+  host.append(stub, img);
+  host._p3 = { stub, img };
+  return host;
+}
+function panelClear(host){
+  if (!host || !host._p3) return;   // already taken apart by a tab switch
+  p3Ext = null; p3Src = null; p3Size = -1;
+  host._p3.img.hidden = true;
+  host._p3.img.removeAttribute("src");
+  host._p3.stub.hidden = false;
+  host.classList.remove("filled");
+}
+// back to the plain dashed box with its one line of text, marks and picture and
+// every scrap of panel state dropped, so a tab that does not use the panel is
+// left looking exactly as it did before the panel existed
+function panelOff(host){
+  if (!host || host.dataset.p3 !== "1") return;
+  p3For = null; p3Ext = null; p3Src = null; p3Size = -1;
+  host._p3 = null;
+  delete host.dataset.p3;
+  host.classList.remove("filled");
+  host.textContent = "magic box 3";
+}
+// every place this tab's picture could be, in the order they get tried: the
+// lane's own internal folder first, all six extensions, and only after all of
+// those come up empty the old uploads path
+function panelSources(lane, sweep){
+  const list = P3_EXT.map(ext => ({ src: "lane", ext,
+    url: "/laneimg/" + encodeURIComponent(lane) + "/panel." + ext }));
+  // PRE-RESTART PATH: the running server has no /laneimg route yet, so until it
+  // is restarted this is the only place it can read a panel picture from. these
+  // three lines can be deleted once the new route is live
+  for (const ext of P3_EXT)
+    list.push({ src: "uploads", ext,
+      url: "/uploads/panel-" + encodeURIComponent(lane) + "." + ext });
+  // the one file that answered last time jumps to the front, so a panel that is
+  // already filled costs one request per poll rather than a dozen. on a sweep
+  // poll it stays in place instead, which is how a picture that turns up in the
+  // lane folder takes the panel back off the old path
+  const i = list.findIndex(c => c.src === p3Src && c.ext === p3Ext);
+  if (i > 0 && !sweep) list.unshift(list.splice(i, 1)[0]);
+  return list;
+}
+async function panelPoll(){
+  if (!ownerReady) return;
+  // one tab's thing only: everywhere else the box goes back to the stub and no
+  // panel file is ever asked for
+  if (activeOwner !== P3_LANE){ panelOff(document.getElementById<HomeSeat>("magic3")); return; }
+  const host = panelBuild();
+  if (!host || !host._p3) return;
+  if (p3For !== activeOwner){ p3For = activeOwner; panelClear(host); }
+  // while the old path is the one answering, look through the lane folder in
+  // full every fifth poll (20s), so the lane folder still wins in the end
+  // without every poll paying for the whole list
+  p3Look++;
+  const sweep = p3Src === "uploads" && p3Look % 5 === 0;
+  for (const cand of panelSources(activeOwner, sweep)){
+    const r = await fetch(cand.url, { cache: "no-store" }).catch(() => null);
+    // a switch away while the fetch was in the air took the panel apart behind
+    // this poll: it is answering for the tab we just left, so it says nothing
+    if (!host._p3) return;
+    if (!r || !r.ok) continue;
+    const blob = await r.blob().catch(() => null);
+    if (!host._p3) return;
+    if (!blob || !blob.size) continue;
+    const moved = cand.src !== p3Src;   // same size in the other place is still a different picture
+    p3Ext = cand.ext; p3Src = cand.src;
+    // swapped only when the bytes differ or the picture came from somewhere
+    // else, so a panel that has not changed is never rebuilt and never blinks
+    // from its own address, which the server sandboxes; a blob: copy is this origin's
+    if (blob.size !== p3Size || moved){
+      p3Size = blob.size;
+      host._p3.img.src = cand.url + "?v=" + Date.now();
+    }
+    host._p3.img.hidden = false;
+    host._p3.stub.hidden = true;
+    host.classList.add("filled");
+    return;
+  }
+  panelClear(host);
+}
+// no build up front any more: panelPoll builds it, and only on the tab that
+// gets it, so loading straight onto another tab never flashes the marks
+panelPoll(); setInterval(panelPoll, 4000);
+
+// a card's magic box: the box beside the card on screen that the card's agent
+// filled (POST /magic, or `facilitator magic`). each card keeps its own and only
+// the one on screen is ever built, so at most one live frame is on the page. the
+// card's magic field says whether it has one, whether it is open, which
+// revision and which lines join it to its card; what it holds is read from
+// /magic/body when that revision moves, ahead of the owner coming to the card
+// (magicFetch), so flipping to a card shows its box in the same frame as the
+// card. MagicBox.place (magic-box.js) works out where it stands. the box shows what it
+// holds under its own top bar and nothing else: its title is kept by the board
+// and not drawn here. it never takes the keys or moves the board when it comes:
+// it waits on its card, and only a click or a Tab puts the owner in it. the
+// green button at its bar's left expands it over the dimmed board (magicBig).
+// bodies: card id -> {rev, box, wait}, what each open box holds; pictures and
+// heights: "id:rev" -> a picture fetched and read, {src, natural}, and a page's
+// height at a width, {w, h}
+const MB: MacMagicBox = { el: document.getElementById("magicbox"), line: document.getElementById("mbline"), id: null, rev: 0, asked: 0,
+  rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null }, known: null,
+  bodies: new Map(), pictures: new Map(), heights: new Map(), measuring: null };
+if (MB.el){
+  // what it holds is drawn by the view both pages share (card-logic.js), and
+  // an agent's page says its own height, which the box takes, and which is
+  // kept for the next time the box shows at that width. command+T in a page
+  // makes a card where the key on the board would (boardShortcutActions.create).
+  // a click on a picture in the box, once it is selected, expands it as the
+  // green button does (expand), and the picture zooms in it once it has
+  // landed (moving)
+  MB.view = magicView(MB.el, { placed: () => magicPlace(), openSite: magicOpenSite, sized: true,
+    back: () => magicBack(),
+    create: () => { if (FOCUS && boardKeysLive()) newCardHere(); },
+    key: ev => magicPageKey(ev),
+    escape: () => magicEscape(),
+    expand: from => { magicBig(from); return MB.view.big; },
+    moving: () => !!MB.move,
+    pageHeight: width => magicHeight(MB.id + ":" + MB.rev, width),
+    heard: (height, width) => { if (MB.id) MB.heights.set(MB.id + ":" + MB.rev, { w: width, h: height }); },
+    // the owner is at the box, for a widget's message: the keys are in it (its
+    // page's frame has the focus), or the pointer is over it (magicPointer)
+    // and nothing else on the board has the keys, so keys typed on the card
+    // with the pointer resting on the box never count
+    atBox: () => {
+      const live = document.activeElement;
+      return MB.el.classList.contains("on") && (MB.el.contains(live) || (MB.over && (!live || live === document.body)));
+    } });
+  MB.body = MB.view.body;
+  MB.el.querySelector(".mbclose").addEventListener("click", () => magicClose());
+  // the green button expands the box and puts it back (magicBig). what held
+  // the focus as it was pressed is where the focus goes back to
+  MB.shade = document.getElementById("mbshade");
+  MB.grow = MB.el.querySelector(".mbgrow");
+  MB.grow.addEventListener("pointerdown", () => { MB.pressFrom = document.activeElement; }, true);
+  MB.grow.addEventListener("click", e => {
+    const from = e.detail && MB.pressFrom ? MB.pressFrom : document.activeElement;
+    MB.pressFrom = null;
+    if (MB.view.big) magicSmall();
+    else magicBig(from);
+  });
+  MB.shade.addEventListener("click", () => magicSmall());
+  // a press on the cross or the green button leaves the focus where it is: a
+  // button the mouse goes down on takes the focus, which would hand the box
+  // the keys (focusin, below) as it is put away or expanded. so does one on
+  // the dimmed board, which would take them from a page in the box
+  for (const b of [MB.el.querySelector(".mbclose"), MB.grow, MB.shade]) b.addEventListener("mousedown", e => e.preventDefault());
+}
+// the card the box belongs to, or null: the card on screen, on this tab, not
+// done, with an open box. the classes are read rather than the flags, since the
+// first fit runs before the edit mode flag exists. shut: the same card with
+// its box just closed instead, which the box sinks away from
+function magicCard(shut?){
+  const cls = document.body.classList;
+  if (!FOCUS || !lastState || !shownId || cls.contains("home") || cls.contains("editmode") || phoneWanted) return null;
+  const b = lastState.boxes.find(x => x.id === shownId);
+  const open = !!(b && b.magic && b.magic.open);
+  return b && b.owner === activeOwner && !b.done && open === !shut ? b : null;
+}
+function magicSync(){
+  if (!MB.el) return;
+  // which cards' boxes are open, at this reading of the board and the one
+  // before it. a box that opened between the two on the card on screen is
+  // new, and rises in; one that was open already (the owner coming back to
+  // its card, or to the board) is simply there. what every open box holds is
+  // fetched now, whichever card is on screen
+  const was = MB.known;
+  if (lastState){
+    MB.known = new Set(lastState.boxes.filter(x => x.magic && x.magic.open).map(x => x.id));
+    magicAhead();
+  }
+  const b = magicCard();
+  if (!b){
+    // the agent closed the box on the card on screen: it sinks away as the
+    // cross has it go. anything else takes it off at once
+    const shut = magicCard(true);
+    if (shut && shut.id === MB.id) magicSink();
+    else magicOff();
+    return;
+  }
+  if (MB.id !== b.id || MB.rev !== b.magic.rev) magicLoad(b.id, b.magic.rev, !!was && !was.has(b.id));
+  else {
+    // opened again while it was sinking: it rises back from where it is
+    boxBack(MB);
+    magicPlace();
+    // and a widget's page hears what its agent answered since
+    MB.view.widgetSync(b.magic);
+  }
+}
+// the box off the page with everything in it, so a frame that was showing
+// stops running the moment its card is not the one on screen. it is left
+// risen: whether the next one rises in is magicLoad's to say. an expanded box
+// is put back first, unless keep: the same card's next revision, which
+// stays expanded and carries on any move it is making (magicMove)
+function magicOff(keep?){
+  if (!MB.el) return;
+  if (!keep) magicSmall();
+  MB.el.classList.remove("on", "held", "over", "rising");
+  MB.over = false;   // a box taken away is left by the pointer without a word
+  magicRiseStop();
+  magicRiseSet(1);
+  if (!keep) magicMoveStop();
+  magicLineStop();
+  MB.line.classList.remove("on");
+  if (MB.id === null) return;
+  MB.id = null; MB.rev = 0; MB.asked++;
+  if (MB.words) MB.words.disconnect();
+  MB.view.clear();
+}
+// fresh: the box has just opened on the card on screen (magicSync)
+function magicLoad(id, rev, fresh){
+  // the agent's next revision keeps the box held; another card's comes
+  // settled. a box new on the card on screen rises in from flat, and one
+  // still rising or sinking carries on from where it is; any other is shown
+  // risen at once
+  const held = id === MB.id && MB.el.classList.contains("held");
+  const t = id === MB.id && MB.rise.raf ? MB.rise.t : fresh ? 0 : 1;
+  magicOff(id === MB.id);
+  MB.el.classList.toggle("held", held);
+  boxCome(MB, t);
+  const asked = ++MB.asked;
+  MB.id = id; MB.rev = rev;
+  // already here, as it is once the board has read it: drawn now, in the
+  // same frame as the card
+  const have = MB.bodies.get(id);
+  if (have && have.rev === rev && have.box){ magicDraw(have.box); return; }
+  magicFetch(id, rev).then(box => {
+    // the card on screen or its box changed while this was in the air
+    if (asked !== MB.asked) return;
+    // nothing came: the next reading of the board asks again
+    if (!box){ MB.rev = 0; return; }
+    magicDraw(box);
+  });
+}
+// what a card's box holds, fetched once for each revision and kept, and its
+// picture fetched and read with it. a newer revision than the one asked for
+// is kept as itself
+function magicFetch(id, rev){
+  const have = MB.bodies.get(id);
+  if (have && have.rev === rev) return have.wait;
+  const ask: MacMagicFetch = { rev, box: null };
+  ask.wait = fetch("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store" })
+    .then(r => r.ok ? r.json() : null).catch(() => null).then(box => {
+      if (MB.bodies.get(id) !== ask) return box;
+      if (!box){ MB.bodies.delete(id); return null; }
+      ask.rev = box.rev; ask.box = box;
+      if (box.kind === "image" && box.src) magicPicture(id + ":" + box.rev, box.src);
+      if (box.kind === "html") magicMeasure();
+      return box;
+    });
+  MB.bodies.set(id, ask);
+  return ask.wait;
+}
+// a box's picture loaded, decoded and its size read before it is shown, so the
+// box takes its shape at once (the view's seen). from its own address, which
+// the server sandboxes; a blob: copy is this origin's. one that will not load
+// is left to the view, which loads it itself
+async function magicPicture(key, src){
+  if (MB.pictures.has(key)) return;
+  MB.pictures.set(key, null);
+  const img = new Image();
+  const loaded = await new Promise(done => { img.onload = () => done(true); img.onerror = () => done(false); img.src = src; });
+  if (!loaded){ MB.pictures.delete(key); return; }
+  await img.decode().catch(() => {});
+  if (!MB.pictures.has(key)) return;
+  MB.pictures.set(key, { src, natural: [img.naturalWidth, img.naturalHeight], img });
+}
+// a page's height known for a box at a width, to within a pixel and a half
+// (the box's edge rounds), or 0
+function magicHeight(key, width){
+  const seen = MB.heights.get(key);
+  return seen && Math.abs(seen.w - width) <= 1.5 ? seen.h : 0;
+}
+// at every reading of the board: what every open box holds is asked for, and
+// what the board no longer has a use for (a card gone, a revision passed) is let go
+function magicAhead(){
+  const live = new Set();
+  for (const x of lastState.boxes){
+    if (!x.magic) continue;
+    live.add(x.id + ":" + x.magic.rev);
+    if (x.magic.open) magicFetch(x.id, x.magic.rev);
+  }
+  for (const [id, have] of MB.bodies) if (!live.has(id + ":" + have.rev) && have.box) MB.bodies.delete(id);
+  for (const key of MB.pictures.keys()) if (!live.has(key)) MB.pictures.delete(key);
+  for (const key of MB.heights.keys()) if (!live.has(key)) MB.heights.delete(key);
+  magicMeasure();
+}
+// a page's height measured before its card is first shown: the page laid out
+// once, unseen, in a sealed frame of its own at the width it will be shown at,
+// until it has said its height and then a moment more for anything that
+// arrives late. one page at a time, and the frame goes as soon as it is done.
+// it runs as the shown page does (MagicBox.pageDoc, in its holder,
+// MagicBox.holderDoc): no network, no keys
+const MEASURE_SETTLE = 300, MEASURE_MOST = 3000;
+function magicMeasure(){
+  if (!MB.el || MB.measuring) return;
+  const room = magicRoom();
+  if (!room) return;
+  const width = room.most.width - 2 * (parseFloat(getComputedStyle(MB.el).borderLeftWidth) || 0);
+  for (const [id, have] of MB.bodies){
+    const key = id + ":" + have.rev;
+    if (!have.box || have.box.kind !== "html" || magicHeight(key, width) || have.tried === width) continue;
+    have.tried = width;
+    const frame = document.createElement("iframe"), word = "magic-" + Math.random().toString(36).slice(2);
+    frame.setAttribute("sandbox", MagicBox.PAGE_SANDBOX);
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.inert = true;
+    Object.assign(frame.style, { position: "fixed", left: "-10000px", top: "0", width: width + "px", height: "600px",
+      border: "0", visibility: "hidden", pointerEvents: "none" });
+    const done = () => {
+      if (MB.measuring !== m) return;
+      clearTimeout(m.settle); clearTimeout(m.most);
+      frame.remove();
+      MB.measuring = null;
+      magicMeasure();
+    };
+    const m = MB.measuring = { frame, word, key, width, settle: 0, most: setTimeout(done, MEASURE_MOST), done };
+    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(have.box.html || "", word, true, false, !!have.box.widget));
+    document.body.appendChild(frame);
+    return;
+  }
+}
+addEventListener("message", e => {
+  const m = MB.measuring;
+  if (!m || e.source !== m.frame.contentWindow || typeof e.data !== "string" || !e.data.startsWith(m.word + " ")) return;
+  const tall = Math.ceil(+e.data.slice(m.word.length + 1));
+  if (tall > 0) MB.heights.set(m.key, { w: m.width, h: tall });
+  clearTimeout(m.settle);
+  m.settle = setTimeout(m.done, MEASURE_SETTLE);
+});
+function magicDraw(box){
+  MB.view.draw(box, box.kind === "image" ? MB.pictures.get(box.box + ":" + box.rev) : null);
+  const words = MB.body.querySelector(".mbtext");
+  if (words && MB.words) MB.words.observe(words);
+  MB.el.classList.add("on");
+  magicPlace();
+}
+// a site that will not be framed, in the owner's own browser, where the owner
+// is signed in: Chrome on the Mac, as the card's link menu opens it, and a new
+// tab anywhere else
+function magicOpenSite(url){
+  if (!url) return;
+  const mac = (/^Mac/.test(navigator.platform) || navigator.userAgentData?.platform === "macOS") &&
+    !navigator.maxTouchPoints;
+  if (mac && ["localhost", "127.0.0.1"].includes(location.hostname))
+    fetch("/open-in-browser", { method: "POST", body: url }).catch(() => {});
+  else window.open(url, "_blank", "noopener,noreferrer");
+}
+// the cross: the box put away, as `facilitator magic CARD close` does. what it
+// held is kept, and the card's agent brings it back by filling it again. it
+// sinks away at once (magicSink), and the board's next reading agrees
+function magicClose(){
+  const id = MB.id;
+  if (!id) return;
+  const b = lastState && lastState.boxes.find(x => x.id === id);
+  if (b && b.magic) b.magic.open = false;
+  magicSink();
+  fetch("/magic/close?box=" + encodeURIComponent(id), { method: "POST" }).then(() => poll(), () => {});
+}
+// the box rising out of the page as it first comes on a card, and sinking back
+// into it as it is put away. t runs from 0,
+// flat, to 1, risen, over RISE_MS, and --rise, which the box's shadow and what
+// it holds follow (#magicbox.rising), and the line's strength are t eased in
+// and out, so it starts and settles calmly. a click, a key or a scroll in the
+// box while it rises plays the rest RISE_FAST times as fast. then: what to do
+// once it is flat again, which is to take it off the page. box: what rises,
+// the magic box (MB) or the response piped out beside the card (PIPE), each
+// with its own el, line and rise, and a time of its own (ms) where it has one
+const RISE_MS = 1000, RISE_FAST = 3;
+// the rise's curve, eased in and out: the typing row's box rises on it too (rowRise)
+function riseEase(t){ return t < .5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t); }
+function magicRiseSet(t, box: RiseBox = MB){
+  box.rise.t = t;
+  const p = riseEase(t);
+  box.el.style.setProperty("--rise", p.toFixed(4));
+  box.line.style.opacity = p.toFixed(4);
+  // and the patch of the board under it, and what it dims as it comes, for a
+  // box that has them (PIPE)
+  if (box.ground) box.ground.style.opacity = p.toFixed(4);
+  if (box.dim) box.dim(p);
+}
+function magicRise(dir, then = null, box: RiseBox = MB){
+  const r = box.rise;
+  r.dir = dir; r.fast = 1; r.then = then;
+  box.el.classList.add("rising");
+  if (!r.raf){ r.last = performance.now(); r.raf = requestAnimationFrame(now => magicRiseStep(now, box)); }
+}
+function magicRiseStep(now, box: RiseBox = MB){
+  const r = box.rise;
+  const t = Math.min(1, Math.max(0, r.t + r.dir * r.fast * (now - r.last) / (box.ms || RISE_MS)));
+  r.last = now;
+  magicRiseSet(t, box);
+  if (r.dir > 0 ? t < 1 : t > 0){ r.raf = requestAnimationFrame(next => magicRiseStep(next, box)); return; }
+  const then = r.then;
+  magicRiseStop(box);
+  if (t >= 1) box.el.classList.remove("rising");
+  if (then) then();
+}
+function magicRiseStop(box: RiseBox = MB){
+  const r = box.rise;
+  cancelAnimationFrame(r.raf);
+  r.raf = 0; r.dir = 0; r.then = null;
+}
+// the owner at the box while it rises: the rest plays out faster
+function magicHurry(e){
+  if (MB.el && MB.rise.dir > 0 && MB.el.contains(e.target)) MB.rise.fast = RISE_FAST;
+}
+for (const type of ["pointerdown", "keydown", "wheel"]) addEventListener(type, magicHurry, { capture: true, passive: true });
+// closed, by the cross or the card's agent: the rise played backwards, from
+// wherever it has got to, and then off the page. a box that is not on screen
+// just goes
+function magicSink(){
+  magicSmall();
+  boxSink(MB, magicOff);
+}
+// the steps every box beside the card takes, the magic box (MB) and the
+// response piped out beside a long reply (PIPE) alike: it comes flat (t 0) or
+// risen (t 1), rises once it is first placed and shown, rises back from where
+// it is when it is wanted again while it sinks, and sinks from wherever it has
+// got to before it goes (off). one not on screen just goes
+function boxCome(box, t){
+  magicRiseSet(t, box);
+  box.el.classList.toggle("rising", t < 1);
+}
+function boxRise(box){
+  if (box.rise.t < 1 && !box.rise.raf) magicRise(1, null, box);
+}
+function boxBack(box){
+  if (box.rise.then) magicRise(1, null, box);
+}
+function boxSink(box, off){
+  if (!box.el || box.rise.then) return;
+  if (!box.el.classList.contains("on") || box.el.style.visibility === "hidden"){ off(); return; }
+  magicRise(-1, off, box);
+}
+// beside the card's own rectangle, read off the page the way the fit reads the
+// regions: screen pixels, less the stage's origin, over the stage's scale. the
+// workspace's right edge is the frame's inner one, and the least gap either
+// side of the box is the clearance the fit keeps between the board and it. a
+// picture still on its way keeps the box hidden, so it never shows at the
+// wrong size first. a window with too little room beside the card hides it
+// too, where it is, still open: every fit and every reading of the board
+// places it again, so it is back the moment the window gives it the room. a
+// box on its way between its place and its expanded one (magicMove) is
+// placed once it lands, so nothing is measured off it as it moves
+function magicPlace(){
+  if (!MB.el || !MB.el.classList.contains("on")) return;
+  if (MB.move) return;
+  // expanded, it draws no lines: any it had are fading out (magicLineFade),
+  // which takes them off
+  if (MB.view.big){ if (!MB.lineFade) MB.line.classList.remove("on"); magicPlaceBig(); return; }
+  MB.line.classList.remove("on");
+  const room = magicRoom();
+  if (!room){ MB.el.style.visibility = "hidden"; return; }
+  const { S, rect, fit, most } = room;
+  if (!most.shown){ MB.el.style.visibility = "hidden"; return; }
+  // what it shows asks for, in stage pixels: the view's want (card-logic.js)
+  const at = MagicBox.place(rect, fit, MB.view.want(most, S), room.side);
+  Object.assign(MB.el.style, { left: at.left + "px", top: at.top + "px", width: at.width + "px",
+    height: at.height + "px", visibility: MB.view.waiting() ? "hidden" : "" });
+  if (MB.el.style.visibility === "hidden") return;
+  // shown: its lines to the card, and the rise if it is new on the card
+  magicLine(rect, at);
+  boxRise(MB);
+  if (room.side === "left") magicLineLeft(rect, at);
+}
+// the box expanded by its green button, over the dimmed board: nine tenths of
+// the window's width and height in its middle (MagicBox.grow), a site that
+// will not be framed a square, whatever room the card leaves beside it, and
+// the shade over the whole window. both are written in the stage's pixels,
+// which the stage's scale and shift carry back onto the window, so the box is
+// drawn at the board's own scale. a picture on its way still keeps it hidden
+function magicPlaceBig(){
+  const S = stageScale || 1, sr = document.getElementById("stage").getBoundingClientRect();
+  const win = { left: 0, top: 0, width: innerWidth, height: innerHeight };
+  const at = MagicBox.grow(win, MagicBox.BIG.mac, !!MB.body.querySelector(".mbaway"));
+  const stage = r => ({ left: (r.left - sr.x) / S + "px", top: (r.top - sr.y) / S + "px",
+    width: r.width / S + "px", height: r.height / S + "px" });
+  Object.assign(MB.el.style, stage(at), { visibility: MB.view.waiting() ? "hidden" : "" });
+  Object.assign(MB.shade.style, stage(win));
+}
+// the box zoomed between its place beside the card and its expanded one, as a
+// picture zooms out of its card and back into it (openCardPicture,
+// card-logic.js): its own left, top, width and height, in the stage's pixels,
+// eased from where it was drawn (from) to where it now stands, its edges on
+// the picture's path, and what it holds laid out again at every size on the
+// way, so the words stay sharp and a page lays itself out as it goes. the time
+// and curve are the picture's (CARD_PICTURE_MS, CARD_PICTURE_EASE): quick to
+// set off and long to settle, with no overshoot, and the shade fades on them
+// too. turned round on its way, it goes back from where it has got to in the
+// time it had spent, as the picture does. on its way nothing else places it
+// (magicPlace) and it stands over the shade (.moving). its strength goes on
+// the same time and curve from what it was drawn at to the one its own rules
+// give it where it lands, which the last frame is left to: full expanded,
+// and beside the card full if it holds the keys and faint if not, the focus
+// having gone back before it sets off (magicSmall). so a faint box shrinks
+// back faint and lands there with nothing left to fade, and one in focus
+// stays full. the keys moving while it is on its way take it to its new
+// strength from where it has got to (magicHold). once it lands it is placed
+// as it always is, a picture from its words shown alone (view.solo) giving
+// way to the words as it lands beside the card. its lines to the card fade
+// on the same time and curve, from how strongly they were drawn as it set
+// off (lines, magicLineStop): out as it expands and in as it comes back
+// (magicLineFade). with reduced motion it does not travel: it fades in where
+// it now stands, quickly (BIG_FADE_MS), and the lines fade with it
+const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;
+function magicMove(from, lines){
+  const s = MB.el.style;
+  if (s.visibility === "hidden") return;
+  if (cardPictureStill(window)){
+    MB.el.animate([{ opacity: 0, offset: 0 }], { duration: BIG_FADE_MS, easing: "ease" });
+    magicLineFade(lines, { duration: BIG_FADE_MS, easing: "ease" });
+    return;
+  }
+  if (!from) return;
+  MB.el.classList.add("moving");
+  const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
+  magicLineFade(lines, time);
+  // no strength in the last frame: the box's own (held or not, .big)
+  const move = MB.move = MB.el.animate([from.at, { left: s.left, top: s.top, width: s.width, height: s.height }], time);
+  move.onfinish = () => {
+    if (MB.move !== move) return;
+    MB.move = null;
+    MB.el.classList.remove("moving");
+    if (!MB.view.big) MB.view.solo(null);
+    magicPlace();
+  };
+}
+// where the box is drawn now, in the stage's pixels, and at what strength,
+// however far a move has got, which stops there (at), and the share of the
+// whole time the next move takes (part): all of it, or for a move turned
+// round the time this one had spent, never under the picture's least
+// (cardPictureTurn). null with reduced motion, where it never travels
+function magicMoveStop(){
+  let at = null;
+  if (!cardPictureStill(window) && MB.el.classList.contains("on")){
+    const cs = getComputedStyle(MB.el);
+    at = { at: { left: cs.left, top: cs.top, width: cs.width, height: cs.height, opacity: cs.opacity }, part: cardPictureTurn(MB.move) };
+  }
+  if (MB.move){ MB.move.cancel(); MB.move = null; }
+  MB.el.classList.remove("moving");
+  return at;
+}
+// the lines to the card on the box's way (magicMove), from strength from, on
+// its time: expanding, the lines it had stay where they were drawn and fade
+// out, and are taken off as they reach nothing, so none is left the frame it
+// is expanded; coming back, the lines just drawn at its place beside the card
+// fade in, to whatever the rise gives them, so they are whole the frame it
+// lands
+function magicLineFade(from, time){
+  const line = MB.line;
+  if (MB.view.big){
+    if (!from) return;
+    line.classList.add("on");
+    const fade = MB.lineFade = line.animate([{ opacity: from }, { opacity: 0 }], { ...time, fill: "forwards" });
+    fade.onfinish = () => { if (MB.lineFade === fade){ magicLineStop(); line.classList.remove("on"); } };
+  } else if (line.classList.contains("on")){
+    const fade = MB.lineFade = line.animate([{ opacity: from }, {}], time);
+    fade.onfinish = () => { if (MB.lineFade === fade) MB.lineFade = null; };
+  }
+}
+// how strongly the lines are drawn now, 0 when they are not, however far a
+// fade of theirs has got, which stops there
+function magicLineStop(){
+  const now = MB.line.classList.contains("on") ? +getComputedStyle(MB.line).opacity : 0;
+  if (MB.lineFade){ MB.lineFade.cancel(); MB.lineFade = null; }
+  return now;
+}
+// the green button: the box expanded, nine tenths of the window, as the
+// owner works in it. it grows out of its place beside the card (magicMove)
+// as the shade fades in, risen and in its held look, and the stage stands
+// over the bar until the shade has faded out again (body.mbup). from: what
+// held the focus as it was asked for, which has it again as the box goes back,
+// and whether the box held the keys then (bigHeld), which it does again
+function magicBig(from){
+  if (!MB.el || !MB.el.classList.contains("on") || MB.view.big) return;
+  MB.bigFrom = from && from !== document.body ? from : null;
+  MB.bigHeld = MB.el.classList.contains("held");
+  const was = magicMoveStop(), lines = magicLineStop();
+  magicRiseStop(); magicRiseSet(1);
+  MB.el.classList.remove("rising");
+  clearTimeout(MB.bigDown);
+  MB.view.expand(true);
+  document.body.classList.add("mbbig", "mbup");
+  queueFatCaret();   // the caret of a field under it goes out (the fat caret)
+  magicPlace();
+  magicMove(was, lines);
+}
+// and back beside its card, shrinking into its place as the shade fades
+// (magicMove), by the button again, Escape, a click on the shade, or the box
+// going; one that does not travel shows its words again at once. the focus
+// goes back before it sets off (magicFocusBack), so it shrinks toward the
+// strength it rests at, held or not, from the first frame
+function magicSmall(){
+  if (!MB.el || !MB.view.big) return;
+  const was = magicMoveStop(), lines = magicLineStop();
+  MB.view.expand(false);
+  document.body.classList.remove("mbbig");
+  clearTimeout(MB.bigDown);
+  // the caret of a field under it comes back where it is once the shade has gone
+  MB.bigDown = setTimeout(() => { document.body.classList.remove("mbup"); queueFatCaret(); }, BIG_MS);
+  magicPlace();
+  magicFocusBack();
+  magicMove(was, lines);
+  if (!MB.move) MB.view.solo(null);
+}
+// the keys back to where they were as the box was expanded. a box that held
+// them then keeps them, wherever in it they are, unless the owner has given
+// them back to the card meanwhile. one that did not gives them back: the focus
+// to what held it, the typing box with its caret and selection as they were,
+// unless the owner has put it somewhere else on the board meanwhile, and the
+// box lets go of them if a click in it or the keys handed them over since
+function magicFocusBack(){
+  const back = MB.bigFrom, held = MB.bigHeld, now = document.activeElement;
+  MB.bigFrom = null; MB.bigHeld = false;
+  if (held) return;
+  if (back && back.isConnected && now !== back && (!now || now === document.body || MB.el.contains(now)) &&
+    !(MB.came && MB.came.ta === back && keysBack(MB.came))) back.focus({ preventScroll: true });
+  if (!MB.el.classList.contains("held")) return;
+  const live = document.activeElement;
+  magicHold(false);
+  if (live && MB.el.contains(live)) live.blur();
+}
+// Escape puts the expanded box back, typed on the board or in its page
+// (hooks.escape), unless something over it holds the keys: the project list,
+// the search, the settings, a page's menu or an open picture, which Escape
+// shuts first. heard after anything on the board that answers Escape, and
+// ahead of the board's own Escape, which would unselect the card
+function magicEscape(){
+  if (!MB.el || !MB.view.big || !boardKeysLive() || projOpen() || searchOpen || p3Zoom || cardPictureShown) return false;
+  magicSmall();
+  return true;
+}
+if (MB.el) addEventListener("keydown", e => {
+  if (e.key !== "Escape" || e.defaultPrevented || e.repeat || imeKey(e)) return;
+  if (magicEscape()){ e.preventDefault(); e.stopImmediatePropagation(); }
+});
+// the card's rectangle on the stage, the fit's edges and the largest box
+// there is room for beside it, or null with no card laid out to stand beside.
+// the box stands right of the card, and left of it in the new layout, where
+// the room on the right is the ticket list's and the typing box's (side)
+function magicRoom(){
+  const card = document.querySelector("main"), stage = document.getElementById("stage");
+  if (!card || !stage) return null;
+  const S = stageScale || 1, sr = stage.getBoundingClientRect(), r = card.getBoundingClientRect();
+  if (r.width < 1 || card.classList.contains("region-off")) return null;
+  const lim = frameLimits();
+  const rect = { left: (r.left - sr.x) / S, top: (r.top - sr.y) / S, width: r.width / S, height: r.height / S };
+  const fit: MagicFit = { scale: S, tx: stageTx, right: lim.right + FRAME_CLEAR, clear: FRAME_CLEAR };
+  const side = document.body.classList.contains("newlayout") ? "left" : undefined;
+  if (side) fit.left = lim.left - FRAME_CLEAR;
+  return { S, sr, rect, fit, side, most: MagicBox.place(rect, fit, undefined, side) };
+}
+// the lines from the card to its box, the ones every box draws, as the owner
+// chose them in the connector mock (mock-box-connector-20261013.html:
+// Two lines, Dashed, n = 52). two level dashed lines across the gap, with no
+// tabs, each from the card's right edge to the box's left edge and no further,
+// so nothing of it is under either, which shows through whichever is faded:
+//   the first sits a share of the box's height down from its top and the
+//     second the same share up from its foot: the mock's n of 52 on its box
+//     488 high, so the two keep the same look on a box of any size and never
+//     meet
+//   each is dashes 6 long with gaps of 4, 4/3 wide (two thirds of the 2 the
+//     mock drew, thinned later), with flat ends, in the card's
+//     edge colour, counted from the box's edge, so a whole dash ends exactly
+//     at it
+// a gap narrower than 8 px gives null, and no line is drawn
+const TWO = { gap: 8, share: 52 / 488, width: 4 / 3, dash: 6, space: 4 };
+function magicTwo(card, box){
+  const cr = card.left + card.width;
+  if (box.left - cr < TWO.gap) return null;
+  const n = box.height * TWO.share;
+  const ys = [box.top + n, box.top + box.height - n];
+  return { ys, from: cr, to: box.left };
+}
+function magicLine(card, box){
+  const two = magicTwo(card, box);
+  if (!two) return;
+  // the card's own edge colour, read off the card, so the lines are always it
+  const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
+  // each path starts at the box's edge, where its dashes are counted from. both
+  // are one group, which wears the shadow (#mbline.on > g)
+  MB.line.innerHTML = '<g>' + two.ys.map(y => '<path d="M' + two.to.toFixed(2) + ' ' + y.toFixed(2) + 'L' +
+    two.from.toFixed(2) + ' ' + y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + TWO.width +
+    '" stroke-linecap="butt" stroke-dasharray="' + TWO.dash + ' ' + TWO.space + '"/>').join("") + '</g>';
+  MB.line.classList.add("on");
+}
+// the same two lines for a box left of the card, where the new layout stands
+// it (magicRoom): the card and the box are turned over so magicTwo measures
+// them as it measures a box on the right, and the lines are turned back, from
+// the box's right edge to the card's left edge, dashes counted from the box
+function magicLineLeft(card, box){
+  const turn = r => ({ left: -(r.left + r.width), top: r.top, width: r.width, height: r.height });
+  const two = magicTwo(turn(card), turn(box));
+  if (!two) return;
+  const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
+  MB.line.innerHTML = '<g>' + two.ys.map(y => '<path d="M' + (-two.to).toFixed(2) + ' ' + y.toFixed(2) + 'L' +
+    (-two.from).toFixed(2) + ' ' + y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + TWO.width +
+    '" stroke-linecap="butt" stroke-dasharray="' + TWO.dash + ' ' + TWO.space + '"/>').join("") + '</g>';
+  MB.line.classList.add("on");
+}
+if (MB.el){
+  // the card moves under the box when it is dragged or sized, and gets shorter
+  // when the page switcher needs its foot: the box follows each of those
+  const card = document.querySelector("main");
+  if (card) new MutationObserver(magicPlace).observe(card, { attributes: true, attributeFilter: ["style", "class"] });
+  // words that change height after they are drawn (a font arriving) take the
+  // box with them
+  if (window.ResizeObserver) MB.words = new ResizeObserver(() => magicPlace());
+}
+// the body says when the box is on and held (body.mbheld), for the card's
+// faint shadow and fade, read off the box's own classes whatever changes them
+if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbheld",
+  MB.el.classList.contains("on") && MB.el.classList.contains("held"))).observe(MB.el, { attributeFilter: ["class"] });
+// and when it stands beside the card (body.mbon), so the card is faded for it
+// only while it is there to be: on, and not hidden for want of room or a picture (magicPlace), which a
+// window too narrow for it leaves the card as if it had none
+if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbon",
+  MB.el.classList.contains("on") && MB.el.style.visibility !== "hidden")).observe(MB.el, { attributeFilter: ["class", "style"] });
+// which of the two is being worked in, the card or its box. clicking or
+// focusing into the box hands it over; clicking anywhere else, or the focus
+// going into the card to type, hands it back, as magic box 2 takes and gives
+// back the keys (miniHold). the box's held class is all there is to it: the
+// one held stands up on the card's shadow and the other settles. on its way
+// to or from its expanded place the box's strength is its move's
+// (magicMove), which would jump to the new one at once: it goes there from
+// where it is over the box's own .2s instead
+function magicHold(inside){
+  if (!MB.el) return;
+  const held = inside && MB.el.classList.contains("on");
+  if (MB.move && held !== MB.el.classList.contains("held"))
+    MB.el.animate([{ opacity: getComputedStyle(MB.el).opacity }, {}], { duration: 200, easing: "ease" });
+  MB.el.classList.toggle("held", held);
+  if (!inside) MB.came = null;
+}
+// where the owner is on the card as the box takes the keys, kept while the box
+// holds them: the typing box with its selection, or none for the card itself.
+// a click in the box and the key both come here, before the focus has moved
+function magicRemember(){
+  if (!MB.el || MB.el.classList.contains("held")) return;
+  MB.came = keysCame(MB.id);
+}
+// the card's typing box as the keys leave it for the box or for the response
+// piped out beside it (pipeRemember): its selection, or null when the owner
+// was not typing in it
+function keysCame(id){
+  const el = id != null && els[id];
+  const ta = el && el.field.focused() ? el.ta : null;
+  return ta && { id, ta, start: ta.selectionStart, end: ta.selectionEnd, dir: ta.selectionDirection };
+}
+// and back into it with its caret and selection as they were: false with no
+// typing box to go back to
+function keysBack(came){
+  const el = came && els[came.id];
+  if (!el || el.ta !== came.ta) return false;
+  el.ta.focus({ preventScroll: true });
+  // the editor's range is an anchor and a head, a plain field's is a start, an end and a direction
+  const back = came.dir === "backward";
+  if (el.field.formatted()) el.ta.setSelectionRange(back ? came.end : came.start, back ? came.start : came.end);
+  else el.ta.setSelectionRange(came.start, came.end, came.dir);
+  return true;
+}
+// the box takes the keys as a click in it takes them: the card's typing box or
+// button lets go of the focus and the box is the held one. a page or a site in
+// the box is not handed the focus (the board does not let a page take it, see
+// magicFocusCame); the owner's click or Tab puts the keys in it
+function magicEnter(){
+  magicRemember();
+  const live = document.activeElement;
+  if (live && live !== document.body && !MB.el.contains(live) && typeof live.blur === "function") live.blur();
+  magicHold(true);
+}
+// and back: the typing box with its caret and selection as they were, or the
+// card itself with nothing focused. whatever in the box held the focus lets go
+function magicBack(){
+  if (!boardMagicHeld()) return;
+  const came = MB.came;
+  magicHold(false);
+  if (keysBack(came)) return;
+  const live = document.activeElement;
+  if (live && MB.el.contains(live)) live.blur();
+}
+addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+  // a press on the open picture (#picfull) is the picture's, and leaves the
+  // box held or not as it was
+  if (e.target.closest?.("#picfull")) return;
+  const into = !!MB.el?.contains(e.target);
+  // and one on the box's cross or green button leaves the box held or not as
+  // it was: the card keeps its look while the box sinks away or expands
+  if (into && e.target.closest?.(".mbclose, .mbgrow")) return;
+  // so does one on the dimmed board round the expanded box, which puts it
+  // back held or not as it was expanded (magicFocusBack)
+  if (e.target.closest?.("#mbshade")) return;
+  if (into) magicRemember();
+  magicHold(into);
+}, true);
+addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
+  if (MB.el?.contains(e.target)) magicHold(true);
+  else {
+    MB.back = e.target;   // where the owner was, for a page that takes the keys
+    if (e.target.closest?.("main")) magicHold(false);
+  }
+}, true);
+// a page or a site in the box never takes the keys by itself: one that focuses
+// its own field as it loads, or at any time after, would pull the owner out of
+// whatever they are typing. a click inside the frame never reaches the board
+// and no focusin comes either: the board's window only loses the focus, to the
+// frame. the owner's own way in is a click with the pointer over the box, or a
+// Tab; the focus arriving any other way is the page's doing, and it goes
+// straight back to where the owner was. that is read once the board's window
+// has let go, a moment after it hears of it: a focus put back while the frame
+// is still taking it is taken by the board's page alone, and every key typed
+// after it still goes to the frame. an agent's own page is also stopped from
+// trying (MagicBox.pageDoc); a website is not the board's to change.
+// where the pointer is comes from the board's own pointer events: a frame
+// keeps them to itself while the pointer is over it, so a pointer that went
+// straight into one would never be heard. the frame's cover (.mbcover) is what
+// the pointer lands on first, and it comes off as it does; the board then
+// knows the pointer is at the box until it hears it anywhere else
+if (MB.el){ MB.over = false; MB.tabbed = 0; MB.back = null; MB.came = null; }
+function magicPointer(e){
+  const over = !!MB.el && MB.el.classList.contains("on") && MB.el.contains(e.target);
+  if (over === MB.over) return;
+  MB.over = over;
+  MB.el.classList.toggle("over", over);
+}
+for (const type of ["pointerover", "pointermove", "pointerdown"]) addEventListener(type, magicPointer, true);
+addEventListener("keydown", e => { if (e.key === "Tab") MB.tabbed = Date.now(); }, true);
+function magicFocusCame(){
+  const into = document.activeElement;
+  if (!MB.el || !MB.el.contains(into)) return;
+  if (MB.over || Date.now() - MB.tabbed < 1000){ magicHold(true); return; }
+  if (MB.back && MB.back.isConnected && !MB.el.contains(MB.back)) MB.back.focus({ preventScroll: true });
+  else into.blur();
+}
+addEventListener("blur", () => setTimeout(magicFocusCame));
+// command+a in the held box picks the box's words alone, not the whole board's
+addEventListener<"keydown", Targeted<KeyboardEvent, MaybeElement>>("keydown", e => {
+  const words = MB.el?.classList.contains("held") && MB.body.querySelector(".mbtext");
+  if (!words || !(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "a") return;
+  const t = e.target;
+  if (t?.closest?.("input, textarea, [contenteditable]") && !MB.el.contains(t)) return;
+  e.preventDefault();
+  getSelection().selectAllChildren(words);
+});
+
+// ---- the response piped out beside a long reply -------------------------------
+// the card's typing row grows in two steps. it grows a line at a time to the
+// sheet's cap, its first step, and scrolls inside that; once what is typed
+// would reach the line right under the card's top bar (pipeReach), the box the
+// row stands in rises to its second step, as tall as leaves the response's
+// first two lines whole under the card's head (pipeTall, rowRise), and the card's response is
+// piped out beside the card (pipeSync), to be read while the reply is typed. it
+// stands right of the card, or left of it, over the ticket list and the clock,
+// when the card's magic box stands on the right or the right has no room for
+// it. it is a second magic box: placed and sized as the box is
+// (MagicBox.place), with its first line lowered level with the card's
+// (pipeLevel), drawn by the box's view (magicView), on the box's own
+// rules, coming, rising and sinking by the box's own steps (boxCome, boxRise,
+// boxSink), and taking the keys as the box does: a click in it, control+option
+// toward it (pipeJump), and control+option+up and down, for which it is the
+// card's response while it is out (cardAnswerOff); control+S scrolls it while
+// it holds them. the reply sent, or cut back clearly under the first step, it
+// goes back into the card. the phone, and the Mac's own phone view, keep one
+// step. it rises and sinks quicker than the box, over PIPE_MS on the box's
+// curve, and dims what it stands for and over to PIPE_DIM (pipeDim). its brace
+// stops PIPE_CLEAR short of the card and of it (pipeBrace), its lines
+// PIPE_STROKE wide, half the box's lines (TWO.width)
+const PIPE_MS = 600, PIPE_DIM = .1, PIPE_CLEAR = 8;
+const PIPE_STROKE = TWO.width / 2;
+const PIPE: PipeBox = { el: document.getElementById("pipebox"), line: document.getElementById("pipeline"),
+  ground: document.getElementById("pipeground"), id: null, raw: null, ms: PIPE_MS,
+  aside: ["tickets", "clockbox"].map(id => document.getElementById(id)).filter(Boolean), dim: pipeDim,
+  dimmed: null, dimAt: { reply: "", aside: "" },
+  side: null, came: null, top: null, rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null } };
+if (PIPE.el){
+  PIPE.view = magicView(PIPE.el, { placed: () => pipePlace() });
+  PIPE.body = PIPE.view.body;
+  // its words as the card's answer is to the response's caret (replyCaret) and
+  // to control+S (responseScrollKey): one handle, kept for as long as the page
+  if (window.ResizeObserver) PIPE.sized = new ResizeObserver(() => pipePlace());
+  PIPE.part = { replyview: PIPE.body, box: PIPE.el, get reply(){ return PIPE.body.querySelector(".mbtext"); } };
+}
+
+// the row's two steps, once each card's tick has set it to its words' own
+// height. words: the row was measured just now, so its height is its words';
+// false keeps what it measured last (a fit, the card changing size). the first
+// step is the sheet's cap, read off the row while its box stands at it, and
+// the second is never under the first. the decision (pipeOut) reads the words
+// and the two steps, and nothing it moves changes them: the row's own height
+// is only ever its words' (the tick's), and the second step is read off the
+// room the row's box takes, whatever its height
+function pipeStep(id, words = true){
+  const el = els[id];
+  if (!el || !el.field) return;
+  const row = el.field.view ? el.field.view.scrollDOM : el.ta;
+  if (words) el.rowWords = parseFloat(row.style.height) || 0;
+  const was = el.box.classList.contains("piped"), rs = getComputedStyle(row);
+  if (!el.box.classList.contains("tallrow")) el.rowFirst = parseFloat(rs.maxHeight) || 0;
+  const over = el.rowFirst && el.rowWords > el.rowFirst + 0.5;
+  if (el.rowFirst && (was || over)){
+    const tall = Math.round(Math.max(el.rowFirst, pipeTall(el)));
+    if (!(Math.abs((el.rowTall || 0) - tall) <= 1)) el.rowTall = tall;
+  }
+  const line = parseFloat(rs.lineHeight) || 0;
+  const out = pipeOut(was, el.rowWords, el.rowFirst, !was && over ? pipeReach(el, row, rs, line) : 0, line);
+  if (out !== was){
+    el.box.classList.toggle("piped", out);
+    if (out){
+      // the answer to its head, where the two lines left in sight are its first
+      el.pipeScroll = el.replyview.scrollTop;
+      el.replyview.scrollTop = 0;
+    } else {
+      // cut back, the answer goes back to where it was read; sent, the row is
+      // empty and the card's next page keeps its own place
+      if (el.pipeScroll != null && /\S/.test(el.field.text())) el.replyview.scrollTop = el.pipeScroll;
+      el.pipeScroll = null;
+    }
+  }
+  // the row's box: up while the response is out, to the second step or to the
+  // words where they stand under it (rowHigh), so words deleted take it down
+  // with them; sinking from there to the row's words when it goes back in; and
+  // down at once when the row is emptied (sent)
+  if (out){ el.rowHigh = Math.min(el.rowTall || 0, el.rowWords); rowRise(el, 1); }
+  else if (!/\S/.test(el.field.text())) rowFlat(el);
+  else if (el.rowRise && el.rowRise.t > 0) rowRise(el, -1);
+  if (id === shownId) pipeSync();
+}
+
+// whether the row stands at its second step with the response piped out, from
+// the words' height, the first step, the height at which the words reach the
+// line under the card's top bar (pipeReach) and the row's line, all in the
+// row's own pixels: once the words reach that line, and from then on until
+// they are a whole line under the first step, so a key typed and taken back at
+// either edge moves nothing
+function pipeOut(was, words, first, reach, line){
+  if (!first) return false;
+  if (was) return words > first - line;
+  return words > Math.max(first, reach) + 0.5;
+}
+
+// how tall the words stand once their first line is the line right under the
+// card's top bar: from the row's foot, where they stand, up to the bar's foot,
+// less that line, with the row's own padding over the first line. read off the
+// card as it is laid out, in the stage's pixels the row is in; nothing the
+// steps move changes it, as the row's foot stands on the bar's floor and the
+// top bar at the card's head
+function pipeReach(el, row, rs, line){
+  const S = stageScale || 1;
+  const foot = row.getBoundingClientRect().bottom, bar = el.topbar.getBoundingClientRect().bottom;
+  return (foot - bar) / S - line + (parseFloat(rs.paddingTop) || 0);
+}
+
+// the box the typing row stands in, rising from the first step (t 0) to the
+// second (t 1) on the magic box's time and curve (RISE_MS, riseEase), and
+// sinking back to the row's own height. its height, --row-box, is the row's
+// cap and the bar's least height while it is up (.tallrow): the row keeps its
+// words' height on the bar's floor inside it, so its last line, where the caret
+// is, stays where it was and the bar's line rises and sinks over it
+function rowRise(el, dir){
+  const r = el.rowRise || (el.rowRise = { t: 0, dir: 0, raf: 0, last: 0 });
+  r.dir = dir;
+  if (!r.raf && (dir > 0 ? r.t < 1 : r.t > 0)){
+    r.last = performance.now();
+    r.raf = requestAnimationFrame(now => rowRiseStep(el, now));
+  }
+  rowBox(el);
+}
+function rowRiseStep(el, now){
+  const r = el.rowRise;
+  r.t = Math.min(1, Math.max(0, r.t + r.dir * (now - r.last) / RISE_MS));
+  r.last = now;
+  rowBox(el);
+  r.raf = (r.dir > 0 ? r.t < 1 : r.t > 0) ? requestAnimationFrame(next => rowRiseStep(el, next)) : 0;
+}
+function rowFlat(el){
+  const r = el.rowRise;
+  if (!r) return;
+  cancelAnimationFrame(r.raf);
+  r.raf = 0; r.dir = 0; r.t = 0;
+  rowBox(el);
+}
+// its height where the rise has got to: from the row's own height under the
+// first step (its words', or the first step's) up to the second, or to the
+// words where they stand under it (rowHigh, kept from the last key while the
+// response was out, so a sink starts where the box stood). the row's
+// words keep their foot where it stands as the box changes height: what is
+// out of sight under the row stays under it, so the box opens and closes over
+// the words and never under them. a scrolled row left to itself keeps its
+// top, and with the caret up in the words that took the caret up with the box
+// and brought the lines under it into sight. what is under it is read once
+// for a move (rowKept), and again only once the words or the scroll have
+// changed by other hands, so a scroll rounded to the screen's pixels does not
+// creep over the frames
+function rowBox(el){
+  const r = el.rowRise, up = !!r && r.t > 0;
+  const row = el.field.view ? el.field.view.scrollDOM : el.ta, kept = el.rowKept;
+  const under = kept && kept.height === row.scrollHeight && Math.abs(kept.top - row.scrollTop) < 1 ? kept.under
+    : row.scrollHeight - row.scrollTop - row.clientHeight;
+  let moved = false;
+  if (up){
+    const low = Math.min(el.rowFirst, el.rowWords), high = Math.max(low, el.rowHigh || 0);
+    const px = (low + (high - low) * riseEase(r.t)).toFixed(2) + "px";
+    if (el.rowBoxAt !== px){ el.rowBoxAt = px; el.box.style.setProperty("--row-box", px); moved = true; }
+  }
+  if (el.box.classList.contains("tallrow") !== up){ el.box.classList.toggle("tallrow", up); moved = true; }
+  if (!moved) return;
+  const at = row.scrollHeight - row.clientHeight - under;
+  if (Math.abs(row.scrollTop - at) > 0.5) row.scrollTop = at;
+  el.rowKept = { under, top: row.scrollTop, height: row.scrollHeight };
+}
+
+// the second step: the row as tall as it can stand with the response's first
+// two lines (pipeLines) still at full ink over the answer's fade at the card's
+// foot, which is --replyfade over the answer's clear air above the top of what
+// stands at the foot: the answer's own margin under it, as boxBand reads it,
+// which the snap (snapCard) can widen. read off the card as it is laid out
+// now, with the answer at its head, so the title's lines, the answered bubbles
+// over the response, the sent panel and the card's own size all count. a
+// response of one line keeps that one, and one with none keeps the response's
+// top. what is read off the page is the screen's, and is turned into the
+// stage's pixels, which the answer, its scroll and the row are in. the room
+// the row takes is its box's, the row and the send square's own seat in the
+// bar (the compose), which is the row while it stands under the first step
+// and the box's height while the box is up, so the step reads the same at
+// every height of the box and of the words in it
+function pipeTall(el){
+  const view = el.replyview, S = stageScale || 1;
+  const fade = parseFloat(getComputedStyle(el.box).getPropertyValue("--replyfade")) || 0;
+  const air = parseFloat(getComputedStyle(view).marginBottom) || 0;
+  const lines = pipeLines(el.reply, 2);
+  const foot = lines == null ? el.reply.getBoundingClientRect().top : lines;
+  // how much more the row may take: from the top of what stands at the foot up
+  // to that line's foot with the answer at its head, less the fade and the air
+  const room = (el.pendwrap.getBoundingClientRect().top - foot) / S - view.scrollTop - fade - air;
+  return el.send.parentNode.getBoundingClientRect().height / S + room;
+}
+
+// the foot of a response's first n lines on screen, read off its words as
+// they are laid out, a heading, a list or a code block alike, or of as many as
+// it has; null for one with no words. a button's words (a code block's copy)
+// are not the response's. whole: the last of those lines, its top and foot
+function pipeLines(reply, n, whole = false){
+  const walk = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT) as TextWalker, range = document.createRange();
+  const lines = [];
+  for (let t = walk.nextNode(); t; t = walk.nextNode()){
+    if (!/\S/.test(t.data) || t.parentElement?.closest("button")) continue;
+    range.selectNodeContents(t);
+    for (const r of range.getClientRects()){
+      if (r.height < 1) continue;
+      const line = lines.find(l => r.top < l.bottom - 1 && r.bottom > l.top + 1);
+      if (line){ line.top = Math.min(line.top, r.top); line.bottom = Math.max(line.bottom, r.bottom); }
+      else if (lines.length < n) lines.push({ top: r.top, bottom: r.bottom });
+      else if (r.top >= lines[n - 1].bottom - 1) return whole ? lines[n - 1] : lines[n - 1].bottom;
+    }
+  }
+  const last = lines[lines.length - 1];
+  return !last ? null : whole ? last : last.bottom;
+}
+
+// the card whose response is piped out, or null: the card on screen, on the
+// board, its row at the second step, with a response to show. shut: the same
+// card with its row back under the step instead, which it sinks back into
+function pipeCard(shut?){
+  const cls = document.body.classList;
+  if (!FOCUS || shownId == null || draft || phoneWanted || cls.contains("home") || cls.contains("editmode")) return null;
+  const el = els[shownId];
+  if (!el || !el.box.classList.contains("sel")) return null;
+  const out = el.box.classList.contains("piped") && /\S/.test(el.reply.textContent);
+  return out === !shut ? el : null;
+}
+function pipeSync(){
+  if (!PIPE.el) return;
+  const el = pipeCard();
+  if (!el){
+    // the row cut back or the reply sent on the card on screen: it sinks back
+    // into the card. anything else takes it off at once
+    if (PIPE.id === null) return;
+    if (PIPE.id === shownId && pipeCard(true)) pipeSink();
+    else pipeOff();
+    return;
+  }
+  // the response the card shows, its live one (a new answer is held back from
+  // the card while the reply is typed, and from here with it)
+  const raw = el.reply.dataset.raw || "";
+  if (PIPE.id !== shownId){
+    // new beside the card: it comes flat, as a box new on its card does, and
+    // rises once it is placed
+    pipeOff();
+    PIPE.id = shownId;
+    boxCome(PIPE, 0);
+    pipeDraw(raw);
+  } else {
+    if (PIPE.raw !== raw) pipeDraw(raw);
+    // out again while it sank: it rises back from where it is
+    boxBack(PIPE);
+  }
+  pipePlace();
+}
+function pipeDraw(raw){
+  PIPE.raw = raw;
+  PIPE.view.draw({ kind: "markdown", text: raw });
+  const words = PIPE.part.reply;
+  if (words && PIPE.sized) PIPE.sized.observe(words);
+  PIPE.el.classList.add("on");
+}
+// off the page with what it held, at once, and left risen for the next
+function pipeOff(){
+  if (!PIPE.el) return;
+  PIPE.el.classList.remove("on", "held", "rising");
+  document.body.classList.remove("pipekeys");
+  magicRiseStop(PIPE);
+  magicRiseSet(1, PIPE);
+  PIPE.line.classList.remove("on");
+  if (PIPE.ground) PIPE.ground.classList.remove("on");
+  if (PIPE.id === null) return;
+  PIPE.id = null; PIPE.raw = null; PIPE.side = null; PIPE.came = null; PIPE.top = null;
+  if (PIPE.sized) PIPE.sized.disconnect();
+  PIPE.view.clear();
+}
+// back into the card: it sinks as the box sinks, and what it dimmed comes back
+// with it; one not on screen just goes
+function pipeSink(){
+  if (!PIPE.el || PIPE.rise.then) return;
+  boxSink(PIPE, pipeOff);
+}
+
+// what it dims as it comes out, on its own rise (magicRiseSet, p the rise
+// eased): the card's own copy of the response, and on the card's left the
+// ticket list and the clock it lies over, each down to a tenth (PIPE_DIM) once
+// it is risen and whole again once it is flat, on the same frames. hidden for
+// want of room, or off the page, it dims nothing. each is written only when it
+// changes, so the card's watch (follow) hears nothing of a placing that moved nothing
+function pipeDim(p = riseEase(PIPE.rise.t)){
+  const el = PIPE.id === null ? null : els[PIPE.id] || null;
+  const shown = !!el && PIPE.el.classList.contains("on") && PIPE.el.style.visibility !== "hidden";
+  const a = shown && p > 0 ? (1 - (1 - PIPE_DIM) * p).toFixed(4) : "";
+  const aside = PIPE.side === "left" ? a : "";
+  if (PIPE.dimmed !== el){
+    if (PIPE.dimmed) PIPE.dimmed.reply.style.opacity = "";
+    PIPE.dimmed = el; PIPE.dimAt.reply = "";
+  }
+  if (el && PIPE.dimAt.reply !== a){ PIPE.dimAt.reply = a; el.reply.style.opacity = a; }
+  if (PIPE.dimAt.aside !== aside){
+    PIPE.dimAt.aside = aside;
+    for (const node of PIPE.aside) node.style.opacity = aside;
+  }
+}
+
+// beside the card where the magic box stands (magicRoom, MagicBox.place), on
+// the right, or on the left while the card's box stands on the right or the
+// right has no room for it. a side it took stays its side for as long as it
+// is out, unless the box comes to it or its room goes. with no room either
+// side it is hidden where it is, still out, dimming nothing, and is back when
+// the window gives it the room, as the box is. it stands lower than the box:
+// its first line level with the first line of the card's own copy
+// (pipeLevel), and from there as tall as its words, down to the whole box's
+// foot at most, where a long response scrolls. sinking, it keeps where it
+// stood
+function pipePlace(){
+  if (!PIPE.el || !PIPE.el.classList.contains("on")) return;
+  PIPE.line.classList.remove("on");
+  const room = magicRoom();
+  const fit = room && { ...room.fit, left: frameLimits().left - FRAME_CLEAR };
+  const most = room && { right: room.most, left: MagicBox.place(room.rect, fit, null, "left") };
+  const free = { right: !!most && most.right.shown && !boardMagicShown(), left: !!most && most.left.shown };
+  const side = free[PIPE.side] ? PIPE.side : free.right ? "right" : free.left ? "left" : null;
+  if (!side){
+    PIPE.el.style.visibility = "hidden";
+    if (PIPE.ground) PIPE.ground.classList.remove("on");
+    pipeDim();
+    return;
+  }
+  PIPE.side = side;
+  const want = PIPE.view.want(most[side], room.S);
+  const at = MagicBox.place(room.rect, fit, want, side);
+  const level = pipeLevel(room);
+  if (level){
+    const foot = most[side].top + most[side].height;
+    if (!PIPE.rise.then || PIPE.top == null) PIPE.top = level.top - level.lead;
+    at.top = PIPE.top;
+    at.height = Math.min(want ? want.height : Infinity, foot - at.top);
+  }
+  const rect = { left: at.left + "px", top: at.top + "px", width: at.width + "px", height: at.height + "px" };
+  Object.assign(PIPE.el.style, rect, { visibility: "" });
+  // the patch of the board under it, in its place and shape
+  if (PIPE.ground){ Object.assign(PIPE.ground.style, rect); PIPE.ground.classList.add("on"); }
+  pipeDim();
+  // the brace's top end, the top edge of its top arm, on the tops of its first
+  // line's tall letters
+  pipeLine(room.rect, at, side, most[side], level && level.lead + level.ink + PIPE_STROKE / 2);
+  boxRise(PIPE);
+}
+
+// where its words' first line stands, in the stage's pixels: the top of the
+// first line of the card's own copy of the response (the one it dims), as the
+// card lays it out with its answer at its head, as it stood when the response
+// piped out (pipeStep), so it follows what stands over the response and the
+// card's size, and stays where it is while the card's answer scrolls. that
+// line down under the typing box, it stays a line over the typing box. lead:
+// how far under its own top its first line stands, its words at their head;
+// ink: how far under that line's top its tall letters' tops stand (pipeInk),
+// where the brace starts. null for a response with no words in either
+function pipeLevel(room){
+  const el = PIPE.id === null ? null : els[PIPE.id], words = PIPE.part.reply;
+  const first = el && pipeLines(el.reply, 1, true), own = words && pipeLines(words, 1, true);
+  if (!first || !own) return null;
+  const S = room.S, head = first.top + el.replyview.scrollTop * S;
+  const under = el.pendwrap.getBoundingClientRect().top - (first.bottom - first.top);
+  const top = Math.min(under, head);
+  return { top: (top - room.sr.y) / S, lead: (own.top - PIPE.el.getBoundingClientRect().top) / S + PIPE.body.scrollTop,
+    ink: pipeInk(words) };
+}
+// the top of a line's words as they are seen, the tops of its tall letters (an
+// l, a d, a capital), under the top the page lays the line out from: the
+// font's own ascent less theirs, in the type of the first of the words, a
+// heading's or the answer's, measured by a canvas and so in the stage's pixels
+// the type is set in. nothing where no canvas can measure it
+function pipeInk(words){
+  const walk = document.createTreeWalker(words, NodeFilter.SHOW_TEXT) as TextWalker;
+  let t = walk.nextNode();
+  while (t && (!/\S/.test(t.data) || t.parentElement?.closest("button"))) t = walk.nextNode();
+  const cs = getComputedStyle(t ? t.parentElement : words);
+  const pen = PIPE.pen || (PIPE.pen = document.createElement("canvas").getContext("2d"));
+  if (!pen) return 0;
+  pen.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+  const m = pen.measureText("Hdl");
+  if (!(m.fontBoundingBoxAscent > 0 && m.actualBoundingBoxAscent > 0)) return 0;
+  return Math.max(0, m.fontBoundingBoxAscent - m.actualBoundingBoxAscent);
+}
+
+// the brace from the card to it, in the stage's pixels: a { when it stands on
+// the card's right and a } on its left, its arms reaching toward it and its
+// point toward the card. two sets of three straight lines meeting square, one
+// over the other: the upper runs from its top arm along the spine and out
+// toward the card, and the lower from the card back along the spine, down it
+// and out along its foot arm. the spine stands in the middle of the gap
+// between the card's edge and the response's, and no line touches either: each
+// stops clear short of the edge it points to. the top arm is level with the
+// tops of the tall letters of the response's first line (lead, down from its
+// top, its own top edge there), and the foot arm with its foot, in by its
+// corner (round). the two lines toward the card stand a line of the
+// response's words (apart) apart, either side of the point, a set way under
+// the top arm: where the magic box's first line stands
+// on the largest box beside this card (TWO), or half way down a response too
+// short for that, and no further apart than half of what is left of the brace.
+// so the upper set keeps its height and the lower stretches with the response.
+// each line is dashed from the corner it leaves, and the spines from the
+// point, each starting half the line's width back so the corners close. a gap
+// with no room on either side of the spine for a clear end and a dash gives null
+function pipeBrace(card, box, side, most, { round = 0, lead = round, apart = TWO.space + PIPE_STROKE, clear = 0 } = {}){
+  const s = side === "left" ? -1 : 1;
+  const from = s > 0 ? card.left + card.width : card.left;
+  const to = s > 0 ? box.left : box.left + box.width;
+  const spine = (from + to) / 2, w = PIPE_STROKE / 2;
+  if (s * (to - from) / 2 < clear + w + TWO.dash) return null;
+  const top = box.top + lead, foot = box.top + box.height - round;
+  const point = top + Math.min(most.height * TWO.share, (foot - top) / 2);
+  const nub = Math.min(apart / 2, (foot - top) / 4);
+  const up = point - nub, down = point + nub, near = to - s * clear, far = from + s * clear;
+  const upper = [[spine - s * w, top, near, top], [spine, up + w, spine, top], [spine + s * w, up, far, up]];
+  const lower = [[spine + s * w, down, far, down], [spine, down - w, spine, foot], [spine - s * w, foot, near, foot]];
+  return { spine, top, point, foot, upper, lower, segments: [...upper, ...lower] };
+}
+function pipeLine(card, box, side, most, lead){
+  // the top arm, at the tops of the tall letters of the response's first line,
+  // down from its top as it stands with its words at their head (pipeLevel),
+  // in the stage's pixels as the box is, and one line of its words
+  const words = PIPE.part.reply;
+  const round = parseFloat(getComputedStyle(PIPE.el).borderTopLeftRadius) || 0;
+  const apart = words ? parseFloat(getComputedStyle(words).lineHeight) || 0 : 0;
+  const brace = pipeBrace(card, box, side, most, { round, lead: lead == null ? round : lead, apart, clear: PIPE_CLEAR });
+  if (!brace) return;
+  // the card's own edge colour, read off the card, as the box's lines are. it is
+  // drawn again only when it has moved: each key typed at the second step places it
+  const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
+  const drawn = '<g>' + brace.segments.map(([x1, y1, x2, y2]) => '<path d="M' + x1.toFixed(2) + ' ' +
+    y1.toFixed(2) + 'L' + x2.toFixed(2) + ' ' + y2.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' +
+    PIPE_STROKE + '" stroke-linecap="butt" stroke-dasharray="' + TWO.dash + ' ' + TWO.space + '"/>').join("") + '</g>';
+  if (drawn !== PIPE.drawn){ PIPE.drawn = drawn; PIPE.line.innerHTML = drawn; }
+  PIPE.line.classList.add("on");
+}
+
+// which of the card and the response holds the keys, as with the magic box
+// (magicHold): a click or the focus in it hands them over, a click anywhere
+// else or the focus going into the card hands them back. the card settles
+// while it holds them (body.pipekeys), and it is held as the box is (.held),
+// standing whole on the card's own shadow
+function pipeHold(inside){
+  if (!PIPE.el) return;
+  const on = inside && PIPE.el.classList.contains("on");
+  PIPE.el.classList.toggle("held", on);
+  document.body.classList.toggle("pipekeys", on);
+  if (!on) PIPE.came = null;
+}
+// out beside the card on screen, and not hidden for want of room
+function pipeShown(){
+  return !!PIPE.el && PIPE.id !== null && PIPE.id === shownId && PIPE.el.classList.contains("on") &&
+    PIPE.el.style.visibility !== "hidden" && !PIPE.rise.then;
+}
+// where the owner is on the card as it takes the keys (magicRemember)
+function pipeRemember(){
+  if (PIPE.el && !pipeHeld()) PIPE.came = keysCame(shownId);
+}
+// the keys put in it: the magic box lets go, and the response's caret stands in
+// its words, where it stood last or at the first line on show, so shift and the
+// arrows select in it as in the card's answer
+function pipeEnter(){
+  pipeRemember();
+  magicHold(false);
+  pipeHold(true);
+  replyCaret(PIPE.part);
+}
+// and back (magicBack): the typing box as it was, or the card itself
+function pipeBack(){
+  if (!pipeHeld()) return;
+  const came = PIPE.came;
+  pipeHold(false);
+  if (keysBack(came)) return;
+  const live = document.activeElement;
+  if (live && PIPE.el.contains(live)) live.blur();
+}
+// control+option+right and left while it is out: toward its side the keys go
+// into it, and away from it they come back to the card. true when the key was
+// its own; one that is not (toward the magic box, or from it) is the box's
+function pipeJump(e, dir){
+  if (!pipeShown()) return false;
+  const toward = (PIPE.side === "left") === (dir < 0);
+  if (pipeHeld()){
+    e.preventDefault();
+    if (!toward && !e.repeat) pipeBack();
+    return true;
+  }
+  if (!toward || boardMagicHeld()) return false;
+  e.preventDefault();
+  if (!e.repeat) pipeEnter();
+  return true;
+}
+// control+option+up and down: while it is out, it is the card's response
+cardAnswerOff = id => id === shownId && pipeShown() ? { holds: node => PIPE.el.contains(node), go: pipeEnter } : null;
+if (PIPE.el){
+  addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+    if (e.target.closest?.("#picfull")) return;
+    const into = PIPE.el.contains(e.target);
+    if (into) pipeRemember();
+    pipeHold(into);
+  }, true);
+  addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
+    if (PIPE.el.contains(e.target)) pipeHold(true);
+    else if (e.target.closest?.("main")) pipeHold(false);
+  }, true);
+  // the owner at it while it rises: the rest plays out faster (magicHurry)
+  for (const type of ["pointerdown", "keydown", "wheel"] as const) addEventListener<typeof type, Targeted<WindowEventMap[typeof type], MaybeElement>>(type, e => {
+    if (PIPE.rise.dir > 0 && PIPE.el.contains(e.target)) PIPE.rise.fast = RISE_FAST;
+  }, { capture: true, passive: true });
+  // command+a in it picks its words alone
+  addEventListener<"keydown", Targeted<KeyboardEvent, MaybeElement>>("keydown", e => {
+    const words = pipeHeld() && PIPE.part.reply;
+    if (!words || !(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "a") return;
+    const t = e.target;
+    if (t?.closest?.("input, textarea, [contenteditable]") && !PIPE.el.contains(t)) return;
+    e.preventDefault();
+    getSelection().selectAllChildren(words);
+  });
+  // what moves the card or changes what it shows is followed at once: the card
+  // and everything in it (its size, its row, its response), the stage's fit,
+  // the magic box beside it and the board's own state. the second step is
+  // worked out again from the card as it now stands; each pass writes only what
+  // has changed, so its own writes come back to nothing
+  const follow = () => {
+    const el = shownId != null && els[shownId];
+    if (el && el.box.classList.contains("piped")) pipeStep(shownId, false);
+    else pipeSync();
+  };
+  const watch = new MutationObserver(follow);
+  const card = document.querySelector("main"), stage = document.getElementById("stage");
+  if (card) watch.observe(card, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
+  if (stage) watch.observe(stage, { attributes: true, attributeFilter: ["style"] });
+  if (MB.el) watch.observe(MB.el, { attributes: true, attributeFilter: ["class", "style"] });
+  watch.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+}
+
+// the dormant quick-chat panel, bound to one lane, one card and one listener.
+// Those bindings named a project's own lane, so they are cleared here: with no
+// lane the panel never mounts, exactly as it already sat under focus mode. A
+// board that wants it back fills in the three ids below
+const C3_LANE = "";
+const C3_BOX = "";
+const C3_OWNER = "";
+const C3_POLL = 2000;         // ms between reads of the thread
+const C3_RUN_GAP = 60000;     // the same side inside a minute is one run
+const C3_STAMP_GAP = 3600000; // an hour without a stamp brings the next one
+const C3_TAIL = 150;          // px off the bottom that still counts as at it
+const C3_CAP = 120;           // px the typing box grows to before it scrolls
+const C3_FLIGHT = 400;        // ms: the send's one beat
+const C3_EASE = "cubic-bezier(.22, 1, .36, 1)";   // ease out only, never a bounce
+const C3_SHIFT_MAX = 40;      // rows the sibling glide reaches back over
+const C3_STILL = 4000;        // ms of scroll stillness before the jump disc shows
+// the compose placeholder, one of these picked at random each time the panel is
+// built. they are the reference app's own words, in its own voice
+const C3_PROMPTS = ["Dispatch for HQ?", "Wire your orders …", "Carrier pigeon inbound …",
+  "Balloon's up …", "Over the top …", "Sortie at dawn …", "From the trenches …",
+  "Telegram for the board?", "Drop from the biplane …", "Signal the aerodrome …"];
+let c3For = null;             // the tab the chat is currently drawn for
+let c3Msgs = [];              // the thread as the server last handed it over
+let c3Sig = "";               // what is on screen, so an unmoved thread never redraws
+let c3Out = [];               // lines handed over and not yet back from /thread
+let c3Follow = true;          // stuck to the bottom, until the reader scrolls off it
+let c3Painted = false;        // a thread is on screen: an arrival may animate now
+let c3Files = [];             // pictures picked and not yet sent
+let c3Air = 0;                // a send is in the air until this moment
+let c3Glide = 0;              // a scroll this panel started runs until this moment
+let c3Gesture = -Infinity;    // the last wheel, drag or finger on the thread
+let c3Still = null;           // the jump disc's stillness window
+let c3Ro = null;              // re-pins the bottom on every late height change
+// a picture that has just been sent is already drawn in the page under a blob
+// address. the thread reads its pixels from there rather than asking the server
+// for the same bytes back, so a bubble never blinks between the two
+const c3Shots = new Map();    // an address -> the drawn copy and its real size
+const c3Picks = new Map();    // File -> the tray thumbnail it was staged into
+const C3_OUT_KEY = "c3out";   // where the ones that never landed wait out a reload
+function c3Id(){ return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+try { c3Out = JSON.parse(localStorage.getItem(C3_OUT_KEY) || "[]"); } catch (e) {}
+if (!Array.isArray(c3Out)) c3Out = [];
+// a record left by an older build, or read back off a reload, is filled out
+// here rather than at every place that goes on to read it
+c3Out = c3Out.filter(o => o && typeof o.text === "string").map(o => ({
+  id: o.id || c3Id(), at: o.at || Date.now(), text: o.text, failed: !!o.failed,
+  op: o.op || newOpId(), refused: !!o.refused,
+  urls: Array.isArray(o.urls) ? o.urls : [], files: [], shots: [], missingFiles: o.missingFiles || 0,
+}));
+// only the lines that certainly did not reach the board are kept across a
+// reload. one that was still in the air might have landed, and it would come
+// back in the thread as well, which would put two bubbles up for one line.
+// a picked file cannot cross a reload but the address it was uploaded to can,
+// so a failed line keeps its pictures without keeping the blobs
+function c3Save(){
+  try {
+    localStorage.setItem(C3_OUT_KEY, JSON.stringify(c3Out.filter(o => o.failed)
+      .map(o => ({ id: o.id, at: o.at, text: o.text, failed: true, op: o.op, refused: !!o.refused, urls: o.urls,
+        missingFiles: o.missingFiles || Math.max(0, o.files.length - o.urls.length) }))));
+  } catch (e) {}
+}
+// the hold brighten's release can land anywhere, so it is heard on the document
+// rather than on the pill: a pointer let go outside the box must still put the
+// veil away
+for (const ev of ["pointerup", "pointercancel"]) {
+  addEventListener(ev, () => {
+    const lit = document.querySelector("#magic3 .c3field.glow");
+    if (lit) lit.classList.remove("glow");
+  });
+}
+
+function chatBuild(){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host || host.dataset.c3 === "1") return host;
+  // the picture panel is still standing in this box: its own poll takes it down
+  // this turn and the next chat poll builds. building over it would leave two
+  // panels each believing they own the element
+  if (host.dataset.p3 === "1") return null;
+  host.textContent = "";
+  host.dataset.c3 = "1";
+  host.classList.add("chatting");
+  const msgs = h("div", "c3msgs");
+  const pend = h("div", "c3pending");
+  const bar = h("div", "c3bar");
+  const attach = h("button", "c3attach", "＋");
+  attach.setAttribute("aria-label", "attach a file");
+  attach.dataset.tip = "Attach File";
+  const file = h("input", "c3file");
+  file.type = "file"; file.accept = CardMarkdown.ATTACHMENT_ACCEPT; file.multiple = true;
+  const field = h("div", "c3field");
+  const ta = document.createElement("textarea");
+  ta.rows = 1;
+  ta.placeholder = C3_PROMPTS[Math.floor(Math.random() * C3_PROMPTS.length)];
+  // a drawn arrow instead of the ↑ character: the text glyph's stem runs
+  // long against its head, and only a path gives the stubby balance it needs
+  const send = h("button", "c3send");
+  send.innerHTML = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none">'
+    + '<path d="M7 11.5V3.5M3.6 6.9 7 3.5l3.4 3.4" stroke="#fff" stroke-width="2" '
+    + 'stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  send.setAttribute("aria-label", "send");
+  send.dataset.tip = "Send (Enter)";
+  const jump = h("button", "c3jump");
+  jump.setAttribute("aria-label", "back to the newest");
+  jump.dataset.tip = "Newest Message";
+  jump.appendChild(h("i", null, "↓"));
+  field.append(ta, send);
+  bar.append(attach, file, field, jump);
+  host.append(msgs, pend, bar);
+  host._c3 = { msgs, pend, bar, field, ta, send, attach, file, jump,
+               rcpt: null, typing: null };
+  c3Follow = true; c3Painted = false;
+  send.addEventListener("click", chatSend);
+  // the tap must not take the focus off the words. prevented while the box has
+  // it, the tap still delivers its click, and the caret never leaves
+  const keepFocus = e => { if (document.activeElement === ta) e.preventDefault(); };
+  send.addEventListener("pointerdown", keepFocus);
+  attach.addEventListener("pointerdown", keepFocus);
+  // enter sends and shift enter breaks the line, the board's own two keys. the
+  // reference app has no enter handler at all and sends by the button only;
+  // that is a change to how the reader types, and it is not one to make unasked.
+  // control+shift+enter sends and then moves on, as it does in a card's composer
+  ta.addEventListener("keydown", e => {
+    const now = controlShiftEnter(e);
+    if (e.key === "Enter" && (!e.shiftKey || now) && !e.altKey && !bareControlEnter(e)){
+      e.preventDefault();
+      chatSend();
+      if (now && !e.repeat) boardAdvance(selectedId);
+    }
+  });
+  ta.addEventListener("input", () => { c3Autosize(); c3Refresh(); });
+  // hold brighten: the whole pill face comes up evenly while a pointer rests on
+  // the words. the release is heard on the document, up at the top of this block
+  ta.addEventListener("pointerdown", () => field.classList.add("glow"));
+  wireAttachmentTransfer(ta, c3Pick);
+  attach.addEventListener("click", () => file.click());
+  file.addEventListener("change", () => {
+    c3Pick(file.files);
+    file.value = "";   // the same picture picked twice has to fire this again
+  });
+  msgs.addEventListener("scroll", c3Scrolled);
+  // evidence of a real hand on the thread, which is what tells the reader's scrolling
+  // apart from this panel's own
+  for (const ev of ["wheel", "pointerdown", "touchstart"]) {
+    msgs.addEventListener(ev, () => { c3Gesture = performance.now(); }, { passive: true });
+  }
+  jump.addEventListener("click", () => { c3Follow = true; c3Jump(true); c3Pin(false); });
+  // every late height change re-pins while the tail is being followed: a
+  // picture decoding, the typing box growing, the panel itself resized
+  c3Ro = new ResizeObserver(() => {
+    if (c3Follow && performance.now() >= c3Air) c3Pin(true);
+  });
+  c3Ro.observe(msgs);
+  // the words rewrap when the pill's width changes and the height has to be
+  // taken again. this box is a fixed width on this board, so the first of these
+  // is what runs the very first autosize and the rest are the guard
+  let wide = 0;
+  new ResizeObserver(rs => {
+    const w = rs[0].contentRect.width;
+    if (w && w !== wide){ wide = w; c3Autosize(); }
+  }).observe(field);
+  return host;
+}
+// back to the plain dashed box with its one line of text, every scrap of chat
+// state dropped, so a tab that does not have the chat is left looking exactly
+// as it did before the chat existed
+function chatOff(host){
+  if (!host || host.dataset.c3 !== "1") return;
+  c3For = null; c3Msgs = []; c3Sig = "";
+  c3Follow = true; c3Painted = false;
+  if (c3Still){ clearTimeout(c3Still); c3Still = null; }
+  if (c3Ro){ c3Ro.disconnect(); c3Ro = null; }
+  host._c3 = null;
+  delete host.dataset.c3;
+  host.classList.remove("chatting");
+  host.style.removeProperty("--c3-field-h");
+  // the picture panel may have taken the box over in this same turn, and its
+  // build empties the box first: putting the stub line back now would wipe it
+  if (host.dataset.p3 !== "1") host.textContent = "magic box 3";
+  // c3Out is left alone on purpose. a line that never reached the server is
+  // still the reader's, and it comes back with the chat rather than dying on a tab
+  // switch. the picked pictures go with the tray, which goes with the box
+  for (const p of c3Picks.values()) if (!p.taken) URL.revokeObjectURL(p.url);
+  c3Picks.clear(); c3Files = [];
+}
+// the clock face on a row, and the day word over a stamp: today, yesterday, the
+// weekday inside a week, then the date, carrying the year only when it is not
+// this one
+function c3Time(ms){
+  return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+function c3Day(ms){
+  const d = new Date(ms), now = new Date();
+  const startOf = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((startOf(now) - startOf(d)) / 86400000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return d.toLocaleDateString([], { weekday: "long" });
+  return d.toLocaleDateString([], { month: "short", day: "numeric",
+    year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+}
+// Stored thread prose always goes through the shared renderer. Pending local
+// file picks still use dedicated preview bubbles until the server returns them.
+function c3Blocks(text){
+  return [{ shot: false, text: String(text) }];
+}
+// the thread as one ordered list of things to draw: what the server is holding,
+// then whatever is still in hand. the key is what the render matches on,
+// so a message that has not moved keeps the very elements it is already in
+function c3Events(){
+  const out = [], seen = new Set();
+  for (const m of c3Msgs){
+    let key = m.kind + "|" + m.ts;
+    while (seen.has(key)) key += "+";   // two lines on one tick, kept apart
+    seen.add(key);
+    // the transcript counts in seconds and everything here counts in ms
+    const prose = m.kind === "user" ? m.text : (m.replyFull ?? m.text);
+    out.push({ key, role: m.kind === "user" ? "user" : "agent",
+               at: Math.round(m.ts * 1000), blocks: c3Blocks(prose) });
+  }
+  for (const o of c3Out){
+    const shots = o.shots.length ? o.shots.map((s, i) => ({
+      shot: s.kind === "image" || !s.kind, src: s.url, attachment: s.kind !== "image" && !!s.kind,
+      kind: s.kind, name: s.name, uploaded: o.urls[i] || "",
+    })) : o.urls.map(src => ({ shot: false, text: src }));
+    const blocks = shots.concat(o.text ? [{ shot: false, text: o.text }] : []);
+    out.push({ key: "out|" + o.id, role: "user", at: o.at, out: o,
+               blocks: blocks.length ? blocks : [{ shot: false, text: o.text }] });
+  }
+  return out;
+}
+// the pixels are asked for once. a picture that has just left the tray is
+// already drawn under a blob address and its bubble reads from there; anything
+// else comes off the server, wearing the grey face until it lands
+function c3Img(src){
+  const img = document.createElement("img");
+  const known = c3Shots.get(src);
+  const target = known ? known.src : CardMarkdown.safeImageTarget(src);
+  if (!target) return null;
+  img.className = "waiting";
+  // the real size, read off the blob before the send, holds the box open so
+  // nothing under it jumps when the pixels arrive
+  if (known && known.w){ img.width = known.w; img.height = known.h; }
+  img.addEventListener("load", () => {
+    img.classList.remove("waiting");
+    if (c3Follow && performance.now() >= c3Air) c3Pin(true);
+  });
+  img.src = target;
+  return img;
+}
+// a wrapper is refilled only when its own words or pictures changed, so a poll
+// that brings nothing new can neither restart an animation nor move the view
+function c3Fill(w, ev, anim){
+  w.dataset.ts = String(ev.at);
+  w.dataset.role = ev.role;
+  const failed = !!(ev.out && ev.out.failed);
+  const sig = JSON.stringify([ev.blocks, failed]);
+  if (w.dataset.sig === sig) return;
+  w.dataset.sig = sig;
+  for (const gone of w.querySelectorAll(":scope > .c3row")) gone.remove();
+  const time = c3Time(ev.at);
+  let last = null;
+  for (const b of ev.blocks){
+    const row = h("div", "c3row " + ev.role);
+    row.dataset.time = time;
+    const msg = h("div", "c3msg cardmd " + ev.role + (b.shot ? " shot" : "") + (anim ? " anim" : ""));
+    if (b.shot){
+      const image = c3Img(b.src);
+      if (image) msg.appendChild(image);
+      else {
+        msg.classList.remove("shot");
+        msg.innerHTML = fmt(String(b.src || ""));
+      }
+    } else if (b.attachment){
+      if (b.uploaded) msg.innerHTML = CardMarkdown.renderAttachment(b.uploaded);
+      else {
+        if (b.kind === "audio" || b.kind === "video"){
+          const media = document.createElement(b.kind);
+          media.controls = true; media.preload = "metadata";
+          if (b.kind === "video") media.playsInline = true;
+          media.src = b.src; msg.appendChild(media);
+        }
+        msg.appendChild(h("span", "attachment-name", b.name));
+      }
+    } else msg.innerHTML = fmt(b.text);
+    row.appendChild(msg);
+    w.appendChild(row);
+    last = row;
+  }
+  w.classList.toggle("failed", failed);
+  if (failed && last){
+    // the two ways out of a line that never landed: the arrow hands it over
+    // again and the cross takes the words back. without them it would sit
+    // there for good, and throwing it away by itself is the one thing this
+    // panel must not do
+    const badge = sentBadge("fail");
+    badge.querySelector(".answretry").addEventListener("click", () => c3Retry(ev.out));
+    badge.querySelector(".answcross").addEventListener("click", () => c3Cross(ev.out));
+    last.appendChild(badge);
+  }
+}
+// one pass over what is on screen: which bubbles belong to a run, and where the
+// hour stamps go. both are derived rather than tracked, so the answer is the
+// same however the messages arrived
+function c3Decorate(list){
+  let prevSide = null, prevAt = 0, lastStamp = 0;
+  for (const w of list.querySelectorAll(":scope > .c3evt")){
+    const rows = w.querySelectorAll(":scope > .c3row");
+    let stamp = w.querySelector(":scope > .c3stamp");
+    if (!rows.length){ if (stamp) stamp.remove(); continue; }
+    const at = Number(w.dataset.ts || 0);
+    const role = w.dataset.role || "agent";
+    if (at - lastStamp > C3_STAMP_GAP){
+      if (!stamp) stamp = h("div", "c3stamp");
+      if (stamp.dataset.at !== String(at)){
+        stamp.dataset.at = String(at);
+        stamp.replaceChildren(h("b", null, c3Day(at)), " " + c3Time(at));
+      }
+      if (w.firstElementChild !== stamp) w.prepend(stamp);
+      lastStamp = at;
+    } else if (stamp) stamp.remove();
+    for (const row of rows){
+      const cont = (role === "user" || role === "agent") &&
+                   role === prevSide && at - prevAt < C3_RUN_GAP;
+      row.classList.toggle("cont", cont);
+      prevSide = role === "system" ? null : role;
+      prevAt = at;
+    }
+  }
+}
+// the receipt's word, changed behind a fade so the change itself is never on
+// screen. a timer rather than the transition's own end event: this page turns
+// every transition off under reduced motion, and an end that never comes would
+// leave the word invisible for good
+function c3Word(rc, word){
+  const span = rc.firstElementChild;
+  rc.hidden = !word;
+  if (!word) return;
+  if ((rc.dataset.next || span.textContent) === word) return;
+  if (!span.textContent){ span.textContent = word; return; }
+  rc.dataset.next = word;
+  span.classList.add("rc-hide");
+  setTimeout(() => {
+    span.textContent = rc.dataset.next || span.textContent;
+    delete rc.dataset.next;
+    span.classList.remove("rc-hide");
+  }, 160);
+}
+function chatDraw(instant?){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host || !host._c3) return;
+  const el = host._c3;
+  const card = lastState && lastState.boxes.find(b => b.id === C3_BOX);
+  const writing = !!(card && card.writing);
+  // somebody is on the lane if it is long polling, or already composing a reply
+  const heard = !!(lastState && ((lastState.listening || {})[C3_OWNER] ||
+                                 (lastState.busy || {})[C3_OWNER]));
+  const evs = c3Events();
+  const sig = JSON.stringify([evs.map(e => e.key + "|" + e.blocks.length +
+    (e.out && e.out.failed ? "!" : "")), writing, heard]);
+  if (c3Sig === sig) return;
+  c3Sig = sig;
+  const list = el.msgs;
+  // the list is reconciled, never rebuilt. a message already on screen keeps
+  // the element it is in, so a poll cannot lose the scroll position, cut an
+  // animation short, or throw away pixels that have already arrived
+  const have = new Map();
+  for (const w of list.querySelectorAll(":scope > .c3evt")) have.set(w.dataset.key, w);
+  const want = new Set(evs.map(e => e.key));
+  let cursor = list.firstElementChild, born = false;
+  for (const ev of evs){
+    let w = have.get(ev.key);
+    const fresh = !w;
+    if (fresh){ w = h("div", "c3evt"); w.dataset.key = ev.key; born = true; }
+    // the receipt and the dots ride at the tail, so a wrapper put in front of
+    // whatever the cursor is standing on lands in the right seat either way
+    if (cursor === w) cursor = cursor.nextElementSibling;
+    else list.insertBefore(w, cursor);
+    // only a genuinely new bubble pops, and only one from the other side: the reader's
+    // own arrive by flying out of the typing box, and the first paint of a
+    // thread is not an arrival at all
+    c3Fill(w, ev, fresh && c3Painted && ev.role === "agent");
+  }
+  for (const [key, w] of have) if (!want.has(key)) w.remove();
+  // the receipt element is never thrown away and never rebuilt: the word swap
+  // is a fade, and an element built fresh each poll has nothing to fade from
+  if (!el.rcpt){ el.rcpt = h("div", "c3rcpt"); el.rcpt.appendChild(h("span", "rc")); }
+  if (writing && !el.typing){
+    el.typing = h("div", "c3typing");
+    el.typing.append(h("i"), h("i"), h("i"));
+  }
+  if (!writing && el.typing) el.typing.remove();
+  const tail = writing ? [el.rcpt, el.typing] : [el.rcpt];
+  // moved only when the tail is genuinely out of order: an element taken out of
+  // the page and put back is an element whose running fade is thrown away
+  let seat = list.lastElementChild, ordered = true;
+  for (let i = tail.length - 1; i >= 0; i--){
+    if (seat !== tail[i]){ ordered = false; break; }
+    seat = seat.previousElementSibling;
+  }
+  if (!ordered) for (const t of tail) list.appendChild(t);
+  // anything the reader said after the last thing the agent said is still unanswered,
+  // which is the same set the server counts in the card's pending. a line that
+  // never landed wears the red mark on its own bubble, so this line stays out of it
+  let unanswered = 0;
+  for (let i = c3Msgs.length - 1; i >= 0 && c3Msgs[i].kind === "user"; i--) unanswered++;
+  const bad = c3Out.some(o => o.failed);
+  c3Word(el.rcpt, bad ? null : unanswered ? (heard ? "Delivered" : "Queued") : null);
+  c3Decorate(list);
+  // a live arrival glides to the bottom; the first paint and every redraw land
+  // there with no motion at all. either way it happens only while the tail is
+  // being followed: something landing while the reader is reading further up must not
+  // move the view by one pixel
+  if (c3Follow) c3Pin(!!instant || !c3Painted || !born);
+  if (list.querySelector(".c3evt")) c3Painted = true;
+}
+// the bottom. an instant pin lands in the same frame the content did; a glide
+// is what a live arrival gets, and while one is running an away reading of the
+// scroll is this panel's own doing rather than the reader's, so it may not let go of
+// the tail
+function c3Pin(now){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host || !host._c3) return;
+  const list = host._c3.msgs;
+  if (!now) c3Glide = performance.now() + 800;
+  list.scrollTo({ top: list.scrollHeight, behavior: now ? "auto" : "smooth" });
+}
+function c3AtBottom(list){
+  return list.scrollHeight - list.scrollTop - list.clientHeight < C3_TAIL;
+}
+// the one place following flips: away from the bottom is reading back through
+// it, at the bottom is following it again. a glide this panel started fires
+// scroll events the whole way up, and none of those are the reader letting go of the
+// tail, so while one is running the flip needs a real gesture behind it
+function c3Scrolled(){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host || !host._c3) return;
+  const now = performance.now();
+  const at = c3AtBottom(host._c3.msgs);
+  if (at) c3Follow = true;
+  else if (now > c3Glide || now - c3Gesture < 400) c3Follow = false;
+  c3Jump(c3Follow);
+}
+// the jump disc shows only after the scrolling has been still for four seconds
+// while away from the bottom, and never because something landed down there.
+// once it is up it stays up until the bottom is reached, which puts it away and
+// clears the window
+function c3Jump(atBottom){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host || !host._c3) return;
+  const jump = host._c3.jump;
+  if (c3Still){ clearTimeout(c3Still); c3Still = null; }
+  if (atBottom){ jump.classList.remove("show"); return; }
+  if (jump.classList.contains("show")) return;
+  c3Still = setTimeout(() => { c3Still = null; jump.classList.add("show"); }, C3_STILL);
+}
+// the ↑ is there when there is something to send and gone when there is not
+function c3Refresh(){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host || !host._c3) return;
+  const el = host._c3;
+  el.send.classList.toggle("show", el.ta.value.trim().length > 0 || c3Files.length > 0);
+}
+// one line, growing to the cap and then scrolling inside itself. the pill's
+// live height is published for the jump disc, which seats itself off it, so the
+// same air sits above the pill at one line and at the cap alike
+function c3Autosize(){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host || !host._c3) return;
+  const el = host._c3;
+  el.ta.style.height = "auto";
+  el.ta.style.height = Math.min(el.ta.scrollHeight, C3_CAP) + "px";
+  host.style.setProperty("--c3-field-h", el.field.offsetHeight + "px");
+  if (c3Follow && performance.now() >= c3Air) c3Pin(true);
+}
+// Pending images keep their preview; other files show their name in the tray.
+function c3Pick(files){
+  const errors = [];
+  for (const f of files || []){
+    if (c3Picks.has(f)) continue;
+    const info = CardMarkdown.attachmentFile(f);
+    if (info.error){ errors.push((f.name || "Attachment") + ": " + info.error); continue; }
+    const url = URL.createObjectURL(f);
+    const wrap = h("div", "c3thumb");
+    const x = h("button", "c3thumb-x", "✕");
+    x.setAttribute("aria-label", "take it back out");
+    x.dataset.tip = "Remove File";
+    x.addEventListener("click", () => {
+      c3Files = c3Files.filter(g => g !== f);
+      c3Tray(); c3Refresh();
+    });
+    const pick = { url, name: info.name, kind: info.kind, w: 0, h: 0, wrap, taken: false };
+    if (info.kind === "image"){
+      const img = document.createElement("img");
+      img.alt = info.name;
+      img.addEventListener("load", () => { pick.w = img.naturalWidth; pick.h = img.naturalHeight; });
+      img.src = url; wrap.appendChild(img);
+    } else wrap.appendChild(h("span", "c3filename", info.name));
+    wrap.appendChild(x);
+    c3Picks.set(f, pick);
+    c3Files.push(f);
+  }
+  attachmentNotice(document.getElementById<HomeSeat>("magic3")._c3.ta, errors.join("\n"));
+  c3Tray(); c3Refresh();
+}
+function c3Tray(){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host || !host._c3) return;
+  const box = host._c3.pend;
+  for (const [f, p] of c3Picks){
+    if (c3Files.includes(f)) continue;
+    c3Picks.delete(f);
+    p.wrap.remove();
+    // a picture the send took has handed its address to the thread; pulling
+    // that back would empty the bubble it is drawn in
+    if (!p.taken) URL.revokeObjectURL(p.url);
+  }
+  for (const f of c3Files){
+    const p = c3Picks.get(f);
+    if (p && p.wrap.parentElement !== box) box.appendChild(p.wrap);
+  }
+  box.classList.toggle("on", c3Files.length > 0);
+}
+// what the thread actually lays out. the wrappers are laid out as nothing, so
+// their own children are what moves: rows, stamps, the receipt, the dots.
+// walked newest first and bounded, because the glide is a tail affair
+function c3LaidOutTail(list){
+  const out = [];
+  for (let n = list.lastElementChild; n && out.length < C3_SHIFT_MAX; n = n.previousElementSibling){
+    if (n.classList.contains("c3evt")){
+      for (let i = n.children.length - 1; i >= 0 && out.length < C3_SHIFT_MAX; i--) {
+        out.push(n.children[i]);
+      }
+    } else out.push(n);
+  }
+  return out;
+}
+// the older content glides up over the flight's own beat. without it the
+// instant pin teleports everything above the new bubble upward while the bubble
+// itself is still down at the typing box, and a bare strip stands between the
+// two for the whole flight
+function c3ShiftBegin(list){
+  const eligible = c3Follow || c3AtBottom(list);
+  const before = new Map();
+  if (eligible) for (const n of c3LaidOutTail(list)) before.set(n, n.getBoundingClientRect().top);
+  return function play(carriers){
+    if (!eligible) return;
+    const view = list.getBoundingClientRect();
+    for (const n of c3LaidOutTail(list)){
+      const was = before.get(n);
+      if (was === undefined){
+        // born with this send. the flying rows belong to the flight and a
+        // second treatment would fight it; anything else, which in practice is
+        // the stamp a new hour just opened, fades up on the same beat
+        if (!carriers.has(n)){
+          n.animate([{ opacity: 0, transform: "translateY(10px)" },
+                     { opacity: 1, transform: "none" }],
+                    { duration: C3_FLIGHT, easing: C3_EASE });
+        }
+        continue;
+      }
+      const now = n.getBoundingClientRect();
+      const d = was - now.top;
+      // only a row that moved up, and only one whose path crosses the thread's
+      // own box: the rest would travel where nobody can see them
+      if (d <= .5 || now.bottom + d <= view.top || now.top >= view.bottom) continue;
+      n.animate([{ transform: "translateY(" + d + "px)" }, { transform: "none" }],
+                { duration: C3_FLIGHT, easing: C3_EASE });
+    }
+  };
+}
+// the reader's own bubble does not pop, it flies: it lays out in its final seat, is
+// carried back to the box the words were typed in, and let go. the web
+// animations api rather than a transition, so the start state lives inside the
+// animation itself and the two style writes can never be folded into one
+function c3Fly(w, field){
+  const start = field.getBoundingClientRect();
+  let last = null;
+  for (const msg of w.querySelectorAll(".c3msg")){
+    const end = msg.getBoundingClientRect();
+    last = msg.animate([
+      { transform: "translate(" + (start.right - end.right) + "px, " +
+                                  (start.top - end.top) + "px)" },
+      { transform: "none" },
+    ], { duration: C3_FLIGHT, easing: C3_EASE });
+  }
+  // a translate hangs past the thread's bottom edge and the scroll height
+  // counts it, so nothing may re-pin while it is up. this is the one pin that
+  // owes the bottom whatever grew underneath it in the meantime
+  c3Air = performance.now() + C3_FLIGHT;
+  if (last) last.finished.then(() => { if (c3Follow) c3Pin(true); }, () => {});
+}
+async function chatFetch(){
+  try {
+    const r = await fetch("/thread?box=" + C3_BOX + "&n=60", { cache: "no-store" });
+    const j = await r.json();
+    if (Array.isArray(j.messages)) c3Msgs = j.messages;
+  } catch (e) {}
+}
+// Keep each completed upload so a retry does not upload that file twice.
+async function c3Upload(out){
+  if (out.missingFiles) throw new Error("Some files did not upload before this page reloaded. Attach them again in a new message.");
+  for (let i = out.urls.length; i < out.files.length; i++){
+    const url = await uploadAttachment(out.files[i]);
+    out.urls.push(url);
+    const shot = out.shots[i];
+    if (shot && shot.kind === "image") c3Shots.set(url, { src: shot.url, w: shot.w, h: shot.h });
+  }
+  return true;
+}
+// the board has the line: its own copy in the thread takes the stand-in's seat
+async function c3Landed(out){
+  out.failed = false;
+  // /send writes the line to the transcript before it answers, so the very
+  // next read of the thread already holds it and the stand-in can go
+  await chatFetch();
+  // unless the bubble is still in the air: the server's copy takes its seat
+  // only once it has landed, or the swap would cut the flight off midway
+  const left = c3Air - performance.now();
+  if (left > 0) await new Promise(r => setTimeout(r, left));
+  const i = c3Out.indexOf(out);
+  if (i >= 0) c3Out.splice(i, 1);
+  c3Save(); c3Sig = ""; chatDraw(true);
+}
+// one try of a line, under the id it was minted with, so a try asked again
+// after a lost answer is answered from the board's receipt and never lands twice
+async function chatPost(out){
+  let result = "failed";
+  try {
+    if (await c3Upload(out)){
+      const body = out.urls.concat(out.text ? [out.text] : []).join("\n");
+      result = await sentTry({ route: "/send?box=" + C3_BOX, op: out.op, text: body });
+    }
+  } catch (e) {
+    const ta = document.getElementById<HomeSeat>("magic3")?._c3?.ta;
+    if (ta) attachmentNotice(ta, e.message || "Upload failed. Please try again.");
+  }
+  if (result === "landed"){
+    const ta = document.getElementById<HomeSeat>("magic3")?._c3?.ta;
+    if (ta) attachmentNotice(ta, "");
+    await c3Landed(out);
+    return;
+  }
+  out.failed = true;   // it did not get through. keep the words under the mark
+  out.refused = result === "refused";
+  c3Save(); c3Sig = ""; chatDraw(true);
+}
+// the arrow: the line goes out again under its own id. a line the board
+// refused is not sent again
+function c3Retry(out){
+  if (!out.failed || out.refused) return Promise.resolve();
+  out.failed = false; c3Save(); c3Sig = ""; chatDraw(true);
+  return chatPost(out);
+}
+// the words go back in the typing box, after what is already there and never
+// over it, and the line leaves the thread. picked files go back in the tray; a
+// line restored after a reload has no files, so its uploaded addresses go back
+// ahead of the words instead
+function c3Back(out){
+  const i = c3Out.indexOf(out);
+  if (i < 0) return;
+  c3Out.splice(i, 1);
+  const el = document.getElementById<HomeSeat>("magic3")?._c3;
+  if (el){
+    const lead = out.files.length ? [] : out.urls;
+    const words = lead.concat(out.text ? [out.text] : []).join("\n");
+    if (words) el.ta.value = el.ta.value.trim() ? el.ta.value.trimEnd() + "\n\n" + words : words;
+    c3Pick(out.files);
+    c3Autosize(); c3Refresh();
+  }
+  c3Save(); c3Sig = ""; chatDraw(true);
+}
+// the cross. a refused line is known not to have landed, so its words come
+// back at once. any other failure leaves it unknown, so the board is asked
+// first: landed, and the line stands in the thread with nothing taken back; not
+// landed, and the words go back; no answer, and nothing happens
+async function c3Cross(out){
+  if (!out.failed || out.asking) return;
+  if (out.refused){ c3Back(out); return; }
+  out.asking = true;
+  let said;
+  try { said = await askReceipt(out.op); } finally { out.asking = false; }
+  if (!said || !out.failed || !c3Out.includes(out)) return;
+  if (said.status === "applied") await c3Landed(out);
+  else if (said.status === "unknown" && Date.now() - out.at < OP_CERTAIN_MS) c3Back(out);
+}
+async function chatSend(){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host || !host._c3) return;
+  const el = host._c3;
+  const text = el.ta.value.trim();
+  const files = c3Files.slice();
+  if (!text && !files.length) return;
+  el.ta.value = "";
+  c3Autosize();
+  // the pictures leave the tray marked as taken, so their blob addresses stay
+  // alive for the bubble that is about to be drawn with them
+  const shots = files.map(f => c3Picks.get(f)).filter(Boolean);
+  for (const p of shots){ p.taken = true; c3Shots.set(p.url, { src: p.url, w: p.w, h: p.h }); }
+  c3Files = [];
+  c3Tray(); c3Refresh();
+  // on screen before the request leaves, at full strength, and it stays there
+  // until the thread comes back holding it: there is no moment where the reader's words
+  // are nowhere
+  const out = { id: c3Id(), at: Date.now(), text, failed: false, op: newOpId(), refused: false, files,
+                shots: shots.map(p => ({ url: p.url, w: p.w, h: p.h, kind: p.kind, name: p.name })), urls: [] };
+  const list = el.msgs;
+  const shift = c3ShiftBegin(list);
+  c3Out.push(out);
+  c3Save(); c3Sig = "";
+  c3Follow = true;         // sending snaps the view back to the tail
+  chatDraw(true);          // the instant pin lands first; the motion plays over it
+  const w = list.querySelector('.c3evt[data-key="out|' + out.id + '"]');
+  shift(new Set(w ? w.querySelectorAll(":scope > .c3row") : []));
+  if (w) c3Fly(w, el.field);
+  el.send.disabled = true;   // no double fire while the network work runs
+  try { await chatPost(out); } finally { el.send.disabled = false; }
+}
+async function chatPoll(){
+  if (!ownerReady) return;
+  // one tab's thing only, the same rule the picture panel above follows
+  if (activeOwner !== C3_LANE){ chatOff(document.getElementById<HomeSeat>("magic3")); return; }
+  const host = chatBuild();
+  if (!host || !host._c3) return;
+  if (c3For !== activeOwner){ c3For = activeOwner; c3Sig = ""; }
+  await chatFetch();
+  if (!host._c3) return;   // a tab switch took the chat apart while that was in the air
+  chatDraw();
+}
+chatPoll(); setInterval(chatPoll, C3_POLL);
+
+// the file navigator, read and written where it lives. the third tenant of magic box
+// 3, beside the picture panel and the chat above, and it follows their rule
+// exactly: one tab owns a box, every other tab gets the plain stub back. the
+// first navigator lane mounts in magic box 3; every lane after it shares magic
+// box 4, the navigator-only box on the right, so a third and later project carry
+// the same reader without a new box and without touching the picture or chat
+// slots. which lanes those are is board data, read from run.config.json's
+// navigator_lanes and carried in on /state, so no lane id is written here and
+// moving the panel to another tab is a config edit alone. magic box 4 stays
+// last in this list on purpose: the overflow below lands on the last slot, and
+// that slot must be the box with no picture or chat tenant
+const FILENAV_SLOTS = [{ box: "magic3", stub: "magic box 3" }, { box: "magic4", stub: "magic box 4" }];
+let FILENAV_MOUNTS: Record<string, FileNavSlot> = {};
+// fill the mount map from the lanes the board names: the first slot to the first
+// lane, and any lane past the slots to the last slot rather than off the panel.
+// lanes sharing the last slot never collide, because one tab owns a box at a
+// time and layout and editor state are kept per tab. a board that names no lanes
+// leaves the panel off on every tab
+function fileNavMounts(lanes){
+  FILENAV_MOUNTS = {};
+  const last = FILENAV_SLOTS.length - 1;
+  (lanes || []).forEach((lane, i) => { FILENAV_MOUNTS[lane] = FILENAV_SLOTS[Math.min(i, last)]; });
+  return FILENAV_MOUNTS;
+}
+// the boxes the slots name that the page does not already carry. magic box 4
+// is the only one today: it was added to hold this panel and has no other
+// tenant, so it is put on the page only while a tab mounts the panel in it.
+// worked out from the slots, so it stands whatever lanes fill them
+const FILENAV_OWN = [...new Set(FILENAV_SLOTS.map(s => s.box))]
+  .filter(box => !document.getElementById(box));
+// the two folders the server will let a lane's panel touch, in the order the
+// head offers them, and named by the kind of folder rather than by the folder:
+// a project's two folders are its own directory's name and one of these, so
+// each lane's real pair is worked out on the server and comes back beside the
+// files. these are also the tab labels, which is what is left of a folder's
+// name once the project's own prefix is dropped, and dropping it is the point:
+// every folder in that head carries it and a head this narrow has no room to
+// say it twice. the server works the pair out again on every request, so
+// nothing here is what makes the fence hold
+const FILENAV_KINDS = ["internal", "wiki"];
+const FILENAV_POLL = 4000;         // the picture panel's own cadence, for the same reason
+// the type icons drawn beside every row. Lucide (ISC), the chosen set for now and
+// easy to swap later, vendored as the exact static path data from release 1.47.0,
+// commit 3b9ea6d08707edc439f25a4c354cb0d6b8bee973, the same way card-markdown.js
+// keeps its one copy icon: no package, no runtime fetch, only inspected geometry
+// that carries no script, handler, foreignObject or external reference.
+// currentColor so the stylesheet colours them; aria-hidden because the row's own
+// filename and type already name it, so the icon is decorative
+const FILENAV_ICONS = {
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+  text: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>',
+  code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
+  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/></svg>',
+};
+// the extension buckets that pick an icon and decide how a file opens. a file
+// with no known extension is treated as possibly text and offered to the editor,
+// which asks the server; the server, not this list, is the last word on whether
+// bytes are really text. images open in the preview, everything else is tried as
+// text and lands on the info card when the server says it is not
+const FILENAV_IMG_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif", "apng"]);
+const MARKDOWN_EXT = new Set(["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"]);
+const FILENAV_TXT_EXT = new Set(["txt", "text", "log", "rst", "csv", "tsv", "ini", "cfg", "conf", "env", "properties"]);
+const FILENAV_CODE_EXT = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "go", "rs", "c", "h", "cc",
+  "cpp", "hpp", "cs", "java", "kt", "swift", "sh", "bash", "zsh", "css", "scss", "less", "html", "htm",
+  "xml", "json", "yaml", "yml", "toml", "sql", "php", "pl", "lua", "r", "vue", "svelte", "gradle", "make"]);
+function fileNavExt(name){ const m = /\.([^.\/]+)$/.exec(String(name || "")); return m ? m[1].toLowerCase() : ""; }
+function fileNavIsImage(ext){ return FILENAV_IMG_EXT.has(String(ext || "").toLowerCase()); }
+function fileNavIsMarkdown(rel){ return MARKDOWN_EXT.has(fileNavExt(rel)); }
+function fileNavParentDir(rel){ const i = String(rel).lastIndexOf("/"); return i < 0 ? "" : rel.slice(0, i); }
+function fileNavBaseName(rel){ return String(rel).split("/").pop(); }
+// a file entry's icon key, its type word for a screen reader, and a human size.
+function fileNavIconKey(entry){
+  if (entry.type === "dir") return "folder";
+  const ext = (entry.ext || "").toLowerCase();
+  if (fileNavIsImage(ext)) return "image";
+  if (MARKDOWN_EXT.has(ext) || FILENAV_TXT_EXT.has(ext)) return "text";
+  if (FILENAV_CODE_EXT.has(ext)) return "code";
+  return "file";
+}
+function fileNavTypeWord(entry){
+  if (entry.type === "dir") return "folder";
+  if (!entry.avail) return "unavailable item";
+  const ext = (entry.ext || "").toLowerCase();
+  if (fileNavIsImage(ext)) return "image";
+  if (MARKDOWN_EXT.has(ext)) return "markdown file";
+  if (FILENAV_TXT_EXT.has(ext)) return "text file";
+  if (FILENAV_CODE_EXT.has(ext)) return "code file";
+  return "file";
+}
+function fileNavIconEl(entry){
+  const span = h("span", "fnavrowicon" + (entry.type === "dir" ? " folder" : ""));
+  span.innerHTML = FILENAV_ICONS[fileNavIconKey(entry)];   // a hard-coded constant, never file data
+  return span;
+}
+function fileNavSizeText(n){
+  n = Number(n);
+  if (!isFinite(n) || n < 0) return "";
+  if (n < 1024) return n + " B";
+  const u = ["KB", "MB", "GB", "TB"];
+  let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return (n < 10 ? n.toFixed(1) : Math.round(n)) + " " + u[i];
+}
+function fileNavWhenText(ns){
+  const ms = Number(ns) / 1e6;
+  if (!isFinite(ms) || ms <= 0) return "";
+  const d = new Date(ms);
+  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) +
+    " " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+function fileNavReasonWord(reason){
+  if (reason === "link outside the folder") return "this link points outside the folder, so it is not opened here";
+  if (reason === "not a regular file") return "this is a special file and cannot be shown";
+  if (reason === "unreadable") return "this item could not be read";
+  return "this item cannot be shown here";
+}
+let fileNavFor = null;             // the tab the panel is currently drawn for
+let fileNavHome = null;            // the mount it is built into, so a tab switch can find it again
+let fileNavKind = FILENAV_KINDS[0];     // which folder's files the list is showing
+let fileNavSig = "";               // the drawn list's signature; an unchanged list is left alone
+let fileNavData = null;            // the last answer /navfiles gave: one directory's listing plus both roots
+let fileNavBrowse = {};             // directory, selection and scroll, separate for every lane/root
+let fileNavOpen = null;            // {lane, root, kind, rel, mtime} of the text file in the editor, null otherwise
+let fileNavShown = null;           // {lane, root, rel, type} of an image or info card open in place of the list
+// one generation token for every async load the panel starts. anything that
+// changes what the panel should show (navigating a folder, switching tab or
+// lane, opening or closing a file) bumps it; a listing, open or image callback
+// that captured an older value drops its result rather than painting it over the
+// newer view. this is the single coherent guard against a slow Internal listing
+// landing under a Wiki view, a stale row opening the old name under a new folder,
+// or a delayed open replacing a newer file, image or draft.
+let fileNavGen = 0;
+function fileNavBump(){ return ++fileNavGen; }
+let fileNavView = null;            // the codemirror view, made when the first file is opened
+let fileNavClean = "";             // the text as it stands on disk, which is what dirty measures against
+let fileNavLoad = null;            // the bundle's load promise, so it is asked for exactly once
+let fileNavLeave = false;          // back pressed once on unsaved work: the second press leaves
+// the open file, held across a tab switch, under the tab it was open on. the
+// panel really is taken apart when the tab is left, because magic box 3 has
+// three tenants and only one of them may hold it at a time, so the DOM is not
+// somewhere state can live. this is: one plain object outside the DOM per tab,
+// carrying the editor's own state object whole. a codemirror state outlives its
+// view, so putting it back is one constructor call and everything comes with
+// it, the unsaved text, the cursor, the selection and the undo history alike.
+// keyed by tab because two tabs have the panel now, and neither may ever be
+// handed the other's file
+let fileNavKeep: Record<string, FileNavKept> = {};
+let fileNavNoteT = null;
+// the box the panel is in at this moment, or null when it is in none of them
+function fileNavHost(): HomeSeat | null{ return fileNavHome ? document.getElementById(fileNavHome.box) : null; }
+function fileNavBrowseState(lane = fileNavFor, kind = fileNavKind){
+  const key = lane + "|" + kind;
+  return fileNavBrowse[key] || (fileNavBrowse[key] = { dir: "", selected: "", scroll: 0 });
+}
+// a box that belongs to this panel alone is on the page only while the open tab
+// mounts the panel in it, and is taken off the page everywhere else rather than
+// hidden. absent is the point: the region code walks the document, so a box
+// that is not there is never measured, never dragged, never resized and never
+// writes or clears a layout key for a tab it does not belong on. answers
+// whether the page changed, so a caller can put the edit handles back
+function fileNavBoxes(){
+  const mount = FILENAV_MOUNTS[activeOwner];
+  let moved = false;
+  for (const box of FILENAV_OWN){
+    const el = document.getElementById(box);
+    const want = !!mount && mount.box === box;
+    if (want === !!el) continue;
+    moved = true;
+    if (want){
+      const made = h("div", null, mount.stub);
+      made.id = box;
+      // exactly where the markup used to hold it, ahead of the pad and the
+      // card, so a box dragged over its neighbours stacks as it always did
+      document.getElementById("navpad").before(made);
+    } else {
+      // the panel comes out under its own hand before its box does, or an open
+      // file goes down with the box instead of being kept for the way back
+      if (fileNavHome && fileNavHome.box === box) fileNavOff();
+      el.remove();
+    }
+  }
+  return moved;
+}
+
+// the vendored editor, fetched the first time a file is opened and never on
+// boot: 1.6MB parsed at startup is a cost every board would pay and only this
+// one tab would use. a server from before the route answers 404 and the panel
+// says so instead of sitting there empty
+function fileNavBundle(){
+  if (window.CM6) return Promise.resolve(true);
+  // the formatted composer fetches this same file for its own editor, and its
+  // fetch is this one. two fetches in flight at once run the bundle twice, and
+  // the second copy takes window.CM6 over from under an editor built out of
+  // the first: that editor's drag guard then never comes down, which freezes
+  // the live preview, and the next file cannot be opened at all. a composer
+  // whose fetch has already failed is not asked again, so a server restarted
+  // since then still gets a fetch of its own from here
+  const shared = window.ComposeFormat;
+  if (shared && shared.available()) return shared.preload();
+  if (fileNavLoad) return fileNavLoad;
+  fileNavLoad = new Promise(res => {
+    const s = document.createElement("script");
+    s.src = "/cm-markdown.js";
+    s.onload = () => res(!!window.CM6);
+    s.onerror = () => { fileNavLoad = null; res(false); };
+    document.head.append(s);
+  });
+  return fileNavLoad;
+}
+// the pack asks for this by name: while a drag selection is crossing markers it
+// wants to be told, or they flicker open and shut under the pointer
+function fileNavMouseUp(){
+  if (!fileNavView) return;
+  requestAnimationFrame(() => {
+    if (fileNavView) fileNavView.dispatch({ effects: window.CM6.setMouseSelecting.of(false) });
+  });
+}
+// the ticket list's own trick, restated because these two are built long after
+// that one was wired: the thumb shows while the pane is actually moving and
+// fades out 700ms after it rests
+function fileNavFade(el){
+  let t = null;
+  el.addEventListener("scroll", () => {
+    el.classList.add("scrolling");
+    clearTimeout(t);
+    t = setTimeout(() => el.classList.remove("scrolling"), 700);
+  }, { passive: true });
+}
+function fileNavBuild(mount){
+  const host = document.getElementById<HomeSeat>(mount.box);
+  if (!host) return null;
+  fileNavHome = mount;
+  if (host.dataset.filenav === "1") return host;
+  host.textContent = "";
+  host.dataset.filenav = "1";
+  host.classList.add("fnavpanel");
+  const head = h("div", "fnavhead");
+  const tabs = FILENAV_KINDS.map(kind => {
+    const b = h("button", "ptab fnavtab", kind);
+    // seated from the very first paint, so a head with nothing behind it yet
+    // still shows one open folder rather than two shut ones
+    b.classList.toggle("on", kind === fileNavKind);
+    // the folder's real name goes on the hover once the server has said it
+    b.title = kind;
+    b.onclick = () => {
+      if (fileNavKind === kind) return;
+      fileNavRememberList(); fileNavKind = kind; fileNavBrowse[fileNavFor + "|kind"] = kind;
+      fileNavSig = ""; fileNavBump(); fileNavList();
+    };
+    head.append(b);
+    return b;
+  });
+  const nav = h("div", "fnavnav");
+  const up = h("button", "fnavup", "‹");
+  up.setAttribute("aria-label", "up one folder");
+  up.dataset.tip = "Parent Folder";
+  up.onclick = () => fileNavUp();
+  const crumbs = h("div", "fnavcrumbs");
+  nav.append(up, crumbs);
+  const list = h("div", "fnavlist");
+  fileNavFade(list);
+  const bar = h("div", "fnavbar");
+  const back = h("button", "fnavback", "‹");
+  back.setAttribute("aria-label", "back to the files");
+  back.dataset.tip = "Back To Files";
+  back.onclick = () => fileNavClose();
+  const name = h("span", "fnavname");
+  const save = h("button", "fnavsave", "save");
+  save.setAttribute("aria-label", "save this file");
+  save.dataset.tip = "Save File (Cmd + S)";
+  save.onclick = () => fileNavSave();
+  // the press is the editor's to keep: a button takes the focus on its way
+  // down, and the words typed straight after a save then went nowhere
+  save.onmousedown = e => e.preventDefault();
+  bar.append(back, name, save);
+  const edit = h("div", "fnavedit");
+  // the image preview and the not-editable info card share one region, shown in
+  // place of the editor for the two open states that are not the text editor
+  const view = h("div", "fnavview");
+  const note = h("div", "fnavnote");
+  host.append(head, nav, list, bar, edit, view, note);
+  host._filenav = { head, tabs, nav, up, crumbs, list, bar, name, save, edit, view, note };
+  return host;
+}
+// back to the plain dashed box, with the editor taken down and every scrap of
+// panel state dropped, so a tab that does not use this is left looking exactly
+// as it did before the panel existed
+function fileNavOff(){
+  const host = fileNavHost(), mount = fileNavHome;
+  fileNavRememberList();
+  fileNavHome = null;
+  if (!host || host.dataset.filenav !== "1") return;
+  fileNavTearDown(true);
+  fileNavFor = null; fileNavSig = ""; fileNavData = null;
+  host._filenav = null;
+  delete host.dataset.filenav;
+  host.classList.remove("fnavpanel", "editing", "dirty", "previewing", "unopenable");
+  // in magic box 3 this teardown runs last of the three, so either of the other
+  // two may have taken the box over in this same turn and emptied it already.
+  // putting the stub line back now would wipe whichever one just arrived. the
+  // box each mount names carries that box's own line
+  if (host.dataset.p3 !== "1" && host.dataset.c3 !== "1") host.textContent = mount.stub;
+}
+// keep is true only where the panel is being taken down by a tab switch, and
+// false everywhere the reader closed the file: a file the reader pressed back on stays
+// closed, and one the board took off the screen comes back
+function fileNavTearDown(keep){
+  // filed under the tab the panel is drawn for, and never under the tab that is
+  // open now: the tab has usually already changed by the time this runs
+  if (fileNavFor){
+    if (keep && fileNavView && fileNavOpen)
+      fileNavKeep[fileNavFor] = { root: fileNavOpen.root, kind: fileNavOpen.kind, rel: fileNavOpen.rel, mtime: fileNavOpen.mtime,
+                        clean: fileNavClean, state: fileNavView.state, top: fileNavView.scrollDOM.scrollTop };
+    else delete fileNavKeep[fileNavFor];
+  }
+  if (fileNavView){ fileNavView.destroy(); fileNavView = null; }
+  document.removeEventListener("mouseup", fileNavMouseUp);
+  fileNavOpen = null; fileNavShown = null; fileNavClean = ""; fileNavLeave = false;
+}
+// the other half of that: the panel rebuilt on the tab it was left on, put back
+// on the file it was on. nothing is read off disk here, on purpose, because
+// what was on screen may be ahead of what disk has and disk must not win
+function fileNavRestore(host){
+  const k = fileNavKeep[activeOwner];
+  if (!k || fileNavOpen || !window.CM6) return;
+  delete fileNavKeep[activeOwner];
+  fileNavOpen = { lane: activeOwner, root: k.root, kind: k.kind, rel: k.rel, mtime: k.mtime };
+  fileNavClean = k.clean;
+  fileNavMount(host, "", false, k.state);
+  host._filenav.name.textContent = k.rel;
+  host._filenav.name.title = k.root + "/" + k.rel;
+  host.classList.add("editing");
+  // the scroll is the one thing the state does not carry, so it is put back by
+  // hand. twice: once now, and once after codemirror's own first measure, which
+  // sets the scroller's height and would otherwise clamp this to zero
+  fileNavView.scrollDOM.scrollTop = k.top;
+  requestAnimationFrame(() => { if (fileNavView && fileNavOpen) fileNavView.scrollDOM.scrollTop = k.top; });
+  // the kept state remembers whether the editor had the focus, and a rebuilt
+  // view has not. said out loud here rather than waited for, because a blur
+  // event will never arrive for a view that was destroyed before it could blur
+  fileNavView.dispatch({ effects: mdAwakeEff.of(fileNavView.hasFocus) });
+  fileNavDirty();
+}
+// one line at the foot of the panel. a receipt clears itself after a moment; a
+// refusal stays, because it is the only place the reader is told the save did not land
+function fileNavNote(host, text, bad?){
+  if (!host || !host._filenav) return;
+  const n = host._filenav.note;
+  n.textContent = text || "";
+  n.classList.toggle("bad", !!bad);
+  clearTimeout(fileNavNoteT);
+  if (text && !bad) fileNavNoteT = setTimeout(() => {
+    if (host._filenav && host._filenav.note.textContent === text) fileNavNote(host, "");
+  }, 2500);
+}
+function fileNavDirty(){
+  const host = fileNavHost();
+  if (!host || !host._filenav) return false;
+  // sliceDoc and not doc.toString: a document's toString always joins its lines
+  // with \n whatever separator the state was given, so on a file with windows
+  // endings the two strings could never match and the panel stood dirty from
+  // the moment it opened, with nothing typed into it
+  const dirty = !!fileNavView && !!fileNavOpen && fileNavView.state.sliceDoc() !== fileNavClean;
+  host.classList.toggle("dirty", dirty);
+  if (!dirty) fileNavLeave = false;
+  return dirty;
+}
+function fileNavRememberList(){
+  const host = fileNavHost();
+  if (!host || !host._filenav || !fileNavFor || fileNavOpen || fileNavShown) return;
+  fileNavBrowseState().scroll = host._filenav.list.scrollTop;
+}
+function fileNavGo(dir){
+  const state = fileNavBrowseState();
+  fileNavRememberList();
+  state.dir = dir; state.selected = ""; state.scroll = 0;
+  fileNavSig = ""; fileNavBump(); fileNavList();
+}
+function fileNavUp(){
+  const dir = fileNavBrowseState().dir;
+  if (!dir) return;
+  const bits = dir.split("/");
+  bits.pop();
+  fileNavGo(bits.join("/"));
+}
+function fileNavSelect(row, key){
+  const host = fileNavHost();
+  if (!host || !host._filenav) return;
+  fileNavBrowseState().selected = key;
+  for (const other of host._filenav.list.querySelectorAll(".fnavrow"))
+    other.classList.toggle("selected", other === row);
+}
+// one directory's listing, fetched for the current lane, tab and folder. every
+// navigation, tab switch and poll comes through here, so exactly one directory
+// is ever read at a time. a listing whose directory has gone (deleted under the
+// reader) drops back to the root rather than sitting on a folder that is no
+// longer there
+async function fileNavList(){
+  const host = fileNavHost();
+  if (!host || !host._filenav) return;
+  const lane = activeOwner, kind = fileNavKind, gen = fileNavGen;
+  const state = fileNavBrowseState();
+  const dir = state.dir;
+  const r = await fetch("/navfiles?lane=" + encodeURIComponent(lane) +
+                        "&kind=" + encodeURIComponent(kind) +
+                        "&rel=" + encodeURIComponent(dir), { cache: "no-store" }).catch(() => null);
+  // gen guards against an older listing (say Internal) landing after a newer view
+  // change (say a switch to Wiki): its result is dropped, never assigned to fileNavData
+  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
+  const d = r && r.ok ? await r.json().catch(() => null) : null;
+  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
+  // an old server answers this route in the pre-navigator shape: no route at all
+  // (d is null) or valid json carrying roots+files but no top-level entries array.
+  // both mean the running server predates this navigator, so say the one thing to
+  // do rather than assign an unreadable shape and leave the panel silently blank.
+  // the open editor is untouched: this only writes the list's own placeholder
+  if (!d || !Array.isArray(d.entries)){
+    if (!fileNavData && fileNavSig !== "no-routes"){
+      fileNavSig = "no-routes";
+      host._filenav.list.textContent = "";
+      host._filenav.list.append(h("div", "tempty", "restart the board's server to reach the files"));
+    }
+    return;
+  }
+  fileNavData = d;
+  // the folder went away or turned into something that is not a directory: step
+  // up to the root, which always exists as long as the panel is mounted
+  if (!d.exists && dir && d.kind === kind){
+    state.dir = ""; state.selected = ""; state.scroll = 0;
+    fileNavSig = "";
+    return fileNavList();
+  }
+  if (fileNavOpen || fileNavShown) return;   // a file is open in place of the list; leave it be
+  fileNavDrawList();
+}
+function fileNavDrawList(){
+  const host = fileNavHost();
+  if (!host || !host._filenav) return;
+  const el = host._filenav;
+  const meta = (fileNavData && fileNavData.roots) || [];
+  FILENAV_KINDS.forEach((kind, i) => {
+    el.tabs[i].classList.toggle("on", kind === fileNavKind);
+    const r = meta.find(x => x.kind === kind);
+    if (r) el.tabs[i].title = r.root;   // the folder this tab really opens, on hover
+  });
+  const state = fileNavBrowseState();
+  // the breadcrumbs and the up control follow the folder alone, so they are
+  // drawn from state before the listing has to match, and stay put while a fetch
+  // for a new folder is in flight
+  el.crumbs.textContent = "";
+  el.crumbs.title = state.dir ? fileNavKind + "/" + state.dir : fileNavKind;
+  el.up.disabled = !state.dir;
+  el.nav.hidden = !state.dir;
+  const parts = state.dir ? state.dir.split("/") : [];
+  parts.forEach((part, i) => {
+    if (i) el.crumbs.append(h("span", "fnavcrumbsep", "/"));
+    const dir = parts.slice(0, i + 1).join("/");
+    const b = h("button", "fnavcrumb", part);
+    b.title = fileNavKind + "/" + dir;
+    b.onclick = () => fileNavGo(dir);
+    el.crumbs.append(b);
+  });
+  // only draw rows once the listing on hand is really this tab and this folder:
+  // otherwise the previous folder's rows stay up, with no empty flash, until the
+  // fetch for the new one lands
+  if (!fileNavData || fileNavData.kind !== fileNavKind || fileNavData.dir !== state.dir) return;
+  const entries = fileNavData.entries || [];
+  // the drawn list carries its own signature: rebuilding it on every poll would
+  // take the row out from under the pointer four times a minute for nothing
+  const sig = fileNavFor + "|" + fileNavKind + "|" + state.dir + "|" + fileNavData.exists + "|" +
+    entries.map(e => e.type + ":" + e.name + ":" + (e.mtime || "") + ":" + (e.avail ? 1 : 0)).join(",");
+  if (sig === fileNavSig) return;
+  const navKey = fileNavFor + "|" + fileNavKind + "|" + state.dir;
+  if (el.list.dataset.navKey === navKey) state.scroll = el.list.scrollTop;
+  fileNavSig = sig;
+  el.list.textContent = "";
+  el.list.dataset.navKey = navKey;
+  if (!entries.length){
+    // an empty folder is a fact and not a failure. the same italic line the
+    // ticket list puts up when a lane holds no cards in the open view
+    el.list.append(h("div", "tempty",
+      fileNavData.exists ? "this folder is empty" : "folder not found"));
+    return;
+  }
+  // every row captures the exact context it was rendered in, so a click reads
+  // the row's own lane, root, folder and generation and never the live globals,
+  // which a fetch that landed since may have moved
+  const ctx = { lane: fileNavFor, root: fileNavData.root, kind: fileNavData.kind, dir: fileNavData.dir, gen: fileNavGen };
+  for (const entry of entries){
+    const key = (entry.type === "dir" ? "d:" : "f:") + entry.name;
+    const b = h("button", "fnavrow " + (entry.type === "dir" ? "folder"
+      : entry.avail ? "file" : "file unavail"));
+    b.append(fileNavIconEl(entry));
+    const label = entry.type === "dir" ? entry.name + "/" : entry.name;
+    b.append(h("span", "fnavrowname", label));
+    b.title = label + (entry.avail ? "" : " (" + fileNavReasonWord(entry.reason) + ")");
+    // the type is spoken as well as drawn, so it is not carried by the icon or
+    // the colour alone
+    b.setAttribute("aria-label", label + ", " + fileNavTypeWord(entry));
+    b.classList.toggle("selected", key === state.selected);
+    const activate = () => fileNavActivate(entry, ctx);
+    b.onclick = () => fileNavSelect(b, key);
+    b.ondblclick = activate;
+    b.onkeydown = e => { if (e.key === "Enter"){ e.preventDefault(); activate(); } };
+    el.list.append(b);
+  }
+  el.list.scrollTop = state.scroll;
+}
+// a row activated: a folder is navigated into, an image is previewed, anything
+// else is offered to the editor, and an unavailable entry (a link out of the
+// folder, a special file) only ever shows its metadata. ctx is the row's own
+// captured context: a row from a listing the view has since moved past (its gen
+// no longer current, or a different lane) is inert, so a fast click on a stale
+// row can never open the old name under a new folder or root
+function fileNavActivate(entry, ctx){
+  if (!ctx || ctx.gen !== fileNavGen || ctx.lane !== activeOwner || ctx.lane !== fileNavFor) return;
+  const rel = (ctx.dir ? ctx.dir + "/" : "") + entry.name;
+  const root = ctx.root;
+  if (!root) return;
+  if (entry.type === "dir"){ if (entry.avail) fileNavGo(rel); return; }
+  const gen = fileNavBump();   // this open is the newest intent; older loads now drop
+  if (!entry.avail){ fileNavOpenInfo(root, rel, entry, fileNavReasonWord(entry.reason), gen); return; }
+  if (fileNavIsImage(entry.ext)) fileNavOpenImage(root, rel, entry, gen);
+  else fileNavOpenFile(root, rel, entry, gen);
+}
+async function fileNavOpenFile(root, rel, meta, gen){
+  const host = fileNavHost();
+  if (!host || !host._filenav) return;
+  const lane = activeOwner;   // the panel is only ever live on the tab it is drawn for
+  fileNavRememberList();
+  fileNavNote(host, "opening");
+  const ready = await fileNavBundle();
+  // gen guards every resumption: a delayed open must not replace a newer file,
+  // image, draft or navigation the reader has moved on to since
+  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
+  if (!ready){ fileNavNote(host, "the editor did not load: restart the board's server", true); return; }
+  const r = await fetch("/navfile?lane=" + encodeURIComponent(lane) +
+                        "&root=" + encodeURIComponent(root) +
+                        "&rel=" + encodeURIComponent(rel), { cache: "no-store" }).catch(() => null);
+  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
+  if (!r || !r.ok){
+    // not text, too large, or gone: the file is still shown, as an info card that
+    // names it and says why it does not open, rather than a bare error line
+    const why = r && r.status === 413 ? "this file is too large to open in the editor"
+      : r && r.status === 415 ? "this is not a text file"
+      : r && r.status === 404 ? "this file is no longer here"
+      : "this file cannot be opened in the editor";
+    fileNavNote(host, "");
+    fileNavOpenInfo(root, rel, meta, why, gen);
+    return;
+  }
+  const d = await r.json().catch(() => null);
+  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
+  if (!d){ fileNavNote(host, "could not open " + rel, true); return; }
+  fileNavTearDown(false);
+  // a non-markdown text file opens in the same editor but in plain mode, so its
+  // hashes, stars and backticks are not silently drawn as markdown formatting
+  const plain = !fileNavIsMarkdown(rel);
+  fileNavOpen = { lane, root, kind: fileNavKind, rel, mtime: d.mtime };
+  fileNavClean = d.text;
+  fileNavMount(host, d.text, d.crlf, null, plain);
+  host._filenav.name.textContent = rel;
+  host._filenav.name.title = root + "/" + rel;
+  host.classList.remove("previewing", "unopenable");
+  host.classList.add("editing");
+  fileNavNote(host, "");
+  fileNavDirty();
+}
+// an in-root image, shown in place of the list with a small line of metadata.
+// the bytes come from /navimg, which serves them sandboxed, and they are only
+// ever a resource an <img> loads, never markup put into the page
+function fileNavOpenImage(root, rel, meta, gen){
+  if (gen !== fileNavGen) return;
+  const host = fileNavHost();
+  if (!host || !host._filenav) return;
+  const lane = activeOwner;
+  fileNavRememberList();
+  fileNavTearDown(false);
+  fileNavShown = { lane, root, rel, type: "image" };
+  const el = host._filenav;
+  el.view.textContent = "";
+  const fig = h("div", "fnavfig");
+  const img = h("img", "fnavimg");
+  img.alt = fileNavBaseName(rel);
+  const cap = h("div", "fnavmeta");
+  const paint = dims => {
+    cap.textContent = "";
+    cap.append(h("div", "fnavmetaname", fileNavBaseName(rel)));
+    const bits = [];
+    if (meta && meta.size != null) bits.push(fileNavSizeText(meta.size));
+    if (dims) bits.push(dims);
+    if (meta && meta.mtime) bits.push(fileNavWhenText(meta.mtime));
+    cap.append(h("div", "fnavmetasub", bits.filter(Boolean).join("   ·   ")));
+  };
+  paint("");
+  // both callbacks are still guarded: a load or an error that fires after the
+  // reader moved on (gen bumped, host changed, or a different item now shown)
+  // must not paint over the newer view
+  const current = () => gen === fileNavGen && fileNavHost() === host && fileNavShown &&
+    fileNavShown.type === "image" && fileNavShown.rel === rel && fileNavShown.root === root;
+  // the browser knows the pixel size once it has decoded the image, which is
+  // free; nothing is decoded on the server just to measure it
+  img.onload = () => { if (current() && img.naturalWidth) paint(img.naturalWidth + " × " + img.naturalHeight); };
+  img.onerror = () => { if (current()) fileNavInfoInto(el, meta, rel, "this image could not be shown"); };
+  img.src = "/navimg?lane=" + encodeURIComponent(lane) +
+            "&root=" + encodeURIComponent(root) + "&rel=" + encodeURIComponent(rel);
+  fig.append(img);
+  el.view.append(fig, cap);
+  el.name.textContent = rel;
+  el.name.title = root + "/" + rel;
+  host.classList.remove("editing", "dirty", "unopenable");
+  host.classList.add("previewing");
+  fileNavNote(host, "");
+}
+// a file that is not text and not an image, or an entry that is not available at
+// all: named, sized and dated, with a plain sentence about why it is not opened
+function fileNavOpenInfo(root, rel, meta, reason, gen){
+  if (gen !== undefined && gen !== fileNavGen) return;
+  const host = fileNavHost();
+  if (!host || !host._filenav) return;
+  fileNavRememberList();
+  fileNavTearDown(false);
+  fileNavShown = { lane: activeOwner, root, rel, type: "info" };
+  const el = host._filenav;
+  fileNavInfoInto(el, meta, rel, reason);
+  el.name.textContent = rel;
+  el.name.title = root + "/" + rel;
+  host.classList.remove("editing", "dirty", "previewing");
+  host.classList.add("unopenable");
+  fileNavNote(host, "");
+}
+function fileNavInfoInto(el, meta, rel, reason){
+  el.view.textContent = "";
+  const card = h("div", "fnavunopen");
+  card.append(h("div", "fnavunopenname", fileNavBaseName(rel)));
+  const bits = [];
+  if (meta){
+    if (meta.ext) bits.push("." + meta.ext);
+    if (meta.size != null) bits.push(fileNavSizeText(meta.size));
+    if (meta.mtime) bits.push(fileNavWhenText(meta.mtime));
+  }
+  if (bits.length) card.append(h("div", "fnavunopenmeta", bits.filter(Boolean).join("   ·   ")));
+  card.append(h("div", "fnavunopenwhy", reason || "this item cannot be shown here"));
+  el.view.append(card);
+}
+// ---- the board's own layer over the live preview pack ---------------------
+// the pack hides markers, draws tables, fences and images, and stops there. it
+// has nothing to say about the yaml block at the head of every one of the
+// files, about a paragraph the file hard wraps, or about how far a list's
+// second line should hang, and all three of those are things the reader can see. this
+// is the layer that says it, written out of the six primitives the vendored
+// bundle exports for exactly this.
+const MD_MONO = 8.4;   // one character of the board's mono at the editor's 14px: 0.6em, its own advance
+const MD_MARKAIR = 7;  // px of air between a list marker and its text
+const MD_MARKMIN = 20; // px a marker column is never narrower than, so a lone dash still steps a level
+const MD_FMSCAN = 50;  // lines the opening --- will look ahead for its closing one
+let mdLayerExt = null;   // made once the bundle is in, then shared by every file opened after
+let mdAwakeEff: import("@codemirror/state").StateEffectType<boolean> | null = null;   // the effect a focus or a blur rides in on, made with the layer
+// the yaml block: line one is ---, and the block runs to the next line that is
+// --- and nothing else. a --- with a blank line under it is a horizontal rule
+// and not a block, and a closing fence further off than MD_FMSCAN lines is not
+// front matter either, it is one rule at the top of the file and another one
+// much further down. both of those fall through and are drawn as rules.
+function mdFront(doc){
+  if (doc.lines < 3 || doc.line(1).text.trim() !== "---") return null;
+  if (!doc.line(2).text.trim()) return null;
+  const last = Math.min(doc.lines, MD_FMSCAN);
+  for (let n = 2; n <= last; n++){
+    if (doc.line(n).text.trim() === "---") return { open: 1, close: n };
+  }
+  return null;
+}
+// a state field and not a view plugin, and codemirror is strict about the
+// difference: a decoration that stands over a line break changes how tall the
+// document is, so it has to be part of the state the height map is built from
+// rather than something a plugin adds after the fact. the editor refuses it
+// outright from a plugin. the field therefore carries the one thing a plugin
+// would have read off the view, whether the editor has the focus, and the two
+// listeners in fileNavMount put it there.
+// the focus effect the editor rides a focus or blur in on, made once and shared
+// by both editor modes: the markdown layer consumes it, plain mode only carries
+// it so fileNavRestore can dispatch it either way without a missing effect
+function mdAwake(){
+  if (!mdAwakeEff) mdAwakeEff = window.CM6.StateEffect.define<boolean>();
+  return mdAwakeEff;
+}
+function mdLayer(){
+  if (mdLayerExt) return mdLayerExt;
+  const C = window.CM6, D = C.Decoration;
+  mdAwake();
+  // what a paragraph's own line break is drawn as. a real space in a real text
+  // node, because the reflowed line still has to have somewhere to wrap, and a
+  // margin or a pseudo element would give it none
+  const gap = D.replace({ widget: new (class extends C.WidgetType {
+    toDOM(){ const s = document.createElement("span"); s.className = "md-gap"; s.textContent = " "; return s; }
+    eq(){ return true; }
+    ignoreEvent(){ return false; }
+  })() });
+  const hide = D.replace({});   // characters that are markup and nothing else
+
+  function build(st, focused){
+    const doc = st.doc, out = [];
+    // block syntax comes back around the active selection and nowhere else,
+    // which is the pack's own rule for markers widened to whole blocks. focus
+    // is half of it: a file opened and not yet typed in is a page to read, and
+    // its cursor sitting at position 0 must not tear the front matter open. the
+    // other half is the drag guard the pack keeps, or a selection swept across
+    // the panel would open every block it crossed under the pointer. soft
+    // paragraph breaks are the exception: markdown renders them as spaces in
+    // both states, so focusing a paragraph never changes its wrap or moves the
+    // page
+    const awake = focused && !st.field(C.mouseSelectingField, false);
+    const hot = (a, b) => awake && st.selection.ranges.some(r => r.to >= a && r.from <= b);
+
+    // ---- the yaml block -------------------------------------------------
+    const fm = mdFront(doc);
+    const fmTo = fm ? doc.line(fm.close).to : -1;
+    if (fm){
+      const raw = hot(doc.line(fm.open).from, fmTo);
+      for (let n = fm.open; n <= fm.close; n++){
+        const ln = doc.line(n), edge = n === fm.open || n === fm.close;
+        let cls = "md-fm";
+        if (n === fm.open) cls += " md-fm-top";
+        if (n === fm.close) cls += " md-fm-bot";
+        if (raw) cls += " md-fm-raw";
+        const attrs: Record<string, string> = {};
+        // key, colon, value. the key is told from the value by ink alone, and
+        // a value too long for the panel hangs under itself rather than
+        // falling back under its own key. the hang is the key's width, and
+        // this block is set in mono, so 1ch is exactly one of its characters
+        const key = edge ? null : /^[ \t]*[^\s:][^:]*:/.exec(ln.text);
+        if (key){
+          out.push(D.mark({ class: "md-fm-key" }).range(ln.from, ln.from + key[0].length));
+          cls += " md-hang";
+          attrs.style = "--hang:" + (key[0].length + 1) + "ch";
+        }
+        out.push(D.line({ class: cls, attributes: attrs }).range(ln.from));
+        // the two fences are not text, they are the block's own top and bottom
+        // air, so the characters go and the css gives those lines their height
+        if (edge && !raw && ln.to > ln.from) out.push(hide.range(ln.from, ln.to));
+      }
+    }
+
+    // ---- one walk of the tree, collecting ------------------------------
+    const merged = new Set();   // lines that end up inside the line above them
+    const hang = new Map();     // line -> the px column its text hangs on
+    const marker = new Set();   // lines carrying a real list marker
+    const quote = new Set();    // lines inside a blockquote
+    const quoteRaw = new Set();  // ...and the ones whose block has the cursor in it
+    const rule = new Set();     // lines that are a horizontal rule and nothing else
+    const itemOff = new Map();  // list item start -> its own text column, so a nested item can seat on it
+    const listW = new Map();    // list start -> the marker column every item in it shares
+    // a paragraph the file hard wraps is one paragraph. markdown says its own
+    // line breaks are single spaces, so that is what they are drawn as whether
+    // the paragraph has the cursor or not. keeping the same joins in both states
+    // is what keeps the paragraph's height and everything below it still. the
+    // file on disk is not touched: the newline is still in the document, and a
+    // replaced range is the only thing standing over it
+    const join = (n) => {
+      const a = doc.line(n), b = doc.line(n + 1);
+      // two trailing spaces, or a backslash, is markdown's own hard break. the
+      // line really does end there, so it is left standing
+      let e = a.to, sp = 0;
+      while (e > a.from && a.text[e - a.from - 1] === " "){ e--; sp++; }
+      if (sp >= 2 || a.text.endsWith("\\")) return;
+      // the continuation's own leading air goes with the break, and so does a
+      // quote's angle: on one line the second angle is plumbing and not quoting
+      let i = 0;
+      while (i < b.length && (b.text[i] === " " || b.text[i] === "\t")) i++;
+      while (i < b.length && b.text[i] === ">"){
+        i++;
+        while (i < b.length && (b.text[i] === " " || b.text[i] === "\t")) i++;
+      }
+      out.push(gap.range(e, b.from + i));
+      merged.add(n + 1);
+    };
+    C.syntaxTree(st).iterate({ enter: nd => {
+      if (nd.to <= fmTo) return;   // the yaml block above owns its own lines
+      if (nd.name === "HorizontalRule"){
+        const ln = doc.lineAt(nd.from);
+        if (!hot(ln.from, ln.to)) rule.add(ln.number);
+        return;
+      }
+      if (nd.name === "Blockquote"){
+        const a = doc.lineAt(nd.from).number, b = doc.lineAt(nd.to).number;
+        const raw = hot(nd.from, nd.to);
+        for (let n = a; n <= b; n++){ quote.add(n); if (raw) quoteRaw.add(n); }
+        return;
+      }
+      // a heading's # is hidden by the pack and the space after it is not, so
+      // every heading in the panel stood one space right of its own body text.
+      // the space is markup too, and goes with the hash
+      if (/^ATXHeading/.test(nd.name)){
+        const mk = nd.node.firstChild, ln = doc.lineAt(nd.from);
+        if (!mk || mk.name !== "HeaderMark" || hot(ln.from, ln.to)) return;
+        let c = mk.to;
+        while (c < ln.to && ln.text[c - ln.from] === " ") c++;
+        if (c > mk.to) out.push(hide.range(mk.to, c));
+        return;
+      }
+      if (nd.name === "ListItem"){
+        const ln = doc.lineAt(nd.from), mk = nd.node.firstChild, list = nd.node.parent;
+        if (!mk || mk.name !== "ListMark" || !list) return;
+        // one marker column per list, off its widest marker, so 1. and 10. put
+        // their text in the same place instead of two places
+        let wide = listW.get(list.from);
+        if (wide === undefined){
+          wide = 1;
+          for (const kid of list.getChildren("ListItem")){
+            const km = kid.firstChild;
+            if (km && km.name === "ListMark") wide = Math.max(wide, km.to - km.from);
+          }
+          listW.set(list.from, wide);
+        }
+        const markW = Math.max(MD_MARKMIN, Math.round(wide * MD_MONO) + MD_MARKAIR);
+        // a nested item's marker seats exactly where its parent's text starts,
+        // which is what makes a level read as a level. no ladder of its own:
+        // the parent's marker column is the step, so the two can never cross
+        const up = list.parent;
+        const inner = up && up.name === "ListItem";
+        const base = inner ? (itemOff.get(up.from) || 0) : 0;
+        const off = base + markW;
+        itemOff.set(nd.from, off);
+        // a dash, a star or a plus is a bullet and gets a round marker drawn over
+        // it; a number is an ordered list's own and keeps standing as it is
+        const dot = /^[-*+]$/.test(ln.text.slice(mk.from - ln.from, mk.to - ln.from));
+        let c = mk.to;
+        while (c < ln.to && (ln.text[c - ln.from] === " " || ln.text[c - ln.from] === "\t")) c++;
+        // the file's own indent becomes a box exactly one level wide, and the
+        // marker a box exactly one column wide. the characters inside are the
+        // file's, untouched and still selectable; the boxes only decide how
+        // much room they are given, which is what a proportional font cannot
+        // do on its own with three spaces
+        if (nd.from > ln.from) out.push(mdBox(D, "md-li-ind", base).range(ln.from, nd.from));
+        if (c > nd.from){
+          const cls = "md-li-mark" + (dot ? " md-li-dot" : "");
+          out.push(mdBox(D, cls, markW).range(nd.from, c));
+          if (c > mk.to) out.push(D.mark({ class: "md-li-gap" }).range(mk.to, c));
+        }
+        marker.add(ln.number);
+        const end = doc.lineAt(nd.to).number;
+        for (let n = ln.number; n <= end; n++) hang.set(n, off);
+        return;
+      }
+      if (nd.name === "Paragraph"){
+        const a = doc.lineAt(nd.from).number, b = doc.lineAt(nd.to).number;
+        if (b > a) for (let n = a; n < b; n++) join(n);
+      }
+    } });
+
+    // ---- one line decoration per line, and never on a line now inside another
+    const lines = new Set([...hang.keys(), ...quote, ...rule]);
+    for (const n of lines){
+      if (merged.has(n) || n <= (fm ? fm.close : 0)) continue;
+      const ln = doc.line(n), cls = [], attrs: Record<string, string> = {};
+      if (hang.has(n)){
+        cls.push("md-hang");
+        attrs.style = "--hang:" + hang.get(n) + "px";
+        // a line further down an item still has to start on the item's column,
+        // and its own indent is a handful of proportional spaces that do not
+        // reach it. same box as the marker line's, one level wider
+        if (!marker.has(n)){
+          let i = 0;
+          while (i < ln.length && (ln.text[i] === " " || ln.text[i] === "\t")) i++;
+          if (i) out.push(mdBox(D, "md-li-ind", hang.get(n)).range(ln.from, ln.from + i));
+        }
+      }
+      if (quote.has(n)){
+        cls.push("md-quote");
+        // the angle at the head of a quoted line. it used to stand, back when
+        // nothing else on the line said the line was quoted; the rule down the
+        // left says it now, and standing it only pushed the quote's first row
+        // out of line with the rows under it
+        const m = !quoteRaw.has(n) && /^[ \t]*(?:>[ \t]?)+/.exec(ln.text);
+        if (m && m[0].length) out.push(hide.range(ln.from, ln.from + m[0].length));
+      }
+      if (rule.has(n)){
+        cls.push("md-hr");
+        out.push(hide.range(ln.from, ln.to));
+      }
+      out.push(D.line({ class: cls.join(" "), attributes: attrs }).range(ln.from));
+    }
+    return D.set(out, true);
+  }
+
+  mdLayerExt = C.StateField.define({
+    create: st => ({ lit: false, deco: build(st, false) }),
+    update: (v, tr) => {
+      let lit = v.lit;
+      for (const e of tr.effects) if (e.is(mdAwakeEff)) lit = e.value;
+      // the document, the cursor and the focus are three of the five things any
+      // of this depends on. the fourth is the parse: codemirror parses a long
+      // file in slices and pushes an empty transaction each time it has more,
+      // so a tree that has moved is a rebuild too. the fifth is the drag
+      // guard: a drag is drawn asleep, and the guard comes down on its own
+      // once the button is up, so the selection the drag left is woken around
+      // then, or the blocks it ends on stay shut while the pack's own markers
+      // beside them come back. scrolling is on neither
+      // list, on purpose. the walk is over the whole file, so a reflowed
+      // paragraph's height is known before it is ever scrolled to and the bar
+      // under the reader's thumb does not jump as it arrives
+      if (lit === v.lit && !tr.docChanged && !tr.selection &&
+          C.syntaxTree(tr.state) === C.syntaxTree(tr.startState) &&
+          tr.state.field(C.mouseSelectingField, false) === tr.startState.field(C.mouseSelectingField, false)) return v;
+      return { lit, deco: build(tr.state, lit) };
+    },
+    provide: f => C.EditorView.decorations.from(f, v => v.deco),
+  });
+  return mdLayerExt;
+}
+// a run of characters given an exact width in pixels. the width is written on
+// the span rather than in the stylesheet because it is different on every line
+function mdBox(D, cls, w){
+  return D.mark({ class: cls, attributes: {
+    style: "--w:" + w + "px;--air:" + MD_MARKAIR + "px",
+  } });
+}
+// backspace after an emoji that ends in a skin tone, a keycap or a tag flag's
+// tags takes the whole picture, the way every text box on the board does.
+// codemirror's own backspace takes one code point off anything that extends a
+// character, which is right for an accent typed as a letter and a mark, and
+// left a bare thumb, a digit and a selector, or half a flag for these.
+// the last code point is compared as a number and not with a regex: chrome's
+// engine misses a skin tone at the end of a string against an anchored class
+function mdEmojiEnd(text){
+  const last = [...text.slice(-2)].pop();
+  const cp = last ? last.codePointAt(0) : 0;
+  return (cp >= 0x1F3FB && cp <= 0x1F3FF) || cp === 0x20E3 || (cp >= 0xE0020 && cp <= 0xE007F);
+}
+let mdGraphemes = null;
+function mdEmojiBack(view){
+  const main = view.state.selection.main;
+  if (view.state.selection.ranges.length > 1 || !main.empty) return false;
+  const line = view.state.doc.lineAt(main.head);
+  const before = line.text.slice(Math.max(0, main.head - line.from - 40), main.head - line.from);
+  if (!mdEmojiEnd(before)) return false;
+  try { mdGraphemes = mdGraphemes || new Intl.Segmenter(undefined, { granularity: "grapheme" }); }
+  catch (e){ return false; }
+  let last = "";
+  for (const s of mdGraphemes.segment(before)) last = s.segment;
+  view.dispatch(view.state.update({ changes: { from: main.head - last.length, to: main.head },
+    scrollIntoView: true, userEvent: "delete.backward" }));
+  return true;
+}
+// seat is a state kept whole across a tab switch, and when there is one the
+// text and the endings are not read at all: that state already carries them,
+// along with the cursor and the undo history
+function fileNavMount(host, text, crlf, seat, plain?){
+  const C = window.CM6, el = host._filenav;
+  mdAwake();   // the focus effect the listeners below dispatch, in either mode
+  // the endings, history, keymap, selection, theme, wrapping and dirty tracking
+  // every text file shares whether or not it is markdown
+  const common = () => [
+    // a file written with windows endings keeps them. without this codemirror
+    // joins every line with \n on the way back out, and the first save would
+    // quietly rewrite the whole file for no reason anyone asked for
+    ...(crlf ? [C.EditorState.lineSeparator.of("\r\n")] : []),
+    C.history(),
+    C.keymap.of([
+      { key: "Mod-s", preventDefault: true, run: () => { fileNavSave(); return true; } },
+      { key: "Backspace", run: mdEmojiBack },
+      ...C.defaultKeymap, ...C.historyKeymap, C.indentWithTab,
+    ]),
+    C.collapseOnSelectionFacet.of(true),
+    C.mouseSelectingField,
+    C.editorTheme,
+    // marks the cursor's line, which is what the stylesheet reveals that
+    // line's raw markers on. the fill it paints is taken back off in css
+    C.highlightActiveLine(),
+    C.EditorView.lineWrapping,
+    C.EditorView.updateListener.of(u => { if (u.docChanged) fileNavDirty(); }),
+  ];
+  const state = seat || C.EditorState.create({
+    doc: text,
+    extensions: plain ? common() : [
+      ...(crlf ? [C.EditorState.lineSeparator.of("\r\n")] : []),
+      C.markdown({ base: C.markdownLanguage }),
+      C.history(),
+      C.keymap.of([
+        { key: "Mod-s", preventDefault: true, run: () => { fileNavSave(); return true; } },
+        { key: "Backspace", run: mdEmojiBack },
+        ...C.defaultKeymap, ...C.historyKeymap, C.indentWithTab,
+      ]),
+      C.collapseOnSelectionFacet.of(true),
+      C.mouseSelectingField,
+      C.livePreviewPlugin,
+      C.markdownStylePlugin,
+      C.linkPlugin({ openInNewTab: true }),
+      C.tableField,
+      // no copy button on fenced blocks: it is a control from another design
+      // system and the board has no such thing anywhere else on it
+      ...C.codeBlockField({ copyButton: false }),
+      C.editorTheme,
+      // the board's own layer, last of the drawing extensions so its line
+      // classes are added after the pack's and never lost to them
+      mdLayer(),
+      C.highlightActiveLine(),
+      C.EditorView.lineWrapping,
+      C.EditorView.updateListener.of(u => { if (u.docChanged) fileNavDirty(); }),
+    ],
+  });
+  el.edit.textContent = "";
+  fileNavView = new C.EditorView({ state, parent: el.edit });
+  fileNavFade(fileNavView.scrollDOM);
+  fileNavView.contentDOM.addEventListener("mousedown",
+    () => fileNavView && fileNavView.dispatch({ effects: C.setMouseSelecting.of(true) }));
+  // a press on an editor that does not have the focus yet. codemirror focuses
+  // it from inside its own mousedown, before it reads where the press landed,
+  // and the focus wakes the layer around the cursor the file opened with. that
+  // is position 0, the yaml block, which opens and pushes everything under the
+  // pointer down a row, so the press selected back to the row above instead of
+  // putting the caret where it landed. the guard goes up first here, in the
+  // capture phase, so the layer stays as drawn until the button is up. a
+  // focused editor keeps the order above: its reveal has to stand while
+  // codemirror reads the press, or the page moves under the pointer that way
+  fileNavView.dom.addEventListener("mousedown", () => {
+    if (fileNavView && !fileNavView.hasFocus) fileNavView.dispatch({ effects: C.setMouseSelecting.of(true) });
+  }, true);
+  document.addEventListener("mouseup", fileNavMouseUp);
+  // the two events the board's layer cannot read off the state on its own.
+  // they are put on the element rather than handed to codemirror so the
+  // dispatch lands outside its own update, which it will not allow from inside
+  for (const ev of ["focus", "blur"]) fileNavView.contentDOM.addEventListener(ev, () => {
+    if (fileNavView) fileNavView.dispatch({ effects: mdAwakeEff.of(ev === "focus") });
+  });
+  // no focus on open, on purpose. the raw file comes back wherever the cursor
+  // is, and a fresh view's cursor is at position 0, which is the first line of
+  // the yaml block: focusing here would open every file on the one view of it
+  // kept out of sight. the first click is what puts the reader in the file, and it
+  // lands the cursor where the reader clicked, which is where the markup belongs
+}
+function fileNavClose(){
+  const host = fileNavHost();
+  if (!host || !host._filenav) return;
+  // unsaved work is never dropped on one click: the first press says so and the
+  // second one leaves, which is the only warning there is room for in here
+  if (fileNavDirty() && !fileNavLeave){
+    fileNavLeave = true;
+    fileNavNote(host, "not saved. press again to leave it", true);
+    return;
+  }
+  fileNavBump();   // any in-flight open, image or listing for the file just closed is now stale
+  fileNavTearDown(false);
+  host._filenav.edit.textContent = "";
+  host._filenav.view.textContent = "";
+  host._filenav.name.textContent = "";
+  host.classList.remove("editing", "dirty", "previewing", "unopenable");
+  fileNavNote(host, "");
+  fileNavSig = "";
+  fileNavDrawList();
+}
+async function fileNavSave(){
+  const host = fileNavHost();
+  if (!host || !host._filenav || !fileNavView || !fileNavOpen) return;
+  // the editor and the open file this save belongs to, taken before the first
+  // await. lanes past the second share the one navigator-only box, so a switch
+  // between two of them tears this editor down and builds another in the very
+  // same DOM host, and a B to C to B roundtrip builds a third: the host stays
+  // one element through all of it, so its identity cannot tell the incarnations
+  // apart. the view and the open-file object are made fresh every time, so a
+  // moved reference is the sign a late answer has come back for an editor that
+  // is no longer the one on screen
+  const view = fileNavView, open = fileNavOpen;
+  // the same reason as in fileNavDirty, and here it is the file itself at stake:
+  // toString would have written every \r\n in the file back as a bare \n, which
+  // is the silent rewrite the line separator above was added to prevent
+  const text = view.state.sliceDoc();
+  // stale is: the live editor is not the one this save started on. the request
+  // has already been sent to this file's own lane and is left to land there;
+  // only the UI updates below are dropped, so a late answer never writes another
+  // project's mtime, clean baseline or receipt, and never paints its warning
+  const stale = () => fileNavView !== view || fileNavOpen !== open || fileNavHost() !== host || !host._filenav;
+  const r = await fetch("/navsave?lane=" + encodeURIComponent(open.lane) +
+                        "&root=" + encodeURIComponent(open.root) +
+                        "&rel=" + encodeURIComponent(open.rel) +
+                        "&mtime=" + encodeURIComponent(open.mtime),
+                        { method: "POST", body: text }).catch(() => null);
+  if (stale()) return;
+  const d = r ? await r.json().catch(() => null) : null;
+  if (stale()) return;
+  if (r && r.status === 409){
+    // somebody else wrote the file while it was open in here. the reader's text stays
+    // exactly where it is, in the editor, and the panel says so plainly rather
+    // than writing over their work or throwing the reader's away
+    fileNavNote(host, "changed on disk, so this was not saved", true);
+    return;
+  }
+  if (r && (r.status === 415 || r.status === 413)){
+    // the file on disk is no longer plain text the editor may write (it turned
+    // binary, or grew past the editor's size), so the save is refused rather
+    // than allowed to overwrite it. the reader's text stays in the editor
+    fileNavNote(host, (d && d.error) || "this file can no longer be saved here", true);
+    return;
+  }
+  if (!r || !r.ok || !d || !d.ok){
+    fileNavNote(host, (d && d.error) || "could not save", true);
+    return;
+  }
+  open.mtime = d.mtime;
+  fileNavClean = text;
+  fileNavSig = "";        // the file's stamp moved, so let the list redraw behind this
+  fileNavDirty();
+  fileNavNote(host, "saved");
+}
+async function fileNavPoll(){
+  if (!ownerReady) return;
+  // the tabs that own a box, the same rule the picture panel and the chat
+  // follow. the panel comes out of the box it was in whenever this tab is not
+  // that box's tab, which is what frees magic box 3 for the chat on the way to
+  // the chat lane's tab
+  const mount = FILENAV_MOUNTS[activeOwner];
+  // the panel's own box arrives before the build asks for it and leaves after
+  // the teardown below has let go of it. a box put on the page here takes this
+  // tab's layout at once, since only applySavedLayout puts a box away or in its
+  // saved place: built bare, it stood at its starting place even on a tab that
+  // had put it away. a tab switch made while the board's crossfade still
+  // stands leaves the box for this poll, because the fading copy carries a
+  // magic box 4 of its own and fileNavBoxes takes that for the tab's box
+  if (fileNavBoxes()) applySavedLayout();
+  // the panel is taken down when its box is not this tab's box, and also when
+  // the box is the same but the tab is not the one it was drawn for: lanes past
+  // the second share the one navigator-only box, so a switch between two of them
+  // keeps the box yet must still hand the panel its own file and folder rather
+  // than leave the last lane's open on the new tab. fileNavFor lags activeOwner until
+  // the rebuild below, so this reads it as the lane the panel is still drawn for
+  if (fileNavHome && (!mount || fileNavHome.box !== mount.box || fileNavFor !== activeOwner)) fileNavOff();
+  if (!mount) return;
+  const host = fileNavBuild(mount);
+  if (!host || !host._filenav) return;
+  if (fileNavFor !== activeOwner){
+    fileNavRememberList(); fileNavFor = activeOwner;
+    fileNavKind = fileNavBrowse[activeOwner + "|kind"] || FILENAV_KINDS[0];
+    fileNavSig = ""; fileNavData = null; fileNavBump();
+  }
+  const lane = activeOwner;
+  fileNavRestore(host);   // a text file open when the tab was left is open again before anything is drawn
+  if (fileNavOpen){
+    // while a file is open in the editor, the poll reads only that file's own
+    // directory, bounded like every other listing, to notice an agent writing it
+    // underneath, or the file being deleted or turned into something that is no
+    // longer a plain file. the list behind the editor is left untouched
+    const dir = fileNavParentDir(fileNavOpen.rel);
+    const r = await fetch("/navfiles?lane=" + encodeURIComponent(lane) +
+                          "&kind=" + encodeURIComponent(fileNavOpen.kind || fileNavKind) +
+                          "&rel=" + encodeURIComponent(dir), { cache: "no-store" }).catch(() => null);
+    if (!host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane || !fileNavOpen) return;
+    const d = r && r.ok ? await r.json().catch(() => null) : null;
+    if (!host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane || !fileNavOpen) return;
+    if (d && !host._filenav.note.classList.contains("bad")){
+      const base = fileNavBaseName(fileNavOpen.rel);
+      const f = (d.entries || []).find(x => x.type === "file" && x.name === base);
+      if (!f) fileNavNote(host, "this file is no longer here", true);
+      else if (f.mtime !== fileNavOpen.mtime) fileNavNote(host, "changed on disk since you opened it", true);
+    }
+    return;
+  }
+  if (fileNavShown) return;   // an image or info card is open in place of the list
+  fileNavList();
+}
+fileNavPoll(); setInterval(fileNavPoll, FILENAV_POLL);
+// a reload or a closed window is one more way off a file, and the one way the
+// panel has no line of its own to answer with, so chrome's own question about
+// leaving the page asks it instead. unsaved work is unsaved wherever it is
+// held: in the open editor, or kept whole for a tab that has been left
+addEventListener("beforeunload", e => {
+  const open = !!fileNavView && !!fileNavOpen && fileNavView.state.sliceDoc() !== fileNavClean;
+  if (!open && !Object.values(fileNavKeep).some(k => k.state.sliceDoc() !== k.clean)) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
+
+// the picture, clicked, grows out of the panel until it fills the screen over a
+// dark veil, and shrinks back into the panel on the next click outside it or on
+// Escape. the thing that grows is the panel's own img, carried into the layer
+// and carried back after, not a copy: the poll above keeps swapping its src
+// underneath, so a plot redrawn while it is open simply appears, and there is
+// never a second object url in the room to be leaked
+// 300ms on the board's own curve, the one the tabs glide on. that curve is quick
+// off the mark and settles rather than stops, which is how a real object arrives;
+// 220 is right for a tab sliding one tab's width, and this crosses the whole
+// screen, so it gets the extra 80. past about 400 a zoom starts to feel slow
+const P3_ZOOM_MS = 300;
+const P3_ZOOM_EASE = "cubic-bezier(0.25, 1, 0.5, 1)";
+const P3_ZOOM_PAD = 56;   // air left around the picture, so it never touches an edge
+// how dark the veil ends up. it used to live in the veil's own colour as an
+// alpha and the fade ran to a plain 1; it is the fade's end point now so the
+// colour can be opaque, which is what keeps the veil off the raster threads.
+// the stylesheet above says why at length. the two have to agree: this number
+// and the alpha that was in that colour are the same .62
+const P3_VEIL_ALPHA = 0.62;
+let p3Zoom = null;        // what is open, and null whenever nothing is
+
+// the layer, built the first time a picture is opened and kept afterwards
+function p3Layer(){
+  let layer = document.getElementById("p3zoom");
+  if (layer) return layer;
+  layer = h("div");
+  layer.id = "p3zoom";
+  layer.appendChild(h("div", "p3veil"));
+  document.body.appendChild(layer);
+  // anywhere that is not the picture itself puts it back, which is the whole
+  // screen minus the picture, veil and margin alike
+  layer.addEventListener("click", e => { if (e.target !== p3Zoom?.img) p3ZoomClose(); });
+  return layer;
+}
+// where a picture of this shape sits inside a box of that shape, centred and
+// letterboxed: object-fit paints it this way inside the panel, so this is the
+// rectangle the eye sees, and the eye is what has to be moved
+function p3Fit(img, x, y, bw, bh){
+  const nw = img.naturalWidth || bw, nh = img.naturalHeight || bh;
+  const s = Math.min(bw / nw, bh / nh);
+  const w = nw * s, h2 = nh * s;
+  return { x: x + (bw - w) / 2, y: y + (bh - h2) / 2, w, h: h2 };
+}
+// the panel's inside, read off the panel itself rather than off the picture, so
+// it still answers while the picture is away in the layer
+function p3PanelRect(img){
+  const host = document.getElementById<HomeSeat>("magic3");
+  if (!host) return null;
+  const r = host.getBoundingClientRect(), cs = getComputedStyle(host);
+  const pl = parseFloat(cs.paddingLeft) || 0, pt = parseFloat(cs.paddingTop) || 0;
+  const bw = host.clientWidth - pl - (parseFloat(cs.paddingRight) || 0);
+  const bh = host.clientHeight - pt - (parseFloat(cs.paddingBottom) || 0);
+  if (bw <= 0 || bh <= 0) return null;
+  return p3Fit(img, r.x + (parseFloat(cs.borderLeftWidth) || 0) + pl,
+    r.y + (parseFloat(cs.borderTopWidth) || 0) + pt, bw, bh);
+}
+// the screen less its margin. the margin shrinks with the window so a small one
+// still gets a big picture
+function p3ScreenRect(img){
+  const pad = Math.min(P3_ZOOM_PAD, innerWidth * 0.06, innerHeight * 0.06);
+  return p3Fit(img, pad, pad, innerWidth - pad * 2, innerHeight - pad * 2);
+}
+function p3ZoomPlace(img, r){
+  img.style.left = r.x + "px"; img.style.top = r.y + "px";
+  img.style.width = r.w + "px"; img.style.height = r.h + "px";
+}
+const p3ZoomStill = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function p3ZoomOpen(img){
+  if (p3Zoom || !img.naturalWidth) return;
+  const from = p3PanelRect(img);
+  if (!from) return;
+  const layer = p3Layer();
+  layer.classList.add("on");
+  // the mark the rest of the board reads to get out of the way of the moving
+  // picture. it sits here, after the panel has been measured and with the rest
+  // of the writes, so the one rule that answers it lands in the same style pass
+  // as the layer itself and no second one is asked for
+  document.body.classList.add("p3zoom");
+  layer.appendChild(img);   // the panel's own picture, lifted out whole
+  const to = p3ScreenRect(img);
+  p3ZoomPlace(img, to);
+  p3Zoom = { img, to, veil: layer.querySelector(".p3veil"), closing: false };
+  // it is already at full size now; the transform below carries it back to the
+  // panel's rectangle and lets go, which is what lands it back exactly rather
+  // than a hair off
+  const ms = p3ZoomStill() ? 0 : P3_ZOOM_MS;
+  p3Zoom.anim = img.animate([{ transform: p3ZoomInvert(from, to) }, { transform: "none" }],
+    { duration: ms, easing: P3_ZOOM_EASE, fill: "both" });
+  p3Zoom.veilAnim = p3Zoom.veil.animate([{ opacity: 0 }, { opacity: P3_VEIL_ALPHA }],
+    { duration: ms, easing: P3_ZOOM_EASE, fill: "both" });
+  // a picture swapped in while this one is open takes the screen at its own
+  // shape instead of sitting inside the shape of the one it replaced
+  img.addEventListener("load", p3ZoomRefit);
+}
+// the transform that puts a picture placed at `to` back over `from`. one scale
+// for both axes: both rectangles are the picture's own shape, so nothing skews
+function p3ZoomInvert(from, to){
+  return "translate(" + (from.x - to.x) + "px, " + (from.y - to.y) + "px) scale("
+    + (from.w / to.w) + ")";
+}
+function p3ZoomRefit(){
+  const z = p3Zoom;
+  if (!z || z.closing || z.anim.playState === "running") return;
+  z.to = p3ScreenRect(z.img);
+  p3ZoomPlace(z.img, z.to);
+}
+function p3ZoomClose(){
+  if (!p3Zoom || p3Zoom.closing) return;
+  const z = p3Zoom;
+  z.closing = true;
+  z.img.removeEventListener("load", p3ZoomRefit);
+  // measured now rather than remembered from the click, so a panel that moved,
+  // or a picture that changed shape while it was open, is still caught exactly
+  const back = p3ZoomInvert(p3PanelRect(z.img) || z.to, z.to);
+  // caught halfway out it turns around from where it is, and takes only the time
+  // it has already spent to get home, so an accidental click does not drag.
+  // both of the shrink's starting values have to be read here, above the two
+  // cancels: cancelling an animation drops the computed value straight back to
+  // what the stylesheet says, and the sheet says the veil is 0, so a veil read
+  // after the cancel starts the fade at 0 and the dark goes in a single frame
+  const held = getComputedStyle(z.img).transform;
+  const heldVeil = getComputedStyle(z.veil).opacity;
+  const part = z.anim.playState === "running"
+    ? Math.max(0.4, (z.anim.currentTime || 0) / P3_ZOOM_MS) : 1;
+  const ms = p3ZoomStill() ? 0 : P3_ZOOM_MS * part;
+  z.anim.cancel(); z.veilAnim.cancel();
+  z.anim = z.img.animate([{ transform: held }, { transform: back }],
+    { duration: ms, easing: P3_ZOOM_EASE, fill: "both" });
+  z.veilAnim = z.veil.animate([{ opacity: heldVeil }, { opacity: 0 }],
+    { duration: ms, easing: P3_ZOOM_EASE, fill: "both" });
+  z.anim.onfinish = () => {
+    z.anim.cancel(); z.veilAnim.cancel();
+    z.img.style.cssText = "";
+    const host = document.getElementById<HomeSeat>("magic3");
+    // home only if the panel still wants it: a tab switched while it was open
+    // has already thrown this picture away and built itself a fresh one
+    if (host && host._p3 && host._p3.img === z.img) host.appendChild(z.img);
+    else z.img.remove();
+    document.getElementById("p3zoom").classList.remove("on");
+    // last, and only here: the player's glass comes back after the shrink has
+    // landed and the veil is already gone, so nothing of it is on screen while
+    // the picture is still moving
+    document.body.classList.remove("p3zoom");
+    p3Zoom = null;
+  };
+}
+// the click that opens it, delegated: the panel builds and unbuilds its picture
+// on its own schedule and this never has to be hung on the new one
+document.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+  if (editMode || squelchClick) return;   // in edit mode a press on a box is a drag, not this
+  const img = e.target.closest?.("#magic3.filled .p3img");
+  if (img) p3ZoomOpen(img);
+});
+// Escape is the way out that does not depend on the clicking working. capture,
+// so nothing else on the board gets to answer it while a picture is open
+addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !p3Zoom) return;
+  e.preventDefault(); e.stopPropagation();
+  p3ZoomClose();
+}, true);
+
+// magic box 2: a small copy of this tool's own cards, always the facilitator
+// lane's whatever project tab is open, so a thought can go to the facilitator
+// agent without leaving the tab you are in. same title, reply and composer a
+// real card has; the grey summary strip is deliberately left out
+const miniEls: Record<string, MiniCardParts> = {};
+// the card it sits on is kept across reloads, per project tab, so a reload does
+// not always drop you back on the first card of the list. the open tab is
+// stored under "activeproj", so this follows that naming with the lane on the end
+const miniKey = () => "minibox." + activeOwner;
+let miniId = localStorage.getItem(miniKey()) || null;   // the one card magic box 2 is showing
+let miniOrder = [];       // the cards it can walk through, board order
+let miniFocused = false;  // clicked into: the arrows and command T are ours
+
+// every move through the small card is written down, so the next load starts
+// where this one left off. a remembered card that has gone, been closed or been
+// deferred is simply not in miniOrder any more, and the fallback in the render
+// writes the first card over it
+function miniGo(id){
+  miniId = id;
+  if (id) localStorage.setItem(miniKey(), id);
+  else localStorage.removeItem(miniKey());
+}
+
+function miniStep(dir, opts?){
+  opts = opts || {};
+  if (!miniOrder.length) return;
+  const at = miniOrder.indexOf(miniId);
+  miniGo(miniOrder[((at < 0 ? 0 : at) + dir + miniOrder.length) % miniOrder.length]);
+  if (lastState) renderMiniCards(lastState);
+  // the card being left is hidden by the render above, and hiding the box the
+  // caret sits in drops the caret on the page body. the large card's pair
+  // leaves you typing in the card you arrive at, so put it back by hand. after
+  // the render, because the render is what moves and hides the boxes
+  if (opts.focus) miniEls[miniId]?.ta?.focus();
+}
+let miniEditPending = null;   // name the card as soon as it has been drawn
+async function miniCreate(){
+  if (!ownerReady) return;
+  const r = await fetch("/create?owner=facilitator", { method: "POST" })
+    .then(x => x.json()).catch(() => null);
+  if (r?.id){ miniGo(r.id); miniEditPending = r.id; }
+  poll();
+}
+// renaming in place, the same shape as the large card's: a click edits where you
+// click, arriving any other way selects the whole name, Enter drops into the
+// message field, Escape puts the old name back, and leaving it commits
+function miniEditTitle(id, opts?){
+  opts = opts || {};
+  const el = miniEls[id]; if (!el) return;
+  const t = el.title, old = t.textContent;
+  t.setAttribute("contenteditable", "plaintext-only");
+  if (old === "\u2026") t.textContent = "";
+  if (!opts.fromClick){
+    t.focus();
+    if (t.textContent){
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    }
+  }
+  const end = () => { t.removeAttribute("contenteditable"); t.onkeydown = null; t.onblur = null; };
+  const commit = () => {
+    const name = t.textContent.trim();
+    end();
+    if (name && name !== old){
+      t.textContent = name;
+      fetch("/title?box=" + encodeURIComponent(id), { method: "POST", body: name })
+        .then(() => poll()).catch(() => {});
+    } else if (!name && !old){
+      fetch("/title?box=" + encodeURIComponent(id), { method: "POST" })
+        .then(() => poll()).catch(() => {});
+    } else t.textContent = old;
+  };
+  t.onkeydown = e => {
+    // control+shift+enter keeps the name, hands the keys back to the large card
+    // and goes on to its move, as control+shift+enter in the small card's empty
+    // box does. control+enter alone is the system's
+    if (bareControlEnter(e)) return;
+    if (controlShiftEnter(e)){ commit(); miniHold(false); return; }
+    // the name keeps the keys it is typed with; a command of the page's goes on
+    if (!pageChord(e)) e.stopPropagation();
+    if (e.key === "Enter" && !e.altKey){ e.preventDefault(); commit(); el.ta?.focus(); }
+    else if (e.key === "Escape"){
+      if (!old && !t.textContent.trim()) commit();
+      else { end(); t.textContent = old; }
+      el.ta?.focus();
+    }
+  };
+  t.onblur = () => { if (t.isContentEditable) commit(); };
+}
+// clicking anywhere inside magic box 2 hands it the keys; clicking anywhere
+// else hands them back to the board
+function miniHold(inside){
+  if (inside === miniFocused) return;
+  miniFocused = inside;
+  document.getElementById("magic2")?.classList.toggle("mfocus", inside);
+  // exactly one of the two stands up: the large card settles while the small
+  // card is holding the keys
+  document.body.classList.toggle("minifocus", inside);
+}
+addEventListener<"mousedown", Targeted<MouseEvent, MaybeElement>>("mousedown", e => {
+  miniHold(!!(e.target.closest && e.target.closest("#magic2")));
+}, true);
+const miniShortcutActions = {
+  create(e){
+    e.preventDefault(); e.stopPropagation();
+    miniCreate();
+  },
+  navigate(e, shortcut){
+    const t = document.activeElement;
+    const typing = cardShortcutEditing(t);
+    e.preventDefault(); e.stopPropagation();
+    miniStep(shortcut.value, { focus: typing });
+  },
+  plainNavigate(e, shortcut){
+    if (cardShortcutEditing(e.target)) return;
+    e.preventDefault(); e.stopPropagation();
+    miniStep(shortcut.value);
+  },
+  // the section keys move the card the small card is showing, as its chips
+  // would. taken here in capture, so its composer's editor never sees the chord
+  sectionChord(e, shortcut){
+    const el = miniId && miniEls[miniId];
+    if (!el || !sectionChordSource(e.target, { ta: el.ta, titleEl: el.title })) return;
+    miniSectionMove(e, shortcut.value);
+  },
+  sectionKey(e, shortcut){
+    if (cardShortcutEditing(e.target)) return;
+    miniSectionMove(e, shortcut.value);
+  },
+};
+// done is the small cross's own close
+function miniSectionMove(e, section){
+  const b = miniId && lastState?.boxes.find(x => x.id === miniId);
+  if (b?.bucket !== "meta") return;
+  e.preventDefault(); e.stopPropagation();
+  sectionKeyMove(miniId, section, miniEls[miniId], id =>
+    fetch(closeCardUrl(id), { method: "POST" }).then(() => poll()).catch(() => {}));
+}
+
+// capture, so the mini subset never reaches the board's own handling. the small
+// card is part of the board, so its keys go quiet on a blank page too, even
+// though a hidden box cannot be clicked into in the first place
+addEventListener("keydown", e => {
+  if (!miniFocused || !boardKeysLive()) return;
+  dispatchCardShortcut(e, miniShortcutActions, "mini");
+}, true);
+
+function renderMiniCards(state){
+  const host = document.getElementById("magic2");
+  if (!host) return;
+  const cards = state.boxes.filter(b => b.owner === "facilitator" && viewFilterFor(b, "todo"));
+  let list = host.querySelector(":scope > .mlist");
+  if (!list){
+    host.textContent = "";           // drops the "magic box 2" placeholder text
+    host.classList.add("filled");
+    list = h("div", "mlist");
+    host.appendChild(list);
+  }
+  miniOrder = cards.map(b => b.id);
+  // a just-created card is not in the state for a poll or two; hold the view on
+  // it until it lands, or the selection falls back and its name never opens
+  if (miniEditPending && miniOrder.includes(miniEditPending)) miniGo(miniEditPending);
+  if (!miniOrder.includes(miniId) && !(miniEditPending && miniId === miniEditPending)) miniGo(miniOrder[0] || null);
+  const live = new Set();
+  for (const b of cards){
+    live.add(b.id);
+    let el = miniEls[b.id];
+    if (!el){
+      const box = h("div", "mbox");
+      const title = h("div", "mtitle");
+      title.tabIndex = 0;
+      title.addEventListener("mousedown", () => miniEditTitle(b.id, { fromClick: true }));
+      title.addEventListener("focus", () => { if (!title.isContentEditable) miniEditTitle(b.id); });
+      // the same three round chips the large card carries, and the same jobs:
+      // the yellow sun moves a card to doing, the orange moon defers, the pink
+      // cross closes a card that holds a conversation and removes one that is
+      // empty. this list holds doing cards alone, so here the sun is always
+      // the faded one
+      const sun = sunChip("msun", b.id);
+      const dock = dockChip("mdock", b.id);
+      const arc = h("button", "marc");
+      arc.setAttribute("aria-label", "defer to the deferred tab");
+      arc.dataset.tip = SECTION_CHIP_TIPS.deferred;
+      arc.innerHTML = '<svg viewBox="0 0 24 24" width="9" height="9" fill="currentColor" stroke="none"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+      arc.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(arc)) toggleFlag(b.id, "park"); });
+      const x = h("button", "mx");
+      x.setAttribute("aria-label", "done");
+      x.dataset.tip = SECTION_CHIP_TIPS.done;
+      x.addEventListener("click", async e => {
+        e.stopPropagation();
+        if (chipOff(x)) return;
+        await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
+        poll();
+      });
+      const reply = h("div", "mreply cardmd");
+      // the seat for the panel of what the reply under it was given, the large
+      // card's own panel at this card's size. the small card shows the live
+      // reply alone and carries no stepper, so this is always the live reply's
+      // own batch
+      const answwrap = h("div", "answwrap");
+      // and the seat for the panel of what has been sent and not answered, the
+      // large card's sent panel at this card's size, over the row
+      const sentwrap = h("div", "sentwrap");
+      const compose = h("div", "mcompose");
+      const ta = h("textarea");
+      ta.rows = 1;
+      ta.placeholder = composeLine(b.id);
+      const send = h("button", "msend", "Send");
+      compose.append(ta, send);
+      // the small card's row carries the same typed formatting the big one
+      // does, with the same two keys: enter sends and shift enter breaks. held,
+      // as the big one's rows are: a small card wears the editor once it is shown
+      const field = ComposeFormat.attach(ta, { held: true, newline: e => e.shiftKey,
+        placeholder: () => composeLine(b.id) });
+      // answers true once the board has the message, false when it did not
+      // arrive, and null when there was nothing to send
+      const fire = async () => {
+        const text = ta.value.trim();
+        if (!text) return null;
+        send.disabled = true;
+        // the message comes into the sent panel at the press, cut to its preview
+        // and faded until the board has saved it, the way it does on the large
+        // card, and the words leave the row with it: one that does not get
+        // through stays in the panel under its mark, and the cross gives them back
+        const own = miniEls[b.id];
+        const motion = armSentMotion(own);
+        // via=mini says this was typed in the small card. The big card sends
+        // no marker at all, so the agent can tell the two apart and the
+        // server can hold a small card answer to a small card's worth of room
+        const sentItem = sentLaunch(own, text, "/send?box=" + encodeURIComponent(b.id) + "&via=mini");
+        ta.value = ""; own.tick();
+        composeTurn(b.id, own);   // and so does a send from the small card
+        motion?.play();
+        try {
+          const result = await sentTry(sentItem);
+          if (result === "landed"){
+            sentLanded(own, sentItem);
+            poll();
+            return true;
+          } else sentFailed(own, sentItem, result === "refused");
+        } finally { send.disabled = false; }
+        return false;
+      };
+      send.addEventListener("click", fire);
+      // the board's own arrow keys must never see this typing; a command of the
+      // page's goes on, and so does Escape, which takes the caret out as it does
+      // in the large card. control+shift+enter sends, then hands the keys back to
+      // the large card and moves on to the card that has waited longest, or does
+      // just that when nothing is typed. control+enter alone is the system's, and
+      // an Enter an input method takes is its own (imeKey)
+      ta.addEventListener("keydown", e => {
+        if (!pageChord(e) && e.key !== "Escape") e.stopPropagation();
+        const now = controlShiftEnter(e);
+        if (e.key === "Enter" && (!e.shiftKey || now) && !e.altKey && !bareControlEnter(e) && !imeKey(e)){
+          e.preventDefault();
+          const sending = fire();
+          if (now && !e.repeat) sending.then(sent => {
+            if (sent === false) return;
+            miniHold(false);
+            boardAdvance(selectedId);
+          });
+        }
+      });
+      ta.addEventListener("keyup", e => e.stopPropagation());
+      ta.addEventListener("input", () => {
+        ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px";
+        // a key here holds a new answer on this card back, as on the large one
+        noteTyping(ta);
+      });
+      // reading and typing here count for the card as they do on the large one
+      readOnCompose(ta, b.id);
+      watchTyping(ta, b.id);
+      box.append(sun, dock, arc, x, title, answwrap, reply, sentwrap, compose);
+      el = miniEls[b.id] = { box, title, reply, ta, sun, dock, arc, x, field,
+                             answwrap, answ: null, answId: null,
+                             sentwrap, sent: null, sentKey: "", sentItems: [],
+                             tick: () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; } };
+      // and the reader's own scrolling of its answer, which holds a turn back too
+      watchReading(el);
+      list.appendChild(box);
+    }
+    // one card at a time; the rest stay built so their half-typed messages
+    // survive a walk away and back
+    el.box.classList.toggle("off", b.id !== miniId);
+    // the editor on the small card on show, which keeps it once it has been
+    // shown, as the large card's rows do (wearShownEditor)
+    if (b.id === miniId){
+      const wasFormatted = el.field.formatted();
+      if (el.field.want(true) && !wasFormatted) el.tick();
+    }
+    readOnArrival(el, b, b.id === miniId && ComposeFormat.focused(el.ta));
+    if (!el.title.isContentEditable && el.title.textContent !== (b.title || "")){
+      el.title.textContent = b.title || "";
+    }
+    // The short variant is a state field, not punctuation hidden in the text.
+    // a new one on the card on show turns the page as the large card's does
+    // (turnBegin in card-logic.js): the sent panel rises to the head of the card
+    // with the new answer under it, in one glide, or the answer is printed in
+    // place when nothing was sent. it waits while the reader is busy with the
+    // card, and a card built just now has nothing to turn from
+    const shortReply = replyShort(b);
+    const turn = el.reply.dataset.raw !== undefined && el.reply.dataset.raw !== shortReply
+      ? turnBegin(el, b) : null;
+    const held = turn === TURN_HELD;
+    if (!held && el.reply.dataset.raw !== shortReply){
+      el.reply.dataset.raw = shortReply;
+      el.reply.innerHTML = fmt(shortReply);
+    }
+    // the large card's own passes, told to answer to nobody: the small card has
+    // no answer to re-snap when a panel opens or is cut back. a reading asked
+    // for before this card's own last send landed may not take it away
+    if (!held) syncAnswered(el, liveAnswered(b), null);
+    if (!held && (state.fetchedAt || 0) >= (el.sendGuard || 0)){
+      el.sentItems = sentFrom(b);
+      syncSent(el, el.sentItems);
+    }
+    turnGo(el, turn);
+    el.box.classList.toggle("mwait", !!b.pending);
+    paintSectionChips(el, b);
+  }
+  for (const id of Object.keys(miniEls)){
+    if (!live.has(id)){
+      // the small card's row is held by the formatter too, and this card's
+      // handle is the one the formatter keeps for its field
+      ComposeFormat.fieldOf(miniEls[id].ta)?.detach();
+      // and the watches on its two panels' sizes go with it
+      dropAnswered(miniEls[id], null);
+      dropSent(miniEls[id]);
+      miniEls[id].box.remove(); delete miniEls[id];
+    }
+  }
+  // reorder only when the order really changed; moving nodes every poll would
+  // fight a composer that is being typed into
+  const order = cards.map(b => b.id).join(",");
+  if (list.dataset.order !== order){
+    list.dataset.order = order;
+    for (const b of cards) list.appendChild(miniEls[b.id].box);
+  }
+  // opening the name has to come last: the reorder above moves the card's node,
+  // and moving a node that holds the caret blurs it, which would commit the
+  // rename the instant it opened
+  if (miniEditPending && miniEls[miniEditPending] && miniEditPending === miniId){
+    const id = miniEditPending;
+    miniEditPending = null;
+    miniEditTitle(id);
+  }
+}
+
+// ---- the carousel: the workspace's other chats as a queue -----------------
+// Front: chats the agent has addressed (yellow), newest first. Back: chats
+// answered and waiting on the agent (green), the just-answered one last.
+// cardState, queueState, awaitsYou, viewFilter, viewPool and poolOf are shared
+// with the phone page in card-logic.js. the desktop narrows the lane's pool to
+// the chosen workspace, and hands poolOf that test here
+poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) : null; };
+// the cards waiting on the reader are listed newest turn first when the board's
+// waitnewest setting is "1", and oldest first otherwise (the settings page)
+waitNewestFirst = () => settingsStore.getItem("waitnewest") === "1";
+
+function carouselRow(state){
+  const w = curWs(state);
+  let pool = poolOf(state);
+  pool = pool.filter(b => b.id !== selectedId);
+  const you = pool.filter(b => !b.done && b.ball === "you")
+    .sort((a, b) => (b.agentTs || 0) - (a.agentTs || 0));
+  const wait = pool.filter(b => !b.done && b.ball !== "you")
+    .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  const done = pool.filter(b => b.done);
+  return [...you, ...wait, ...done];
+}
+
+function relAge(ts){
+  if (!ts) return "no reply yet";
+  const sec = Date.now() / 1000 - ts;
+  if (sec < 60) return "replied just now";
+  if (sec < 3600) return "replied " + Math.floor(sec / 60) + "m ago";
+  if (sec < 86400) return "replied " + Math.floor(sec / 3600) + "h ago";
+  return "replied " + Math.floor(sec / 86400) + "d ago";
+}
+
+// shortAge, ticketTs (the stamp it counts from) and the list's spinner
+// (syncSpinner, SPIN_FRAMES, spinGlyph) are shared with the phone page in card-logic.js
+// one section of the sheet: its own rows, its own scroll kept across a rebuild,
+// and the row-glide of survivors. drawn only when its own group's signature
+// changes, so a change in one section never rebuilds the others.
+function paintTicketPane(pane, pool, view, state, laneSig){
+  const sig = view + "|" + laneSig + "|" +
+              pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
+                      // the state the row's colour is drawn from: the board can
+                      // move it (a due card turning green, a note) with no flag
+                      // above changing
+                      queueState(b) +
+                      ((seenReplies[b.id] || 0) >= (b.replies || 0) ? "r" : "") +
+                      (b.id === selectedId ? "!" : "") + (b.task || "") + b.title +
+                      // the marker rides the signature so a mark or a clear
+                      // repaints the row
+                      (testReady(b) ? "T" : "") +
+                      // the age the row shows ("5m", "3h"), not the minute: with
+                      // hundreds of rows some minute turns on nearly every poll,
+                      // which rebuilt the whole section while nothing shown changed
+                      shortAge(ticketTs(b)) + (b.agent || "")).join(",") +
+              "|" + selectedTask;
+  if (pane.dataset.sig === sig) return;
+  pane.dataset.sig = sig;
+  // ordinary polls must not pull a manually scrolled section back to the top or
+  // to the selected row; only a selection new to this render is revealed
+  const selectedBefore = pane.querySelector(".trow.on")?.dataset.id;
+  const keepScroll = pane.scrollTop;
+  // the same tickets in the same order while rows are still gliding, which is
+  // how the board's reading of a move lands: a gliding row is kept and only its
+  // face is written anew. a row taken out and put back mid-glide starts over
+  // from where the page last drew it, which trails the screen by as long as the
+  // redraw has run, and the ticket dropped back down before it rose again
+  const kept = [...pane.children];
+  const inPlace = kept.some(r => r.style?.transition) && kept.length === pool.length &&
+                  pool.every((b, i) => kept[i].dataset?.id === b.id);
+  const oldPos = {};
+  if (!inPlace){
+    for (const prev of kept) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
+    pane.textContent = "";
+  }
+  // each row's age as drawn, which a reading that brings only the clock moves
+  // on in place (drawClock); a working row shows its spinner instead
+  const ages = [];
+  for (const [i, b] of pool.entries()){
+    const s = queueState(b);   // working covers claimed and a worker's job behind it
+    // quirks kept: a claimed done row still pulses, and an untouched row
+    // falls in with yours or queued by where the ball sits
+    const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
+    const read = seenReplies[b.id] || 0;
+    const isYours = s === "yours" || (s === "new" && b.ball === "you");
+    const isMatch = selectedTask && b.task === selectedTask;
+    const isTest = testReady(b);
+    const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" : "") +
+                (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
+                (isYours ? " yours" : "") +
+                (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
+                (s === "done" ? " donec" : "") +
+                (isMatch ? " match" : "") +
+                (isTest ? " testc" : ""));
+    const inner = h("div", "trowin");
+    const omni = appendOmniRowArt(r, inner, b);
+    const ttl = h("div", "ttl", b.title);
+    inner.appendChild(ttl);
+    const meta = h("div", "tmeta");
+    const ageText = busy ? null : shortAge(ticketTs(b));
+    const ageSpan = h("span", "tage", busy ? spinGlyph(b.id, b) : ageText);
+    meta.appendChild(ageSpan);
+    if (!busy) ages.push({ span: ageSpan, id: b.id, text: ageText });
+    // the tag is the agent whose reply landed on the card; a card no agent
+    // has answered shows the lane's live agent
+    const ag = state.agents?.[b.owner];
+    meta.appendChild(h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : "")));
+    inner.appendChild(meta);
+    r.appendChild(inner);
+    r.dataset.id = b.id;
+    // a click on the folded corner unfolds the ticket and leaves the selection
+    // where it is; anywhere else on the row opens the card. the fold is read
+    // off the row, since a row kept below may have taken a new face
+    r.addEventListener("click", e => { if (r.classList.contains("testc") && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
+    if (!inPlace){ pane.appendChild(r); continue; }
+    const old = kept[i];
+    if (!old.style.transition){ pane.replaceChild(r, old); continue; }
+    old.className = r.className;
+    old.textContent = "";
+    for (const part of [...r.children]) old.appendChild(part);
+  }
+  pane.ages = ages;
+  if (!pool.length) pane.appendChild(h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here"));
+  pane.scrollTop = keepScroll;   // a rebuild must not throw away where the reader had scrolled
+  // surviving rows glide to their new spots, the 220ms rise of the sister
+  // board, instead of teleporting on every re-sort. the glide moves the row's
+  // translate and leaves its transform to the selected row's lift: moving the
+  // transform took the lift away and dropped the row a pixel as it set off
+  for (const row of pane.children){
+    const was = row.dataset && oldPos[row.dataset.id];
+    if (was == null) continue;
+    const dy = was - row.getBoundingClientRect().top;
+    if (Math.abs(dy) < 2) continue;
+    row.style.transition = "none";
+    row.style.translate = "0 " + dy + "px";
+    void row.offsetHeight;
+    row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
+    row.style.translate = "";
+    row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
+  }
+  // reveal a newly selected row only in the section on show, never in an
+  // offscreen one, so the well is never scrolled to a card nobody can see
+  if (selectedBefore !== selectedId && view === curView())
+    pane.querySelector(".trow.on")?.scrollIntoView({ block: "nearest" });
+}
+function renderCarousel(state){
+  const intent = enterAgain, heldView = intent && enterViewKey(intent.id);
+  const followed = syncSentView(state);
+  if (followed && intent?.id === followed && intent.active && intent.view === heldView)
+    intent.view = enterViewKey(intent.id);
+  const sheet = document.getElementById("tiksheet");
+  const chips = document.getElementById("chips");
+  const w = curWs(state);
+  paintViewTabs();
+  const lane = state.agents?.[activeOwner];
+  const laneSig = lane ? lane.name + lane.alive : "";
+  // every section is drawn, so the middle group is really there to be passed on a
+  // two-section jump; each is its own group's pool
+  if (sheet){
+    for (const name of TICKET_VIEWS){
+      const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
+      if (pane) paintTicketPane(pane, viewPoolFor(state, name), name, state, laneSig);
+    }
+    // place the sheet at the current section with no motion on a poll, the first
+    // render or a project change; a tab press owns its own travel below
+    if (tikTravelIntent == null && tikShownView !== curView()) moveTicketSheet(curView(), false);
+  }
+  const pool = viewPoolFor(state, curView());
+  // chips spring up above the panel: green while its agent works, yellow
+  // while the ticket awaits input; click jumps there
+  // quirk kept: the claim and the ball alone gate a chip; bg does not open
+  // one, but it turns an open chip green: work in flight outranks the ball
+  // gate kept: the live claim (writing, not bg) and the ball alone open a chip,
+  // a distinction the collapsed state can't draw. the color, though, is the one
+  // state: green while working (a claim or a live bg job), else yellow
+  const need = pool.filter(b => cardState(b) !== "done" && (b.writing || b.ball === "you"));
+  const chipColor = b => queueState(b) === "working" ? "g" : "y";
+  const csig = need.map(b => b.id + chipColor(b)).join(",");
+  if (chips.dataset.sig !== csig){
+    chips.dataset.sig = csig;
+    chips.textContent = "";
+    const MAXCHIPS = 8;
+    for (const b of need.slice(0, MAXCHIPS)){
+      const c = h("span", "chip " + chipColor(b));
+      c.title = b.title;
+      c.addEventListener("click", () => select(b.id));
+      chips.appendChild(c);
+    }
+    if (need.length > MAXCHIPS){
+      const rest = need.slice(MAXCHIPS);
+      const c = h("span", "chip more", "+" + rest.length);
+      c.title = rest.map(b => b.title).join("\n");
+      c.addEventListener("click", () => select(rest[0].id));
+      chips.appendChild(c);
+    }
+  }
+  fitTicketList();
+  syncSpinner();
+  binCanFollow();
+}
+
+// ---- the garbage can ----------------------------------------------------------
+// a small can fades in just left of the ticket the pointer is over, or over the
+// paper beside it, and fades out when the pointer leaves. a click deletes that
+// card at once, with no menu and no question: it goes to the Bin (POST /bin in
+// server.py), kept there 30 days, and the settings page's Bin brings it back.
+// two cans take turns, so going to another ticket fades one out where it was
+// while the other fades in beside the new one. there is no key for it yet
+const BIN_CAN_GAP = 8;         // paper between the can and the ticket's left edge
+const BIN_CAN_REACH = 12;      // how far left of the can the pointer still counts as beside the ticket
+const BIN_CAN_REST_MS = 400;   // the rows glide up after a delete: no can until the pointer moves after this
+const BIN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" ' +
+  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M3.5 6.5h17"/><path d="M9 6.5V4h6v2.5"/><path d="M6 6.5l1.1 14h9.8l1.1-14"/><path d="M10 10.5v6M14 10.5v6"/></svg>';
+const binCans = [];
+let binCanShown = null;      // { can, id }: the can beside a ticket now
+let binCanPointer = null;    // { x, y }: where the pointer last was, in the window
+let binCanRestUntil = 0;
+// cards this page has deleted, kept off every reading until one asked after the
+// board's answer no longer has them: id -> when the board answered, 0 while out
+const binGone = new Map();
+
+function binCanMake(){
+  const host = document.getElementById("tickets");
+  for (let i = 0; i < 2; i++){
+    const can = h("button", "bincan");
+    can.type = "button";
+    can.tabIndex = -1;
+    can.setAttribute("aria-label", "Delete card");
+    can.dataset.tip = "Delete Card";
+    can.innerHTML = BIN_ICON;
+    can.addEventListener("click", e => {
+      e.preventDefault(); e.stopPropagation();
+      if (can.classList.contains("on") && can.dataset.id) binCard(can.dataset.id);
+    });
+    host.appendChild(can);
+    binCans.push(can);
+  }
+}
+
+// the ticket the pointer at x, y is over or beside, in the section on show. none
+// while the sheet travels: a can placed by a row still sliding in would stay
+// behind on the ticket once the row came to rest
+function binCanRow(x, y){
+  if (!FOCUS || !lastState || Date.now() < binCanRestUntil || tikTravelIntent != null || tikSheetAnim) return null;
+  if (document.body.matches(".editmode, .choosing, .setopen")) return null;
+  // only the Done section has a can: a card is marked done, then deleted from there
+  if (curView() !== "done") return null;
+  const pane = document.querySelector('#tiksheet .tikpane[data-view="' + curView() + '"]');
+  if (!pane) return null;
+  const clip = pane.getBoundingClientRect();
+  const size = binCans[0] ? binCans[0].offsetWidth : 24;
+  for (const row of pane.querySelectorAll(":scope > .trow")){
+    const r = row.getBoundingClientRect();
+    const mid = (r.top + r.bottom) / 2;
+    if (mid < clip.top || mid > clip.bottom) continue;   // scrolled out under the fade
+    if (y < r.top - 3 || y > r.bottom + 3) continue;
+    if (x >= r.left - BIN_CAN_GAP - size - BIN_CAN_REACH && x <= r.right) return row;
+  }
+  return null;
+}
+
+function binCanShow(row){
+  const id = row ? row.dataset.id : null;
+  if (binCanShown && binCanShown.id === id){ binCanPlace(binCanShown.can, row); return; }
+  const was = binCanShown;
+  if (was) was.can.classList.remove("on");
+  binCanShown = null;
+  if (!row) return;
+  if (!binCans.length) binCanMake();
+  const can = was ? binCans[(binCans.indexOf(was.can) + 1) % binCans.length] : binCans[0];
+  // a can still fading out elsewhere is put in its new place unseen first
+  can.style.transition = "none";
+  can.classList.remove("on");
+  binCanPlace(can, row);
+  void can.offsetWidth;
+  can.style.transition = "";
+  can.dataset.id = id;
+  can.classList.add("on");
+  binCanShown = { can, id };
+}
+
+function binCanPlace(can, row){
+  const hr = can.parentElement.getBoundingClientRect(), r = row.getBoundingClientRect();
+  const size = can.offsetWidth;
+  can.style.left = (r.left - hr.left - BIN_CAN_GAP - size) + "px";
+  can.style.top = (r.top - hr.top + (r.height - size) / 2) + "px";
+}
+
+// the pointer, a scroll of the list or a redraw: the can follows the ticket
+function binCanFollow(){
+  binCanShow(binCanPointer ? binCanRow(binCanPointer.x, binCanPointer.y) : null);
+}
+if (FOCUS){
+  addEventListener("pointermove", e => {
+    if (e.pointerType === "touch") return;
+    binCanPointer = { x: e.clientX, y: e.clientY };
+    binCanFollow();
+  }, { passive: true });
+  document.documentElement.addEventListener("pointerleave", () => { binCanPointer = null; binCanFollow(); });
+  addEventListener("blur", () => { binCanPointer = null; binCanFollow(); });
+  document.getElementById("tiksheet")?.addEventListener("scroll", binCanFollow, { capture: true, passive: true });
+}
+
+// one card to the Bin: gone from the list at once, and when it was the card on
+// screen, the next card in its section shows, as when a card is moved to
+// another section. a delete the board refuses puts the card back
+async function binCard(id){
+  const { order, section } = cardDeparture(lastState, id);
+  binGone.set(id, 0);
+  binCanRestUntil = Date.now() + BIN_CAN_REST_MS;
+  binCanPointer = null;
+  binCanFollow();
+  selectNextCard(id, order, section);
+  if (lastState){
+    lastState.boxes = lastState.boxes.filter(b => b.id !== id);
+    try { apply(lastState); }
+    catch (err){ if (typeof reportProblem === "function") reportProblem("render", err); }
+  }
+  let ok = false;
+  try { ok = (await fetch("/bin?box=" + encodeURIComponent(id), { method: "POST" })).ok; } catch (err) {}
+  if (ok) binGone.set(id, Date.now());
+  else binGone.delete(id);
+  poll();
+}
+
+// a reading asked before the board answered a delete may still carry the card
+function binHide(state){
+  if (!binGone.size || !Array.isArray(state.boxes)) return;
+  for (const [id, answered] of binGone)
+    if (answered && state.fetchedAt >= answered && !state.boxes.some(b => b.id === id)) binGone.delete(id);
+  state.boxes = state.boxes.filter(b => !binGone.has(b.id));
+}
+
+function ord(n){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
+
+function age(ts){
+  if (!ts) return "";
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return "now";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) return Math.floor(s / 3600) + "h";
+  return Math.floor(s / 86400) + "d";
+}
+
+// ---- the reply chime ---------------------------------------------------------
+// One soft two-note bell when a card turns to the reader's turn. The board's
+// readings show that as a card's turnTs moving, the same event a phone is told
+// about, so no card already waiting at load counts. The first reply rings at
+// once and any reply in the next two minutes is silent, so a burst gives one
+// chime. While this window is in front a reply on the project on screen is
+// silent too, since it is in view; every other project rings, and with the
+// window behind or hidden every project does. Chrome plays sound only after a
+// click or key press, and a chime that cannot play is dropped, never held for
+// later. The speaker on the bar mutes it. The choice is one of the board's
+// settings, kept in settings.json like the background colour
+const CHIME_MUTED_KEY = "chimemuted";
+const CHIME_LAST_KEY = "chimelast";   // when a window of this browser last rang, so two windows do not both ring
+const CHIME_GAP_MS = 2 * 60 * 1000;
+const CHIME_VOLUME = 0.6;
+let chimeCtx = null;
+let chimeRang = 0;
+let chimeTurns = new Map();   // card id -> the newest turnTs read for it
+let chimeClock = 0;           // the board's clock at the newest reading
+let chimeFirst = true;        // the first reading only sets the baseline
+
+// the chosen sound: C5 then G5, pure sine, a soft 45 ms start, 0.91 s in all
+function chimeBellRoundA(ctx, when, volume) {
+  const out = ctx.createGain();
+  out.gain.value = volume;
+  out.connect(ctx.destination);
+  const gap = 0.23, len = 0.66;
+  [[523.25, 0], [783.99, gap]].forEach(function (n) {
+    const start = when + n[1];
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = n[0];
+    g.gain.setValueAtTime(0, start);
+    g.gain.linearRampToValueAtTime(0.24, start + 0.045);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + len);
+    g.gain.linearRampToValueAtTime(0, start + len + 0.02);
+    osc.connect(g); g.connect(out);
+    osc.start(start); osc.stop(start + len + 0.03);
+  });
+  return gap + len + 0.02;
+}
+
+function chimeMuted(){ return settingsStore.getItem(CHIME_MUTED_KEY) === "1"; }
+// the speaker as the store has it: read again on every reading, so a window that
+// did not take the click shows the new state within a second
+function chimeShowSpeaker(){
+  const btn = document.getElementById("chimebtn");
+  const on = String(!chimeMuted());
+  if (btn.getAttribute("aria-pressed") === on) return;
+  btn.setAttribute("aria-pressed", on);
+  btn.dataset.tip = on === "true" ? "Mute Chime" : "Unmute Chime";
+}
+document.getElementById("chimebtn").addEventListener("click", () => {
+  if (chimeMuted()) settingsStore.removeItem(CHIME_MUTED_KEY);
+  else settingsStore.setItem(CHIME_MUTED_KEY, "1");
+  chimeShowSpeaker();
+});
+chimeShowSpeaker();
+
+function chimeEnsure(){
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!chimeCtx && AC) chimeCtx = new AC();
+    if (chimeCtx && chimeCtx.state !== "running") Promise.resolve(chimeCtx.resume()).catch(() => {});
+  } catch (err) {}
+}
+for (const type of ["pointerdown", "click", "keydown"])
+  addEventListener(type, () => { if (!chimeCtx || chimeCtx.state !== "running") chimeEnsure(); }, true);
+
+function chimeRing(){
+  const t = Date.now();
+  let last = chimeRang;
+  try { last = Math.max(last, Number(localStorage.getItem(CHIME_LAST_KEY)) || 0); } catch (err) {}
+  if (last <= t && t - last < CHIME_GAP_MS) return;
+  chimeEnsure();
+  if (!chimeCtx || chimeCtx.state !== "running") return;
+  try { chimeBellRoundA(chimeCtx, chimeCtx.currentTime + 0.03, CHIME_VOLUME); } catch (err) { return; }
+  chimeRang = t;
+  try { localStorage.setItem(CHIME_LAST_KEY, String(t)); } catch (err) {}
+}
+
+// whether any of these replies is one to ring for
+function chimeWanted(turned){
+  const front = document.visibilityState === "visible" && document.hasFocus();
+  const phone = window.macPhoneHost?.current();
+  const shown = phone ? (phone.home ? null : phone.owner) :
+    (homeOpen || activeOwner === DRAFT ? null : activeOwner);
+  return turned.some(b => !front || (b.owner || "facilitator") !== shown);
+}
+
+// every reading goes through here. A card seen before turned when its turnTs
+// rose; a card new to the page turned when its turnTs is later than the board's
+// clock at the reading before. The newest value is kept, so a reading that
+// arrives late with older numbers changes nothing
+function chimeWatch(state){
+  chimeShowSpeaker();
+  const turned = [], next = new Map();
+  for (const b of state.boxes || []){
+    const ts = Number(b.turnTs) || 0, was = chimeTurns.get(b.id);
+    if (!chimeFirst && ts > (was === undefined ? (chimeClock || Infinity) : was)) turned.push(b);
+    next.set(b.id, Math.max(ts, was || 0));
+  }
+  chimeTurns = next;
+  chimeClock = Math.max(chimeClock, Number(state.now) || 0);
+  chimeFirst = false;
+  if (turned.length && !chimeMuted() && chimeWanted(turned)) chimeRing();
+}
+
+// The caret installs this callback below. If a data update actually moves or
+// restyles the focused editor, hand that change to the same event-driven queue.
+function focusedCaretContext(){
+  const active: PageElement & { type?: string } = document.activeElement;
+  if (!active || active === document.body) return null;
+  const field = active.tagName === "TEXTAREA" ||
+    (active.tagName === "INPUT" && (active.type === "text" || active.type === "search"));
+  const editor = (field || active.isContentEditable) ? active : active.closest("[contenteditable]");
+  if (!editor) return null;
+  const r = editor.getBoundingClientRect(), cs = getComputedStyle(editor);
+  return { editor, left: r.left, top: r.top, width: r.width, height: r.height,
+    font: cs.font + "|" + cs.letterSpacing + "|" + cs.wordSpacing };
+}
+let queueFatCaret = () => {};
+
+// the startup curtain (#loading, the phone's globe) comes down once the board can
+// be used: the first reading drawn (poll), the card on show wearing its typing
+// editor when the formatting is on (ComposeFormat.settled), and a frame painted
+// with the page free to answer a click. then it fades as the phone's does and is
+// gone for good. no clock takes it down, the phone's rule: a reading that fails
+// while it is up stops the globe and reddens it, and the next one that gets
+// through turns it again. on the first run the intro takes it down instead
+// (introBegin below), and the onboarding's way out puts it up once more
+const curtain = document.getElementById("loading");
+const CURTAIN_FADE_MS = 260;
+let curtainDown = !curtain;   // lifting or gone: it never comes back
+function curtainDrawn(){
+  if (curtainDown) return;
+  if (introRun.on){ introRun.drawn = true; return; }
+  curtainDown = true;
+  curtain.classList.remove("down");
+  ComposeFormat.settled().then(() => requestAnimationFrame(() => setTimeout(() => {
+    curtain.style.pointerEvents = "none";   // the fade must not eat the first click
+    curtain.style.opacity = "0";
+    setTimeout(() => curtain.remove(), CURTAIN_FADE_MS);
+  }, 0)));
+}
+function curtainTrouble(){
+  if (curtain && curtain.isConnected && curtain.style.opacity !== "0") curtain.classList.add("down");
+}
+
+// ---- the first run's intro, and the onboarding's way out
+// a page that loads with the onboarding to show (BOARD_ONBOARDING, a board
+// nobody's first run has been on yet) opens on the startup globe alone for
+// INTRO_GLOBE_MS from its first paint, then crosses to the onboarding's first
+// card: the globe fades out over INTRO_FADE_MS and the whole card fades in
+// over the same length, starting INTRO_OVERLAP of the way into the globe's
+// fade, both on the board's --gentle. the curtain stands over the frame the
+// while (#loading.intro in the sheet), and the two fades are the browser's own
+// animations set on the page's clock, so a busy page cannot hold them back. a
+// card not yet drawn by then holds the globe until it is, the curtain's own
+// rule. the startup sound starts as the cross fade begins, once on a board
+// (introSound). at the onboarding's end the globe comes over its last card on
+// the onboarding's own .18s ease, home opens under it, and after
+// LEAVE_GLOBE_MS it fades into home over LEAVE_FADE_MS on --gentle
+// (leaveOnboarding). the numbers are the first-run mock's, as settled
+// (mock-first-run-intro-20261023.html)
+const INTRO_GLOBE_MS = 700;
+const INTRO_FADE_MS = 800;
+const INTRO_OVERLAP = 0.5;
+const LEAVE_COVER_MS = 180;
+const LEAVE_GLOBE_MS = 800;
+const LEAVE_FADE_MS = 600;
+const GENTLE = "cubic-bezier(.42, .06, .38, 1)";   // --gentle in card-tokens.css
+// the intro's moments on the page's clock (performance.now): the cross fade
+// begins INTRO_GLOBE_MS after the first paint, or once the card is drawn if
+// that is later; the globe fades over its first INTRO_FADE_MS and the card
+// over the same length from INTRO_FADE_MS * (1 - INTRO_OVERLAP) in
+function introTimes(paintAt, drawnAt){
+  const cross = Math.max(paintAt + INTRO_GLOBE_MS, drawnAt);
+  const card = cross + INTRO_FADE_MS * (1 - INTRO_OVERLAP);
+  return { cross, globe: [cross, cross + INTRO_FADE_MS], card: [card, card + INTRO_FADE_MS] };
+}
+// the way out's moments, in ms from the frame's done: the card covered, the
+// fade into home begun, and done
+function leaveTimes(){
+  const covered = LEAVE_COVER_MS, out = covered + LEAVE_GLOBE_MS;
+  return { covered, out, done: out + LEAVE_FADE_MS };
+}
+// drawn: the board's first reading came while the intro held the curtain
+const introRun = { on: false, drawn: false, frame: null, audio: null, fades: [] };
+if (globalThis.BOARD_ONBOARDING && onboard.frame && curtain) introBegin(onboard.frame);
+function introBegin(frame){
+  introRun.on = true;
+  introRun.frame = frame;
+  curtain.classList.add("over", "intro");
+  frame.classList.add("under");
+  // asked for now, so the browser has said by the cross fade whether the page may sound
+  if (globalThis.BOARD_STARTUP_SOUND) introRun.audio = introAudio();
+  Promise.all([firstPaint(), cardDrawn(frame)]).then(([paintAt, drawnAt]) => {
+    if (introRun.on) introCross(introTimes(paintAt, drawnAt));
+  }, introDrop);
+}
+// the page's first paint on its clock: the globe's first moment on screen.
+// the browser says so a little after it is shown, which is waited for; one
+// that never does in a second is taken at its first frame
+function firstPaint(){
+  const seen = list => list.find(e => e.name === "first-paint")?.startTime;
+  return new Promise(done => {
+    const now = seen(performance.getEntriesByType("paint"));
+    if (now != null) return done(now);
+    let frame = null;
+    requestAnimationFrame(t => { frame = t; });
+    try {
+      const watch = new PerformanceObserver(list => {
+        const at = seen(list.getEntries());
+        if (at != null){ watch.disconnect(); done(at); }
+      });
+      watch.observe({ type: "paint", buffered: true });
+    } catch (e) {}
+    setTimeout(() => done(frame ?? performance.now()), 1000);
+  });
+}
+// when the frame's first card is drawn: the page loaded, its fonts in and a
+// frame painted. a frame without the onboarding (openOnboarding takes it away)
+// never is
+function cardDrawn(frame){
+  return new Promise((drawn, failed) => frame.addEventListener("load", () => {
+    const doc = frame.contentDocument, win = frame.contentWindow;
+    if (!doc?.getElementById("obstage")) return failed();
+    Promise.resolve(doc.fonts?.ready).then(() =>
+      win.requestAnimationFrame(() => win.requestAnimationFrame(() => drawn(performance.now()))));
+  }, { once: true }));
+}
+function introCross(t){
+  const fade = (el, at, pseudoElement?) => {
+    const a = el.animate([{ opacity: 1 }, { opacity: 0 }],
+      { duration: INTRO_FADE_MS, easing: GENTLE, fill: "forwards", ...(pseudoElement ? { pseudoElement } : {}) });
+    a.startTime = at;
+    introRun.fades.push(a);
+    return a;
+  };
+  fade(curtain.querySelector(".scene"), t.globe[0]);
+  fade(curtain, t.card[0], "::before").finished.then(introEnd, () => {});
+  setTimeout(introSound, t.cross - performance.now());
+}
+// the card is in: the curtain goes, and the frame takes its own place again
+function introEnd(){
+  if (!introRun.on) return;
+  introRun.on = false;
+  curtainDown = true;
+  curtain.remove();
+  for (const a of introRun.fades.splice(0)) a.cancel();
+  curtain.classList.remove("over", "intro");
+  introRun.frame.classList.remove("under");
+}
+// the frame did not get the onboarding: the curtain is the startup curtain
+// again, and comes down once the board is drawn
+function introDrop(){
+  if (!introRun.on) return;
+  introRun.on = false;
+  for (const a of introRun.fades.splice(0)) a.cancel();
+  if (introRun.audio) introRun.audio.close().catch(() => {});
+  curtain.classList.remove("over", "intro");
+  introRun.frame.classList.remove("under");
+  if (introRun.drawn) curtainDrawn();
+}
+
+// the startup sound, once on a board: /board-settings.js says it is still to
+// come (BOARD_STARTUP_SOUND), and POST /startup-sound keeps the note that it
+// came (server.py). the page plays it itself where the browser lets a page
+// sound before any click or key, its own context running. Chrome as
+// facilitator run opens it does not (its autoplay policy), so there the page
+// asks the board to play the same sound on the Mac (assets/startup-sound.wav,
+// this code rendered offline). one or the other, never both: a context the
+// browser holds back is closed, never resumed
+function introAudio(){
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    return AC ? new AC() : null;
+  } catch (e) { return null; }
+}
+function introSound(){
+  if (!globalThis.BOARD_STARTUP_SOUND) return;
+  const ctx = introRun.audio;
+  let by = ctx && ctx.state === "running" ? "page" : "mac";
+  if (by === "page"){
+    try {
+      const len = startupSound(ctx, ctx.currentTime + 0.05);
+      setTimeout(() => ctx.close().catch(() => {}), (len + 0.3) * 1000);
+    } catch (e){ by = "mac"; }
+  }
+  if (by === "mac" && ctx) ctx.close().catch(() => {});
+  fetch("/startup-sound", { method: "POST", body: by }).catch(() => {});
+}
+// "Major-seventh bloom" (mock-startup-tunes-20261023.html), its Web Audio code
+// as written there: C, E, G and B start a breath apart and ring together, each
+// a soft pure sine note in the reply chime's shape, through the chime's output
+// level. the whole sound from when on ctx; its length in seconds
+const startupSound = (() => {
+  const BOARD_LEVEL = 0.6;   // CHIME_VOLUME
+  const N = { C5: 523.25, E5: 659.26, G5: 783.99, B5: 987.77 };
+  // partials: [frequency ratio, level, length ratio]
+  const PURE = [[1, 1, 1]];
+  // one note in the chime's shape; returns when it is silent
+  function note(ctx, dest, when, n) {
+    const start = when + n.t;
+    const attack = n.attack != null ? n.attack : 0.045;
+    const len = n.len != null ? n.len : 0.66;
+    const peak = n.peak != null ? n.peak : 0.24;
+    let end = start;
+    for (const [ratio, level, lenRatio] of (n.partials || PURE)) {
+      const plen = Math.max(attack + 0.05, len * lenRatio);
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(n.f * ratio, start);
+      if (n.glideTo) osc.frequency.exponentialRampToValueAtTime(n.glideTo * ratio, start + n.glideTime);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(peak * level, start + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + plen);
+      g.gain.linearRampToValueAtTime(0, start + plen + 0.02);
+      osc.connect(g); g.connect(dest);
+      osc.start(start); osc.stop(start + plen + 0.03);
+      end = Math.max(end, start + plen + 0.02);
+    }
+    return end;
+  }
+  function playTune(ctx, dest, when, tune) {
+    let end = when;
+    for (const n of tune.notes) end = Math.max(end, note(ctx, dest, when, n));
+    return end - when;
+  }
+  const BLOOM = { id: "bloom", name: "Major-seventh bloom",
+    desc: "C, E, G and B start a breath apart and ring together, a soft dreamy chord.",
+    notes: [
+      { f: N.C5, t: 0,    peak: 0.075, attack: 0.09, len: 1.9 },
+      { f: N.E5, t: 0.07, peak: 0.075, attack: 0.09, len: 1.9 },
+      { f: N.G5, t: 0.14, peak: 0.075, attack: 0.09, len: 1.9 },
+      { f: N.B5, t: 0.21, peak: 0.075, attack: 0.09, len: 1.9 } ] };
+  return (ctx, when) => {
+    const out = ctx.createGain();
+    out.gain.value = BOARD_LEVEL;
+    out.connect(ctx.destination);
+    return playTune(ctx, out, when, BLOOM);
+  };
+})();
+
+// the onboarding's way out, from the frame's done: the globe comes over the
+// last card whole, its white ground with it, open takes the frame away and
+// opens home under it, and the globe fades into home. the curtain is the
+// startup's own, put back first in the body
+function leaveOnboarding(open){
+  if (!curtain){ open(); return; }
+  if (introRun.on) introEnd();
+  curtainDown = true;
+  const t = leaveTimes();
+  curtain.removeAttribute("style");
+  curtain.classList.remove("down", "intro");
+  curtain.classList.add("over");
+  onboard.frame?.classList.add("under");
+  document.body.prepend(curtain);
+  const fade = curtain.animate([
+    { opacity: 0, easing: "ease" },
+    { opacity: 1, offset: t.covered / t.done },
+    { opacity: 1, offset: t.out / t.done, easing: GENTLE },
+    { opacity: 0 },
+  ], { duration: t.done, fill: "forwards" });
+  setTimeout(open, t.covered);
+  setTimeout(() => { curtain.style.pointerEvents = "none"; }, t.out);   // the fade must not eat the first click
+  fade.finished.then(() => {
+    curtain.remove();
+    fade.cancel();
+    curtain.classList.remove("over");
+  }, () => {});
+}
+// ---- the board's reading, lean
+// THE READING A POLL HANDS ON IS THE ONE /state WOULD GIVE, BUILT FROM WHAT CHANGED.
+//
+// The page names the reading it holds (since, its revision, and delta, the
+// server run it came from) and the board sends only what differs from it: the
+// cards whose bytes moved, with the phone's word for the order (gone, after,
+// ids, count), the reading's other fields that moved (set), each one whole, and
+// their names in order (keys) when a field came or went (server.py
+// _desk_reading). The first reading, one the board no longer remembers and one
+// from another run come whole. deskMerge lays a lean answer over the reading
+// held, the way the phone's mergeReading does, and null says it does not fit:
+// nothing of it is used, and the whole board is asked for at once, so a board
+// built wrong is never drawn.
+//
+// What is held is never handed on. The draw writes into its reading (fetchedAt,
+// binHide, holdFlags, a magic box shut by its cross), so each poll hands on the
+// held reading written out and read back (JSON.stringify, JSON.parse): new
+// objects and new words all the way down, just as the whole reading's
+// .json() always gave. That is done in its own task, and the draw waits for the
+// next (deskYield), the way the whole reading was parsed as it arrived and drawn
+// after: the draw is the long task the reader can feel, and it is no longer for
+// this. Handing on copies kept from earlier polls was measured and made that
+// draw slower, a thousand cards made a second ago reading slower than ones made
+// a moment ago.
+let deskHeld = null;   // { rev, epoch, reading, cards, order }, as the board sent it
+function deskMerge(held, data){
+  if (data.delta == null){
+    if (!Array.isArray(data.boxes)) return null;
+    const reading = { ...data };
+    delete reading.epoch;
+    const cards = new Map(), order = [];
+    for (const b of data.boxes){ cards.set(b?.id, b); order.push(b?.id); }
+    // a board holding one id twice is drawn as it comes and never built on
+    const epoch = typeof data.epoch === "string" && cards.size === order.length ? data.epoch : null;
+    return { rev: data.rev, epoch, reading, cards, order };
+  }
+  if (!held || held.epoch === null || data.delta !== held.rev || data.epoch !== held.epoch) return null;
+  const list = data.boxes, set = data.set;
+  if (!Array.isArray(list) || !list.every(b => b && typeof b === "object") || !Number.isSafeInteger(data.count) ||
+      !set || typeof set !== "object" || Array.isArray(set) || "boxes" in set) return null;
+  const gone = new Set(Array.isArray(data.gone) ? data.gone : []);
+  const after = data.after && typeof data.after === "object" ? data.after : {};
+  const cards = new Map(held.cards);
+  for (const id of gone) cards.delete(id);
+  let order = held.order.filter(id => !gone.has(id));
+  for (const b of list){
+    cards.set(b.id, b);
+    if (Array.isArray(data.ids) || !Object.prototype.hasOwnProperty.call(after, b.id)) continue;
+    const before = after[b.id];
+    const at = before === "" ? 0 : order.indexOf(before) + 1;
+    if (at === 0 && before !== "") return null;
+    order.splice(at, 0, b.id);
+  }
+  if (Array.isArray(data.ids)) order = data.ids.slice();
+  const count = data.count;
+  if (order.length !== count || cards.size !== count || new Set(order).size !== count ||
+      !order.every(id => cards.has(id))) return null;
+  // the fields, in the order the board gave them (keys) or, when it gave none,
+  // the order held: each one the board sent, or else the one held
+  const keys = Array.isArray(data.keys) ? data.keys : Object.keys(held.reading);
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  if (!keys.includes("boxes") || new Set(keys).size !== keys.length || !Object.keys(set).every(k => keys.includes(k))) return null;
+  const reading: Partial<BoardState> = {};
+  for (const k of keys){
+    if (k === "boxes") deskPut(reading, k, order.map(id => cards.get(id)));
+    else if (has(set, k)) deskPut(reading, k, set[k]);
+    else if (has(held.reading, k)) deskPut(reading, k, held.reading[k]);
+    else return null;
+  }
+  if (reading.rev !== data.rev) return null;
+  return { rev: data.rev, epoch: data.epoch, reading, cards, order };
+}
+// a key named __proto__, which JSON.parse makes an own key, stays one
+function deskPut(o, k, v){
+  if (k === "__proto__") Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+  else o[k] = v;
+}
+// the rest of a poll in a task of its own, ahead of anything but the reader's
+// own input where the browser can say so (scheduler.yield), and a posted
+// message otherwise, which a page behind other tabs does not hold back the way
+// it holds back a timer
+function deskYield(){
+  if (typeof scheduler !== "undefined" && typeof scheduler.yield === "function") return scheduler.yield();
+  return new Promise<void>(done => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => { ch.port1.close(); done(); };
+    ch.port2.postMessage(0);
+  });
+}
+// a lean answer that brings no card and no field but the two that move while
+// the board stands still, its clock (now) and how long each lane's agent has
+// been quiet (listenerGap), or a field it sends again just as the page holds
+// it: a field that changed after the revision the page names without moving
+// it (an agent coming or going) is sent again on every reading until the next
+// change moves the revision
+const DESK_CLOCK = ["now", "listenerGap"];
+function deskClockOnly(data, base){
+  return data.delta != null && Array.isArray(data.boxes) && !data.boxes.length &&
+    !(Array.isArray(data.gone) && data.gone.length) && !Array.isArray(data.ids) && !Array.isArray(data.keys) &&
+    !!data.set && Object.keys(data.set).every(k => DESK_CLOCK.includes(k) ||
+      (!!base && JSON.stringify(data.set[k]) === JSON.stringify(base.reading[k])));
+}
+// what readState hands on, when asked to, for such an answer instead of a copy
+// of the whole reading: the reading held has taken the clock in, and the page
+// has nothing new to draw from it
+const DESK_SAME = Object.freeze({ same: true });
+// the reading held written out and read back a card at a time, in slices of
+// at most DESK_SLICE_MS with pause awaited between them: the same new objects,
+// field for field and in the same order, as the whole copy makes at once
+const DESK_SLICE_MS = 3;
+async function deskCopy(reading, pause){
+  const out: Partial<BoardState> = {};
+  for (const k of Object.keys(reading)) deskPut(out, k, k === "boxes" ? [] : JSON.parse(JSON.stringify(reading[k])));
+  let end = performance.now() + DESK_SLICE_MS;
+  for (const b of reading.boxes){
+    if (performance.now() > end){ await pause(); end = performance.now() + DESK_SLICE_MS; }
+    out.boxes.push(JSON.parse(JSON.stringify(b)));
+  }
+  return out;
+}
+// a 401 is the board's lock refusing this window: one opened before the lock
+// came in, or one whose cookie the board no longer keeps (server.py BoardLock).
+// It is no reading, so it is thrown rather than handed on, and the page opens
+// itself again once; the board answers that open with its own page saying to
+// open the board with facilitator run. The mark kept for this tab stops a page
+// that is refused again from opening itself over and over, and the next good
+// reading lets it go
+const LOCK_RELOAD_MARK = "facilitator-lock-reload";
+function lockRefused(){
+  try {
+    if (!sessionStorage.getItem(LOCK_RELOAD_MARK)){
+      sessionStorage.setItem(LOCK_RELOAD_MARK, "1");
+      location.reload();
+    }
+  } catch (e) {}
+  return new Error("the board's lock refused this window");
+}
+async function lockChecked(answer){
+  if (answer.status === 401) throw lockRefused();
+  if (answer.ok) try { sessionStorage.removeItem(LOCK_RELOAD_MARK); } catch (e) {}
+  return answer.json();
+}
+// one reading, as the board's state at this moment, new objects for the draw. An
+// answer that is no reading at all (a busy or failed board's {error}) is handed
+// on as it came, as it always was, and the reading held stays held. same says
+// the caller would rather have DESK_SAME for an answer that moved only the clock,
+// and pause, when given, has the copy made in slices with pause between them
+async function readState(same = false, pause = null){
+  const base = deskHeld;
+  const ask = base && base.epoch !== null ? "/state?since=" + base.rev + "&delta=" + encodeURIComponent(base.epoch) : "/state?since=";
+  const data = await lockChecked(await fetch(ask));
+  if (data === null || typeof data !== "object" || (data.delta == null && !Array.isArray(data.boxes))) return data;
+  let held = null;
+  try { held = deskMerge(base, data); } catch (e) { held = null; }
+  if (held && same && deskClockOnly(data, base)){
+    deskHeld = held;
+    return DESK_SAME;
+  }
+  if (!held){
+    // a lean answer that does not fit what is held, which the board's own
+    // check should make impossible: written down, and the whole board read now
+    if (typeof reportProblem === "function") reportProblem("error", new Error("a lean reading did not fit the reading held"));
+    deskHeld = null;
+    const whole = await lockChecked(await fetch("/state?since="));
+    if (whole === null || typeof whole !== "object" || !Array.isArray(whole.boxes)) return whole;
+    held = deskMerge(null, whole);
+  }
+  deskHeld = held;
+  const out = pause ? await deskCopy(held.reading, pause) : JSON.parse(JSON.stringify(held.reading));
+  await deskYield();
+  return out;
+}
+// ---- the board's reading ends
+
+let pollFails = 0;
+let pollSeq = 0;     // the readings asked for so far
+let createSeq = 0;   // the newest of them when the last new card's answer came in
+let drawnAsked = 0;  // when the reading the page last drew whole was asked for
+// whether a timed reading that finds the board standing still may skip the
+// whole draw: the page has drawn a reading, and holds nothing of its own that
+// only a draw of the board's word lets go of (a seen mark, a flag's tap, a card
+// put in the Bin, the bar's order still held at the last draw, a second Enter's
+// window, the onboarding); while one stands, every reading is drawn whole
+function deskStill(){
+  return !!lastState && !onboard.frame && !enterAgain && !binGone.size &&
+    !Object.keys(seenHeld).length && !Object.keys(flagHolds).length &&
+    !(tabsHeld && tabsHeld.until > drawnAsked);
+}
+// the fetch and the render each get their own try. One try around both is
+// what told the reader the server was unreachable when a card had failed to draw:
+// three throws from anywhere in the render path raised pollFails to three and
+// painted the banner over a server that was answering perfectly. The banner
+// keeps its wording and its three strikes and now means what it says; a render
+// that fails is reported and the board keeps polling, because one card that
+// will not draw should not stop the rest.
+//
+// timed is the 1.2 s timer's own reading. one that finds the board standing
+// still (DESK_SAME) draws only what the clock moves (drawClock) rather than the
+// whole board again, as long as the page holds nothing of its own that waits
+// for the board's word (deskStill); one that brings a change is copied and
+// drawn in slices between the page's frames (deskCopy, applySliced). a reading
+// asked for by anything else is drawn whole, as it always was
+async function poll(timed = false){
+  noteDoing("poll");
+  let state;
+  const seq = ++pollSeq;
+  // when this reading was asked for: a reading older than the board's answer to
+  // a click made on this page knows nothing about that card and may not repaint
+  // it. The phone's readings carry the same stamp for the same reason
+  const asked = Date.now();
+  try {
+    state = await readState(timed && deskStill(), timed && lastState ? drawIdle : null);
+    if (state !== DESK_SAME) state.fetchedAt = asked;
+  } catch (e) {
+    curtainTrouble();
+    if (++pollFails >= 3){   // the server itself, distinct from listener-offline
+      document.body.classList.add("offline");
+      document.getElementById("offline").textContent =
+        "The facilitator server is unreachable. Nothing sent now will arrive; ask in the terminal to restart it.";
+    }
+    return;
+  }
+  pollFails = 0;
+  curtain?.classList.remove("down");
+  // the board has answered: it is asked once about each message held on a card
+  // that did not get through, so one that landed after all is not left as failed
+  for (const el of [...Object.values(els), ...Object.values(miniEls)]) if (el.sentHeld && el.sentHeld.length) sentAskHeld(el);
+  // the board stood still: the watches below read the reading held, which has
+  // taken the new clock in, and only what the clock moves is drawn
+  if (state === DESK_SAME){
+    const clock = { ...deskHeld.reading, fetchedAt: asked };
+    try { onboardingWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
+    try { updateWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
+    try { chimeWatch(clock); drawClock(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("render", e);
+    }
+    return;
+  }
+  // whether the onboarding is needed, on every reading and on its own try, so
+  // nothing in the draw below can keep it from going up
+  try { onboardingWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and whether the update's pop-up, or its progress, goes up, on its own try
+  // for the same reason
+  try { updateWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  if (seq <= createSeq) return;   // asked before the last new card's answer came in (newCard)
+  noteDoing("render");
+  try {
+    if (!validateActiveOwner(state)) return;
+    // the reply chime reads the same reading, on its own try so a card that will
+    // not draw cannot silence it and it cannot stop the draw
+    try { chimeWatch(state); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
+    // the read marks and the bar's arrangement are the board's, so they ride
+    // in on the state: taken in here, ahead of anything that draws from them,
+    // and this browser's old copies handed over once on the first load
+    seenSync(state);
+    seedTabsOnce(state);
+    seedSeenOnce(state);
+    // and the settings, which have a revision of their own: another window's
+    // arrangement is read when it moves, and used at the next tab switch or
+    // reload, as it was when the browser kept them
+    if (settingsStore.notice) settingsStore.notice(state.settingsRev);
+    // the new layout is the one setting taken at once, whichever window turned it
+    applyNewLayout();
+    const caretBefore = focusedCaretContext();
+    // a card this page has just put in the Bin stays out of the reading
+    binHide(state);
+    // a card this page is holding a click for is shown the way it was left, and
+    // this reading's own word for it is kept aside to go back to
+    holdFlags(state);
+    drawnAsked = asked;
+    if (timed && lastState){
+      // the timed refresh draws in slices between the page's frames, with the
+      // reading already the page's own, so a redraw asked for while it runs
+      // draws this reading and not the one before. a newer reading's draw
+      // that stopped this one does the rest after it, too
+      lastState = state;
+      if (!await applySliced(state) && lastState !== state) return;
+      // and what is left of the poll (the magic box, the reader's layout, the
+      // caret) in idle time of its own, apart from the draw's last slice
+      await drawIdle();
+    } else {
+      if (!lastState) build(state);
+      apply(state);
+      lastState = state;
+    }
+    magicSync();   // the card on screen's magic box, opened, changed or closed by its agent
+    P3_LANE = state.imagePanelLane || "";
+    // the mount map decides which lane's reader is on screen, so a change to the
+    // board's navigator lanes re-applies the layout to put a reader up or take one
+    // down. the first reading always changes it from nothing, which is what shows
+    // a configured reader at load without the reader revealing it by hand
+    const fileNavSigWas = Object.entries(FILENAV_MOUNTS).map(([l, m]) => l + ":" + m.box).join(",");
+    fileNavMounts(state.navigatorLanes);
+    if (Array.isArray(state.navigatorLanes)) restoreOwnNavigatorOnce();
+    const fileNavSigNow = Object.entries(FILENAV_MOUNTS).map(([l, m]) => l + ":" + m.box).join(",");
+    if (ownerReady && fileNavSigNow !== fileNavSigWas) applySavedLayout();
+    // the Spotify app id is machine-local and rides in on the state; when it
+    // first arrives, redraw the stub so a configured board drops the create
+    // prompt for the sign-in
+    const spotWas = SPOT_ID;
+    SPOT_ID = state.spotifyClientId || "";
+    if (SPOT_ID !== spotWas) spotResetStub();
+    const caretAfter = focusedCaretContext();
+    if (caretBefore && caretAfter && caretBefore.editor === caretAfter.editor &&
+        (caretBefore.left !== caretAfter.left || caretBefore.top !== caretAfter.top ||
+         caretBefore.width !== caretAfter.width || caretBefore.height !== caretAfter.height ||
+         caretBefore.font !== caretAfter.font)) queueFatCaret();
+  } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("render", e);
+  } finally {
+    // the first reading is drawn, or as much of it as would draw: a card that
+    // will not draw must not keep the rest of the board behind the globe
+    curtainDrawn();
+  }
+}
+
+// the card whose response control+s may scroll, or null. The small card,
+// an open picture, a panel, the worktree menu and the confirmation window each
+// hold the page's keys, and the response behind them is not what the reader is
+// looking at. It is asked again on every frame of the motion
+function boardResponseCard(){
+  const cls = document.body.classList;
+  const el = selectedId && els[selectedId];
+  if (!FOCUS || !boardKeysLive() || miniFocused || p3Zoom || !el ||
+      cls.contains("setopen") ||
+      el.wtmenu?.classList.contains("open")) return null;
+  return { id: selectedId, owner: activeOwner, el };
+}
+// the magic box in place of the card's response, while the owner has clicked
+// into it (#magicbox.held; a click on the card gives the keys back): its words
+// scroll by the same motion. The same guards as the response's apply, and the
+// motion stops the moment the box is not held or not showing. An agent's page
+// in its sealed frame is scrolled through the page itself, which does it when
+// asked (MagicBox.pageDoc) and says the keys typed in it, so the same motion
+// runs whether the keys were put in the box by control+option+right or by a
+// click in the page (magicPageKey). A picture and a website have nothing the
+// board can scroll, so they take the shared edge feedback
+function boardMagicHeld(){
+  return typeof MB === "object" && !!MB.el && MB.el.classList.contains("held");
+}
+// control+option+right and left move the keys between the card on screen and
+// its magic box. the box is the one in view with its card, on, and not hidden
+// for want of room or of its picture
+function boardMagicShown(){
+  return typeof MB === "object" && !!MB.el && MB.id !== null && MB.id === shownId &&
+    MB.el.classList.contains("on") && MB.el.style.visibility !== "hidden";
+}
+function boardMagicScrollCard(){
+  const card = boardResponseCard();
+  if (!card || !boardMagicHeld() || !MB.el.classList.contains("on") || MB.id === null) return null;
+  // an agent's page is scrolled through the page itself (magicView's pageScroller)
+  const page = MB.view.pageScroller();
+  if (page) return { id: "magic:" + MB.id, owner: card.owner, el: page };
+  if (!MB.scroller) MB.scroller = { replyview: MB.body, box: MB.el };
+  return { id: "magic:" + MB.id, owner: card.owner, el: MB.scroller };
+}
+// the card's response piped out beside it (pipeSync), in the card's place while
+// it holds the keys (pipeHold), by a click in it or the keys: its words scroll
+// by the same motion, with the same guards
+function pipeHeld(){
+  return typeof PIPE === "object" && !!PIPE.el && PIPE.el.classList.contains("on") && PIPE.el.classList.contains("held");
+}
+function pipeScrollCard(){
+  const card = boardResponseCard();
+  if (!card || !pipeHeld() || PIPE.id === null) return null;
+  return { id: "pipe:" + PIPE.id, owner: card.owner, el: PIPE.part };
+}
+// and while it is out with the keys still on the card, typing in its box, on
+// its title or on the card itself: it is the card's response, so its words
+// scroll by the same motion, pressed from the same places on the card and with
+// the same guards as the card's own copy (responseScrollSource), which stays
+// where it is. the card with its words in the place of the response is one
+// for as long as the card is, so a double tap stands on it
+function pipeScrollTyped(){
+  const card = boardResponseCard();
+  if (!card || typeof PIPE !== "object" || pipeHeld() || !pipeShown() || card.id !== PIPE.id) return null;
+  if (PIPE.typedFor !== card.el){
+    PIPE.typedFor = card.el;
+    PIPE.typed = Object.create(card.el, { replyview: { value: PIPE.body } });
+  }
+  return { id: "pipe:" + PIPE.id, owner: card.owner, el: PIPE.typed };
+}
+// a key typed in an agent's page, which the board never hears from a sealed
+// frame, as magicView hands it over (the page says it, MagicBox.pageDoc): the
+// same three the board's own listeners take for control+s, the chord that
+// starts the motion, the release that eases it off and any other key that ends it
+function magicPageKey(ev){
+  if (!FOCUS || !boardKeysLive()) return;
+  if (ev.type === "keyup") responseScrollKeyUp(ev);
+  else if (responseScrollChord(ev)) responseScrollKey(ev, boardMagicScrollCard);
+  else responseScrollOtherKey(ev);
+}
+// the boxes beside the card with work of their own: a button focused in one
+// (a file in the navigator, the player's, the small card's) keeps control+s,
+// where a button on the card or on the bars around it counts as the page
+keyPanels = "#magic1, #magic2, #magic3, #magic4, #goalbox";
+
+// whether control+shift+enter and control+r may move the card on screen: the page's
+// keys are the board's, and no panel, picture, menu or small card holds them.
+// unlike control+s there need be no card on screen to start from
+function boardMoveLive(){
+  const cls = document.body.classList;
+  return FOCUS && !!lastState && boardKeysLive() && !miniFocused && !p3Zoom && !draft &&
+    !cls.contains("setopen") &&
+    !(selectedId && els[selectedId]?.wtmenu?.classList.contains("open"));
+}
+
+// the large card's close from the done keys: the cross's own request, then the
+// cross's own hop to the next doing card, once the board has answered
+async function boardCloseCard(id){
+  const { order, section } = cardDeparture(lastState, id);
+  await fetch(closeCardUrl(id), { method: "POST" }).catch(() => {});
+  selectNextCard(id, order, section);
+  poll();
+}
+
+// the section keys' one path on the large card: a meta card moved the way its
+// own chip would move it, and done closed the way the cross closes it. the key
+// is cancelled even where the chip is faded, so a chord typed in the composer
+// never leaves a character behind. deferred hops, as the moon does, inside
+// setFlag
+function boardSectionMove(e, section){
+  if (miniFocused || !selectedId) return;
+  const b = lastState?.boxes.find(x => x.id === selectedId);
+  if (b?.bucket !== "meta") return;
+  e.preventDefault();
+  sectionKeyMove(selectedId, section, els[selectedId], boardCloseCard);
+}
+
+// the grid compass: arrow keys when not typing (Esc leaves the input), and
+// the quiet on-page arrows
+const boardShortcutTyping = cardShortcutEditing;
+const boardShortcutActions: ShortcutActions = {
+  navigate(e, shortcut){
+    e.preventDefault();
+    nav(shortcut.value, 0, { focus: true });
+  },
+  plainNavigate(e, shortcut){
+    if (boardShortcutTyping(e.target)) return;
+    e.preventDefault();
+    nav(shortcut.value, 0);
+  },
+  history(e, shortcut){
+    // typed in the small card, which has no older replies, the key is not the
+    // large card's
+    if (miniFocused && boardShortcutTyping(e.target)) return;
+    e.preventDefault();
+    histStep(selectedId, shortcut.value);
+  },
+  // control+option+up and down: the title, the response's caret and the typing
+  // box of the card on screen, top to bottom (cardPlace). a held key goes once
+  place(e, shortcut){
+    const card = !draft && boardResponseCard();
+    if (!card) return;
+    e.preventDefault();
+    if (!e.repeat) cardPlace(card.id, shortcut.value, el => el.ta.focus());
+  },
+  // control+option+right: into the card's magic box, from the card or from
+  // typing in its box; left: back out. with no box on screen, or left with the
+  // keys not in it, the key is not ours and goes on untouched. a held key goes once.
+  // with the card's response piped out beside it, the keys go to it and back
+  // on its own side first (pipeJump)
+  magicJump(e, shortcut){
+    if (draft || !boardResponseCard()) return;
+    if (pipeJump(e, shortcut.value)) return;
+    const held = boardMagicHeld();
+    if (shortcut.value < 0 ? !held : !boardMagicShown()) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    if (shortcut.value > 0){ if (!held) magicEnter(); }
+    else magicBack();
+  },
+  create(e){
+    e.preventDefault();
+    newCardHere();
+  },
+  // command+1 to 9: the projects in the pill's list, in its order
+  tab(e, shortcut){
+    if (!lastState) return;
+    const owners = LOCKED ? [LOCKED] : rowsOf(lastState);
+    const ow = owners[shortcut.value];
+    if (ow){ e.preventDefault(); closeProjMenu(); setTab(ow); }
+  },
+  // command+0: the house's click. the key is cancelled on the home page
+  // and in a typing box too, so it types nothing
+  home(e){
+    e.preventDefault();
+    if (!homeOpen) document.getElementById("homeico").click();
+  },
+  // the first Escape leaves the composer, or any field; the next one unselects
+  // the card, which stays on screen browsed. a key something else answered
+  // first, a menu, a picture or the settings page, never gets this far, and
+  // neither does one held down to repeat. the card has to be the one holding
+  // the keys, as control+s asks
+  escape(e){
+    if (boardShortcutTyping(e.target)) e.target.blur();
+    else if (!e.defaultPrevented && !e.repeat && boardResponseCard()) unselectShown();
+  },
+  // Enter selects the card on screen and puts the caret in its composer. a
+  // press on a button, a link or anything else that takes Enter is its own,
+  // and a new tab choosing its folder has no card on screen to select
+  enter(e){
+    if (draft || boardShortcutTyping(e.target) || !boardResponseCard()) return;
+    if (e.target.closest?.("button, a, select, summary, [role], [tabindex]")) return;
+    e.preventDefault();
+    chooseShown();
+    els[selectedId].ta.focus({ preventScroll: true });
+  },
+  unfold(e){
+    if (!miniFocused) unfoldSelected(e, selectedId, selectedId && els[selectedId]);
+  },
+  // control+shift+w and s: the top and bottom message bubbles of the card on
+  // screen, as a click on the bubble's arrow. the card has to be the one
+  // holding the keys, as control+s asks
+  bubble(e, shortcut){
+    const card = !draft && boardResponseCard();
+    if (card) answeredKey(e, card.el, shortcut.value);
+  },
+  // control+shift+enter outside a composer: the move a double Enter's second press
+  // makes. a field that is not a composer keeps the key, and a button does not
+  // take it as a press. a field the key itself took off the page, as the goal
+  // editor does when it saves, keeps nothing
+  advance(e){
+    if (!boardMoveLive() || (e.target?.isConnected !== false && boardShortcutTyping(e.target))) return;
+    e.preventDefault();
+    if (!e.repeat) boardAdvance(selectedId);
+  },
+  // control+r, typing or not, shows a random card from the list on screen,
+  // browsed as the arrow keys leave it. the key is the board's whether or not
+  // a card is left to go to, and a held key goes once
+  random(e){
+    if (!boardMoveLive()) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    const id = pickRandomCard(viewPool(lastState).filter(b => els[b.id]), selectedId);
+    if (id) browse(id);
+  },
+  sectionChord(e, shortcut){
+    const el = selectedId && els[selectedId];
+    if (!el || !sectionChordSource(e.target, el)) return;
+    boardSectionMove(e, shortcut.value);
+  },
+  sectionKey(e, shortcut){
+    if (boardShortcutTyping(e.target)) return;
+    boardSectionMove(e, shortcut.value);
+  },
+  // control+shift+' and ; choose the next or previous section as a tap on its
+  // name does. They stop at Doing and Done, and come from where the section
+  // chords may come from. With the list put away its names are not there to
+  // tap, and a picture or a new tab's folder choice holds the keys, so they
+  // leave the key alone
+  drawerSection(e, shortcut){
+    const list = document.getElementById("tickets");
+    if (!list || list.classList.contains("region-off") || draft || p3Zoom) return;
+    if (!sectionChordSource(e.target, selectedId && els[selectedId])) return;
+    e.preventDefault();
+    const to = adjacentTicketView(curView(), shortcut.value);
+    if (to) setView(to);
+  },
+  responseScroll(e){
+    responseScrollKey(e, pipeHeld() ? pipeScrollCard : boardMagicHeld() ? boardMagicScrollCard :
+      pipeScrollTyped() ? pipeScrollTyped : boardResponseCard);
+  },
+};
+
+// Home, a blank page and a new tab choosing its folder have no card for the
+// board's other commands, but the tab keys are the bar's and work on all three.
+// The settings page, the page menus and the confirmation window keep even those
+const boardTabKeys = {
+  tab(e, shortcut){
+    if (!pageWarn && !pageMenu && !setOpen) boardShortcutActions.tab(e, shortcut);
+  },
+  home(e, shortcut){
+    if (!pageWarn && !pageMenu && !setOpen) boardShortcutActions.home(e, shortcut);
+  },
+};
+
+addEventListener("keydown", e => {
+  if (!FOCUS) return;
+  // the board's commands belong to the board: Home, a blank page and the new
+  // project page have no cards for them to walk, close or create on, and while
+  // the confirmation window is up the keys are its own
+  if (!boardKeysLive()){ dispatchCardShortcut(e, boardTabKeys); return; }
+  dispatchCardShortcut(e, boardShortcutActions);
+});
+// Tab with the focus nowhere, or on a button outside the card, goes to the text box of
+// the card on screen (cardTabAway), whenever that card holds the board's keys: after a
+// load, a click on the answer, on bare card or on a ticket, with Home just left, and
+// after a menu has shut and handed the focus back to its button
+addEventListener("keydown", e => {
+  if (e.key !== "Tab" || !FOCUS || draft || !boardResponseCard()) return;
+  cardTabAway(e, selectedId, el => el.ta.focus());
+});
+// releases, other keys, a lost window and a hidden page stop the response
+// scroll whatever holds the board's keys
+listenResponseScroll();
+// each button, and control+shift+' and ;, write the view of the project being
+// looked at, and nothing else: another project keeps whatever view was chosen
+// for it, and one that has never been given a view opens on doing
+function setView(v){
+  if (!setTicketViewOf(activeOwner, v)) return;
+  chooseTicketNames(v);
+  cancelAutoNext();
+  paintViewTabs();
+  // the render keeps the sheet where it is (tikTravelIntent), then the travel
+  // animates it from its live position to the chosen section, across any middle
+  tikTravelIntent = v;
+  if (lastState) apply(lastState);
+  tikTravelIntent = null;
+  moveTicketSheet(v, true);
+  // a pointer resting on a ticket gets its can once the sheet is still
+  tikSheetAnim?.addEventListener("finish", binCanFollow);
+}
+{
+  document.getElementById("tv-todo").addEventListener("click", () => setView("todo"));
+  document.getElementById("tv-docked").addEventListener("click", () => setView("docked"));
+  document.getElementById("tik-page-back").addEventListener("click", () => slideTicketNames(0));
+  document.getElementById("tik-page").addEventListener("click", () => slideTicketNames(1));
+  document.getElementById("tv-deferred").addEventListener("click", () => setView("deferred"));
+  document.getElementById("tv-done").addEventListener("click", () => setView("done"));
+  // press feedback, 20260922: every name, selected or not, takes .pressed
+  // while a pointer (mouse, pen or touch) or Enter/Space holds it, and the
+  // stylesheet eases a modest inset shade in over 80ms and back out over 160ms.
+  // .pressed holds for at least the 80ms press-in, so a quick tap still shows the
+  // dip before it rises. selection stays with the click handlers above. the two
+  // arrows beside the names take it the same way, on their square, and so
+  // does the new-card plus under the list
+  const PRESS_MIN = 80;
+  for (const name of document.querySelectorAll<HTMLElement>("#tikhead .tvb, #tikhead .tik-page, #tiknew")){
+    let since = 0, timer = 0;
+    const press = () => {
+      clearTimeout(timer);
+      since = performance.now();
+      name.classList.add("pressed");
+    };
+    const release = () => {
+      if (!name.classList.contains("pressed")) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => name.classList.remove("pressed"), Math.max(0, since + PRESS_MIN - performance.now()));
+    };
+    name.addEventListener("pointerdown", press);
+    for (const type of ["pointerup", "pointercancel", "pointerleave", "blur"]) name.addEventListener(type, release);
+    name.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && !e.repeat) press(); });
+    name.addEventListener("keyup", e => { if (e.key === "Enter" || e.key === " ") release(); });
+  }
+}
+document.getElementById("nleft").addEventListener("click", () => nav(-1, 0));
+document.getElementById("nright").addEventListener("click", () => nav(1, 0));
+document.getElementById("nup").addEventListener("click", () => nav(0, -1));
+document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
+
+{
+  const pick = document.getElementById<HTMLInputElement>("bgpick");
+  const saved = settingsStore.getItem("bgcolor") || globalThis.BOARD_BGCOLOR_DEFAULT;
+  if (saved){ document.body.style.setProperty("--paper", saved); pick.value = saved; }
+  pick.addEventListener("input", () => {
+    document.body.style.setProperty("--paper", pick.value);
+    settingsStore.setItem("bgcolor", pick.value);
+  });
+}
+// resizable outline: drag the grip, clamped, remembered
+{
+  const clamp = w => Math.max(170, Math.min(420, w));
+  const saved = parseInt(settingsStore.getItem("tocw") || "", 10);
+  if (saved) document.documentElement.style.setProperty("--tocw", clamp(saved) + "px");
+  const grip = document.getElementById("tocgrip");
+  grip.addEventListener("mousedown", e => {
+    e.preventDefault();
+    grip.classList.add("drag"); document.body.classList.add("resizing");
+    const move = ev => {
+      const w = clamp(ev.clientX);
+      document.documentElement.style.setProperty("--tocw", w + "px");
+    };
+    const up = () => {
+      grip.classList.remove("drag"); document.body.classList.remove("resizing");
+      settingsStore.setItem("tocw", parseInt(getComputedStyle(document.documentElement).getPropertyValue("--tocw"), 10));
+      removeEventListener("mousemove", move); removeEventListener("mouseup", up);
+    };
+    addEventListener("mousemove", move); addEventListener("mouseup", up);
+  });
+}
+
+tickClock();
+setInterval(tickClock, 1000);
+
+// scale the fixed 1440x900 stage to the largest that fits, centered
+// the stage is a fixed 1440x900 design. these hold the transform actually on
+// the stage right now, so the drag, resize and overlay math can turn screen
+// pixels back into stage coordinates while the stage is scaled below 1:1.
+const STAGE_W = 1440, STAGE_H = 900, STAGE_BAR = 41;
+// Leave room between fitted content, including its soft shadows, and the rounded
+// app frame instead of seating the lowest region directly on the frame line.
+const FRAME_CLEAR = 16;
+let stageScale = 1, stageTx = 0, stageTy = 0;
+let respMode = "wide";
+let phoneWanted = false;
+let lastFitW = null;   // innerWidth at the last fit; a height-only resize keeps it
+// the arrangeable regions, by id, used to measure how far the visible board
+// actually reaches so the fit shrinks only as much as real content needs
+const FIT_REGIONS = ["main", "clockbox", "rail", "tickets", "magic1", "magic2",
+  "magic3", "magic4", "goalbox"];
+// the two-pane split: the left plus middle group (time, tickets, player and the
+// conversation) always shows; the right group only appears when the window is
+// wide enough or by panning to it
+const LEFT_MID_REGIONS = ["main", "clockbox", "rail", "tickets", "magic1"];
+const RIGHT_REGIONS = ["magic2", "magic3", "magic4", "goalbox"];
+// below this fit scale the whole board is no longer comfortably readable, so a
+// narrower layout takes over. A small hysteresis band keeps the mode from
+// flapping while the corner is dragged across the threshold.
+const WIDE_FLOOR = 0.8, MODE_HYST = 0.04;
+// the far right and foot of a set of visible regions, in stage-local design
+// pixels. Hidden regions (visibility:hidden via region-off) and display:none
+// regions do not count, so a board with no right column fits without their empty
+// space, and a region a user dragged past the nominal canvas is still measured
+// so it is not clipped. getBoundingClientRect is scaled, so divide by the scale
+// on the stage right now to get design pixels.
+function contentBounds(ids){
+  const stage = document.getElementById("stage");
+  const sr = stage.getBoundingClientRect();
+  const S = stageScale || 1;
+  let right = 1, bottom = 1, any = false;
+  for (const id of (ids || FIT_REGIONS)){
+    const el = id === "main" ? document.querySelector("main") : document.getElementById(id);
+    // region-off is the per-tab hide. Do NOT test computed visibility: the stage
+    // is visibility:hidden with a transition until layout-ready, and a region
+    // read mid-transition would look hidden and drop out of the measurement even
+    // though it keeps its layout box. display:none regions have a zero-size box
+    // and fall out through the size check below.
+    if (!el || el.classList.contains("region-off")) continue;
+    if (getComputedStyle(el).display === "none") continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    any = true;
+    right = Math.max(right, (r.right - sr.x) / S);
+    bottom = Math.max(bottom, (r.bottom - sr.y) / S);
+  }
+  return { right, bottom, any };
+}
+
+// the inner edges the board must stay within, in screen pixels: the rounded app
+// frame's own inner box (its border box less its border) pulled in by FRAME_CLEAR
+// on the sides and bottom. The frame is fixed and inset from the window, so the
+// window edges alone are the wrong bound: fitting to them lets the lowest region
+// land on the window edge, past the frame line. When the frame is not measurable
+// (before layout, or off the board) the window edges are the safe fallback.
+function frameLimits(){
+  const frame = document.getElementById("appframe");
+  let left = 0, right = innerWidth, bottom = innerHeight;
+  if (frame){
+    const fr = frame.getBoundingClientRect();
+    if (fr.width > 1 && fr.height > 1){
+      const cs = getComputedStyle(frame);
+      const bL = parseFloat(cs.borderLeftWidth) || 0;
+      const bR = parseFloat(cs.borderRightWidth) || 0;
+      const bB = parseFloat(cs.borderBottomWidth) || 0;
+      left = fr.left + bL + FRAME_CLEAR;
+      right = fr.right - bR - FRAME_CLEAR;
+      bottom = fr.bottom - bB - FRAME_CLEAR;
+    }
+  }
+  return { left, right, bottom };
+}
+
+// per project, which pane the two-pane view is showing. It is deliberately kept
+// apart from the saved layout keys: it is a view offset, not an arrangement, so
+// it never rewrites where a region lives.
+function paneKey(){ return "pane." + activeOwner; }
+function getPane(){ return localStorage.getItem(paneKey()) === "1" ? 1 : 0; }
+function setPane(p){
+  if (p) localStorage.setItem(paneKey(), "1"); else localStorage.removeItem(paneKey());
+  document.body.classList.add("resp-panning");   // slide, do not jump, on a toggle
+  clearTimeout(setPane._t);
+  setPane._t = setTimeout(() => document.body.classList.remove("resp-panning"), 320);
+  fitStage();
+}
+let respHasRight = false;
+
+function fitStage(){
+  if (!FOCUS) return;
+  const stage = document.getElementById("stage");
+  if (!stage) return;
+  if (document.body.classList.contains("newlayout")){ fitNewLayout(stage); return; }
+  // fit inside the rounded app frame, not the raw window: the frame is inset from
+  // every edge, so a region fitted to the window bottom lands past the frame line.
+  const lim = frameLimits();
+  const availH = lim.bottom - STAGE_BAR;   // room from the stage top to the frame's inner foot
+  const availW = lim.right - lim.left;     // room across the frame's inner width
+  // measure the real content extent with the card's foot-clearance clamp lifted,
+  // so the clamp seatPagePill applies afterwards can never feed back into the
+  // scale. The card is the one region whose box seatPagePill shortens.
+  const card = document.querySelector("main");
+  const savedMax = card ? card.style.maxHeight : "";
+  if (card) card.style.maxHeight = "";
+  const all = contentBounds(FIT_REGIONS);
+  const leftMid = contentBounds(LEFT_MID_REGIONS);
+  const rightGrp = contentBounds(RIGHT_REGIONS);
+  if (card) card.style.maxHeight = savedMax;
+  // a visible right region actually reaches past the left plus middle group; only
+  // then is there something to pan to and an arrow to offer
+  respHasRight = rightGrp.any && rightGrp.right > leftMid.right + 8;
+
+  const heightScale = Math.min(1, availH / all.bottom);
+  const prev = respMode;
+  // The existing wide/two-pane fit remains the Mac's layout. The live phone
+  // document covers it when the same portrait thresholds are crossed.
+  const phone = MacPhoneView.portrait(innerWidth, innerHeight, leftMid.right, phoneWanted);
+  phoneWanted = phone;
+  window.macPhoneHost?.request(phone);
+  const wideW = all.right * (WIDE_FLOOR + (prev === "wide" ? -MODE_HYST : MODE_HYST));
+  respMode = respHasRight && innerWidth < wideW ? "twopane" : "wide";
+  document.body.dataset.respMode = respMode;
+
+  let scale, tx, ty;
+  if (respMode === "twopane"){
+    // near 6:5: keep the left plus middle group readable at a height-based scale
+    // and expose a window over the same stage; the arrow pans it left or right.
+    // Positions are never touched; this is purely a view transform.
+    scale = Math.min(1, innerWidth / leftMid.right, heightScale);
+    ty = Math.max(0, Math.min((availH - STAGE_H * scale) / 2, availH - all.bottom * scale));
+    const pane = respHasRight ? getPane() : 0;
+    // pane 0 shows the left plus middle from the left edge; pane 1 pans left so
+    // the true right edge of the board sits at the window's right edge, which
+    // keeps the conversation in the middle visible in both panes.
+    tx = pane === 1 ? Math.min(0, innerWidth - all.right * scale) : 0;
+  } else {
+    // wide landscape: one uniform scale that fits the whole visible board inside
+    // the usable window, never enlarged past 1:1. Fitting the actual content, not
+    // the nominal 900px canvas, keeps a 1440x900 window at full size while still
+    // showing every region after leaving fullscreen instead of clipping the foot.
+    scale = Math.min(1, availW / all.right, availH / all.bottom);
+    // center the whole 1440x900 canvas in the window (the frame is centered in the
+    // window too), so a normal board does not shift sideways. availH reserves the
+    // frame's inner bottom and the right edge is clamped to the frame too. Keep
+    // the original zero translation floor so already-fitting content retains its
+    // horizontal position instead of shifting by the frame inset.
+    tx = Math.max(0, Math.min((innerWidth - STAGE_W * scale) / 2, lim.right - all.right * scale));
+    ty = Math.max(0, Math.min((availH - STAGE_H * scale) / 2, availH - all.bottom * scale));
+  }
+  stageScale = scale; stageTx = tx; stageTy = ty;
+  stage.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  lastFitW = innerWidth;
+  // slide the window-wide star field so its phase matches the stage's origin,
+  // half a step back so its stars land on the steps (the star field's rule)
+  document.body.style.backgroundPosition =
+    `calc(${tx}px - var(--step) / 2) calc(${STAGE_BAR + ty}px - var(--step) / 2)`;
+  applyRespNav();   // show or hide the pan arrow for the current mode and pane
+  seatPagePill();   // the stage's foot has moved, and the pill sits against it
+  magicSync();      // and the card's magic box follows the card, or goes in the phone view
+}
+
+// ---- the new layout ----------------------------------------------------------
+// the three boxes as the owner sized them, each as percent of the window, its
+// outer edges: the card, the ticket list's holder and the typing box. their
+// places are rough. the fit keeps their sizes and the gaps between them, puts
+// the list's centre line on the typing box's, and then moves the three as one
+// so the smallest rectangle round them stands in the middle of the window
+const NEW_LAYOUT = {
+  card:     { left: 18,   top: 12, width: 31, height: 77 },
+  list:     { left: 54.5, top: 9,  width: 24, height: 52 },
+  composer: { left: 52.5, top: 66, width: 28, height: 25 },
+};
+// the stage's scale there: full size in a window this big, and in proportion
+// in any other, smaller or larger, so what is inside the boxes keeps its size
+// against the boxes. the window the layout was tuned in, 1512 by 949, draws it
+// at .94
+const NEW_LAYOUT_FULL = { w: 1605, h: 1010 };
+// the regions the new layout shows; every other one is put away while it is on
+const NEW_LAYOUT_REGIONS = new Set(["main", "tickets"]);
+let newLayoutFitH = null;   // innerHeight at the new layout's last fit
+function fitNewLayout(stage){
+  const W = innerWidth, H = innerHeight;
+  // the card and the ticket list and nothing else. the regions' own hides,
+  // places and sizes stay as this tab keeps them, for the other layout
+  // (applySavedLayout puts them back, and this takes them off again after it)
+  for (const id of FIT_REGIONS){
+    const el = id === "main" ? document.querySelector("main") : document.getElementById(id);
+    if (el) el.classList.toggle("region-off", !NEW_LAYOUT_REGIONS.has(id));
+  }
+  // the phone view takes a narrow window over as it does for the other layout
+  const phone = MacPhoneView.portrait(W, H, contentBounds(LEFT_MID_REGIONS).right, phoneWanted);
+  phoneWanted = phone;
+  window.macPhoneHost?.request(phone);
+  respMode = "wide";
+  respHasRight = false;
+  document.body.dataset.respMode = respMode;
+  const card = document.querySelector("main"), list = document.getElementById("tickets");
+  const head = document.getElementById("tikhead");
+  const bar = document.querySelector(".bar");
+  const num = v => parseFloat(v) || 0;
+  // every measure below is in the stage's pixels at the scale k0, counted from
+  // the window's top left corner
+  const k0 = Math.min(W / NEW_LAYOUT_FULL.w, H / NEW_LAYOUT_FULL.h);
+  const box = r => ({ x: r.left / 100 * W / k0, y: r.top / 100 * H / k0,
+                      w: r.width / 100 * W / k0, h: r.height / 100 * H / k0 });
+  const c = box(NEW_LAYOUT.card), l = box(NEW_LAYOUT.list), m = box(NEW_LAYOUT.composer);
+  // the list's names and rows stand in from its holder by the holder's own
+  // insets, the two not quite equal, so the line through the middle of what
+  // shows is the one put on the typing box's
+  const hs = head ? getComputedStyle(head) : null;
+  const inL = hs ? num(hs.marginLeft) : 0, inR = hs ? num(hs.marginRight) : 0;
+  l.x = m.x + m.w / 2 - (l.w + inL - inR) / 2;
+  const seen = [c, { x: l.x + inL, y: l.y, w: l.w - inL - inR, h: l.h }, m];
+  const left = Math.min(...seen.map(b => b.x)), right = Math.max(...seen.map(b => b.x + b.w));
+  const top = Math.min(...seen.map(b => b.y)), bottom = Math.max(...seen.map(b => b.y + b.h));
+  const midX = (left + right) / 2, midY = (top + bottom) / 2;
+  // centred, the group's top would only reach under the bar in a very short
+  // window. there the whole group is drawn smaller about the window's middle,
+  // so it still stands centred and clear of the bar
+  const barFoot = bar ? bar.getBoundingClientRect().bottom : STAGE_BAR;
+  const half = (bottom - top) * k0 / 2;
+  const k = k0 * Math.min(1, Math.max(0.1, (H / 2 - barFoot) / half));
+  // a point of the group, in the stage's own pixels: the stage stands at the
+  // window's left edge and under the bar (#stage), drawn at k
+  const sx = x => W / 2 / k + (x - midX);
+  const sy = y => (H / 2 - STAGE_BAR) / k + (y - midY);
+  const put = (el, b) => {
+    el.style.left = sx(b.x) + "px"; el.style.top = sy(b.y) + "px";
+    el.style.width = b.w + "px"; el.style.height = b.h + "px";
+  };
+  put(card, c);
+  put(list, l);
+  // the typing box is the card's own row, laid on the stage from inside the
+  // card (.composebox), so its place is handed down rather than written on it
+  stage.style.setProperty("--nl-x", sx(m.x) + "px");
+  stage.style.setProperty("--nl-y", sy(m.y) + "px");
+  stage.style.setProperty("--nl-w", m.w + "px");
+  stage.style.setProperty("--nl-h", m.h + "px");
+  stageScale = k; stageTx = 0; stageTy = 0;
+  stage.style.transform = `translate(0px, 0px) scale(${k})`;
+  lastFitW = W;
+  newLayoutFitH = H;
+  document.body.style.backgroundPosition =
+    `calc(0px - var(--step) / 2) calc(${STAGE_BAR}px - var(--step) / 2)`;
+  applyRespNav();
+  seatPagePill();
+  magicSync();
+}
+
+// the edge arrow that pans between the two panes. It only exists when the mode
+// is two-pane and a visible right region lies beyond the first pane; if the
+// right side is hidden or moved into the first pane, the arrow and any stale
+// pane state go away.
+const respNav = document.createElement("button");
+respNav.id = "respnav";
+respNav.type = "button";
+respNav.setAttribute("aria-label", "show the other side of the board");
+respNav.addEventListener("click", () => setPane(getPane() ? 0 : 1));
+if (document.body) document.body.appendChild(respNav);
+function applyRespNav(){
+  const show = FOCUS && respMode === "twopane" && respHasRight;
+  if (!show){
+    respNav.style.display = "none";
+    // a pane that can no longer be reached must not stick around as saved state
+    if (!respHasRight && localStorage.getItem(paneKey())) localStorage.removeItem(paneKey());
+    return;
+  }
+  const pane = getPane();
+  respNav.style.display = "";
+  respNav.classList.toggle("toright", pane === 0);
+  respNav.classList.toggle("toleft", pane === 1);
+  respNav.textContent = pane === 0 ? "›" : "‹";   // › or ‹
+  respNav.dataset.tip = pane === 0 ? "Right Side" : "Left Side";
+}
+
+// The board fits on load, on entering focus, and whenever the WIDTH changes or
+// the window enters or leaves fullscreen. A height-only resize is frozen on
+// purpose: the user asked that nothing move or rescale when the window is only
+// made shorter, even if that clips the board's foot, because Chrome cannot be
+// stopped from shrinking the window and reacting to every height change looks
+// worse than a stable board.
+// A detected native fullscreen transition arms a short SETTLING window. Native
+// macOS fullscreen animates the window to its final size over several frames,
+// and the (display-mode: fullscreen) flip fires MID-animation, so a single fit
+// on that flip lands on an intermediate height; the later final-height resize
+// arrives at the SAME width (enter from a maximized window, or leave back to
+// one, only changes height) and the width freeze below would drop it, leaving
+// the board fitted to the wrong size until a reload or a width change (this
+// exact ordering, dm-change at an intermediate height then a same-width resize
+// to the final height, was captured on the real window). While the settle is
+// armed, resizes refit even at constant width, and it stays armed until the size
+// has stopped changing for FS_SETTLE_QUIET_MS or the FS_SETTLE_MAX_MS hard cap,
+// then does one final authoritative fit and disarms. It is armed ONLY by a real
+// fullscreen transition, so an ordinary vertical drag never triggers it and the
+// height-only freeze still holds.
+// FS_SETTLE_QUIET_MS is a bounded heuristic: a stretch with no size change is
+// TREATED as the transition having settled. It does not read the OS animation
+// clock, so the hard cap below is the real guarantee that the settle always ends.
+const FS_SETTLE_QUIET_MS = 160;   // no size change for this long => treat as settled
+const FS_SETTLE_MAX_MS = 1200;    // absolute upper bound on one transition's settling
+let fsSettling = false;
+let fsQuietTimer = 0, fsCapTimer = 0;
+function fsSettleDisarm(){
+  if (!fsSettling) return;
+  fsSettling = false;
+  clearTimeout(fsQuietTimer); clearTimeout(fsCapTimer);
+  fitStage();   // final fit at the settled size
+}
+function fsSettleBumpQuiet(){
+  clearTimeout(fsQuietTimer);
+  fsQuietTimer = setTimeout(fsSettleDisarm, FS_SETTLE_QUIET_MS);
+}
+function fsSettleArm(){
+  if (!fsSettling){
+    fsSettling = true;
+    clearTimeout(fsCapTimer);
+    fsCapTimer = setTimeout(fsSettleDisarm, FS_SETTLE_MAX_MS);
+  }
+  fsSettleBumpQuiet();
+  fitStage();   // fit to the current (possibly intermediate) size right away
+}
+function onViewportResize(){
+  if (!FOCUS) return;
+  // while a fullscreen transition is settling, follow the animating size past
+  // the width freeze so the FINAL height is the one the board fits to
+  if (fsSettling){ fitStage(); fsSettleBumpQuiet(); return; }
+  // A height-only drag keeps landscape geometry, but may cross the phone's
+  // aspect boundary. Its hidden landscape boxes remain measurable.
+  const phone = MacPhoneView.portrait(innerWidth, innerHeight,
+    contentBounds(LEFT_MID_REGIONS).right, phoneWanted);
+  if (phone !== phoneWanted) { phoneWanted = phone; window.macPhoneHost?.request(phone); }
+  if (lastFitW !== null && innerWidth === lastFitW) return;   // landscape height-only: freeze
+  fitStage();
+}
+addEventListener("resize", onViewportResize);
+// Leaving native macOS fullscreen does not fire fullscreenchange and leaves
+// document.fullscreenElement null, and it can return to a window of the SAME
+// width (only the height drops), so the width-keyed resize above would freeze
+// and the foot would stay clipped. Chrome does flip the (display-mode:
+// fullscreen) media feature on native macOS fullscreen and fires its change
+// event on both enter and exit, so this arms the settle on that transition even
+// when the width does not change. It only fires on a real fullscreen transition,
+// never on a manual vertical drag, so the height-only freeze is preserved.
+try {
+  const fsq = matchMedia("(display-mode: fullscreen)");
+  const onFs = () => fsSettleArm();
+  if (fsq.addEventListener) fsq.addEventListener("change", onFs);
+  else if (fsq.addListener) fsq.addListener(onFs);
+} catch (e) {}
+// the new layout stands in the middle of the window, so it follows the
+// window's height as well: the freeze above on a resize that only changes the
+// height is the other layout's. a resize that changed the width has already
+// been fitted by the time this hears it
+addEventListener("resize", () => {
+  if (FOCUS && document.body.classList.contains("newlayout") && innerHeight !== newLayoutFitH) fitStage();
+});
+
+// the copy button on fenced blocks: one click puts the block's text on the
+// clipboard; the icon is the standard two-sheets copy glyph, drawn inline
+const COPY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+const COPIED_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 10 18.5 20 6"/></svg>';
+document.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+  const b = e.target.closest?.(".copybtn");
+  if (!b) return;
+  e.stopPropagation();
+  const code = b.parentElement.querySelector("code");
+  navigator.clipboard.writeText(code ? code.textContent : "").then(() => {
+    b.innerHTML = COPIED_ICON;
+    setTimeout(() => { b.innerHTML = COPY_ICON; }, 1200);
+  }).catch(() => {});
+});
+fitStage();
+
+// every region on the canvas moves: hold Option and drag; positions snap to
+// the star lines and persist per project. a step is half the drawing's star
+// pitch, for finer sizes, so the lines are the drawing's own and one halfway
+// between each two. they are whole steps counted from the first, a step in
+// from the edge, as the old lines were counted, so a place saved on an old
+// line comes back as the very same number
+const GRID = 1440 * 0.008 / 2;     // one step on the stage, half the star pitch
+const onStar = v => Math.round((v - GRID) / GRID) * GRID + GRID;   // nearest star line
+const REGION_SEL = "main, #clockbox, #rail, #tickets, #magic1, #magic2, #magic3, #magic4, #goalbox";
+function regionId(el){ return el.tagName === "MAIN" ? "main" : el.id; }
+// each tab keeps its own layout, and a tab that has never been arranged at all
+// starts from the facilitator tab's; the first drag or resize inside a tab
+// writes that tab's own key and it stops inheriting, so tabs stay independent.
+// the inheriting is all or nothing on purpose: mixing one tab's saved size with
+// another tab's saved position puts boxes on top of each other
+function layoutSource(){
+  if (!dragEnabled) return null;
+  for (const el of document.querySelectorAll(REGION_SEL)){
+    const id = regionId(el);
+    if (settingsStore.getItem("pos." + activeOwner + "." + id) ||
+        settingsStore.getItem("size." + activeOwner + "." + id)) return activeOwner;
+  }
+  return "facilitator";
+}
+// the top right region changed hands: the to-do box became magic box 2, and the
+// old magic box 2 became magic box 3. saved layouts are keyed by region id, so
+// the stored keys are renamed once to match, or both boxes land in the wrong
+// place for anyone who had arranged them
+const MAGIC_RENAME = "magicrename.1";
+function renameMagicLayouts(){
+  if (!dragEnabled || settingsStore.getItem(MAGIC_RENAME)) return;
+  settingsStore.setItem(MAGIC_RENAME, "1");
+  const move = (from, to) => {
+    const hits = [];
+    for (let i = 0; i < settingsStore.length; i++){
+      const k = settingsStore.key(i);
+      const m = k && new RegExp("^(pos|size)\\.(.+)\\." + from + "$").exec(k);
+      if (m) hits.push([k, m[1] + "." + m[2] + "." + to]);
+    }
+    for (const [oldK, newK] of hits){
+      const v = settingsStore.getItem(oldK);
+      settingsStore.removeItem(oldK);
+      if (v !== null) settingsStore.setItem(newK, v);
+    }
+  };
+  move("magic2", "magic3");   // has to run before the next line
+  move("todobox", "magic2");
+}
+
+// one time, on the first load after this shipped: every tab that was already
+// arranged gets the facilitator tab's layout copied into its own keys, so all
+// the tabs start out matching. tabs still save their own layout after this, so
+// they stay independent. the old values are kept under layoutbak. in case the
+// copy is not wanted
+const LAYOUT_SYNC = "layoutsync.1";
+// Capture this before syncLayoutsOnce writes its first-run key below. Browsers
+// that already used this board keep their current visible regions; new lanes
+// opened after this change use the smaller default.
+const HAD_LEGACY_LAYOUT = !!settingsStore.getItem(LAYOUT_SYNC);
+function syncLayoutsOnce(){
+  if (!dragEnabled || settingsStore.getItem(LAYOUT_SYNC)) return;
+  settingsStore.setItem(LAYOUT_SYNC, "1");
+  settingsStore.setItem(VISIBILITY_MIGRATION, "1");
+  settingsStore.setItem(PLAYER_VISIBILITY_MIGRATION, "1");
+  const lanes = new Set();
+  for (let i = 0; i < settingsStore.length; i++){
+    const m = /^(?:pos|size)\.([^.]+)\./.exec(settingsStore.key(i) || "");
+    if (m && m[1] !== "facilitator") lanes.add(m[1]);
+  }
+  for (const lane of lanes){
+    for (const el of document.querySelectorAll(REGION_SEL)){
+      const id = regionId(el);
+      for (const kind of ["pos", "size"]){
+        const mine = kind + "." + lane + "." + id;
+        const old = settingsStore.getItem(mine);
+        if (old !== null) settingsStore.setItem("layoutbak." + mine, old);
+        const src = settingsStore.getItem(kind + ".facilitator." + id);
+        if (src !== null) settingsStore.setItem(mine, src);
+        else settingsStore.removeItem(mine);
+      }
+    }
+  }
+}
+// the panel tab had its goal box and its goal rail taken off in the
+// stylesheet, before the cross existed. that goes into the same store the cross
+// writes, so the cross can put them back like anything else
+const HIDE_SEED = "hideseed.1";
+function seedHiddenOnce(){
+  if (settingsStore.getItem(HIDE_SEED)) return;
+  if (!P3_LANE) return;
+  settingsStore.setItem(HIDE_SEED, "1");
+  settingsStore.setItem("hide." + P3_LANE + ".goalbox", "1");
+  settingsStore.setItem("hide." + P3_LANE + ".rail", "1");
+}
+
+const DEFAULT_HIDDEN_REGIONS = new Set(["rail", "magic1", "magic2", "magic3", "magic4", "goalbox"]);
+const VISIBILITY_MIGRATION = "layoutvisibility.1";
+// magic box 1 joined the default-hidden set after the pass above had already run
+// in browsers that were using the board, so it gets a pass of its own
+const PLAYER_VISIBILITY_MIGRATION = "layoutvisibility.2";
+function hadLegacyVisibility(owner){
+  // the open tab, the ticket view and the view page are this window's own and
+  // stay in its storage; the places, sizes and hides are the board's
+  if (owner === "facilitator" || localStorage.getItem("activeproj") === owner ||
+      localStorage.getItem("tikview." + owner) || localStorage.getItem("activepage." + owner))
+    return true;
+  for (const id of ["main", "clockbox", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"]){
+    if (["pos", "size", "hide"].some(kind => settingsStore.getItem(kind + "." + owner + "." + id)))
+      return true;
+  }
+  return false;
+}
+function migrateLegacyVisibility(){
+  if (settingsStore.getItem(VISIBILITY_MIGRATION)) return;
+  if (HAD_LEGACY_LAYOUT){
+    for (const owner of validActiveOwnerIds){
+      if (!hadLegacyVisibility(owner)) continue;
+      for (const id of DEFAULT_HIDDEN_REGIONS){
+        if (!settingsStore.getItem("hide." + owner + "." + id))
+          settingsStore.setItem("show." + owner + "." + id, "1");
+      }
+    }
+  }
+  settingsStore.setItem(VISIBILITY_MIGRATION, "1");
+}
+// a tab that was already showing magic box 1 keeps showing it. only a show key is
+// added, and only where the tab has neither a hide nor a show for the box; saved
+// places, sizes and hides are never read or written here
+function migratePlayerVisibility(){
+  if (settingsStore.getItem(PLAYER_VISIBILITY_MIGRATION)) return;
+  if (HAD_LEGACY_LAYOUT){
+    for (const owner of validActiveOwnerIds){
+      if (!hadLegacyVisibility(owner)) continue;
+      if (!settingsStore.getItem("hide." + owner + ".magic1") &&
+          !settingsStore.getItem("show." + owner + ".magic1"))
+        settingsStore.setItem("show." + owner + ".magic1", "1");
+    }
+  }
+  settingsStore.setItem(PLAYER_VISIBILITY_MIGRATION, "1");
+}
+// once per browser, a file navigator box put away on the board's own tab comes
+// back. the hide key goes and the saved place and size stay, so it returns where
+// it was. run after the mount map is known; the cross works as before after it
+const NAVIGATOR_RESTORE = "navrestore.1";
+function restoreOwnNavigatorOnce(){
+  if (settingsStore.getItem(NAVIGATOR_RESTORE)) return;
+  const mount = FILENAV_MOUNTS["facilitator"];
+  if (mount) settingsStore.removeItem("hide.facilitator." + mount.box);
+  settingsStore.setItem(NAVIGATOR_RESTORE, "1");
+}
+function regionHidden(owner, id){
+  // an explicit hide always wins: a box the reader put away by hand stays away
+  // even when it is this lane's configured file navigator, and the reader is
+  // told rather than having that choice quietly overwritten
+  if (settingsStore.getItem("hide." + owner + "." + id)) return true;
+  // a lane's configured file navigator is on screen by default, like the three
+  // default elements and unlike the other default-hidden boxes. the box it
+  // mounts in is the reader the board named for this lane, so it is shown without
+  // a reveal. read from the mount map, so no lane id is written here and a lane
+  // with no configured reader keeps the plain default layout
+  const mount = FILENAV_MOUNTS[owner];
+  if (mount && mount.box === id) return false;
+  return DEFAULT_HIDDEN_REGIONS.has(id) &&
+    !settingsStore.getItem("show." + owner + "." + id);
+}
+
+function applySavedLayout(){
+  if (!ownerReady) return;
+  // a box that belongs to the file navigator is put on this tab or taken off it
+  // first, so everything below only ever sees the boxes this tab really has.
+  // the edit handles are pinned to the boxes that were there when edit mode
+  // went on, so a box that just arrived or left gets them rebuilt
+  if (fileNavBoxes() && editMode) buildHandles();
+  const src = layoutSource();
+  // which tab is open, for the stylesheet: a tab can drop boxes it has no use
+  // for without touching any other tab
+  document.body.dataset.lane = activeOwner;
+  for (const el of document.querySelectorAll(REGION_SEL)){
+    // Visibility belongs to this tab, unlike inherited position and size.
+    el.classList.toggle("region-off", regionHidden(activeOwner, regionId(el)));
+    const saved = src ? settingsStore.getItem("pos." + src + "." + regionId(el)) : null;
+    if (saved){
+      try {
+        const p = JSON.parse(saved);
+        // saved offsets from before the finer grid land off the star lines;
+        // re-snap on the way in so a dragged box still spans dot to dot
+        el.style.left = onStar(p.x) + "px";
+        el.style.top = onStar(p.y) + "px";
+      } catch (e) {}
+    } else {
+      el.style.left = "";
+      el.style.top = "";
+    }
+    const sz = src ? settingsStore.getItem("size." + src + "." + regionId(el)) : null;
+    if (sz){
+      try {
+        const p = JSON.parse(sz);
+        el.style.width = p.w + "px";
+        el.style.height = p.h + "px";
+      } catch (e) {}
+    } else {
+      el.style.width = "";
+      el.style.height = "";
+    }
+  }
+  document.body.classList.add("layout-ready");
+  // regions may have just been shown, hidden, moved or resized, or a different
+  // tab's layout applied, so refit: this keeps every visible region on screen
+  // and reseats the pill. It is a content change, not a height resize, so the
+  // freeze rule does not apply here.
+  if (typeof fitStage === "function") fitStage(); else seatPagePill();
+}
+// the switch in Settings, or another window's turn of it read off the board:
+// the page takes the layout the setting names at once. the regions go back to
+// this tab's own arrangement first (applySavedLayout), and the new layout's fit
+// then places them, or the other layout's fit does. the typing row on screen is
+// measured again for the row it now stands in
+function applyNewLayout(){
+  const on = FOCUS && newLayoutWanted();
+  if (on === document.body.classList.contains("newlayout")) return;
+  if (on && editMode) setEditMode(false);
+  document.body.classList.toggle("newlayout", on);
+  if (!on){
+    const stage = document.getElementById("stage");
+    for (const v of ["--nl-x", "--nl-y", "--nl-w", "--nl-h"]) stage.style.removeProperty(v);
+  }
+  applySavedLayout();
+  const shown = els[shownId];
+  if (shown && shown.tick) shown.tick();
+  queueFatCaret();
+}
+let dragging = null;
+let dragEnabled = true;    // hold Option and drag a box to move it; snaps to the grid
+const mouse = { x: 0, y: 0 };   // the resize hotkey targets the box under the cursor
+addEventListener("pointermove", e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+addEventListener<"pointerdown", Targeted<PointerEvent>>("pointerdown", e => {
+  // the new layout places its boxes itself, so nothing on it is dragged
+  if (!FOCUS || !dragEnabled || !e.altKey || document.body.classList.contains("newlayout")) return;
+  const el = e.target.closest(REGION_SEL);
+  if (!el) return;
+  e.preventDefault();
+  const r = el.getBoundingClientRect();
+  const sr = document.getElementById("stage").getBoundingClientRect();
+  // positions are stage-local; subtract the stage's origin so the box lands
+  // under the cursor no matter where the fixed stage is centered
+  dragging = { el, dx: e.clientX - r.x, dy: e.clientY - r.y, sx: sr.x, sy: sr.y, x: 0, y: 0 };
+  document.body.classList.add("dragging");
+});
+addEventListener("pointermove", e => {
+  if (!dragging) return;
+  // the pointer delta is in screen pixels; divide by the stage scale to move the
+  // box the right number of stage-local pixels while the stage is scaled down
+  dragging.x = Math.max(GRID, onStar((e.clientX - dragging.dx - dragging.sx) / stageScale));
+  dragging.y = Math.max(GRID, onStar((e.clientY - dragging.dy - dragging.sy) / stageScale));
+  dragging.el.style.left = dragging.x + "px";
+  dragging.el.style.top = dragging.y + "px";
+});
+addEventListener("pointerup", () => {
+  if (!dragging) return;
+  settingsStore.setItem("pos." + activeOwner + "." + regionId(dragging.el),
+    JSON.stringify({ x: dragging.x, y: dragging.y }));
+  document.body.classList.remove("dragging");
+  dragging = null;
+});
+
+// on-canvas edit mode. while it is on, a plain drag moves a region and the
+// small squares on its edges resize it; everything snaps to the same star grid
+// and saves under the same keys as the option gestures, which keep working in
+// both modes. the bar has no control for it any more, so only a direct call to
+// setEditMode(true) turns it on
+let editMode = false;
+let editPending = null;    // pointerdown seen; becomes a drag only after real movement
+let sizing = null;
+let squelchClick = false;  // a drag just ended; swallow the click it produced
+const handleLayer = document.createElement("div");
+handleLayer.id = "edithandles";
+document.getElementById("stage").appendChild(handleLayer);
+let handleItems = [];
+let killItems = [];
+let handleRaf = 0;
+// the cross on each box while edit mode is on. hiding is per tab and never
+// inherited from another tab, so putting a box away here leaves every other tab
+// exactly as it was
+function toggleRegionHidden(id){
+  const key = "hide." + activeOwner + "." + id;
+  const show = "show." + activeOwner + "." + id;
+  if (regionHidden(activeOwner, id)){
+    settingsStore.removeItem(key);
+    settingsStore.setItem(show, "1");
+  } else {
+    settingsStore.removeItem(show);
+    settingsStore.setItem(key, "1");
+  }
+  applySavedLayout();
+}
+const HANDLE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize",
+  sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
+function setEditMode(on){
+  if (!FOCUS) return;
+  if (on && !onBoardPage()) return;   // no board on this page, nothing to arrange
+  if (on && document.body.classList.contains("newlayout")) return;   // it places its own boxes
+  editMode = on;
+  document.body.classList.toggle("editmode", on);
+  if (on){
+    buildHandles();
+    trackHandles();
+  } else {
+    cancelAnimationFrame(handleRaf);
+    handleLayer.textContent = "";
+    handleItems = [];
+    killItems = [];
+    editPending = null;
+    sizing = null;
+  }
+}
+
+// ---- the update ------------------------------------------------------------
+// the pop-up that asks whether to update and the progress view after a yes
+// (updateView in card-logic.js), put up by the board's readings: update.offer
+// while a newer version waits for a yes, update.running while an update runs,
+// started here or in another window. nothing goes up while the onboarding
+// covers the board
+const updates = updateView(document.body, {
+  ask: () => fetch("/update", { cache: "no-store", signal: AbortSignal.timeout(2000) })
+    .then(r => (r.ok ? r.json() : null)).catch(() => null),
+  // a 409 is an update another window started: this one shows it too
+  start: () => fetch("/update", { method: "POST" })
+    .then(r => r.json().then(answer => ({ ...answer, ok: r.ok || r.status === 409 })))
+    .then(answer => (answer.ok ? answer : { ok: false, error: "The board could not start the update." }))
+    .catch(() => null),
+  later: () => fetch("/update/later", { method: "POST" }).catch(() => {}),
+  reload: () => location.reload(),
+});
+function updateWatch(state){
+  updates.see(state.update, !!state.onboarding || !!onboard.frame);
+}
+
+// ---- settings --------------------------------------------------------------
+// the board's own choices for this browser, on one page over the whole window,
+// opened by the mark on the bar. the page itself is the shared one in
+// card-logic.js, built from the groups in #setsrc. it puts itself away from the
+// red window button and on escape, and an Escape it spends is not heard by the
+// board, which leaves the card selected. every control in it writes straight
+// through to the thing it names
+{
+  const btn = document.getElementById("setbtn");
+  const format = document.getElementById<HTMLInputElement>("setformat");
+  // whether the board sends its daily usage counts (usage_counts.py): one of
+  // the board's settings, on unless it says "0", so every window and the
+  // phone's drawer show the same choice
+  const usage = document.getElementById<HTMLInputElement>("setusage");
+  const sharing = () => settingsStore.getItem("usagecounts") !== "0";
+  // whether the board looks for updates and asks about them (the update in
+  // server.py): the board's updatecheck setting, on unless it says "0"
+  const updateCheck = document.getElementById<HTMLInputElement>("setupdates");
+  const checking = () => settingsStore.getItem("updatecheck") !== "0";
+  // the order of the cards waiting on the reader: the board's waitnewest
+  // setting, "1" for newest first and absent for oldest first. the switch is on
+  // for newest first, and the line under the name says which is chosen
+  const wait = document.getElementById<HTMLInputElement>("setwait");
+  const waitNote = document.getElementById("setwaitnote");
+  const showWait = () => {
+    wait.checked = waitNewestFirst();
+    waitNote.textContent = wait.checked ? "Newest first" : "Oldest first";
+  };
+  // the new layout for the project tabs: the board's newlayout setting, "1"
+  // for on and absent for off. the switch puts it on or off at once
+  // (applyNewLayout)
+  const layout = document.getElementById<HTMLInputElement>("setlayout");
+  const layoutOn = () => settingsStore.getItem("newlayout") === "1";
+  // the profile (GET and POST /profile in server.py): what the onboarding
+  // saved, read from the board each time the page opens and saved a field at a
+  // time as each is changed. a change the board refuses (an empty name, an
+  // email that is not one) goes back to what is kept. the time zone is read
+  // off this Mac and goes with every change, so it follows the Mac. there is
+  // no switch for the feedback emails: giving an email is the yes, and
+  // clearing it takes the yes back (the change listener below)
+  const profileFields = { name: document.getElementById<HTMLInputElement>("setname"), email: document.getElementById<HTMLInputElement>("setemail"),
+                          work: document.getElementById<HTMLInputElement>("setwork") };
+  const timeZone = document.getElementById("settz");
+  let profileKept = null;
+  // the picture in Profile: one of the twelve drawings in card-logic.js
+  // (SETTINGS_PICTURES), by the number the board keeps with the profile (picture
+  // in GET /profile, drawn once by the board and never changed). it is only
+  // shown, and nothing names it. the time zone is written out the same way
+  // (settingsZoneWords there)
+  const picture = document.getElementById("setpic");
+  // the feedback box (feedbackBox in card-logic.js, POST /feedback in server.py):
+  // alive only while the profile holds a name and an email, so it follows the
+  // profile as it is kept and, while either field is being typed in, as it
+  // stands in the field, so it wakes the moment both are filled. a card's
+  // typing box sends on Enter, and Shift+Enter breaks the line; so does this
+  const feedback = feedbackBox({ box: document.getElementById("fbbox"), ta: document.getElementById("fbta"),
+    send: document.getElementById("fbsend"), note: document.getElementById("fbnote") }, {
+    send: text => fetch("/feedback", { method: "POST", body: JSON.stringify({ message: text }) })
+      .then(r => r.ok, () => false),
+    enter: e => e.key === "Enter" && (!e.shiftKey || controlShiftEnter(e)) && !e.altKey && !imeKey(e) &&
+      !bareControlEnter(e),
+    moved: () => queueFatCaret(),
+  });
+  const profileFilled = () => profileFields.name.value.trim() !== "" &&
+    /^\S+@\S+\.\S+$/.test(profileFields.email.value.trim());
+  const showProfile = (p, only?) => {
+    if (!p) return;
+    profileKept = p;
+    feedback.setReady(!!(p.name && p.email));
+    if (SETTINGS_PICTURES[p.picture]) picture.innerHTML = SETTINGS_PICTURES[p.picture];   // a null one leaves what shows
+    for (const [key, input] of Object.entries(profileFields))
+      if (!only || input === only) input.value = p[key] || "";
+    timeZone.textContent = settingsZoneWords(p.timeZone);
+  };
+  const readProfile = () => fetch("/profile").then(r => r.ok ? r.json() : null)
+    .then(p => showProfile(p), () => {});
+  const hereZone = () => {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (err) { return null; }
+  };
+  const saveProfile = (change, only) =>
+    fetch("/profile", { method: "POST", body: JSON.stringify({ ...change, timeZone: hereZone() }) })
+      .then(r => r.ok ? r.json() : null, () => null)
+      .then(p => showProfile(p || profileKept, only));
+  for (const [key, input] of Object.entries(profileFields)){
+    input.addEventListener("change", () => {
+      const change: Record<string, string | boolean> = { [key]: input.value };
+      if (key === "email") change.emailYes = input.value.trim() !== "";
+      saveProfile(change, input);
+    });
+    if (key === "name" || key === "email") input.addEventListener("input", () => feedback.setReady(profileFilled()));
+  }
+  // the Bin (GET /bin and POST /bin/restore in server.py): the cards the garbage
+  // can beside the tickets deleted, newest first, read from the board each time
+  // the page opens. Restore puts a card back in its own place and section
+  const binList = document.getElementById("binlist");
+  // the common undo arrow curling back up out of the bin: the can's own line
+  // drawing with an arrow rising from its mouth
+  const BIN_RESTORE_ICON = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M9 14 4.5 9.5 9 5"/><path d="M4.5 9.5H15a5 5 0 0 1 0 10h-3"/></svg>';
+  const binAgo = ts => {
+    const s = Math.max(0, Date.now() / 1000 - ts);
+    const say = (n, unit) => n + " " + unit + (n === 1 ? "" : "s") + " ago";
+    if (s < 60) return "just now";
+    if (s < 3600) return say(Math.floor(s / 60), "minute");
+    if (s < 86400) return say(Math.floor(s / 3600), "hour");
+    return say(Math.floor(s / 86400), "day");
+  };
+  const showBin = cards => {
+    binList.textContent = "";
+    if (!cards.length){
+      const row = h("div", "setrow binrow");
+      row.appendChild(h("span", "sethelp", "Nothing in the Bin."));
+      binList.appendChild(row);
+      return;
+    }
+    for (const c of cards){
+      const row = h("div", "setrow binrow");
+      row.dataset.id = c.id;
+      const words = h("div", "setlabel");
+      words.append(h("span", "bintitle", c.title || "Untitled"),
+        h("small", "sethelp", (lastState ? labelOf(lastState, c.owner) : c.owner) + ", deleted " + binAgo(c.ts)));
+      const restore = h("button", "binrestore");
+      restore.type = "button";
+      restore.setAttribute("aria-label", "Restore");
+      restore.dataset.tip = "Restore";
+      restore.innerHTML = BIN_RESTORE_ICON;
+      restore.addEventListener("click", async () => {
+        restore.disabled = true;
+        await fetch("/bin/restore?box=" + encodeURIComponent(c.id), { method: "POST" }).catch(() => {});
+        readBin();
+        poll();
+      });
+      row.append(words, restore);
+      binList.appendChild(row);
+    }
+  };
+  const readBin = () => fetch("/bin").then(r => r.ok ? r.json() : null)
+    .then(b => { if (b) showBin(b.cards); }, () => {});
+  // the bug in the bar opens the same box on a sheet of its own (feedbackOverlay
+  // in card-logic.js). built after the settings page, which takes the box's row
+  // into Improvements; Settings takes the row back whenever it opens
+  let feedbackSheet = null;
+  const view = settingsOverlay(document.body, document.getElementById("setsrc"), {
+    onOpen(){
+      if (feedbackSheet){ feedbackSheet.close(); feedbackSheet.seat(); }
+      setOpen = true;
+      document.body.classList.add("setopen");
+      btn.setAttribute("aria-expanded", "true");
+      format.checked = ComposeFormat.enabled();
+      usage.checked = sharing();
+      updateCheck.checked = checking();
+      showWait();
+      layout.checked = layoutOn();
+      readProfile();
+      readBin();
+    },
+    onClose(){
+      setOpen = false;
+      document.body.classList.remove("setopen");
+      btn.setAttribute("aria-expanded", "false");
+    },
+  });
+  format.checked = ComposeFormat.enabled();
+  format.addEventListener("change", () => ComposeFormat.setEnabled(format.checked));
+  ComposeFormat.onChange(on => { format.checked = on; });
+  usage.checked = sharing();
+  usage.addEventListener("change", () => {
+    if (usage.checked) settingsStore.removeItem("usagecounts");
+    else settingsStore.setItem("usagecounts", "0");
+  });
+  updateCheck.checked = checking();
+  updateCheck.addEventListener("change", () => {
+    if (updateCheck.checked) settingsStore.removeItem("updatecheck");
+    else settingsStore.setItem("updatecheck", "0");
+  });
+  showWait();
+  wait.addEventListener("change", () => {
+    if (wait.checked) settingsStore.setItem("waitnewest", "1");
+    else settingsStore.removeItem("waitnewest");
+    showWait();
+    if (lastState) renderCarousel(lastState);
+  });
+  layout.checked = layoutOn();
+  layout.addEventListener("change", () => {
+    if (layout.checked) settingsStore.setItem("newlayout", "1");
+    else settingsStore.removeItem("newlayout");
+    applyNewLayout();
+  });
+  btn.addEventListener("click", () => view.open());
+  const feedbackBtn = document.getElementById("feedbackbtn");
+  feedbackSheet = feedbackOverlay(document.body, document.getElementById("fbbox").closest(".fbrow"), {
+    onOpen(){
+      setOpen = true;
+      document.body.classList.add("setopen");
+      feedbackBtn.setAttribute("aria-expanded", "true");
+      // the box wakes from the profile as Settings opening reads it, so the
+      // sheet reads it too: it may be the first thing opened since the page
+      // loaded. a box that was greyed has no focus to give yet, so it gets it
+      // once it has woken
+      readProfile().then(() => feedbackSheet.focus());
+    },
+    onClose(){
+      setOpen = false;
+      document.body.classList.remove("setopen");
+      feedbackBtn.setAttribute("aria-expanded", "false");
+    },
+  });
+  feedbackBtn.addEventListener("click", () => feedbackSheet.open());
+}
+// the editor the typed formatting is drawn with is fetched once, early, so the
+// row is already wearing it by the time anybody types in it
+ComposeFormat.preload();
+function buildHandles(){
+  handleLayer.textContent = "";
+  handleItems = [];
+  killItems = [];
+  for (const el of document.querySelectorAll(REGION_SEL)){
+    for (const dir of ["nw", "n", "ne", "e", "se", "s", "sw", "w"]){
+      const hd = document.createElement("div");
+      hd.className = "rhandle";
+      hd.dataset.region = regionId(el);
+      hd.dataset.dir = dir;
+      hd.style.cursor = HANDLE_CURSOR[dir];
+      hd.addEventListener("pointerdown", ev => beginSize(ev, el, dir));
+      handleLayer.appendChild(hd);
+      handleItems.push({ el, dir, hd });
+    }
+    // the cross that puts this box away on this tab, and takes it back out. it
+    // lives on the handle layer rather than inside the box, so the drag that
+    // moves a box in edit mode never sees it
+    const kill = document.createElement("button");
+    kill.className = "rkill";
+    kill.dataset.region = regionId(el);
+    kill.setAttribute("aria-label", "hide this box on this tab");
+    kill.dataset.tip = "Hide Box";
+    kill.addEventListener("pointerdown", ev => ev.stopPropagation());
+    kill.addEventListener("click", ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      toggleRegionHidden(regionId(el));
+    });
+    handleLayer.appendChild(kill);
+    killItems.push({ el, kill });
+  }
+}
+// handles chase the boxes every frame, so they stay glued through drags,
+// resizes and content changes without hooking any other code path
+function trackHandles(){
+  const sr = document.getElementById("stage").getBoundingClientRect();
+  for (const it of handleItems){
+    const r = it.el.getBoundingClientRect();
+    // a removed box is off the board in edit mode as well, so it wears no
+    // resize handles: edit mode only arranges the boxes that are on screen.
+    if (it.el.classList.contains("region-off")){ it.hd.style.display = "none"; continue; }
+    if (!r.width && !r.height){ it.hd.style.display = "none"; continue; }
+    it.hd.style.display = "";
+    const x = it.dir.includes("w") ? r.x : it.dir.includes("e") ? r.x + r.width : r.x + r.width / 2;
+    const y = it.dir.includes("n") ? r.y : it.dir.includes("s") ? r.y + r.height : r.y + r.height / 2;
+    // the handle layer is a child of the scaled stage, so its offsets are
+    // stage-local: divide the screen gap by the stage scale before placing it
+    it.hd.style.left = ((x - sr.x) / stageScale - 4.5) + "px";
+    it.hd.style.top = ((y - sr.y) / stageScale - 4.5) + "px";
+  }
+  for (const it of killItems){
+    // a removed box carries no control while arranging: it is off the board in
+    // edit mode too, so its cross is taken down along with its handles. hiding a
+    // visible box with its cross flips it into this state on the next frame, so
+    // the box and every control on it leave together and at once.
+    if (it.el.classList.contains("region-off")){ it.kill.style.display = "none"; continue; }
+    const r = it.el.getBoundingClientRect();
+    if (!r.width && !r.height){ it.kill.style.display = "none"; continue; }
+    it.kill.style.display = "";
+    // just outside the top right corner, clear of the corner square. inside it
+    // would land exactly on a card's own moon and cross, which sit at the same
+    // inset, and would cover whatever the box is holding
+    it.kill.style.left = ((r.x + r.width - sr.x) / stageScale + 14) + "px";
+    it.kill.style.top = ((r.y - sr.y) / stageScale - 14) + "px";
+  }
+  handleRaf = requestAnimationFrame(trackHandles);
+}
+function beginSize(e, el, dir){
+  if (!editMode || e.button !== 0) return;
+  e.preventDefault();   // keeps the grab from focusing or selecting anything
+  e.stopPropagation();
+  const r = el.getBoundingClientRect();
+  const sr = document.getElementById("stage").getBoundingClientRect();
+  // getBoundingClientRect returns scaled screen pixels; divide by the stage
+  // scale so every stored edge and size is in stage-local design pixels
+  const S = stageScale;
+  sizing = { el, dir, px: e.clientX, py: e.clientY,
+    left: (r.x - sr.x) / S, top: (r.y - sr.y) / S, w: r.width / S, h: r.height / S,
+    // the far edges, snapped: a west or north pull anchors on these
+    right: onStar((r.x - sr.x + r.width) / S), bottom: onStar((r.y - sr.y + r.height) / S),
+    moved: false };
+}
+addEventListener("pointermove", e => {
+  if (!sizing) return;
+  const s = sizing;
+  const dx = (e.clientX - s.px) / stageScale, dy = (e.clientY - s.py) / stageScale;
+  // widths and heights stay whole cells, never under four; a west or north
+  // pull moves the origin to a star line and keeps the far edge pinned. the
+  // card, the tickets, the spotify box and the clock also stop at their own
+  // smallest and largest size (RESIZE_LIMITS in card-logic.js)
+  const fit = clampResize(s, s.dir, dx, dy, GRID, RESIZE_LIMITS[regionId(s.el)]);
+  const w = fit.w, h = fit.h;
+  if (fit.left != null){
+    s.el.style.left = fit.left + "px";
+    s.x = fit.left;
+  }
+  if (fit.top != null){
+    s.el.style.top = fit.top + "px";
+    s.y = fit.top;
+  }
+  s.el.style.width = w + "px";
+  s.el.style.height = h + "px";
+  s.outw = w; s.outh = h;
+  s.moved = true;
+});
+addEventListener("pointerup", () => {
+  editPending = null;
+  if (!sizing) return;
+  const s = sizing;
+  sizing = null;
+  if (!s.moved) return;
+  squelchClick = true;
+  settingsStore.setItem("size." + activeOwner + "." + regionId(s.el),
+    JSON.stringify({ w: s.outw, h: s.outh }));
+  if (s.x != null || s.y != null){
+    // a moved origin must be saved too or the resize half-reverts on reload
+    settingsStore.setItem("pos." + activeOwner + "." + regionId(s.el),
+      JSON.stringify({ x: s.x != null ? s.x : onStar(s.left), y: s.y != null ? s.y : onStar(s.top) }));
+  }
+});
+addEventListener<"pointerdown", Targeted<PointerEvent>>("pointerdown", e => {
+  squelchClick = false;
+  if (!editMode || !dragEnabled || e.altKey || e.button !== 0 || dragging || sizing) return;
+  const el = e.target.closest(REGION_SEL);
+  if (!el) return;
+  // no grab yet: a plain click inside a card must stay a click; only real
+  // movement turns it into a drag
+  const r = el.getBoundingClientRect();
+  const sr = document.getElementById("stage").getBoundingClientRect();
+  editPending = { el, px: e.clientX, py: e.clientY,
+    dx: e.clientX - r.x, dy: e.clientY - r.y, sx: sr.x, sy: sr.y };
+});
+addEventListener("pointermove", e => {
+  if (!editPending || dragging || sizing) return;
+  if (Math.hypot(e.clientX - editPending.px, e.clientY - editPending.py) < 4) return;
+  const p = editPending;
+  editPending = null;
+  // hand the gesture to the option-drag machinery above: same snap, same save.
+  // the seed position divides the screen offset by the stage scale, matching the
+  // option-drag move handler
+  dragging = { el: p.el, dx: p.dx, dy: p.dy, sx: p.sx, sy: p.sy,
+    x: onStar((p.px - p.dx - p.sx) / stageScale), y: onStar((p.py - p.dy - p.sy) / stageScale) };
+  squelchClick = true;
+  document.body.classList.add("dragging");
+});
+addEventListener("click", e => {
+  if (!squelchClick) return;
+  squelchClick = false;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+
+document.getElementById("goaledit").addEventListener("click", () => {
+  const w = lastState && curWs(lastState);
+  if (!w) return;
+  inlineEdit(document.getElementById("goaltext"), w.goal,
+    v => api("/ws/goal?owner=" + activeOwner + "&ws=" + w.id, v));
+});
+document.getElementById("taskedit").addEventListener("click", () => {
+  const w = lastState && curWs(lastState);
+  if (!w) return;
+  const t = taskOf(w, selectedTask) || taskOf(w, w.current);
+  if (t) inlineEdit(document.getElementById("tasktext"), t.text,
+    v => api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
+  else inlineEdit(document.getElementById("tasktext"), "",
+    v => v && api("/ws/task?owner=" + activeOwner + "&ws=" + w.id, v));
+});
+document.getElementById("taskstatus").addEventListener("click", () => {
+  const w = lastState && curWs(lastState);
+  if (!w) return;
+  const t = taskOf(w, selectedTask) || taskOf(w, w.current);
+  if (!t) return;
+  const next = { pending: "ongoing", ongoing: "done", done: "pending" }[t.status] || "ongoing";
+  api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
+});
+{
+  const car = document.getElementById("carousel");
+  car.addEventListener("wheel", e => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)){
+      e.preventDefault();
+      car.scrollLeft += e.deltaY;
+    }
+  }, { passive: false });
+}
+
+// ---- the links between cards ----------------------------------------------
+// a mark on the bar (taken off for the release) opens the links agents have made
+// between cards (graph.js), drawn as a graph and as a timeline on a sheet over
+// the board. the sheet's script, its rules and the d3-force it lays the graph
+// out with are fetched the first time it opens, as the folder picker's are; a
+// load that failed is tried afresh on the next press. while the sheet is up
+// the board's keys are quiet, as under Settings, and a card picked on it is
+// shown here (openLinkedCard)
+let graphLoad = null;
+function graphBundle(){
+  if (globalThis.LinkGraph && document.getElementById<HTMLLinkElement>("graphsheet")?.sheet) return Promise.resolve(true);
+  if (graphLoad) return graphLoad;
+  graphLoad = new Promise(res => {
+    let left = 3, good = true;
+    const done = ok => {
+      good = good && ok;
+      if (--left) return;
+      if (!good || !globalThis.LinkGraph) graphLoad = null;
+      res(good && !!globalThis.LinkGraph);
+    };
+    let sheet = document.getElementById<HTMLLinkElement>("graphsheet");
+    if (sheet?.sheet) done(true);
+    else {
+      if (!sheet){
+        sheet = document.createElement("link");
+        sheet.id = "graphsheet"; sheet.rel = "stylesheet"; sheet.href = "/graph.css";
+        document.head.append(sheet);
+      }
+      sheet.addEventListener("load", () => done(true), { once: true });
+      sheet.addEventListener("error", () => { sheet.remove(); done(false); }, { once: true });
+    }
+    const script = (src, ready) => new Promise(ok => {
+      if (ready()){ ok(true); return; }
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = () => ok(true);
+      s.onerror = () => { s.remove(); ok(false); };
+      document.head.append(s);
+    });
+    // the layout first, since the sheet asks for it when it draws
+    script("/graph-force.js", () => !!globalThis.d3?.forceSimulation)
+      .then(ok => { done(ok); return ok && script("/graph.js", () => !!globalThis.LinkGraph); })
+      .then(done);
+  });
+  return graphLoad;
+}
+// a card picked on the links sheet: its project (opened again if its tab was
+// closed), its workspace, the project's board rather than a blank page, the
+// section of the ticket list it stands in, and the card itself, selected. a
+// project's own window shows its own cards only, so a card of another lane
+// answers false and the sheet stays up
+function openLinkedCard(id){
+  const b = lastState?.boxes.find(x => x.id === id);
+  if (!b || !els[id] || !validActiveOwnerIds.has(b.owner) || (LOCKED && b.owner !== LOCKED)) return false;
+  if (tabClosed(b.owner)) reopenTab(b.owner);
+  else if (homeOpen || b.owner !== activeOwner) setTab(b.owner);
+  if (activeOwner !== b.owner || homeOpen) return false;
+  const ws = ((lastState.workspaces || {})[b.owner] || []).find(w => w.id === b.ws);
+  if (ws && curWs(lastState)?.id !== ws.id){ selectedWs = ws.id; selectedTask = taskFilter = null; }
+  if (!onBoardPage()){
+    const board = pageRow(lastState, b.owner).find(p => p.kind !== "blank");
+    if (board) setPage(board.id);
+  }
+  const section = cardSection(b);
+  if (section && section !== curView()) setView(section);
+  select(id);
+  return selectedId === id;
+}
+// the bar has no links mark for the release (the sheet's code stays), so
+// nothing opens the sheet unless a mark with this id is put back
+const graphBtn = document.getElementById("graphbtn");
+if (graphBtn){
+  const btn = graphBtn;
+  // the bar's glass press (glassPress), as the other circles take it
+  const glass = glassPress(btn);
+  btn.addEventListener("pointerdown", e => { if (e.button === 0) glass.press(); });
+  for (const type of ["pointerup", "pointercancel", "pointerleave"]) btn.addEventListener(type, glass.release);
+  btn.addEventListener("click", async () => {
+    if (!await graphBundle()){
+      btn.title = "The links could not be loaded; a board started before they were added needs a restart";
+      return;
+    }
+    btn.title = "Links between cards";
+    const st = lastState;
+    const shown = !homeOpen && selectedId && st?.boxes.find(b => b.id === selectedId);
+    LinkGraph.open({
+      lanes: st ? allRowsOf(st).map(ow => ({ id: ow, name: labelOf(st, ow) })) : [],
+      focus: shown ? { id: shown.id, title: shown.title } : null,
+      openCard: openLinkedCard,
+      store: settingsStore,
+      onOpen(){
+        setOpen = true;
+        document.body.classList.add("setopen");
+        btn.setAttribute("aria-expanded", "true");
+      },
+      onClose(){
+        setOpen = false;
+        document.body.classList.remove("setopen");
+        btn.setAttribute("aria-expanded", "false");
+      },
+    });
+  });
+}
+
+// ---- the search ------------------------------------------------------------------
+// the magnifier in the bar opens a search over every card, macOS Spotlight's
+// panel in the board's glass. the field takes the keys at once, and the cards
+// that match come in under it as the words are typed (cardSearch in
+// card-logic.js), a group for each project, the first card picked. the arrows
+// move the pick, and Enter or a click opens that card the way a click on its
+// ticket does, in its own project. Escape, a press outside or the magnifier
+// again shuts it. while it is open the keys are its own and the board's wait,
+// as they do for the folder picker. what was typed stays, so opened again it
+// searches the same words, picked whole so that typing replaces them
+const searchBtn = document.getElementById("searchbtn");
+const searchPanel = document.getElementById("searchpanel");
+const searchField = document.getElementById<HTMLInputElement>("searchq");
+const searchList = document.getElementById("searchlist");
+let searchOpen = false;
+let searchDrawn = null;   // the answer the list was last built from
+// what held the focus before the search opened, which Escape gives it back to,
+// as Spotlight goes back to where you were. a press on the magnifier is heard
+// before it moves the focus onto the magnifier, and counts for a moment
+let searchBack = null, searchPress = null;
+document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+  if (!searchOpen && searchBtn.contains(e.target)) searchPress = { el: document.activeElement, at: Date.now() };
+}, true);
+const boardSearch = cardSearch({
+  lane: LOCKED || null,   // a project's own window searches that project alone
+  ask: async (url, signal) => {
+    const r = await fetch(url, { signal, cache: "no-store" });
+    let body = null;
+    try { body = await r.json(); } catch (err) {}
+    return { status: r.status, body };
+  },
+  changed: () => drawSearch(),
+});
+// the runs of a title or a snippet, the matched words in a mark of their own
+function searchRuns(el, pieces){
+  for (const p of pieces) el.appendChild(p.mark ? h("mark", null, p.text) : document.createTextNode(p.text));
+  return el;
+}
+// the list under the field: the cards in their groups, or one quiet line. it
+// is built again only for a new answer; moving the pick moves the mark alone,
+// so the list never jumps under the arrows
+function drawSearch(){
+  const s = boardSearch;
+  if (!searchDrawn || searchDrawn.rows !== s.rows || searchDrawn.phase !== s.phase || searchDrawn.note !== s.note){
+    searchDrawn = { rows: s.rows, phase: s.phase, note: s.note };
+    searchList.textContent = "";
+    searchList.scrollTop = 0;
+    const note = text => searchList.appendChild(h("div", "snote", text));
+    if (s.phase === "empty") note("Card titles and everything in them, " + (LOCKED ? "in this project" : "in every project"));
+    else if (s.phase === "trouble") note(s.note);
+    else if (s.phase === "none") note("No cards match “" + s.q.trim() + "”");
+    let at = 0;
+    for (const group of s.groups){
+      searchList.appendChild(h("div", "sgroup", lastState ? labelOf(lastState, group.lane) : group.lane))
+        .setAttribute("role", "presentation");
+      for (const r of group.rows){
+        const row = h("div", "srow");
+        row.id = "searchrow" + at;
+        row.dataset.at = String(at++);
+        row.setAttribute("role", "option");
+        const snip = searchPieces(r.match?.snippet, r.match?.marks);
+        const b = lastState?.boxes.find(x => x.id === r.card);
+        const head = row.appendChild(h("div", "shead"));
+        searchRuns(head.appendChild(h("span", "stitle")), searchTitlePieces(r.title, s.q, snip));
+        head.appendChild(h("span", "ssect", searchSectionName(b ? cardSection(b) : r.section)));
+        // a title the board matched is the title above, said once
+        if (r.match && r.match.kind !== "title" && snip.length) searchRuns(row.appendChild(h("div", "ssnip")), snip);
+        searchList.appendChild(row);
+      }
+    }
+    if (s.building) note("Still reading the board, so some cards may be missing");
+  }
+  searchField.setAttribute("aria-expanded", String(s.rows.length > 0));
+  for (const row of searchList.querySelectorAll(".srow")){
+    const on = Number(row.dataset.at) === s.hot;
+    row.classList.toggle("hot", on);
+    row.setAttribute("aria-selected", String(on));
+    if (on){ searchField.setAttribute("aria-activedescendant", row.id); row.scrollIntoView({ block: "nearest" }); }
+  }
+  if (s.hot < 0) searchField.removeAttribute("aria-activedescendant");
+}
+drawSearch();
+function openSearch(){
+  if (searchOpen || !FOCUS) return;
+  // whatever else had the keys lets them go: the pill's list, a page's menu and the small card
+  closeProjMenu();
+  if (pageMenu) shutPageMenu();
+  miniHold(false);
+  searchBack = searchPress && Date.now() - searchPress.at < 1000 ? searchPress.el : document.activeElement;
+  searchPress = null;
+  searchOpen = true;
+  document.body.classList.add("searchopen");
+  searchBtn.setAttribute("aria-expanded", "true");
+  searchField.focus({ preventScroll: true });
+  searchField.select();
+  boardSearch.type(searchField.value);   // the same words, searched again on the board as it is now
+}
+// shut by Escape the focus goes back to what held it before: a card's typing
+// box, the magnifier when the keys reached it, or nothing. shut by a press
+// outside or by a card opening it goes where that press or that card takes it
+function closeSearch(back = true){
+  if (!searchOpen) return;
+  searchOpen = false;
+  boardSearch.halt();
+  document.body.classList.remove("searchopen");
+  searchBtn.setAttribute("aria-expanded", "false");
+  const to = back && searchBack && searchBack.isConnected && searchBack !== document.body && searchBack !== searchField ? searchBack : null;
+  searchBack = null;
+  if (to) to.focus({ preventScroll: true });
+  else if (document.activeElement === searchField) searchField.blur();
+}
+// a card found opens the way a click on its ticket opens it: in its own
+// project, switched to first when it is not the one on screen (opened again if
+// it was closed, and the home page left for it), with its section on show in
+// the ticket list, and then selected, and so read. a card the board no longer
+// holds, or one in another project from a project's own window, opens nothing
+function openFound(r){
+  closeSearch(false);
+  const b = r && lastState?.boxes.find(x => x.id === r.card);
+  if (!b || !validActiveOwnerIds.has(b.owner) || (LOCKED && b.owner !== LOCKED)) return;
+  const view = cardSection(b);
+  if (b.owner !== activeOwner || homeOpen || draft){
+    setTicketViewOf(b.owner, view);
+    lastSel[b.owner] = b.id;   // the project opens on this card rather than the one it was left on
+    if (tabClosed(b.owner)) reopenTab(b.owner);
+    else setTab(b.owner);
+    if (activeOwner !== b.owner || homeOpen) return;
+  } else if (view && view !== curView()) setView(view);
+  if (els[b.id]) select(b.id);
+}
+searchBtn.addEventListener("click", () => { if (searchOpen) closeSearch(); else openSearch(); });
+searchField.addEventListener("input", e => { if (!e.isComposing) boardSearch.type(searchField.value); });
+searchField.addEventListener("compositionend", () => boardSearch.type(searchField.value));
+// a press in the panel never takes the focus out of the field
+searchPanel.addEventListener("mousedown", e => { if (e.target !== searchField) e.preventDefault(); });
+searchList.addEventListener<"mousemove", Targeted<MouseEvent, MaybeElement>>("mousemove", e => {
+  const row = e.target.closest?.(".srow");
+  if (row) boardSearch.point(Number(row.dataset.at));
+});
+searchList.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+  const row = e.target.closest?.(".srow");
+  if (row) openFound(boardSearch.rows[Number(row.dataset.at)]);
+});
+// a press anywhere else shuts it, on the shade, which takes that press
+document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+  if (searchOpen && !searchPanel.contains(e.target) && !searchBtn.contains(e.target)) closeSearch(false);
+}, true);
+// the Mac's phone view takes the window over, and a search under it could not be reached
+addEventListener("resize", () => { if (searchOpen && document.body.classList.contains("phoneview-active")) closeSearch(false); });
+// the block caret is placed once more when the panel has finished coming in
+searchPanel.addEventListener("transitionend", e => { if (e.target === searchPanel && e.propertyName === "transform") queueFatCaret(); });
+// every key while it is open, before the board hears it: Escape shuts it, the
+// up and down arrows move the pick, Enter opens the picked card, and the rest
+// are the field's own. Enter pressed before the words on show have been
+// searched waits for that search and opens its first card. the Chrome
+// shortcuts the board blocks stay blocked, since its guard never hears them
+addEventListener("keydown", e => {
+  if (!searchOpen) return;
+  e.stopImmediatePropagation();
+  if ((e.metaKey || e.ctrlKey) && e.cancelable && !e.defaultPrevented && chromeShortcutBlocked(e)) e.preventDefault();
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.target !== searchField) searchField.focus({ preventScroll: true });
+  const bare = !e.metaKey && !e.ctrlKey && !e.altKey;
+  if (e.key === "Escape"){ e.preventDefault(); closeSearch(); }
+  else if (bare && !e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")){
+    e.preventDefault();
+    boardSearch.move(e.key === "ArrowDown" ? 1 : -1);
+  }
+  else if (bare && e.key === "Enter"){
+    e.preventDefault();
+    if (!e.repeat) boardSearch.settle(r => { if (r && searchOpen) openFound(r); });
+  }
+  else if (e.key === "Tab") e.preventDefault();   // the field is the panel's one stop
+}, true);
+
+// ---- the fat caret --------------------------------------------------------
+// a terminal style block cursor stands in for the native caret on every
+// typing surface: card reply boxes, the title while naming, the to-do input
+// and the file navigator. its left edge sits exactly on the
+// insertion point. a visible character sets the block's width from the same
+// rendered text; generated placeholders lend their first grapheme to an empty
+// field, and other empty positions keep the established half-em cell.
+{
+  // the block is two layers over the one rectangle, laid straight on the page
+  // so each blends with it in turn; the css beside them says why. they take
+  // the same spot and go on and off together, so everything below moves the
+  // pair and never one of them
+  const bar = document.createElement("div");
+  bar.id = "fatcaret";
+  const lift = document.createElement("div");
+  lift.id = "fatcaretlift";
+  document.body.append(bar, lift);
+  const cells = [bar, lift];
+  const hide = () => { for (const el of cells) el.classList.remove("on"); };
+  // the magic box expanded over the board (magicBig), on its way there and
+  // back, and until its shade has gone (body.mbup), stands over every field on
+  // the stage but its own, and the block, laid on the page over all of them,
+  // would stand over the box. so a caret in the title or the typing box under
+  // it is not drawn then, and is drawn where it is again once the box is down;
+  // the keys and the field's caret and selection are left as they are
+  const underBox = el => document.body.classList.contains("mbup") &&
+    !!el.closest("#stage") && !(MB.el && MB.el.contains(el));
+  // the mirror clones the focused field's text layout so a marker span can
+  // stand where the caret is; it stays invisible and out of the layout
+  const mirror = document.createElement("div");
+  mirror.style.cssText = "position:fixed; top:0; left:-9999px; visibility:hidden; pointer-events:none";
+  document.body.appendChild(mirror);
+
+  // per font metrics. asc is inline box top to baseline, measured in the dom
+  // itself (a zero size inline block sits exactly on the text baseline), so
+  // it matches the caret rects the layout engine reports. fbA and fbD are the
+  // font's full cell above and below the baseline, from canvas TextMetrics
+  const mcache = new Map();
+  const mctx = document.createElement("canvas").getContext("2d");
+  function fmetrics(cs){
+    const key = cs.fontStyle + "|" + cs.fontWeight + "|" + cs.fontSize + "|" + cs.fontFamily;
+    let m = mcache.get(key);
+    if (m) return m;
+    const d = document.createElement("div");
+    d.style.cssText = "position:fixed; left:-9999px; top:0; visibility:hidden; line-height:normal";
+    d.style.fontFamily = cs.fontFamily; d.style.fontSize = cs.fontSize;
+    d.style.fontWeight = cs.fontWeight; d.style.fontStyle = cs.fontStyle;
+    const w = document.createElement("span"); w.textContent = "H";
+    const p = document.createElement("span");
+    p.style.cssText = "display:inline-block; width:0; height:0";
+    d.append(w, p); document.body.appendChild(d);
+    const wr = w.getBoundingClientRect();
+    m = { asc: p.getBoundingClientRect().bottom - wr.top, boxH: wr.height };
+    d.remove();
+    let fbA = NaN, fbD = NaN, capH = NaN;
+    try {
+      mctx.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+      const tm = mctx.measureText("H");
+      fbA = tm.fontBoundingBoxAscent; fbD = tm.fontBoundingBoxDescent;
+      capH = tm.actualBoundingBoxAscent;
+    } catch (e) {}
+    if (fbA > 0 && fbD >= 0){ m.fbA = fbA; m.fbD = fbD; }
+    else { m.fbA = m.asc; m.fbD = parseFloat(cs.fontSize) * 1.18 - m.asc; }
+    m.capH = capH > 0 ? capH : parseFloat(cs.fontSize) * 0.7;
+    // web fonts still loading would freeze wrong numbers into the cache
+    if (!document.fonts || document.fonts.status === "loaded") mcache.set(key, m);
+    return m;
+  }
+
+  // the width of the lane a field's scrollbar sits in, read off the element
+  // rather than written down, so one line covers a lane held open at all times
+  // by scrollbar-gutter, a bar that shows up only once the words overflow, and
+  // a field that has no bar at all
+  function gutterWidth(el, cs){
+    const g = el.offsetWidth - el.clientWidth
+            - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
+    return g > 0 ? g : 0;
+  }
+
+  // offsetWidth is an integer, but flex layout routinely gives the composer a
+  // fractional border-box width. Losing that fraction can move the mirror just
+  // across a wrap boundary: a whole trailing word then lands on the next line
+  // in the mirror even though it still fits in the textarea. Keep layout's
+  // fractional width and add the box edges when width names the content box.
+  function fieldBoxWidth(el, cs){
+    let width = parseFloat(cs.width);
+    if (!Number.isFinite(width) || width <= 0) return el.offsetWidth;
+    if (cs.boxSizing !== "border-box"){
+      width += parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
+             + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+    }
+    return width;
+  }
+
+  // Intl.Segmenter follows the browser's Unicode grapheme rules, so a range
+  // never stops inside a surrogate pair, combining sequence, emoji modifier,
+  // flag or ZWJ emoji. Older browsers fall back to a complete code point plus
+  // the common extenders and joins. Rare newer cluster rules may therefore use
+  // one code point's advance there, but never half of a UTF-16 surrogate.
+  let graphemeSegmenter = null;
+  try {
+    if (Intl && Intl.Segmenter)
+      graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  } catch (e) {}
+  let markRe = null;
+  try { markRe = new RegExp("\\p{Mark}", "u"); } catch (e) {}
+  const cpSize = cp => cp > 0xFFFF ? 2 : 1;
+  const isExtend = cp =>
+    (markRe && markRe.test(String.fromCodePoint(cp))) ||
+    (cp >= 0xFE00 && cp <= 0xFE0F) ||
+    (cp >= 0xE0100 && cp <= 0xE01EF) ||
+    (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
+    (cp >= 0xE0020 && cp <= 0xE007F);
+  function firstGrapheme(text){
+    if (!text) return "";
+    if (graphemeSegmenter){
+      const first = graphemeSegmenter.segment(text)[Symbol.iterator]().next();
+      if (!first.done) return first.value.segment;
+    }
+    let end = cpSize(text.codePointAt(0));
+    if (text.charCodeAt(0) === 13 && text.charCodeAt(1) === 10) return text.slice(0, 2);
+    const firstCp = text.codePointAt(0);
+    const nextCp = text.codePointAt(end);
+    if (firstCp >= 0x1F1E6 && firstCp <= 0x1F1FF &&
+        nextCp >= 0x1F1E6 && nextCp <= 0x1F1FF) end += cpSize(nextCp);
+    const takeExtenders = () => {
+      while (end < text.length){
+        const cp = text.codePointAt(end);
+        if (!isExtend(cp)) break;
+        end += cpSize(cp);
+      }
+    };
+    takeExtenders();
+    while (text.codePointAt(end) === 0x200D){
+      end++;
+      if (end >= text.length) break;
+      const cp = text.codePointAt(end);
+      end += cpSize(cp);
+      takeExtenders();
+    }
+    return text.slice(0, end);
+  }
+
+  function graphemeAt(text, at){
+    if (at < 0 || at >= text.length) return "";
+    if (graphemeSegmenter){
+      const segments = graphemeSegmenter.segment(text);
+      let hit = typeof segments.containing === "function" ? segments.containing(at) : null;
+      if (!hit){
+        for (const segment of segments){
+          if (segment.index > at) break;
+          if (segment.index + segment.segment.length > at){ hit = segment; break; }
+        }
+      }
+      // A programmatic selection can land inside a visible cluster even though
+      // keyboard and pointer movement do not. Do not measure a suffix of it.
+      return hit && hit.index === at ? hit.segment : "";
+    }
+    if (at > 0){
+      const unit = text.charCodeAt(at);
+      const cp = text.codePointAt(at);
+      if ((unit >= 0xDC00 && unit <= 0xDFFF) || cp === 0x200D || isExtend(cp)) return "";
+      let p = at - 1;
+      if (p > 0 && text.charCodeAt(p) >= 0xDC00 && text.charCodeAt(p) <= 0xDFFF) p--;
+      const prev = text.codePointAt(p);
+      if (prev === 0x200D) return "";
+      if (cp >= 0x1F1E6 && cp <= 0x1F1FF){
+        let count = 0, i = at;
+        while (i > 0){
+          let j = i - 1;
+          if (j > 0 && text.charCodeAt(j) >= 0xDC00 && text.charCodeAt(j) <= 0xDFFF) j--;
+          const before = text.codePointAt(j);
+          if (before < 0x1F1E6 || before > 0x1F1FF) break;
+          count++; i = j;
+        }
+        if (count % 2) return "";
+      }
+    }
+    return firstGrapheme(text.slice(at));
+  }
+
+  function rangeAdvance(rg, line?){
+    const rects = Array.from<DOMRect>(rg.getClientRects())
+      .filter(r => r.width > 0 && r.height > 0);
+    if (rects.length !== 1) return null;
+    const rect = rects[0];
+    if (line && !(rect.top < line.bottom && rect.bottom > line.top)) return null;
+    const width = rect.width;
+    return Number.isFinite(width) && width > 0 ? width : null;
+  }
+
+  // Read the advance from a DOM Range in the actual laid-out text. This keeps
+  // font fallback, kerning, variable-font axes, letter spacing, zoom and tab
+  // stops in the browser's hands instead of duplicating them in a width table.
+  function textAdvance(node, from, text){
+    if (!node || !text || /[\r\n]/.test(text)) return null;
+    try {
+      const rg = document.createRange();
+      rg.setStart(node, from);
+      rg.setEnd(node, from + text.length);
+      return rangeAdvance(rg);
+    } catch (e) { return null; }
+  }
+
+  function textPoint(root, offset){
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walk.nextNode())){
+      if (offset <= node.data.length) return { node, offset };
+      offset -= node.data.length;
+    }
+    return null;
+  }
+
+  function editableAdvance(root, caret, line){
+    if (!root.contains(caret.startContainer) && caret.startContainer !== root) return null;
+    try {
+      const before = document.createRange();
+      before.selectNodeContents(root);
+      before.setEnd(caret.startContainer, caret.startOffset);
+      const at = before.toString().length;
+      const text = root.textContent || "";
+      const grapheme = graphemeAt(text, at);
+      if (!grapheme || /[\r\n]/.test(grapheme)) return null;
+      const end = textPoint(root, at + grapheme.length);
+      if (!end) return null;
+      const rg = caret.cloneRange();
+      rg.setEnd(end.node, end.offset);
+      return rangeAdvance(rg, line);
+    } catch (e) { return null; }
+  }
+
+  function generatedText(content){
+    if (!content || content === "none" || content === "normal") return "";
+    try { return JSON.parse(content); } catch (e) {}
+    const quote = content[0];
+    return (quote === '"' || quote === "'") && content.at(-1) === quote
+      ? content.slice(1, -1) : "";
+  }
+
+  // A CSS placeholder is painted text rather than a text node, so a collapsed
+  // range cannot lend editableAdvance its first character. Lay out that one
+  // generated grapheme with the pseudo-element's own computed font and use the
+  // same rendered advance a real first character would provide.
+  function generatedFirstAdvance(el, scaleX){
+    const pcs = getComputedStyle(el, "::before");
+    const grapheme = firstGrapheme(generatedText(pcs.content));
+    if (!grapheme) return null;
+    const probe = document.createElement("span");
+    for (const p of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch",
+                     "fontVariant", "fontKerning", "fontFeatureSettings",
+                     "fontVariationSettings", "fontOpticalSizing", "letterSpacing",
+                     "wordSpacing", "textTransform"])
+      probe.style[p] = pcs[p];
+    probe.style.cssText += ";position:fixed;left:-9999px;top:0;visibility:hidden;white-space:pre";
+    probe.textContent = grapheme;
+    document.body.appendChild(probe);
+    const rg = document.createRange();
+    rg.selectNodeContents(probe);
+    const width = rg.getBoundingClientRect().width;
+    probe.remove();
+    return Number.isFinite(width) && width > 0 ? width * scaleX : null;
+  }
+
+  let cur = null, isField = false;
+  const trackable = el => {
+    if (!el || el.nodeType !== 1) return null;
+    if (el.tagName === "TEXTAREA") return el;
+    if (el.tagName === "INPUT") return (el.type === "text" || el.type === "search") ? el : null;
+    return el.closest("[contenteditable]");
+  };
+
+  // textarea and input path: rebuild the mirror with the field's font, box
+  // and wrap rules, text up to the caret, then read the marker's spot
+  function fieldCaret(el){
+    if (el.selectionStart == null) return null;
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    for (const p of ["fontFamily","fontSize","fontWeight","fontStyle","fontStretch",
+                     "fontVariant","fontKerning","fontFeatureSettings","fontVariationSettings",
+                     "fontOpticalSizing","lineHeight","letterSpacing","wordSpacing",
+                     "textTransform","textIndent","textAlign","direction","tabSize",
+                     "paddingTop","paddingRight","paddingBottom","paddingLeft",
+                     "borderTopWidth","borderRightWidth","borderBottomWidth","borderLeftWidth"])
+      mirror.style[p] = cs[p];
+    mirror.style.borderStyle = "solid";
+    mirror.style.borderColor = "transparent";
+    mirror.style.boxSizing = "border-box";
+    // the width a line of text actually gets, which is the field's box less the
+    // lane its scrollbar sits in. that lane is laid inside the box and taken
+    // off the words, and this composer holds one open at all times, so a mirror
+    // cut to the whole box gives every line room the field has not got: it
+    // keeps a word on a line the field has already pushed down, and the block
+    // then marks the caret in a text laid out differently from the one on
+    // screen, one line up while the word hangs there and about a word to the
+    // left once it drops
+    // Layout uses the field's untransformed, fractional box. Viewport zoom and
+    // an ancestor scale are applied below after wrapping is settled.
+    const boxWidth = fieldBoxWidth(el, cs);
+    const mirrorWidth = Math.max(0, boxWidth - gutterWidth(el, cs));
+    mirror.style.width = mirrorWidth + "px";
+    // a single-line input never wraps, it scrolls sideways instead
+    mirror.style.whiteSpace = el.tagName === "INPUT" ? "pre" : "pre-wrap";
+    mirror.style.wordWrap = el.tagName === "INPUT" ? "normal" : "break-word";
+    const typed = el.value.slice(0, el.selectionStart);
+    const rest = el.value.slice(el.selectionStart);
+    mirror.textContent = typed;
+    const mr = mirror.getBoundingClientRect();
+    const fieldScaleX = boxWidth ? r.width / boxWidth : 1;
+    const mirrorScaleX = mirrorWidth ? mr.width / mirrorWidth : 1;
+    const rangeScaleX = Number.isFinite(fieldScaleX / mirrorScaleX)
+      ? fieldScaleX / mirrorScaleX : 1;
+    let kr, width = null;
+    if (!rest && /\S$/.test(typed)){
+      // live typing at the end of a word: any marker glyph would weld onto
+      // that word, and at a full line the welded pair wraps in the mirror
+      // while the real text stays put, so the block drew one line below the
+      // caret; the right edge of the last typed character is the true spot
+      const rg = document.createRange();
+      rg.setStart(mirror.firstChild, typed.length - 1);
+      rg.setEnd(mirror.firstChild, typed.length);
+      const rr = rg.getClientRects()[0] || rg.getBoundingClientRect();
+      kr = { left: rr.right, top: rr.top };
+    } else if (!rest && / $/.test(typed) && el.tagName !== "INPUT"){
+      // live typing spaces at a full line, measured against Chrome's own
+      // caret: each space advances its full width while it still fits the
+      // line, and once the spaces hang past the edge the caret pins about
+      // 1.7px inside the content edge and rides there, on the space's own
+      // line; it never drops until a real letter wraps
+      const rg = document.createRange();
+      rg.setStart(mirror.firstChild, typed.length - 1);
+      rg.setEnd(mirror.firstChild, typed.length);
+      const rr = rg.getClientRects()[0] || rg.getBoundingClientRect();
+      const edge = mr.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight) - 1.7;
+      kr = { left: Math.min(rr.right, edge), top: rr.top };
+    } else {
+      const mark = document.createElement("span");
+      // the marker carries the rest of the text so it wraps exactly like the
+      // real field; its first fragment starts at the caret. at the very end
+      // of the text a placeholder dot stands in on the spot typing lands,
+      // which after a pressed line break is the start of the next line
+      mark.textContent = rest || ".";
+      mirror.appendChild(mark);
+      kr = mark.getClientRects()[0] || mark.getBoundingClientRect();
+      if (rest) width = textAdvance(mark.firstChild, 0,
+                                    graphemeAt(el.value, el.selectionStart));
+    }
+    if (width) width *= rangeScaleX;
+    const m = fmetrics(cs);
+    // the baseline is the marker's inline box top plus the font's ascent. the
+    // marker offset, the field's own scroll and the ascent are all untransformed
+    // pixels (the mirror sits outside the stage), so the vertical scale is
+    // applied the same way the horizontal terms above already take it, to land
+    // the baseline in the field's viewport space under a scaled stage
+    return { x: r.left + (kr.left - mr.left) * rangeScaleX
+                     - el.scrollLeft * fieldScaleX,
+             base: r.top + ((kr.top - mr.top) * rangeScaleX
+                     - el.scrollTop * fieldScaleX + m.asc * fieldScaleX),
+             fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD,
+             width, scaleX: fieldScaleX, clip: r };
+  }
+
+  // list indentation and the air after a marker keep their source characters
+  // in zero-size text inside a box that owns their visible width. codemirror
+  // can map either edge of that box, but an insertion point inside several
+  // spaces has no glyph box of its own. spread those real document positions
+  // across the box, and borrow only the row from a full-height edge
+  function cmListSpaceCaret(view, pos){
+    let at, node, holder, from, to;
+    try {
+      at = view.domAtPos(pos);
+      node = at.node;
+      if (node.nodeType === 1){
+        node = node.childNodes[at.offset] || node.childNodes[at.offset - 1];
+      }
+      if (!node || node.nodeType !== 3) return null;
+      holder = node.parentElement && node.parentElement.closest(".md-li-gap, .md-li-ind");
+      if (!holder || !view.contentDOM.contains(holder)) return null;
+      from = view.posAtDOM(node, 0);
+      to = view.posAtDOM(node, node.nodeValue.length);
+    } catch (e){ return null; }
+    if (to <= from || pos < from || pos > to) return null;
+
+    const before = view.coordsAtPos(from, -1);
+    const after = view.coordsAtPos(to, 1);
+    const tall = [before, after, view.coordsAtPos(from, 1), view.coordsAtPos(to, -1)]
+      .find(q => q && q.bottom > q.top);
+    if (!tall) return null;
+
+    let left, right;
+    if (holder.classList.contains("md-li-ind")){
+      const r = holder.getBoundingClientRect();
+      // The following marker may be shorter than the column it owns. Its real
+      // source is right-aligned inside that column, so the final indentation
+      // stop belongs at the source marker's measured start, not at the empty
+      // left edge of the marker box.
+      left = r.left;
+      right = after && after.bottom > after.top ? after.left : r.right;
+    } else {
+      const mark = holder.closest(".md-li-mark");
+      if (!mark) return null;
+      const r = mark.getBoundingClientRect();
+      left = before && before.bottom > before.top ? before.left : r.left;
+      right = after && after.bottom > after.top ? after.left : r.right;
+    }
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
+    return { x: left + (right - left) * (pos - from) / (to - from),
+             top: tall.top, bottom: tall.bottom };
+  }
+
+  const cmInlineMarks = new Set(["EmphasisMark", "StrikethroughMark", "CodeMark"]);
+  function cmInlineMarkNode(view, pos){
+    try {
+      const tree = window.CM6.syntaxTree(view.state);
+      for (const side of [-1, 1] as const){
+        for (let node = tree.resolveInner(pos, side); node; node = node.parent){
+          if (cmInlineMarks.has(node.name)) return node;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function cmInlineMarkAt(view, pos){
+    return !!cmInlineMarkNode(view, pos);
+  }
+
+  const cmRectHeight = rect => rect && rect.bottom > rect.top
+    ? rect.bottom - rect.top : 0;
+  function cmRowsOverlap(a, b){
+    if (!cmRectHeight(a) || !cmRectHeight(b)) return false;
+    const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return overlap > Math.min(cmRectHeight(a), cmRectHeight(b)) * 0.5;
+  }
+
+  // Inline delimiter spans use their compact formatting box, two pixels below
+  // the body-font box on this face. The block has a fixed height, so borrowing
+  // that top makes it visibly dip even though the line never moved. Find the
+  // body-height endpoint outside this exact mark on the already-selected row.
+  // Row and horizontal affinity remain owned by CodeMirror's selected rect.
+  function cmInlineBodyTop(view, pos, selected, bodyHeight){
+    const mark = cmInlineMarkNode(view, pos);
+    if (!mark || !cmRectHeight(selected)) return selected && selected.top;
+    const candidates = [
+      view.coordsAtPos(mark.from, -1),
+      view.coordsAtPos(mark.to, 1),
+      view.coordsAtPos(mark.from, 1),
+      view.coordsAtPos(mark.to, -1),
+    ].filter(rect => cmRowsOverlap(rect, selected));
+    if (!candidates.length) return selected.top;
+    candidates.sort((a, b) =>
+      Math.abs(cmRectHeight(a) - bodyHeight) -
+      Math.abs(cmRectHeight(b) - bodyHeight));
+    return candidates[0].top;
+  }
+
+  // Return the one visible DOM rectangle occupied by the next source
+  // grapheme, but only when its logical start edge is the visual caret site
+  // CodeMirror selected. In RTL that start is the range's right edge, so the
+  // block extends left. At a distinct bidi or wrap affinity, the selected x
+  // does not match that edge and the caller deliberately keeps a bounded cell.
+  function cmGraphemeRect(view, pos, grapheme, selected, logical, tolerance){
+    if (!grapheme || /[\r\n]/.test(grapheme) ||
+        !cmRectHeight(selected) || !cmRectHeight(logical) ||
+        !cmRowsOverlap(selected, logical)) return null;
+    try {
+      const start = view.domAtPos(pos);
+      const end = view.domAtPos(pos + grapheme.length);
+      const range = document.createRange();
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
+      const rects = Array.from(range.getClientRects())
+        .filter(rect => rect.width > 0 && rect.height > 0);
+      if (rects.length !== 1 || !cmRowsOverlap(rects[0], selected)) return null;
+      const rect = rects[0];
+      const edge = Math.abs(logical.left - rect.left) <=
+        Math.abs(logical.left - rect.right) ? rect.left : rect.right;
+      if (Math.abs(logical.left - edge) > tolerance ||
+          Math.abs(selected.left - logical.left) > tolerance) return null;
+      return rect;
+    } catch (e) { return null; }
+  }
+
+  // At a visible inline delimiter boundary, CodeMirror can return the end of
+  // the smaller syntax span on one side and the start of the next grapheme on
+  // the other. A block cursor covers that next grapheme, so two local sites on
+  // the same row use its + side regardless of arrow direction. Association
+  // still owns a real wrap boundary, and horizontally separated bidi sites:
+  // those are different visual caret positions rather than one styled seam.
+  function cmInlineGraphemeSide(view, pos, before, after, localGap){
+    if (!cmInlineMarkAt(view, pos) || !before || !after ||
+        before.bottom <= before.top || after.bottom <= after.top) return 0;
+    const overlap = Math.min(before.bottom, after.bottom) -
+      Math.max(before.top, after.top);
+    if (overlap <= Math.min(before.bottom - before.top,
+                            after.bottom - after.top) * 0.5) return 0;
+    return Math.abs(after.left - before.left) <= localGap ? 1 : 0;
+  }
+
+  // the formatted composer wears a codemirror editor of its own, laid over the
+  // hidden textarea the row keeps its class on. the module hands back that
+  // editor's view for the field, so the block reads the same coordinates the
+  // file navigator does rather than a browser range that forgets which side of
+  // a soft wrap the caret belongs on
+  function composerView(el){
+    if (!el || !el.closest) return null;
+    const shell = el.closest(".cffield");
+    if (!shell) return null;
+    const mirror = shell.querySelector(".cfmirror");
+    const field = mirror && window.ComposeFormat && window.ComposeFormat.fieldOf(mirror);
+    return (field && field.view) || null;
+  }
+
+  // codemirror owns the mapping from document positions to the decorated dom.
+  // ask the view in its own editor rather than reading the browser selection: a
+  // collapsed range inside a zero-size markdown marker has no height even though
+  // codemirror still knows the insertion point, and at a soft-wrap boundary the
+  // browser range loses the visual row the view's selection assoc records.
+  // prefer the character before an interior position and the character after a
+  // line start; the opposite side covers a zero-size decoration on the preferred
+  // side. the file navigator and each formatted composer are the same kind of
+  // editor, so both come through here with their own view.
+  function cmCaret(view, el, m, fs, scaleX, clip){
+    const main = view.state.selection.main;
+    if (!main.empty) return null;
+    const pos = main.head, line = view.state.doc.lineAt(pos);
+    const grapheme = graphemeAt(line.text, pos - line.from);
+    const before = view.coordsAtPos(pos, -1);
+    const after = view.coordsAtPos(pos, 1);
+    const spaced = cmListSpaceCaret(view, pos);
+    let selected = null;
+    if (spaced){
+      selected = { left: spaced.x, right: spaced.x,
+                   top: spaced.top, bottom: spaced.bottom };
+    } else {
+      let side = main.assoc || (pos === line.from ? 1 : -1);
+      if (grapheme && !/[\r\n]/.test(grapheme) &&
+          cmInlineGraphemeSide(view, pos, before, after, 2 * scaleX)) side = 1;
+      for (const s of [side, -side]){
+        const q = s < 0 ? before : after;
+        if (!q) continue;
+        if (q.bottom > q.top){ selected = q; break; }
+      }
+    }
+    if (!selected) return null;
+    const glyph = cmGraphemeRect(view, pos, grapheme, selected, after, 2 * scaleX);
+    // coordsAtPos and the glyph rect are viewport pixels, carrying the stage
+    // scale; the layout-px ascent is scaled into that space before it sets the
+    // baseline, and the body-height match runs in the same space
+    const top = cmInlineBodyTop(view, pos, selected, m.boxH * scaleX);
+    return { x: glyph ? glyph.left : selected.left, base: top + m.asc * scaleX,
+             fs, fbA: m.fbA, fbD: m.fbD,
+             capH: m.capH, width: glyph && glyph.width, scaleX, clip };
+  }
+
+  // contenteditable path: codemirror maps its own decorated document first;
+  // every other editable uses the browser's collapsed range directly
+  function ceCaret(el){
+    const cs = getComputedStyle(el);
+    const fs = parseFloat(cs.fontSize);
+    const m = fmetrics(cs);
+    const er = el.getBoundingClientRect();
+    const scaleX = el.offsetWidth ? er.width / el.offsetWidth : 1;
+    // the box the block has to stay inside. an editable that scrolls inside a
+    // pane of its own, which the file navigator's editor does, is bounded by
+    // that pane and not by its own height: measured against itself a caret
+    // scrolled out of sight still counts as inside, and the block then hangs
+    // over whatever is drawn under the panel. the response's caret (replyCaret) is
+    // bounded the same way by the answer's own scroller, less the band the sent
+    // panel and the typing row lay over its foot, and by the scroller of the
+    // response piped out beside a long reply while it stands in that (pipeEnter)
+    const pane = el.closest(".cm-scroller, .replyview, #pipebox .mbbody") || el;
+    let clip = pane.getBoundingClientRect();
+    if (pane.classList.contains("replyview")){
+      const band = (parseFloat(getComputedStyle(pane).getPropertyValue("--boxband")) || 0) * scaleX;
+      clip = { left: clip.left, top: clip.top, right: clip.right, bottom: clip.bottom - band };
+    }
+    // the file navigator's editor first, then the composer's own if this is the
+    // element it owns; either returns null and falls through to the range below
+    if (fileNavView && el === fileNavView.contentDOM && fileNavView.hasFocus){
+      const c = cmCaret(fileNavView, el, m, fs, scaleX, clip);
+      if (c) return c;
+    }
+    const own = composerView(el);
+    if (own && el === own.contentDOM && own.hasFocus){
+      const c = cmCaret(own, el, m, fs, scaleX, clip);
+      if (c) return c;
+    }
+    const sel = getSelection();
+    if (sel.rangeCount){
+      const rg = sel.getRangeAt(0);
+      let rr = rg.getBoundingClientRect();
+      // a caret on a line with nothing typed on it: chrome hands back a rect of
+      // all zeros for that range, so there is no spot to read and the block
+      // fell through to the whole field's box below, which put it halfway down
+      // the file and out of the clip, and no caret showed at all on a new line.
+      // an empty line still has a line break element on it, and that break is a
+      // real inline box on that line: it sits on the column the first letter
+      // would take and is exactly as tall as the font's own cell, which is the
+      // same pair of numbers the branch above reads off a range that has a rect
+      if (!rr.height && rg.startContainer.nodeType === 1){
+        const n = rg.startContainer;
+        const kid = n.childNodes[rg.startOffset] || n.lastChild;
+        if (kid && kid.nodeName === "BR"){
+          const q = document.createRange();
+          q.selectNode(kid);
+          rr = q.getBoundingClientRect();
+        }
+      }
+      // An empty formatted quote hides its entire source prefix, so the
+      // browser range has no rectangle. The composer still knows that line's
+      // insertion point, including the space beside its quote bar. Use it
+      // before the generic fallback centers the block in the whole field.
+      if (!rr.height){
+        const view = composerView(el);
+        if (view && el === view.contentDOM && view.state.selection.main.empty){
+          const main = view.state.selection.main;
+          let point = null;
+          try { point = view.coordsAtPos(main.head, main.assoc || 1); } catch (e) {}
+          if (point && point.bottom > point.top){
+            return { x: point.left, base: point.top + m.asc * scaleX, fs,
+                     fbA: m.fbA, fbD: m.fbD, capH: m.capH,
+                     width: null, scaleX, clip };
+          }
+        }
+      }
+      if (rr.height) return { x: rr.left, base: rr.top + m.asc * scaleX, fs, fbA: m.fbA, fbD: m.fbD,
+                              capH: m.capH, width: editableAdvance(el, rg, rr), scaleX, clip };
+    }
+    // an empty editable gives a zero rect; park the block at the field's
+    // start, on the baseline the strut line box will give the first letter.
+    // the start is the content box's left edge and not the border box's: the
+    // focused card's title indents its words by a padding, and a block parked
+    // on the outer edge stood that whole inset left of where the first letter
+    // then landed. the inset is layout px, so it takes the same scale the rect
+    // took before the two are added
+    const r = er;
+    const inset = (parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft)) * scaleX;
+    // r.height is a viewport rect; the layout-px box and ascent are scaled to
+    // match it so the empty-field block centers correctly under a scaled stage
+    return { x: r.left + inset, base: r.top + (r.height - m.boxH * scaleX) / 2 + m.asc * scaleX, fs,
+             fbA: m.fbA, fbD: m.fbD, capH: m.capH,
+             width: generatedFirstAdvance(el, scaleX), scaleX, clip };
+  }
+
+  let raf = 0, px = 0, py = 0;
+  function place(){
+    raf = 0;
+    if (!cur || !cur.isConnected){ cur = null; hide(); return; }
+    if (underBox(cur)){ hide(); return; }
+    // the search field's block rides its panel's opening: it is laid again on
+    // every frame the panel's transform or opacity is running, so it stands on
+    // the field's text spot as the panel moves, and it takes the panel's own
+    // opacity, so it fades in with the bar and is whole the frame it lands
+    let fade = "";
+    if (cur === searchField && searchPanel.getAnimations().some(a => a.transitionProperty === "transform" || a.transitionProperty === "opacity")){
+      fade = getComputedStyle(searchPanel).opacity;
+      queue();
+    }
+    for (const el of cells) el.style.opacity = fade;
+    const collapsed = isField ? cur.selectionStart === cur.selectionEnd : getSelection().isCollapsed;
+    if (!collapsed){ hide(); return; }   // a selection marks its own spot
+    const c: BlockCaret = isField ? fieldCaret(cur) : ceCaret(cur);
+    if (!c){ hide(); return; }
+    // A visible grapheme supplies its rendered advance. Spaces and tabs work
+    // when the browser gives their range a usable width; generated placeholder
+    // text can lend its first grapheme, while other empty positions, line
+    // endings and zero-size decorated text keep the accepted half-em cell.
+    // This changes only the fixed overlay; the editor and its text never move.
+    // the block is a fixed overlay in viewport pixels, so its height and
+    // vertical centering scale by the same stage factor its width and base
+    // already use; at an unscaled stage this factor is 1 and the geometry is
+    // exactly what it was
+    const sx = c.scaleX || 1;
+    const bw = Number.isFinite(c.width) && c.width > 0
+      ? c.width : c.fs * 0.5 * sx;
+    let bh, y;
+    if (!isField && cur.classList.contains("title")){
+      bh = c.capH * sx + 1;   // one pixel of optical overshoot above the caps
+      y = c.base - bh;
+    } else {
+      // text boxes: 1.1em centered on the glyph band, the accepted look;
+      // the font's full bounding cell read too tall here
+      bh = c.fs * 1.1 * sx;
+      const fbA = c.fbA * sx, fbD = c.fbD * sx;
+      y = c.base - fbA + (fbA + fbD - bh) / 2;
+    }
+    // a caret scrolled out of the field's box must not hover over other ui
+    if (y + bh < c.clip.top - 1 || y > c.clip.bottom + 1 ||
+        c.x + bw < c.clip.left - 1 || c.x > c.clip.right + 5){
+      hide(); return;
+    }
+    // a caret row scrolled part way under the field's top rule, or past any
+    // other edge of the scroller it lives in, must not paint a solid block over
+    // the ui outside that field. clip both blended layers to the part of the
+    // block that falls inside the scroller rectangle, keeping the same box so
+    // the block still sits on its glyph within the field. the small tolerances
+    // match the all-or-nothing check above so a fully seated block is never
+    // touched, and a block that only overhangs the right edge, which the caret
+    // at the end of a line does, keeps that overhang the way it always had it.
+    const ct = Math.max(0, (c.clip.top - 1) - y);
+    const cb = Math.max(0, (y + bh) - (c.clip.bottom + 1));
+    const cl = Math.max(0, (c.clip.left - 1) - c.x);
+    const cr = Math.max(0, (c.x + bw) - (c.clip.right + 5));
+    const clipCss = (ct || cb || cl || cr)
+      ? "inset(" + ct + "px " + cr + "px " + cb + "px " + cl + "px)" : "none";
+    for (const el of cells){
+      el.style.left = c.x + "px";
+      el.style.top = y + "px";
+      el.style.width = bw + "px";
+      el.style.height = bh + "px";
+      el.style.clipPath = clipCss;
+    }
+    if (!bar.classList.contains("on") || c.x !== px || y !== py){
+      // restart the blink so the block lands solid, the way a native caret does
+      hide(); void bar.offsetWidth;
+      for (const el of cells) el.classList.add("on");
+      px = c.x; py = y;
+    }
+  }
+  const queue = () => { if (!raf) raf = requestAnimationFrame(place); };
+  queueFatCaret = queue;
+
+  document.addEventListener("focusin", e => {
+    const el = trackable(e.target);
+    if (cur && cur !== el) cur.classList.remove("fc-hide");
+    cur = el;
+    isField = !!el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT");
+    if (cur) cur.classList.add("fc-hide");
+    // the answer's read-only caret wears the block's silver form
+    const ro = !!cur && cur.classList.contains("reply");
+    for (const c of cells) c.classList.toggle("ro", ro);
+    queue();
+  });
+  document.addEventListener("focusout", () => {
+    if (cur) cur.classList.remove("fc-hide");
+    cur = null; queue();
+  });
+  document.addEventListener("selectionchange", queue);
+  document.addEventListener("input", queue, true);
+  document.addEventListener("keyup", queue, true);
+  document.addEventListener("scroll", queue, true);
+  addEventListener("resize", queue);
+  // A web font finishing can change advances without an input event. The app's
+  // own data poll calls the same queue after it changes the DOM, so no separate
+  // caret timer or animation loop is needed.
+  if (document.fonts && document.fonts.addEventListener)
+    document.fonts.addEventListener("loadingdone", queue);
+}
+
+
+// the card's snap runs once the board is up, again on the next frame, and once
+// more when the web fonts land, since each of those can change a line's height
+// under it. a resize changes the room itself, so it runs there too
+requestAnimationFrame(() => requestAnimationFrame(snapCard));
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(snapCard);
+addEventListener("resize", snapCard);
+
+renameMagicLayouts();
+syncLayoutsOnce();
+seedHiddenOnce();
+applySavedLayout();
+// ---- the board's live line ---------------------------------------------------
+// The board rings this page whenever it changes (board-line.js says how): each
+// line names the revision on disk and a mark of what moves with no save, and a
+// page holding anything else reads the board, the same reading the 1.2 s timer
+// made, drawn the same way. A window on screen takes the timer's own path
+// (poll's timed: a board standing still draws only what the clock moves, and a
+// changed one is drawn in slices between the page's frames); a hidden window
+// draws whole, since the slices wait on idle time a hidden page gives late and
+// nobody scrolls a hidden window. The reply chime comes before the draw either
+// way. A ring that lands in a panel's run or a page turn (cardsMoving in
+// card-logic.js) is put off a moment and tried again, never dropped, since the
+// change it brings has to be drawn; one reading at a time, at most one started
+// by a ring each second.
+//
+// While the line is down, and until the first line comes, the timed refresh
+// runs exactly as it did before there was a line (deskTimed), and it stops when
+// a line is up. Its tick that lands inside a run or a page turn is skipped and
+// the next one catches up; a refresh asked for by a send or a click still goes
+// at once
+let deskTicker = 0;
+function deskTimed(on){
+  if (on && !deskTicker) deskTicker = setInterval(() => { if (!cardsMoving()) poll(true); }, 1200);
+  else if (!on && deskTicker){ clearInterval(deskTicker); deskTicker = 0; }
+}
+// what moves with the clock alone while the board stands still: each age in
+// the outline and the list, and the line naming a lane whose agent has gone
+// quiet. While the line is up and the window is on screen they are drawn from
+// the reading held every DESK_TICK_MS, and at once when the window is shown
+// again, each lane's quiet counted on from the board's clock in that reading
+// (drawClock). Never while the banner says the board is unreachable, which
+// drawListeners would take down, and never while the line is down, when the
+// timed refresh draws the clock itself
+const DESK_TICK_MS = 15000;
+function deskTick(){
+  if (document.hidden || !deskLine || !deskLine.up || pollFails >= 3 || !lastState || !deskHeld) return;
+  const clock = { ...deskHeld.reading };
+  const gone = typeof clock.now === "number" ? Math.max(0, Date.now() / 1000 - clock.now) : 0;
+  try { drawClock(clock, gone); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("render", e);
+  }
+}
+// the reading at load is the first; a page whose board-line.js did not load
+// keeps the timed refresh for good
+const deskLine = typeof BoardLine === "object" ? BoardLine.connect({
+  held: () => deskHeld ? deskHeld.rev : null,
+  read: () => document.hidden ? poll() : poll(true),
+  moving: cardsMoving,
+  failed: () => pollFails > 0,
+  up: () => deskTimed(false),
+  down: () => deskTimed(true),
+  first: poll(),
+}) : null;
+if (!deskLine){ poll(); deskTimed(true); }
+setInterval(deskTick, DESK_TICK_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) deskTick(); });
+// ---- the board's live line ends
+
+// ---- the board's worker --------------------------------------------------------
+// The worker keeps nothing at all, and sw.js says why it is here: Chrome asked
+// for one before it would offer an install for years, and though this Chrome no
+// longer does, the offer should not turn on which Chrome is installed. A page
+// served over plain http off loopback gets no worker, and the board runs the
+// same there, so a refusal here is nothing to say out loud. The board has no
+// control of its own for an install: it opens as a plain Chrome app window.
+if ("serviceWorker" in navigator){
+  navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+}
+
+// The portrait view is the phone document itself. The adapter knows state,
+// never its layout. Both pages stay mounted, including every unsaved Mac panel.
+{
+  const view = MacPhoneView;
+  const adapter = {
+    capture: () => ({ owner: activeOwner, id: selectedId, browsing, home: homeOpen,
+      rev: lastState?.rev, view: curView(), lastSel: { ...lastSel },
+      drafts: view.readDrafts(els) }),
+    ready: state => !!lastState && ownerReady &&
+      (!(Number.isFinite(state.rev) && Number.isFinite(lastState.rev)) || lastState.rev >= state.rev),
+    busy: () => !!draft || !!autoNext || !!document.querySelector('.title[contenteditable="true"]') ||
+      Object.values(els).some(el => el.ta?.attachmentPending || trayBusy(el) || el.trayHold || el.sendsOut || el.sentHeld?.length),
+    restore(state) {
+      Object.assign(lastSel, state.lastSel);
+      if (validActiveOwnerIds.has(state.owner) && (!LOCKED || LOCKED === state.owner)) setTab(state.owner);
+      setTicketViewOf(activeOwner, state.view);
+      if (state.id && els[state.id] && lastState.boxes.some(b => b.id === state.id && b.owner === activeOwner)) {
+        select(state.id, { browse: true }); setBrowsing(state.browsing);
+      } else deselect();
+      setHome(state.home);
+      for (const [id, saved] of Object.entries(state.drafts)) view.writeDraft(els[id], saved);
+      if (lastState) renderCarousel(lastState);
+    },
+    focus(state) {
+      if (!state.home && state.id && state.drafts[state.id]?.focus) els[state.id]?.ta.focus({ preventScroll: true });
+    },
+  };
+  window.macPhoneProject = LOCKED;
+  window.macPhoneHost = view.createHost({ window, adapter, line: deskLine,
+    childConnected(child) {
+      installChromeShortcutGuard(child);
+      installMacZoomGuard(child);
+      for (const type of ["pointerdown", "click", "keydown"])
+        child.addEventListener(type, chimeEnsure, true);
+    },
+    changed() { fitStage(); },
+  });
+  window.macPhoneHost.request(phoneWanted);
+}
+
+// ---- the Mac page's browser shortcuts ------------------------------------------
+// Find and reload stay Chrome's. The card/editor commands and native window/OS
+// controls keep their existing paths; only the listed page defaults are held.
+function chromeShortcutBlocked(e){
+  if (e.isComposing) return false;
+  const key = cardCommandKey(e);
+  if (e.ctrlKey) return e.metaKey && !e.altKey && !e.shiftKey && key === "p";
+  if (!e.metaKey) return !e.altKey && !e.shiftKey && ["escape", "f7", "f12"].includes(key);
+  if (e.altKey) return !e.shiftKey && ["p", "i", "j", "c", "u", "l", "b"].includes(key);
+  if (key === "t" || key === "g" || key === "n") return true;   // tabs; next/previous find; new/incognito window
+  if (e.shiftKey) return ["c", "j", "backspace", "/", "?", "+", "="].includes(key);
+  if (key === "arrowleft" || key === "arrowright"){
+    // Command+arrows remain line/caret movement in either editor and native
+    // fields. A text node inside a decorated editor is part of that editor.
+    const editing = e.composedPath().some(node => node.isContentEditable ||
+      node.matches?.("input, textarea, [role='textbox'], .cm-editor"));
+    return !editing;
+  }
+  return ["s", "p", "e", ".", "+", "=", "-", "0", "[", "]", "y", ","].includes(key);
+}
+
+function installChromeShortcutGuard(targetWindow = window){
+  if (!/^Mac/.test(navigator.platform) && navigator.userAgentData?.platform !== "macOS") return;
+  targetWindow.addEventListener("keydown", e => {
+    if (e.defaultPrevented || !e.cancelable || !chromeShortcutBlocked(e)) return;
+    // Register last in the page so earlier window capture handlers have had
+    // their turn. If one stopped here, only its browser default remains.
+    if (e.cancelBubble){ e.preventDefault(); return; }
+    const path = e.composedPath();
+    let timer = 0;
+    const clear = () => {
+      clearTimeout(timer);
+      for (const node of path){
+        if (node !== targetWindow) node.removeEventListener("keydown", afterCapture, true);
+        node.removeEventListener("keydown", afterBubble);
+      }
+    };
+    const cancel = () => { e.preventDefault(); clear(); };
+    // App handlers must see the original defaultPrevented state: Escape's
+    // card action checks it, and CodeMirror must get to run file-save first.
+    // A window-only listener would miss titles/settings that stop propagation.
+    // These temporary observers run after the existing handlers at each node,
+    // canceling only where propagation ends, never swallowing an app handler.
+    const afterCapture = event => { if (event === e && e.cancelBubble) cancel(); };
+    const afterBubble = event => {
+      if (event === e && (e.cancelBubble || event.currentTarget === targetWindow || !e.bubbles)) cancel();
+    };
+    for (const node of path){
+      if (node !== targetWindow) node.addEventListener("keydown", afterCapture, true);
+      node.addEventListener("keydown", afterBubble);
+    }
+    // Cleanup also covers a handler that cancels and stops immediately. A
+    // task, not a microtask, keeps observers installed for the whole dispatch.
+    timer = setTimeout(clear, 0);
+  }, true);
+}
+installChromeShortcutGuard();
+
+function installMacZoomGuard(targetWindow = window){
+  if (!/^Mac/.test(navigator.platform) && navigator.userAgentData?.platform !== "macOS") return;
+  // Chrome reports both trackpad pinch and Control+scroll as Control+wheel.
+  // Keep propagation so the carousel, chart and editor still hear the wheel.
+  targetWindow.addEventListener("wheel", e => {
+    if (e.ctrlKey && e.cancelable) e.preventDefault();
+  }, { capture: true, passive: false });
+  // The same page can open in Safari, which sends separate pinch events.
+  for (const type of ["gesturestart", "gesturechange"]){
+    targetWindow.addEventListener(type, e => {
+      if (e.cancelable) e.preventDefault();
+    }, { capture: true, passive: false });
+  }
+}
+installMacZoomGuard();

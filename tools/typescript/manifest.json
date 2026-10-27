@@ -315,6 +315,15 @@
   ],
   "pages": [
     {
+      "page": "app/index.html",
+      "regions": [
+        "app/ts/pages/board/1-page-guard.ts",
+        "app/ts/pages/board/2-watch-pictures.ts",
+        "app/ts/pages/board/3-spotify-return.ts",
+        "app/ts/pages/board/4-board.ts"
+      ]
+    },
+    {
       "page": "app/m-gate.html",
       "regions": [
         "app/ts/pages/gate/1-gate.ts"

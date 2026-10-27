@@ -1374,7 +1374,7 @@ function listenResponseScroll(){
 }
 
 // ---- the small helpers --------------------------------------------------------
-function h(tag, cls?, text?){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?, text?): HTMLElementTagNameMap[K]{ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 // One renderer and one URL policy serve every card surface. The server exposes
 // short and full reply variants separately, so authored Markdown is never
@@ -3253,13 +3253,13 @@ const ANSWERED_CHEV = '<svg class="answchev" width="11" height="7" viewBox="0 0 
 // height and stopped: the desktop card re-snaps the answer's lines on it, and
 // the small card has nobody to tell
 function answeredPanel(room){
-  const panel = h("div", "answered");
+  const panel: AnsweredPanel = h("div", "answered");
   panel.innerHTML = '<div class="answclip"><div class="answstack"></div></div>' +
     '<div class="answfoot">' + ANSWERED_CHEV + "</div>";
   panel.setAttribute("role", "group");
   panel.setAttribute("aria-label", "your messages that the reply below answers");
   panel.answRoom = room || null;
-  panel.addEventListener("click", e => {
+  panel.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
     // a batch shown whole has nothing more to show
     if (!panel.classList.contains("more")) return;
     // a link or a player inside a message keeps its own press, and a press that
@@ -7124,7 +7124,7 @@ function titleFitsCards(t, r, text){
 
 // how much of `text` a title being renamed takes in place of the range r, or of the
 // selection when no range is given: titleRoom, by the one limit of both cards
-function titleRoomAt(t, text, r){
+function titleRoomAt(t, text, r?){
   if (!r){
     const sel = getSelection();
     if (!sel || !sel.rangeCount) return text;
@@ -7460,7 +7460,7 @@ function cardPlace(id, step, toBox){
 // green working card or a grey queued one. opts go to select as they are; the
 // desktop asks for focus. answers with the card it landed on, or nothing when
 // there was none to land on
-function jumpNextYellow(fromId, opts, source){
+function jumpNextYellow(fromId, opts, source?){
   if (!lastState) return;
   // stay inside the tab being looked at: sending from doing must never land on
   // a deferred or done card
@@ -8031,7 +8031,7 @@ function quickNoteOverlay(host, opts){
     downOutside = false;
   });
   // and focus cannot wander onto the board behind it
-  document.addEventListener("focusin", e => {
+  document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
     if (open && !card.contains(e.target)) ta.focus();
   });
   return { open: openOverlay, close, isOpen: () => open, session, root: veil };
@@ -8126,7 +8126,7 @@ const SETTINGS_LIGHTS = ["red", "yellow", "green"];
 function settingsLights(close){
   const group = h("div", "sp-lights");
   for (const name of SETTINGS_LIGHTS){
-    const light = h(name === "red" ? "button" : "span", "sp-light sp-" + name);
+    const light: SettingsLight = h(name === "red" ? "button" : "span", "sp-light sp-" + name);
     if (name === "red"){
       light.type = "button";
       light.setAttribute("aria-label", "Close settings");
@@ -8305,7 +8305,7 @@ function settingsOverlay(host, source, opts){
     downOutside = false;
   });
   // and focus cannot wander onto the board behind it
-  document.addEventListener("focusin", e => {
+  document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
     if (open && !seat.contains(e.target)) page.focus();
   });
   return { open: openOverlay, close, isOpen: () => open, page, root: veil };
@@ -8479,7 +8479,7 @@ function feedbackOverlay(host, row, opts){
     downOutside = false;
   });
   // and focus cannot wander onto the board behind it
-  document.addEventListener("focusin", e => {
+  document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
     if (open && !sheet.contains(e.target)) focusBox();
   });
   return { open: openOverlay, close, isOpen: () => open, seat: seatRow, focus: focusWoken, root: veil };
@@ -9663,7 +9663,7 @@ function updateView(host, opts){
     else if (mode === "told") shut();
   });
   // and focus cannot wander onto the board behind it
-  document.addEventListener("focusin", e => {
+  document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
     if (mode === "shut" || veil.contains(e.target)) return;
     (mode === "work" ? work : box).focus({ preventScroll: true });
   });

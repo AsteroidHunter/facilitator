@@ -40,5 +40,7 @@ export default defineConfig(
   } },
   // a global that is a property of the global object is declared with var
   { files: ["**/*.d.ts"], rules: { "no-var": "off" } },
+  // the board page's script for the music sign-in's window keeps its own var
+  { files: ["app/ts/pages/board/3-spotify-return.ts"], rules: { "no-var": "off" } },
   { files: TESTS, rules: { "@typescript-eslint/no-explicit-any": "off" } },
 );

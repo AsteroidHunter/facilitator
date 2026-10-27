@@ -78,3 +78,11 @@ interface Navigator {
   // of network the device is on
   readonly connection?: { readonly type?: string };
 }
+
+// the pages hand parseFloat a number where a style is empty (vcs.paddingTop || 0), which
+// it reads as the number's own words
+declare function parseFloat(string: string | number): number;
+// and a store a number to keep, which it keeps as its words
+interface Storage {
+  setItem(key: string, value: string | number): void;
+}

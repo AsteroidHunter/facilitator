@@ -66,7 +66,21 @@ type DropField = Node & Partial<Pick<HTMLInputElement, "disabled" | "readOnly">>
 // one message on a card's sent panel (sentLaunch, sentItems): its words, its stage on
 // the way, its operation id, when it was sent and by which route, where it stands with
 // the agent, and on the onboarding the profile field it answers
+// one of the settings sheet's three lights (settingsLights): the red one a button that
+// closes the sheet, the other two plain marks
+type SettingsLight = HTMLElement & Partial<Pick<HTMLButtonElement, "type">>;
+// a card's answered panel (answeredPanel), and a sent bubble made of one (sentBubble):
+// the room it tells when its size changes and the watch that tells it, and for a sent
+// bubble the messages it holds and its way to ask for the next merge
+interface AnsweredPanel extends HTMLDivElement {
+  answRoom?: (() => void) | null;
+  answWatch?: ResizeObserver;
+  sentMsgs?: unknown[];
+  sentAgain?: () => void;
+}
 interface SentItem {
+  // the board's: what is done once the message's flight has landed
+  landed?: () => void;
   text: string;
   stage?: string;
   op?: string;
@@ -331,14 +345,33 @@ interface MagicView {
   widgetSync?: (magic: CardMagic | null | undefined) => void;
 }
 
+// a card the search found (/search's results, card_search.py): the card, its title,
+// lane and section, when it was made and last changed, and the message it matched in,
+// with the words around the match and where the matched words are in them
+interface SearchHit {
+  card: string;
+  title: string;
+  lane: string;
+  section: string;
+  created?: number;
+  changed?: number;
+  score?: number;
+  mode?: string;
+  match: { kind: string; message: string | null; ts: number; snippet: string; marks: [number, number][] } | null;
+}
+// the cards found in one project (searchGroups)
+interface SearchGroup {
+  lane: string;
+  rows: SearchHit[];
+}
 // the card search's state (cardSearch): the words, its phase, the groups and rows
 // it answered, the row picked, the line under it, whether an index is being built
 // or an answer awaited, and its moves
 interface CardSearchState {
   q: string;
   phase: string;
-  groups: unknown[];
-  rows: unknown[];
+  groups: SearchGroup[];
+  rows: SearchHit[];
   hot: number;
   note: string;
   building: boolean;

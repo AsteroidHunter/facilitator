@@ -9,8 +9,8 @@
   }
   function readDrafts(els, shelf = {}) {
     const drafts = {};
-    for (const [id, saved] of Object.entries(shelf)) drafts[id] = { ...saved, replyTop: saved.top || 0 };
-    for (const [id, el] of Object.entries(els)) {
+    for (const [id, saved] of Object.entries<PhoneViewDraft>(shelf)) drafts[id] = { ...saved, replyTop: saved.top || 0 };
+    for (const [id, el] of Object.entries<PhoneViewParts>(els)) {
       if (!el.ta) continue;
       const ta = el.ta;
       drafts[id] = { value: ta.value, start: ta.selectionStart, end: ta.selectionEnd,
