@@ -69,6 +69,9 @@ interface ErrorConstructor {
 interface Navigator {
   // safari's: the page runs from the home screen
   standalone?: boolean;
+  // safari's audio session (17 and later): what kind of sound the page plays, which
+  // decides whether it plays through silent mode
+  audioSession?: { type: string };
   // chromium's client hints, where the browser has them
   userAgentData?: { platform?: string; mobile?: boolean; brands?: { brand: string; version: string }[] };
   // the network information api's, where the browser has it (not safari): the kind

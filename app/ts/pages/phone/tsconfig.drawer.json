@@ -1,0 +1,28 @@
+{
+  "extends": "../../tsconfig.pages.json",
+  "compilerOptions": {
+    // its declaration files are checked too, for drawer-page.d.ts: the base skips them
+    "skipLibCheck": false,
+    "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-phone-drawer.tsbuildinfo"
+  },
+  // the phone page's magic box drawer alone, with the rest of the page known by its
+  // declarations (drawer-host.d.ts says why)
+  "files": [
+    "../../types/data.d.ts",
+    "../../types/apis.d.ts",
+    "../../types/globals.d.ts",
+    "../../types/elements.d.ts",
+    "../../types/dom-overloads.d.ts",
+    "../../types/umd.d.ts",
+    "../../types/host.d.ts",
+    "../../types/reports.d.ts",
+    "../../types/card-logic.d.ts",
+    "../../types/vendored.d.ts",
+    "../../types/stubs/highlight.d.ts",
+    "page.d.ts",
+    "drawer-host.d.ts",
+    "drawer-page.d.ts",
+    "../../types/modules/magic-box.d.ts",
+    "8-magic-box-drawer.ts"
+  ]
+}

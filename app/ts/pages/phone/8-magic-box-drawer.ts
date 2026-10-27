@@ -366,7 +366,7 @@ function phoneMagicMove(from){
     to = { box: { left: s.left, top: s.top, width: s.width, height: s.height, borderRadius: c.borderTopLeftRadius,
       borderColor: c.borderTopColor, paddingTop: "0px", paddingBottom: "0px" }, grow: PB_HOME, close: PB_HOME };
   }
-  const time = { ...phoneMagicTime(from.part), fill: "forwards" };
+  const time: KeyframeAnimationOptions = { ...phoneMagicTime(from.part), fill: "forwards" };
   const move = PB.move = PB.el.animate([from.box, to.box], time);
   const parts = PB.moveParts = [PB_GROW.animate([from.grow, to.grow], time), PB_CROSS.animate([from.close, to.close], time)];
   move.onfinish = () => {
@@ -396,7 +396,7 @@ function phoneMagicLand(){
 // travels, and for a box not drawn
 function phoneMagicMoveStop(){
   const move = PB.move, still = cardPictureStill(window);
-  const at = still ? null : move ? phoneMagicNow() : PB.el.classList.contains("full") ? phoneMagicTravel()
+  const at: PhoneMagicFrame | null = still ? null : move ? phoneMagicNow() : PB.el.classList.contains("full") ? phoneMagicTravel()
     : PB.el.getBoundingClientRect().width ? { ...phoneMagicNow(), grow: PB_HOME, close: PB_HOME } : null;
   if (at) at.part = cardPictureTurn(move);
   if (!move) return at;

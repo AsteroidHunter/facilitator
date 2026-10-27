@@ -72,4 +72,24 @@ interface PhoneMagicBox {
   shade?: HTMLElement;
   shadeDown?: number;
   cap?: number;
+  // its two buttons' moves, beside the box's own (phoneMagicMove)
+  moveParts?: Animation[];
+}
+
+// a change the ticket drawer's observer hears (the MutationObserver on tickets): a change
+// to an element's children or to its class, so always on an element, since the drawer's
+// elements are what it watches, with their children and their class alone
+interface DrawerChange extends MutationRecord {
+  readonly target: Element;
+}
+
+// the phone's magic box as one frame of its move between the drawer and the whole screen
+// (phoneMagicNow, phoneMagicTravel): its rectangle, its corner, its edge line's colour and
+// its padding, where its two buttons stand, and the share of the whole time the next move
+// takes (phoneMagicMoveStop)
+interface PhoneMagicFrame {
+  box: { left: string; top: string; width: string; height: string; borderRadius: string; borderColor: string; paddingTop: string; paddingBottom: string };
+  grow: { left: string };
+  close: { left: string };
+  part?: number;
 }

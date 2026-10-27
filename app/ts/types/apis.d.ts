@@ -238,6 +238,10 @@ interface PhoneViewHost {
   active(): boolean;
   refresh(): void;
   lost(source: Window): void;
+  // the board's live line for the phone page inside the narrow view: a client that hears
+  // the board page's own line (BoardLine's relay), or null for a page that is not the one
+  // the view holds, or a board with no line
+  listen(source: Window, page: BoardLinePage): BoardLineClient | null;
 }
 interface MacPhoneViewApi {
   portrait(width: number, height: number, leftRight: number, wasPortrait?: boolean): boolean;
@@ -707,6 +711,15 @@ interface LimitsBox {
   pause(): void;
   destroy(): void;
 }
+// the board's 7-day average over the days from a first day (averageOf): for each day its
+// average, the first day and the number of days it was taken over, and whether the day is
+// in a gap
+interface TokenAverage {
+  avg: number[];
+  since: string[];
+  span: number[];
+  gap: boolean[];
+}
 interface TokenWidgetsApi {
   PALETTE: string[];
   LINE: string;
@@ -732,6 +745,7 @@ interface TokenWidgetsApi {
   MIN_SHOWN: number;
   GAP_DAYS: number;
   MARK_AFTER: number;
+  averageOf(days: TokenDay[], from?: number): TokenAverage;
   seriesOf(days: TokenDay[], from?: number, installed?: string | null): TokenSeries;
   spreadOf(S: TokenSeries): TokenSeries;
   fullness(vals: number[]): { used: number; even: number };

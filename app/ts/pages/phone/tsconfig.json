@@ -1,8 +1,12 @@
 {
   "extends": "../../tsconfig.pages.json",
   "compilerOptions": {
+    // its declaration files are checked too, for drawer-check.d.ts: the base skips them
+    "skipLibCheck": false,
     "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-phone.tsbuildinfo"
   },
+  // the magic box drawer (8-magic-box-drawer.ts) is checked in tsconfig.drawer.json;
+  // drawer-host.d.ts says why
   "files": [
     "../../types/data.d.ts",
     "../../types/apis.d.ts",
@@ -14,7 +18,10 @@
     "../../types/reports.d.ts",
     "../../types/card-logic.d.ts",
     "../../types/vendored.d.ts",
+    "../../types/stubs/highlight.d.ts",
     "page.d.ts",
+    "drawer-host.d.ts",
+    "drawer-check.d.ts",
     "../../types/modules/card-markdown.d.ts",
     "../../types/modules/magic-box.d.ts",
     "../../types/modules/card-report.d.ts",
@@ -36,7 +43,6 @@
     "../../shared/m-splash.ts",
     "6-phone.ts",
     "7-spare-page.ts",
-    "8-magic-box-drawer.ts",
     "../../shared/folder-picker.ts"
   ]
 }

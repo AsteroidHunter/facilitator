@@ -3300,7 +3300,7 @@ document.addEventListener("keydown", e => {
   // Selection, project/section changes, row arrivals/removals and drawer
   // open/close all settle before painting. Ignore our own marker class.
   new MutationObserver(changes => {
-    if (changes.some(change => change.type === "childList" && panes.includes(change.target as Element) ||
+    if (changes.some<DrawerChange>(change => change.type === "childList" && panes.includes(change.target as Element) ||
         change.type === "attributes" && (change.target === tickets ||
           /(?:^|\s)on(?:\s|$)/.test(change.oldValue || "") !== change.target.classList.contains("on")))) refresh();
   }).observe(tickets, { childList: true, subtree: true, attributes: true,

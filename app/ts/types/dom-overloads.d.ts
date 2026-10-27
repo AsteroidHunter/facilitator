@@ -41,3 +41,11 @@ interface Window {
   addEventListener<K extends keyof WindowEventMap>(type: K, listener: (this: Window, ev: WindowEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
   addEventListener<K extends keyof WindowEventMap, E extends WindowEventMap[K]>(type: K, listener: (this: Window, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
 }
+
+// an array's test of its members (some) that reads them as a narrower kind than the
+// array's own, named as a type argument, changes.some<DrawerChange>(change => ...), for
+// a list whose members the page's own code makes all of that kind
+interface Array<T> {
+  some(predicate: (value: T, index: number, array: T[]) => unknown, thisArg?: unknown): boolean;
+  some<U extends T>(predicate: (value: U, index: number, array: T[]) => unknown, thisArg?: unknown): boolean;
+}
