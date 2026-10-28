@@ -343,7 +343,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const paper = parent !== window && parent.getComputedStyle(parent.document.body).getPropertyValue("--paper").trim();
     if (paper) document.body.style.setProperty("--paper", paper);
   } catch (e) {}
-  const sections = document.getElementById("sections");
+  const sections = document.getElementById("sections")!;
   let caretQueue = () => {};
 
   // ---- the keyboard ---------------------------------------------------------------
@@ -1198,7 +1198,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // whose turn has waited longest (poolOf in card-logic.js), which would sink
   // an answered card below the rest; here the tickets keep the cards' order
   function paintTickets(){
-    const sheet = document.getElementById("tiksheet");
+    const sheet = document.getElementById("tiksheet")!;
     paintViewTabs();
     for (const name of TICKET_VIEWS){
       const pane = sheet.querySelector<HTMLElement>('.tikpane[data-view="' + name + '"]');

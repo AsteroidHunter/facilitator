@@ -77,7 +77,7 @@ if (macHost) window.macPhoneInactive = true;
 // question away and change nothing; Log Out lets it fade, then signs out. while
 // it is up, a finger on it pulls nothing under it and a key pressed in it goes
 // no further
-const signoutAsk = document.getElementById("signoutask");
+const signoutAsk = document.getElementById("signoutask")!;
 let signoutAskTimer = 0;
 function askSignOut(){
   clearTimeout(signoutAskTimer);
@@ -108,8 +108,8 @@ signoutAsk.addEventListener("keydown", e => {
   if (e.key === "Escape"){ e.preventDefault(); putSignOutAskAway(); }
 });
 async function signOut(){
-  const button = document.getElementById<HTMLButtonElement>("signout");
-  const note = document.getElementById("signoutnote");
+  const button = document.getElementById<HTMLButtonElement>("signout")!;
+  const note = document.getElementById("signoutnote")!;
   button.disabled = true;
   note.textContent = "";
   try {
@@ -1364,14 +1364,14 @@ function drawOpState(op: PhoneOp){
   if (el) drawSent(el, op.box);
 }
 function drawCreatePending(){
-  const plus = document.getElementById("tikadd");
+  const plus = document.getElementById("tikadd")!;
   const making = !!pendingCreate();
   plus.classList.toggle("pending", making);
   plus.setAttribute("aria-busy", making ? "true" : "false");
   plus.title = making ? "making the card" : "new card";
 }
 function drawerNote(text: string){
-  const tik = document.getElementById("tiklist");
+  const tik = document.getElementById("tiklist")!;
   const note = h("div", "tiknote", text);
   tik.prepend(note);
   setTimeout(() => note.remove(), 6000);
@@ -1381,7 +1381,7 @@ function drawerNote(text: string){
 }
 let noteToastTimer: number | null = null;
 function toastNote(text: string){
-  const toast = document.getElementById("diagnostictoast");
+  const toast = document.getElementById("diagnostictoast")!;
   toast.textContent = text;
   clearTimeout(noteToastTimer);
   noteToastTimer = setTimeout(() => { if (toast.textContent === text) toast.textContent = ""; }, 6000);
@@ -1438,7 +1438,7 @@ function doSend(id: string, opts?: { advance?: boolean }){
 // already on the page, titleCatch, which brings the keyboard up; once the card's
 // name is there editTitle moves the focus into it, and the phone leaves a keyboard
 // that is already up where it is when the focus hops between fields
-const titleCatch = document.getElementById<HTMLInputElement>("titlecatch");
+const titleCatch = document.getElementById<HTMLInputElement>("titlecatch")!;
 function catchTitle(){
   try { titleCatch.focus({ preventScroll: true }); } catch (_) {}
 }
@@ -1732,7 +1732,7 @@ let paneGhost: HTMLElement | null = null;
 function paneFadeTake(){
   if (homeOpen || document.hidden) return null;
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
-  const pane = document.getElementById("pane"), card = selectedId && els[selectedId]?.box;
+  const pane = document.getElementById("pane")!, card = selectedId && els[selectedId]?.box;
   if (!card || !card.classList.contains("sel") || pane.classList.contains("blank")) return null;
   if (pane.classList.contains("cardswiping") || document.body.classList.contains("carddrag")) return null;
   const still = stillCopy(card, { noIds: true });
@@ -1746,7 +1746,7 @@ function paneFadeTake(){
 // the new project is drawn: the copy goes up and the two fades start together
 function paneFadeLand(fade: ReturnType<typeof paneFadeTake>){
   if (!fade || activeOwner === fade.owner || homeOpen) return;
-  const cards = document.getElementById("cards");
+  const cards = document.getElementById("cards")!;
   // a switch that lands during a fade takes the copy before it down first,
   // and the pane's fade begins again
   paneFadeStop();
@@ -1809,9 +1809,9 @@ function barOwners(st: PhoneBoard){
 // ones heavier as the tabs were and the open one checked. its rows are built
 // again only when the projects or their names change, so a poll that changes
 // nothing touches only the marks
-const projBtn = document.getElementById("projbtn");
-const projMenu = document.getElementById("projmenu");
-const projList = document.getElementById("projlist");
+const projBtn = document.getElementById("projbtn")!;
+const projMenu = document.getElementById("projmenu")!;
+const projList = document.getElementById("projlist")!;
 const PROJ_CHECK = '<svg class="pcheck" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"/></svg>';
 function renderTabs(st: PhoneBoard){
@@ -1850,7 +1850,7 @@ function renderTabs(st: PhoneBoard){
   // a project's own window on the Mac shows that project alone and opens no folder
   document.body.classList.toggle("oneproject", !!(macHost && parent.macPhoneProject));
   const name = homeOpen ? "Home" : labelOf(st, activeOwner);
-  const label = document.getElementById("projname");
+  const label = document.getElementById("projname")!;
   if (label.textContent !== name) label.textContent = name;
   projBtn.setAttribute("aria-label", name + (others ? ", unread replies elsewhere" : "") + ", choose a project");
 }
@@ -2193,7 +2193,7 @@ const HOME_KEY = "homeopen";
 const HOME_EVERY = 5 * 60 * 1000;
 const LIMITS_EVERY = 60 * 1000;
 const LIMITS_TICK = 15 * 1000;
-const house = document.getElementById("homeico");
+const house = document.getElementById("homeico")!;
 let homePanel: TokenPanel | null = null;
 let homeLimits: LimitsBox | null = null;
 let homeTimer: number | null = null;
@@ -2223,7 +2223,7 @@ function homeBundle(){
 }
 function homeMake(){
   if (!window.TokenWidgets) return false;
-  const plot = document.getElementById("homeplot");
+  const plot = document.getElementById("homeplot")!;
   if (!homePanel) homePanel = TokenWidgets.panel(plot, { share: true });
   homeLimitsMake();
   return true;
@@ -2285,7 +2285,7 @@ const BRAND_EVERY = 24 * 60 * 60 * 1000;
 function brandPaint(b: HomeBrand | null){
   if (!b || !b.version || !b.mark) return;
   document.getElementById("homeversion").textContent = b.version;
-  const mark = document.getElementById("homemark");
+  const mark = document.getElementById("homemark")!;
   mark.style.backgroundImage = 'url("' + b.mark + '")';
   mark.classList.add("on");
 }
@@ -2577,14 +2577,14 @@ document.getElementById("tikadd").addEventListener("click", createCard);
 // is a spring that slows into place, worked out for each run (listSpring). the
 // list accepts a short flick or a deliberate drag; the settings still settle
 // at halfway
-const page = document.getElementById("page");
-const cardPane = document.getElementById("pane");
-const tickets = document.getElementById("tickets");
-const tikwin = document.getElementById("tikwin");
+const page = document.getElementById("page")!;
+const cardPane = document.getElementById("pane")!;
+const tickets = document.getElementById("tickets")!;
+const tikwin = document.getElementById("tikwin")!;
 // the list's two arrows, which take its fraction too (their own fade)
 const tikArrows = ["tik-page-back", "tik-page"].map(id => document.getElementById(id)).filter(Boolean);
-const settings = document.getElementById("settings");
-const scrim = document.getElementById("scrim");
+const settings = document.getElementById("settings")!;
+const scrim = document.getElementById("scrim")!;
 const menus = [tickets, settings];   // the left one first: the drag reads the side off each
 // Every menu entry, paint and reading uses this policy. Home has no project
 // ticket list; the settings remain available in either place.
@@ -3577,7 +3577,7 @@ function isInstalledWindow(){
   return navigator.standalone === true ||
          (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
 }
-const curtain = document.getElementById("loading");
+const curtain = document.getElementById("loading")!;
 let startupLifted = false;    // the curtain has gone, and never comes back
 let startupHeld = false;      // the minimum hold has passed
 let startupStill = false;     // a drawn board has stopped moving
@@ -4937,7 +4937,7 @@ function keyboardClosed(){
 // faded, it takes no taps. a page driven by a mouse keeps it while a field is
 // focused, since nothing comes up over it there
 const DOCK_HIDE_MS = 400;   // the longest the move waits for the fade's end, which a fade with no motion never reports
-const dockEl = document.getElementById("dock");
+const dockEl = document.getElementById("dock")!;
 const touchScreen = window.matchMedia ? matchMedia("(pointer: coarse)") : { matches: false };
 let dockAway = false, dockHidden = false, dockTimer: number | null = null, dockInset = 0, dockRise = 0, dockBand = 0;
 // a field that takes typing; a switch or a button focused in the settings does not
@@ -5725,7 +5725,7 @@ function keyBytes(b64url: string){
 // the composer's typed formatting, the one choice this page holds that the
 // board's own settings hold too. the mark writes straight through to it
 {
-  const format = document.getElementById<HTMLInputElement>("setformat");
+  const format = document.getElementById<HTMLInputElement>("setformat")!;
   format.checked = ComposeFormat.enabled();
   format.addEventListener("change", () => ComposeFormat.setEnabled(format.checked));
   ComposeFormat.onChange(on => { format.checked = on; });
@@ -5736,7 +5736,7 @@ function keyBytes(b64url: string){
 // opened, and a flip goes straight back to the board; one the board does not
 // take flips back
 {
-  const usage = document.getElementById<HTMLInputElement>("setusage");
+  const usage = document.getElementById<HTMLInputElement>("setusage")!;
   let asked = 0;
   const shown: (answer: SettingsAnswer | null) => void = answer => { if (answer && answer.values) usage.checked = answer.values.usagecounts !== "0"; };
   const read = () => {
@@ -5761,8 +5761,8 @@ function keyBytes(b64url: string){
 // back to the board; one the board does not take flips back. The list is drawn
 // again whenever the order it was drawn in changes
 {
-  const wait = document.getElementById<HTMLInputElement>("setwait");
-  const note = document.getElementById("setwaitnote");
+  const wait = document.getElementById<HTMLInputElement>("setwait")!;
+  const note = document.getElementById("setwaitnote")!;
   let newest = false, asked = 0;
   waitNewestFirst = () => newest;
   const shown: (answer: SettingsAnswer | null) => void = answer => {
@@ -5800,7 +5800,7 @@ ComposeFormat.preload();
 // its section is opened, and a flip goes straight back to the board; one the
 // board does not take flips back
 {
-  const curses = document.getElementById<HTMLInputElement>("setcurses");
+  const curses = document.getElementById<HTMLInputElement>("setcurses")!;
   let asked = 0;
   const shown: (answer: SettingsAnswer | null) => void = answer => { if (answer && answer.values) curses.checked = answer.values.expletives === "1"; };
   const read = () => {
@@ -5824,7 +5824,7 @@ ComposeFormat.preload();
 // asked), shown and never named; the time zone is written out in plain words
 {
   const shown = { name: "pfname", email: "pfemail", work: "pfwork" };
-  const picture = document.getElementById("pfpic");
+  const picture = document.getElementById("pfpic")!;
   let asked = 0;
   const read = () => {
     const mine = ++asked;
@@ -5868,7 +5868,7 @@ ComposeFormat.preload();
   document.querySelector('#setpage .sp-item[data-section="improvements"]')?.addEventListener("click", read);
   read();
 }
-const diagnosticButton = document.getElementById<HTMLButtonElement>("savediagnostic");
+const diagnosticButton = document.getElementById<HTMLButtonElement>("savediagnostic")!;
 let diagnosticRetry = false;
 let developerTaps = 0, developerTapAt = -Infinity;
 document.getElementById("homeversion").addEventListener("click", () => {
@@ -5919,8 +5919,8 @@ diagnosticButton.addEventListener("click", () => saveDiagnostic());
 // accepted stays on while it is sent again. Repairs never change an off choice.
 // When a try fails the switch shows what is true, off, and a tap on it asks
 // again. Its line speaks only where the phone itself cannot do it.
-const notifySwitch = document.getElementById<HTMLInputElement>("notify");
-const notifyNote = document.getElementById("notifynote");
+const notifySwitch = document.getElementById<HTMLInputElement>("notify")!;
+const notifyNote = document.getElementById("notifynote")!;
 const NOTIFY_CHOICE = "phoneNotifications";
 const NOTIFY_ENDPOINT = "phoneNotificationEndpoint";
 const NOTIFY_KNOWN = "phoneNotificationsSet";

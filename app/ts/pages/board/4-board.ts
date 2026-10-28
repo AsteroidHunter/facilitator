@@ -432,11 +432,11 @@ function seedSeenOnce(st: BoardReading){
 // every project. the list and the names are built again only when the
 // projects, their names or the suggestions change, so a poll that changes
 // nothing touches only the marks
-const projPill = document.getElementById<HTMLButtonElement>("projpill");
-const projName = document.getElementById("projname");
-const projChev = document.getElementById("projchev");
-const projMenu = document.getElementById("projmenu");
-const projList = document.getElementById("projlist");
+const projPill = document.getElementById<HTMLButtonElement>("projpill")!;
+const projName = document.getElementById("projname")!;
+const projChev = document.getElementById("projchev")!;
+const projMenu = document.getElementById("projmenu")!;
+const projList = document.getElementById("projlist")!;
 // the project last left (setTab), which always leads the suggestions. it is
 // this browser's own, like the open project, so a reload keeps it
 let projLeft: string | null = null;
@@ -542,10 +542,10 @@ function renderProjList(st: BoardReading, owners: string[]){
 // projects or, carried out of the box, opens in a window of its own, and the
 // cross on the row under the pointer closes it. the names take the bold while
 // a reply is unread, as there. with no project open the box says so
-const homeRows = document.getElementById<HomeRows>("homerows");
-const homeListBox = document.getElementById("homelistbox");
+const homeRows = document.getElementById<HomeRows>("homerows")!;
+const homeListBox = document.getElementById("homelistbox")!;
 const homeGlass = document.getElementById("homeglass");
-const homeEmpty = document.getElementById("homeempty");
+const homeEmpty = document.getElementById("homeempty")!;
 function renderHomeList(st: BoardReading, owners: string[]){
   const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
   if (homeRows.dataset.sig !== sig){
@@ -621,7 +621,7 @@ function suggestedProjects(st: BoardReading, active: string, left: string | null
   return out.slice(0, SUGGEST_MAX);
 }
 function renderSuggestions(st: BoardReading){
-  const bar = document.getElementById("tabbar");
+  const bar = document.getElementById("tabbar")!;
   // on Home the project the reader came from (still the active one) is named in
   // the pill, so it is not repeated here: the names are the same on Home as on it
   const owners = LOCKED || draft ? [] : suggestedProjects(st, activeOwner, projLeft);
@@ -925,7 +925,7 @@ function reopenTab(ow: string){
 const DRAFT = "__new__";
 let draft: BoardDraft | null = null;   // {path} while the new tab is choosing its folder
 function projNote(msg: string){
-  const n = document.getElementById("projnote");
+  const n = document.getElementById("projnote")!;
   n.textContent = msg;
   n.classList.add("show");
   clearTimeout(projNote.t);
@@ -942,7 +942,7 @@ function endDraft(){
 // chooser needed. the home page has its own list (renderHomeList)
 function renderHome(st: BoardReading){
   if (!st || !(draft && draft.screen === "home")) return;
-  const box = document.getElementById("nprows");
+  const box = document.getElementById("nprows")!;
   const owners = allRowsOf(st);
   const from = draft.from;
   const sig = owners.map(ow => ow + labelOf(st, ow) + lanePlace(st, ow) + (tabClosed(ow, st) ? "~" : "")).join(",") + "|" + from;
@@ -1074,9 +1074,9 @@ const HOME_LOOK = { split: 1 / 3, font: 24, folder: 30, rows: 21 / 24, box: 375,
 const HOME_INK = ["#homemark", "#homebrandcopy", "#homeversion", "#home .tk-head", "#home .tk-stage", "#home .tk-status",
   "#homelimits .lm-title", "#homelimits .lm-rows", "#homelimits .tk-status"];
 let homeUnit = 1;   // --home-u as homeFit last set it, which the slide's speed follows
-const homeSide = document.getElementById("homeside");
-const homeListPart = document.getElementById("homelist");
-const homePair = document.getElementById("homepair");
+const homeSide = document.getElementById("homeside")!;
+const homeListPart = document.getElementById("homelist")!;
+const homePair = document.getElementById("homepair")!;
 const homeNewName = document.querySelector("#homenew .homename");
 // the landing's own mark and version, so the version is written in one place
 document.getElementById<HTMLImageElement>("homemark").src = document.getElementById<HTMLImageElement>("npmark").src;
@@ -1374,7 +1374,7 @@ function homeBundle(){
 }
 function homeMake(){
   if (!window.TokenWidgets) return false;
-  const plot = document.getElementById("homeplot");
+  const plot = document.getElementById("homeplot")!;
   if (!homePanel) homePanel = TokenWidgets.panel(plot, { store: settingsStore });
   homeLimitsMake();
   return true;
@@ -1623,7 +1623,7 @@ function shutPageMenu(){
 }
 function openPageMenu(pid: string, x: number, y: number, dot: HTMLElement){
   shutPageMenu();
-  const menu = document.getElementById("pagemenu");
+  const menu = document.getElementById("pagemenu")!;
   menu.textContent = "";
   const item = h("button", "pagemenuitem", "Delete page");
   item.type = "button";
@@ -2034,7 +2034,7 @@ function updatePwd(st?: BoardReading){
   const owner = st.boxes.find(x => x.id === selectedId)?.owner
              || (activeOwner !== DRAFT ? activeOwner : null);
   const dir = (st.pwds || {})[owner] || st.pwd || "";
-  const p = document.getElementById("pwdline");
+  const p = document.getElementById("pwdline")!;
   if (p.textContent !== dir) p.textContent = dir;
 }
 
@@ -2543,8 +2543,8 @@ function replyShort(b: BoardBox){ return b.replyShort == null ? replyFull(b) : b
 function olderReplies(b: BoardBox){ return Math.max(b.olderReplies || 0, 0); }
 
 function build(state: BoardReading){
-  const sections = document.getElementById("sections");
-  const toc = document.getElementById("toc");
+  const sections = document.getElementById("sections")!;
+  const toc = document.getElementById("toc")!;
   for (const [key, label] of SECTIONS){
     const group = h("div", "toc-group");
     const bucketRow = h("div", "toc-bucket");
@@ -3023,7 +3023,7 @@ function newCardHere(){
   if (!ownerReady || draft) return;
   newCard(activeOwner);
 }
-const tikNew = document.getElementById("tiknew");
+const tikNew = document.getElementById("tiknew")!;
 tikNew.innerHTML = PLUS_ICON;
 tikNew.addEventListener("click", newCardHere);
 
@@ -3496,7 +3496,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   // board title comes from state (seeded via seed.json), not from the page
   if (state.title && document.title !== state.title){
     document.title = state.title;
-    const nm = document.getElementById("boardname");
+    const nm = document.getElementById("boardname")!;
     const sp = state.title.indexOf(" ");
     nm.textContent = "";
     if (sp > 0){
@@ -3534,7 +3534,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   // the board's own word while Tailscale Serve is held: what is off and why
   const phoneOff = typeof state.phoneOff === "string" ? state.phoneOff : "";
   document.body.classList.toggle("phoneoff", !!phoneOff);
-  const phoneLine = document.getElementById("phoneoff");
+  const phoneLine = document.getElementById("phoneoff")!;
   if (phoneLine.textContent !== phoneOff) phoneLine.textContent = phoneOff;
 }
 
@@ -3628,7 +3628,7 @@ async function api(path: string, body?: string){
 }
 
 function renderWorkspaces(state: BoardReading){
-  const el = document.getElementById("wslist");
+  const el = document.getElementById("wslist")!;
   const list = (state.workspaces || {})[activeOwner] || [];
   const cur = curWs(state);
   const sig = activeOwner + "|" + list.map(w => w.id + w.name).join(",") + "|" + (cur && cur.id);
@@ -3661,10 +3661,10 @@ function selectTask(tid: string){
 
 function renderTrio(state: BoardReading){
   const w = curWs(state);
-  const dots = document.getElementById("rail-dots");
-  const start = document.getElementById("rail-start");
-  const goalT = document.getElementById("goaltext");
-  const taskT = document.getElementById("tasktext");
+  const dots = document.getElementById("rail-dots")!;
+  const start = document.getElementById("rail-start")!;
+  const goalT = document.getElementById("goaltext")!;
+  const taskT = document.getElementById("tasktext")!;
   start.textContent = w ? fmtStart(w.started) : "";
   goalT.dataset.empty = "goal";
   taskT.dataset.empty = "current task";
@@ -3682,7 +3682,7 @@ function renderTrio(state: BoardReading){
     d.addEventListener("click", () => selectTask(t.id));
     dots.appendChild(d);
   }
-  const line = document.getElementById("rail-line");
+  const line = document.getElementById("rail-line")!;
   line.querySelector(".dotk.goal")?.remove();
   const g = h("span", "dotk goal");
   g.title = (w.goal || "the goal") + " (the reason this workspace exists)";
@@ -8233,7 +8233,7 @@ function renderCarousel(state: BoardReading){
   if (followed && intent?.id === followed && intent.active && intent.view === heldView)
     intent.view = enterViewKey(intent.id);
   const sheet = document.getElementById("tiksheet");
-  const chips = document.getElementById("chips");
+  const chips = document.getElementById("chips")!;
   const w = curWs(state);
   paintViewTabs();
   const lane = state.agents?.[activeOwner];
@@ -8305,7 +8305,7 @@ let binCanRestUntil = 0;
 const binGone = new Map<string, number>();
 
 function binCanMake(){
-  const host = document.getElementById("tickets");
+  const host = document.getElementById("tickets")!;
   for (let i = 0; i < 2; i++){
     const can = h("button", "bincan");
     can.type = "button";
@@ -8473,7 +8473,7 @@ function chimeMuted(){ return settingsStore.getItem(CHIME_MUTED_KEY) === "1"; }
 // the speaker as the store has it: read again on every reading, so a window that
 // did not take the click shows the new state within a second
 function chimeShowSpeaker(){
-  const btn = document.getElementById("chimebtn");
+  const btn = document.getElementById("chimebtn")!;
   const on = String(!chimeMuted());
   if (btn.getAttribute("aria-pressed") === on) return;
   btn.setAttribute("aria-pressed", on);
@@ -8558,7 +8558,7 @@ let queueFatCaret = () => {};
 // while it is up stops the globe and reddens it, and the next one that gets
 // through turns it again. on the first run the intro takes it down instead
 // (introBegin below), and the onboarding's way out puts it up once more
-const curtain = document.getElementById("loading");
+const curtain = document.getElementById("loading")!;
 const CURTAIN_FADE_MS = 260;
 let curtainDown = !curtain;   // lifting or gone: it never comes back
 function curtainDrawn(){
@@ -9464,7 +9464,7 @@ document.getElementById("nup").addEventListener("click", () => nav(0, -1));
 document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
 
 {
-  const pick = document.getElementById<HTMLInputElement>("bgpick");
+  const pick = document.getElementById<HTMLInputElement>("bgpick")!;
   const saved = settingsStore.getItem("bgcolor") || globalThis.BOARD_BGCOLOR_DEFAULT;
   if (saved){ document.body.style.setProperty("--paper", saved); pick.value = saved; }
   pick.addEventListener("input", () => {
@@ -9477,7 +9477,7 @@ document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
   const clamp: (w: number) => number = w => Math.max(170, Math.min(420, w));
   const saved = parseInt(settingsStore.getItem("tocw") || "", 10);
   if (saved) document.documentElement.style.setProperty("--tocw", clamp(saved) + "px");
-  const grip = document.getElementById("tocgrip");
+  const grip = document.getElementById("tocgrip")!;
   grip.addEventListener("mousedown", e => {
     e.preventDefault();
     grip.classList.add("drag"); document.body.classList.add("resizing");
@@ -9529,7 +9529,7 @@ const WIDE_FLOOR = 0.8, MODE_HYST = 0.04;
 // so it is not clipped. getBoundingClientRect is scaled, so divide by the scale
 // on the stage right now to get design pixels.
 function contentBounds(ids: string[]){
-  const stage = document.getElementById("stage");
+  const stage = document.getElementById("stage")!;
   const sr = stage.getBoundingClientRect();
   const S = stageScale || 1;
   let right = 1, bottom = 1, any = false;
@@ -9697,7 +9697,7 @@ function fitNewLayout(stage: HTMLElement){
   respMode = "wide";
   respHasRight = false;
   document.body.dataset.respMode = respMode;
-  const card = document.querySelector("main"), list = document.getElementById("tickets");
+  const card = document.querySelector("main"), list = document.getElementById("tickets")!;
   const head = document.getElementById("tikhead");
   const bar = document.querySelector(".bar");
   const num: (v: string) => number = v => parseFloat(v) || 0;
@@ -10097,7 +10097,7 @@ function applyNewLayout(){
   if (on && editMode) setEditMode(false);
   document.body.classList.toggle("newlayout", on);
   if (!on){
-    const stage = document.getElementById("stage");
+    const stage = document.getElementById("stage")!;
     for (const v of ["--nl-x", "--nl-y", "--nl-w", "--nl-h"]) stage.style.removeProperty(v);
   }
   applySavedLayout();
@@ -10219,22 +10219,22 @@ function updateWatch(state: BoardReading){
 // board, which leaves the card selected. every control in it writes straight
 // through to the thing it names
 {
-  const btn = document.getElementById("setbtn");
-  const format = document.getElementById<HTMLInputElement>("setformat");
+  const btn = document.getElementById("setbtn")!;
+  const format = document.getElementById<HTMLInputElement>("setformat")!;
   // whether the board sends its daily usage counts (usage_counts.py): one of
   // the board's settings, on unless it says "0", so every window and the
   // phone's drawer show the same choice
-  const usage = document.getElementById<HTMLInputElement>("setusage");
+  const usage = document.getElementById<HTMLInputElement>("setusage")!;
   const sharing = () => settingsStore.getItem("usagecounts") !== "0";
   // whether the board looks for updates and asks about them (the update in
   // server.py): the board's updatecheck setting, on unless it says "0"
-  const updateCheck = document.getElementById<HTMLInputElement>("setupdates");
+  const updateCheck = document.getElementById<HTMLInputElement>("setupdates")!;
   const checking = () => settingsStore.getItem("updatecheck") !== "0";
   // the order of the cards waiting on the reader: the board's waitnewest
   // setting, "1" for newest first and absent for oldest first. the switch is on
   // for newest first, and the line under the name says which is chosen
-  const wait = document.getElementById<HTMLInputElement>("setwait");
-  const waitNote = document.getElementById("setwaitnote");
+  const wait = document.getElementById<HTMLInputElement>("setwait")!;
+  const waitNote = document.getElementById("setwaitnote")!;
   const showWait = () => {
     wait.checked = waitNewestFirst();
     waitNote.textContent = wait.checked ? "Newest first" : "Oldest first";
@@ -10242,12 +10242,12 @@ function updateWatch(state: BoardReading){
   // the new layout for the project tabs: the board's newlayout setting, "1"
   // for on and absent for off. the switch puts it on or off at once
   // (applyNewLayout)
-  const layout = document.getElementById<HTMLInputElement>("setlayout");
+  const layout = document.getElementById<HTMLInputElement>("setlayout")!;
   const layoutOn = () => settingsStore.getItem("newlayout") === "1";
   // whether the reader's curse words are saved as [expletive] (_curse_free in
   // server.py): the board's expletives setting, "1" for on and absent for
   // off, so every window and the phone's drawer show the same choice
-  const curses = document.getElementById<HTMLInputElement>("setcurses");
+  const curses = document.getElementById<HTMLInputElement>("setcurses")!;
   const masking = () => settingsStore.getItem("expletives") === "1";
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
@@ -10258,14 +10258,14 @@ function updateWatch(state: BoardReading){
   // clearing it takes the yes back (the change listener below)
   const profileFields = { name: document.getElementById<HTMLInputElement>("setname"), email: document.getElementById<HTMLInputElement>("setemail"),
                           work: document.getElementById<HTMLInputElement>("setwork") };
-  const timeZone = document.getElementById("settz");
+  const timeZone = document.getElementById("settz")!;
   let profileKept: ProfileAnswer | null = null;
   // the picture in Profile: one of the twelve drawings in card-logic.js
   // (SETTINGS_PICTURES), by the number the board keeps with the profile (picture
   // in GET /profile, drawn once by the board and never changed). it is only
   // shown, and nothing names it. the time zone is written out the same way
   // (settingsZoneWords there)
-  const picture = document.getElementById("setpic");
+  const picture = document.getElementById("setpic")!;
   // the feedback box (feedbackBox in card-logic.js, POST /feedback in server.py):
   // alive only while the profile holds a name and an email, so it follows the
   // profile as it is kept and, while either field is being typed in, as it
@@ -10310,7 +10310,7 @@ function updateWatch(state: BoardReading){
   // the Bin (GET /bin and POST /bin/restore in server.py): the cards the garbage
   // can beside the tickets deleted, newest first, read from the board each time
   // the page opens. Restore puts a card back in its own place and section
-  const binList = document.getElementById("binlist");
+  const binList = document.getElementById("binlist")!;
   // the common undo arrow curling back up out of the bin: the can's own line
   // drawing with an arrow rising from its mouth
   const BIN_RESTORE_ICON = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" ' +
@@ -10412,7 +10412,7 @@ function updateWatch(state: BoardReading){
     else settingsStore.removeItem("expletives");
   });
   btn.addEventListener("click", () => view.open());
-  const feedbackBtn = document.getElementById("feedbackbtn");
+  const feedbackBtn = document.getElementById("feedbackbtn")!;
   feedbackSheet = feedbackOverlay(document.body, document.getElementById("fbbox").closest(".fbrow"), {
     onOpen(){
       setOpen = true;
@@ -10611,7 +10611,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
 });
 {
-  const car = document.getElementById("carousel");
+  const car = document.getElementById("carousel")!;
   car.addEventListener("wheel", e => {
     if (Math.abs(e.deltaY) > Math.abs(e.deltaX)){
       e.preventDefault();
@@ -10734,10 +10734,10 @@ if (graphBtn){
 // again shuts it. while it is open the keys are its own and the board's wait,
 // as they do for the folder picker. what was typed stays, so opened again it
 // searches the same words, picked whole so that typing replaces them
-const searchBtn = document.getElementById("searchbtn");
-const searchPanel = document.getElementById("searchpanel");
-const searchField = document.getElementById<HTMLInputElement>("searchq");
-const searchList = document.getElementById("searchlist");
+const searchBtn = document.getElementById("searchbtn")!;
+const searchPanel = document.getElementById("searchpanel")!;
+const searchField = document.getElementById<HTMLInputElement>("searchq")!;
+const searchList = document.getElementById("searchlist")!;
 let searchOpen = false;
 let searchDrawn: Pick<CardSearchState, "rows" | "phase" | "note"> | null = null;   // the answer the list was last built from
 // what held the focus before the search opened, which Escape gives it back to,

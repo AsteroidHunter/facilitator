@@ -698,7 +698,7 @@ function drawerSwapFirstFrame(playing: Animation[]){
   // margin on the list itself, the sheet's own (--list-air) and this further
   let listReach = 0;
   const reachList: (px: number) => void = px => {
-    const el = document.getElementById("tiklist");
+    const el = document.getElementById("tiklist")!;
     listReach = px > 0 ? px : 0;
     el.style.marginBottom = listReach ? `calc(var(--list-air) * -1 - ${listReach.toFixed(2)}px)` : "";
   };
@@ -779,7 +779,7 @@ function drawerSwapFirstFrame(playing: Animation[]){
   // is), never off the page: one taken off is built and drawn again from
   // nothing, its picture and shadow with it, and the page's own frame in it
   const listFoot = () => {
-    const out = tickets.classList.contains("boxface"), tiklist = document.getElementById("tiklist");
+    const out = tickets.classList.contains("boxface"), tiklist = document.getElementById("tiklist")!;
     const put = out ? [document.getElementById("tikhead"), tiklist] : [];
     const had = put.map(el => el.style.display), reach = tiklist.style.marginBottom;
     const aside = out && !(PB.view.big || PB.move), flow = PB.el.style.position;

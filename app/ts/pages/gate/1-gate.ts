@@ -114,7 +114,7 @@
   document.getElementById('login-form').addEventListener('submit', async event => {
     event.preventDefault();
     const face = document.querySelector('.login-face');
-    const field = document.getElementById<HTMLInputElement>('password');
+    const field = document.getElementById<HTMLInputElement>('password')!;
     const button = document.querySelector<HTMLButtonElement>('.connect');
     const note = document.querySelector('.note');
     button.disabled = true; note.textContent = ''; face.classList.remove('bad','good');

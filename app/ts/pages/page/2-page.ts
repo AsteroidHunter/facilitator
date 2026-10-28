@@ -153,7 +153,7 @@ let tabGlide: number | null = null;  // the settle timer after a drop; the bar m
 function renderTabs(st: PageState){
   if (!FOCUS || !st) return;
   if (tabDrag?.mode === "reorder" || tabGlide) return;   // a live drag owns the bar; the repaint lands after the drop
-  const bar = document.getElementById("tabbar");
+  const bar = document.getElementById("tabbar")!;
   const owners = LOCKED ? [LOCKED] : rowsOf(st);
   const sig = owners.join(",") + (draft ? "|draft" : "") + (LOCKED ? "|locked" : "");
   if (bar.dataset.sig !== sig){
@@ -298,7 +298,7 @@ function dropReorder(){
 const DRAFT = "__new__";
 let draft: TabDraft | null = null;   // {path} while the new tab is choosing its folder
 function projNote(msg: string){
-  const n = document.getElementById("projnote");
+  const n = document.getElementById("projnote")!;
   n.textContent = msg;
   n.classList.add("show");
   clearTimeout((projNote as TimedNote).t);
@@ -328,7 +328,7 @@ function plusClick(){
 // row of the project already showing reads bold
 function renderHome(st: PageState){
   if (!draft || draft.screen !== "home" || !st) return;
-  const box = document.getElementById("nprows");
+  const box = document.getElementById("nprows")!;
   const owners = rowsOf(st);
   const sig = owners.map(ow => ow + labelOf(st, ow) + ((st.pwds || {})[ow] || "")).join(",") + "|" + draft.from;
   if (box.dataset.sig === sig) return;
@@ -435,7 +435,7 @@ function updatePwd(st?: PageState){
   const owner = st.boxes.find(x => x.id === selectedId)?.owner
              || (activeOwner !== DRAFT ? activeOwner : null);
   const dir = (st.pwds || {})[owner] || st.pwd || "";
-  const p = document.getElementById("pwdline");
+  const p = document.getElementById("pwdline")!;
   if (p.textContent !== dir) p.textContent = dir;
 }
 
@@ -508,8 +508,8 @@ function fmt(t: string){ return CardMarkdown.render(t || ""); }
 function replyFull(b: PageBox){ return b.replyFull == null ? (b.reply || "") : b.replyFull; }
 
 function build(state: PageState){
-  const sections = document.getElementById("sections");
-  const toc = document.getElementById("toc");
+  const sections = document.getElementById("sections")!;
+  const toc = document.getElementById("toc")!;
   for (const [key, label] of SECTIONS){
     const group = h("div", "toc-group");
     const bucketRow = h("div", "toc-bucket");
@@ -1059,8 +1059,8 @@ function apply(state: PageState){
     if (delta) window.scrollBy({ top: delta, left: 0, behavior: "instant" });
   }
   applySelection(state);
-  const dot = document.getElementById("dot");
-  const live = document.getElementById("livetext");
+  const dot = document.getElementById("dot")!;
+  const live = document.getElementById("livetext")!;
   const writingBoxes = state.boxes.filter(x => x.writing);
   const anyBusy = Object.values(state.busy).some(Boolean);
   dot.classList.toggle("on", anyBusy || state.queued > 0);
@@ -1070,7 +1070,7 @@ function apply(state: PageState){
   // board title comes from state (seeded via seed.json), not from the page
   if (state.title && document.title !== state.title){
     document.title = state.title;
-    const nm = document.getElementById("boardname");
+    const nm = document.getElementById("boardname")!;
     const sp = state.title.indexOf(" ");
     nm.textContent = "";
     if (sp > 0){
@@ -1221,7 +1221,7 @@ async function api(path: string, body?: string){
 }
 
 function renderWorkspaces(state: PageState){
-  const el = document.getElementById("wslist");
+  const el = document.getElementById("wslist")!;
   const list = (state.workspaces || {})[activeOwner] || [];
   const cur = curWs(state);
   const sig = activeOwner + "|" + list.map(w => w.id + w.name).join(",") + "|" + (cur && cur.id);
@@ -1251,10 +1251,10 @@ function selectTask(tid: string){
 
 function renderTrio(state: PageState){
   const w = curWs(state);
-  const dots = document.getElementById("rail-dots");
-  const start = document.getElementById("rail-start");
-  const goalT = document.getElementById("goaltext");
-  const taskT = document.getElementById("tasktext");
+  const dots = document.getElementById("rail-dots")!;
+  const start = document.getElementById("rail-start")!;
+  const goalT = document.getElementById("goaltext")!;
+  const taskT = document.getElementById("tasktext")!;
   start.textContent = w ? fmtStart(w.started) : "";
   goalT.dataset.empty = "goal";
   taskT.dataset.empty = "current task";
@@ -1272,7 +1272,7 @@ function renderTrio(state: PageState){
     d.addEventListener("click", () => selectTask(t.id));
     dots.appendChild(d);
   }
-  const line = document.getElementById("rail-line");
+  const line = document.getElementById("rail-line")!;
   line.querySelector(".dotk.goal")?.remove();
   const g = h("span", "dotk goal");
   g.title = (w.goal || "the goal") + " (the reason this workspace exists)";
@@ -1467,7 +1467,7 @@ function relAge(ts: number){
 // the to-do box: same list as the rail's dots, earliest at the top, the ones
 // nearer the goal at the bottom; either side can add, edit, cycle, or remove
 function renderTodos(state: PageState){
-  const list = document.getElementById("todolist");
+  const list = document.getElementById("todolist")!;
   const w = curWs(state);
   const sig = w ? w.id + "|" + w.tasks.map(t => t.id + t.status + t.text).join(",") + "|" + selectedTask : "";
   if (list.dataset.sig === sig) return;
@@ -1531,8 +1531,8 @@ function syncSpinner(){
   }
 }
 function renderCarousel(state: PageState){
-  const tik = document.getElementById("tiklist");
-  const chips = document.getElementById("chips");
+  const tik = document.getElementById("tiklist")!;
+  const chips = document.getElementById("chips")!;
   const w = curWs(state);
   const all = poolOf(state);    // every chat of the workspace, grouped and sorted
   // this project's own tab, never the last project's: the buttons and the rows
@@ -1814,7 +1814,7 @@ document.getElementById("nup").addEventListener("click", () => nav(0, -1));
 document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
 
 {
-  const pick = document.getElementById<HTMLInputElement>("bgpick");
+  const pick = document.getElementById<HTMLInputElement>("bgpick")!;
   const saved = settingsStore.getItem("bgcolor") || globalThis.BOARD_BGCOLOR_DEFAULT;
   if (saved){ document.body.style.setProperty("--paper", saved); pick.value = saved; }
   pick.addEventListener("input", () => {
@@ -1828,7 +1828,7 @@ document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
   const clamp: (w: number) => number = w => Math.max(170, Math.min(420, w));
   const saved = parseInt(settingsStore.getItem("tocw") || "", 10);
   if (saved) document.documentElement.style.setProperty("--tocw", clamp(saved) + "px");
-  const grip = document.getElementById("tocgrip");
+  const grip = document.getElementById("tocgrip")!;
   grip.addEventListener("mousedown", e => {
     e.preventDefault();
     grip.classList.add("drag"); document.body.classList.add("resizing");
@@ -1886,7 +1886,7 @@ document.addEventListener<"click", Targeted<PointerEvent>>("click", e => {
 fitStage();
 
 {
-  const ta = document.getElementById<HTMLInputElement>("todoadd");
+  const ta = document.getElementById<HTMLInputElement>("todoadd")!;
   ta.addEventListener("keydown", e => {
     e.stopPropagation();
     if (e.key === "Enter"){
@@ -2004,10 +2004,10 @@ document.getElementById("editbtn").addEventListener("click", () => setEditMode(!
 // the mark, closes on the next click outside it or on escape, and every row in
 // it writes straight through to the thing it names
 {
-  const wrap = document.getElementById("setwrap");
-  const btn = document.getElementById("setbtn");
-  const panel = document.getElementById("setpanel");
-  const format = document.getElementById<HTMLInputElement>("setformat");
+  const wrap = document.getElementById("setwrap")!;
+  const btn = document.getElementById("setbtn")!;
+  const panel = document.getElementById("setpanel")!;
+  const format = document.getElementById<HTMLInputElement>("setformat")!;
   const isOpen = () => document.body.classList.contains("setopen");
   // the panel stands outside the bar, so it is seated under the mark rather
   // than hung off it: the mark's own box is where it belongs, and reading that
@@ -2180,7 +2180,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
 });
 {
-  const car = document.getElementById("carousel");
+  const car = document.getElementById("carousel")!;
   car.addEventListener("wheel", e => {
     if (Math.abs(e.deltaY) > Math.abs(e.deltaX)){
       e.preventDefault();
@@ -2819,7 +2819,7 @@ function docUpdate(b: PageBox, parts: DocParts){
 // the outline is the mirror: the same headings and the same order the
 // document draws, in the list's own typography
 function docOutline(state: PageState, st: { groups: DocGroup[]; loose: PageBox[] }){
-  const box = document.getElementById("docoutline");
+  const box = document.getElementById("docoutline")!;
   // a repaint mid rename would replace the mirrored row under the typer's
   // hands; the next tick repaints once the edit ends
   const ae = document.activeElement;
@@ -2865,7 +2865,7 @@ function docOutline(state: PageState, st: { groups: DocGroup[]; loose: PageBox[]
 }
 
 function renderDoc(state: PageState){
-  const wrap = document.getElementById("docsections");
+  const wrap = document.getElementById("docsections")!;
   const st = docStructure(state);
   // document order: the unfiled chats, then a heading and the chats under it,
   // heading after heading. only this order rebuilds the page, so a rename or a
@@ -2917,13 +2917,13 @@ function renderDoc(state: PageState){
     else if (s !== "parked") doing++;
   }
   const total = done + doing;
-  const seg = document.getElementById("docdone");
+  const seg = document.getElementById("docdone")!;
   seg.style.width = (total ? done / total * 100 : 0).toFixed(2) + "%";
 
   // the goal: the workspace record the board's own goal box reads, no more
   const w = curWs(state);
   const goal = (w && w.goal) || "";
-  const gbox = document.getElementById("docgoal");
+  const gbox = document.getElementById("docgoal")!;
   if (gbox.firstChild.textContent !== goal){
     gbox.firstChild.textContent = goal;
     gbox.title = goal;   // the block holds two lines; hover carries the rest
@@ -2932,7 +2932,7 @@ function renderDoc(state: PageState){
 
   const n = new Date();
   const date = MONTHS3[n.getMonth()] + " " + ord(n.getDate());
-  const dd = document.getElementById("docdate");
+  const dd = document.getElementById("docdate")!;
   if (dd.textContent !== date) dd.textContent = date;
   // the document's own three buttons, painted from the same read its sections
   // were drawn from, so a tab switch never leaves them on another project's view
@@ -3074,7 +3074,7 @@ function docMockBoot(){
   docMockState = docMockBuild();
   lastState = docMockState;   // the folder line and the section walk read this
   document.title = docMockState.title;
-  const nm = document.getElementById("boardname");
+  const nm = document.getElementById("boardname")!;
   nm.textContent = "example ";
   const em = document.createElement("em");
   em.textContent = "board";
@@ -3084,7 +3084,7 @@ function docMockBoot(){
 }
 
 if (DOC){
-  const nl = document.getElementById("docnew");
+  const nl = document.getElementById("docnew")!;
   ComposeFormat.attach(nl, {
     className: "cffield cfnew", textValue: true,
     newline: e => e.shiftKey, placeholder: restingBlock,
