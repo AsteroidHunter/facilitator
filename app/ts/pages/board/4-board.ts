@@ -16,11 +16,11 @@ const SECTIONS = [["toolmeta", "Tool meta"], ["triagemeta", "Triage meta"],
 // below. the project section's owner is whichever tab is open, so no project id
 // is written here and a fresh board with only the tool lane shows just it
 const METAS = ["toolmeta", "triagemeta"];
-function metaOwnerOf(key){
+function metaOwnerOf(key: string){
   return key === "toolmeta" ? "facilitator" : (activeOwner !== "facilitator" ? activeOwner : null);
 }
-const NAME = { facilitator: "facilitator agent" };
-const laneName = ow => NAME[ow] || (ow + " agent");   // project lanes name themselves
+const NAME: Record<string, string> = { facilitator: "facilitator agent" };
+const laneName: (ow: string) => string = ow => NAME[ow] || (ow + " agent");   // project lanes name themselves
 /* the dormant worktree selector's mark: a branch fork drawn in stroke only,
    so it takes the name's own muted ink through currentColor
 const WT_ICON = '<svg class="wt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>';
@@ -36,8 +36,8 @@ const CLIP_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" s
 // the send arrow, the chat panel's own path drawn at 14px in the square's black
 const SEND_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 11.5V3.5M3.6 6.9 7 3.5l3.4 3.4" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const els: CardEls = {};       // box id -> {box, reply, meta, ta, send, toc, sec}
-const secEls = {}, tocGroups = {};
-let lastState = null;
+const secEls: Record<string, BoardSectionEls> = {}, tocGroups: Record<string, HTMLElement> = {};
+let lastState: BoardReading | null = null;
 
 // focus mode: one discussion fills the page. Cards form a grid: each project
 // (owner) is a row, its conversations the columns; arrows walk it, the left
@@ -61,10 +61,10 @@ document.body.classList.toggle("mac-developer-mode", macDeveloperMode);
 const newLayoutWanted = () => macDeveloperMode && settingsStore.getItem("newlayout") === "1";
 document.body.classList.toggle("newlayout", FOCUS && newLayoutWanted());
 let selectedId = localStorage.getItem("selbox") || null;
-let shownId = null;   // the card the page is actually showing, so a selection
+let shownId: string | null = null;   // the card the page is actually showing, so a selection
                       // that changed without a click can be noticed
 let browsing = false; // the card on screen is only browsed to, not selected: see setBrowsing
-const lastSel = {};   // owner -> the card you were on when you left its row
+const lastSel: Record<string, string> = {};   // owner -> the card you were on when you left its row
 
 // project tabs: one owner shown at a time; ?project=owner locks a pulled-out
 // window to that project alone
@@ -97,7 +97,7 @@ if (LOCKED) document.body.classList.add("locked");
 // (saved: the frame has saved the profile before its last card, so that card's
 // bug can send feedback; the readings then stop asking for the onboarding while
 // its cards are still being read, and only its done message ends it)
-const onboard = { frame: null, away: null, failed: false, leaving: 0, ended: 0, saved: false };
+const onboard: BoardOnboard = { frame: null, away: null, failed: false, leaving: 0, ended: 0, saved: false };
 if (globalThis.BOARD_ONBOARDING) openOnboarding();
 function openOnboarding(){
   if (onboard.frame || onboard.failed) return;
@@ -154,7 +154,7 @@ function openOnboarding(){
 // this window's own closing card the time to say it is done. a
 // reading asked before the onboarding last ended here is older than the save
 // and is not believed
-function onboardingWatch(state){
+function onboardingWatch(state: BoardReading){
   if (state.onboarding){
     if (onboard.ended && !(state.fetchedAt > onboard.ended)) return;
     clearTimeout(onboard.leaving);
@@ -165,7 +165,7 @@ function onboardingWatch(state){
   }
 }
 
-function showOwnerRefusal(message){
+function showOwnerRefusal(message: string){
   ownerReady = false;
   ownerRefused = true;
   let notice = document.getElementById("owner-refused");
@@ -182,7 +182,7 @@ function clearOwnerRefusal(){
   ownerRefused = false;
   document.getElementById("owner-refused")?.remove();
 }
-function validateActiveOwner(state){
+function validateActiveOwner(state: BoardReading){
   knownOwnerIds = new Set<string>(Object.keys(state.pwds || {}));
   // the onboarding's sample project is never opened (sampleLane in card-logic.js)
   validActiveOwnerIds = new Set([...knownOwnerIds].filter(owner => owner !== "qchat" && !sampleLane(state, owner)));
@@ -233,9 +233,9 @@ for (const type of ["click", "pointerdown", "keydown", "submit"]){
 // a git process on the server several times a second. the cached map is read
 // synchronously by the redraw and filled by the promise behind it, so a lane
 // whose answer has not landed yet simply shows no name for a poll or two
-const wtLanes = {};      // owner -> {current, names}, once it has landed
-const wtPending = {};    // owner -> the promise in flight, so one fetch serves all askers
-function laneWorktrees(owner){
+const wtLanes: Record<string, LaneWorktrees> = {};      // owner -> {current, names}, once it has landed
+const wtPending: Record<string, Promise<LaneWorktrees>> = {};    // owner -> the promise in flight, so one fetch serves all askers
+function laneWorktrees(owner: string): Promise<LaneWorktrees>{
   if (!ownerReady || !knownOwnerIds.has(owner))
     return Promise.resolve({ current: "", names: [] });
   if (wtLanes[owner]) return Promise.resolve(wtLanes[owner]);
@@ -244,14 +244,14 @@ function laneWorktrees(owner){
       .then(r => r.json())
       .then(r => { wtLanes[owner] = { current: r.current || "", names: r.names || [] };
                    return wtLanes[owner]; })
-      .catch(() => ({ current: "", names: [] }))
+      .catch<LaneWorktrees>(() => ({ current: "", names: [] }))
       .finally(() => { delete wtPending[owner]; });
   }
   return wtPending[owner];
 }
 // the name the bar prints: the card's own worktree when it has been moved, and
 // otherwise the lane's standing branch, which is what an empty field means
-function branchLabel(b){
+function branchLabel(b: BoardBox){
   if (b.worktree) return b.worktree;
   const lane = wtLanes[b.owner];
   if (lane) return lane.current;
@@ -264,12 +264,12 @@ function branchLabel(b){
 // the one question the bar has to ask is the same for both: is there a name to
 // pick. a lane whose answer has not landed yet counts as none, so the fork
 // arrives once when the answer does rather than flashing and going away
-function laneHasBranches(owner){
+function laneHasBranches(owner: string){
   const lane = wtLanes[owner];
   if (!lane){ laneWorktrees(owner); return false; }   // fill it for the next poll
   return lane.names.length > 0;
 }
-function shutWtMenu(pick, menu){
+function shutWtMenu(pick: HTMLElement, menu: HTMLElement){
   menu.classList.remove("open");
   pick.setAttribute("aria-expanded", "false");
 }
@@ -290,7 +290,7 @@ document.addEventListener("click", () => {
 // board is not on screen (home, a new tab, a blank page, a hidden window) or
 // when the reader has asked for less motion, and the switch is the cut it
 // always was
-let boardGhost = null;
+let boardGhost: HTMLElement | null = null;
 function boardFadeTake(){
   if (!FOCUS || homeOpen || draft || document.hidden) return null;
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
@@ -301,7 +301,7 @@ function boardFadeTake(){
   return { ...still, owner: activeOwner };
 }
 // the new project is drawn: the copy goes up and the two fades start together
-function boardFadeLand(fade){
+function boardFadeLand(fade: ReturnType<typeof boardFadeTake>){
   if (!fade || activeOwner === fade.owner || homeOpen || draft) return;
   const body = document.body, stage = document.getElementById("stage");
   if (!stage || body.classList.contains("pageblank")) return;   // a blank page fades on its own
@@ -313,7 +313,7 @@ function boardFadeLand(fade){
   void stage.offsetWidth;
   body.classList.add("boardswap");
   fade.settle();   // the copy is laid out from here, so it can take its scroll
-  const end = e => { if (e.target === ghost && ghost === boardGhost) boardFadeStop(); };
+  const end: (e: AnimationEvent) => void = e => { if (e.target === ghost && ghost === boardGhost) boardFadeStop(); };
   ghost.addEventListener("animationend", end);
   ghost.addEventListener("animationcancel", end);
 }
@@ -323,7 +323,7 @@ function boardFadeStop(){
   document.body.classList.remove("boardswap");
 }
 
-function setTab(owner){
+function setTab(owner: string){
   if (!ownerReady || !validActiveOwnerIds.has(owner)) return;
   // the board being left, for the crossfade; none when it is not on screen
   const fade = owner !== activeOwner ? boardFadeTake() : null;
@@ -387,7 +387,7 @@ function deselect(){
 // as cheap to undo as it ever was. TABHIDE is the key the closed set used to
 // live under, read once by the carry-over below and written nowhere
 const TABHIDE = "tabhide.";
-function tabClosed(ow, st?){
+function tabClosed(ow: string, st?: BoardReading){
   return tabShut(st || lastState, ow);
 }
 // ---- the one-time carry-over out of this browser's own storage ---------------
@@ -395,7 +395,7 @@ function tabClosed(ow, st?){
 // browser at a time; they live on the board now. the first load after the move
 // hands this browser's arrangement and read marks over, once, so nothing the reader
 // had set up is lost. after that the old keys are never read again
-function seedTabsOnce(st){
+function seedTabsOnce(st: BoardReading){
   if (!st || tabRecord(st).order.length) return;   // the board already holds an arrangement
   let saved = [];
   try { saved = JSON.parse(localStorage.getItem("taborder") || "[]"); } catch (err) {}
@@ -409,13 +409,13 @@ function seedTabsOnce(st){
   writeTabs({ order: [...lead, ...rows.filter(ow => !lead.includes(ow))], closed });
 }
 const SEEN_SEEDED = "seenseeded";
-function seedSeenOnce(st){
+function seedSeenOnce(st: BoardReading){
   if (!st) return;
   try { if (localStorage.getItem(SEEN_SEEDED)) return; } catch (err) { return; }
-  let old = {};
+  let old: Record<string, number> = {};
   try { old = JSON.parse(localStorage.getItem("seenReplies") || "{}"); } catch (err) {}
   if (!old || typeof old !== "object") old = {};
-  const marks = {};
+  const marks: Record<string, number> = {};
   for (const b of st.boxes){
     // the old mark was the time of the viewing: a card last opened after its
     // last answer landed was read, and being read is what carries over
@@ -439,11 +439,11 @@ const projMenu = document.getElementById("projmenu");
 const projList = document.getElementById("projlist");
 // the project last left (setTab), which always leads the suggestions. it is
 // this browser's own, like the open project, so a reload keeps it
-let projLeft = null;
+let projLeft: string | null = null;
 try { projLeft = localStorage.getItem("projleft"); } catch (err) {}
-let projCarry = null;    // the press on a row of the list, before and during its carry
+let projCarry: ProjCarry | null = null;    // the press on a row of the list, before and during its carry
 let projCarried = false; // a carry just ended: the release is not a choice
-function renderTabs(st){
+function renderTabs(st: BoardReading){
   if (!FOCUS || !st) return;
   if (projCarry?.rects) return;   // a row being carried owns the list; the repaint lands after the drop
   // a board with no project to show opens on the home page, where one is added,
@@ -465,7 +465,7 @@ function renderTabs(st){
     // and then the first lane left comes back. an unread reply never does
     // this, only an empty list does
     if (!open.length && allRowsOf(st).length){
-      const rec = tabRecord(st), first = allRowsOf(st)[0];
+      const rec: BoardTabs = tabRecord(st), first = allRowsOf(st)[0];
       writeTabs({ order: rec.order.length ? rec.order : allRowsOf(st),
                   closed: rec.closed.filter(ow => ow !== first) });
       open = rowsOf(st);
@@ -499,7 +499,7 @@ function renderTabs(st){
 // not yet read, and the cross that fades in on the row under the pointer. the
 // numbers are rebuilt with the rows, so a reorder renumbers them. the open project's row
 // (none while home is up) is marked for assistive tech only (aria-current)
-function renderProjList(st, owners){
+function renderProjList(st: BoardReading, owners: string[]){
   const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
   if (projList.dataset.sig !== sig){
     projList.dataset.sig = sig;
@@ -546,7 +546,7 @@ const homeRows = document.getElementById<HomeRows>("homerows");
 const homeListBox = document.getElementById("homelistbox");
 const homeGlass = document.getElementById("homeglass");
 const homeEmpty = document.getElementById("homeempty");
-function renderHomeList(st, owners){
+function renderHomeList(st: BoardReading, owners: string[]){
   const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
   if (homeRows.dataset.sig !== sig){
     homeRows.dataset.sig = sig;
@@ -607,20 +607,20 @@ homeRows.addEventListener("scroll", homeFades, { passive: true });
 // last, in the board's order, and shows if there is room. unread is the same
 // test the names' bold uses (laneUnread)
 const SUGGEST_MAX = 4;
-function laneActiveAt(st, ow){
+function laneActiveAt(st: BoardReading, ow: string){
   let at = 0;
   for (const b of st.boxes) if (b.owner === ow && b.id !== "q") at = Math.max(at, b.ts || 0, b.agentTs || 0);
   return at;
 }
-function suggestedProjects(st, active, left){
+function suggestedProjects(st: BoardReading, active: string, left: string | null){
   const ranked = rowsOf(st)
-    .map(ow => ({ ow, unread: laneUnread(st, ow), at: laneActiveAt(st, ow) }))
+    .map(ow => ({ ow, unread: laneUnread(st, ow) as any, at: laneActiveAt(st, ow) }))
     .sort((a, b) => b.unread - a.unread || b.at - a.at)
     .map(p => p.ow).filter(ow => ow !== active);
   const out = left && ranked.includes(left) ? [left, ...ranked.filter(ow => ow !== left)] : ranked;
   return out.slice(0, SUGGEST_MAX);
 }
-function renderSuggestions(st){
+function renderSuggestions(st: BoardReading){
   const bar = document.getElementById("tabbar");
   // on Home the project the reader came from (still the active one) is named in
   // the pill, so it is not repeated here: the names are the same on Home as on it
@@ -645,7 +645,7 @@ function renderSuggestions(st){
 // own row, with home shut, lets go of the selected card on screen, which stays
 // there browsed, as a click on its tab did; any other switches to its lane,
 // leaving home for it
-function chooseProject(ow){
+function chooseProject(ow: string){
   closeProjMenu();
   if (ow === activeOwner && !homeOpen && !draft && selectedId && !browsing) unselectShown();
   else setTab(ow);
@@ -730,7 +730,7 @@ addEventListener("keydown", e => {
 // the cross, built with every row and held out of its flow. its presses stop
 // here, so the row under it never reads one as a choice or as the start of a
 // carry: the cross closes the project and does nothing else
-function projCloseMark(ow){
+function projCloseMark(ow: string){
   const b = h("span", "projx");
   b.setAttribute("role", "button");
   b.setAttribute("aria-label", "close project");
@@ -772,7 +772,7 @@ function liftRow(){
   t.box.classList.add("carrying");
   t.el.classList.add("lifted");
 }
-function moveRow(y){
+function moveRow(y: number){
   const t = projCarry, r = t.rects, i = t.idx;
   const raw = y - t.y;
   // the held row pins at the ends of the list
@@ -791,7 +791,7 @@ function moveRow(y){
     t.rows[j].style.transform = move ? "translateY(" + move + "px)" : "";
   }
 }
-function dropRow(e){
+function dropRow(e: MouseEvent | null){
   const t = projCarry;
   if (!t?.rects){ projCarry = null; return; }   // a press that never moved is the row's own click
   projCarried = true;
@@ -810,7 +810,7 @@ function dropRow(e){
   // closed projects sat out of the carry, so the strip is not the whole order:
   // the held lane is lifted out of the full order and set down behind the
   // visible lane it now follows, which leaves every closed lane where it was
-  const rec = tabRecord(lastState);
+  const rec: BoardTabs = tabRecord(lastState);
   const order = (lastState ? allRowsOf(lastState) : strip).filter(ow => ow !== t.ow);
   const prev = strip[strip.indexOf(t.ow) - 1];
   order.splice(prev ? order.indexOf(prev) + 1 : 0, 0, t.ow);
@@ -821,8 +821,8 @@ function dropRow(e){
   if (lastState) renderTabs(lastState);
 }
 // a press on a project's row, in the pill's list or on home, may become a carry
-function carryFrom(list, box, row){
-  list.addEventListener("mousedown", e => {
+function carryFrom(list: HTMLElement, box: HTMLElement, row: string){
+  list.addEventListener<"mousedown", Targeted<MouseEvent, MaybeElement>>("mousedown", e => {
     if (e.button !== 0 || LOCKED) return;
     const el = e.target.closest?.(row);
     if (!el) return;
@@ -856,8 +856,8 @@ addEventListener("blur", () => endProjCarry());
 // button still held drops every press, so nothing comes back grown
 const GLASS_PRESS_MIN = 120;
 const GLASS_GROW = 32 * 0.06;   // the px a 32px circle grows by at the press's scale of 1.06
-const glassPresses = [];
-function glassPress(el){
+const glassPresses: GlassPress[] = [];
+function glassPress(el: HTMLElement){
   let since = 0, timer = 0;
   const glass = {
     press(){
@@ -889,11 +889,11 @@ document.addEventListener("visibilitychange", () => {
 // is written and nothing else. no card and no lane moves, so the project that
 // comes back brings itself back as it was, cards, layout and pictures included.
 // the record is the board's, so the phone's list loses it on its next poll
-function closeTab(ow){
+function closeTab(ow: string){
   if (LOCKED || !lastState || tabClosed(ow)) return;
   const open = rowsOf(lastState);
   if (open.length < 2) return;   // the last project stays: the board must always have a lane to sit on
-  const rec = tabRecord(lastState);
+  const rec: BoardTabs = tabRecord(lastState);
   writeTabs({ order: rec.order.length ? rec.order : allRowsOf(lastState),
               closed: [...rec.closed, ow] });
   // the open project was closed: the board takes the one after it in the
@@ -908,9 +908,9 @@ function closeTab(ow){
 // the way back: the home page's rows and the folder chooser land here holding
 // the lane whose folder was chosen. the key is dropped, the project is in the
 // list in its own place again, and the board steps onto it
-function reopenTab(ow){
+function reopenTab(ow: string){
   if (lastState){
-    const rec = tabRecord(lastState);
+    const rec: BoardTabs = tabRecord(lastState);
     writeTabs({ order: rec.order.length ? rec.order : allRowsOf(lastState),
                 closed: rec.closed.filter(x => x !== ow) });
   }
@@ -923,8 +923,8 @@ function reopenTab(ow){
 // lanes. The bar's plus that opened it is gone: "Open a new folder" in the
 // pill's list goes straight to the folder chooser (pickFolder).
 const DRAFT = "__new__";
-let draft = null;   // {path} while the new tab is choosing its folder
-function projNote(msg){
+let draft: BoardDraft | null = null;   // {path} while the new tab is choosing its folder
+function projNote(msg: string){
   const n = document.getElementById("projnote");
   n.textContent = msg;
   n.classList.add("show");
@@ -940,7 +940,7 @@ function endDraft(){
 // information (the tab bar owns switching), but a closed project's row is
 // itself the way back: clicking it reopens that tab on the spot, no folder
 // chooser needed. the home page has its own list (renderHomeList)
-function renderHome(st){
+function renderHome(st: BoardReading){
   if (!st || !(draft && draft.screen === "home")) return;
   const box = document.getElementById("nprows");
   const owners = allRowsOf(st);
@@ -984,7 +984,7 @@ document.getElementById("homeico").addEventListener("click", () => {
 // where it was, or to the pill when the list it was opened from has shut
 const homePick = { picking: false }, menuPick = { picking: false };
 document.getElementById("npstart").addEventListener("click", () => pickFolder(draft));
-async function pickFolder(slot){
+async function pickFolder(slot: { picking: boolean }){
   if (!slot || slot.picking) return;   // one picker at a time
   slot.picking = true;
   const here = () => slot === menuPick || (slot === homePick ? homeOpen : !!draft);
@@ -1010,8 +1010,8 @@ async function pickFolder(slot){
       else projNote("that folder is already open as " + labelOf(lastState, open));
       return;
     }
-    const px = await fetch(projectRoute(r), { method: "POST", body: r.path }).catch(() => null);
-    const pr = px ? await px.json().catch(() => null) : null;
+    const px = await fetch(projectRoute(r), { method: "POST", body: r.path }).catch<null>(() => null);
+    const pr = px ? await px.json().catch<null>(() => null) : null;
     if (!px?.ok || !pr?.id){
       // the server states its refusal; the note repeats it in plain words
       // (folderRefusal, card-logic.js, which the phone says them with too)
@@ -1086,7 +1086,7 @@ document.getElementById("homeversion").textContent = document.getElementById("np
 // phone's do, and the layout follows at once. another window of this browser
 // turning it is heard too
 let developerClicks = 0, developerClickAt = -Infinity;
-function setMacDeveloperMode(on){
+function setMacDeveloperMode(on: boolean){
   macDeveloperMode = on;
   document.body.classList.toggle("mac-developer-mode", on);
   applyNewLayout();
@@ -1104,7 +1104,7 @@ addEventListener("storage", e => {
   if (e.key === MAC_DEVELOPER_KEY && (e.newValue === "on") !== macDeveloperMode) setMacDeveloperMode(e.newValue === "on");
 });
 // set only when it changes, so a fit that changes nothing lays nothing out again
-function homeSet(el, name, value, unit = "px"){
+function homeSet(el: HTMLElement, name: string, value: number, unit = "px"){
   const v = Math.round(value * 1000) / 1000 + unit;
   if (el.style.getPropertyValue(name) !== v) el.style.setProperty(name, v);
 }
@@ -1113,7 +1113,7 @@ function homeSet(el, name, value, unit = "px"){
 // the baseline read off a box of no size set on it for that moment. a line's
 // box holds room the ink does not reach, more of it the larger the face
 const homeFace = document.createElement("canvas").getContext("2d");
-function homeInk(el, k){
+function homeInk(el: Element, k: number){
   if (!el?.textContent.trim() || !el.getClientRects().length) return null;
   const cs = getComputedStyle(el);
   homeFace.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
@@ -1248,13 +1248,13 @@ if (document.fonts){
 // fits never moves. the fade follows the slide (--lead, --trail: see the
 // sheet's .homename.cut), up to a name's height each
 const HOME_EASE = .3;
-const homeSlides = new WeakMap();
-function homeSlideFade(name, depth){
+const homeSlides = new WeakMap<HTMLElement, { frame: number; timer: number }>();
+function homeSlideFade(name: HTMLElement, depth: number){
   const room = name.scrollWidth - name.clientWidth;
   homeSet(name, "--lead", Math.min(depth, name.scrollLeft));
   homeSet(name, "--trail", Math.min(depth, Math.max(0, room - name.scrollLeft)));
 }
-function homeSlideStop(name){
+function homeSlideStop(name: HTMLElement){
   const s = homeSlides.get(name);
   if (!s) return;
   cancelAnimationFrame(s.frame);
@@ -1262,7 +1262,7 @@ function homeSlideStop(name){
   homeSlides.delete(name);
 }
 // back at rest: the start's place and the end's fade, as the sheet draws them
-function homeSlideClear(name){
+function homeSlideClear(name: HTMLElement){
   name.scrollLeft = 0;
   name.style.removeProperty("--lead");
   name.style.removeProperty("--trail");
@@ -1270,13 +1270,13 @@ function homeSlideClear(name){
 // one slide of the name's text to `to`, then `next`. the distance covered at
 // time k of the whole: the speed climbs over the first HOME_EASE, holds, and
 // falls over the last HOME_EASE, so the cruise speed is the look's
-function homeSlideTo(name, to, next){
+function homeSlideTo(name: HTMLElement, to: number, next: () => void){
   const s = homeSlides.get(name), from = name.scrollLeft, far = Math.abs(to - from);
   if (!s) return;
   if (far < 1){ next(); return; }
   const r = HOME_EASE, began = performance.now(), depth = parseFloat(getComputedStyle(name).fontSize);
   const ms = far / (HOME_LOOK.slide * homeUnit * (1 - r)) * 1000;
-  const step = now => {
+  const step: FrameRequestCallback = now => {
     if (!name.isConnected){ homeSlideStop(name); return; }
     const k = Math.min(1, (now - began) / ms);
     const done = k < r ? k * k / (2 * r * (1 - r)) : k > 1 - r ? 1 - (1 - k) ** 2 / (2 * r * (1 - r)) : (k - r / 2) / (1 - r);
@@ -1286,12 +1286,12 @@ function homeSlideTo(name, to, next){
   };
   s.frame = requestAnimationFrame(step);
 }
-function homeSlideRest(name){
+function homeSlideRest(name: HTMLElement){
   if (!name?.classList.contains("cut")) return;
   homeSlideStop(name);
   const s = { frame: 0, timer: 0 };
   homeSlides.set(name, s);
-  const hold = (seconds, then) => { s.timer = setTimeout(then, seconds * 1000); };
+  const hold = (seconds: number, then: () => void) => { s.timer = setTimeout(then, seconds * 1000); };
   const run = () => {
     const room = name.scrollWidth - name.clientWidth;
     if (!name.isConnected || room < 1){ homeSlideStop(name); return; }
@@ -1300,14 +1300,14 @@ function homeSlideRest(name){
   };
   hold(HOME_LOOK.slideWait, run);
 }
-function homeSlideLeave(name){
+function homeSlideLeave(name: HTMLElement){
   if (!name) return;
   homeSlideStop(name);
   if (name.scrollLeft < 1){ homeSlideClear(name); return; }
   homeSlides.set(name, { frame: 0, timer: 0 });
   homeSlideTo(name, 0, () => { homeSlideStop(name); homeSlideClear(name); });
 }
-const homeNameOf = e => e.target.closest?.(".homerow")?.querySelector(".homename");
+const homeNameOf: (e: Targeted<Event, MaybeElement>) => HTMLElement = e => e.target.closest?.(".homerow")?.querySelector<HTMLElement>(".homename");
 homeRows.addEventListener<"pointerover", Targeted<Crossing<PointerEvent>, MaybeElement>>("pointerover", e => {
   const row = e.target.closest?.(".homerow");
   if (row && e.pointerType !== "touch" && !row.contains(e.relatedTarget)) homeSlideRest(homeNameOf(e));
@@ -1317,7 +1317,7 @@ homeRows.addEventListener<"pointerout", Targeted<Crossing<PointerEvent>, MaybeEl
   if (row && !row.contains(e.relatedTarget)) homeSlideLeave(homeNameOf(e));
 });
 // a row pressed stands still, whether it opens or is carried
-homeRows.addEventListener("pointerdown", e => {
+homeRows.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
   const name = homeNameOf(e);
   if (name){ homeSlideStop(name); homeSlideClear(name); }
 });
@@ -1345,12 +1345,12 @@ const LIMITS_TICK = 15 * 1000;
 let homeOpen = false;
 let homeChecked = false;
 let sampleLeft = false;   // the saved open project was the onboarding's sample (validateActiveOwner)
-let homePanel = null;
-let homeLimits = null;
-let homeTimer = null;
-let limitsTimer = null;
-let limitsTick = null;
-let homeLoad = null;
+let homePanel: TokenPanel | null = null;
+let homeLimits: LimitsBox | null = null;
+let homeTimer: number | null = null;
+let limitsTimer: number | null = null;
+let limitsTick: number | null = null;
+let homeLoad: Promise<boolean> | null = null;
 // The shared assets load with the page so cached panels can be built in the
 // same frame as Home opens. Retry a failed script when connectivity returns.
 function homeBundle(){
@@ -1363,7 +1363,7 @@ function homeBundle(){
     sheet.href = "/home-widgets.css";
     document.head.append(sheet);
   }
-  homeLoad = new Promise(res => {
+  homeLoad = new Promise<boolean>(res => {
     const s = document.createElement("script");
     s.src = "/home-widgets.js";
     s.onload = () => res(!!window.TokenWidgets);
@@ -1425,7 +1425,7 @@ function homeWake(){
 window.addEventListener("online", homeWake);
 window.addEventListener("pageshow", homeWake);
 document.addEventListener("visibilitychange", homeWake);
-function setHome(on){
+function setHome(on: boolean){
   boardFadeStop();   // home has its own fade, and a board crossing to another project gives way to it
   homeOpen = !!on;
   try {
@@ -1474,9 +1474,9 @@ document.addEventListener("DOMContentLoaded", () => {
 // A page holds nothing. Deleting one takes the view record and only that: the
 // project's cards, their conversations, its internal workspaces and their
 // tasks are all somewhere else and are not touched by any of this.
-const pageKey = ow => "activepage." + ow;
-let pageMenu = null;     // {pid, dot} while the right-click menu is open
-let pageWarn = null;     // {pid, owner, from} while the confirmation is up
+const pageKey: (ow: string) => string = ow => "activepage." + ow;
+let pageMenu: { pid: string; dot: HTMLElement | null } | null = null;     // {pid, dot} while the right-click menu is open
+let pageWarn: { pid: string; owner: string; from: Element | null } | null = null;     // {pid, owner, from} while the confirmation is up
 let pageBusy = false;    // one create or one delete at a time
 // the settings page is up, and covers the board the same way (see settings, near
 // the end of this script)
@@ -1496,16 +1496,16 @@ let setOpen = false;
 // had read the board even once drawn as a dot until the window was reloaded,
 // since the reading that should have retired it is exactly the one that no
 // longer names it.
-let pageHold = null;     // {owner, id, rev}
+let pageHold: { owner: string; id: string; rev: number } | null = null;     // {owner, id, rev}
 
-function pagesOf(state, owner){
+function pagesOf(state: BoardReading, owner: string): BoardPage[]{
   const list = (state && state.pages && state.pages[owner]) || [];
   return Array.isArray(list) ? list.filter(p => p && typeof p.id === "string") : [];
 }
 // the row the pill draws: the board's own list, plus a just-made page no
 // reading old enough to matter has answered with yet. This is where the hold
 // ends, so every reader of the row gets the same answer from it
-function pageRow(state, owner){
+function pageRow(state: BoardReading, owner: string){
   const ow = owner || activeOwner;
   const list = pagesOf(state, ow);
   if (!pageHold || pageHold.owner !== ow) return list;
@@ -1522,10 +1522,10 @@ function pageRow(state, owner){
   }
   return [...list, { id: pageHold.id, kind: "blank" }];
 }
-function readPageId(ow){
+function readPageId(ow: string){
   try { return localStorage.getItem(pageKey(ow)); } catch (err){ return null; }
 }
-function writePageId(ow, pid){
+function writePageId(ow: string, pid: string | null){
   try {
     if (pid) localStorage.setItem(pageKey(ow), pid);
     else localStorage.removeItem(pageKey(ow));
@@ -1534,7 +1534,7 @@ function writePageId(ow, pid){
 // the page this project is showing: the remembered one while it is still in
 // the row, and otherwise the first page of it. A project whose pages have all
 // been deleted shows none, and that is an answer rather than a gap
-function curPage(state, owner){
+function curPage(state: BoardReading, owner: string){
   const ow = owner || activeOwner;
   const row = pageRow(state, ow);   // and the hold ends in there when it is done
   if (!row.length) return null;
@@ -1543,7 +1543,7 @@ function curPage(state, owner){
 }
 // only a page that says it is blank hides the board: an unknown kind from a
 // newer board still shows what this one knows how to show
-function onBoardPage(state?){
+function onBoardPage(state?: BoardReading){
   const st = state || lastState;
   if (!st || !st.pages) return true;   // an older board has no pages; this is the board
   const p = curPage(st, activeOwner);
@@ -1559,7 +1559,7 @@ async function addPage(){
   const ow = activeOwner;
   try {
     const r = await fetch("/pages/new?owner=" + encodeURIComponent(ow), { method: "POST" })
-      .then(x => x.json()).catch(() => null);
+      .then(x => x.json()).catch<null>(() => null);
     if (!r || !r.id) return;
     // the revision the page landed at: readings below it are older than the
     // page, readings at or above it settle whether it is still there. A board
@@ -1576,7 +1576,7 @@ async function addPage(){
 // the page goes; what to look at afterwards is decided here rather than left
 // to the fallback, so removing the page you are on lands you on its neighbour
 // instead of always on the first one
-async function dropPage(pid){
+async function dropPage(pid: string){
   if (pageBusy) return false;
   pageBusy = true;
   const ow = activeOwner;
@@ -1586,7 +1586,7 @@ async function dropPage(pid){
     const wasOn = curPage(lastState, ow)?.id === pid;
     const r = await fetch("/pages/del?owner=" + encodeURIComponent(ow) +
         "&id=" + encodeURIComponent(pid), { method: "POST" })
-      .then(x => x.json()).catch(() => null);
+      .then(x => x.json()).catch<null>(() => null);
     if (!r || !r.ok) return false;
     if (pageHold && pageHold.owner === ow && pageHold.id === pid) pageHold = null;
     if (wasOn){
@@ -1604,7 +1604,7 @@ async function dropPage(pid){
   }
 }
 
-function setPage(pid){
+function setPage(pid: string){
   if (!ownerReady || draft || activeOwner === DRAFT) return;
   if (!pageRow(lastState, activeOwner).some(p => p.id === pid)) return;
   shutPageMenu();
@@ -1621,7 +1621,7 @@ function shutPageMenu(){
   if (back && back.isConnected && document.activeElement &&
       document.activeElement.closest && document.activeElement.closest("#pagemenu")) back.focus();
 }
-function openPageMenu(pid, x, y, dot){
+function openPageMenu(pid: string, x: number, y: number, dot: HTMLElement){
   shutPageMenu();
   const menu = document.getElementById("pagemenu");
   menu.textContent = "";
@@ -1643,7 +1643,7 @@ function openPageMenu(pid, x, y, dot){
 }
 
 // ---- the window a deletion goes through ------------------------------------
-function openPageWarn(pid, from){
+function openPageWarn(pid: string, from: Element | null){
   if (!pageRow(lastState, activeOwner).some(p => p.id === pid)) return;
   pageWarn = { pid, owner: activeOwner,
                from: from || (document.activeElement !== document.body ? document.activeElement : null) };
@@ -1696,13 +1696,13 @@ addEventListener("blur", () => shutPageMenu());
 // what the row held on the last draw, so a page that has just joined it can be
 // told from one that was already there. Keyed by project: switching projects
 // swaps the whole row at once and that is not something arriving
-let pageDrawn = { owner: null, ids: [] };
+let pageDrawn: { owner: string | null; ids: string[] } = { owner: null, ids: [] };
 const gentleMotion = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // a mark that grows in: it is put on the page with no width and no ink, and
 // handed back its own size on the next frame, so the pill widens under it
 // instead of arriving already wide. Two frames, because the collapsed state has
 // to be painted before the transition to the open one can start
-function growDot(dot){
+function growDot(dot: Element){
   if (!gentleMotion()) return;   // no width to interpolate and nothing to fade
   dot.classList.add("fresh");
   requestAnimationFrame(() => requestAnimationFrame(() => dot.classList.remove("fresh")));
@@ -1711,17 +1711,17 @@ function growDot(dot){
 // what a mark says it is: its kind, and where it stands in the row. The place
 // moves when a page before it goes, so it is written from the row every time
 // rather than baked in when the mark is made
-function pageLabel(p, i, total){
+function pageLabel(p: BoardPage, i: number, total: number){
   return (p.kind === "blank" ? "Blank page " : "Board page ") + (i + 1) + " of " + total;
 }
-function labelDot(dot, p, i, total){
+function labelDot(dot: Element, p: BoardPage, i: number, total: number){
   const said = pageLabel(p, i, total);
   if (dot.getAttribute("aria-label") === said) return;
   dot.setAttribute("aria-label", said);
   dot.dataset.tip = (p.kind === "blank" ? "Blank Page " : "Board Page ") + (i + 1);
 }
 
-function pageDot(p, i, total){
+function pageDot(p: BoardPage, i: number, total: number){
   const dot = h("button", "pdot");
   dot.type = "button";
   dot.dataset.page = p.id;
@@ -1742,7 +1742,7 @@ function pageDot(p, i, total){
   return dot;
 }
 
-function renderPages(state){
+function renderPages(state: BoardReading){
   if (!FOCUS) return;
   const pill = document.getElementById("pagepill");
   if (!pill) return;
@@ -1798,7 +1798,7 @@ function renderPages(state){
       node.remove();
       alive.delete(id);
     }
-    let mark = null;   // the mark the next one goes after; the plus for the first
+    let mark: Element | null = null;   // the mark the next one goes after; the plus for the first
     row.forEach((p, i) => {
       let dot = alive.get(p.id);
       if (dot) labelDot(dot, p, i, row.length);
@@ -1841,7 +1841,7 @@ function seatPagePill(){
   const foot = stage ? Math.min(stage.getBoundingClientRect().bottom, innerHeight) : innerHeight;
   const seat = Math.max(gap, innerHeight - foot + gap);
   let bottom = seat;
-  const topAt = b => innerHeight - b - own.height;
+  const topAt: (b: number) => number = b => innerHeight - b - own.height;
   const rest = topAt(seat);
   // The one thing the switcher steps over is the rail, the thin track under the
   // card. It is a strip, so stepping over it costs a few pixels and leaves it
@@ -1870,7 +1870,7 @@ function seatPagePill(){
 // inside whatever height that leaves. In any window tall enough to hold the
 // whole board this asks for more height than the card has and nothing moves at
 // all, so the board only ever gives up room it does not have.
-function reserveFootRoom(floor){
+function reserveFootRoom(floor: number){
   const card = document.querySelector("main");
   if (!card) return;
   // floor and the card top are screen pixels; the card lives in the scaled
@@ -1891,9 +1891,9 @@ addEventListener("fullscreenchange", () => { fitStage(); seatPagePill(); });
 // press is a drag
 {
   const frame = document.querySelector("main");
-  const inCard = e => !editMode && (e.target === frame || !!e.target.closest?.("#sections"));
-  for (const type of ["pointerdown", "focusin"])
-    document.addEventListener(type, e => { if (inCard(e) && selectedId) useCard(selectedId); }, true);
+  const inCard: (e: Targeted<Event, MaybeElement>) => boolean = e => !editMode && (e.target === frame || !!e.target.closest?.("#sections"));
+  for (const type of ["pointerdown", "focusin"] as const)
+    document.addEventListener<"pointerdown" | "focusin", Targeted<PointerEvent | FocusEvent, MaybeElement>>(type, e => { if (inCard(e) && selectedId) useCard(selectedId); }, true);
 }
 // a double click on the bare board, the paper beside and below the panels,
 // lowers the card on screen: it lets go of the caret, loses its drop shadow and
@@ -1916,7 +1916,7 @@ document.getElementById("homeico")?.addEventListener("click", () => unselectShow
 // Escape puts it back. the card stands raised either way (see lowerShown in
 // card-logic.js), and every showing or choosing of a card comes through here,
 // so each one raises a card a double click had lowered
-function setBrowsing(on){
+function setBrowsing(on: boolean){
   browsing = on;
   document.body.classList.toggle("browsing", on);
   setLowered(false);
@@ -1940,7 +1940,7 @@ function wearShownEditor(){
   const was = el.field.formatted();
   if (el.field.want(true) && !was) el.tick();
 }
-function select(id, opts?){
+function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: boolean }){
   if (!els[id]) return;
   const chosen = !opts?.browse && !opts?.hop;
   cancelAutoNext();
@@ -1989,7 +1989,7 @@ function select(id, opts?){
 // the arrow keys and a tab switch: the card is shown and its ticket marked,
 // and nothing is selected or read. the card already on screen and selected
 // stays so: a lane of one card, or a tab's own key, has nowhere else to go
-function browse(id){
+function browse(id: string){
   if (id === shownId && !browsing) return;
   select(id, { browse: true });
 }
@@ -2021,13 +2021,13 @@ function unselectShown(){
 // the reader is in this card's composer, by a click, the caret landing there
 // or a key typed: the card on screen is selected if it was only browsed, and
 // the card counts as read
-function useCard(id){
+function useCard(id: string){
   if (homeOpen) return;   // nor read, while the home page covers the board
   if (id === selectedId) chooseShown();
   markSeen(id);
 }
 
-function updatePwd(st?){
+function updatePwd(st?: BoardReading){
   st = st || lastState;
   if (!FOCUS || !st) return;
   // no selection (an empty lane): the active tab's own folder, never the global default
@@ -2040,11 +2040,11 @@ function updatePwd(st?){
 
 // the lanes the bar is showing, which is what the keys walk and what counts as
 // a neighbour: a closed tab is simply not among them
-function rowsOf(state){
+function rowsOf(state: BoardReading): string[]{
   return allRowsOf(state).filter(ow => !tabClosed(ow, state));
 }
 
-function nav(dx, dy, opts?){
+function nav(dx: number, dy: number, opts?: { focus?: boolean }){
   if (!FOCUS || !lastState) return;
   const st = lastState;
   const cur = st.boxes.find(b => b.id === selectedId) || st.boxes[0];
@@ -2067,7 +2067,7 @@ function nav(dx, dy, opts?){
 
 // keep a valid selection within the active project: fall back when the
 // selected box is gone, unset, or belongs to another tab
-function applySelection(state){
+function applySelection(state: BoardReading){
   if (!FOCUS || !state.boxes.length || draft) return;   // a choosing tab holds no card
   const pool = state.boxes.filter(b => b.owner === activeOwner);
   if (!pool.length){ deselect(); updatePwd(state); return; }   // an empty lane shows plain paper, never another lane's card
@@ -2098,7 +2098,7 @@ function applySelection(state){
   if (moved){ shownId = selectedId; setBrowsing(true); requestAnimationFrame(snapCard); }
 }
 
-function statusOf(b){
+function statusOf(b: BoardBox){
   if (b.bucket === "meta") return b.owner === "facilitator" ? "toolmeta" : "triagemeta";
   // the left-tab group comes from the one state too: done -> Done, parked ->
   // Later, everything live -> Now
@@ -2130,13 +2130,13 @@ function historyChevronSVG(){
 // again, for a change in the seat the band's watch would not see. the answer
 // is not snapped again: the snap leaves the sent bubbles' seat out, so nothing
 // they do moves the answer
-function sentRoom(el){
+function sentRoom(el: CardParts){
   if (el.bandWrite) el.bandWrite();
 }
 
 // true when a live selection touches el. intersectsNode catches a cross-boundary
 // pick whose commonAncestorContainer sits outside el; collapsed/empty give false.
-function boxHasSelection(el){
+function boxHasSelection(el: Node){
   const sel = getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
   for (let i = 0; i < sel.rangeCount; i++){
@@ -2171,7 +2171,7 @@ function boxHasSelection(el){
 // are read on screen and the mask counts in the answer's pixels, so on a stage
 // drawn smaller the band read unscaled came short of the foot, by more the
 // taller the row, and the answer ran on at full ink into the row's line
-function boxBand(reply, wrap, skip = 0, scale = 1){
+function boxBand(reply: Element, wrap: Element, skip = 0, scale = 1){
   const clear = parseFloat(getComputedStyle(reply).marginBottom) || 0;
   const b = (reply.getBoundingClientRect().bottom -
              (wrap.getBoundingClientRect().top + skip)) / scale + clear;
@@ -2184,7 +2184,7 @@ function boxBand(reply, wrap, skip = 0, scale = 1){
 // leaving, the row growing, a window resize, so the ramp's top edge and the
 // panel's top edge are the same line on every frame rather than one frame
 // behind it
-function watchBand(el){
+function watchBand(el: CardParts){
   // --boxband is what the sent panel and the row the reader types on cover at the
   // foot of the answer: the depth the answer's own ramp is cut to. it is written
   // on the CARD and the answer inherits it, so every rule that reads --boxband
@@ -2230,7 +2230,7 @@ function watchBand(el){
 // costs one number read and nothing written.
 // nothing here can move ink: it feeds a mask, and a mask changes what is
 // painted, never what is measured
-function riseBand(node){
+function riseBand(node: HTMLElement){
   if (!node._fade || node._air == null){
     const cs = getComputedStyle(node);
     const fade = parseFloat(cs.getPropertyValue("--replyfade")) || 0;
@@ -2253,7 +2253,7 @@ function riseBand(node){
 // number the scroll has already settled and hand it to a gradient. once at the
 // start too, so a card built with its answer already part way down opens with
 // the right band rather than the wrong one until the first wheel
-function watchRise(node){
+function watchRise(node: HTMLElement){
   node.addEventListener("scroll", () => riseBand(node), { passive: true });
   riseBand(node);
 }
@@ -2266,14 +2266,14 @@ function watchRise(node){
 // read again when the rows are rebuilt and when a section changes size, since
 // either moves how far it can scroll without a scroll event. this feeds a mask
 // and nothing else, so it changes what is painted and never what is measured
-function tickBands(pane){
+function tickBands(pane: TicketPane){
   if (!pane._fade) pane._fade = parseFloat(getComputedStyle(pane).getPropertyValue("--listfade")) || 0;
   const up = Math.min(Math.round(pane.scrollTop), pane._fade);
   const down = Math.min(Math.max(0, Math.round(pane.scrollHeight - pane.clientHeight - pane.scrollTop)), pane._fade);
   if (up !== pane._up){ pane._up = up; pane.style.setProperty("--upband", up + "px"); }
   if (down !== pane._down){ pane._down = down; pane.style.setProperty("--downband", down + "px"); }
 }
-for (const pane of document.querySelectorAll(".tikpane")){
+for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   const read = () => tickBands(pane);
   pane.addEventListener("scroll", read, { passive: true });
   new MutationObserver(read).observe(pane, { childList: true });
@@ -2411,8 +2411,8 @@ function snapCard(){
       const context = canvas.getContext("2d");
       context.font = cs.font;
       const metrics = context.measureText(r.textContent || "M");
-      const inkTop = q => q.top + metrics.fontBoundingBoxAscent - metrics.actualBoundingBoxAscent;
-      const inkBottom = q => q.top + metrics.fontBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+      const inkTop: (q: DOMRect) => number = q => q.top + metrics.fontBoundingBoxAscent - metrics.actualBoundingBoxAscent;
+      const inkBottom: (q: DOMRect) => number = q => q.top + metrics.fontBoundingBoxAscent + metrics.actualBoundingBoxDescent;
       const firstRange = document.createRange();
       firstRange.selectNodeContents(first);
       const firstLine = [...firstRange.getClientRects()].find(x => x.height > 2);
@@ -2467,7 +2467,7 @@ function snapCard(){
 // the mock always finds a <p> under the answer. here fmt writes lists, quotes
 // and fenced blocks too, so the first line of ink is taken off whatever the
 // first laid-out child turns out to be
-function tiltTitleAir(el, first){
+function tiltTitleAir(el: CardParts, first: Element){
   const head = el.box.querySelector(".head"), title = el.titleEl,
         bar = el.topbar, reply = el.reply;
   if (!head || !title || !bar || !first) return;
@@ -2530,7 +2530,7 @@ function tiltTitleAir(el, first){
 
 // fmt and replyFull are shared with the phone page in card-logic.js; the short
 // reply variant is the desktop's own
-function replyShort(b){ return b.replyShort == null ? replyFull(b) : b.replyShort; }
+function replyShort(b: BoardBox){ return b.replyShort == null ? replyFull(b) : b.replyShort; }
 
 // how many older replies the card holds, the live one excluded: the board's
 // own count, and the length of the list GET /history hands the stepper, since
@@ -2540,9 +2540,9 @@ function replyShort(b){ return b.replyShort == null ? replyFull(b) : b.replyShor
 // away again. b.replies counts progress notes as well and is no answer to
 // this. A board too old to send the count answers none here, and the history
 // request the open card makes still fills the marks in as it used to
-function olderReplies(b){ return Math.max(b.olderReplies || 0, 0); }
+function olderReplies(b: BoardBox){ return Math.max(b.olderReplies || 0, 0); }
 
-function build(state){
+function build(state: BoardReading){
   const sections = document.getElementById("sections");
   const toc = document.getElementById("toc");
   for (const [key, label] of SECTIONS){
@@ -2588,7 +2588,7 @@ function build(state){
 }
 
 // one box + its outline entry, inserted at its position within its section
-function makeBox(b, i, state){
+function makeBox(b: BoardBox, i: number, state: BoardReading){
   noteDoing("card");
     const entry = h("div", "toc-entry");
     entry.appendChild(h("span", "tage"));
@@ -2636,7 +2636,7 @@ function makeBox(b, i, state){
     wtmenu.setAttribute("role", "listbox");
     topbar.append(branch, wtmenu);
     */
-    const branch = null, bname = null, wtpick = null, wtmenu = null;
+    const branch: HTMLElement | null = null, bname: HTMLElement | null = null, wtpick: HTMLElement | null = null, wtmenu: HTMLElement | null = null;
     const histctl = h("div", "histctl");
     histctl.setAttribute("role", "group");
     histctl.setAttribute("aria-label", "reply history");
@@ -3004,9 +3004,9 @@ function landFocus(){
 // one way to make a card, for the plus buttons and the new card key alike. Landing
 // on it does not wait for a reading: one already in flight can have drawn the
 // card before this answer got here, and then no later draw is left to land on it
-async function newCard(owner){
+async function newCard(owner: string){
   const r = await fetch("/create?owner=" + encodeURIComponent(owner), { method: "POST" })
-    .then(x => x.json()).catch(() => null);
+    .then(x => x.json()).catch<null>(() => null);
   if (!r?.id) return;
   // a reading asked for before this answer may not have the card, and once it is
   // on the page a reading that lacks it would take it away again (see poll)
@@ -3029,7 +3029,7 @@ tikNew.addEventListener("click", newCardHere);
 
 // a copied line ends in a break that the title's wrapping hides, leaving the caret no spot to draw at.
 // the words go in as far as the title's two lines hold them (titleRoomAt, card-logic.js)
-function pasteIntoTitle(e){
+function pasteIntoTitle(e: ClipboardEvent & { currentTarget: HTMLElement }){
   if (!e.currentTarget.isContentEditable) return;
   const words = e.clipboardData && e.clipboardData.getData("text/plain");
   if (!words) return;
@@ -3047,11 +3047,11 @@ keyboardTitle = true;
 
 // Enter and the card's send arrow each send and stay on their first press.
 // Their separate second presses inside this window move after confirmation.
-let autoNext = null;
+let autoNext: number | null = null;
 const AUTONEXT_MS = 0;   // future user setting: quiet time after a send before moving on
 const ENTER_AGAIN_MS = 700;
-let enterAgain = null;   // transient by design; a reload never revives a move
-function enterViewKey(id){
+let enterAgain: EnterIntent | null = null;   // transient by design; a reload never revives a move
+function enterViewKey(id: string){
   const ws = lastState && curWs(lastState);
   return [id, activeOwner, curView(), ws ? ws.id : ""].join("|");
 }
@@ -3062,7 +3062,7 @@ function clearEnterAgain(intent = enterAgain){
   if (enterAgain === intent) enterAgain = null;
   if (intent.source === "arrow") els[intent.id]?.tick();
 }
-function arrowAgainFor(id){
+function arrowAgainFor(id: string){
   return !!(enterAgain?.active && !enterAgain.advance && enterAgain.source === "arrow" &&
     enterAgain.id === id && enterViewKey(id) === enterAgain.view &&
     Date.now() <= enterAgain.deadline);
@@ -3071,7 +3071,7 @@ function cancelAutoNext(){
   clearTimeout(autoNext); autoNext = null;
   clearEnterAgain();
 }
-function scheduleDesktopAdvance(id, intent = null){
+function scheduleDesktopAdvance(id: string, intent: EnterIntent | null = null){
   clearTimeout(autoNext);
   autoNext = setTimeout(() => {
     autoNext = null;
@@ -3086,12 +3086,12 @@ function scheduleDesktopAdvance(id, intent = null){
 }
 // the move a double Enter's second press makes, and control+shift+enter makes
 // at once: to the card that has waited longest, with the caret in its composer
-function boardAdvance(id){
+function boardAdvance(id: string){
   if (FOCUS && selectedId === id) jumpNextYellow(id, { focus: true });
 }
-function armEnterAgain(id, source = "enter"){
+function armEnterAgain(id: string, source = "enter"){
   cancelAutoNext();
-  const intent = {
+  const intent: EnterIntent = {
     id, source, view: enterViewKey(id), deadline: Date.now() + ENTER_AGAIN_MS,
     delivered: false, advance: false, active: true, timer: null,
   };
@@ -3102,7 +3102,7 @@ function armEnterAgain(id, source = "enter"){
   if (source === "arrow") els[id]?.tick();
   return intent;
 }
-function askEnterAdvance(id, source = "enter"){
+function askEnterAdvance(id: string, source = "enter"){
   const intent = enterAgain;
   if (!intent || !intent.active || intent.source !== source || intent.id !== id || enterViewKey(id) !== intent.view) return false;
   if (intent.advance) return true;
@@ -3113,7 +3113,7 @@ function askEnterAdvance(id, source = "enter"){
   if (intent.delivered) scheduleDesktopAdvance(id, intent);
   return true;
 }
-function composerArrow(id){
+function composerArrow(id: string){
   if (arrowAgainFor(id) && askEnterAdvance(id, "arrow")) return;
   const el = els[id];
   if (!el?.ta.value.trim() && !traySendable(el)) return;
@@ -3122,7 +3122,7 @@ function composerArrow(id){
   const intent = trayBusy(el) ? null : armEnterAgain(id, "arrow");
   doSend(id, { advance: false, enterIntent: intent });
 }
-function composerEnter(e, id){
+function composerEnter(e: KeyboardEvent, id: string){
   const now = controlShiftEnter(e);
   if (e.key !== "Enter" || (e.shiftKey && !now) || e.altKey || imeKey(e) || bareControlEnter(e)) return;
   e.preventDefault();
@@ -3147,7 +3147,7 @@ function composerEnter(e, id){
 // writing to a done, docked or parked card takes it back to doing. /send clears docked and parked
 // on the server for every sender. The done flag is read here before the send
 // and flipped after the message is in, so a flip that fails can never eat it
-function undone(id){
+function undone(id: string){
   fetch("/done?box=" + encodeURIComponent(id) + "&v=0", { method: "POST" })
     .then(() => poll()).catch(() => {});
 }
@@ -3157,12 +3157,12 @@ function undone(id){
 // address was written into it. the phone puts its pictures ahead of the words
 // (trayMessage), and a sent bubble on either page shows the files over the
 // words whichever way round they came (sentOrder)
-function deskMessage(el, typed){
+function deskMessage(el: CardParts, typed: string){
   const urls = el.trayItems.filter(it => it.state === "done").map(it => it.url);
   return [typed, ...urls].filter(Boolean).join("\n");
 }
 
-async function doSend(id, opts){
+async function doSend(id: string, opts: DeskSendOpts){
   opts = opts || {};
   const el = els[id];
   const typed = el.ta.value.trim();
@@ -3226,7 +3226,7 @@ async function doSend(id, opts){
 }
 // the arrow and the cross on a message of this page that did not get through,
 // on the large card and on the small one alike (sentRetry, sentCross)
-function sentMarkAct(el, id, act){
+function sentMarkAct(el: Partial<CardParts>, id: string, act: string){
   const item = (el.sentHeld || []).find(m => m.op === id);
   if (!item) return;
   if (act === "retry") sentRetry(el, item);
@@ -3238,7 +3238,7 @@ function sentMarkAct(el, id, act){
 // replies, control shift down returns toward live: histStep, histExit and
 // histList are shared with the phone page in card-logic.js
 
-function setDesktopHistoryAvailability(id, hasHistory){
+function setDesktopHistoryAvailability(id: string, hasHistory: boolean){
   const el = els[id];
   if (!el || el.hasHistory === hasHistory) return;
   if (!hasHistory && hist && hist.id === id) histExit(id);
@@ -3249,7 +3249,7 @@ function setDesktopHistoryAvailability(id, hasHistory){
   el.histDown.disabled = true;
 }
 
-async function syncDesktopHistoryAvailability(id){
+async function syncDesktopHistoryAvailability(id: string){
   const el = els[id];
   if (!el) return;
   const raw = el.reply.dataset.raw;
@@ -3268,7 +3268,7 @@ async function syncDesktopHistoryAvailability(id){
 // the whole draw at once, for the first reading and the page's own redraws (a
 // click, a key, a tab). it draws over a sliced draw still under way, which then
 // stops where it stands
-function apply(state){
+function apply(state: BoardReading){
   drawGen++;
   const pass = applyPass(state);
   while (!pass.next().done);
@@ -3281,7 +3281,7 @@ function apply(state){
 // everything again. false when it was stopped
 const DRAW_SLICE_MS = 3;
 let drawGen = 0;
-async function applySliced(state){
+async function applySliced(state: BoardReading){
   const gen = ++drawGen;
   const pass = applyPass(state);
   for (;;){
@@ -3303,7 +3303,7 @@ function drawIdle(){
 
 // the draw, as a pass that stops after each card and between the parts drawn
 // after them, so apply can run it whole and applySliced a slice at a time
-function* applyPass(state){
+function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   const onBoard = new Set(state.boxes.map(b => b.id));
   composeKeep(onBoard);   // a deleted card's saved line goes with it
   for (const id of Object.keys(els)){    // deleted boxes leave the page
@@ -3543,7 +3543,7 @@ function* applyPass(state){
 // gone is how many seconds have passed since the board answered the reading,
 // for a reading drawn again later from what is held (deskTick): each lane's
 // quiet is the reading's own plus that
-function drawListeners(state, gone = 0){
+function drawListeners(state: BoardReading, gone = 0){
   const offOwners = Object.keys(state.listening || NAME).filter(ow =>
     (state.everListened || {})[ow] &&
     !state.listening[ow] && !state.busy[ow] && state.listenerGap[ow] + gone > 300);
@@ -3559,7 +3559,7 @@ function drawListeners(state, gone = 0){
 
 // a card's age in the outline, written only when it reads differently: a
 // thousand cards written every 1.2 s with the same words cost a whole pass
-function writeAge(el, b){
+function writeAge(el: CardParts, b: BoardBox){
   const text = age(b.ts);
   if (el.tageText === text) return;
   el.tageText = text;
@@ -3572,7 +3572,7 @@ function writeAge(el, b){
 // outline and each row's in the list (the ones paintTicketPane keeps; a
 // working row's spinner has its own clock), each written only where it now
 // reads differently, and the line that names a lane whose agent has gone quiet
-function drawClock(state, gone = 0){
+function drawClock(state: BoardReading, gone = 0){
   const cards = new Map();
   for (const b of state.boxes){
     cards.set(b.id, b);
@@ -3610,23 +3610,23 @@ function tickClock(){
 // ---- workspaces and the trio (rail / goal box / task box) -----------------
 // One class of element: all three render from the same workspace record and
 // post to the same endpoints the agent uses.
-let selectedWs = null;    // workspace within the active project
-let selectedTask = null;  // task picked by clicking its dot
-let taskFilter = null;    // when set, the carousel shows that task's chats
+let selectedWs: string | null = null;    // workspace within the active project
+let selectedTask: string | null = null;  // task picked by clicking its dot
+let taskFilter: string | null = null;    // when set, the carousel shows that task's chats
 // the left panel's tab (doing, docked, deferred, done) is one choice per project and
 // lives in card-logic.js; curView() answers with the open project's own
 
-function curWs(state){
+function curWs(state: HostState){
   const list = (state.workspaces || {})[activeOwner] || [];
   return list.find(w => w.id === selectedWs) || list[0] || null;
 }
 
-async function api(path, body?){
+async function api(path: string, body?: string){
   try { await fetch(path, { method: "POST", body: body || "" }); } catch (e) {}
   poll();
 }
 
-function renderWorkspaces(state){
+function renderWorkspaces(state: BoardReading){
   const el = document.getElementById("wslist");
   const list = (state.workspaces || {})[activeOwner] || [];
   const cur = curWs(state);
@@ -3644,21 +3644,21 @@ function renderWorkspaces(state){
   }
 }
 
-function fmtStart(ts){
+function fmtStart(ts: number){
   if (!ts) return "";
   const d = new Date(ts * 1000);
   return MONTHS3[d.getMonth()] + " " + ord(d.getDate());
 }
 
-function taskOf(w, tid){ return w ? w.tasks.find(t => t.id === tid) : null; }
+function taskOf(w: Workspace, tid: string){ return w ? w.tasks.find(t => t.id === tid) : null; }
 
-function selectTask(tid){
+function selectTask(tid: string){
   selectedTask = selectedTask === tid ? null : tid;
   taskFilter = null;   // selection highlights chats now, never filters them
   if (lastState) apply(lastState);
 }
 
-function renderTrio(state){
+function renderTrio(state: BoardReading){
   const w = curWs(state);
   const dots = document.getElementById("rail-dots");
   const start = document.getElementById("rail-start");
@@ -3692,7 +3692,7 @@ function renderTrio(state){
 }
 
 // inline edit for the trio's texts: swap the span for an input; Enter saves
-function inlineEdit(spanEl, initial, onSave){
+function inlineEdit(spanEl: HTMLElement, initial: string, onSave: (v: string) => unknown){
   if (spanEl.querySelector("input")) return;
   spanEl.textContent = "";
   const inp = document.createElement("input");
@@ -3700,7 +3700,7 @@ function inlineEdit(spanEl, initial, onSave){
   spanEl.appendChild(inp);
   inp.focus();
   inp.select();
-  const finish = save => {
+  const finish: (save: boolean) => void = save => {
     const v = inp.value.trim();
     spanEl.textContent = initial || "";
     if (save) onSave(v);
@@ -3735,7 +3735,7 @@ let SPOT_ID = "";
 const SPOT_REDIRECT = location.origin + "/";
 const SPOT_SCOPES = "user-read-playback-state user-modify-playback-state "
   + "user-read-currently-playing user-library-read user-library-modify";
-const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf)))
+const b64url: (buf: ArrayBuffer) => string = buf => btoa(String.fromCharCode(...new Uint8Array(buf)))
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const SPOT_ICON = {
   // drawn off the reference: solid, chunky, double triangles, no disc
@@ -3782,7 +3782,7 @@ addEventListener("message", async e => {
   if (host){ host.classList.remove("filled"); host.dataset.ready = ""; }
   spotBuild(); spotPoll();
 });
-async function spotExchange(code){
+async function spotExchange(code: string){
   const verifier = localStorage.getItem("spot.verifier") || "";
   try {
     const r = await fetch("https://accounts.spotify.com/api/token", {
@@ -3813,7 +3813,7 @@ function spotFromBrowser(){
   const out: SpotSession = {};
   for (const [field, key] of Object.entries(SPOT_KEYS)){
     const v = localStorage.getItem(key);
-    if (v !== null) out[field] = v;
+    if (v !== null) out[field as keyof SpotSession] = v;
   }
   return out;
 }
@@ -3841,7 +3841,7 @@ async function spotLoad(){
   spotResetStub();
 }
 const spotLoaded = spotLoad();
-function spotStore(r){
+function spotStore(r: SpotTokenAnswer){
   spotSession = { scopes: SPOT_SCOPES, access: r.access_token,
                   refresh: r.refresh_token || spotSession.refresh || "",
                   expires: String(Date.now() + (r.expires_in || 3600) * 1000 - 60000) };
@@ -3850,7 +3850,7 @@ function spotStore(r){
     return;
   }
   for (const [field, key] of Object.entries(SPOT_KEYS))
-    if (spotSession[field]) localStorage.setItem(key, spotSession[field]);
+    if (spotSession[field as keyof SpotSession]) localStorage.setItem(key, spotSession[field as keyof SpotSession]);
 }
 async function spotToken(){
   await spotLoaded;
@@ -3876,29 +3876,29 @@ async function spotToken(){
   } catch (e) {}
   return null;
 }
-async function spotCall(path, method?){
+async function spotCall(path: string, method?: string){
   const t = await spotToken();
   if (!t) return null;
   const r = await fetch("https://api.spotify.com/v1" + path,
-    { method: method || "GET", headers: { Authorization: "Bearer " + t } }).catch(() => null);
+    { method: method || "GET", headers: { Authorization: "Bearer " + t } }).catch<null>(() => null);
   if (!r) return null;
   if (r.status === 204 || r.status === 202) return {};
   if (!r.ok) return null;
   return r.json().catch(() => ({}));
 }
 
-let spotState = { playing:false, id:null, kind:"track", shuffle:false, repeat:"off", saved:false, dur:0, progress:0 };
+let spotState: SpotState = { playing:false, id:null, kind:"track", shuffle:false, repeat:"off", saved:false, dur:0, progress:0 };
 // the two library endpoints, one for songs and one for podcast episodes. saving
 // an episode against the song endpoint just fails, so the heart has to know
 // which of the two it is holding
-const spotLib = kind => kind === "episode" ? "/me/episodes" : "/me/tracks";
-let spotTintFor = null;                  // the cover the current tint came from
+const spotLib: (kind: string) => string = kind => kind === "episode" ? "/me/episodes" : "/me/tracks";
+let spotTintFor: string | null = null;                  // the cover the current tint came from
 
 // spotify pushes nothing, so the panel has to keep asking. it asks once a
 // second while a song is running and every five seconds when nothing is, and it
 // also asks again right as the running song is due to end, which is what makes
 // a song change land as it happens instead of up to a whole poll later
-let spotTimer = null, spotBusy = false, spotHold = 0;
+let spotTimer: number | null = null, spotBusy = false, spotHold = 0;
 function spotSchedule(){
   clearTimeout(spotTimer);
   let ms = spotState.playing ? 1000 : 5000;
@@ -3911,7 +3911,7 @@ function spotSchedule(){
 // these quick follow ups exist only to pick up what the press caused, the new
 // song above all. spotHold is what stops one of them overturning the press
 // itself while spotify is still catching up with it
-function spotBurst(ms?){
+function spotBurst(ms?: number){
   spotHold = Date.now() + (ms || 0);
   [200, 550, 1100].forEach(d => setTimeout(spotPoll, d));
 }
@@ -3924,7 +3924,7 @@ function spotBurst(ms?){
 // everything together. only the hue and the saturation of what it finds ever
 // reach the glass, because of the blend mode the wash is laid on in, so the
 // panel is lit by the album rather than painted with it
-function spotTint(host, url){
+function spotTint(host: HTMLElement, url: string){
   if (spotTintFor === url) return;
   spotTintFor = url;
   const img = new Image();
@@ -3942,7 +3942,7 @@ function spotTint(host, url){
       x.drawImage(img, 0, 0, N, N);
       const d = x.getImageData(0, 0, N, N).data;
       let ar = 0, ag = 0, ab = 0, an = 0;   // the old average, kept as the fallback
-      const bins = new Map();
+      const bins = new Map<number, number[]>();
       for (let i = 0; i < d.length; i += 4){
         const r = d[i], g = d[i+1], b = d[i+2];
         const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
@@ -3966,7 +3966,7 @@ function spotTint(host, url){
         e[0] += r; e[1] += g; e[2] += b; e[3]++;
         bins.set(key, e);
       }
-      let top = null;
+      let top: number[] | null = null;
       bins.forEach(e => { if (!top || e[3] > top[3]) top = e; });
       let r, g, b;
       // six votes of the 1024 is about a 23 by 23 patch of the cover, so a
@@ -3991,7 +3991,7 @@ function spotTint(host, url){
         if (want !== lit && mx > mn){
           const k = (1 - Math.abs(2 * want - 1)) / (1 - Math.abs(2 * lit - 1));
           const lo = want * 255 - (mx - mn) * k / 2;
-          const fix = v => Math.max(0, Math.min(255, Math.round(lo + (v - mn) * k)));
+          const fix: (v: number) => number = v => Math.max(0, Math.min(255, Math.round(lo + (v - mn) * k)));
           r = fix(r); g = fix(g); b = fix(b);
         }
       } else {
@@ -4021,7 +4021,7 @@ function spotTint(host, url){
 // spotify stops reporting a player once the device has been quiet for a while,
 // so the last track it did report is kept here and stays on the panel rather
 // than the panel emptying itself. kept in the browser so a reload keeps it too
-function spotRemember(t){
+function spotRemember(t: SpotTrack){
   try { localStorage.setItem("spot.last", JSON.stringify(t)); } catch (e) {}
 }
 function spotRecall(){
@@ -4030,7 +4030,7 @@ function spotRecall(){
 // swap the album cover by fading the new one up over the old one, rather than
 // replacing it in a single frame. the arriving layer is raised first, so the
 // dissolve reads the same way whichever of the two layers is arriving
-function spotCover(el, url){
+function spotCover(el: SpotParts, url: string){
   const front = el.front, back = front === el.artA ? el.artB : el.artA;
   if ((front.dataset.url || "") === (url || "")) return;
   if (!url){ front.classList.remove("on"); front.dataset.url = ""; return; }
@@ -4050,8 +4050,8 @@ function spotCover(el, url){
 
 // the words are swapped at the halfway point of their own fade, so the old name
 // is never seen turning into the new one
-let spotTextTimer = null;
-function spotSwapText(el, name, artist, tip){
+let spotTextTimer: number | null = null;
+function spotSwapText(el: SpotParts, name: string, artist: string, tip: string){
   const set = () => {
     el.title.firstChild.textContent = name;
     el.artist.textContent = artist;
@@ -4070,7 +4070,7 @@ function spotSwapText(el, name, artist, tip){
 
 // paint one track onto the panel, the same way whether it came from a live poll
 // or from the remembered one
-function spotPaint(host, el, t){
+function spotPaint(host: HTMLElement, el: SpotParts, t: SpotTrack){
   host.classList.remove("empty");
   spotSwapText(el, t.name, t.artist, t.album ? t.artist + " — " + t.album : t.artist);
   spotCover(el, t.img);
@@ -4142,7 +4142,7 @@ function spotBuild(){
   row.append(meta);
 
   const ctl = h("div", "spctl");
-  const mk = (cls, icon, fn) => {
+  const mk = (cls: string, icon: string, fn: () => void) => {
     const b = h("button", "spbtn " + cls);
     b.innerHTML = icon;
     b.addEventListener("click", fn);
@@ -4206,9 +4206,9 @@ async function spotAsk(){
   // additional_types=episode is what makes podcasts come back at all: without
   // it spotify answers with an empty item the whole time one is playing
   const r = await spotCall("/me/player?additional_types=episode");
-  const item = r && r.item;
+  const item: SpotItem = r && r.item;
   const fresh = Date.now() < spotHold;   // a press just happened, keep its answer
-  let t;
+  let t: SpotTrack;
   if (item){
     // a podcast episode is a different shape from a song: the show stands in
     // for the artist and the cover hangs off the episode rather than an album
@@ -4270,9 +4270,9 @@ const P3_ICON = {
   plot: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v17h17"/><path d="M8 17v-5M12.5 17V7.5M17 17v-7"/></svg>',
   image: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.6" cy="9.6" r="1.5"/><path d="M20.6 15.6l-4.8-4.6L4.6 19.4"/></svg>',
 };
-let p3For = null;    // the tab the panel is currently drawn for
-let p3Ext = null;    // the extension that answered last time, tried first next time
-let p3Src = null;    // and which of the two places it came from, for the same reason
+let p3For: string | null = null;    // the tab the panel is currently drawn for
+let p3Ext: string | null = null;    // the extension that answered last time, tried first next time
+let p3Src: string | null = null;    // and which of the two places it came from, for the same reason
 let p3Size = -1;     // bytes of what is on screen, which is how a redrawn plot is spotted
 let p3Look = 0;      // polls counted, so the lane folder gets looked at now and then
                      // even while the pre-restart path is the one holding the panel up
@@ -4290,7 +4290,7 @@ function panelBuild(){
   host._p3 = { stub, img };
   return host;
 }
-function panelClear(host){
+function panelClear(host: HomeSeat){
   if (!host || !host._p3) return;   // already taken apart by a tab switch
   p3Ext = null; p3Src = null; p3Size = -1;
   host._p3.img.hidden = true;
@@ -4301,7 +4301,7 @@ function panelClear(host){
 // back to the plain dashed box with its one line of text, marks and picture and
 // every scrap of panel state dropped, so a tab that does not use the panel is
 // left looking exactly as it did before the panel existed
-function panelOff(host){
+function panelOff(host: HomeSeat){
   if (!host || host.dataset.p3 !== "1") return;
   p3For = null; p3Ext = null; p3Src = null; p3Size = -1;
   host._p3 = null;
@@ -4312,7 +4312,7 @@ function panelOff(host){
 // every place this tab's picture could be, in the order they get tried: the
 // lane's own internal folder first, all six extensions, and only after all of
 // those come up empty the old uploads path
-function panelSources(lane, sweep){
+function panelSources(lane: string, sweep: boolean){
   const list = P3_EXT.map(ext => ({ src: "lane", ext,
     url: "/laneimg/" + encodeURIComponent(lane) + "/panel." + ext }));
   // PRE-RESTART PATH: the running server has no /laneimg route yet, so until it
@@ -4343,12 +4343,12 @@ async function panelPoll(){
   p3Look++;
   const sweep = p3Src === "uploads" && p3Look % 5 === 0;
   for (const cand of panelSources(activeOwner, sweep)){
-    const r = await fetch(cand.url, { cache: "no-store" }).catch(() => null);
+    const r = await fetch(cand.url, { cache: "no-store" }).catch<null>(() => null);
     // a switch away while the fetch was in the air took the panel apart behind
     // this poll: it is answering for the tab we just left, so it says nothing
     if (!host._p3) return;
     if (!r || !r.ok) continue;
-    const blob = await r.blob().catch(() => null);
+    const blob = await r.blob().catch<null>(() => null);
     if (!host._p3) return;
     if (!blob || !blob.size) continue;
     const moved = cand.src !== p3Src;   // same size in the other place is still a different picture
@@ -4438,7 +4438,7 @@ if (MB.el){
 // done, with an open box. the classes are read rather than the flags, since the
 // first fit runs before the edit mode flag exists. shut: the same card with
 // its box just closed instead, which the box sinks away from
-function magicCard(shut?){
+function magicCard(shut?: boolean){
   const cls = document.body.classList;
   if (!FOCUS || !lastState || !shownId || cls.contains("home") || cls.contains("editmode") || phoneWanted) return null;
   const b = lastState.boxes.find(x => x.id === shownId);
@@ -4480,7 +4480,7 @@ function magicSync(){
 // risen: whether the next one rises in is magicLoad's to say. an expanded box
 // is put back first, unless keep: the same card's next revision, which
 // stays expanded and carries on any move it is making (magicMove)
-function magicOff(keep?){
+function magicOff(keep?: boolean){
   if (!MB.el) return;
   if (!keep) magicSmall();
   MB.el.classList.remove("on", "held", "over", "rising");
@@ -4496,7 +4496,7 @@ function magicOff(keep?){
   MB.view.clear();
 }
 // fresh: the box has just opened on the card on screen (magicSync)
-function magicLoad(id, rev, fresh){
+function magicLoad(id: string, rev: number, fresh: boolean){
   // the agent's next revision keeps the box held; another card's comes
   // settled. a box new on the card on screen rises in from flat, and one
   // still rising or sinking carries on from where it is; any other is shown
@@ -4523,12 +4523,12 @@ function magicLoad(id, rev, fresh){
 // what a card's box holds, fetched once for each revision and kept, and its
 // picture fetched and read with it. a newer revision than the one asked for
 // is kept as itself
-function magicFetch(id, rev){
+function magicFetch(id: string, rev: number){
   const have = MB.bodies.get(id);
   if (have && have.rev === rev) return have.wait;
   const ask: MacMagicFetch = { rev, box: null };
   ask.wait = fetch("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store" })
-    .then(r => r.ok ? r.json() : null).catch(() => null).then(box => {
+    .then(r => r.ok ? r.json() : null).catch<null>(() => null).then(box => {
       if (MB.bodies.get(id) !== ask) return box;
       if (!box){ MB.bodies.delete(id); return null; }
       ask.rev = box.rev; ask.box = box;
@@ -4543,7 +4543,7 @@ function magicFetch(id, rev){
 // box takes its shape at once (the view's seen). from its own address, which
 // the server sandboxes; a blob: copy is this origin's. one that will not load
 // is left to the view, which loads it itself
-async function magicPicture(key, src){
+async function magicPicture(key: string, src: string){
   if (MB.pictures.has(key)) return;
   MB.pictures.set(key, null);
   const img = new Image();
@@ -4555,7 +4555,7 @@ async function magicPicture(key, src){
 }
 // a page's height known for a box at a width, to within a pixel and a half
 // (the box's edge rounds), or 0
-function magicHeight(key, width){
+function magicHeight(key: string, width: number){
   const seen = MB.heights.get(key);
   return seen && Math.abs(seen.w - width) <= 1.5 ? seen.h : 0;
 }
@@ -4618,7 +4618,7 @@ addEventListener("message", e => {
   clearTimeout(m.settle);
   m.settle = setTimeout(m.done, MEASURE_SETTLE);
 });
-function magicDraw(box){
+function magicDraw(box: MagicBody){
   MB.view.draw(box, box.kind === "image" ? MB.pictures.get(box.box + ":" + box.rev) : null);
   const words = MB.body.querySelector(".mbtext");
   if (words && MB.words) MB.words.observe(words);
@@ -4628,7 +4628,7 @@ function magicDraw(box){
 // a site that will not be framed, in the owner's own browser, where the owner
 // is signed in: Chrome on the Mac, as the card's link menu opens it, and a new
 // tab anywhere else
-function magicOpenSite(url){
+function magicOpenSite(url: string){
   if (!url) return;
   const mac = (/^Mac/.test(navigator.platform) || navigator.userAgentData?.platform === "macOS") &&
     !navigator.maxTouchPoints;
@@ -4658,8 +4658,8 @@ function magicClose(){
 // with its own el, line and rise, and a time of its own (ms) where it has one
 const RISE_MS = 1000, RISE_FAST = 3;
 // the rise's curve, eased in and out: the typing row's box rises on it too (rowRise)
-function riseEase(t){ return t < .5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t); }
-function magicRiseSet(t, box: RiseBox = MB){
+function riseEase(t: number){ return t < .5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t); }
+function magicRiseSet(t: number, box: RiseBox = MB){
   box.rise.t = t;
   const p = riseEase(t);
   box.el.style.setProperty("--rise", p.toFixed(4));
@@ -4669,13 +4669,13 @@ function magicRiseSet(t, box: RiseBox = MB){
   if (box.ground) box.ground.style.opacity = p.toFixed(4);
   if (box.dim) box.dim(p);
 }
-function magicRise(dir, then = null, box: RiseBox = MB){
+function magicRise(dir: number, then: (() => void) | null = null, box: RiseBox = MB){
   const r = box.rise;
   r.dir = dir; r.fast = 1; r.then = then;
   box.el.classList.add("rising");
   if (!r.raf){ r.last = performance.now(); r.raf = requestAnimationFrame(now => magicRiseStep(now, box)); }
 }
-function magicRiseStep(now, box: RiseBox = MB){
+function magicRiseStep(now: number, box: RiseBox = MB){
   const r = box.rise;
   const t = Math.min(1, Math.max(0, r.t + r.dir * r.fast * (now - r.last) / (box.ms || RISE_MS)));
   r.last = now;
@@ -4692,7 +4692,7 @@ function magicRiseStop(box: RiseBox = MB){
   r.raf = 0; r.dir = 0; r.then = null;
 }
 // the owner at the box while it rises: the rest plays out faster
-function magicHurry(e){
+function magicHurry(e: Targeted<Event, Node>){
   if (MB.el && MB.rise.dir > 0 && MB.el.contains(e.target)) MB.rise.fast = RISE_FAST;
 }
 for (const type of ["pointerdown", "keydown", "wheel"]) addEventListener(type, magicHurry, { capture: true, passive: true });
@@ -4708,17 +4708,17 @@ function magicSink(){
 // risen (t 1), rises once it is first placed and shown, rises back from where
 // it is when it is wanted again while it sinks, and sinks from wherever it has
 // got to before it goes (off). one not on screen just goes
-function boxCome(box, t){
+function boxCome(box: RiseBox, t: number){
   magicRiseSet(t, box);
   box.el.classList.toggle("rising", t < 1);
 }
-function boxRise(box){
+function boxRise(box: RiseBox){
   if (box.rise.t < 1 && !box.rise.raf) magicRise(1, null, box);
 }
-function boxBack(box){
+function boxBack(box: RiseBox){
   if (box.rise.then) magicRise(1, null, box);
 }
-function boxSink(box, off){
+function boxSink(box: RiseBox, off: () => void){
   if (!box.el || box.rise.then) return;
   if (!box.el.classList.contains("on") || box.el.style.visibility === "hidden"){ off(); return; }
   magicRise(-1, off, box);
@@ -4764,7 +4764,7 @@ function magicPlaceBig(){
   const S = stageScale || 1, sr = document.getElementById("stage").getBoundingClientRect();
   const win = { left: 0, top: 0, width: innerWidth, height: innerHeight };
   const at = MagicBox.grow(win, MagicBox.BIG.mac, !!MB.body.querySelector(".mbaway"));
-  const stage = r => ({ left: (r.left - sr.x) / S + "px", top: (r.top - sr.y) / S + "px",
+  const stage: (r: MagicRect) => { left: string; top: string; width: string; height: string } = r => ({ left: (r.left - sr.x) / S + "px", top: (r.top - sr.y) / S + "px",
     width: r.width / S + "px", height: r.height / S + "px" });
   Object.assign(MB.el.style, stage(at), { visibility: MB.view.waiting() ? "hidden" : "" });
   Object.assign(MB.shade.style, stage(win));
@@ -4794,7 +4794,7 @@ function magicPlaceBig(){
 // (magicLineFade). with reduced motion it does not travel: it fades in where
 // it now stands, quickly (BIG_FADE_MS), and the lines fade with it
 const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;
-function magicMove(from, lines){
+function magicMove(from: ReturnType<typeof magicMoveStop>, lines: number){
   const s = MB.el.style;
   if (s.visibility === "hidden") return;
   if (cardPictureStill(window)){
@@ -4837,7 +4837,7 @@ function magicMoveStop(){
 // is expanded; coming back, the lines just drawn at its place beside the card
 // fade in, to whatever the rise gives them, so they are whole the frame it
 // lands
-function magicLineFade(from, time){
+function magicLineFade(from: number, time: KeyframeAnimationOptions){
   const line = MB.line;
   if (MB.view.big){
     if (!from) return;
@@ -4862,7 +4862,7 @@ function magicLineStop(){
 // over the bar until the shade has faded out again (body.mbup). from: what
 // held the focus as it was asked for, which has it again as the box goes back,
 // and whether the box held the keys then (bigHeld), which it does again
-function magicBig(from){
+function magicBig(from: Element | null){
   if (!MB.el || !MB.el.classList.contains("on") || MB.view.big) return;
   MB.bigFrom = from && from !== document.body ? from : null;
   MB.bigHeld = MB.el.classList.contains("held");
@@ -4956,14 +4956,14 @@ function magicRoom(){
 //     at it
 // a gap narrower than 8 px gives null, and no line is drawn
 const TWO = { gap: 8, share: 52 / 488, width: 4 / 3, dash: 6, space: 4 };
-function magicTwo(card, box){
+function magicTwo(card: MagicRect, box: MagicRect){
   const cr = card.left + card.width;
   if (box.left - cr < TWO.gap) return null;
   const n = box.height * TWO.share;
   const ys = [box.top + n, box.top + box.height - n];
   return { ys, from: cr, to: box.left };
 }
-function magicLine(card, box){
+function magicLine(card: MagicRect, box: MagicRect){
   const two = magicTwo(card, box);
   if (!two) return;
   // the card's own edge colour, read off the card, so the lines are always it
@@ -4979,8 +4979,8 @@ function magicLine(card, box){
 // it (magicRoom): the card and the box are turned over so magicTwo measures
 // them as it measures a box on the right, and the lines are turned back, from
 // the box's right edge to the card's left edge, dashes counted from the box
-function magicLineLeft(card, box){
-  const turn = r => ({ left: -(r.left + r.width), top: r.top, width: r.width, height: r.height });
+function magicLineLeft(card: MagicRect, box: MagicRect){
+  const turn: (r: MagicRect) => MagicRect = r => ({ left: -(r.left + r.width), top: r.top, width: r.width, height: r.height });
   const two = magicTwo(turn(card), turn(box));
   if (!two) return;
   const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
@@ -5015,7 +5015,7 @@ if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbon",
 // to or from its expanded place the box's strength is its move's
 // (magicMove), which would jump to the new one at once: it goes there from
 // where it is over the box's own .2s instead
-function magicHold(inside){
+function magicHold(inside: boolean){
   if (!MB.el) return;
   const held = inside && MB.el.classList.contains("on");
   if (MB.move && held !== MB.el.classList.contains("held"))
@@ -5033,14 +5033,14 @@ function magicRemember(){
 // the card's typing box as the keys leave it for the box or for the response
 // piped out beside it (pipeRemember): its selection, or null when the owner
 // was not typing in it
-function keysCame(id){
+function keysCame(id: string | null){
   const el = id != null && els[id];
   const ta = el && el.field.focused() ? el.ta : null;
   return ta && { id, ta, start: ta.selectionStart, end: ta.selectionEnd, dir: ta.selectionDirection };
 }
 // and back into it with its caret and selection as they were: false with no
 // typing box to go back to
-function keysBack(came){
+function keysBack(came: KeysCame | null){
   const el = came && els[came.id];
   if (!el || el.ta !== came.ta) return false;
   el.ta.focus({ preventScroll: true });
@@ -5108,7 +5108,7 @@ addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => 
 // the pointer lands on first, and it comes off as it does; the board then
 // knows the pointer is at the box until it hears it anywhere else
 if (MB.el){ MB.over = false; MB.tabbed = 0; MB.back = null; MB.came = null; }
-function magicPointer(e){
+function magicPointer(e: Targeted<Event, Node>){
   const over = !!MB.el && MB.el.classList.contains("on") && MB.el.contains(e.target);
   if (over === MB.over) return;
   MB.over = over;
@@ -5180,7 +5180,7 @@ if (PIPE.el){
 // and the two steps, and nothing it moves changes them: the row's own height
 // is only ever its words' (the tick's), and the second step is read off the
 // room the row's box takes, whatever its height
-function pipeStep(id, words = true){
+function pipeStep(id: string, words = true){
   const el = els[id];
   if (!el || !el.field) return;
   const row = el.field.view ? el.field.view.scrollDOM : el.ta;
@@ -5223,7 +5223,7 @@ function pipeStep(id, words = true){
 // row's own pixels: once the words reach that line, and from then on until
 // they are a whole line under the first step, so a key typed and taken back at
 // either edge moves nothing
-function pipeOut(was, words, first, reach, line){
+function pipeOut(was: boolean, words: number, first: number, reach: number, line: number){
   if (!first) return false;
   if (was) return words > first - line;
   return words > Math.max(first, reach) + 0.5;
@@ -5235,7 +5235,7 @@ function pipeOut(was, words, first, reach, line){
 // card as it is laid out, in the stage's pixels the row is in; nothing the
 // steps move changes it, as the row's foot stands on the bar's floor and the
 // top bar at the card's head
-function pipeReach(el, row, rs, line){
+function pipeReach(el: CardParts, row: HTMLElement, rs: CSSStyleDeclaration, line: number){
   const S = stageScale || 1;
   const foot = row.getBoundingClientRect().bottom, bar = el.topbar.getBoundingClientRect().bottom;
   return (foot - bar) / S - line + (parseFloat(rs.paddingTop) || 0);
@@ -5247,7 +5247,7 @@ function pipeReach(el, row, rs, line){
 // cap and the bar's least height while it is up (.tallrow): the row keeps its
 // words' height on the bar's floor inside it, so its last line, where the caret
 // is, stays where it was and the bar's line rises and sinks over it
-function rowRise(el, dir){
+function rowRise(el: CardParts, dir: number){
   const r = el.rowRise || (el.rowRise = { t: 0, dir: 0, raf: 0, last: 0 });
   r.dir = dir;
   if (!r.raf && (dir > 0 ? r.t < 1 : r.t > 0)){
@@ -5256,14 +5256,14 @@ function rowRise(el, dir){
   }
   rowBox(el);
 }
-function rowRiseStep(el, now){
+function rowRiseStep(el: CardParts, now: number){
   const r = el.rowRise;
   r.t = Math.min(1, Math.max(0, r.t + r.dir * (now - r.last) / RISE_MS));
   r.last = now;
   rowBox(el);
   r.raf = (r.dir > 0 ? r.t < 1 : r.t > 0) ? requestAnimationFrame(next => rowRiseStep(el, next)) : 0;
 }
-function rowFlat(el){
+function rowFlat(el: CardParts){
   const r = el.rowRise;
   if (!r) return;
   cancelAnimationFrame(r.raf);
@@ -5282,7 +5282,7 @@ function rowFlat(el){
 // for a move (rowKept), and again only once the words or the scroll have
 // changed by other hands, so a scroll rounded to the screen's pixels does not
 // creep over the frames
-function rowBox(el){
+function rowBox(el: CardParts){
   const r = el.rowRise, up = !!r && r.t > 0;
   const row = el.field.view ? el.field.view.scrollDOM : el.ta, kept = el.rowKept;
   const under = kept && kept.height === row.scrollHeight && Math.abs(kept.top - row.scrollTop) < 1 ? kept.under
@@ -5314,7 +5314,7 @@ function rowBox(el){
 // bar (the compose), which is the row while it stands under the first step
 // and the box's height while the box is up, so the step reads the same at
 // every height of the box and of the words in it
-function pipeTall(el){
+function pipeTall(el: PipeCardParts){
   const view = el.replyview, S = stageScale || 1;
   const fade = parseFloat(getComputedStyle(el.box).getPropertyValue("--replyfade")) || 0;
   const air = parseFloat(getComputedStyle(view).marginBottom) || 0;
@@ -5330,9 +5330,9 @@ function pipeTall(el){
 // they are laid out, a heading, a list or a code block alike, or of as many as
 // it has; null for one with no words. a button's words (a code block's copy)
 // are not the response's. whole: the last of those lines, its top and foot
-function pipeLines(reply, n, whole = false){
+function pipeLines(reply: Node, n: number, whole = false): any{
   const walk = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT) as TextWalker, range = document.createRange();
-  const lines = [];
+  const lines: { top: number; bottom: number }[] = [];
   for (let t = walk.nextNode(); t; t = walk.nextNode()){
     if (!/\S/.test(t.data) || t.parentElement?.closest("button")) continue;
     range.selectNodeContents(t);
@@ -5351,7 +5351,7 @@ function pipeLines(reply, n, whole = false){
 // the card whose response is piped out, or null: the card on screen, on the
 // board, its row at the second step, with a response to show. shut: the same
 // card with its row back under the step instead, which it sinks back into
-function pipeCard(shut?){
+function pipeCard(shut?: boolean){
   const cls = document.body.classList;
   if (!FOCUS || shownId == null || draft || phoneWanted || cls.contains("home") || cls.contains("editmode")) return null;
   const el = els[shownId];
@@ -5387,7 +5387,7 @@ function pipeSync(){
   }
   pipePlace();
 }
-function pipeDraw(raw){
+function pipeDraw(raw: string){
   PIPE.raw = raw;
   PIPE.view.draw({ kind: "markdown", text: raw });
   const words = PIPE.part.reply;
@@ -5452,8 +5452,8 @@ function pipePlace(){
   PIPE.line.classList.remove("on");
   const room = magicRoom();
   const fit = room && { ...room.fit, left: frameLimits().left - FRAME_CLEAR };
-  const most = room && { right: room.most, left: MagicBox.place(room.rect, fit, null, "left") };
-  const free = { right: !!most && most.right.shown && !boardMagicShown(), left: !!most && most.left.shown };
+  const most: Record<string, MagicRect & { shown: boolean }> = room && { right: room.most, left: MagicBox.place(room.rect, fit, null, "left") };
+  const free: Record<string, boolean> = { right: !!most && most.right.shown && !boardMagicShown(), left: !!most && most.left.shown };
   const side = free[PIPE.side] ? PIPE.side : free.right ? "right" : free.left ? "left" : null;
   if (!side){
     PIPE.el.style.visibility = "hidden";
@@ -5491,7 +5491,7 @@ function pipePlace(){
 // how far under its own top its first line stands, its words at their head;
 // ink: how far under that line's top its tall letters' tops stand (pipeInk),
 // where the brace starts. null for a response with no words in either
-function pipeLevel(room){
+function pipeLevel(room: ReturnType<typeof magicRoom>){
   const el = PIPE.id === null ? null : els[PIPE.id], words = PIPE.part.reply;
   const first = el && pipeLines(el.reply, 1, true), own = words && pipeLines(words, 1, true);
   if (!first || !own) return null;
@@ -5506,7 +5506,7 @@ function pipeLevel(room){
 // font's own ascent less theirs, in the type of the first of the words, a
 // heading's or the answer's, measured by a canvas and so in the stage's pixels
 // the type is set in. nothing where no canvas can measure it
-function pipeInk(words){
+function pipeInk(words: Element){
   const walk = document.createTreeWalker(words, NodeFilter.SHOW_TEXT) as TextWalker;
   let t = walk.nextNode();
   while (t && (!/\S/.test(t.data) || t.parentElement?.closest("button"))) t = walk.nextNode();
@@ -5538,7 +5538,7 @@ function pipeInk(words){
 // each line is dashed from the corner it leaves, and the spines from the
 // point, each starting half the line's width back so the corners close. a gap
 // with no room on either side of the spine for a clear end and a dash gives null
-function pipeBrace(card, box, side, most, { round = 0, lead = round, apart = TWO.space + PIPE_STROKE, clear = 0 } = {}){
+function pipeBrace(card: MagicRect, box: MagicRect, side: string, most: MagicRect, { round = 0, lead = round, apart = TWO.space + PIPE_STROKE, clear = 0 }: { round?: number; lead?: number; apart?: number; clear?: number } = {}){
   const s = side === "left" ? -1 : 1;
   const from = s > 0 ? card.left + card.width : card.left;
   const to = s > 0 ? box.left : box.left + box.width;
@@ -5552,7 +5552,7 @@ function pipeBrace(card, box, side, most, { round = 0, lead = round, apart = TWO
   const lower = [[spine + s * w, down, far, down], [spine, down - w, spine, foot], [spine - s * w, foot, near, foot]];
   return { spine, top, point, foot, upper, lower, segments: [...upper, ...lower] };
 }
-function pipeLine(card, box, side, most, lead){
+function pipeLine(card: MagicRect, box: MagicRect, side: string, most: MagicRect, lead: number | null){
   // the top arm, at the tops of the tall letters of the response's first line,
   // down from its top as it stands with its words at their head (pipeLevel),
   // in the stage's pixels as the box is, and one line of its words
@@ -5576,7 +5576,7 @@ function pipeLine(card, box, side, most, lead){
 // else or the focus going into the card hands them back. the card settles
 // while it holds them (body.pipekeys), and it is held as the box is (.held),
 // standing whole on the card's own shadow
-function pipeHold(inside){
+function pipeHold(inside: boolean){
   if (!PIPE.el) return;
   const on = inside && PIPE.el.classList.contains("on");
   PIPE.el.classList.toggle("held", on);
@@ -5613,7 +5613,7 @@ function pipeBack(){
 // control+option+right and left while it is out: toward its side the keys go
 // into it, and away from it they come back to the card. true when the key was
 // its own; one that is not (toward the magic box, or from it) is the box's
-function pipeJump(e, dir){
+function pipeJump(e: KeyboardEvent, dir: number){
   if (!pipeShown()) return false;
   const toward = (PIPE.side === "left") === (dir < 0);
   if (pipeHeld()){
@@ -5691,30 +5691,30 @@ const C3_STILL = 4000;        // ms of scroll stillness before the jump disc sho
 const C3_PROMPTS = ["Dispatch for HQ?", "Wire your orders …", "Carrier pigeon inbound …",
   "Balloon's up …", "Over the top …", "Sortie at dawn …", "From the trenches …",
   "Telegram for the board?", "Drop from the biplane …", "Signal the aerodrome …"];
-let c3For = null;             // the tab the chat is currently drawn for
-let c3Msgs = [];              // the thread as the server last handed it over
+let c3For: string | null = null;             // the tab the chat is currently drawn for
+let c3Msgs: ThreadMessage[] = [];              // the thread as the server last handed it over
 let c3Sig = "";               // what is on screen, so an unmoved thread never redraws
-let c3Out = [];               // lines handed over and not yet back from /thread
+let c3Out: C3Out[] = [];               // lines handed over and not yet back from /thread
 let c3Follow = true;          // stuck to the bottom, until the reader scrolls off it
 let c3Painted = false;        // a thread is on screen: an arrival may animate now
-let c3Files = [];             // pictures picked and not yet sent
+let c3Files: File[] = [];             // pictures picked and not yet sent
 let c3Air = 0;                // a send is in the air until this moment
 let c3Glide = 0;              // a scroll this panel started runs until this moment
 let c3Gesture = -Infinity;    // the last wheel, drag or finger on the thread
-let c3Still = null;           // the jump disc's stillness window
-let c3Ro = null;              // re-pins the bottom on every late height change
+let c3Still: number | null = null;           // the jump disc's stillness window
+let c3Ro: ResizeObserver | null = null;              // re-pins the bottom on every late height change
 // a picture that has just been sent is already drawn in the page under a blob
 // address. the thread reads its pixels from there rather than asking the server
 // for the same bytes back, so a bubble never blinks between the two
-const c3Shots = new Map();    // an address -> the drawn copy and its real size
-const c3Picks = new Map();    // File -> the tray thumbnail it was staged into
+const c3Shots = new Map<string, { src: string; w: number; h: number }>();    // an address -> the drawn copy and its real size
+const c3Picks = new Map<File, C3Pick>();    // File -> the tray thumbnail it was staged into
 const C3_OUT_KEY = "c3out";   // where the ones that never landed wait out a reload
 function c3Id(){ return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 try { c3Out = JSON.parse(localStorage.getItem(C3_OUT_KEY) || "[]"); } catch (e) {}
 if (!Array.isArray(c3Out)) c3Out = [];
 // a record left by an older build, or read back off a reload, is filled out
 // here rather than at every place that goes on to read it
-c3Out = c3Out.filter(o => o && typeof o.text === "string").map(o => ({
+c3Out = c3Out.filter(o => o && typeof o.text === "string").map<C3Out>(o => ({
   id: o.id || c3Id(), at: o.at || Date.now(), text: o.text, failed: !!o.failed,
   op: o.op || newOpId(), refused: !!o.refused,
   urls: Array.isArray(o.urls) ? o.urls : [], files: [], shots: [], missingFiles: o.missingFiles || 0,
@@ -5784,7 +5784,7 @@ function chatBuild(){
   send.addEventListener("click", chatSend);
   // the tap must not take the focus off the words. prevented while the box has
   // it, the tap still delivers its click, and the caret never leaves
-  const keepFocus = e => { if (document.activeElement === ta) e.preventDefault(); };
+  const keepFocus: (e: PointerEvent) => void = e => { if (document.activeElement === ta) e.preventDefault(); };
   send.addEventListener("pointerdown", keepFocus);
   attach.addEventListener("pointerdown", keepFocus);
   // enter sends and shift enter breaks the line, the board's own two keys. the
@@ -5835,7 +5835,7 @@ function chatBuild(){
 // back to the plain dashed box with its one line of text, every scrap of chat
 // state dropped, so a tab that does not have the chat is left looking exactly
 // as it did before the chat existed
-function chatOff(host){
+function chatOff(host: HomeSeat){
   if (!host || host.dataset.c3 !== "1") return;
   c3For = null; c3Msgs = []; c3Sig = "";
   c3Follow = true; c3Painted = false;
@@ -5857,12 +5857,12 @@ function chatOff(host){
 // the clock face on a row, and the day word over a stamp: today, yesterday, the
 // weekday inside a week, then the date, carrying the year only when it is not
 // this one
-function c3Time(ms){
+function c3Time(ms: number){
   return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
-function c3Day(ms){
+function c3Day(ms: number){
   const d = new Date(ms), now = new Date();
-  const startOf = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const startOf: (x: Date) => number = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((startOf(now) - startOf(d)) / 86400000);
   if (days <= 0) return "Today";
   if (days === 1) return "Yesterday";
@@ -5872,13 +5872,13 @@ function c3Day(ms){
 }
 // Stored thread prose always goes through the shared renderer. Pending local
 // file picks still use dedicated preview bubbles until the server returns them.
-function c3Blocks(text){
+function c3Blocks(text: string){
   return [{ shot: false, text: String(text) }];
 }
 // the thread as one ordered list of things to draw: what the server is holding,
 // then whatever is still in hand. the key is what the render matches on,
 // so a message that has not moved keeps the very elements it is already in
-function c3Events(){
+function c3Events(): C3Event[]{
   const out = [], seen = new Set();
   for (const m of c3Msgs){
     let key = m.kind + "|" + m.ts;
@@ -5890,7 +5890,7 @@ function c3Events(){
                at: Math.round(m.ts * 1000), blocks: c3Blocks(prose) });
   }
   for (const o of c3Out){
-    const shots = o.shots.length ? o.shots.map((s, i) => ({
+    const shots: C3Block[] = o.shots.length ? o.shots.map((s, i) => ({
       shot: s.kind === "image" || !s.kind, src: s.url, attachment: s.kind !== "image" && !!s.kind,
       kind: s.kind, name: s.name, uploaded: o.urls[i] || "",
     })) : o.urls.map(src => ({ shot: false, text: src }));
@@ -5903,7 +5903,7 @@ function c3Events(){
 // the pixels are asked for once. a picture that has just left the tray is
 // already drawn under a blob address and its bubble reads from there; anything
 // else comes off the server, wearing the grey face until it lands
-function c3Img(src){
+function c3Img(src: string){
   const img = document.createElement("img");
   const known = c3Shots.get(src);
   const target = known ? known.src : CardMarkdown.safeImageTarget(src);
@@ -5921,7 +5921,7 @@ function c3Img(src){
 }
 // a wrapper is refilled only when its own words or pictures changed, so a poll
 // that brings nothing new can neither restart an animation nor move the view
-function c3Fill(w, ev, anim){
+function c3Fill(w: HTMLElement, ev: C3Event, anim: boolean){
   w.dataset.ts = String(ev.at);
   w.dataset.role = ev.role;
   const failed = !!(ev.out && ev.out.failed);
@@ -5946,7 +5946,7 @@ function c3Fill(w, ev, anim){
       if (b.uploaded) msg.innerHTML = CardMarkdown.renderAttachment(b.uploaded);
       else {
         if (b.kind === "audio" || b.kind === "video"){
-          const media = document.createElement(b.kind);
+          const media: HTMLMediaElement & Partial<Pick<HTMLVideoElement, "playsInline">> = document.createElement(b.kind);
           media.controls = true; media.preload = "metadata";
           if (b.kind === "video") media.playsInline = true;
           media.src = b.src; msg.appendChild(media);
@@ -5973,7 +5973,7 @@ function c3Fill(w, ev, anim){
 // one pass over what is on screen: which bubbles belong to a run, and where the
 // hour stamps go. both are derived rather than tracked, so the answer is the
 // same however the messages arrived
-function c3Decorate(list){
+function c3Decorate(list: HTMLElement){
   let prevSide = null, prevAt = 0, lastStamp = 0;
   for (const w of list.querySelectorAll(":scope > .c3evt")){
     const rows = w.querySelectorAll(":scope > .c3row");
@@ -6003,7 +6003,7 @@ function c3Decorate(list){
 // screen. a timer rather than the transition's own end event: this page turns
 // every transition off under reduced motion, and an end that never comes would
 // leave the word invisible for good
-function c3Word(rc, word){
+function c3Word(rc: HTMLElement, word: string | null){
   const span = rc.firstElementChild;
   rc.hidden = !word;
   if (!word) return;
@@ -6017,7 +6017,7 @@ function c3Word(rc, word){
     span.classList.remove("rc-hide");
   }, 160);
 }
-function chatDraw(instant?){
+function chatDraw(instant?: boolean){
   const host = document.getElementById<HomeSeat>("magic3");
   if (!host || !host._c3) return;
   const el = host._c3;
@@ -6035,8 +6035,8 @@ function chatDraw(instant?){
   // the list is reconciled, never rebuilt. a message already on screen keeps
   // the element it is in, so a poll cannot lose the scroll position, cut an
   // animation short, or throw away pixels that have already arrived
-  const have = new Map();
-  for (const w of list.querySelectorAll(":scope > .c3evt")) have.set(w.dataset.key, w);
+  const have = new Map<string, HTMLElement>();
+  for (const w of list.querySelectorAll<HTMLElement>(":scope > .c3evt")) have.set(w.dataset.key, w);
   const want = new Set(evs.map(e => e.key));
   let cursor = list.firstElementChild, born = false;
   for (const ev of evs){
@@ -6089,14 +6089,14 @@ function chatDraw(instant?){
 // is what a live arrival gets, and while one is running an away reading of the
 // scroll is this panel's own doing rather than the reader's, so it may not let go of
 // the tail
-function c3Pin(now){
+function c3Pin(now: boolean){
   const host = document.getElementById<HomeSeat>("magic3");
   if (!host || !host._c3) return;
   const list = host._c3.msgs;
   if (!now) c3Glide = performance.now() + 800;
   list.scrollTo({ top: list.scrollHeight, behavior: now ? "auto" : "smooth" });
 }
-function c3AtBottom(list){
+function c3AtBottom(list: HTMLElement){
   return list.scrollHeight - list.scrollTop - list.clientHeight < C3_TAIL;
 }
 // the one place following flips: away from the bottom is reading back through
@@ -6116,7 +6116,7 @@ function c3Scrolled(){
 // while away from the bottom, and never because something landed down there.
 // once it is up it stays up until the bottom is reached, which puts it away and
 // clears the window
-function c3Jump(atBottom){
+function c3Jump(atBottom: boolean){
   const host = document.getElementById<HomeSeat>("magic3");
   if (!host || !host._c3) return;
   const jump = host._c3.jump;
@@ -6145,7 +6145,7 @@ function c3Autosize(){
   if (c3Follow && performance.now() >= c3Air) c3Pin(true);
 }
 // Pending images keep their preview; other files show their name in the tray.
-function c3Pick(files){
+function c3Pick(files: FileList | File[]){
   const errors = [];
   for (const f of files || []){
     if (c3Picks.has(f)) continue;
@@ -6195,7 +6195,7 @@ function c3Tray(){
 // what the thread actually lays out. the wrappers are laid out as nothing, so
 // their own children are what moves: rows, stamps, the receipt, the dots.
 // walked newest first and bounded, because the glide is a tail affair
-function c3LaidOutTail(list){
+function c3LaidOutTail(list: HTMLElement){
   const out = [];
   for (let n = list.lastElementChild; n && out.length < C3_SHIFT_MAX; n = n.previousElementSibling){
     if (n.classList.contains("c3evt")){
@@ -6210,11 +6210,11 @@ function c3LaidOutTail(list){
 // instant pin teleports everything above the new bubble upward while the bubble
 // itself is still down at the typing box, and a bare strip stands between the
 // two for the whole flight
-function c3ShiftBegin(list){
+function c3ShiftBegin(list: HTMLElement){
   const eligible = c3Follow || c3AtBottom(list);
-  const before = new Map();
+  const before = new Map<Element, number>();
   if (eligible) for (const n of c3LaidOutTail(list)) before.set(n, n.getBoundingClientRect().top);
-  return function play(carriers){
+  return function play(carriers: Set<Element>){
     if (!eligible) return;
     const view = list.getBoundingClientRect();
     for (const n of c3LaidOutTail(list)){
@@ -6244,7 +6244,7 @@ function c3ShiftBegin(list){
 // carried back to the box the words were typed in, and let go. the web
 // animations api rather than a transition, so the start state lives inside the
 // animation itself and the two style writes can never be folded into one
-function c3Fly(w, field){
+function c3Fly(w: Element, field: HTMLElement){
   const start = field.getBoundingClientRect();
   let last = null;
   for (const msg of w.querySelectorAll(".c3msg")){
@@ -6269,7 +6269,7 @@ async function chatFetch(){
   } catch (e) {}
 }
 // Keep each completed upload so a retry does not upload that file twice.
-async function c3Upload(out){
+async function c3Upload(out: C3Out){
   if (out.missingFiles) throw new Error("Some files did not upload before this page reloaded. Attach them again in a new message.");
   for (let i = out.urls.length; i < out.files.length; i++){
     const url = await uploadAttachment(out.files[i]);
@@ -6280,7 +6280,7 @@ async function c3Upload(out){
   return true;
 }
 // the board has the line: its own copy in the thread takes the stand-in's seat
-async function c3Landed(out){
+async function c3Landed(out: C3Out){
   out.failed = false;
   // /send writes the line to the transcript before it answers, so the very
   // next read of the thread already holds it and the stand-in can go
@@ -6295,7 +6295,7 @@ async function c3Landed(out){
 }
 // one try of a line, under the id it was minted with, so a try asked again
 // after a lost answer is answered from the board's receipt and never lands twice
-async function chatPost(out){
+async function chatPost(out: C3Out){
   let result = "failed";
   try {
     if (await c3Upload(out)){
@@ -6318,7 +6318,7 @@ async function chatPost(out){
 }
 // the arrow: the line goes out again under its own id. a line the board
 // refused is not sent again
-function c3Retry(out){
+function c3Retry(out: C3Out){
   if (!out.failed || out.refused) return Promise.resolve();
   out.failed = false; c3Save(); c3Sig = ""; chatDraw(true);
   return chatPost(out);
@@ -6327,7 +6327,7 @@ function c3Retry(out){
 // over it, and the line leaves the thread. picked files go back in the tray; a
 // line restored after a reload has no files, so its uploaded addresses go back
 // ahead of the words instead
-function c3Back(out){
+function c3Back(out: C3Out){
   const i = c3Out.indexOf(out);
   if (i < 0) return;
   c3Out.splice(i, 1);
@@ -6345,7 +6345,7 @@ function c3Back(out){
 // back at once. any other failure leaves it unknown, so the board is asked
 // first: landed, and the line stands in the thread with nothing taken back; not
 // landed, and the words go back; no answer, and nothing happens
-async function c3Cross(out){
+async function c3Cross(out: C3Out){
   if (!out.failed || out.asking) return;
   if (out.refused){ c3Back(out); return; }
   out.asking = true;
@@ -6373,7 +6373,7 @@ async function chatSend(){
   // on screen before the request leaves, at full strength, and it stays there
   // until the thread comes back holding it: there is no moment where the reader's words
   // are nowhere
-  const out = { id: c3Id(), at: Date.now(), text, failed: false, op: newOpId(), refused: false, files,
+  const out: C3Out = { id: c3Id(), at: Date.now(), text, failed: false, op: newOpId(), refused: false, files,
                 shots: shots.map(p => ({ url: p.url, w: p.w, h: p.h, kind: p.kind, name: p.name })), urls: [] };
   const list = el.msgs;
   const shift = c3ShiftBegin(list);
@@ -6418,7 +6418,7 @@ let FILENAV_MOUNTS: Record<string, FileNavSlot> = {};
 // lanes sharing the last slot never collide, because one tab owns a box at a
 // time and layout and editor state are kept per tab. a board that names no lanes
 // leaves the panel off on every tab
-function fileNavMounts(lanes){
+function fileNavMounts(lanes: string[]){
   FILENAV_MOUNTS = {};
   const last = FILENAV_SLOTS.length - 1;
   (lanes || []).forEach((lane, i) => { FILENAV_MOUNTS[lane] = FILENAV_SLOTS[Math.min(i, last)]; });
@@ -6448,7 +6448,7 @@ const FILENAV_POLL = 4000;         // the picture panel's own cadence, for the s
 // that carries no script, handler, foreignObject or external reference.
 // currentColor so the stylesheet colours them; aria-hidden because the row's own
 // filename and type already name it, so the icon is decorative
-const FILENAV_ICONS = {
+const FILENAV_ICONS: Record<string, string> = {
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
   text: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>',
   code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/></svg>',
@@ -6466,13 +6466,13 @@ const FILENAV_TXT_EXT = new Set(["txt", "text", "log", "rst", "csv", "tsv", "ini
 const FILENAV_CODE_EXT = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "go", "rs", "c", "h", "cc",
   "cpp", "hpp", "cs", "java", "kt", "swift", "sh", "bash", "zsh", "css", "scss", "less", "html", "htm",
   "xml", "json", "yaml", "yml", "toml", "sql", "php", "pl", "lua", "r", "vue", "svelte", "gradle", "make"]);
-function fileNavExt(name){ const m = /\.([^.\/]+)$/.exec(String(name || "")); return m ? m[1].toLowerCase() : ""; }
-function fileNavIsImage(ext){ return FILENAV_IMG_EXT.has(String(ext || "").toLowerCase()); }
-function fileNavIsMarkdown(rel){ return MARKDOWN_EXT.has(fileNavExt(rel)); }
-function fileNavParentDir(rel){ const i = String(rel).lastIndexOf("/"); return i < 0 ? "" : rel.slice(0, i); }
-function fileNavBaseName(rel){ return String(rel).split("/").pop(); }
+function fileNavExt(name: string){ const m = /\.([^.\/]+)$/.exec(String(name || "")); return m ? m[1].toLowerCase() : ""; }
+function fileNavIsImage(ext: string){ return FILENAV_IMG_EXT.has(String(ext || "").toLowerCase()); }
+function fileNavIsMarkdown(rel: string){ return MARKDOWN_EXT.has(fileNavExt(rel)); }
+function fileNavParentDir(rel: string){ const i = String(rel).lastIndexOf("/"); return i < 0 ? "" : rel.slice(0, i); }
+function fileNavBaseName(rel: string){ return String(rel).split("/").pop(); }
 // a file entry's icon key, its type word for a screen reader, and a human size.
-function fileNavIconKey(entry){
+function fileNavIconKey(entry: NavEntry){
   if (entry.type === "dir") return "folder";
   const ext = (entry.ext || "").toLowerCase();
   if (fileNavIsImage(ext)) return "image";
@@ -6480,7 +6480,7 @@ function fileNavIconKey(entry){
   if (FILENAV_CODE_EXT.has(ext)) return "code";
   return "file";
 }
-function fileNavTypeWord(entry){
+function fileNavTypeWord(entry: NavEntry){
   if (entry.type === "dir") return "folder";
   if (!entry.avail) return "unavailable item";
   const ext = (entry.ext || "").toLowerCase();
@@ -6490,12 +6490,12 @@ function fileNavTypeWord(entry){
   if (FILENAV_CODE_EXT.has(ext)) return "code file";
   return "file";
 }
-function fileNavIconEl(entry){
+function fileNavIconEl(entry: NavEntry){
   const span = h("span", "fnavrowicon" + (entry.type === "dir" ? " folder" : ""));
   span.innerHTML = FILENAV_ICONS[fileNavIconKey(entry)];   // a hard-coded constant, never file data
   return span;
 }
-function fileNavSizeText(n){
+function fileNavSizeText(n: number){
   n = Number(n);
   if (!isFinite(n) || n < 0) return "";
   if (n < 1024) return n + " B";
@@ -6504,27 +6504,27 @@ function fileNavSizeText(n){
   do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
   return (n < 10 ? n.toFixed(1) : Math.round(n)) + " " + u[i];
 }
-function fileNavWhenText(ns){
+function fileNavWhenText(ns: string){
   const ms = Number(ns) / 1e6;
   if (!isFinite(ms) || ms <= 0) return "";
   const d = new Date(ms);
   return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) +
     " " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
-function fileNavReasonWord(reason){
+function fileNavReasonWord(reason: string){
   if (reason === "link outside the folder") return "this link points outside the folder, so it is not opened here";
   if (reason === "not a regular file") return "this is a special file and cannot be shown";
   if (reason === "unreadable") return "this item could not be read";
   return "this item cannot be shown here";
 }
-let fileNavFor = null;             // the tab the panel is currently drawn for
-let fileNavHome = null;            // the mount it is built into, so a tab switch can find it again
+let fileNavFor: string | null = null;             // the tab the panel is currently drawn for
+let fileNavHome: FileNavSlot | null = null;            // the mount it is built into, so a tab switch can find it again
 let fileNavKind = FILENAV_KINDS[0];     // which folder's files the list is showing
 let fileNavSig = "";               // the drawn list's signature; an unchanged list is left alone
-let fileNavData = null;            // the last answer /navfiles gave: one directory's listing plus both roots
-let fileNavBrowse = {};             // directory, selection and scroll, separate for every lane/root
-let fileNavOpen = null;            // {lane, root, kind, rel, mtime} of the text file in the editor, null otherwise
-let fileNavShown = null;           // {lane, root, rel, type} of an image or info card open in place of the list
+let fileNavData: NavFilesAnswer | null = null;            // the last answer /navfiles gave: one directory's listing plus both roots
+let fileNavBrowse: Record<string, any> = {};             // directory, selection and scroll, separate for every lane/root
+let fileNavOpen: FileNavOpen | null = null;            // {lane, root, kind, rel, mtime} of the text file in the editor, null otherwise
+let fileNavShown: FileNavShown | null = null;           // {lane, root, rel, type} of an image or info card open in place of the list
 // one generation token for every async load the panel starts. anything that
 // changes what the panel should show (navigating a folder, switching tab or
 // lane, opening or closing a file) bumps it; a listing, open or image callback
@@ -6534,9 +6534,9 @@ let fileNavShown = null;           // {lane, root, rel, type} of an image or inf
 // or a delayed open replacing a newer file, image or draft.
 let fileNavGen = 0;
 function fileNavBump(){ return ++fileNavGen; }
-let fileNavView = null;            // the codemirror view, made when the first file is opened
+let fileNavView: import("@codemirror/view").EditorView | null = null;            // the codemirror view, made when the first file is opened
 let fileNavClean = "";             // the text as it stands on disk, which is what dirty measures against
-let fileNavLoad = null;            // the bundle's load promise, so it is asked for exactly once
+let fileNavLoad: Promise<boolean> | null = null;            // the bundle's load promise, so it is asked for exactly once
 let fileNavLeave = false;          // back pressed once on unsaved work: the second press leaves
 // the open file, held across a tab switch, under the tab it was open on. the
 // panel really is taken apart when the tab is left, because magic box 3 has
@@ -6548,10 +6548,10 @@ let fileNavLeave = false;          // back pressed once on unsaved work: the sec
 // keyed by tab because two tabs have the panel now, and neither may ever be
 // handed the other's file
 let fileNavKeep: Record<string, FileNavKept> = {};
-let fileNavNoteT = null;
+let fileNavNoteT: number | null = null;
 // the box the panel is in at this moment, or null when it is in none of them
 function fileNavHost(): HomeSeat | null{ return fileNavHome ? document.getElementById(fileNavHome.box) : null; }
-function fileNavBrowseState(lane = fileNavFor, kind = fileNavKind){
+function fileNavBrowseState(lane = fileNavFor, kind = fileNavKind): FileNavPlace{
   const key = lane + "|" + kind;
   return fileNavBrowse[key] || (fileNavBrowse[key] = { dir: "", selected: "", scroll: 0 });
 }
@@ -6601,7 +6601,7 @@ function fileNavBundle(){
   const shared = window.ComposeFormat;
   if (shared && shared.available()) return shared.preload();
   if (fileNavLoad) return fileNavLoad;
-  fileNavLoad = new Promise(res => {
+  fileNavLoad = new Promise<boolean>(res => {
     const s = document.createElement("script");
     s.src = "/cm-markdown.js";
     s.onload = () => res(!!window.CM6);
@@ -6621,15 +6621,15 @@ function fileNavMouseUp(){
 // the ticket list's own trick, restated because these two are built long after
 // that one was wired: the thumb shows while the pane is actually moving and
 // fades out 700ms after it rests
-function fileNavFade(el){
-  let t = null;
+function fileNavFade(el: HTMLElement){
+  let t: number | null = null;
   el.addEventListener("scroll", () => {
     el.classList.add("scrolling");
     clearTimeout(t);
     t = setTimeout(() => el.classList.remove("scrolling"), 700);
   }, { passive: true });
 }
-function fileNavBuild(mount){
+function fileNavBuild(mount: FileNavSlot){
   const host = document.getElementById<HomeSeat>(mount.box);
   if (!host) return null;
   fileNavHome = mount;
@@ -6707,7 +6707,7 @@ function fileNavOff(){
 // keep is true only where the panel is being taken down by a tab switch, and
 // false everywhere the reader closed the file: a file the reader pressed back on stays
 // closed, and one the board took off the screen comes back
-function fileNavTearDown(keep){
+function fileNavTearDown(keep: boolean){
   // filed under the tab the panel is drawn for, and never under the tab that is
   // open now: the tab has usually already changed by the time this runs
   if (fileNavFor){
@@ -6723,7 +6723,7 @@ function fileNavTearDown(keep){
 // the other half of that: the panel rebuilt on the tab it was left on, put back
 // on the file it was on. nothing is read off disk here, on purpose, because
 // what was on screen may be ahead of what disk has and disk must not win
-function fileNavRestore(host){
+function fileNavRestore(host: HomeSeat){
   const k = fileNavKeep[activeOwner];
   if (!k || fileNavOpen || !window.CM6) return;
   delete fileNavKeep[activeOwner];
@@ -6746,7 +6746,7 @@ function fileNavRestore(host){
 }
 // one line at the foot of the panel. a receipt clears itself after a moment; a
 // refusal stays, because it is the only place the reader is told the save did not land
-function fileNavNote(host, text, bad?){
+function fileNavNote(host: HomeSeat, text: string, bad?: boolean){
   if (!host || !host._filenav) return;
   const n = host._filenav.note;
   n.textContent = text || "";
@@ -6773,7 +6773,7 @@ function fileNavRememberList(){
   if (!host || !host._filenav || !fileNavFor || fileNavOpen || fileNavShown) return;
   fileNavBrowseState().scroll = host._filenav.list.scrollTop;
 }
-function fileNavGo(dir){
+function fileNavGo(dir: string){
   const state = fileNavBrowseState();
   fileNavRememberList();
   state.dir = dir; state.selected = ""; state.scroll = 0;
@@ -6786,7 +6786,7 @@ function fileNavUp(){
   bits.pop();
   fileNavGo(bits.join("/"));
 }
-function fileNavSelect(row, key){
+function fileNavSelect(row: HTMLElement, key: string){
   const host = fileNavHost();
   if (!host || !host._filenav) return;
   fileNavBrowseState().selected = key;
@@ -6806,11 +6806,11 @@ async function fileNavList(){
   const dir = state.dir;
   const r = await fetch("/navfiles?lane=" + encodeURIComponent(lane) +
                         "&kind=" + encodeURIComponent(kind) +
-                        "&rel=" + encodeURIComponent(dir), { cache: "no-store" }).catch(() => null);
+                        "&rel=" + encodeURIComponent(dir), { cache: "no-store" }).catch<null>(() => null);
   // gen guards against an older listing (say Internal) landing after a newer view
   // change (say a switch to Wiki): its result is dropped, never assigned to fileNavData
   if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
-  const d = r && r.ok ? await r.json().catch(() => null) : null;
+  const d: NavFilesAnswer | null = r && r.ok ? await r.json().catch<null>(() => null) : null;
   if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
   // an old server answers this route in the pre-navigator shape: no route at all
   // (d is null) or valid json carrying roots+files but no top-level entries array.
@@ -6915,7 +6915,7 @@ function fileNavDrawList(){
 // captured context: a row from a listing the view has since moved past (its gen
 // no longer current, or a different lane) is inert, so a fast click on a stale
 // row can never open the old name under a new folder or root
-function fileNavActivate(entry, ctx){
+function fileNavActivate(entry: NavEntry, ctx: FileNavRowContext){
   if (!ctx || ctx.gen !== fileNavGen || ctx.lane !== activeOwner || ctx.lane !== fileNavFor) return;
   const rel = (ctx.dir ? ctx.dir + "/" : "") + entry.name;
   const root = ctx.root;
@@ -6926,7 +6926,7 @@ function fileNavActivate(entry, ctx){
   if (fileNavIsImage(entry.ext)) fileNavOpenImage(root, rel, entry, gen);
   else fileNavOpenFile(root, rel, entry, gen);
 }
-async function fileNavOpenFile(root, rel, meta, gen){
+async function fileNavOpenFile(root: string, rel: string, meta: NavEntry, gen: number){
   const host = fileNavHost();
   if (!host || !host._filenav) return;
   const lane = activeOwner;   // the panel is only ever live on the tab it is drawn for
@@ -6939,7 +6939,7 @@ async function fileNavOpenFile(root, rel, meta, gen){
   if (!ready){ fileNavNote(host, "the editor did not load: restart the board's server", true); return; }
   const r = await fetch("/navfile?lane=" + encodeURIComponent(lane) +
                         "&root=" + encodeURIComponent(root) +
-                        "&rel=" + encodeURIComponent(rel), { cache: "no-store" }).catch(() => null);
+                        "&rel=" + encodeURIComponent(rel), { cache: "no-store" }).catch<null>(() => null);
   if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
   if (!r || !r.ok){
     // not text, too large, or gone: the file is still shown, as an info card that
@@ -6952,7 +6952,7 @@ async function fileNavOpenFile(root, rel, meta, gen){
     fileNavOpenInfo(root, rel, meta, why, gen);
     return;
   }
-  const d = await r.json().catch(() => null);
+  const d: NavFileAnswer | null = await r.json().catch<null>(() => null);
   if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
   if (!d){ fileNavNote(host, "could not open " + rel, true); return; }
   fileNavTearDown(false);
@@ -6972,7 +6972,7 @@ async function fileNavOpenFile(root, rel, meta, gen){
 // an in-root image, shown in place of the list with a small line of metadata.
 // the bytes come from /navimg, which serves them sandboxed, and they are only
 // ever a resource an <img> loads, never markup put into the page
-function fileNavOpenImage(root, rel, meta, gen){
+function fileNavOpenImage(root: string, rel: string, meta: NavEntry, gen: number){
   if (gen !== fileNavGen) return;
   const host = fileNavHost();
   if (!host || !host._filenav) return;
@@ -6986,7 +6986,7 @@ function fileNavOpenImage(root, rel, meta, gen){
   const img = h("img", "fnavimg");
   img.alt = fileNavBaseName(rel);
   const cap = h("div", "fnavmeta");
-  const paint = dims => {
+  const paint: (dims: string) => void = dims => {
     cap.textContent = "";
     cap.append(h("div", "fnavmetaname", fileNavBaseName(rel)));
     const bits = [];
@@ -7017,7 +7017,7 @@ function fileNavOpenImage(root, rel, meta, gen){
 }
 // a file that is not text and not an image, or an entry that is not available at
 // all: named, sized and dated, with a plain sentence about why it is not opened
-function fileNavOpenInfo(root, rel, meta, reason, gen){
+function fileNavOpenInfo(root: string, rel: string, meta: NavEntry, reason: string, gen: number){
   if (gen !== undefined && gen !== fileNavGen) return;
   const host = fileNavHost();
   if (!host || !host._filenav) return;
@@ -7032,7 +7032,7 @@ function fileNavOpenInfo(root, rel, meta, reason, gen){
   host.classList.add("unopenable");
   fileNavNote(host, "");
 }
-function fileNavInfoInto(el, meta, rel, reason){
+function fileNavInfoInto(el: FileNavParts, meta: NavEntry, rel: string, reason: string){
   el.view.textContent = "";
   const card = h("div", "fnavunopen");
   card.append(h("div", "fnavunopenname", fileNavBaseName(rel)));
@@ -7057,14 +7057,14 @@ const MD_MONO = 8.4;   // one character of the board's mono at the editor's 14px
 const MD_MARKAIR = 7;  // px of air between a list marker and its text
 const MD_MARKMIN = 20; // px a marker column is never narrower than, so a lone dash still steps a level
 const MD_FMSCAN = 50;  // lines the opening --- will look ahead for its closing one
-let mdLayerExt = null;   // made once the bundle is in, then shared by every file opened after
+let mdLayerExt: import("@codemirror/state").StateField<MdLayerValue> | null = null;   // made once the bundle is in, then shared by every file opened after
 let mdAwakeEff: import("@codemirror/state").StateEffectType<boolean> | null = null;   // the effect a focus or a blur rides in on, made with the layer
 // the yaml block: line one is ---, and the block runs to the next line that is
 // --- and nothing else. a --- with a blank line under it is a horizontal rule
 // and not a block, and a closing fence further off than MD_FMSCAN lines is not
 // front matter either, it is one rule at the top of the file and another one
 // much further down. both of those fall through and are drawn as rules.
-function mdFront(doc){
+function mdFront(doc: import("@codemirror/state").Text){
   if (doc.lines < 3 || doc.line(1).text.trim() !== "---") return null;
   if (!doc.line(2).text.trim()) return null;
   const last = Math.min(doc.lines, MD_FMSCAN);
@@ -7101,7 +7101,7 @@ function mdLayer(){
   })() });
   const hide = D.replace({});   // characters that are markup and nothing else
 
-  function build(st, focused){
+  function build(st: import("@codemirror/state").EditorState, focused: boolean){
     const doc = st.doc, out = [];
     // block syntax comes back around the active selection and nowhere else,
     // which is the pack's own rule for markers widened to whole blocks. focus
@@ -7113,7 +7113,7 @@ function mdLayer(){
     // both states, so focusing a paragraph never changes its wrap or moves the
     // page
     const awake = focused && !st.field(C.mouseSelectingField, false);
-    const hot = (a, b) => awake && st.selection.ranges.some(r => r.to >= a && r.from <= b);
+    const hot = (a: number, b: number) => awake && st.selection.ranges.some(r => r.to >= a && r.from <= b);
 
     // ---- the yaml block -------------------------------------------------
     const fm = mdFront(doc);
@@ -7159,7 +7159,7 @@ function mdLayer(){
     // is what keeps the paragraph's height and everything below it still. the
     // file on disk is not touched: the newline is still in the document, and a
     // replaced range is the only thing standing over it
-    const join = (n) => {
+    const join = (n: number) => {
       const a = doc.line(n), b = doc.line(n + 1);
       // two trailing spaces, or a backslash, is markdown's own hard break. the
       // line really does end there, so it is left standing
@@ -7286,7 +7286,7 @@ function mdLayer(){
     return D.set(out, true);
   }
 
-  mdLayerExt = C.StateField.define({
+  mdLayerExt = C.StateField.define<MdLayerValue>({
     create: st => ({ lit: false, deco: build(st, false) }),
     update: (v, tr) => {
       let lit = v.lit;
@@ -7313,7 +7313,7 @@ function mdLayer(){
 }
 // a run of characters given an exact width in pixels. the width is written on
 // the span rather than in the stylesheet because it is different on every line
-function mdBox(D, cls, w){
+function mdBox(D: typeof import("@codemirror/view").Decoration, cls: string, w: number){
   return D.mark({ class: cls, attributes: {
     style: "--w:" + w + "px;--air:" + MD_MARKAIR + "px",
   } });
@@ -7325,13 +7325,13 @@ function mdBox(D, cls, w){
 // left a bare thumb, a digit and a selector, or half a flag for these.
 // the last code point is compared as a number and not with a regex: chrome's
 // engine misses a skin tone at the end of a string against an anchored class
-function mdEmojiEnd(text){
+function mdEmojiEnd(text: string){
   const last = [...text.slice(-2)].pop();
   const cp = last ? last.codePointAt(0) : 0;
   return (cp >= 0x1F3FB && cp <= 0x1F3FF) || cp === 0x20E3 || (cp >= 0xE0020 && cp <= 0xE007F);
 }
-let mdGraphemes = null;
-function mdEmojiBack(view){
+let mdGraphemes: Intl.Segmenter | null = null;
+function mdEmojiBack(view: import("@codemirror/view").EditorView){
   const main = view.state.selection.main;
   if (view.state.selection.ranges.length > 1 || !main.empty) return false;
   const line = view.state.doc.lineAt(main.head);
@@ -7348,7 +7348,7 @@ function mdEmojiBack(view){
 // seat is a state kept whole across a tab switch, and when there is one the
 // text and the endings are not read at all: that state already carries them,
 // along with the cursor and the undo history
-function fileNavMount(host, text, crlf, seat, plain?){
+function fileNavMount(host: HomeSeat, text: string, crlf: boolean, seat: import("@codemirror/state").EditorState | null, plain?: boolean){
   const C = window.CM6, el = host._filenav;
   mdAwake();   // the focus effect the listeners below dispatch, in either mode
   // the endings, history, keymap, selection, theme, wrapping and dirty tracking
@@ -7477,9 +7477,9 @@ async function fileNavSave(){
                         "&root=" + encodeURIComponent(open.root) +
                         "&rel=" + encodeURIComponent(open.rel) +
                         "&mtime=" + encodeURIComponent(open.mtime),
-                        { method: "POST", body: text }).catch(() => null);
+                        { method: "POST", body: text }).catch<null>(() => null);
   if (stale()) return;
-  const d = r ? await r.json().catch(() => null) : null;
+  const d: NavSaveAnswer | null = r ? await r.json().catch<null>(() => null) : null;
   if (stale()) return;
   if (r && r.status === 409){
     // somebody else wrote the file while it was open in here. the reader's text stays
@@ -7545,9 +7545,9 @@ async function fileNavPoll(){
     const dir = fileNavParentDir(fileNavOpen.rel);
     const r = await fetch("/navfiles?lane=" + encodeURIComponent(lane) +
                           "&kind=" + encodeURIComponent(fileNavOpen.kind || fileNavKind) +
-                          "&rel=" + encodeURIComponent(dir), { cache: "no-store" }).catch(() => null);
+                          "&rel=" + encodeURIComponent(dir), { cache: "no-store" }).catch<null>(() => null);
     if (!host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane || !fileNavOpen) return;
-    const d = r && r.ok ? await r.json().catch(() => null) : null;
+    const d: NavFilesAnswer | null = r && r.ok ? await r.json().catch<null>(() => null) : null;
     if (!host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane || !fileNavOpen) return;
     if (d && !host._filenav.note.classList.contains("bad")){
       const base = fileNavBaseName(fileNavOpen.rel);
@@ -7591,7 +7591,7 @@ const P3_ZOOM_PAD = 56;   // air left around the picture, so it never touches an
 // the stylesheet above says why at length. the two have to agree: this number
 // and the alpha that was in that colour are the same .62
 const P3_VEIL_ALPHA = 0.62;
-let p3Zoom = null;        // what is open, and null whenever nothing is
+let p3Zoom: P3Zoom | null = null;        // what is open, and null whenever nothing is
 
 // the layer, built the first time a picture is opened and kept afterwards
 function p3Layer(){
@@ -7609,7 +7609,7 @@ function p3Layer(){
 // where a picture of this shape sits inside a box of that shape, centred and
 // letterboxed: object-fit paints it this way inside the panel, so this is the
 // rectangle the eye sees, and the eye is what has to be moved
-function p3Fit(img, x, y, bw, bh){
+function p3Fit(img: HTMLImageElement, x: number, y: number, bw: number, bh: number){
   const nw = img.naturalWidth || bw, nh = img.naturalHeight || bh;
   const s = Math.min(bw / nw, bh / nh);
   const w = nw * s, h2 = nh * s;
@@ -7617,7 +7617,7 @@ function p3Fit(img, x, y, bw, bh){
 }
 // the panel's inside, read off the panel itself rather than off the picture, so
 // it still answers while the picture is away in the layer
-function p3PanelRect(img){
+function p3PanelRect(img: HTMLImageElement){
   const host = document.getElementById<HomeSeat>("magic3");
   if (!host) return null;
   const r = host.getBoundingClientRect(), cs = getComputedStyle(host);
@@ -7630,17 +7630,17 @@ function p3PanelRect(img){
 }
 // the screen less its margin. the margin shrinks with the window so a small one
 // still gets a big picture
-function p3ScreenRect(img){
+function p3ScreenRect(img: HTMLImageElement){
   const pad = Math.min(P3_ZOOM_PAD, innerWidth * 0.06, innerHeight * 0.06);
   return p3Fit(img, pad, pad, innerWidth - pad * 2, innerHeight - pad * 2);
 }
-function p3ZoomPlace(img, r){
+function p3ZoomPlace(img: HTMLElement, r: P3Rect){
   img.style.left = r.x + "px"; img.style.top = r.y + "px";
   img.style.width = r.w + "px"; img.style.height = r.h + "px";
 }
 const p3ZoomStill = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function p3ZoomOpen(img){
+function p3ZoomOpen(img: HTMLImageElement){
   if (p3Zoom || !img.naturalWidth) return;
   const from = p3PanelRect(img);
   if (!from) return;
@@ -7669,7 +7669,7 @@ function p3ZoomOpen(img){
 }
 // the transform that puts a picture placed at `to` back over `from`. one scale
 // for both axes: both rectangles are the picture's own shape, so nothing skews
-function p3ZoomInvert(from, to){
+function p3ZoomInvert(from: P3Rect, to: P3Rect){
   return "translate(" + (from.x - to.x) + "px, " + (from.y - to.y) + "px) scale("
     + (from.w / to.w) + ")";
 }
@@ -7696,7 +7696,7 @@ function p3ZoomClose(){
   const held = getComputedStyle(z.img).transform;
   const heldVeil = getComputedStyle(z.veil).opacity;
   const part = z.anim.playState === "running"
-    ? Math.max(0.4, (z.anim.currentTime || 0) / P3_ZOOM_MS) : 1;
+    ? Math.max(0.4, (z.anim.currentTime as number || 0) / P3_ZOOM_MS) : 1;
   const ms = p3ZoomStill() ? 0 : P3_ZOOM_MS * part;
   z.anim.cancel(); z.veilAnim.cancel();
   z.anim = z.img.animate([{ transform: held }, { transform: back }],
@@ -7723,7 +7723,7 @@ function p3ZoomClose(){
 // on its own schedule and this never has to be hung on the new one
 document.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
   if (editMode || squelchClick) return;   // in edit mode a press on a box is a drag, not this
-  const img = e.target.closest?.("#magic3.filled .p3img");
+  const img = e.target.closest?.<HTMLImageElement>("#magic3.filled .p3img");
   if (img) p3ZoomOpen(img);
 });
 // Escape is the way out that does not depend on the clicking working. capture,
@@ -7744,20 +7744,20 @@ const miniEls: Record<string, MiniCardParts> = {};
 // stored under "activeproj", so this follows that naming with the lane on the end
 const miniKey = () => "minibox." + activeOwner;
 let miniId = localStorage.getItem(miniKey()) || null;   // the one card magic box 2 is showing
-let miniOrder = [];       // the cards it can walk through, board order
+let miniOrder: string[] = [];       // the cards it can walk through, board order
 let miniFocused = false;  // clicked into: the arrows and command T are ours
 
 // every move through the small card is written down, so the next load starts
 // where this one left off. a remembered card that has gone, been closed or been
 // deferred is simply not in miniOrder any more, and the fallback in the render
 // writes the first card over it
-function miniGo(id){
+function miniGo(id: string | null){
   miniId = id;
   if (id) localStorage.setItem(miniKey(), id);
   else localStorage.removeItem(miniKey());
 }
 
-function miniStep(dir, opts?){
+function miniStep(dir: number, opts?: { focus?: boolean }){
   opts = opts || {};
   if (!miniOrder.length) return;
   const at = miniOrder.indexOf(miniId);
@@ -7769,18 +7769,18 @@ function miniStep(dir, opts?){
   // the render, because the render is what moves and hides the boxes
   if (opts.focus) miniEls[miniId]?.ta?.focus();
 }
-let miniEditPending = null;   // name the card as soon as it has been drawn
+let miniEditPending: string | null = null;   // name the card as soon as it has been drawn
 async function miniCreate(){
   if (!ownerReady) return;
   const r = await fetch("/create?owner=facilitator", { method: "POST" })
-    .then(x => x.json()).catch(() => null);
+    .then(x => x.json()).catch<null>(() => null);
   if (r?.id){ miniGo(r.id); miniEditPending = r.id; }
   poll();
 }
 // renaming in place, the same shape as the large card's: a click edits where you
 // click, arriving any other way selects the whole name, Enter drops into the
 // message field, Escape puts the old name back, and leaving it commits
-function miniEditTitle(id, opts?){
+function miniEditTitle(id: string, opts?: { fromClick?: boolean }){
   opts = opts || {};
   const el = miniEls[id]; if (!el) return;
   const t = el.title, old = t.textContent;
@@ -7826,7 +7826,7 @@ function miniEditTitle(id, opts?){
 }
 // clicking anywhere inside magic box 2 hands it the keys; clicking anywhere
 // else hands them back to the board
-function miniHold(inside){
+function miniHold(inside: boolean){
   if (inside === miniFocused) return;
   miniFocused = inside;
   document.getElementById("magic2")?.classList.toggle("mfocus", inside);
@@ -7837,7 +7837,7 @@ function miniHold(inside){
 addEventListener<"mousedown", Targeted<MouseEvent, MaybeElement>>("mousedown", e => {
   miniHold(!!(e.target.closest && e.target.closest("#magic2")));
 }, true);
-const miniShortcutActions = {
+const miniShortcutActions: ShortcutActions = {
   create(e){
     e.preventDefault(); e.stopPropagation();
     miniCreate();
@@ -7866,7 +7866,7 @@ const miniShortcutActions = {
   },
 };
 // done is the small cross's own close
-function miniSectionMove(e, section){
+function miniSectionMove(e: KeyboardEvent, section: string){
   const b = miniId && lastState?.boxes.find(x => x.id === miniId);
   if (b?.bucket !== "meta") return;
   e.preventDefault(); e.stopPropagation();
@@ -7882,7 +7882,7 @@ addEventListener("keydown", e => {
   dispatchCardShortcut(e, miniShortcutActions, "mini");
 }, true);
 
-function renderMiniCards(state){
+function renderMiniCards(state: BoardReading){
   const host = document.getElementById("magic2");
   if (!host) return;
   const cards = state.boxes.filter(b => b.owner === "facilitator" && viewFilterFor(b, "todo"));
@@ -8094,7 +8094,7 @@ poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) :
 // waitnewest setting is "1", and oldest first otherwise (the settings page)
 waitNewestFirst = () => settingsStore.getItem("waitnewest") === "1";
 
-function carouselRow(state){
+function carouselRow(state: BoardReading){
   const w = curWs(state);
   let pool = poolOf(state);
   pool = pool.filter(b => b.id !== selectedId);
@@ -8106,7 +8106,7 @@ function carouselRow(state){
   return [...you, ...wait, ...done];
 }
 
-function relAge(ts){
+function relAge(ts: number){
   if (!ts) return "no reply yet";
   const sec = Date.now() / 1000 - ts;
   if (sec < 60) return "replied just now";
@@ -8120,7 +8120,7 @@ function relAge(ts){
 // one section of the sheet: its own rows, its own scroll kept across a rebuild,
 // and the row-glide of survivors. drawn only when its own group's signature
 // changes, so a change in one section never rebuilds the others.
-function paintTicketPane(pane, pool, view, state, laneSig){
+function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state: BoardReading, laneSig: string){
   const sig = view + "|" + laneSig + "|" +
               pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
                       // the state the row's colour is drawn from: the board can
@@ -8151,7 +8151,7 @@ function paintTicketPane(pane, pool, view, state, laneSig){
   const kept = [...pane.children];
   const inPlace = kept.some(r => r.style?.transition) && kept.length === pool.length &&
                   pool.every((b, i) => kept[i].dataset?.id === b.id);
-  const oldPos = {};
+  const oldPos: Record<string, number> = {};
   if (!inPlace){
     for (const prev of kept) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
     pane.textContent = "";
@@ -8226,7 +8226,7 @@ function paintTicketPane(pane, pool, view, state, laneSig){
   if (selectedBefore !== selectedId && view === curView())
     pane.querySelector(".trow.on")?.scrollIntoView({ block: "nearest" });
 }
-function renderCarousel(state){
+function renderCarousel(state: BoardReading){
   const intent = enterAgain, heldView = intent && enterViewKey(intent.id);
   const followed = syncSentView(state);
   if (followed && intent?.id === followed && intent.active && intent.view === heldView)
@@ -8241,7 +8241,7 @@ function renderCarousel(state){
   // two-section jump; each is its own group's pool
   if (sheet){
     for (const name of TICKET_VIEWS){
-      const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
+      const pane = sheet.querySelector<TicketPane>('.tikpane[data-view="' + name + '"]');
       if (pane) paintTicketPane(pane, viewPoolFor(state, name), name, state, laneSig);
     }
     // place the sheet at the current section with no motion on a poll, the first
@@ -8257,7 +8257,7 @@ function renderCarousel(state){
   // a distinction the collapsed state can't draw. the color, though, is the one
   // state: green while working (a claim or a live bg job), else yellow
   const need = pool.filter(b => cardState(b) !== "done" && (b.writing || b.ball === "you"));
-  const chipColor = b => queueState(b) === "working" ? "g" : "y";
+  const chipColor: (b: HostBox) => string = b => queueState(b) === "working" ? "g" : "y";
   const csig = need.map(b => b.id + chipColor(b)).join(",");
   if (chips.dataset.sig !== csig){
     chips.dataset.sig = csig;
@@ -8295,13 +8295,13 @@ const BIN_CAN_REST_MS = 400;   // the rows glide up after a delete: no can until
 const BIN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" ' +
   'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
   '<path d="M3.5 6.5h17"/><path d="M9 6.5V4h6v2.5"/><path d="M6 6.5l1.1 14h9.8l1.1-14"/><path d="M10 10.5v6M14 10.5v6"/></svg>';
-const binCans = [];
-let binCanShown = null;      // { can, id }: the can beside a ticket now
-let binCanPointer = null;    // { x, y }: where the pointer last was, in the window
+const binCans: HTMLButtonElement[] = [];
+let binCanShown: { can: HTMLButtonElement; id: string } | null = null;      // { can, id }: the can beside a ticket now
+let binCanPointer: { x: number; y: number } | null = null;    // { x, y }: where the pointer last was, in the window
 let binCanRestUntil = 0;
 // cards this page has deleted, kept off every reading until one asked after the
 // board's answer no longer has them: id -> when the board answered, 0 while out
-const binGone = new Map();
+const binGone = new Map<string, number>();
 
 function binCanMake(){
   const host = document.getElementById("tickets");
@@ -8324,7 +8324,7 @@ function binCanMake(){
 // the ticket the pointer at x, y is over or beside, in the section on show. none
 // while the sheet travels: a can placed by a row still sliding in would stay
 // behind on the ticket once the row came to rest
-function binCanRow(x, y){
+function binCanRow(x: number, y: number){
   if (!FOCUS || !lastState || Date.now() < binCanRestUntil || tikTravelIntent != null || tikSheetAnim) return null;
   if (document.body.matches(".editmode, .choosing, .setopen")) return null;
   // only the Done section has a can: a card is marked done, then deleted from there
@@ -8343,7 +8343,7 @@ function binCanRow(x, y){
   return null;
 }
 
-function binCanShow(row){
+function binCanShow(row: Element | null){
   const id = row ? row.dataset.id : null;
   if (binCanShown && binCanShown.id === id){ binCanPlace(binCanShown.can, row); return; }
   const was = binCanShown;
@@ -8363,7 +8363,7 @@ function binCanShow(row){
   binCanShown = { can, id };
 }
 
-function binCanPlace(can, row){
+function binCanPlace(can: HTMLElement, row: Element){
   const hr = can.parentElement.getBoundingClientRect(), r = row.getBoundingClientRect();
   const size = can.offsetWidth;
   can.style.left = (r.left - hr.left - BIN_CAN_GAP - size) + "px";
@@ -8388,7 +8388,7 @@ if (FOCUS){
 // one card to the Bin: gone from the list at once, and when it was the card on
 // screen, the next card in its section shows, as when a card is moved to
 // another section. a delete the board refuses puts the card back
-async function binCard(id){
+async function binCard(id: string){
   const { order, section } = cardDeparture(lastState, id);
   binGone.set(id, 0);
   binCanRestUntil = Date.now() + BIN_CAN_REST_MS;
@@ -8408,16 +8408,16 @@ async function binCard(id){
 }
 
 // a reading asked before the board answered a delete may still carry the card
-function binHide(state){
+function binHide(state: BoardReading){
   if (!binGone.size || !Array.isArray(state.boxes)) return;
   for (const [id, answered] of binGone)
     if (answered && state.fetchedAt >= answered && !state.boxes.some(b => b.id === id)) binGone.delete(id);
   state.boxes = state.boxes.filter(b => !binGone.has(b.id));
 }
 
-function ord(n){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
+function ord(n: number){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
 
-function age(ts){
+function age(ts: number){
   if (!ts) return "";
   const s = Date.now() / 1000 - ts;
   if (s < 60) return "now";
@@ -8441,14 +8441,14 @@ const CHIME_MUTED_KEY = "chimemuted";
 const CHIME_LAST_KEY = "chimelast";   // when a window of this browser last rang, so two windows do not both ring
 const CHIME_GAP_MS = 2 * 60 * 1000;
 const CHIME_VOLUME = 0.6;
-let chimeCtx = null;
+let chimeCtx: AudioContext | null = null;
 let chimeRang = 0;
-let chimeTurns = new Map();   // card id -> the newest turnTs read for it
+let chimeTurns = new Map<string, number>();   // card id -> the newest turnTs read for it
 let chimeClock = 0;           // the board's clock at the newest reading
 let chimeFirst = true;        // the first reading only sets the baseline
 
 // the chosen sound: C5 then G5, pure sine, a soft 45 ms start, 0.91 s in all
-function chimeBellRoundA(ctx, when, volume) {
+function chimeBellRoundA(ctx: BaseAudioContext, when: number, volume: number) {
   const out = ctx.createGain();
   out.gain.value = volume;
   out.connect(ctx.destination);
@@ -8508,7 +8508,7 @@ function chimeRing(){
 }
 
 // whether any of these replies is one to ring for
-function chimeWanted(turned){
+function chimeWanted(turned: BoardBox[]){
   const front = document.visibilityState === "visible" && document.hasFocus();
   const phone = window.macPhoneHost?.current();
   const shown = phone ? (phone.home ? null : phone.owner) :
@@ -8520,9 +8520,9 @@ function chimeWanted(turned){
 // rose; a card new to the page turned when its turnTs is later than the board's
 // clock at the reading before. The newest value is kept, so a reading that
 // arrives late with older numbers changes nothing
-function chimeWatch(state){
+function chimeWatch(state: BoardReading){
   chimeShowSpeaker();
-  const turned = [], next = new Map();
+  const turned: BoardBox[] = [], next = new Map<string, number>();
   for (const b of state.boxes || []){
     const ts = Number(b.turnTs) || 0, was = chimeTurns.get(b.id);
     if (!chimeFirst && ts > (was === undefined ? (chimeClock || Infinity) : was)) turned.push(b);
@@ -8602,7 +8602,7 @@ const GENTLE = "cubic-bezier(.42, .06, .38, 1)";   // --gentle in card-tokens.cs
 // begins INTRO_GLOBE_MS after the first paint, or once the card is drawn if
 // that is later; the globe fades over its first INTRO_FADE_MS and the card
 // over the same length from INTRO_FADE_MS * (1 - INTRO_OVERLAP) in
-function introTimes(paintAt, drawnAt){
+function introTimes(paintAt: number, drawnAt: number){
   const cross = Math.max(paintAt + INTRO_GLOBE_MS, drawnAt);
   const card = cross + INTRO_FADE_MS * (1 - INTRO_OVERLAP);
   return { cross, globe: [cross, cross + INTRO_FADE_MS], card: [card, card + INTRO_FADE_MS] };
@@ -8614,9 +8614,9 @@ function leaveTimes(){
   return { covered, out, done: out + LEAVE_FADE_MS };
 }
 // drawn: the board's first reading came while the intro held the curtain
-const introRun = { on: false, drawn: false, frame: null, audio: null, fades: [] };
+const introRun: IntroRun = { on: false, drawn: false, frame: null, audio: null, fades: [] };
 if (globalThis.BOARD_ONBOARDING && onboard.frame && curtain) introBegin(onboard.frame);
-function introBegin(frame){
+function introBegin(frame: HTMLIFrameElement){
   introRun.on = true;
   introRun.frame = frame;
   curtain.classList.add("over", "intro");
@@ -8631,11 +8631,11 @@ function introBegin(frame){
 // the browser says so a little after it is shown, which is waited for; one
 // that never does in a second is taken at its first frame
 function firstPaint(){
-  const seen = list => list.find(e => e.name === "first-paint")?.startTime;
-  return new Promise(done => {
+  const seen: (list: PerformanceEntryList) => number | undefined = list => list.find(e => e.name === "first-paint")?.startTime;
+  return new Promise<number>(done => {
     const now = seen(performance.getEntriesByType("paint"));
     if (now != null) return done(now);
-    let frame = null;
+    let frame: number | null = null;
     requestAnimationFrame(t => { frame = t; });
     try {
       const watch = new PerformanceObserver(list => {
@@ -8650,16 +8650,16 @@ function firstPaint(){
 // when the frame's first card is drawn: the page loaded, its fonts in and a
 // frame painted. a frame without the onboarding (openOnboarding takes it away)
 // never is
-function cardDrawn(frame){
-  return new Promise((drawn, failed) => frame.addEventListener("load", () => {
+function cardDrawn(frame: HTMLIFrameElement){
+  return new Promise<number>((drawn, failed) => frame.addEventListener("load", () => {
     const doc = frame.contentDocument, win = frame.contentWindow;
     if (!doc?.getElementById("obstage")) return failed();
     Promise.resolve(doc.fonts?.ready).then(() =>
       win.requestAnimationFrame(() => win.requestAnimationFrame(() => drawn(performance.now()))));
   }, { once: true }));
 }
-function introCross(t){
-  const fade = (el, at, pseudoElement?) => {
+function introCross(t: ReturnType<typeof introTimes>){
+  const fade = (el: Element, at: number, pseudoElement?: string) => {
     const a = el.animate([{ opacity: 1 }, { opacity: 0 }],
       { duration: INTRO_FADE_MS, easing: GENTLE, fill: "forwards", ...(pseudoElement ? { pseudoElement } : {}) });
     a.startTime = at;
@@ -8729,7 +8729,7 @@ const startupSound = (() => {
   // partials: [frequency ratio, level, length ratio]
   const PURE = [[1, 1, 1]];
   // one note in the chime's shape; returns when it is silent
-  function note(ctx, dest, when, n) {
+  function note(ctx: BaseAudioContext, dest: AudioNode, when: number, n: StartupNote) {
     const start = when + n.t;
     const attack = n.attack != null ? n.attack : 0.045;
     const len = n.len != null ? n.len : 0.66;
@@ -8751,7 +8751,7 @@ const startupSound = (() => {
     }
     return end;
   }
-  function playTune(ctx, dest, when, tune) {
+  function playTune(ctx: BaseAudioContext, dest: AudioNode, when: number, tune: { notes: StartupNote[] }) {
     let end = when;
     for (const n of tune.notes) end = Math.max(end, note(ctx, dest, when, n));
     return end - when;
@@ -8763,7 +8763,7 @@ const startupSound = (() => {
       { f: N.E5, t: 0.07, peak: 0.075, attack: 0.09, len: 1.9 },
       { f: N.G5, t: 0.14, peak: 0.075, attack: 0.09, len: 1.9 },
       { f: N.B5, t: 0.21, peak: 0.075, attack: 0.09, len: 1.9 } ] };
-  return (ctx, when) => {
+  return (ctx: BaseAudioContext, when: number) => {
     const out = ctx.createGain();
     out.gain.value = BOARD_LEVEL;
     out.connect(ctx.destination);
@@ -8775,7 +8775,7 @@ const startupSound = (() => {
 // last card whole, its white ground with it, open takes the frame away and
 // opens home under it, and the globe fades into home. the curtain is the
 // startup's own, put back first in the body
-function leaveOnboarding(open){
+function leaveOnboarding(open: () => void){
   if (!curtain){ open(); return; }
   if (introRun.on) introEnd();
   curtainDown = true;
@@ -8823,24 +8823,24 @@ function leaveOnboarding(open){
 // this. Handing on copies kept from earlier polls was measured and made that
 // draw slower, a thousand cards made a second ago reading slower than ones made
 // a moment ago.
-let deskHeld = null;   // { rev, epoch, reading, cards, order }, as the board sent it
-function deskMerge(held, data){
+let deskHeld: DeskHeld | null = null;   // { rev, epoch, reading, cards, order }, as the board sent it
+function deskMerge(held: DeskHeld | null, data: DeskAnswer): DeskHeld | null{
   if (data.delta == null){
     if (!Array.isArray(data.boxes)) return null;
-    const reading = { ...data };
+    const reading = { ...data } as BoardState & Record<string, unknown>;
     delete reading.epoch;
-    const cards = new Map(), order = [];
+    const cards = new Map<string, BoardBox>(), order: string[] = [];
     for (const b of data.boxes){ cards.set(b?.id, b); order.push(b?.id); }
     // a board holding one id twice is drawn as it comes and never built on
     const epoch = typeof data.epoch === "string" && cards.size === order.length ? data.epoch : null;
     return { rev: data.rev, epoch, reading, cards, order };
   }
   if (!held || held.epoch === null || data.delta !== held.rev || data.epoch !== held.epoch) return null;
-  const list = data.boxes, set = data.set;
+  const list = data.boxes, set: Record<string, unknown> = data.set;
   if (!Array.isArray(list) || !list.every(b => b && typeof b === "object") || !Number.isSafeInteger(data.count) ||
       !set || typeof set !== "object" || Array.isArray(set) || "boxes" in set) return null;
   const gone = new Set(Array.isArray(data.gone) ? data.gone : []);
-  const after = data.after && typeof data.after === "object" ? data.after : {};
+  const after: Record<string, string> = data.after && typeof data.after === "object" ? data.after : {};
   const cards = new Map(held.cards);
   for (const id of gone) cards.delete(id);
   let order = held.order.filter(id => !gone.has(id));
@@ -8859,9 +8859,9 @@ function deskMerge(held, data){
   // the fields, in the order the board gave them (keys) or, when it gave none,
   // the order held: each one the board sent, or else the one held
   const keys = Array.isArray(data.keys) ? data.keys : Object.keys(held.reading);
-  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
   if (!keys.includes("boxes") || new Set(keys).size !== keys.length || !Object.keys(set).every(k => keys.includes(k))) return null;
-  const reading: Partial<BoardState> = {};
+  const reading = {} as BoardState & Record<string, unknown>;
   for (const k of keys){
     if (k === "boxes") deskPut(reading, k, order.map(id => cards.get(id)));
     else if (has(set, k)) deskPut(reading, k, set[k]);
@@ -8872,7 +8872,7 @@ function deskMerge(held, data){
   return { rev: data.rev, epoch: data.epoch, reading, cards, order };
 }
 // a key named __proto__, which JSON.parse makes an own key, stays one
-function deskPut(o, k, v){
+function deskPut(o: Record<string, unknown>, k: string, v: unknown){
   if (k === "__proto__") Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
   else o[k] = v;
 }
@@ -8895,7 +8895,7 @@ function deskYield(){
 // it (an agent coming or going) is sent again on every reading until the next
 // change moves the revision
 const DESK_CLOCK = ["now", "listenerGap"];
-function deskClockOnly(data, base){
+function deskClockOnly(data: { delta?: number; boxes?: unknown[]; gone?: unknown[]; ids?: unknown; keys?: unknown; set?: Record<string, unknown> }, base: DeskHeld | null){
   return data.delta != null && Array.isArray(data.boxes) && !data.boxes.length &&
     !(Array.isArray(data.gone) && data.gone.length) && !Array.isArray(data.ids) && !Array.isArray(data.keys) &&
     !!data.set && Object.keys(data.set).every(k => DESK_CLOCK.includes(k) ||
@@ -8909,7 +8909,7 @@ const DESK_SAME = Object.freeze({ same: true });
 // at most DESK_SLICE_MS with pause awaited between them: the same new objects,
 // field for field and in the same order, as the whole copy makes at once
 const DESK_SLICE_MS = 3;
-async function deskCopy(reading, pause){
+async function deskCopy(reading: DeskHeld["reading"], pause: () => Promise<unknown>){
   const out: Partial<BoardState> = {};
   for (const k of Object.keys(reading)) deskPut(out, k, k === "boxes" ? [] : JSON.parse(JSON.stringify(reading[k])));
   let end = performance.now() + DESK_SLICE_MS;
@@ -8936,7 +8936,7 @@ function lockRefused(){
   } catch (e) {}
   return new Error("the board's lock refused this window");
 }
-async function lockChecked(answer){
+async function lockChecked(answer: Response){
   if (answer.status === 401) throw lockRefused();
   if (answer.ok) try { sessionStorage.removeItem(LOCK_RELOAD_MARK); } catch (e) {}
   return answer.json();
@@ -8946,7 +8946,7 @@ async function lockChecked(answer){
 // on as it came, as it always was, and the reading held stays held. same says
 // the caller would rather have DESK_SAME for an answer that moved only the clock,
 // and pause, when given, has the copy made in slices with pause between them
-async function readState(same = false, pause = null){
+async function readState(same = false, pause: (() => Promise<unknown>) | null = null){
   const base = deskHeld;
   const ask = base && base.epoch !== null ? "/state?since=" + base.rev + "&delta=" + encodeURIComponent(base.epoch) : "/state?since=";
   const data = await lockChecked(await fetch(ask));
@@ -9195,7 +9195,7 @@ function pipeScrollTyped(){
 // frame, as magicView hands it over (the page says it, MagicBox.pageDoc): the
 // same three the board's own listeners take for control+s, the chord that
 // starts the motion, the release that eases it off and any other key that ends it
-function magicPageKey(ev){
+function magicPageKey(ev: ScrollKey){
   if (!FOCUS || !boardKeysLive()) return;
   if (ev.type === "keyup") responseScrollKeyUp(ev);
   else if (responseScrollChord(ev)) responseScrollKey(ev, boardMagicScrollCard);
@@ -9218,7 +9218,7 @@ function boardMoveLive(){
 
 // the large card's close from the done keys: the cross's own request, then the
 // cross's own hop to the next doing card, once the board has answered
-async function boardCloseCard(id){
+async function boardCloseCard(id: string){
   const { order, section } = cardDeparture(lastState, id);
   await fetch(closeCardUrl(id), { method: "POST" }).catch(() => {});
   selectNextCard(id, order, section);
@@ -9230,7 +9230,7 @@ async function boardCloseCard(id){
 // is cancelled even where the chip is faded, so a chord typed in the composer
 // never leaves a character behind. deferred hops, as the moon does, inside
 // setFlag
-function boardSectionMove(e, section){
+function boardSectionMove(e: KeyboardEvent, section: string){
   if (miniFocused || !selectedId) return;
   const b = lastState?.boxes.find(x => x.id === selectedId);
   if (b?.bucket !== "meta") return;
@@ -9377,7 +9377,7 @@ const boardShortcutActions: ShortcutActions = {
 // Home, a blank page and a new tab choosing its folder have no card for the
 // board's other commands, but the tab keys are the bar's and work on all three.
 // The settings page, the page menus and the confirmation window keep even those
-const boardTabKeys = {
+const boardTabKeys: ShortcutActions = {
   tab(e, shortcut){
     if (!pageWarn && !pageMenu && !setOpen) boardShortcutActions.tab(e, shortcut);
   },
@@ -9408,7 +9408,7 @@ listenResponseScroll();
 // each button, and control+shift+' and ;, write the view of the project being
 // looked at, and nothing else: another project keeps whatever view was chosen
 // for it, and one that has never been given a view opens on doing
-function setView(v){
+function setView(v: string){
   if (!setTicketViewOf(activeOwner, v)) return;
   chooseTicketNames(v);
   cancelAutoNext();
@@ -9471,14 +9471,14 @@ document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
 }
 // resizable outline: drag the grip, clamped, remembered
 {
-  const clamp = w => Math.max(170, Math.min(420, w));
+  const clamp: (w: number) => number = w => Math.max(170, Math.min(420, w));
   const saved = parseInt(settingsStore.getItem("tocw") || "", 10);
   if (saved) document.documentElement.style.setProperty("--tocw", clamp(saved) + "px");
   const grip = document.getElementById("tocgrip");
   grip.addEventListener("mousedown", e => {
     e.preventDefault();
     grip.classList.add("drag"); document.body.classList.add("resizing");
-    const move = ev => {
+    const move: (ev: MouseEvent) => void = ev => {
       const w = clamp(ev.clientX);
       document.documentElement.style.setProperty("--tocw", w + "px");
     };
@@ -9505,7 +9505,7 @@ const FRAME_CLEAR = 16;
 let stageScale = 1, stageTx = 0, stageTy = 0;
 let respMode = "wide";
 let phoneWanted = false;
-let lastFitW = null;   // innerWidth at the last fit; a height-only resize keeps it
+let lastFitW: number | null = null;   // innerWidth at the last fit; a height-only resize keeps it
 // the arrangeable regions, by id, used to measure how far the visible board
 // actually reaches so the fit shrinks only as much as real content needs
 const FIT_REGIONS = ["main", "clockbox", "rail", "tickets", "magic1", "magic2",
@@ -9525,7 +9525,7 @@ const WIDE_FLOOR = 0.8, MODE_HYST = 0.04;
 // space, and a region a user dragged past the nominal canvas is still measured
 // so it is not clipped. getBoundingClientRect is scaled, so divide by the scale
 // on the stage right now to get design pixels.
-function contentBounds(ids){
+function contentBounds(ids: string[]){
   const stage = document.getElementById("stage");
   const sr = stage.getBoundingClientRect();
   const S = stageScale || 1;
@@ -9577,7 +9577,7 @@ function frameLimits(){
 // it never rewrites where a region lives.
 function paneKey(){ return "pane." + activeOwner; }
 function getPane(){ return localStorage.getItem(paneKey()) === "1" ? 1 : 0; }
-function setPane(p){
+function setPane(p: number){
   if (p) localStorage.setItem(paneKey(), "1"); else localStorage.removeItem(paneKey());
   document.body.classList.add("resp-panning");   // slide, do not jump, on a toggle
   clearTimeout(setPane._t);
@@ -9677,8 +9677,8 @@ const NEW_LAYOUT = {
 const NEW_LAYOUT_FULL = { w: 1605, h: 1010 };
 // the regions the new layout shows; every other one is put away while it is on
 const NEW_LAYOUT_REGIONS = new Set(["main", "tickets"]);
-let newLayoutFitH = null;   // innerHeight at the new layout's last fit
-function fitNewLayout(stage){
+let newLayoutFitH: number | null = null;   // innerHeight at the new layout's last fit
+function fitNewLayout(stage: HTMLElement){
   const W = innerWidth, H = innerHeight;
   // the card and the ticket list and nothing else. the regions' own hides,
   // places and sizes stay as this tab keeps them, for the other layout
@@ -9697,11 +9697,11 @@ function fitNewLayout(stage){
   const card = document.querySelector("main"), list = document.getElementById("tickets");
   const head = document.getElementById("tikhead");
   const bar = document.querySelector(".bar");
-  const num = v => parseFloat(v) || 0;
+  const num: (v: string) => number = v => parseFloat(v) || 0;
   // every measure below is in the stage's pixels at the scale k0, counted from
   // the window's top left corner
   const k0 = Math.min(W / NEW_LAYOUT_FULL.w, H / NEW_LAYOUT_FULL.h);
-  const box = r => ({ x: r.left / 100 * W / k0, y: r.top / 100 * H / k0,
+  const box: (r: MagicRect) => P3Rect = r => ({ x: r.left / 100 * W / k0, y: r.top / 100 * H / k0,
                       w: r.width / 100 * W / k0, h: r.height / 100 * H / k0 });
   const c = box(NEW_LAYOUT.card), l = box(NEW_LAYOUT.list), m = box(NEW_LAYOUT.composer);
   // the list's names and rows stand in from its holder by the holder's own
@@ -9722,9 +9722,9 @@ function fitNewLayout(stage){
   const k = k0 * Math.min(1, Math.max(0.1, (H / 2 - barFoot) / half));
   // a point of the group, in the stage's own pixels: the stage stands at the
   // window's left edge and under the bar (#stage), drawn at k
-  const sx = x => W / 2 / k + (x - midX);
-  const sy = y => (H / 2 - STAGE_BAR) / k + (y - midY);
-  const put = (el, b) => {
+  const sx: (x: number) => number = x => W / 2 / k + (x - midX);
+  const sy: (y: number) => number = y => (H / 2 - STAGE_BAR) / k + (y - midY);
+  const put = (el: HTMLElement, b: P3Rect) => {
     el.style.left = sx(b.x) + "px"; el.style.top = sy(b.y) + "px";
     el.style.width = b.w + "px"; el.style.height = b.h + "px";
   };
@@ -9878,9 +9878,9 @@ fitStage();
 // from the edge, as the old lines were counted, so a place saved on an old
 // line comes back as the very same number
 const GRID = 1440 * 0.008 / 2;     // one step on the stage, half the star pitch
-const onStar = v => Math.round((v - GRID) / GRID) * GRID + GRID;   // nearest star line
+const onStar: (v: number) => number = v => Math.round((v - GRID) / GRID) * GRID + GRID;   // nearest star line
 const REGION_SEL = "main, #clockbox, #rail, #tickets, #magic1, #magic2, #magic3, #magic4, #goalbox";
-function regionId(el){ return el.tagName === "MAIN" ? "main" : el.id; }
+function regionId(el: Element){ return el.tagName === "MAIN" ? "main" : el.id; }
 // each tab keeps its own layout, and a tab that has never been arranged at all
 // starts from the facilitator tab's; the first drag or resize inside a tab
 // writes that tab's own key and it stops inheriting, so tabs stay independent.
@@ -9903,7 +9903,7 @@ const MAGIC_RENAME = "magicrename.1";
 function renameMagicLayouts(){
   if (!dragEnabled || settingsStore.getItem(MAGIC_RENAME)) return;
   settingsStore.setItem(MAGIC_RENAME, "1");
-  const move = (from, to) => {
+  const move = (from: string, to: string) => {
     const hits = [];
     for (let i = 0; i < settingsStore.length; i++){
       const k = settingsStore.key(i);
@@ -9971,7 +9971,7 @@ const VISIBILITY_MIGRATION = "layoutvisibility.1";
 // magic box 1 joined the default-hidden set after the pass above had already run
 // in browsers that were using the board, so it gets a pass of its own
 const PLAYER_VISIBILITY_MIGRATION = "layoutvisibility.2";
-function hadLegacyVisibility(owner){
+function hadLegacyVisibility(owner: string){
   // the open tab, the ticket view and the view page are this window's own and
   // stay in its storage; the places, sizes and hides are the board's
   if (owner === "facilitator" || localStorage.getItem("activeproj") === owner ||
@@ -10021,7 +10021,7 @@ function restoreOwnNavigatorOnce(){
   if (mount) settingsStore.removeItem("hide.facilitator." + mount.box);
   settingsStore.setItem(NAVIGATOR_RESTORE, "1");
 }
-function regionHidden(owner, id){
+function regionHidden(owner: string, id: string){
   // an explicit hide always wins: a box the reader put away by hand stays away
   // even when it is this lane's configured file navigator, and the reader is
   // told rather than having that choice quietly overwritten
@@ -10102,7 +10102,7 @@ function applyNewLayout(){
   if (shown && shown.tick) shown.tick();
   queueFatCaret();
 }
-let dragging = null;
+let dragging: BoardDrag | null = null;
 let dragEnabled = true;    // hold Option and drag a box to move it; snaps to the grid
 const mouse = { x: 0, y: 0 };   // the resize hotkey targets the box under the cursor
 addEventListener("pointermove", e => { mouse.x = e.clientX; mouse.y = e.clientY; });
@@ -10142,19 +10142,19 @@ addEventListener("pointerup", () => {
 // both modes. the bar has no control for it any more, so only a direct call to
 // setEditMode(true) turns it on
 let editMode = false;
-let editPending = null;    // pointerdown seen; becomes a drag only after real movement
-let sizing = null;
+let editPending: BoardEditPress | null = null;    // pointerdown seen; becomes a drag only after real movement
+let sizing: BoardSizing | null = null;
 let squelchClick = false;  // a drag just ended; swallow the click it produced
 const handleLayer = document.createElement("div");
 handleLayer.id = "edithandles";
 document.getElementById("stage").appendChild(handleLayer);
-let handleItems = [];
-let killItems = [];
+let handleItems: { el: Element; dir: string; hd: HTMLDivElement }[] = [];
+let killItems: { el: Element; kill: HTMLButtonElement }[] = [];
 let handleRaf = 0;
 // the cross on each box while edit mode is on. hiding is per tab and never
 // inherited from another tab, so putting a box away here leaves every other tab
 // exactly as it was
-function toggleRegionHidden(id){
+function toggleRegionHidden(id: string){
   const key = "hide." + activeOwner + "." + id;
   const show = "show." + activeOwner + "." + id;
   if (regionHidden(activeOwner, id)){
@@ -10166,9 +10166,9 @@ function toggleRegionHidden(id){
   }
   applySavedLayout();
 }
-const HANDLE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize",
+const HANDLE_CURSOR: Record<string, string> = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize",
   sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
-function setEditMode(on){
+function setEditMode(on: boolean){
   if (!FOCUS) return;
   if (on && !onBoardPage()) return;   // no board on this page, nothing to arrange
   if (on && document.body.classList.contains("newlayout")) return;   // it places its own boxes
@@ -10195,16 +10195,16 @@ function setEditMode(on){
 // covers the board
 const updates = updateView(document.body, {
   ask: () => fetch("/update", { cache: "no-store", signal: AbortSignal.timeout(2000) })
-    .then(r => (r.ok ? r.json() : null)).catch(() => null),
+    .then(r => (r.ok ? r.json() : null)).catch<null>(() => null),
   // a 409 is an update another window started: this one shows it too
   start: () => fetch("/update", { method: "POST" })
     .then(r => r.json().then(answer => ({ ...answer, ok: r.ok || r.status === 409 })))
     .then(answer => (answer.ok ? answer : { ok: false, error: "The board could not start the update." }))
-    .catch(() => null),
+    .catch<null>(() => null),
   later: () => fetch("/update/later", { method: "POST" }).catch(() => {}),
   reload: () => location.reload(),
 });
-function updateWatch(state){
+function updateWatch(state: BoardReading){
   updates.see(state.update, !!state.onboarding || !!onboard.frame);
 }
 
@@ -10251,7 +10251,7 @@ function updateWatch(state){
   const profileFields = { name: document.getElementById<HTMLInputElement>("setname"), email: document.getElementById<HTMLInputElement>("setemail"),
                           work: document.getElementById<HTMLInputElement>("setwork") };
   const timeZone = document.getElementById("settz");
-  let profileKept = null;
+  let profileKept: ProfileAnswer | null = null;
   // the picture in Profile: one of the twelve drawings in card-logic.js
   // (SETTINGS_PICTURES), by the number the board keeps with the profile (picture
   // in GET /profile, drawn once by the board and never changed). it is only
@@ -10273,13 +10273,13 @@ function updateWatch(state){
   });
   const profileFilled = () => profileFields.name.value.trim() !== "" &&
     /^\S+@\S+\.\S+$/.test(profileFields.email.value.trim());
-  const showProfile = (p, only?) => {
+  const showProfile = (p: ProfileAnswer, only?: HTMLInputElement) => {
     if (!p) return;
     profileKept = p;
     feedback.setReady(!!(p.name && p.email));
     if (SETTINGS_PICTURES[p.picture]) picture.innerHTML = SETTINGS_PICTURES[p.picture];   // a null one leaves what shows
     for (const [key, input] of Object.entries(profileFields))
-      if (!only || input === only) input.value = p[key] || "";
+      if (!only || input === only) input.value = p[key as keyof typeof profileFields] || "";
     timeZone.textContent = settingsZoneWords(p.timeZone);
   };
   const readProfile = () => fetch("/profile").then(r => r.ok ? r.json() : null)
@@ -10287,9 +10287,9 @@ function updateWatch(state){
   const hereZone = () => {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (err) { return null; }
   };
-  const saveProfile = (change, only) =>
+  const saveProfile = (change: Record<string, string | boolean>, only: HTMLInputElement) =>
     fetch("/profile", { method: "POST", body: JSON.stringify({ ...change, timeZone: hereZone() }) })
-      .then(r => r.ok ? r.json() : null, () => null)
+      .then<ProfileAnswer | null, null>(r => r.ok ? r.json() : null, () => null)
       .then(p => showProfile(p || profileKept, only));
   for (const [key, input] of Object.entries(profileFields)){
     input.addEventListener("change", () => {
@@ -10308,15 +10308,15 @@ function updateWatch(state){
   const BIN_RESTORE_ICON = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" ' +
     'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M9 14 4.5 9.5 9 5"/><path d="M4.5 9.5H15a5 5 0 0 1 0 10h-3"/></svg>';
-  const binAgo = ts => {
+  const binAgo: (ts: number) => string = ts => {
     const s = Math.max(0, Date.now() / 1000 - ts);
-    const say = (n, unit) => n + " " + unit + (n === 1 ? "" : "s") + " ago";
+    const say = (n: number, unit: string) => n + " " + unit + (n === 1 ? "" : "s") + " ago";
     if (s < 60) return "just now";
     if (s < 3600) return say(Math.floor(s / 60), "minute");
     if (s < 86400) return say(Math.floor(s / 3600), "hour");
     return say(Math.floor(s / 86400), "day");
   };
-  const showBin = cards => {
+  const showBin: (cards: { id: string; title: string; owner: string; ts: number }[]) => void = cards => {
     binList.textContent = "";
     if (!cards.length){
       const row = h("div", "setrow binrow");
@@ -10350,7 +10350,7 @@ function updateWatch(state){
   // the bug in the bar opens the same box on a sheet of its own (feedbackOverlay
   // in card-logic.js). built after the settings page, which takes the box's row
   // into Improvements; Settings takes the row back whenever it opens
-  let feedbackSheet = null;
+  let feedbackSheet: ReturnType<typeof feedbackOverlay> | null = null;
   const view = settingsOverlay(document.body, document.getElementById("setsrc"), {
     onOpen(){
       if (feedbackSheet){ feedbackSheet.close(); feedbackSheet.seat(); }
@@ -10488,7 +10488,7 @@ function trackHandles(){
   }
   handleRaf = requestAnimationFrame(trackHandles);
 }
-function beginSize(e, el, dir){
+function beginSize(e: PointerEvent, el: Element, dir: string){
   if (!editMode || e.button !== 0) return;
   e.preventDefault();   // keeps the grab from focusing or selecting anything
   e.stopPropagation();
@@ -10614,13 +10614,13 @@ document.getElementById("taskstatus").addEventListener("click", () => {
 // load that failed is tried afresh on the next press. while the sheet is up
 // the board's keys are quiet, as under Settings, and a card picked on it is
 // shown here (openLinkedCard)
-let graphLoad = null;
+let graphLoad: Promise<boolean> | null = null;
 function graphBundle(){
   if (globalThis.LinkGraph && document.getElementById<HTMLLinkElement>("graphsheet")?.sheet) return Promise.resolve(true);
   if (graphLoad) return graphLoad;
-  graphLoad = new Promise(res => {
+  graphLoad = new Promise<boolean>(res => {
     let left = 3, good = true;
-    const done = ok => {
+    const done: (ok: boolean) => void = ok => {
       good = good && ok;
       if (--left) return;
       if (!good || !globalThis.LinkGraph) graphLoad = null;
@@ -10637,7 +10637,7 @@ function graphBundle(){
       sheet.addEventListener("load", () => done(true), { once: true });
       sheet.addEventListener("error", () => { sheet.remove(); done(false); }, { once: true });
     }
-    const script = (src, ready) => new Promise(ok => {
+    const script = (src: string, ready: () => boolean) => new Promise<boolean>(ok => {
       if (ready()){ ok(true); return; }
       const s = document.createElement("script");
       s.src = src;
@@ -10657,7 +10657,7 @@ function graphBundle(){
 // section of the ticket list it stands in, and the card itself, selected. a
 // project's own window shows its own cards only, so a card of another lane
 // answers false and the sheet stays up
-function openLinkedCard(id){
+function openLinkedCard(id: string){
   const b = lastState?.boxes.find(x => x.id === id);
   if (!b || !els[id] || !validActiveOwnerIds.has(b.owner) || (LOCKED && b.owner !== LOCKED)) return false;
   if (tabClosed(b.owner)) reopenTab(b.owner);
@@ -10725,11 +10725,11 @@ const searchPanel = document.getElementById("searchpanel");
 const searchField = document.getElementById<HTMLInputElement>("searchq");
 const searchList = document.getElementById("searchlist");
 let searchOpen = false;
-let searchDrawn = null;   // the answer the list was last built from
+let searchDrawn: Pick<CardSearchState, "rows" | "phase" | "note"> | null = null;   // the answer the list was last built from
 // what held the focus before the search opened, which Escape gives it back to,
 // as Spotlight goes back to where you were. a press on the magnifier is heard
 // before it moves the focus onto the magnifier, and counts for a moment
-let searchBack = null, searchPress = null;
+let searchBack: Element | null = null, searchPress: { el: Element; at: number } | null = null;
 document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
   if (!searchOpen && searchBtn.contains(e.target)) searchPress = { el: document.activeElement, at: Date.now() };
 }, true);
@@ -10744,7 +10744,7 @@ const boardSearch = cardSearch({
   changed: () => drawSearch(),
 });
 // the runs of a title or a snippet, the matched words in a mark of their own
-function searchRuns(el, pieces){
+function searchRuns(el: HTMLElement, pieces: { text: string; mark: boolean }[]){
   for (const p of pieces) el.appendChild(p.mark ? h("mark", null, p.text) : document.createTextNode(p.text));
   return el;
 }
@@ -10757,7 +10757,7 @@ function drawSearch(){
     searchDrawn = { rows: s.rows, phase: s.phase, note: s.note };
     searchList.textContent = "";
     searchList.scrollTop = 0;
-    const note = text => searchList.appendChild(h("div", "snote", text));
+    const note: (text: string) => HTMLElement = text => searchList.appendChild(h("div", "snote", text));
     if (s.phase === "empty") note("Card titles and everything in them, " + (LOCKED ? "in this project" : "in every project"));
     else if (s.phase === "trouble") note(s.note);
     else if (s.phase === "none") note("No cards match “" + s.q.trim() + "”");
@@ -10826,7 +10826,7 @@ function closeSearch(back = true){
 // it was closed, and the home page left for it), with its section on show in
 // the ticket list, and then selected, and so read. a card the board no longer
 // holds, or one in another project from a project's own window, opens nothing
-function openFound(r){
+function openFound(r: SearchHit | null){
   closeSearch(false);
   const b = r && lastState?.boxes.find(x => x.id === r.card);
   if (!b || !validActiveOwnerIds.has(b.owner) || (LOCKED && b.owner !== LOCKED)) return;
@@ -10910,7 +10910,7 @@ addEventListener("keydown", e => {
   // would stand over the box. so a caret in the title or the typing box under
   // it is not drawn then, and is drawn where it is again once the box is down;
   // the keys and the field's caret and selection are left as they are
-  const underBox = el => document.body.classList.contains("mbup") &&
+  const underBox: (el: Element) => boolean = el => document.body.classList.contains("mbup") &&
     !!el.closest("#stage") && !(MB.el && MB.el.contains(el));
   // the mirror clones the focused field's text layout so a marker span can
   // stand where the caret is; it stays invisible and out of the layout
@@ -10922,9 +10922,9 @@ addEventListener("keydown", e => {
   // itself (a zero size inline block sits exactly on the text baseline), so
   // it matches the caret rects the layout engine reports. fbA and fbD are the
   // font's full cell above and below the baseline, from canvas TextMetrics
-  const mcache = new Map();
+  const mcache = new Map<string, FontMetrics>();
   const mctx = document.createElement("canvas").getContext("2d");
-  function fmetrics(cs){
+  function fmetrics(cs: CSSStyleDeclaration): FontMetrics{
     const key = cs.fontStyle + "|" + cs.fontWeight + "|" + cs.fontSize + "|" + cs.fontFamily;
     let m = mcache.get(key);
     if (m) return m;
@@ -10958,7 +10958,7 @@ addEventListener("keydown", e => {
   // rather than written down, so one line covers a lane held open at all times
   // by scrollbar-gutter, a bar that shows up only once the words overflow, and
   // a field that has no bar at all
-  function gutterWidth(el, cs){
+  function gutterWidth(el: HTMLElement, cs: CSSStyleDeclaration){
     const g = el.offsetWidth - el.clientWidth
             - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
     return g > 0 ? g : 0;
@@ -10969,7 +10969,7 @@ addEventListener("keydown", e => {
   // across a wrap boundary: a whole trailing word then lands on the next line
   // in the mirror even though it still fits in the textarea. Keep layout's
   // fractional width and add the box edges when width names the content box.
-  function fieldBoxWidth(el, cs){
+  function fieldBoxWidth(el: HTMLElement, cs: CSSStyleDeclaration){
     let width = parseFloat(cs.width);
     if (!Number.isFinite(width) || width <= 0) return el.offsetWidth;
     if (cs.boxSizing !== "border-box"){
@@ -10984,21 +10984,21 @@ addEventListener("keydown", e => {
   // flag or ZWJ emoji. Older browsers fall back to a complete code point plus
   // the common extenders and joins. Rare newer cluster rules may therefore use
   // one code point's advance there, but never half of a UTF-16 surrogate.
-  let graphemeSegmenter = null;
+  let graphemeSegmenter: Intl.Segmenter | null = null;
   try {
     if (Intl && Intl.Segmenter)
       graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   } catch (e) {}
   let markRe = null;
   try { markRe = new RegExp("\\p{Mark}", "u"); } catch (e) {}
-  const cpSize = cp => cp > 0xFFFF ? 2 : 1;
-  const isExtend = cp =>
+  const cpSize: (cp: number) => number = cp => cp > 0xFFFF ? 2 : 1;
+  const isExtend: (cp: number) => boolean = cp =>
     (markRe && markRe.test(String.fromCodePoint(cp))) ||
     (cp >= 0xFE00 && cp <= 0xFE0F) ||
     (cp >= 0xE0100 && cp <= 0xE01EF) ||
     (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
     (cp >= 0xE0020 && cp <= 0xE007F);
-  function firstGrapheme(text){
+  function firstGrapheme(text: string){
     if (!text) return "";
     if (graphemeSegmenter){
       const first = graphemeSegmenter.segment(text)[Symbol.iterator]().next();
@@ -11028,7 +11028,7 @@ addEventListener("keydown", e => {
     return text.slice(0, end);
   }
 
-  function graphemeAt(text, at){
+  function graphemeAt(text: string, at: number){
     if (at < 0 || at >= text.length) return "";
     if (graphemeSegmenter){
       const segments = graphemeSegmenter.segment(text);
@@ -11066,7 +11066,7 @@ addEventListener("keydown", e => {
     return firstGrapheme(text.slice(at));
   }
 
-  function rangeAdvance(rg, line?){
+  function rangeAdvance(rg: Range, line?: DOMRect){
     const rects = Array.from<DOMRect>(rg.getClientRects())
       .filter(r => r.width > 0 && r.height > 0);
     if (rects.length !== 1) return null;
@@ -11079,7 +11079,7 @@ addEventListener("keydown", e => {
   // Read the advance from a DOM Range in the actual laid-out text. This keeps
   // font fallback, kerning, variable-font axes, letter spacing, zoom and tab
   // stops in the browser's hands instead of duplicating them in a width table.
-  function textAdvance(node, from, text){
+  function textAdvance(node: Node, from: number, text: string){
     if (!node || !text || /[\r\n]/.test(text)) return null;
     try {
       const rg = document.createRange();
@@ -11089,8 +11089,8 @@ addEventListener("keydown", e => {
     } catch (e) { return null; }
   }
 
-  function textPoint(root, offset){
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  function textPoint(root: Node, offset: number){
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT) as TextWalker;
     let node;
     while ((node = walk.nextNode())){
       if (offset <= node.data.length) return { node, offset };
@@ -11099,7 +11099,7 @@ addEventListener("keydown", e => {
     return null;
   }
 
-  function editableAdvance(root, caret, line){
+  function editableAdvance(root: Node, caret: Range, line: DOMRect){
     if (!root.contains(caret.startContainer) && caret.startContainer !== root) return null;
     try {
       const before = document.createRange();
@@ -11117,7 +11117,7 @@ addEventListener("keydown", e => {
     } catch (e) { return null; }
   }
 
-  function generatedText(content){
+  function generatedText(content: string){
     if (!content || content === "none" || content === "normal") return "";
     try { return JSON.parse(content); } catch (e) {}
     const quote = content[0];
@@ -11129,7 +11129,7 @@ addEventListener("keydown", e => {
   // range cannot lend editableAdvance its first character. Lay out that one
   // generated grapheme with the pseudo-element's own computed font and use the
   // same rendered advance a real first character would provide.
-  function generatedFirstAdvance(el, scaleX){
+  function generatedFirstAdvance(el: Element, scaleX: number){
     const pcs = getComputedStyle(el, "::before");
     const grapheme = firstGrapheme(generatedText(pcs.content));
     if (!grapheme) return null;
@@ -11137,7 +11137,7 @@ addEventListener("keydown", e => {
     for (const p of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch",
                      "fontVariant", "fontKerning", "fontFeatureSettings",
                      "fontVariationSettings", "fontOpticalSizing", "letterSpacing",
-                     "wordSpacing", "textTransform"])
+                     "wordSpacing", "textTransform"] as const)
       probe.style[p] = pcs[p];
     probe.style.cssText += ";position:fixed;left:-9999px;top:0;visibility:hidden;white-space:pre";
     probe.textContent = grapheme;
@@ -11149,17 +11149,17 @@ addEventListener("keydown", e => {
     return Number.isFinite(width) && width > 0 ? width * scaleX : null;
   }
 
-  let cur = null, isField = false;
-  const trackable = el => {
+  let cur: CaretField | null = null, isField = false;
+  const trackable: (el: CaretField) => CaretField | null = el => {
     if (!el || el.nodeType !== 1) return null;
     if (el.tagName === "TEXTAREA") return el;
     if (el.tagName === "INPUT") return (el.type === "text" || el.type === "search") ? el : null;
-    return el.closest("[contenteditable]");
+    return el.closest<HTMLElement>("[contenteditable]");
   };
 
   // textarea and input path: rebuild the mirror with the field's font, box
   // and wrap rules, text up to the caret, then read the marker's spot
-  function fieldCaret(el){
+  function fieldCaret(el: CaretField){
     if (el.selectionStart == null) return null;
     const cs = getComputedStyle(el);
     const r = el.getBoundingClientRect();
@@ -11168,7 +11168,7 @@ addEventListener("keydown", e => {
                      "fontOpticalSizing","lineHeight","letterSpacing","wordSpacing",
                      "textTransform","textIndent","textAlign","direction","tabSize",
                      "paddingTop","paddingRight","paddingBottom","paddingLeft",
-                     "borderTopWidth","borderRightWidth","borderBottomWidth","borderLeftWidth"])
+                     "borderTopWidth","borderRightWidth","borderBottomWidth","borderLeftWidth"] as const)
       mirror.style[p] = cs[p];
     mirror.style.borderStyle = "solid";
     mirror.style.borderColor = "transparent";
@@ -11252,7 +11252,7 @@ addEventListener("keydown", e => {
   // can map either edge of that box, but an insertion point inside several
   // spaces has no glyph box of its own. spread those real document positions
   // across the box, and borrow only the row from a full-height edge
-  function cmListSpaceCaret(view, pos){
+  function cmListSpaceCaret(view: import("@codemirror/view").EditorView, pos: number){
     let at, node, holder, from, to;
     try {
       at = view.domAtPos(pos);
@@ -11296,7 +11296,7 @@ addEventListener("keydown", e => {
   }
 
   const cmInlineMarks = new Set(["EmphasisMark", "StrikethroughMark", "CodeMark"]);
-  function cmInlineMarkNode(view, pos){
+  function cmInlineMarkNode(view: import("@codemirror/view").EditorView, pos: number){
     try {
       const tree = window.CM6.syntaxTree(view.state);
       for (const side of [-1, 1] as const){
@@ -11308,13 +11308,13 @@ addEventListener("keydown", e => {
     return null;
   }
 
-  function cmInlineMarkAt(view, pos){
+  function cmInlineMarkAt(view: import("@codemirror/view").EditorView, pos: number){
     return !!cmInlineMarkNode(view, pos);
   }
 
-  const cmRectHeight = rect => rect && rect.bottom > rect.top
+  const cmRectHeight: (rect: import("@codemirror/view").Rect | null) => number = rect => rect && rect.bottom > rect.top
     ? rect.bottom - rect.top : 0;
-  function cmRowsOverlap(a, b){
+  function cmRowsOverlap(a: import("@codemirror/view").Rect | null, b: import("@codemirror/view").Rect | null){
     if (!cmRectHeight(a) || !cmRectHeight(b)) return false;
     const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
     return overlap > Math.min(cmRectHeight(a), cmRectHeight(b)) * 0.5;
@@ -11325,7 +11325,7 @@ addEventListener("keydown", e => {
   // that top makes it visibly dip even though the line never moved. Find the
   // body-height endpoint outside this exact mark on the already-selected row.
   // Row and horizontal affinity remain owned by CodeMirror's selected rect.
-  function cmInlineBodyTop(view, pos, selected, bodyHeight){
+  function cmInlineBodyTop(view: import("@codemirror/view").EditorView, pos: number, selected: import("@codemirror/view").Rect, bodyHeight: number){
     const mark = cmInlineMarkNode(view, pos);
     if (!mark || !cmRectHeight(selected)) return selected && selected.top;
     const candidates = [
@@ -11346,7 +11346,7 @@ addEventListener("keydown", e => {
   // CodeMirror selected. In RTL that start is the range's right edge, so the
   // block extends left. At a distinct bidi or wrap affinity, the selected x
   // does not match that edge and the caller deliberately keeps a bounded cell.
-  function cmGraphemeRect(view, pos, grapheme, selected, logical, tolerance){
+  function cmGraphemeRect(view: import("@codemirror/view").EditorView, pos: number, grapheme: string, selected: import("@codemirror/view").Rect, logical: import("@codemirror/view").Rect, tolerance: number){
     if (!grapheme || /[\r\n]/.test(grapheme) ||
         !cmRectHeight(selected) || !cmRectHeight(logical) ||
         !cmRowsOverlap(selected, logical)) return null;
@@ -11374,7 +11374,7 @@ addEventListener("keydown", e => {
   // the same row use its + side regardless of arrow direction. Association
   // still owns a real wrap boundary, and horizontally separated bidi sites:
   // those are different visual caret positions rather than one styled seam.
-  function cmInlineGraphemeSide(view, pos, before, after, localGap){
+  function cmInlineGraphemeSide(view: import("@codemirror/view").EditorView, pos: number, before: import("@codemirror/view").Rect, after: import("@codemirror/view").Rect, localGap: number){
     if (!cmInlineMarkAt(view, pos) || !before || !after ||
         before.bottom <= before.top || after.bottom <= after.top) return 0;
     const overlap = Math.min(before.bottom, after.bottom) -
@@ -11389,7 +11389,7 @@ addEventListener("keydown", e => {
   // editor's view for the field, so the block reads the same coordinates the
   // file navigator does rather than a browser range that forgets which side of
   // a soft wrap the caret belongs on
-  function composerView(el){
+  function composerView(el: Element){
     if (!el || !el.closest) return null;
     const shell = el.closest(".cffield");
     if (!shell) return null;
@@ -11407,7 +11407,7 @@ addEventListener("keydown", e => {
   // line start; the opposite side covers a zero-size decoration on the preferred
   // side. the file navigator and each formatted composer are the same kind of
   // editor, so both come through here with their own view.
-  function cmCaret(view, el, m, fs, scaleX, clip){
+  function cmCaret(view: import("@codemirror/view").EditorView, el: HTMLElement, m: FontMetrics, fs: number, scaleX: number, clip: { left: number; top: number; right: number; bottom: number }){
     const main = view.state.selection.main;
     if (!main.empty) return null;
     const pos = main.head, line = view.state.doc.lineAt(pos);
@@ -11442,7 +11442,7 @@ addEventListener("keydown", e => {
 
   // contenteditable path: codemirror maps its own decorated document first;
   // every other editable uses the browser's collapsed range directly
-  function ceCaret(el){
+  function ceCaret(el: HTMLElement){
     const cs = getComputedStyle(el);
     const fs = parseFloat(cs.fontSize);
     const m = fmetrics(cs);
@@ -11457,7 +11457,7 @@ addEventListener("keydown", e => {
     // panel and the typing row lay over its foot, and by the scroller of the
     // response piped out beside a long reply while it stands in that (pipeEnter)
     const pane = el.closest(".cm-scroller, .replyview, #pipebox .mbbody") || el;
-    let clip = pane.getBoundingClientRect();
+    let clip: { left: number; top: number; right: number; bottom: number } = pane.getBoundingClientRect();
     if (pane.classList.contains("replyview")){
       const band = (parseFloat(getComputedStyle(pane).getPropertyValue("--boxband")) || 0) * scaleX;
       clip = { left: clip.left, top: clip.top, right: clip.right, bottom: clip.bottom - band };
@@ -11608,7 +11608,7 @@ addEventListener("keydown", e => {
   const queue = () => { if (!raf) raf = requestAnimationFrame(place); };
   queueFatCaret = queue;
 
-  document.addEventListener("focusin", e => {
+  document.addEventListener<"focusin", Targeted<FocusEvent, CaretField>>("focusin", e => {
     const el = trackable(e.target);
     if (cur && cur !== el) cur.classList.remove("fc-hide");
     cur = el;
@@ -11667,7 +11667,7 @@ applySavedLayout();
 // the next one catches up; a refresh asked for by a send or a click still goes
 // at once
 let deskTicker = 0;
-function deskTimed(on){
+function deskTimed(on: boolean){
   if (on && !deskTicker) deskTicker = setInterval(() => { if (!cardsMoving()) poll(true); }, 1200);
   else if (!on && deskTicker){ clearInterval(deskTicker); deskTicker = 0; }
 }
@@ -11719,7 +11719,7 @@ if ("serviceWorker" in navigator){
 // never its layout. Both pages stay mounted, including every unsaved Mac panel.
 {
   const view = MacPhoneView;
-  const adapter = {
+  const adapter: PhoneViewAdapter = {
     capture: () => ({ owner: activeOwner, id: selectedId, browsing, home: homeOpen,
       rev: lastState?.rev, view: curView(), lastSel: { ...lastSel },
       drafts: view.readDrafts(els) }),
@@ -11758,7 +11758,7 @@ if ("serviceWorker" in navigator){
 // ---- the Mac page's browser shortcuts ------------------------------------------
 // Find and reload stay Chrome's. The card/editor commands and native window/OS
 // controls keep their existing paths; only the listed page defaults are held.
-function chromeShortcutBlocked(e){
+function chromeShortcutBlocked(e: KeyboardEvent){
   if (e.isComposing) return false;
   const key = cardCommandKey(e);
   if (e.ctrlKey) return e.metaKey && !e.altKey && !e.shiftKey && key === "p";
@@ -11769,14 +11769,14 @@ function chromeShortcutBlocked(e){
   if (key === "arrowleft" || key === "arrowright"){
     // Command+arrows remain line/caret movement in either editor and native
     // fields. A text node inside a decorated editor is part of that editor.
-    const editing = e.composedPath().some(node => node.isContentEditable ||
+    const editing = e.composedPath().some<EventTarget & Partial<HTMLElement>>(node => node.isContentEditable ||
       node.matches?.("input, textarea, [role='textbox'], .cm-editor"));
     return !editing;
   }
   return ["s", "p", "e", ".", "+", "=", "-", "0", "[", "]", "y", ","].includes(key);
 }
 
-function installChromeShortcutGuard(targetWindow = window){
+function installChromeShortcutGuard(targetWindow: Window = window){
   if (!/^Mac/.test(navigator.platform) && navigator.userAgentData?.platform !== "macOS") return;
   targetWindow.addEventListener("keydown", e => {
     if (e.defaultPrevented || !e.cancelable || !chromeShortcutBlocked(e)) return;
@@ -11798,8 +11798,8 @@ function installChromeShortcutGuard(targetWindow = window){
     // A window-only listener would miss titles/settings that stop propagation.
     // These temporary observers run after the existing handlers at each node,
     // canceling only where propagation ends, never swallowing an app handler.
-    const afterCapture = event => { if (event === e && e.cancelBubble) cancel(); };
-    const afterBubble = event => {
+    const afterCapture: (event: Event) => void = event => { if (event === e && e.cancelBubble) cancel(); };
+    const afterBubble: (event: Event) => void = event => {
       if (event === e && (e.cancelBubble || event.currentTarget === targetWindow || !e.bubbles)) cancel();
     };
     for (const node of path){
@@ -11813,7 +11813,7 @@ function installChromeShortcutGuard(targetWindow = window){
 }
 installChromeShortcutGuard();
 
-function installMacZoomGuard(targetWindow = window){
+function installMacZoomGuard(targetWindow: Window = window){
   if (!/^Mac/.test(navigator.platform) && navigator.userAgentData?.platform !== "macOS") return;
   // Chrome reports both trackpad pinch and Control+scroll as Control+wheel.
   // Keep propagation so the carousel, chart and editor still hear the wheel.

@@ -74,7 +74,7 @@ function phoneMagicCard(){
 // already on is left as it is: the box wearing it is fitted whenever what it
 // holds or its room changes, and as it comes on show (fitList), so a pull
 // from its edge starts with nothing measured
-function drawerFace(box){
+function drawerFace(box: boolean){
   if (tickets.classList.contains("live") || tickets.classList.contains("open")) return;
   if (tickets.classList.contains("boxface") === box) return;
   tickets.classList.toggle("boxface", box);
@@ -101,7 +101,7 @@ function phoneMagicOff(){
 // the card on show's box: drawn at once if the page already has it, and
 // otherwise when it and its picture are in. another card's box is cleared
 // first; a new revision of the same card's leaves the last one shown meanwhile
-function phoneMagicLoad(id, rev){
+function phoneMagicLoad(id: string, rev: number){
   const asked = ++PB.asked;
   if (PB.id !== id){ phoneMagicSmall(); PB.view.clear(); phoneMagicShows(null); PB.drawn = false; }
   PB.id = id; PB.rev = rev;
@@ -115,7 +115,7 @@ function phoneMagicLoad(id, rev){
     phoneMagicDraw(have);
   });
 }
-function phoneMagicDraw(have){
+function phoneMagicDraw(have: MagicFetch){
   PB.view.draw(have.box, have.seen);
   phoneMagicShows(have.seen);
   PB.drawn = true;
@@ -125,13 +125,13 @@ function phoneMagicDraw(have){
 // picture fetched and decoded before the box counts as in. a newer revision
 // than the one asked for is kept as itself. a fetch that comes back for a
 // card let go meanwhile is let go too
-function phoneMagicFetch(id, rev){
+function phoneMagicFetch(id: string, rev: number){
   const have = PB.bodies.get(id);
   if (have && (have.asked === rev || have.rev === rev)) return have.wait;
   if (have) phoneMagicForget(have);
   const ask: MagicFetch = { asked: rev, rev, box: null, seen: null };
   ask.wait = fetch("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" })
-    .then(r => r.ok ? r.json() : null).catch(() => null).then(async box => {
+    .then<MagicBody | null>(r => r.ok ? r.json() : null).catch((): null => null).then(async box => {
       if (PB.bodies.get(id) !== ask) return null;
       if (!box){ PB.bodies.delete(id); return null; }
       const seen = box.kind === "image" && box.src ? await phoneMagicPicture(box.src) : null;
@@ -146,18 +146,18 @@ function phoneMagicFetch(id, rev){
 // at once (the view's seen). from its own address, which the server sandboxes;
 // a blob: copy is this origin's. one that will not load is left to the view,
 // which loads it itself as it always did
-async function phoneMagicPicture(src): Promise<MagicPicture | null>{
+async function phoneMagicPicture(src: string): Promise<MagicPicture | null>{
   const img = new Image();
-  const loaded = await new Promise(done => { img.onload = () => done(true); img.onerror = () => done(false); img.src = src; });
+  const loaded = await new Promise<boolean>(done => { img.onload = () => done(true); img.onerror = () => done(false); img.src = src; });
   if (!loaded) return null;
   await img.decode().catch(() => {});
   return { src, natural: [img.naturalWidth, img.naturalHeight], img };
 }
 // a picture let go, and the one the box shows (PB.seen), held while it shows
-function phoneMagicForget(have){
+function phoneMagicForget(have: MagicFetch){
   have.seen = null;
 }
-function phoneMagicShows(seen){
+function phoneMagicShows(seen: MagicPicture | null){
   PB.seen = seen;
 }
 // as the page builds its cards (reachCards): the open box of each card it
@@ -169,7 +169,7 @@ function phoneMagicShows(seen){
 function phoneMagicAhead(){
   if (!lastState) return;
   const { build, keep } = nearbyCards();
-  const open = id => {
+  const open: (id: string) => PhoneBox | null = id => {
     const b = lastState.boxes.find(x => x.id === id);
     return b && b.owner === activeOwner && !b.done && b.magic && b.magic.open ? b : null;
   };
@@ -239,12 +239,12 @@ addEventListener("resize", () => phoneMagicFit());
 // each at the fraction of a pixel it is drawn at, so the picture meets the
 // edges and the bar's line with none of the box's white between on the sides
 // its shape reaches. none while the box is put away, with no bar to read
-function phoneMagicFrame(want){
+function phoneMagicFrame(want: MagicWant | null){
   const natural = PB.view.natural;
   if (!want || !(want.width > 0) || !natural) return null;
   const bar = parseFloat(getComputedStyle(PB.view.bar).height);
   if (!(bar > 0)) return null;
-  const box = getComputedStyle(PB.el), body = getComputedStyle(PB.view.body), px = (s, name) => parseFloat(s[name]) || 0;
+  const box = getComputedStyle(PB.el), body = getComputedStyle(PB.view.body), px = (s: CSSStyleDeclaration, name: StyleWords) => parseFloat(s[name]) || 0;
   const down = px(box, "borderTopWidth") + px(box, "borderBottomWidth") + px(body, "marginTop") + px(body, "marginBottom");
   return { across: px(box, "borderLeftWidth") + px(box, "borderRightWidth"),
     want: { width: natural[0], height: natural[1], head: bar + down } };
@@ -271,7 +271,7 @@ function phoneMagicFoot(){
 // screen (.full). the drawer stays out behind them, its pulls held off
 // (below). from: what held the focus as it was asked for, which has it
 // again as the box goes back
-let phoneSafe = null;
+let phoneSafe: HTMLDivElement | null = null;
 function phoneMagicSafe(){
   if (!phoneSafe){
     phoneSafe = document.createElement("div");
@@ -305,7 +305,7 @@ function phoneMagicPlaceBig(){
 // as it stands landed (.full), and nothing moves as it lands
 const PB_HOME = { left: "0px" };
 function phoneMagicTravel(){
-  const { safe, edge } = phoneMagicSafe(), big = n => parseFloat(PB.el.style.getPropertyValue("--mb-big-" + n)) || 0;
+  const { safe, edge } = phoneMagicSafe(), big: (n: string) => number = n => parseFloat(PB.el.style.getPropertyValue("--mb-big-" + n)) || 0;
   return { box: { left: -edge + "px", top: -edge + "px", width: innerWidth + 2 * edge + "px", height: innerHeight + 2 * edge + "px",
       borderRadius: "0px", borderColor: "transparent",
       paddingTop: PB.view.body.matches('[data-kind="image"], .alone') ? "0px" : safe.top + "px", paddingBottom: big("b") + "px" },
@@ -348,7 +348,7 @@ function phoneMagicShade(){
 const PB_BIG_MS = CARD_PICTURE_MS, PB_BIG_EASE = CARD_PICTURE_EASE, PB_FADE_MS = 160;
 const phoneMagicTime = (part = 1) => cardPictureStill(window) ? { duration: PB_FADE_MS, easing: "ease" }
   : { duration: PB_BIG_MS * part, easing: PB_BIG_EASE };
-function phoneMagicMove(from){
+function phoneMagicMove(from: PhoneMagicFrame | null){
   const s = PB.el.style;
   if (s.visibility === "hidden") return;
   if (cardPictureStill(window)){ PB.el.animate([{ opacity: 0 }, { opacity: 1 }], phoneMagicTime()); return; }
@@ -405,7 +405,7 @@ function phoneMagicMoveStop(){
   if (!PB.view.big) phoneMagicLand();
   return at;
 }
-function phoneMagicBig(from){
+function phoneMagicBig(from: Element | null){
   if (PB.view.big || !PB.drawn || typeof PB.el.showPopover !== "function") return;
   const was = phoneMagicMoveStop();
   PB.foot = PB.el.offsetHeight;
@@ -431,7 +431,7 @@ function phoneMagicBig(from){
 // box going put it back at once, and land it at once if it is still on its
 // way. the focus goes back to what held it as the box was expanded, unless it
 // has been put somewhere else on the page meanwhile
-function phoneMagicSmall(glide?){
+function phoneMagicSmall(glide?: boolean){
   if (!PB.view.big){ if (!glide && PB.move) phoneMagicMoveStop(); return; }
   const was = phoneMagicMoveStop();
   PB.view.expand(false);
@@ -488,7 +488,7 @@ function phoneMagicClose(){
 // left too, so it never comes out tall and blank, and the pull holds the box
 // to come out once it is (edgeDip). a touch anywhere but the right edge lets a
 // held box go
-for (const type of ["touchstart", "mousedown"] as const) addEventListener<"touchstart" | "mousedown", PressEvent>(type, e => {
+for (const type of ["touchstart", "mousedown"] as const) addEventListener<"touchstart" | "mousedown", Targeted<PressEvent, MaybeElement>>(type, e => {
   const at = e.touches ? e.touches[0] : e;
   if (!at || (type === "mousedown" && e.button !== 0)) return;
   if (at.clientX < innerWidth - MAGIC_EDGE) PB.held = false;
@@ -504,12 +504,12 @@ for (const type of ["touchstart", "mousedown"] as const) addEventListener<"touch
 // menu out, and the left edge's pull dip nothing. the mouse follows the same
 // rule, and the mouse events a touch leaves behind are let be. the same swipe
 // on a card whose box is not ready yet dips nothing and holds the box instead
-let edgeDip = null, edgeDipUntil = -Infinity;
-const edgeDipBegin = (at, e) => {
+let edgeDip: { x: number; y: number } | null = null, edgeDipUntil = -Infinity;
+const edgeDipBegin = (at: Touch | MouseEvent, e: Targeted<PressEvent, MaybeElement>) => {
   edgeDip = at.clientX >= innerWidth - MAGIC_EDGE && !homeOpen && shownId && !phoneMagicReady()
     && !menuOut() && !e.target?.closest?.(".bottombar") ? { x: at.clientX, y: at.clientY } : null;
 };
-const edgeDipMove = at => {
+const edgeDipMove: (at: Touch | MouseEvent) => void = at => {
   if (!edgeDip) return;
   const dx = edgeDip.x - at.clientX, dy = Math.abs(at.clientY - edgeDip.y);
   if (dx >= 6 && dx > dy){
@@ -537,7 +537,7 @@ addEventListener("mouseup", () => { edgeDip = null; }, { passive: true });
 // out once it is (phoneMagicHeld, which comes through here with no key), and
 // the period again lets it go
 let drawerSwap = 0;
-function drawerKey(e, box){
+function drawerKey(e: KeyboardEvent | null, box: boolean){
   if (e) e.preventDefault();
   phoneMagicSmall();
   if (box && !phoneMagicCard()){ cardNudge(); return; }
@@ -590,7 +590,7 @@ cardPane.addEventListener("animationend", e => { if (e.animationName === "cardnu
 // face changes where it stands
 const DRAWER_SWAP_LEFT = .02;   // share of the leaving face's travel left when it is cut
 const DRAWER_SWAP_STEP = 8;     // ms between the keyframes each part is played through
-function drawerSwapFace(box, swap){
+function drawerSwapFace(box: boolean, swap: number){
   const listFace = [document.getElementById("tikhead"), document.getElementById("tiklist")];
   const showFace = () => {
     tickets.classList.toggle("boxface", box);
@@ -605,15 +605,15 @@ function drawerSwapFace(box, swap){
   tickets.classList.remove("drawer-settled");
   if (!LIST_KEYED || LIST_CALM?.matches){ showFace(); settleTicketDrawer(); return; }
   document.body.classList.add("listkeys");   // the stylesheet's own runs stand aside
-  const from = listDrop, px = Math.max(listDrop || 0, innerWidth || 0), px3 = n => +n.toFixed(3) + "px";
-  const frames = (ms, at) => {
-    const keys = [];
+  const from = listDrop, px = Math.max(listDrop || 0, innerWidth || 0), px3: (n: number) => string = n => +n.toFixed(3) + "px";
+  const frames = (ms: number, at: (t: number) => Keyframe) => {
+    const keys: Keyframe[] = [];
     for (let t = 0; ; t = Math.min(ms, t + DRAWER_SWAP_STEP)){
       keys.push({ offset: ms ? t / ms : 1, ...at(t) });
       if (t >= ms) return keys;
     }
   };
-  const play = (el, keys, ms, fill) => el.animate(keys, { duration: ms, easing: "linear", fill, id: "list-run" });
+  const play = (el: HTMLElement, keys: Keyframe[], ms: number, fill: FillMode) => el.animate(keys, { duration: ms, easing: "linear", fill, id: "list-run" });
   // the leaving face: its parts and its way out, read before the face changes
   const goingParts = box ? listFace : [PB.el], comingParts = box ? [PB.el] : listFace;
   const away = menuTravel(tickets) * menuSign(tickets);
@@ -630,8 +630,8 @@ function drawerSwapFace(box, swap){
   const to = listDrop, open = listSpring(0, 1, 0, px), toward = menuTravel(tickets) * menuSign(tickets);
   const refit = Math.abs(to - from) >= .5 ? listSpring(0, 1, 0, Math.abs(to - from)) : null;
   const ms = Math.max(open.ms, refit ? refit.ms : 0);
-  const drop = t => refit ? from + (to - from) * refit.at(t) : to;
-  const face = (v, travel, down = 0) => ({ transform: `translate3d(${px3((v - 1) * travel)}, ${px3(down)}, 0px)`, opacity: Math.min(v, LIST_FADE_TOP) });
+  const drop: (t: number) => number = t => refit ? from + (to - from) * refit.at(t) : to;
+  const face = (v: number, travel: number, down = 0) => ({ transform: `translate3d(${px3((v - 1) * travel)}, ${px3(down)}, 0px)`, opacity: Math.min(v, LIST_FADE_TOP) });
   const playing = [
     ...goingParts.map(el => play(el, frames(cut, t => face(shut.at(t), away, listLift - lifted)), cut, "both")),
     ...comingParts.map(el => play(el, frames(ms, t => face(open.at(t), toward)), ms, "backwards")),
@@ -657,7 +657,7 @@ function drawerSwapFace(box, swap){
 }
 // keyframes wait for their first frame to be drawn, as playList's do, and
 // stand at their start meanwhile
-function drawerSwapFirstFrame(playing){
+function drawerSwapFirstFrame(playing: Animation[]){
   const now = document.timeline?.currentTime as number | null;
   if (now == null || typeof requestAnimationFrame !== "function") return;
   for (const a of playing) a.startTime = now + 60000;
@@ -697,7 +697,7 @@ function drawerSwapFirstFrame(playing){
   // stands GAP_BELOW.list of the gap above over the card (place, under): a bottom
   // margin on the list itself, the sheet's own (--list-air) and this further
   let listReach = 0;
-  const reachList = px => {
+  const reachList: (px: number) => void = px => {
     const el = document.getElementById("tiklist");
     listReach = px > 0 ? px : 0;
     el.style.marginBottom = listReach ? `calc(var(--list-air) * -1 - ${listReach.toFixed(2)}px)` : "";
@@ -753,7 +753,7 @@ function drawerSwapFirstFrame(playing){
   // list's first mark by what lies between the two
   const pillTop = () => parseFloat(getComputedStyle(document.getElementById("tikhead")).paddingTop) || DRAWN_TOP.list;
   const boxRaise = () => Math.max(0, DRAWN_TOP.list - pillTop());
-  let notchProbe = null;
+  let notchProbe: HTMLDivElement | null = null;
   const notchFoot = () => {
     if (!notchProbe){
       notchProbe = document.createElement("div");
@@ -814,7 +814,7 @@ function drawerSwapFirstFrame(playing){
   // top edge to that gap over the card's top with the card as low as it goes
   const place = () => {
     const box = tickets.classList.contains("boxface");
-    const at = page.getBoundingClientRect().top, px = (el, name) => parseFloat(getComputedStyle(el)[name]) || 0;
+    const at = page.getBoundingClientRect().top, px = (el: Element, name: StyleWords) => parseFloat(getComputedStyle(el)[name]) || 0;
     const top = at + px(tikwin, "top") + px(tickets, "top"), pageTop = at + px(page, "paddingTop");
     const list = listFoot(), notch = notchFoot();
     let lift = 0;
@@ -848,9 +848,9 @@ function drawerSwapFirstFrame(playing){
   // transforms and move nothing it reads. a reading lays the list out, so
   // none is made while the drawer is shut or on the move, when nothing is
   // fitted (fitList): it is read as it comes on show and once it is at rest
-  let held = null, fitting = false;
+  let held: ReturnType<typeof place> | null = null, fitting = false;
   const reading = () => fitting ? held || (held = place()) : place();
-  const fitRead = now => {
+  const fitRead: (now?: boolean) => ReturnType<typeof place> = now => {
     fitting = true; held = null;
     try { fitBase(now); return reading(); }
     finally { fitting = false; held = null; }

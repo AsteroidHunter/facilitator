@@ -39,7 +39,7 @@
   const CLOSED = 2;             // EventSource.CLOSED: the browser will not open this one again by itself
 
   const now = () => root.Date.now();
-  function report(e) {
+  function report(e: Partial<Error> | null | undefined) {
     try { if (typeof root.reportProblem === "function") root.reportProblem("error", e); } catch (_) {}
   }
 
@@ -50,8 +50,8 @@
   // board gave (3 s); one it gave up on is opened here after CLOSED_MS, and one
   // that has said nothing for DEAD_MS (half open after a sleep or a change of
   // network) is closed and opened again.
-  function hub(say): BoardLineHub {
-    let source = null, last = null, dead = 0, again = 0, wanted = false;
+  function hub(say: BoardLineListener): BoardLineHub {
+    let source: EventSource | null = null, last: { rev: number; quiet: string } | null = null, dead = 0, again = 0, wanted = false;
     function down() { last = null; say({ type: "down" }); }
     function watch() { root.clearTimeout(dead); dead = root.setTimeout(lost, DEAD_MS); }
     function lost() { shut(); down(); open(); }
@@ -98,7 +98,7 @@
   // bye; when none is left the line is closed, and the next hello opens it. A
   // worker that has no EventSource of its own says so (none), and the window
   // holds its own line.
-  function worker(scope) {
+  function worker(scope: BoardLineScope) {
     const ports = new Set<MessagePort>();
     const line = hub(message => { for (const port of ports) port.postMessage(message); });
     scope.addEventListener("connect", e => {
@@ -125,8 +125,8 @@
   // stop and start are for the page leaving and coming back (pagehide and
   // pageshow): a page kept in the back and forward cache holds no line, and the
   // worker it left may have gone by the time it comes back, so it joins anew.
-  function browserFeed(hear) {
-    let port = null, own = null, quiet = 0, on = false;
+  function browserFeed(hear: BoardLineListener) {
+    let port: MessagePort | null = null, own: BoardLineHub | null = null, quiet = 0, on = false;
     function arm() { root.clearTimeout(quiet); quiet = root.setTimeout(rejoin, WORKER_DEAD_MS); }
     // nothing from the worker for a while: a worker that died, or a page that
     // was frozen. The page runs its timer until the worker says the line is up
@@ -204,12 +204,12 @@
   // is current by then), put off RING_WAIT_MS at a time while a card moves and
   // never dropped, and tried again every RETRY_MS while one does not get
   // through and the line is up.
-  function connect(page) {
+  function connect(page: BoardLinePage): BoardLineClient {
     const relays = new Set<BoardLineListener>();
-    let up = false, line = null, quiet = null, stopped = false;
-    let last = now(), floor = 0, wait = 0, run = null, again = false;
-    const call = fn => { try { return fn ? fn() : undefined; } catch (e) { report(e); return undefined; } };
-    function hear(message) {
+    let up = false, line: { rev: number; quiet: string } | null = null, quiet: string | null = null, stopped = false;
+    let last = now(), floor = 0, wait = 0, run: Promise<void> | null = null, again = false;
+    const call: <T>(fn: (() => T) | undefined) => T | undefined = fn => { try { return fn ? fn() : undefined; } catch (e) { report(e); return undefined; } };
+    function hear(message: BoardLineMessage) {
       if (stopped || !message) return;
       for (const relay of [...relays]) {
         try { relay(message); } catch (e) { report(e); }
@@ -237,7 +237,7 @@
       if (left > 0) { floor = root.setTimeout(() => { floor = 0; read(); }, left); return; }
       read();
     }
-    function later(ms) {
+    function later(ms: number) {
       if (!wait) wait = root.setTimeout(() => { wait = 0; read(); }, ms);
     }
     function read() {
@@ -246,11 +246,11 @@
       if (page.moving && call(page.moving)) { later(RING_WAIT_MS); return; }
       root.clearTimeout(wait); wait = 0;
       last = now();
-      let out = null;
+      let out: PromiseLike<unknown> | void | null = null;
       try { out = page.read(); } catch (e) { report(e); }
       if (out && typeof out.then === "function") track(out);
     }
-    function track(out) {
+    function track(out: PromiseLike<unknown>) {
       const mine = run = Promise.resolve(out).then(() => {}, () => {}).then(() => {
         if (run !== mine) return;
         run = null;
@@ -263,8 +263,8 @@
     // reading the page made at load is the one in flight
     call(page.down);
     if (page.first && typeof page.first.then === "function") track(page.first);
-    let feed = null;
-    const client = {
+    let feed: (() => void) | null = null;
+    const client: BoardLineClient = {
       get up() { return up; },
       check() { if (up) due(); },
       relay(child) {

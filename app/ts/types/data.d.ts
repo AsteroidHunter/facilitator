@@ -82,6 +82,16 @@ interface BoardBox {
   magic?: CardMagic;
 }
 
+// what a folder asked to be a project is answered (POST /project, _post_project): the
+// lane made for it, its name, its folder and the server it is on, or why it was refused
+interface ProjectAnswer {
+  ok?: boolean;
+  id?: string;
+  name?: string;
+  dir?: string;
+  machine?: string;
+  error?: string;
+}
 // a project lane (_post_project): its id, name and folder, and the server it is on
 interface BoardProject {
   id: string;
@@ -89,6 +99,9 @@ interface BoardProject {
   dir: string;
   server?: string | null;
   git?: unknown;
+  // the onboarding's sample project, kept on the board and never listed or opened
+  // (_post_project, and the mark _migrate puts on an older board's)
+  sample?: boolean;
 }
 
 // the one tab bar both pages draw: the lane order and the lanes that are closed
@@ -133,6 +146,24 @@ interface QuickNote extends QuickNoteMeta {
   text: string;
 }
 
+// one task of a workspace (_post_ws_task): its id, its words, and where it stands
+interface WorkspaceTask {
+  id: string;
+  text: string;
+  status: "pending" | "ongoing" | "done";
+}
+// one of a lane's workspaces, /state's workspaces[lane] (made in _migrate and
+// _post_project): its id and name, when it started, its goal, its tasks and the task
+// it is on (_post_ws_current)
+interface Workspace {
+  id: string;
+  name: string;
+  started: number;
+  goal: string;
+  tasks: WorkspaceTask[];
+  current: string | null;
+}
+
 // the whole board, as /state answers it (_ui_state, _get_state)
 interface BoardState {
   boxes: BoardBox[];
@@ -153,7 +184,7 @@ interface BoardState {
   tabs: BoardTabs;
   listening: Record<string, boolean>;
   everListened: Record<string, unknown>;
-  workspaces: Record<string, unknown>;
+  workspaces: Record<string, Workspace[]>;
   pages: Record<string, unknown>;
   quicknotes?: QuickNoteMeta[];
   listenerGap: Record<string, number>;
@@ -218,12 +249,26 @@ interface PhoneBox {
   queuePos: number;
 }
 
+// what the board answers an operation the phone sent (_post_send, _post_create), and
+// keeps as its receipt (_op_commit): taken, a send's message number and card, a new
+// card's id, and on the answer itself the board's revision, the card made as the phone
+// reads it (_phone_box), and whether the answer is a receipt read again
+interface OpResult {
+  ok?: boolean;
+  mid?: number;
+  box?: string;
+  id?: string;
+  rev?: number;
+  card?: PhoneBox | null;
+  replayed?: boolean;
+}
+
 // whether an operation the phone sent landed (_op_status)
 interface OpStatus {
   status: "unknown" | "applied";
   kind?: string;
   box?: string | null;
-  result?: Record<string, unknown>;
+  result?: OpResult;
 }
 
 // the live section on every phone reading (_live_section)
@@ -341,14 +386,15 @@ interface SettingsAnswer {
   seeded?: boolean;
 }
 
-// the person's profile (_profile_answer)
+// the person's profile (_profile_answer): its picture is the number of one of the board's
+// drawings (PROFILE_PICTURES), or null before one is drawn
 interface ProfileAnswer {
   name: string | null;
   email: string | null;
   emailYes: boolean | null;
   work: string | null;
   timeZone: string | null;
-  picture: string | null;
+  picture: number | null;
   complete: boolean;
 }
 
@@ -403,7 +449,7 @@ interface MagicBody {
   url?: string;
   shown?: string;
   reason?: string;
-  preview?: unknown;
+  preview?: MagicPreview;
   widget?: string;
 }
 
@@ -419,4 +465,12 @@ interface MagicWidgetRecord {
   trev: number;
   state: unknown;
   srev: number;
+}
+
+// a website's preview, for a site that will not be framed (_magic_preview): its title, its
+// description and the site's name, as plain text
+interface MagicPreview {
+  title: string;
+  description: string;
+  site: string;
 }

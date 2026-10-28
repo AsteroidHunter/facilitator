@@ -16,27 +16,126 @@ interface ClientReport {
   doing?: string;
 }
 
+// what a report is made from (add): its message and its place, and for a failed request
+// its route, for a late timer how late it ran and what the page was doing. a page's own
+// report (reportProblem) adds any fields of its own, so each is read for what it is
+// (cut, Number) and none is taken as it comes
+interface ReportDetail {
+  message?: unknown;
+  file?: unknown;
+  line?: unknown;
+  col?: unknown;
+  route?: unknown;
+  late?: unknown;
+  doing?: unknown;
+  [field: string]: unknown;
+}
+// the page's latest thrown error, for the phone's last breath note (add, reportPulse):
+// its message and file cut short, its line, and when
+interface ReportError {
+  msg: string;
+  file: string;
+  line: number;
+  at: number;
+}
+
 // fetch's first argument as the reporter reads it: a URL object has no url of its own
 type FetchInput = string | Request | (URL & { url?: undefined });
 
 // one field of the phone's history: a fixed word, a flag or a bounded number
 type HistoryValue = string | number | boolean | null | undefined;
-// a history's fields as clean() keeps them
-type HistoryFields = Record<string, HistoryValue>;
+// a history's fields as clean() keeps them, and as a page hands them in: each a fixed
+// word, a flag or a bounded number. the ones the history reads by name have the kind
+// clean() keeps them as (its numbers, flags and choices): how long a step took and the
+// status of a request, the gesture's part, the lifecycle and why a line was lost, the
+// card, and whether the phone was online (set by the history itself); a bucket of
+// readings or of observer runs counts them and keeps the longest (pollSummary,
+// observerSample)
+interface HistoryFields {
+  ms?: number;
+  status?: number;
+  count?: number;
+  serverMs?: number;
+  part?: string;
+  lifecycle?: string;
+  why?: string;
+  box?: string;
+  online?: boolean;
+  [field: string]: HistoryValue;
+}
 // one event of the phone's history (append): what it is, when it happened, and its fields
-interface HistoryEvent {
+interface HistoryEvent extends HistoryFields {
   event: string;
   time: number;
-  [field: string]: HistoryValue;
 }
 // an event as an incident carries it: at, in ms from the mark, in place of time
-interface IncidentEvent {
+interface IncidentEvent extends HistoryFields {
   event: string;
   at: number;
-  [field: string]: HistoryValue;
 }
-// a compact timing row: a clock time, a kind, a surface and numbers, and its place in order
-type TimingRow = (number | string)[] & { serial?: number };
+// the page's own fetch, as the phone's history calls it, on the window (realFetch.call)
+interface HistoryFetch {
+  call(win: Window, input: string, init?: RequestInit): Promise<Response>;
+}
+// a compact timing row (timingRow): the clock time, the kind of row and the surface, then
+// its numbers, or a job's name; and its place in order, set unenumerable and never sent
+interface TimingRow extends Array<number | string> {
+  0: number;
+  1: string;
+  2: string;
+  serial?: number;
+}
+// an incident's timing rows (captureSparse, fitTiming): how many were left out, whether
+// the browser reports long tasks, and the rows
+interface IncidentTiming {
+  lost: number;
+  longtasks: boolean;
+  rows: TimingRow[];
+}
+// a keyboard scroll being timed (keyboardScroll): its surface, when it started and ended,
+// and the clock of its last step, its last frame and the frame time it was offered
+interface ScrollWindow {
+  surface: string;
+  start: number;
+  end: number;
+  step: number;
+  frame: number;
+  offered: number;
+}
+// a job timed inside a keyboard scroll (jobStart, jobEnd): its name and surface, and the
+// switch and the generation it started in
+interface TimingJob {
+  name: string;
+  surface: string;
+  epoch: number;
+  generation: number;
+}
+// an event begun and not yet ended (begin, end): what it is, when it began, its number,
+// the generation and the switch it began in, whether the page was on show, and its fields
+interface HistoryToken {
+  event: string;
+  time: number;
+  seq: number;
+  generation: number;
+  modeEpoch: number;
+  visible: boolean;
+  detail: HistoryFields;
+}
+// the live line's stretch being counted for its next line report (lineTally): when it
+// started, by the page's clock and the wall's, how many entries, lines and repeats came,
+// the longest gap and the gaps over LINE_GAP, the opens and losses, and how many of those
+// two lists were left out
+interface LineTally {
+  from: number;
+  start: number;
+  entries: number;
+  lines: number;
+  beats: number;
+  gapMax: number;
+  gaps: { at: number; ms: number }[];
+  stream: LineStreamItem[];
+  omitted: number;
+}
 // an incident (capture, captureSparse, finishCollection); the fields that start with _
 // are set unenumerable and never sent
 interface IncidentReport {
@@ -51,7 +150,7 @@ interface IncidentReport {
   worker?: string;
   session?: string;
   events: IncidentEvent[];
-  timing?: { lost: number; longtasks: boolean; rows: TimingRow[] };
+  timing?: IncidentTiming;
   _enterOmitted?: boolean;
   _scrollOmitted?: boolean;
   _timingOmitted?: boolean;
@@ -96,10 +195,15 @@ interface PhoneHistory {
   capability(value: unknown): void;
   mark(...what: unknown[]): Promise<{ status: string }>;
   noScroll(...what: unknown[]): boolean;
+  lineReport(reason: string): boolean;
   problem(kind: string, message: string): void;
   freeze(late: number): void;
   hide(): void;
 }
+// the same history read as its moves by name (the phone's tracePhone): each move a
+// function of its own arguments, so a move called by a name the caller holds takes that
+// move's arguments and answers what it answers
+type PhoneHistoryMoves = { [M in keyof PhoneHistory]: (...what: Parameters<PhoneHistory[M]>) => ReturnType<PhoneHistory[M]> };
 // one of the live line's moments in a line report (lineCount): when, which, how long it
 // took and whether the phone was online, and for a line lost, why
 interface LineStreamItem {

@@ -22,29 +22,29 @@
 // ---- the logic ----------------------------------------------------------------
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const SECTIONS = ["doing", "docked", "deferred", "done"];
-const SECTION_NAMES = { doing: "Doing", docked: "Docked", deferred: "Deferred", done: "Done" };
+const SECTION_NAMES: Record<string, string> = { doing: "Doing", docked: "Docked", deferred: "Deferred", done: "Done" };
 // card-tokens.css's own colours: the ink, the sub ink and the paper, and the
 // green, rust, ochre and slate the board's tags wear. the lanes take those four
 // first and four more of the same weight after them; nothing here is --accent
 const INK = "#211D17", SUB = "#75695A", PAPER = "#F5F4F1";
 const LANE_COLOURS = ["#2F6B3C", "#A8442A", "#8A6D1F", "#5A6473", "#2D6E73", "#7A5838", "#66762B", "#3C5A88"];
-const SECTION_COLOURS = { doing: INK, docked: "#8A6D1F", deferred: "#5A6473", done: "#2F6B3C" };
+const SECTION_COLOURS: Record<string, string> = { doing: INK, docked: "#8A6D1F", deferred: "#5A6473", done: "#2F6B3C" };
 const HOUR = 3600, DAY = 86400;
 
-const isTime = t => typeof t === "number" && isFinite(t) && t > 0;
+const isTime: (t: unknown) => boolean = t => typeof t === "number" && isFinite(t) && t > 0;
 // the number the board shows a card by: m12 is 12, and a seed card's id is its own
-const number = id => { const m = /^m(\d+)$/.exec(id); return m ? m[1] : id; };
-const idNumber = id => { const m = /^m(\d+)$/.exec(id); return m ? +m[1] : -1; };
-const idOrder = (a, b) => (idNumber(a) - idNumber(b)) || (a < b ? -1 : a > b ? 1 : 0);
+const number: (id: string) => string = id => { const m = /^m(\d+)$/.exec(id); return m ? m[1] : id; };
+const idNumber: (id: string) => number = id => { const m = /^m(\d+)$/.exec(id); return m ? +m[1] : -1; };
+const idOrder = (a: string, b: string) => (idNumber(a) - idNumber(b)) || (a < b ? -1 : a > b ? 1 : 0);
 
-function mix(a, b, t){
-  const p = x => [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16));
+function mix(a: string, b: string, t: number){
+  const p: (x: string) => number[] = x => [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16));
   const [x, y] = [p(a), p(b)];
   return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join("");
 }
 // a lane past the palette's end takes a palette colour lifted toward the paper,
 // a step further each time round, so no two lanes on one board share a colour
-function laneColour(i){
+function laneColour(i: number){
   const base = LANE_COLOURS[i % LANE_COLOURS.length];
   const round = Math.floor(i / LANE_COLOURS.length);
   return round ? mix(base, PAPER, Math.min(0.6, 0.28 * round)) : base;
@@ -58,11 +58,11 @@ function laneColour(i){
 // the oldest), whether the reverse link is there too (mutual), and at, the
 // time it is drawn at: its own, or for a link with no good time, the later of
 // its two cards' made times
-function model(answer, lanes){
+function model(answer: AllLinksAnswer | null, lanes: { id: string; name?: string }[] | null | undefined): GraphModel{
   const nodes = [], byId = new Map();
   for (const c of (answer && answer.cards) || []){
     if (!c || typeof c.id !== "string" || byId.has(c.id)) continue;
-    const n = { id: c.id, title: typeof c.title === "string" ? c.title : "",
+    const n: GraphNode = { id: c.id, title: typeof c.title === "string" ? c.title : "",
       owner: typeof c.owner === "string" && c.owner ? c.owner : "facilitator",
       section: SECTIONS.includes(c.section) ? c.section : "doing",
       made: isTime(c.made) ? c.made : null, changed: isTime(c.changed) ? c.changed : null,
@@ -71,7 +71,7 @@ function model(answer, lanes){
     nodes.push(n);
     byId.set(n.id, n);
   }
-  const edges = [], seen = new Set();
+  const edges: GraphEdge[] = [], seen = new Set<string>();
   for (const l of (answer && answer.links) || []){
     if (!l || !byId.has(l.from) || !byId.has(l.to) || l.from === l.to) continue;
     const key = l.from + " " + l.to;
@@ -102,7 +102,7 @@ function model(answer, lanes){
 }
 
 // the cards within depth links of one, either way, the card itself included
-function neighbours(m, id, depth){
+function neighbours(m: GraphModel, id: string, depth: number){
   const out = new Set<string>();
   if (!m.byId.has(id)) return out;
   out.add(id);
@@ -116,20 +116,20 @@ function neighbours(m, id, depth){
 }
 
 // the links among a set of cards (every card for none), oldest first
-function within(m, ids){
+function within(m: GraphModel, ids: Set<string> | null){
   return ids ? m.edges.filter(e => ids.has(e.from) && ids.has(e.to)) : m.edges.slice();
 }
 
 // what a replay step shows of a list of links in order: the first step of them,
 // and the cards they touch. step past the end is all of them
-function upTo(edges, step){
+function upTo(edges: GraphEdge[], step: number): GraphShown{
   const shown = edges.slice(0, Math.max(0, step));
   const ids = new Set<string>();
   for (const e of shown){ ids.add(e.from); ids.add(e.to); }
   return { edges: shown, ids, last: shown.length ? shown[shown.length - 1] : null };
 }
 
-function colourOf(node, by, m){
+function colourOf(node: GraphNode, by: string, m: GraphModel){
   if (by === "section") return SECTION_COLOURS[node.section] || INK;
   const lane = m.laneOf.get(node.owner);
   return lane ? lane.colour : SUB;
@@ -137,15 +137,15 @@ function colourOf(node, by, m){
 
 // a dot's radius at zoom 1 from how many links it has, as Obsidian sizes its
 // notes: the square root, so a hub stands out without swallowing its ring
-const radius = degree => Math.min(14, 3.2 + 1.7 * Math.sqrt(Math.max(0, degree)));
+const radius: (degree: number) => number = degree => Math.min(14, 3.2 + 1.7 * Math.sqrt(Math.max(0, degree)));
 
 // the timeline of a set of cards (every card for none): the rows, oldest made
 // first (a card with no made time at its first link, and by number after
 // that), each link's two rows, and the span of time to draw, padded a little
 // at each end and never under an hour across
-function timeline(m, ids){
+function timeline(m: GraphModel, ids: Set<string> | null): GraphTimeline{
   const rows = m.nodes.filter(n => !ids || ids.has(n.id));
-  const key = n => (n.made != null ? n.made : n.first != null ? n.first : Number.MAX_VALUE);
+  const key: (n: GraphNode) => number = n => (n.made != null ? n.made : n.first != null ? n.first : Number.MAX_VALUE);
   rows.sort((a, b) => (key(a) - key(b)) || idOrder(a.id, b.id));
   const index = new Map<string, number>(rows.map((n, i) => [n.id, i]));
   const arcs = m.edges.filter(e => index.has(e.from) && index.has(e.to))
@@ -166,7 +166,7 @@ function timeline(m, ids){
 const TICK_STEPS: [number, string, number][] = [[HOUR, "h", 1], [3 * HOUR, "h", 3], [6 * HOUR, "h", 6], [12 * HOUR, "h", 12],
   [DAY, "d", 1], [2 * DAY, "d", 2], [7 * DAY, "w", 7], [14 * DAY, "w", 14],
   [30 * DAY, "m", 1], [91 * DAY, "m", 3], [365 * DAY, "y", 1]];
-function ticks(t0, t1, px, gap = 84){
+function ticks(t0: number, t1: number, px: number, gap = 84){
   const per = (t1 - t0) / Math.max(1, px);
   // past a year a mark, as many years a mark as keep them apart
   const years = Math.max(1, Math.ceil(gap * per / (365 * DAY)));
@@ -199,12 +199,12 @@ function ticks(t0, t1, px, gap = 84){
   }
   return { step, unit, ticks: out };
 }
-const dayName = d => MONTHS[d.getMonth()] + " " + d.getDate();
-const hourName = d => (d.getHours() % 12 || 12) + " " + (d.getHours() < 12 ? "am" : "pm");
+const dayName: (d: Date) => string = d => MONTHS[d.getMonth()] + " " + d.getDate();
+const hourName: (d: Date) => string = d => (d.getHours() % 12 || 12) + " " + (d.getHours() < 12 ? "am" : "pm");
 
 // the find box: every word typed is somewhere in the card's title, its number
 // or its lane's name, in any case
-function matches(node, text, laneName){
+function matches(node: GraphNode, text: unknown, laneName?: string){
   const words = String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
   const hay = (node.title + " " + node.id + " " + number(node.id) + " " + (laneName || node.owner)).toLowerCase();
@@ -213,14 +213,14 @@ function matches(node, text, laneName){
 
 // a time as the sheet writes it: "Oct 3, 2:20 pm", with the year when it is
 // not now's year
-function when(ts, now){
+function when(ts: number | null, now?: number | null){
   if (!isTime(ts)) return "an unknown time";
   const d = new Date(ts * 1000);
   const year = isTime(now) && new Date(now * 1000).getFullYear() !== d.getFullYear() ? " " + d.getFullYear() : "";
   return dayName(d) + year + ", " + (d.getHours() % 12 || 12) + ":" + String(d.getMinutes()).padStart(2, "0") +
     " " + (d.getHours() < 12 ? "am" : "pm");
 }
-function day(ts, now){
+function day(ts: number | null, now?: number | null){
   if (!isTime(ts)) return "an unknown day";
   const d = new Date(ts * 1000);
   return dayName(d) + (isTime(now) && new Date(now * 1000).getFullYear() !== d.getFullYear() ? " " + d.getFullYear() : "");
@@ -248,10 +248,10 @@ const FIT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke=
 const CROSS = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3333" stroke-linecap="round" ' +
   'aria-hidden="true"><path d="M1.936 1.936L8.064 8.064M8.064 1.936L1.936 8.064"></path></svg>';
 
-const el = (tag, cls, text?) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 
-const S = {
+const S: GraphSheet = {
   built: false, open: false, opts: {} as LinkGraphOptions, ui: null, m: null, error: "",
   view: "graph", scope: "global", depth: 1, colour: "lane", find: "", hidden: new Set(),
   focus: null, ids: null, edges: [], step: 0, shown: null, hits: null,
@@ -277,7 +277,7 @@ function keepChoices(){
 }
 
 // a row of choices in the home chart's pill: a white seat under the one on
-function pill(name, options, pick){
+function pill<V extends string | number>(name: string, options: [V, string][], pick: (value: V) => void): GraphPill{
   const box = el("div", "lg-pill");
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", name);
@@ -307,7 +307,7 @@ function pill(name, options, pick){
   };
 }
 
-function cross(close){
+function cross(close: (e: Event) => void){
   const x = el("button", "lg-close");
   x.type = "button";
   x.setAttribute("aria-label", "Close");
@@ -349,7 +349,7 @@ function build(){
   const canvas = el("canvas", "lg-canvas");
   const legend = el("div", "lg-legend");
   const zoom = el("div", "lg-zoom");
-  const zoomButton = (label, html, act) => {
+  const zoomButton = (label: string, html: string, act: () => void) => {
     const b = el("button", "lg-zbtn qn-glass");
     b.type = "button";
     b.setAttribute("aria-label", label);
@@ -392,7 +392,7 @@ function build(){
   let downOutside = false;
   veil.addEventListener("pointerdown", e => { downOutside = e.target === veil; });
   veil.addEventListener("click", e => { if (downOutside && e.target === veil) close(); downOutside = false; });
-  document.addEventListener("focusin", e => { if (S.open && !page.contains(e.target)) page.focus({ preventScroll: true }); });
+  document.addEventListener<"focusin", Targeted<FocusEvent>>("focusin", e => { if (S.open && !page.contains(e.target)) page.focus({ preventScroll: true }); });
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
   canvas.addEventListener("pointerup", onUp);
@@ -404,7 +404,7 @@ function build(){
   S.built = true;
 }
 
-function onKey(e){
+function onKey(e: KeyboardEvent){
   e.stopPropagation();
   if (e.key === "Escape"){
     e.preventDefault();
@@ -423,7 +423,7 @@ function onKey(e){
 // screen ({id, title}) or none; openCard(id), the board's own way to show a
 // card, answering whether it could; onOpen and onClose for the page's own
 // bookkeeping; store, where the reader's choices are kept
-async function open(opts){
+async function open(opts?: LinkGraphOptions){
   S.opts = opts || {};
   if (!S.built) build();
   readChoices();
@@ -444,7 +444,7 @@ async function open(opts){
   paintControls();
   size();
   say("Reading the links…", "");
-  let answer = null;
+  let answer: AllLinksAnswer | null = null;
   try {
     const r = await (S.opts.fetch || fetch)("/links/all", { cache: "no-store" });
     if (r.status === 404) S.error = "old";
@@ -456,7 +456,7 @@ async function open(opts){
   refresh(true);
 }
 
-function close(how?){
+function close(how?: string | Event){
   if (!S.open) return;
   S.open = false;
   stopPlay();
@@ -476,13 +476,13 @@ function close(how?){
 
 // a card picked on the sheet: the board shows it, and the sheet goes. a card the
 // board cannot show (another lane, in a project's own window) leaves the sheet up
-function pickCard(id){
+function pickCard(id: string){
   if (typeof S.opts.openCard !== "function") return;
   close("card");
   if (!S.opts.openCard(id)) open(S.opts);
 }
 
-function say(head, line?, retry?){
+function say(head: string, line?: string, retry?: boolean){
   const n = S.ui.note;
   n.textContent = "";
   if (!head){ n.hidden = true; return; }
@@ -500,7 +500,7 @@ function say(head, line?, retry?){
 // what is on the sheet follows from the reading and the choices: the cards in
 // scope, their links, the replay's step and what it shows. laid out again only
 // when the cards in scope change (again)
-function refresh(again){
+function refresh(again: boolean){
   if (!S.open) return;
   const m = S.m;
   paintControls();
@@ -540,10 +540,10 @@ function refresh(again){
   setStep(S.step, true);
 }
 
-const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
-const laneName = owner => { const l = S.m && S.m.laneOf.get(owner); return l ? l.name : owner; };
-const group = n => (S.colour === "section" ? n.section : n.owner);
-const nodeHidden = n => S.hidden.has(group(n));
+const plural = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s");
+const laneName: (owner: string) => string = owner => { const l = S.m && S.m.laneOf.get(owner); return l ? l.name : owner; };
+const group: (n: GraphNode) => string = n => (S.colour === "section" ? n.section : n.owner);
+const nodeHidden: (n: GraphNode) => boolean = n => S.hidden.has(group(n));
 
 function paintControls(){
   const u = S.ui;
@@ -587,13 +587,13 @@ function paintLegend(){
 }
 
 // ---- the replay -------------------------------------------------------------
-function setStep(step, quiet?){
+function setStep(step: number, quiet?: boolean){
   const n = S.edges.length;
   const prev = S.step;
   S.step = clamp(Math.round(step), 0, n);
   const shown = upTo(S.edges, S.step);
   const visible = shown.edges.filter(e => !nodeHidden(S.m.byId.get(e.from)) && !nodeHidden(S.m.byId.get(e.to)));
-  const ids = new Set();
+  const ids = new Set<string>();
   for (const e of visible){ ids.add(e.from); ids.add(e.to); }
   if (S.scope === "local" && S.focus && S.m.byId.has(S.focus.id) && !nodeHidden(S.m.byId.get(S.focus.id))) ids.add(S.focus.id);
   S.shown = { edges: visible, ids, last: shown.last };
@@ -672,7 +672,7 @@ function kick(){
   });
 }
 
-function setHover(id, arc){
+function setHover(id: string | null, arc: GraphEdge | null){
   if (S.hover === id && S.hoverArc === arc) return;
   S.hover = id;
   S.hoverArc = arc;
@@ -729,7 +729,7 @@ function placeTip(){
   const right = W - w - TIP_GAP, bottom = H - h - (timeline ? LEGEND_H : 0) - (timeline ? 8 : 56);
   const corners: [number, number][] = [[right, top], [left, top], [timeline ? right : right - 44, bottom], [left, bottom]];
   const keep = litBoxes();
-  const cost = ([x, y]) => keep.reduce((sum, b) => sum + Math.max(0, Math.min(b.x1, x + w) - Math.max(b.x0, x)) *
+  const cost = ([x, y]: [number, number]) => keep.reduce((sum, b) => sum + Math.max(0, Math.min(b.x1, x + w) - Math.max(b.x0, x)) *
     Math.max(0, Math.min(b.y1, y + h) - Math.max(b.y0, y)), 0);
   let best = corners[0], least = Infinity;
   for (const c of corners){ const v = cost(c); if (v < least){ least = v; best = c; } if (!v) break; }
@@ -737,7 +737,7 @@ function placeTip(){
 }
 // the places on the drawing the hover card keeps clear of, with room round them
 function litBoxes(){
-  const out = [], pad = 12;
+  const out: GraphBox[] = [], pad = 12;
   if (!S.m || !S.lit) return out;
   if (S.view === "graph"){
     for (const id of S.lit){
@@ -764,13 +764,13 @@ function litBoxes(){
 
 // how strongly a card is drawn: faded under a pointer elsewhere, and faint when
 // the find box has words it does not match
-function weight(id){
+function weight(id: string){
   let a = 1;
   if (S.lit) a *= 1 - 0.85 * S.mix * (S.lit.has(id) ? 0 : 1);
   if (S.hits && !S.hits.has(id)) a *= 0.16;
   return a;
 }
-function pulseOf(e){
+function pulseOf(e: { step: number }){
   if (!S.pulse.at || e.step !== S.pulse.step) return 0;
   const t = (performance.now() - S.pulse.at) / 700;
   return t >= 1 ? 0 : 1 - t;
@@ -814,15 +814,15 @@ function layout(){
 }
 function remember(){ for (const n of S.sim.nodes()) S.pos.set(n.id, { x: n.x, y: n.y }); }
 
-const sx = x => x * S.tf.k + S.tf.x;
-const sy = y => y * S.tf.k + S.tf.y;
+const sx: (x: number) => number = x => x * S.tf.k + S.tf.x;
+const sy: (y: number) => number = y => y * S.tf.k + S.tf.y;
 // the cards in scope the replay shows now
 function graphNodes(){
   if (!S.sim) return [];
   return S.sim.nodes().filter(n => S.shown && S.shown.ids.has(n.id));
 }
 // the cards in view, with room round them for the legend below and the labels
-function fit(animate){
+function fit(animate: boolean){
   if (S.view !== "graph"){ if (S.tl){ S.tv = { t0: S.tl.t0, t1: S.tl.t1 }; S.scroll = 0; draw(); } return; }
   const all = S.sim ? S.sim.nodes() : [];
   let b = null;
@@ -845,7 +845,7 @@ function fit(animate){
   };
   requestAnimationFrame(step);
 }
-function zoomBy(f, at?){
+function zoomBy(f: number, at?: GraphPoint){
   if (S.view !== "graph"){
     const c = at ? at.x : LABEL_W + (W - LABEL_W) / 2;
     zoomTime(f, c);
@@ -859,7 +859,7 @@ function zoomBy(f, at?){
   draw();
 }
 
-function drawGraph(ctx){
+function drawGraph(ctx: CanvasRenderingContext2D){
   const m = S.m, nodes = graphNodes(), k = S.tf.k;
   const lit = S.lit, hov = S.hover ? m.byId.get(S.hover) : null;
   const font = cssFont();
@@ -914,7 +914,7 @@ function drawGraph(ctx){
   drawLabels(ctx, nodes, font, focus);
 }
 
-function edgeLine(ctx, a, b, colour, alpha, width, arrow){
+function edgeLine(ctx: CanvasRenderingContext2D, a: GraphSimNode, b: GraphSimNode, colour: string, alpha: number, width: number, arrow: boolean){
   const x1 = sx(a.x), y1 = sy(a.y), x2 = sx(b.x), y2 = sy(b.y);
   const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
   const ux = dx / len, uy = dy / len, k = S.tf.k;
@@ -945,7 +945,7 @@ function cssFont(){
   const css = getComputedStyle(document.documentElement);
   return { sans: css.getPropertyValue("--sans").trim() || "sans-serif", mono: css.getPropertyValue("--mono").trim() || "monospace" };
 }
-const short = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
+const short = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
 
 // the titles by the dots. they come in with the zoom, as Obsidian's fade in
 // past its threshold; the card under the pointer and its neighbours always have
@@ -955,12 +955,12 @@ const short = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t)
 // under its dot, over it, to its right or to its left. one with no free place
 // is left out, but for the card under the pointer's, which is never left out.
 // with words in the find box only the cards they match have titles
-const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-function drawLabels(ctx, nodes, font, focus){
+const overlaps = (a: GraphBox, b: GraphBox) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+function drawLabels(ctx: CanvasRenderingContext2D, nodes: GraphSimNode[], font: { sans: string; mono: string }, focus: string | null){
   const k = S.tf.k;
   const fadeIn = clamp((k - 0.75) / 0.45, 0, 1);
   const local = S.scope === "local";
-  const rank = n => (n.id === S.hover ? 3 : S.lit && S.lit.has(n.id) ? 2 : S.hits && S.hits.has(n.id) ? 1 : 0);
+  const rank: (n: GraphSimNode) => number = n => (n.id === S.hover ? 3 : S.lit && S.lit.has(n.id) ? 2 : S.hits && S.hits.has(n.id) ? 1 : 0);
   const order = nodes.slice().sort((a, b) => (rank(b) - rank(a)) || (b.degree - a.degree));
   ctx.font = "500 11.5px " + font.sans;
   ctx.textAlign = "center";
@@ -1000,7 +1000,7 @@ function drawLabels(ctx, nodes, font, focus){
   ctx.globalAlpha = 1;
 }
 
-function nodeAt(p){
+function nodeAt(p: GraphPoint){
   const k = S.tf.k;
   let best = null, bestD = Infinity;
   for (const n of graphNodes()){
@@ -1016,22 +1016,22 @@ function nodeAt(p){
 // time runs across the plot, right of the title column; the rows run down it
 // under the axis and scroll. tx is a time's place across, ry a row's middle
 const plotRight = () => W - 22;
-const tx = t => LABEL_W + (t - S.tv.t0) / (S.tv.t1 - S.tv.t0) * (plotRight() - LABEL_W);
-const txBack = x => S.tv.t0 + (x - LABEL_W) / (plotRight() - LABEL_W) * (S.tv.t1 - S.tv.t0);
-const ry = i => AXIS_H + 10 + i * rowH() + rowH() / 2 - S.scroll;
+const tx: (t: number) => number = t => LABEL_W + (t - S.tv.t0) / (S.tv.t1 - S.tv.t0) * (plotRight() - LABEL_W);
+const txBack: (x: number) => number = x => S.tv.t0 + (x - LABEL_W) / (plotRight() - LABEL_W) * (S.tv.t1 - S.tv.t0);
+const ry: (i: number) => number = i => AXIS_H + 10 + i * rowH() + rowH() / 2 - S.scroll;
 const rowsEnd = () => H - LEGEND_H;
 const rowH = () => clamp(Math.floor((rowsEnd() - AXIS_H - 26) / Math.max(1, S.tl ? S.tl.rows.length : 1)), ROW_MIN, ROW_H);
 const maxScroll = () => Math.max(0, AXIS_H + 10 + (S.tl ? S.tl.rows.length : 0) * rowH() + 16 - rowsEnd());
 // how far an arc bends from its time and which way: to the right, later, and
 // further the more rows it spans; to the left where the right would run out
 // of the plot, as the newest links do
-function bulgeOf(arc){
+function bulgeOf(arc: GraphArc){
   const x = tx(arc.edge.at);
   const b = Math.min(150, 10 + Math.abs(ry(arc.b) - ry(arc.a)) * 0.42);
   return x + b > plotRight() + 14 ? -b : b;
 }
 
-function drawTimeline(ctx){
+function drawTimeline(ctx: CanvasRenderingContext2D){
   const m = S.m, T = S.tl, font = cssFont();
   const shownIds = S.shown.ids, hov = S.hover, arcOn = S.hoverArc;
   const right = plotRight();
@@ -1176,17 +1176,17 @@ function drawTimeline(ctx){
 
 // an arc's curve: from the card it leaves, out to its bend and back into the
 // card it reaches, at its time. points(arc, n) walks it, for the pointer
-function arcEnds(arc){
+function arcEnds(arc: GraphArc){
   const x = tx(arc.edge.at), b = bulgeOf(arc);
   return { x, b, y1: ry(arc.a), y2: ry(arc.b), x2: x + Math.sign(b) * 3 };
 }
-function arcPath(ctx, arc){
+function arcPath(ctx: CanvasRenderingContext2D, arc: GraphArc){
   const { x, b, y1, y2, x2 } = arcEnds(arc);
   ctx.beginPath();
   ctx.moveTo(x, y1);
   ctx.bezierCurveTo(x + b, y1, x + b, y2, x2, y2);
 }
-function arcPoints(arc, n){
+function arcPoints(arc: GraphArc, n: number){
   const { x, b, y1, y2, x2 } = arcEnds(arc), out = [];
   for (let i = 0; i <= n; i++){
     const t = i / n, u = 1 - t;
@@ -1195,7 +1195,7 @@ function arcPoints(arc, n){
   }
   return out;
 }
-function roundRect(ctx, x, y, w, h, r){
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number){
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -1204,7 +1204,7 @@ function roundRect(ctx, x, y, w, h, r){
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
-function fitText(ctx, text, max){
+function fitText(ctx: CanvasRenderingContext2D, text: string, max: number){
   if (ctx.measureText(text).width <= max) return text;
   let lo = 0, hi = text.length;
   while (lo < hi){
@@ -1214,7 +1214,7 @@ function fitText(ctx, text, max){
   return text.slice(0, lo).trimEnd() + "…";
 }
 
-function zoomTime(f, x){
+function zoomTime(f: number, x: number){
   if (!S.tl) return;
   const t = txBack(clamp(x, LABEL_W, plotRight()));
   const span = clamp((S.tv.t1 - S.tv.t0) / f, HOUR, (S.tl.t1 - S.tl.t0) * 4);
@@ -1222,14 +1222,14 @@ function zoomTime(f, x){
   S.tv = { t0: t - share * span, t1: t - share * span + span };
   draw();
 }
-function panTime(px){
+function panTime(px: number){
   const per = (S.tv.t1 - S.tv.t0) / (plotRight() - LABEL_W);
   S.tv = { t0: S.tv.t0 + px * per, t1: S.tv.t1 + px * per };
   draw();
 }
 
 // what is under a point on the timeline: an arc first, then a row
-function timelineAt(p){
+function timelineAt(p: GraphPoint): GraphHit | null{
   if (p.y < AXIS_H || p.y > rowsEnd()) return null;
   if (p.x > LABEL_W){
     let best = null, bestD = 6;
@@ -1254,9 +1254,9 @@ function timelineAt(p){
 }
 
 // ---- the pointer ----------------------------------------------------------------
-const point = e => { const r = S.ui.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+const point: (e: MouseEvent) => GraphPoint = e => { const r = S.ui.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 
-function onDown(e){
+function onDown(e: PointerEvent){
   if (e.button !== 0 || !S.m) return;
   const p = point(e);
   S.ui.canvas.setPointerCapture(e.pointerId);
@@ -1268,7 +1268,7 @@ function onDown(e){
     S.press = { hit, p, pan: true, from: { tv: { ...S.tv }, scroll: S.scroll }, moved: false };
   }
 }
-function onMove(e){
+function onMove(e: PointerEvent){
   if (!S.m) return;
   const p = point(e);
   const press = S.press;
@@ -1306,7 +1306,7 @@ function onMove(e){
     setHover(hit && hit.id || null, hit && hit.arc || null);
   }
 }
-function onUp(e){
+function onUp(e: PointerEvent){
   const press = S.press;
   S.press = null;
   if (!press) return;
@@ -1330,7 +1330,7 @@ function onUp(e){
   else if (hit && hit.arc) choose(hit.arc.from, e.altKey);
 }
 // a click opens the card; Option and a click makes it the local graph's centre
-function choose(id, centre){
+function choose(id: string, centre: boolean){
   const n = S.m.byId.get(id);
   if (!n) return;
   if (centre){
@@ -1343,7 +1343,7 @@ function choose(id, centre){
   }
   pickCard(id);
 }
-function onWheel(e){
+function onWheel(e: WheelEvent){
   if (!S.m) return;
   e.preventDefault();
   const p = point(e);

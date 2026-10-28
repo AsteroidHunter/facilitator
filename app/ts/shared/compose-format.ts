@@ -63,15 +63,15 @@
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.ComposeFormat = api;
-})(typeof globalThis === "object" ? globalThis : this, function composeFormatFactory() {
+})(typeof globalThis === "object" ? globalThis : this, function composeFormatFactory(): ComposeFormatApi {
   "use strict";
 
   const STORE_KEY = "composeformat";   // "1" on, "0" off, absent means the board's default
   const BUNDLE_URL = "/cm-markdown.js";
 
-  const fields = new Set<ComposeField>();
+  const fields = new Set<ComposeRow>();
   const watchers = new Set<(on: boolean) => void>();
-  let bundleLoad = null;
+  let bundleLoad: Promise<boolean> | null = null;
   let bundleFailed = false;
   // the input events the editor sends a page for a change the reader made, as
   // against the ones it sends as it comes on or off, or after the page wrote the
@@ -96,8 +96,8 @@
   // picture that never decodes. A bundle that FAILS is an answer: the row stays
   // the plain field it already was and the page carries on.
   let settling = 0;
-  let settleWaiters = [];
-  function noteSettling(step) {
+  let settleWaiters: ((done: boolean) => void)[] = [];
+  function noteSettling(step: number) {
     settling += step;
     if (settling > 0) return;
     const waiting = settleWaiters;
@@ -134,7 +134,7 @@
     } catch (error) { return boardDefault(); }
   }
 
-  function setEnabled(on) {
+  function setEnabled(on: unknown) {
     const want = !!on;
     if (want === enabled()) return want;
     try { store().setItem(STORE_KEY, want ? "1" : "0"); } catch (error) {}
@@ -143,7 +143,7 @@
     return want;
   }
 
-  function onChange(fn) { if (typeof fn === "function") watchers.add(fn); }
+  function onChange(fn: (on: boolean) => void) { if (typeof fn === "function") watchers.add(fn); }
 
   // ---- the vendored editor --------------------------------------------------
   // Fetched once per page and never blocking: the row is a working textarea
@@ -165,10 +165,10 @@
 
   // ---- what the editor draws ------------------------------------------------
   let layerExtension: ComposeLayerField | null = null;
-  let hideDeco = null;          // the drawing's one way of taking markup out of sight
-  let awakeEffect = null;
-  let holdEffect = null;
-  let themeExtension = null;
+  let hideDeco: import("@codemirror/view").Decoration | null = null;          // the drawing's one way of taking markup out of sight
+  let awakeEffect: import("@codemirror/state").StateEffectType<boolean> | null = null;
+  let holdEffect: import("@codemirror/state").StateEffectType<boolean> | null = null;
+  let themeExtension: import("@codemirror/state").Extension | null = null;
 
   // A press of the pointer holds what is drawn still until the gesture is over.
   // The markers of the span the caret arrives in come back on show, and when a
@@ -190,25 +190,25 @@
   // them. Where the angles are DRAWN is a different question, and the parse
   // answers that one, by its own QuoteMark nodes; see the walk below.
   const QUOTE_ANGLES = /^[ \t]*(?:>[ \t]?)+/;
-  function quoteWidth(text) {
+  function quoteWidth(text: string) {
     const angles = QUOTE_ANGLES.exec(text);
     return angles ? angles[0].length : 0;
   }
 
   // a run of the document's own characters given an exact width. the width is
   // written on the span because it is different on every line
-  function box(D, cls, width) {
+  function box(D: Cm6["Decoration"], cls: string, width: number) {
     return D.mark({ class: cls, attributes: { style: "--cf-w:" + width + "ch" } });
   }
 
   // The one walk over the tree, collecting what to draw. Written as a state
   // field and not a view plugin for the reason the board's markdown layer is:
   // the state is what the editor measures its own height from.
-  function layer(C) {
+  function layer(C: Cm6) {
     if (layerExtension) return layerExtension;
     const D = C.Decoration;
-    awakeEffect = C.StateEffect.define();
-    holdEffect = C.StateEffect.define();
+    awakeEffect = C.StateEffect.define<boolean>();
+    holdEffect = C.StateEffect.define<boolean>();
     const hide = hideDeco = D.replace({});            // markup and nothing else
     const emphasis = D.mark({ class: "cf-em" });
     const strong = D.mark({ class: "cf-strong" });
@@ -216,21 +216,21 @@
     const code = D.mark({ class: "cf-code" });
     const link = D.mark({ class: "cf-link" });
     const breakable = D.mark({ class: "cf-first" });
-    const INLINE = { Emphasis: emphasis, StrongEmphasis: strong, Strikethrough: strike, InlineCode: code };
-    const INLINE_MARK = { EmphasisMark: true, StrikethroughMark: true, CodeMark: true };
+    const INLINE: Record<string, import("@codemirror/view").Decoration> = { Emphasis: emphasis, StrongEmphasis: strong, Strikethrough: strike, InlineCode: code };
+    const INLINE_MARK: Record<string, boolean> = { EmphasisMark: true, StrikethroughMark: true, CodeMark: true };
 
-    function build(state, awake, picked) {
+    function build(state: CmState, awake: boolean, picked: import("@codemirror/state").EditorSelection) {
       const doc = state.doc, out = [], atoms = [];   // atoms: the hidden angles the caret steps over
       // The raw characters come back around the cursor and nowhere else, and
       // only while the row is being typed in: a row nobody is in is a row to
       // read. A range counts as touched at either edge, so the markers are
       // already there when the caret arrives rather than one keystroke later.
       // The cursor read is the one a pointer's hold kept, if one is held.
-      const hot = (from, to) => awake &&
+      const hot = (from: number, to: number) => awake &&
         picked.ranges.some(range => range.to >= from && range.from <= to);
       const quote = new Map();   // line number -> how deep the quote is
-      const angles = new Map();  // line number -> the run its quote markers take
-      const apart = new Map();   // line number -> the runs standing after a list marker
+      const angles = new Map<number, ComposeQuoteRun>();  // line number -> the run its quote markers take
+      const apart = new Map<number, ComposeQuoteRun[]>();   // line number -> the runs standing after a list marker
       const hang = new Map();    // line number -> the column its text hangs on
       const pull = new Map();    // line number -> how far its first line is pulled back
       const marker = new Set();  // the lines a marker is actually written on
@@ -240,7 +240,7 @@
       // line's words. the first line is pulled back by exactly that sum, so a
       // line with nothing standing there is not pulled back at all
       const headEnd = new Map();    // line number -> where its head boxes end
-      const headBox = (line, cls, width, from, to) => {
+      const headBox = (line: CmLine, cls: string, width: number, from: number, to: number) => {
         if (to <= from) return;
         out.push(box(D, cls, width).range(from, to));
         pull.set(line.number, (pull.get(line.number) || 0) + width);
@@ -249,7 +249,7 @@
       // the card draws a span inside one line and leaves one that runs over a
       // line break as the characters it was typed as, so this does too; a span
       // inside it that stays on one line is still drawn
-      const oneLine = (from, to) => doc.lineAt(from).number === doc.lineAt(to).number;
+      const oneLine = (from: number, to: number) => doc.lineAt(from).number === doc.lineAt(to).number;
       const heading = new Map();   // line number -> its heading's level
       C.syntaxTree(state).iterate({
         enter: node => {
@@ -482,7 +482,7 @@
       return { deco: D.set(out, true), atoms: D.set(atoms, true) };
     }
 
-    layerExtension = C.StateField.define({
+    layerExtension = C.StateField.define<ComposeLayer>({
       create: state => ({ awake: false, held: false, shown: false, picked: state.selection,
                           ...build(state, false, state.selection) }),
       update: (value, tr) => {
@@ -516,7 +516,7 @@
   // colour and measure is inherited from the element each page styles, so a
   // page that moves its composer moves this with it. Only what the five drawn
   // things need is written out here.
-  function theme(C) {
+  function theme(C: Cm6) {
     if (themeExtension) return themeExtension;
     themeExtension = C.EditorView.theme({
       "&": {
@@ -602,7 +602,7 @@
   // Backspace and a new line on it did what they do to text. A marker like
   // that ends the paragraph above it here, and the list it starts is read as
   // any list is.
-  const LIST_BREAK = { parseBlock: [{ name: "ListBreak",
+  const LIST_BREAK: CmMarkdownConfig = { parseBlock: [{ name: "ListBreak",
     endLeaf: (cx, line) => /^(?:[-*+]|\d{1,9}[.)])[ \t]/.test(line.text.slice(line.pos)) }] };
 
   // ---- a new line ------------------------------------------------------------
@@ -634,8 +634,8 @@
   // The containers in front of a position, each with where its marker starts
   // and ends, its space included, on its own first line. Null inside code,
   // where a dash, a number or an angle is the code's own character.
-  function containers(C, state, pos) {
-    const doc = state.doc, line = doc.lineAt(pos), quotes = [], items = [];
+  function containers(C: Cm6, state: CmState, pos: number) {
+    const doc = state.doc, line = doc.lineAt(pos), quotes: ComposeContainer[] = [], items: ComposeContainer[] = [];
     const live = QUOTED.exec(line.text), liveTo = live ? live[0].length : 0;
     for (let at = 0;;) {
       ANGLE.lastIndex = at;
@@ -659,11 +659,11 @@
 
   // a container's marker as the line under it carries it, and its blank: what
   // a line inside it, under its marker, has in front of its words
-  function marker(c) {
+  function marker(c: ComposeContainer) {
     if (c.quote) return ">" + c.space;
     return (c.number == null ? c.mark : String(Math.min(c.number + 1, 999999999)) + c.mark) + c.space;
   }
-  function blank(c, width) {
+  function blank(c: ComposeContainer, width: number | null) {
     const angle = c.quote ? ">" : "";
     if (width != null) return angle.padEnd(width, " ");
     return angle.padEnd(c.to - c.from - c.space.length, " ") + c.space;
@@ -671,7 +671,7 @@
 
   // the numbers after a numbered item, counted on from where it now stands:
   // offset 0 for a new item after it, -2 for the item itself leaving the list
-  function renumber(state, c, offset, changes) {
+  function renumber(state: CmState, c: ComposeContainer, offset: number, changes: ComposeChange[]) {
     let count = c.number;
     for (let next = c.item.nextSibling; next; next = next.nextSibling) {
       if (next.name !== "ListItem") continue;
@@ -685,7 +685,7 @@
 
   // The change a new line makes, and whether it carries or ends any markup:
   // a held return goes on only where it does (enterKey)
-  function newlineChange(C, state) {
+  function newlineChange(C: Cm6, state: CmState) {
     const range = state.selection.main, pos = range.from, end = range.to, picked = !range.empty;
     const plain = { changes: { from: pos, to: end, insert: "\n" }, selection: { anchor: pos + 1 }, carries: false };
     const found = containers(C, state, pos);
@@ -700,7 +700,7 @@
     while (c.length && c[c.length - 1].from >= col) c.pop();
     const d = c[c.length - 1];
     if (!d || col < d.to) return plain;
-    const take = (changes, anchor) => ({ changes, selection: { anchor }, carries: true });
+    const take = (changes: ComposeChange[], anchor: number) => ({ changes, selection: { anchor }, carries: true });
     const empty = !/\S/.test(line.text.slice(d.to)) && end <= line.to;
     if (d.item && empty) {
       if (!d.own && !/^[\s>]*$/.test(line.text.slice(0, d.to))) return plain;
@@ -738,7 +738,7 @@
     return { changes, selection: { anchor: g + 1 + head.length }, carries: head !== "" };
   }
 
-  function insertNewline(C, view) {
+  function insertNewline(C: Cm6, view: CmView) {
     const spec = newlineChange(C, view.state);
     view.dispatch(view.state.update({
       changes: spec.changes, selection: spec.selection, scrollIntoView: true, userEvent: "input",
@@ -769,10 +769,10 @@
   // already been prevented, both before its handlers and between them. The key
   // still travels on to the listener the page hung on this same element, which
   // is what sends, and what it sends is the source exactly as it was typed.
-  function noteEnter(field, step, event, branch) {
+  function noteEnter(field: ComposeRow, step: string, event: KeyboardEvent, branch: string) {
     try { field.enterTrace?.(step, event, branch); } catch (_) {}
   }
-  function enterKey(C, field, view, event) {
+  function enterKey(C: Cm6, field: ComposeRow, view: CmView, event: KeyboardEvent) {
     if (event.key !== "Enter") {
       if (event.code === "Enter" || event.code === "NumpadEnter" || event.keyCode === 13)
         noteEnter(field, "format", event, "other-key");
@@ -834,12 +834,12 @@
   // keeping its place across the line. Left to the browser, the marker drawn
   // at a list line's head stopped them: on a list's first line Option and Up
   // did nothing at all.
-  function paragraphEdge(view, forward) {
+  function paragraphEdge(view: CmView, forward: boolean) {
     const doc = view.state.doc, range = view.state.selection.main;
     // a line's start is where its words start: past a quote's hidden angles,
     // where Home stops as well and a character typed stays in the quote
     const atoms = view.state.field(layerExtension).atoms;
-    const start = line => {
+    const start: (line: CmLine) => number = line => {
       let at = line.from;
       atoms.between(line.from, line.from, (from, to) => { if (from === line.from) at = to; });
       return at;
@@ -852,7 +852,7 @@
     view.dispatch({ selection: { anchor: forward ? line.to : start(line) }, scrollIntoView: true, userEvent: "select" });
     return true;
   }
-  function paragraphStep(view, forward) {
+  function paragraphStep(view: CmView, forward: boolean) {
     const doc = view.state.doc, range = view.state.selection.main, line = doc.lineAt(range.head);
     let head = forward ? doc.length : 0;
     if (line.number !== (forward ? doc.lines : 1)) {
@@ -874,8 +874,8 @@
   // accent written as a mark of its own and wrong for these, so an emoji is
   // taken whole here and everything else is left to the editor.
   const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;   // the last is a keycap
-  let graphemes = null;
-  function deleteEmojiBackward(view) {
+  let graphemes: Intl.Segmenter | null = null;
+  function deleteEmojiBackward(view: CmView) {
     const state = view.state, range = state.selection.main;
     if (state.selection.ranges.length > 1 || !range.empty) return false;
     if (typeof Intl !== "object" || !Intl.Segmenter) return false;
@@ -899,7 +899,7 @@
   // field keeps all three unless the page says otherwise, and the row is one
   // row whichever face it wears, so the content is given what the field has.
   // Read once, from the field as the page made it, before the editor is on.
-  function typingAttributes(ta) {
+  function typingAttributes(ta: HTMLElement) {
     return {
       spellcheck: ta.spellcheck ? "true" : "false",
       autocorrect: ta.getAttribute("autocorrect") || "on",
@@ -912,8 +912,8 @@
   // whole when the caret stands right after it (deleteMarkupBackward). Its
   // keymap is left out of this row for the sake of its return key, so its
   // Backspace is taken from that keymap and put in the row's own.
-  let markupBack = null;
-  function deleteMarkupBackward(C) {
+  let markupBack: import("@codemirror/view").Command | null = null;
+  function deleteMarkupBackward(C: Cm6) {
     if (markupBack) return markupBack;
     const probe = C.EditorState.create({ extensions: C.markdown() });
     for (const set of probe.facet(C.keymap))
@@ -929,7 +929,7 @@
   // lone backtick in the row. Markup hidden at the edge goes with the words
   // here. A quote's angles stay: they are the quote, and not words in it. A
   // pick is the editor's to delete.
-  function deleteToRowEdge(C, view, forward) {
+  function deleteToRowEdge(C: Cm6, view: CmView, forward: boolean) {
     const state = view.state, range = state.selection.main;
     if (state.selection.ranges.length > 1 || !range.empty) return false;
     const line = state.doc.lineAt(range.head), drawn = state.field(layerExtension).deco;
@@ -965,13 +965,13 @@
   // read as the next level down. On a line with no marker the key is left to
   // the page, whose Tab steps out of the box (cardTab in card-logic.js).
   const MARKER = /^(?:\d{1,9}[.)]|[-+*])[ \t]+/;
-  function markerWidth(state, node) {
+  function markerWidth(state: CmState, node: CmNodeRef) {
     const found = MARKER.exec(state.sliceDoc(node.from, state.doc.lineAt(node.from).to));
     return found ? found[0].length : 0;
   }
   // the outermost list item whose marker, with its space, is on this line
-  function ownItem(C, state, line) {
-    let found = null;
+  function ownItem(C: Cm6, state: CmState, line: CmLine) {
+    let found: CmNode | null = null;
     C.syntaxTree(state).iterate({ from: line.from, to: line.to, enter: node => {
       if (found || node.name === "FencedCode" || node.name === "CodeBlock") return false;
       if (node.name === "ListItem" && node.from >= line.from && markerWidth(state, node)) {
@@ -981,7 +981,7 @@
     } });
     return found;
   }
-  function listIndent(C, view, outward) {
+  function listIndent(C: Cm6, view: CmView, outward: boolean) {
     const state = view.state, doc = state.doc, range = state.selection.main, changes = [];
     let listed = false;
     for (let n = doc.lineAt(range.from).number, last = doc.lineAt(range.to).number; n <= last; n++) {
@@ -1014,16 +1014,16 @@
   // words, links, headings, quotes and lists keep their form. A paste with no
   // formatting in it is left to the editor, which takes its plain words, and
   // so is one carrying files, which the page puts in the tray.
-  function htmlMarkdown(html) {
+  function htmlMarkdown(html: string) {
     const body = new DOMParser().parseFromString(html, "text/html").body;
     let formatted = false;
     const BLOCK = /^(P|DIV|SECTION|ARTICLE|HEADER|FOOTER|MAIN|ASIDE|FIGURE|UL|OL|LI|BLOCKQUOTE|H[1-6]|PRE|HR|TABLE|TBODY|THEAD|TR)$/;
-    const inline = node => {
+    const inline: (node: PastedNode) => string = node => {
       if (node.nodeType === 3) return node.data.replace(/[ \t\r\n]+/g, " ");
       if (node.nodeType !== 1) return "";
       const words = () => [...node.childNodes].map(inline).join("");
       // the marker hugs the words and the spaces around them stay outside it
-      const wrap = mark => {
+      const wrap: (mark: string) => string = mark => {
         const [, lead, kept, tail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(words());
         if (!kept) return lead + tail;
         formatted = true;
@@ -1052,7 +1052,7 @@
     };
     // a run of nodes as blocks, a blank line between them, or one line apart
     // inside a list item
-    const blocks = (nodes, tight) => {
+    const blocks = (nodes: Iterable<PastedNode>, tight: boolean): string => {
       const out = [];
       let line = "";
       const flush = () => { const done = line.replace(/^ +| +$/gm, ""); if (done.trim()) out.push(done.trim()); line = ""; };
@@ -1094,7 +1094,7 @@
     const text = blocks(body.childNodes, false);
     return formatted && text ? text : null;
   }
-  function pasteMarkdown(event, view) {
+  function pasteMarkdown(event: ClipboardEvent, view: CmView) {
     const data = event.clipboardData;
     if (!data || (data.files && data.files.length)) return false;
     const html = data.getData("text/html");
@@ -1107,8 +1107,8 @@
   }
 
   // ---- the editor a field puts on ------------------------------------------
-  function extensions(C, field) {
-    const keys = [
+  function extensions(C: Cm6, field: ComposeRow) {
+    const keys: import("@codemirror/view").KeyBinding[] = [
       ...PAGE_CHORDS,
       ...C.historyKeymap,
       { key: "Backspace", run: deleteMarkupBackward(C) },
@@ -1211,12 +1211,12 @@
   // `at` is either a single position or the pair a field hands over: what was
   // selected is carried whole, so turning the setting on under a reader who has
   // words picked out does not quietly collapse the pick to its first character
-  function freshState(C, field, text, at) {
+  function freshState(C: Cm6, field: ComposeRow, text: string, at?: number | { anchor?: number; head?: number } | null) {
     const state = C.EditorState.create({ doc: text, extensions: extensions(C, field) });
-    const inside = n => Math.max(0, Math.min(n == null ? text.length : n, text.length));
+    const inside: (n: number | null | undefined) => number = n => Math.max(0, Math.min(n == null ? text.length : n, text.length));
     const range = typeof at === "object" && at
       ? { anchor: inside(at.anchor), head: inside(at.head) }
-      : { anchor: inside(at) };
+      : { anchor: inside(at as number) };
     return state.update({ selection: range }).state;
   }
 
@@ -1226,7 +1226,7 @@
   // stays in the page, laid over the editor and out of sight, holding the
   // computed face the row is measured by and catching a focus call made on it
   // from outside this file.
-  const FACE = [
+  const FACE: (keyof HTMLTextAreaElement)[] = [
     "selectionStart", "selectionEnd", "selectionDirection", "scrollTop", "scrollHeight",
     "clientHeight", "clientWidth", "offsetWidth", "offsetHeight", "style",
     "classList", "focus", "blur", "select", "setSelectionRange",
@@ -1235,8 +1235,8 @@
 
   // A textarea keeps its words in value; a line the page writes in keeps them
   // in textContent. One name each, and the face is otherwise the same.
-  function textProp(field) { return field.textValue ? "textContent" : "value"; }
-  function hostText(field) {
+  function textProp(field: ComposeRow) { return field.textValue ? "textContent" : "value"; }
+  function hostText(field: ComposeRow) {
     const raw = field.ta[textProp(field)];
     return raw == null ? "" : String(raw);
   }
@@ -1246,7 +1246,7 @@
   // says no as well whenever the WINDOW is not the active one, which is a true
   // answer to a different question and the wrong one for a page asking where
   // its own caret is.
-  function hasCaret(view) {
+  function hasCaret(view: CmView) {
     const root = view.root || document;
     return root.activeElement === view.contentDOM;
   }
@@ -1260,12 +1260,12 @@
   // turned off, is the same passage afterwards, the same way round.
 
   // how many characters of this field's own text stand before a point in it
-  function pointOffset(root, node, offset) {
+  function pointOffset(root: Node, node: Node | null, offset: number) {
     if (!node || !root.contains(node)) return null;
     if (node.nodeType !== 3 && offset >= node.childNodes.length && node === root)
       return (root.textContent || "").length;
     const stop = node.nodeType === 3 ? null : (node.childNodes[offset] || null);
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT) as TextWalker;
     let seen = 0, text;
     while ((text = walk.nextNode())) {
       if (node.nodeType === 3) { if (text === node) return seen + offset; }
@@ -1276,8 +1276,8 @@
   }
 
   // and the point that many characters in, for putting one back
-  function offsetPoint(root, offset) {
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  function offsetPoint(root: Node, offset: number) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT) as TextWalker;
     let seen = 0, text;
     while ((text = walk.nextNode())) {
       if (offset <= seen + text.data.length) return { node: text, offset: offset - seen };
@@ -1289,7 +1289,7 @@
   // what the field has picked out right now, as an anchor and a head. A line
   // with nothing of the document's selection in it answers with its own end,
   // which is where a caret with nowhere else to be belongs.
-  function hostSelection(field) {
+  function hostSelection(field: ComposeRow): ComposeSelection {
     const ta = field.ta;
     if (!field.textValue) {
       const back = ta.selectionDirection === "backward";
@@ -1307,7 +1307,7 @@
   }
 
   // and back the other way, once the field is the one on show again
-  function restoreHostSelection(field, from, to, backward) {
+  function restoreHostSelection(field: ComposeRow, from: number, to: number, backward: boolean) {
     const ta = field.ta;
     if (!field.textValue) {
       ta.setSelectionRange(from, to, backward ? "backward" : "forward");
@@ -1328,14 +1328,14 @@
     }
   }
 
-  function wearFace(field) {
-    const ta = field.ta, view = field.view;
-    const props = {
+  function wearFace(field: ComposeRow) {
+    const ta = field.ta, view = field.view as CmMeasuredView;
+    const props: Record<string, PropertyDescriptor> = {
       [textProp(field)]: {
         get: () => view.state.doc.toString(),
         // a field forgets its undo history when its words are written into it,
         // so this does too: a send that empties the row leaves nothing behind
-        set(next) {
+        set(next: unknown) {
           const text = next == null ? "" : String(next);
           if (text === view.state.doc.toString()) return;
           view.setState(freshState(field.C, field, text, text.length));
@@ -1369,7 +1369,7 @@
         // A later call supersedes an earlier one, and a scroll the reader makes
         // with a finger or a wheel comes through neither of them and is left
         // entirely alone.
-        set(px) {
+        set(px: number) {
           const scroller = view.scrollDOM;
           if (!field.inUpdate) { try { view.measure(); } catch (error) {} }
           scroller.scrollTop = px;
@@ -1396,7 +1396,7 @@
       // pick hands it back, or a start, an end and a direction, as a field
       // takes them: backward puts the head at the start
       setSelectionRange: {
-        value: (from, to, direction) => {
+        value: (from: number | null | undefined, to: number | null | undefined, direction?: string) => {
           const length = view.state.doc.length;
           let anchor = Math.max(0, Math.min(from == null ? 0 : from, length));
           let head = Math.max(0, Math.min(to == null ? anchor : to, length));
@@ -1405,13 +1405,13 @@
         },
       },
       getBoundingClientRect: { value: () => view.scrollDOM.getBoundingClientRect() },
-      animate: { value: (...args) => view.scrollDOM.animate(...args) },
+      animate: { value: (...args: Parameters<HTMLElement["animate"]>) => view.scrollDOM.animate(...args) },
     };
     for (const name of FACE.concat(textProp(field)))
       Object.defineProperty(ta, name, { configurable: true, ...props[name] });
   }
 
-  function dropFace(field) {
+  function dropFace(field: ComposeRow) {
     const text = field.text();
     for (const name of FACE.concat(textProp(field))) delete field.ta[name];
     field.ta[textProp(field)] = text;
@@ -1422,13 +1422,13 @@
   // does not travel either and belongs to the scroller. Everything else is put
   // on the editor's outer element, which every one of them reaches, and which
   // is after the editor has had the key itself.
-  function host(field, type) {
+  function host(field: ComposeRow, type: string) {
     if (type === "focus" || type === "blur") return field.view.contentDOM;
     if (type === "scroll") return field.view.scrollDOM;
     return field.view.dom;
   }
 
-  function moveListeners(field, on) {
+  function moveListeners(field: ComposeRow, on: boolean) {
     for (const entry of field.listeners) {
       const from = on ? field.ta : host(field, entry.type);
       const to = on ? host(field, entry.type) : field.ta;
@@ -1437,14 +1437,14 @@
     }
   }
 
-  function trackListeners(field) {
+  function trackListeners(field: ComposeRow) {
     const ta = field.ta;
-    ta.addEventListener = function (type, fn, opts) {
+    ta.addEventListener = function (type: string, fn: EventListenerOrEventListenerObject | null, opts?: boolean | AddEventListenerOptions) {
       if (fn) field.listeners.push({ type, fn, opts });
       const target = field.view ? host(field, type) : ta;
       Element.prototype.addEventListener.call(target, type, fn, opts);
     };
-    ta.removeEventListener = function (type, fn, opts) {
+    ta.removeEventListener = function (type: string, fn: EventListenerOrEventListenerObject | null, opts?: boolean | EventListenerOptions) {
       const at = field.listeners.findIndex(e => e.type === type && e.fn === fn);
       if (at >= 0) field.listeners.splice(at, 1);
       const target = field.view ? host(field, type) : ta;
@@ -1464,7 +1464,7 @@
     "height:auto;min-height:0;margin:0;opacity:0;pointer-events:none;z-index:-1;" +
     "overflow:hidden;resize:none";
 
-  function mount(field) {
+  function mount(field: ComposeRow) {
     const C = window.CM6, ta = field.ta;
     if (!C || field.view || !ta.parentNode) return false;
     field.C = C;
@@ -1473,7 +1473,7 @@
     // kinds of selection this field keeps
     const caret = hostSelection(field);
     const hadFocus = document.activeElement === ta;
-    const parent = ta.parentNode;
+    const parent = ta.parentNode as HTMLElement;
     const view = new C.EditorView({ state: resumedState(C, field, text, caret), parent });
     parent.insertBefore(view.dom, ta.nextSibling);   // the row's own seat
     field.view = view;
@@ -1542,7 +1542,7 @@
     // A pointer's hold (HOLD_MS), taken in the capture pass on the editor's
     // outer element so it is in place before the editor reads where the press
     // landed, and let go a beat after the pointer comes up, or by any key
-    const hold = on => {
+    const hold: (on: boolean) => void = on => {
       if (field.view !== view) return;
       if (view.state.field(layerExtension).held !== on) view.dispatch({ effects: holdEffect.of(on) });
     };
@@ -1574,7 +1574,7 @@
   // The caret and pick come with it, unless something has moved the field's own
   // selection since. Anything else starts afresh, as a field whose words were
   // written into it always has.
-  function resumedState(C, field, text, caret) {
+  function resumedState(C: Cm6, field: ComposeRow, text: string, caret: ComposeSelection) {
     const parked = field.parked;
     field.parked = null;
     if (!parked || parked.state.doc.toString() !== text) {
@@ -1583,7 +1583,7 @@
     }
     const held = parked.pick;
     if (held.anchor === caret.anchor && held.head === caret.head) return parked.state;
-    const inside = n => Math.max(0, Math.min(n == null ? text.length : n, text.length));
+    const inside: (n: number | null | undefined) => number = n => Math.max(0, Math.min(n == null ? text.length : n, text.length));
     return parked.state.update({
       selection: { anchor: inside(caret.anchor), head: inside(caret.head) },
     }).state;
@@ -1592,7 +1592,7 @@
   // keep: the editor is coming off a row that will want it back (want(false)).
   // Its state is put aside for that, and the page is not told the words
   // changed, because they did not.
-  function unmount(field, keep?) {
+  function unmount(field: ComposeRow, keep?: boolean) {
     if (!field.view) return;
     const view = field.view, hadFocus = hasCaret(view);
     const pick = view.state.selection.main;
@@ -1648,7 +1648,7 @@
   // The one exception is want(true) on a held row, which a page asks for long
   // after the row and its listeners are in place.
   const MOUNT_TRIES = 120;
-  function applyMode(field) {
+  function applyMode(field: ComposeRow) {
     if (!enabled()) { field.parked = null; unmount(field); return; }   // an ending, and an immediate one
     // a held row that has not been asked for its editor has no face to reach,
     // and settled() owes nothing for it
@@ -1671,9 +1671,9 @@
   }
 
   // ---- the handle a page keeps ---------------------------------------------
-  function attach(ta, options) {
-    const opts = options || {};
-    const field = {
+  function attach<T extends HTMLElement>(ta: T, options?: ComposeOptions) {
+    const opts: ComposeOptions = options || {};
+    const field: ComposeRow<T & ComposeHost> = {
       ta,
       view: null,
       C: null,
@@ -1701,7 +1701,7 @@
       enterTrace: typeof opts.enterTrace === "function" ? opts.enterTrace : null,
       // one place a page is told the words changed, whichever face is on;
       // reader says the reader changed them in the editor
-      changed(reader) {
+      changed(reader?: boolean) {
         const target = this.view ? this.view.dom : this.ta;
         const event = new Event("input", { bubbles: true });
         if (reader) readerInputs.add(event);
@@ -1771,7 +1771,7 @@
       // field and the caret, pick and undo for the next want(true). Neither the
       // same-turn mount nor the taking off tells the page the words changed.
       // Answers whether the row is wearing the editor now.
-      want(on) {
+      want(on: boolean) {
         this.wanted = !!on;
         if (this.dropped) return false;
         if (!on) { unmount(this, true); return false; }
@@ -1794,13 +1794,13 @@
   }
 
   // The handle a row was attached with, for a caller holding only the field.
-  function fieldOf(ta) {
+  function fieldOf(ta: unknown) {
     for (const field of fields) if (field.ta === ta) return field;
     return null;
   }
 
   // True while the caret is in this composer, whichever face it is wearing.
-  function focused(ta) {
+  function focused(ta: unknown) {
     const field = fieldOf(ta);
     return field ? field.focused() : document.activeElement === ta;
   }
@@ -1810,7 +1810,7 @@
   // paste, a cut or a drop in the plain field, or the editor's for a change it
   // took from the reader. The editor coming on or off, and the page's own writes
   // to the words, are not the reader's.
-  function readerInput(event) {
+  function readerInput(event: Event | null | undefined) {
     return !!event && (event.isTrusted || readerInputs.has(event));
   }
 

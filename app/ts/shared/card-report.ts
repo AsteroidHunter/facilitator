@@ -21,20 +21,20 @@
   const MINUTE = 60000; // how far back the watchdog's largest lateness looks
   const ERROR_CHARS = 100; // the latest error's message, cut short to keep the phone's note small
 
-  let page = null;                 // "board", "phone" or "page"; null until started
+  let page: string | null = null;                 // "board", "phone" or "page"; null until started
   let client = "other";            // the kind of window this page is open in
   let windowId = "";               // 16 random hex characters, new on every page load
   let doing = "idle";              // the one word the page last said it was doing
   let freezes = 0;                 // lateness is an event, not a kind: each is its own
-  let incidents = null;            // the phone's recent history, only in memory
-  const ticks = [];                // the watchdog's last minute: [when, how late] per tick
-  let lastError = null;            // the page's latest thrown error: message, file, line, when
+  let incidents: PhoneHistory | null = null;            // the phone's recent history, only in memory
+  const ticks: [number, number][] = [];                // the watchdog's last minute: [when, how late] per tick
+  let lastError: ReportError | null = null;            // the page's latest thrown error: message, file, line, when
   const queued = new Map();        // key -> the one report for that key, and its count
-  const notices = [];              // notification reports the board has not taken yet
+  const notices: object[] = [];              // notification reports the board has not taken yet
   let noticeBusy = false;          // one notification request at a time
-  let plainFetch = null;           // the page's fetch as it was before the reporter wrapped it
+  let plainFetch: typeof fetch | null = null;           // the page's fetch as it was before the reporter wrapped it
 
-  function cut(text) {
+  function cut(text: unknown) {
     return String(text == null ? "" : text).slice(0, FIELD);
   }
 
@@ -42,7 +42,7 @@
   // here and never sent: Electron adds its own token, the Tauri app is the bare
   // system WebKit view (no Version or Safari token, which the Safari browser has),
   // and a touch screen on a Mac user agent is an iPad. Anything else is "other"
-  function clientOf(agent, touchPoints) {
+  function clientOf(agent: string, touchPoints: number) {
     const ua = String(agent || "");
     if (/\b(iPhone|iPad|iPod|Android)\b/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1)) return "phone";
     if (/Electron\//.test(ua)) return "electron";
@@ -54,7 +54,7 @@
 
   // the batch as the route reads it: which page, which kind of window, and which
   // load of it, so lines from two windows showing the same page can be told apart
-  function batchOf(reports) {
+  function batchOf(reports: object[]) {
     return JSON.stringify({ page: page, client: client, window: windowId, reports: reports });
   }
 
@@ -70,7 +70,7 @@
   }
 
   // the route a request was for, never the whole address it was sent to
-  function routeOf(url) {
+  function routeOf(url: unknown) {
     try {
       return new URL(String(url), location.href).pathname;
     } catch (e) {
@@ -81,7 +81,7 @@
   // where a thrown error came from, out of its own stack: without this every
   // render failure would carry no place at all and they would all dedupe into
   // one report saying nothing about where they happened
-  function frameOf(error) {
+  function frameOf(error: Partial<Error> | null | undefined) {
     const at = String((error && error.stack) || "").split("\n")[1] || "";
     const found = /(https?:\/\/[^\s)]+):(\d+):(\d+)/.exec(at);
     return found
@@ -91,7 +91,7 @@
 
   // one report, or one more count on a report already held: two throws from the
   // same line are one thing that is wrong, not fifty
-  function add(kind, detail) {
+  function add(kind: string, detail: ReportDetail) {
     if (!page) return;
     const message = cut(detail.message);
     if (incidents) incidents.problem(kind, message);
@@ -124,7 +124,7 @@
   function flush() {
     if (incidents) incidents.hide();
     if (!page || !queued.size || !navigator.sendBeacon) return;
-    const reports = [];
+    const reports: ClientReport[] = [];
     for (const report of queued.values()) reports.push(report);
     queued.clear();
     try {
@@ -140,7 +140,7 @@
     const real = window.fetch;
     if (typeof real !== "function") return;
     window.fetch = function (input: FetchInput, init?: RequestInit) {
-      return real.apply(this, arguments).catch(function (error) {
+      return real.apply(this, arguments).catch(function (error: Partial<Error> | null | undefined) {
         add("fetch", {
           message: (error && error.message) || "the request failed",
           route: routeOf(typeof input === "string" ? input : (input && input.url) || ""),
@@ -299,7 +299,7 @@
   // catches and would otherwise swallow
   window.reportProblem = function (kind, error, extra) {
     const where = frameOf(error);
-    const detail = {
+    const detail: ReportDetail = {
       message: (error && error.message) || String(error == null ? "" : error),
       file: where.file, line: where.line, col: where.col,
     };
@@ -310,7 +310,7 @@
   // A short lead-up to an incident, not an activity stream. All normal events
   // stay in RAM. Each saved history has its own bounded /clientlog batch, so
   // neither an incident nor a failed upload can crowd out existing errors.
-  function phoneHistory(realFetch, enabled) {
+  function phoneHistory(realFetch: HistoryFetch, enabled: boolean): PhoneHistory {
     const ENTRIES = 40, AGE = 60000, BYTES = 12 * 1024;
     const COALESCE = 250, UI_SLOW = 150, REQUEST_SLOW = 2000;
     const COOLDOWN = 30000, SAVES_PER_MINUTE = 4, SAVE_TIMEOUT = 4000;
@@ -336,11 +336,11 @@
     const nets = new Set(["bluetooth", "cellular", "ethernet", "mixed", "none", "other", "unknown", "wifi", "wimax"]);
     // the stretch being counted; when the line last said anything (null once the
     // app is put away); whether the next line is the first since the line opened
-    let tally = lineTally(performance.now()), lineSince = null, lineFirst = false;
+    let tally = lineTally(performance.now()), lineSince: number | null = null, lineFirst = false;
     let lineN = 0, lineUnsent = 0;
-    const timingRows = [], scrollWindows = [];
+    const timingRows: TimingRow[] = [], scrollWindows: ScrollWindow[] = [];
     const timingJobs = new Set(["board", "json", "list", "reply", "glass"]);
-    let timingLost = 0, timingSerial = 0, activeScroll = null, longObserver = null;
+    let timingLost = 0, timingSerial = 0, activeScroll: ScrollWindow | null = null, longObserver: PerformanceObserver | null = null;
     let longTasksSupported = false;
     const STUCK_COOLDOWN = 120000;   // one no-scroll save per card in this long
     const events = new Set(["create", "select", "focus", "send", "operation", "request",
@@ -348,7 +348,7 @@
       "input", "scroll", "frame", "timer", "phase", "poll", "enter", "beat"]);
     const v3Events = new Set(["input", "scroll", "frame", "timer", "phase", "poll"]);
     const reasons = new Set(["manual", "slow-ui", "slow-request", "invariant", "problem", "freeze", "no-scroll"]);
-    const numbers = { ms: 600000, seq: 1000000000, status: 599, serverMs: 600000,
+    const numbers: Record<string, number> = { ms: 600000, seq: 1000000000, status: 599, serverMs: 600000,
       rev: 1000000000000, boxes: 10000, vh: 10000, vt: 10000, late: 600000,
       count: 1000000, bytes: 16000000, base: 10000, inner: 10000,
       scale: 1000, keyCode: 255,
@@ -357,7 +357,7 @@
       "editor", "editorReady", "inputReady", "selectedDom", "paneBlank", "loading", "connected", "formatted", "active",
       "changed", "persisted", "shift", "repeat", "composing", "prevented", "draft", "minted",
       "hist", "far", "same"]);
-    const choices = { phase: ["start", "end"], route: ["/send", "/create", "/m/state"],
+    const choices: Record<string, HistoryValue[]> = { phase: ["start", "end"], route: ["/send", "/create", "/m/state"],
       side: ["left", "right"], source: ["settings", "shortcut"],
       action: ["drawer", "card", "response-scroll", "project", "state"],
       part: ["touch", "intent", "touch-end", "handler", "menu-commit", "frame-one", "frame-two",
@@ -401,28 +401,28 @@
       "inputReady", "selectedDom", "paneBlank", "loading", "connected", "formatted", "active"]);
     const boxPattern = /^(?:[mt]?\d+(?:\.\d+)*|q)$/;
     const opPattern = /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
-    let ring = [], lost = 0, sparseLost = 0, suppressed = 0, seq = 0, generation = 0;
-    const important = [], work = [], life = [], pollBuckets = [], observerBuckets = [], stream = [];
+    let ring: HistoryEvent[] = [], lost = 0, sparseLost = 0, suppressed = 0, seq = 0, generation = 0;
+    const important: HistoryEvent[] = [], work: HistoryEvent[] = [], life: HistoryEvent[] = [], pollBuckets: HistoryEvent[] = [], observerBuckets: HistoryEvent[] = [], stream: HistoryEvent[] = [];
     const collecting = new Set<HistoryCollection>();   // saves still recording their 20 seconds of recovery
-    let worker = "unknown", activeRequest = null;
+    let worker = "unknown", activeRequest: HistoryToken | null = null;
     const session = windowId;
-    let lastResume = -Infinity, lastAuto = -Infinity, attempts = [];
-    const stuck = new Map();   // card -> when its last no-scroll save was made
-    let viewport = null, viewportTimer = null, viewportAt = -Infinity, viewportKey = "";
+    let lastResume = -Infinity, lastAuto = -Infinity, attempts: number[] = [];
+    const stuck = new Map<string, number>();   // card -> when its last no-scroll save was made
+    let viewport: { detail: HistoryFields; time: number } | null = null, viewportTimer: number | null = null, viewportAt = -Infinity, viewportKey = "";
     let held: IncidentReport | null = null, beaconed: IncidentReport | null = null, busy = false, sending: IncidentReport | null = null, inflight: Promise<MarkResult | void> = Promise.resolve();
     let build = "phone-diag-unidentified", schema = 1;
-    let lastFrame = null, frameEpoch = generation, watching = false, watchUntil = -Infinity, watchedRev = null;
-    let modeEpoch = 0, uploadJob = null;
+    let lastFrame: number | null = null, frameEpoch = generation, watching = false, watchUntil = -Infinity, watchedRev: number | null = null;
+    let modeEpoch = 0, uploadJob: UploadJob | null = null;
     let watchFrames = () => {};   // set once the frame callback exists, below
-    const cap = (n, max) => Math.min(max, Math.max(0, Math.round(n)));
+    const cap = (n: number, max: number) => Math.min(max, Math.max(0, Math.round(n)));
     // Even a broken getter, unavailable clock, or disabled reporter must never
     // escape into a send, focus, navigation or keyboard reconciliation.
-    const safe = (fn, fallback?) => (...args) => {
+    const safe = <A extends unknown[], R>(fn: (...args: A) => R, fallback?: R) => (...args: A) => {
       try { return fn(...args); } catch (_) { return fallback; }
     };
     // This switch belongs only to the phone recorder. Ordinary page/error and
     // notification reporting above never consults it. Old callers stay enabled.
-    function setEnabled(value) {
+    function setEnabled(value: unknown) {
       const next = value === true;
       if (enabled === next) return;
       enabled = next;
@@ -463,15 +463,15 @@
     // position, offered, callback]; frame: [callback, kind, surface, offered];
     // job-start/job-end: [clock, kind, surface, job]; longtask: [start, kind,
     // surface, duration]. Clock values keep tenths of a millisecond on save.
-    const tenth = n => Math.round(n * 10) / 10;
-    function timingRow(row) {
+    const tenth: (n: number) => number = n => Math.round(n * 10) / 10;
+    function timingRow(row: TimingRow) {
       Object.defineProperty(row, "serial", { value: ++timingSerial });
       timingRows.push(row);
       if (timingRows.length > TIMING_ENTRIES) {
         timingRows.shift(); timingLost = cap(timingLost + 1, 1000000000);
       }
     }
-    function keyboardScroll(phase, surface, top, frame, computed, callback) {
+    function keyboardScroll(phase: string, surface: string, top: number | undefined, frame: number | undefined, computed: number | undefined, callback: number | undefined) {
       if (!enabled || document.hidden || !["reply", "list"].includes(surface)) return;
       const now = performance.now();
       if (phase === "start") {
@@ -490,13 +490,13 @@
         if (gap >= 100) automatic("slow-ui");
       }
     }
-    function jobStart(name) {
+    function jobStart(name: string): TimingJob | null {
       if (!enabled || !activeScroll || !timingJobs.has(name)) return null;
       const token = { name, surface: activeScroll.surface, epoch: modeEpoch, generation };
       timingRow([performance.now(), "job-start", token.surface, name]);
       return token;
     }
-    function jobEnd(token) {
+    function jobEnd(token: TimingJob | null) {
       if (!enabled || !token || token.epoch !== modeEpoch || token.generation !== generation) return;
       timingRow([performance.now(), "job-end", token.surface, token.name]);
     }
@@ -523,17 +523,17 @@
         longObserver = null; longTasksSupported = false;
       }
     }
-    function timingSnapshot(markAt, after = 0) {
-      const relative = n => tenth(Math.max(-SPARSE_AGE, Math.min(POST_MS, n - markAt)));
+    function timingSnapshot(markAt: number, after = 0) {
+      const relative: (n: number) => number = n => tenth(Math.max(-SPARSE_AGE, Math.min(POST_MS, n - markAt)));
       return timingRows.filter(row => row[0] >= markAt - SPARSE_AGE && row.serial > after && row[0] <= markAt + POST_MS)
         .map(row => {
-          const out = row.slice(); out[0] = relative(row[0]);
-          if (row[1] === "step") for (const i of [3, 5, 6]) out[i] = relative(row[i]);
-          if (row[1] === "frame") out[3] = relative(row[3]);
+          const out = row.slice() as TimingRow; out[0] = relative(row[0]);
+          if (row[1] === "step") for (const i of [3, 5, 6]) out[i] = relative(row[i] as number);
+          if (row[1] === "frame") out[3] = relative(row[3] as number);
           return out;
         }).sort((a, b) => a[0] - b[0]);
     }
-    function fitTiming(timing) {
+    function fitTiming(timing: IncidentTiming) {
       while (timing.rows.length > TIMING_ENTRIES || JSON.stringify(timing).length > TIMING_BYTES) {
         // Keep the captured gap through a busy recovery, plus its latest sample.
         const post = timing.rows.findIndex((row, i) => row[0] > 0 && i < timing.rows.length - 1);
@@ -552,12 +552,12 @@
       }
       return out;
     }
-    function evict(now) {
+    function evict(now: number) {
       while (ring.length && (ring.length >= ENTRIES || now - ring[0].time > AGE)) {
         ring.shift(); lost = cap(lost + 1, 1000000000);
       }
     }
-    function sparseKeep(entry, force = false) {
+    function sparseKeep(entry: HistoryEvent, force = false) {
       if (schema < 3 && entry.event !== "enter") return;
       const event = entry.event;
       if (!force && event === "request" && (entry.phase !== "end" || (entry.ms || 0) < 1000 && (entry.status || 0) < 400)) return;
@@ -577,11 +577,11 @@
         target.shift(); sparseLost = cap(sparseLost + 1, 1000000000);
       }
     }
-    const isStream = e => e.event === "beat" || (e.event === "lifecycle" && streamWords.has(e.lifecycle));
+    const isStream: (e: HistoryFields) => boolean = e => e.event === "beat" || (e.event === "lifecycle" && streamWords.has(e.lifecycle));
     // The line's entries are kept whatever schema the board has offered so
     // far (the line opens before the first reading says), and only a v7 save
     // carries them
-    function streamKeep(entry) {
+    function streamKeep(entry: HistoryEvent) {
       stream.push(entry);
       let from = entry.time;
       for (const current of collecting) from = Math.min(from, current.markAt);
@@ -593,11 +593,11 @@
         stream.splice(rang >= 0 ? rang : 0, 1); sparseLost = cap(sparseLost + 1, 1000000000);
       }
     }
-    function lineTally(now) {
+    function lineTally(now: number): LineTally {
       return { from: now, start: Date.now(), entries: 0, lines: 0, beats: 0, gapMax: 0,
         gaps: [], stream: [], omitted: 0 };
     }
-    function lineList(list, item) {
+    function lineList<T>(list: T[], item: T) {
       if (list.length < LINE_LIST) list.push(item);
       else tally.omitted = cap(tally.omitted + 1, 1000000000);
     }
@@ -605,7 +605,7 @@
     // the phone went without a line while it wanted one: from the line before,
     // or from asking for the line when none has come since the app was shown,
     // through any losses and reopenings between
-    function lineCount(entry) {
+    function lineCount(entry: HistoryEvent) {
       const t = tally, at = cap(entry.time - t.from, LINE_DAY);
       t.entries++;
       if (lineSince === null) lineSince = entry.time - (entry.ms || 0);
@@ -631,7 +631,7 @@
     // what a line that never reaches the phone looks like. Put away, it goes by
     // beacon, the one send that survives the page going; on screen, by fetch,
     // so a refusal is known
-    function lineReport(reason) {
+    function lineReport(reason: string) {
       if (!enabled || !lineReasons.has(reason)) return false;
       const t = tally, now = performance.now();
       tally = lineTally(now);
@@ -658,7 +658,7 @@
         .catch(() => {});
       return true;
     }
-    function append(event, detail, time = performance.now()) {
+    function append(event: string, detail: HistoryFields, time = performance.now()) {
       evict(time);
       const entry = { ...detail, event, time, visible: !document.hidden,
         online: navigator.onLine !== false, resume: generation };
@@ -673,7 +673,7 @@
       viewportAt = sample.time;
       append("viewport", sample.detail, sample.time);
     }
-    function note(event, detail) {
+    function note(event: string, detail?: HistoryFields | null) {
       if (!enabled) return;
       if (!events.has(event) || (schema < 3 && v3Events.has(event))) return;
       const fields = clean(detail), now = performance.now();
@@ -704,7 +704,7 @@
       }
       if (event === "operation" && fields.outcome === "failed") automatic("problem");
     }
-    function begin(event, detail) {
+    function begin(event: string, detail?: HistoryFields | null): HistoryToken | null {
       if (!enabled) return null;
       if (schema < 3 && v3Events.has(event)) return null;
       const token = { event, time: performance.now(), seq: seq = (seq + 1) % 1000000000,
@@ -713,7 +713,7 @@
       note(event, { ...detail, phase: "start", seq: token.seq });
       return token;
     }
-    function pollSummary(time, ms, serverMs) {
+    function pollSummary(time: number, ms: number, serverMs: number | undefined) {
       if (schema < 3) return;
       const start = Math.floor(time / 10000) * 10000;
       let bucket = pollBuckets.at(-1);
@@ -727,7 +727,7 @@
       bucket.serverMs = Math.max(bucket.serverMs, Math.round(serverMs || 0));
       while (pollBuckets.length > 12) pollBuckets.shift();
     }
-    function observerSample(ms) {
+    function observerSample(ms: number) {
       if (!enabled) return;
       if (schema < 3) return;
       const time = performance.now(), start = Math.floor(time / 20000) * 20000;
@@ -742,7 +742,7 @@
       bucket.ms = Math.max(bucket.ms, cap(ms, 600000));
       while (observerBuckets.length > 6) observerBuckets.shift();
     }
-    function end(token, detail, response) {
+    function end(token: HistoryToken | null, detail?: HistoryFields | null, response?: Response | null) {
       if (!enabled || !token || token.modeEpoch !== modeEpoch) return;
       if (activeRequest === token) activeRequest = null;
       const ms = performance.now() - token.time;
@@ -772,7 +772,7 @@
       if (stable && detail?.known && (!detail.present || !detail.shown || !detail.title ||
           (detail.titled && !detail.editing && detail.emptyTitle))) automatic("invariant");
     }
-    function capture(reason, detail) {
+    function capture(reason: string, detail?: HistoryFields | null) {
       note("mark", { ...detail, reason });
       const now = ring.at(-1).time;
       if (schema >= 3) return captureSparse(reason, now, Date.now());
@@ -782,7 +782,7 @@
       const permittedFields = schema === 2 ? v2Fields : legacyFields;
       recent = recent.filter(e => permittedEvents.has(e.event) &&
         (e.event !== "lifecycle" || oldLifecycles.has(e.lifecycle))).map(e =>
-        Object.fromEntries(Object.entries(e).filter(([key]) => permittedFields.has(key))));
+        Object.fromEntries(Object.entries(e).filter(([key]) => permittedFields.has(key))) as HistoryEvent);
       const report: IncidentReport = { kind: "incident", v: schema, reason, marked: Date.now(),
         box: [...recent].reverse().find(e => e.box)?.box || "",
         lost, suppressed, events: recent.map(({ time, ...e }) => ({ ...e, at: -cap(now - time, AGE) })) };
@@ -791,7 +791,7 @@
       Object.defineProperty(report, "_timingOmitted", { value: timingRows.length > 0 });
       return report;
     }
-    function captureSparse(reason, markAt, marked, fallbackMark = null) {
+    function captureSparse(reason: string, markAt: number, marked: number, fallbackMark: IncidentEvent | null = null) {
       const earliest = markAt - SPARSE_AGE;
       let recent = [...important, ...work, ...life, ...pollBuckets, ...observerBuckets]
         .filter(e => e.time >= earliest && e.time <= markAt + POST_MS &&
@@ -833,7 +833,7 @@
       fitReport(report, BYTES - 2048, 112);
       return report;
     }
-    function finishCollection(initial) {
+    function finishCollection(initial: IncidentReport): IncidentReport {
       const markAt = initial._markAt;
       const post = [...important, ...work, ...life, ...pollBuckets, ...observerBuckets,
         ...(initial.v >= 7 ? stream : [])]
@@ -866,14 +866,14 @@
       fitReport(report, BYTES, 128);
       return report;
     }
-    function fitReport(report, maxBytes, maxEvents) {
+    function fitReport(report: IncidentReport, maxBytes: number, maxEvents: number) {
       let body;
       for (;;) {
         body = batchOf([report]);
         if ((body.length <= maxBytes && report.events.length <= maxEvents) ||
             report.events.length <= 1) return body;
         const lastPost = [...report.events].reverse().find(e => e.at > 0 && e.event !== "mark");
-        const essential = e => ["enter", "input", "scroll", "frame", "timer", "freeze"].includes(e.event) ||
+        const essential: (e: IncidentEvent) => boolean = e => ["enter", "input", "scroll", "frame", "timer", "freeze"].includes(e.event) ||
           e.part === "reply-swap";
         let index = -1, rank = Infinity;
         for (let i = 0; i < report.events.length; i++) {
@@ -890,14 +890,14 @@
         report.events.splice(index, 1); report.lost = cap(report.lost + 1, 1000000000);
       }
     }
-    function bodyOf(report) {
+    function bodyOf(report: IncidentReport) {
       // The fixed enum/ID alphabet is ASCII. This is also the final bound on a
       // retained retry, after any worker identity added during recovery.
       return fitReport(report, BYTES, report.v >= 3 ? 128 : 40);
     }
     // A receiver on schema 6 has no name for the live line's entries; they go,
     // and so do the ones older than its 120 seconds, which only they can be
-    function compatibleV6(report) {
+    function compatibleV6(report: IncidentReport): IncidentReport {
       const events = report.events.filter(e => !isStream(e) && e.at >= -SPARSE_AGE);
       const older = { ...report, v: 6, events };
       Object.defineProperty(older, "_streamOmitted", { value: events.length < report.events.length || !!report._streamOmitted });
@@ -906,7 +906,7 @@
       Object.defineProperty(older, "_scrollOmitted", { value: !!report._scrollOmitted });
       return older;
     }
-    function compatibleV5(report) {
+    function compatibleV5(report: IncidentReport): IncidentReport {
       const { timing, ...older } = report;
       older.v = 5;
       Object.defineProperty(older, "_timingOmitted", { value: !!timing?.rows.length || !!report._timingOmitted });
@@ -915,7 +915,7 @@
       Object.defineProperty(older, "_streamOmitted", { value: !!report._streamOmitted });
       return older;
     }
-    function compatibleV3(report) {
+    function compatibleV3(report: IncidentReport): IncidentReport {
       // A receiver can be rolled back after its last /m/state. Its strict v3
       // validator rejects the new event, so keep the ordinary incident and
       // tell the owner that the Enter evidence needs the updated receiver.
@@ -925,7 +925,7 @@
         "code", "target", "focus", "inputType"]);
       const compatible = { ...report, v: 3,
         events: report.events.filter(e => e.event !== "enter").map(e =>
-          Object.fromEntries(Object.entries(e).filter(([key]) => !newer.has(key)))) };
+          Object.fromEntries(Object.entries(e).filter(([key]) => !newer.has(key))) as IncidentEvent) };
       Object.defineProperty(compatible, "_enterOmitted", { value: omitted || !!report._enterOmitted });
       Object.defineProperty(compatible, "_scrollOmitted", { value: !!report._scrollOmitted });
       Object.defineProperty(compatible, "_timingOmitted", { value: !!report._timingOmitted });
@@ -935,9 +935,9 @@
     // Events as a schema 3 or 4 receiver reads them: the gesture parts it has
     // no name for are left out, a cancelled touch is the touch-end it always
     // was, and an Enter record keeps its own fields.
-    function withoutV5(list: HistoryFields[]) {
+    function withoutV5<E extends HistoryFields>(list: E[]) {
       let omitted = false;
-      const kept = [];
+      const kept: E[] = [];
       for (const e of list) {
         if (e.event === "enter") { kept.push(e); continue; }
         if (v5Parts.has(e.part)) { omitted = true; continue; }
@@ -947,11 +947,11 @@
           else out[key] = value;
         }
         if (out.part === "touch-cancel") { out.part = "touch-end"; omitted = true; }
-        kept.push(out);
+        kept.push(out as E);
       }
       return { kept, omitted };
     }
-    function compatibleV4(report) {
+    function compatibleV4(report: IncidentReport): IncidentReport | null {
       // The same rollback one schema later. A no-scroll save has no reason a
       // schema-4 receiver accepts, so it stays held for a retry instead.
       if (report.reason === "no-scroll") return null;
@@ -972,9 +972,9 @@
     }
     // One report goes out at a time. A report asked for while another is going
     // out follows it as soon as it finishes, so a save is never refused for that.
-    function upload(report, epoch = modeEpoch) {
+    function upload(report: IncidentReport | null, epoch = modeEpoch): Promise<MarkResult> {
       if (!enabled || epoch !== modeEpoch) return Promise.resolve({ status: "disabled" });
-      if (busy) return report === sending ? inflight : inflight.then(() => upload(report, epoch));
+      if (busy) return report === sending ? inflight as Promise<MarkResult> : inflight.then(() => upload(report, epoch));
       if (!report) return Promise.resolve({ status: "failed" });
       if (navigator.onLine === false) return Promise.resolve({ status: "offline" });
       if (!permit()) return Promise.resolve({ status: "limited" });
@@ -1022,9 +1022,9 @@
           }
         }, 0);
       });
-      return inflight;
+      return inflight as Promise<MarkResult>;
     }
-    function automatic(reason, detail?) {
+    function automatic(reason: string, detail?: HistoryFields | null) {
       if (!enabled) return false;
       const now = performance.now();
       if (!reasons.has(reason) || document.hidden || busy || collecting.size ||
@@ -1040,7 +1040,7 @@
     // A swipe on a scrollable response that moved nothing, as the page judged
     // it. The shared cooldown and minute cap still apply, and a card that stays
     // stuck saves once per STUCK_COOLDOWN rather than once per attempt.
-    function noScroll(box) {
+    function noScroll(box: unknown) {
       if (!enabled || schema < 5 || typeof box !== "string" || !boxPattern.test(box)) return false;
       const now = performance.now();
       for (const [card, at] of stuck) if (now - at >= STUCK_COOLDOWN) stuck.delete(card);
@@ -1049,7 +1049,7 @@
       stuck.set(box, now);
       return true;
     }
-    function collect(initial, manual) {
+    function collect(initial: IncidentReport, manual: boolean) {
       const markAt = initial._markAt;
       return new Promise<MarkResult>(resolve => {
         const current: HistoryCollection = { initial, markAt, resolve, timer: null, manual };
@@ -1064,7 +1064,7 @@
     }
     // A press starts its own marker and its own 20 seconds at once, even while an
     // automatic save is still recording or sending; it goes out when it is ready.
-    function mark(source, detail, retry = false) {
+    function mark(source: string, detail?: HistoryFields | null, retry = false): Promise<MarkResult> {
       if (!enabled) return Promise.resolve({ status: "disabled" });
       if (retry && held) return upload(held);
       const report = capture("manual", { ...detail, source });
@@ -1072,7 +1072,7 @@
       held = report;
       return upload(report);
     }
-    function lifecycle(value, detail = {}) {
+    function lifecycle(value: string, detail: HistoryFields = {}) {
       if (!enabled) return;
       if (value === "visible" || value === "pageshow") beaconed = null;
       if (activeScroll && ["hidden", "visible", "pagehide", "pageshow"].includes(value)) {
@@ -1090,7 +1090,7 @@
         note("lifecycle", schema >= 3 ? { lifecycle: value, ...detail } : { lifecycle: value });
     }
     document.addEventListener("visibilitychange", safe(() => lifecycle(document.hidden ? "hidden" : "visible")));
-    addEventListener("pageshow", safe(e => lifecycle("pageshow", { persisted: !!e?.persisted })));
+    addEventListener("pageshow", safe<[PageTransitionEvent], void>(e => lifecycle("pageshow", { persisted: !!e?.persisted })));
     for (const event of ["pagehide", "online", "offline"]) addEventListener(event, safe(() => lifecycle(event)));
     note("lifecycle", { lifecycle: "start" });
     // Neither callback proves that pixels were presented. Together they show
@@ -1098,7 +1098,7 @@
     // Outside a keyboard hold, frames are watched only for FRAME_WATCH after a
     // touch, a key or a new board reading, so an idle page asks for none. The 100 ms timer
     // below still catches every stall.
-    const onFrame = safe((time, epoch) => {
+    const onFrame = safe((time: number, epoch: number) => {
       if (!enabled || epoch !== modeEpoch) return;
       if (!document.hidden && activeScroll) {
         const now = performance.now();
@@ -1158,7 +1158,7 @@
       mark: safe(mark, Promise.resolve({ status: "failed" })),
       noScroll: safe(noScroll, false),
       lineReport: safe(lineReport, false),
-      problem: safe((kind, message) => {
+      problem: safe((kind: string, message: string) => {
         if (!choices.problem.includes(kind)) return;
         // Browsers may emit these while settling a normal responsive layout.
         // Keep the existing error report, but do not turn every page load into

@@ -52,6 +52,11 @@ interface HTMLSpanElement {
   addEventListener<K extends keyof HTMLElementEventMap>(type: K, listener: (this: HTMLSpanElement, ev: HTMLElementEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
   addEventListener<K extends keyof HTMLElementEventMap, E extends HTMLElementEventMap[K]>(type: K, listener: (this: HTMLSpanElement, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
 }
+// a card's typing row (card-logic.js's wireAttachmentTransfer: a drop or a paste of files)
+interface HTMLTextAreaElement {
+  addEventListener<K extends keyof HTMLElementEventMap>(type: K, listener: (this: HTMLTextAreaElement, ev: HTMLElementEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
+  addEventListener<K extends keyof HTMLElementEventMap, E extends HTMLElementEventMap[K]>(type: K, listener: (this: HTMLTextAreaElement, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
+}
 // the same for a listener the page puts on its window by a bare addEventListener
 declare function addEventListener<K extends keyof WindowEventMap, E extends WindowEventMap[K]>(type: K, listener: (this: Window, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
 interface Window {

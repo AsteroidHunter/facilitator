@@ -115,7 +115,7 @@
   // Lucide's download, loader-circle and check (ISC), the set the board's other
   // icons are drawn from, stacked in one place: the button shows one at a time
   // and fades between them (its data-state, in home-widgets.css)
-  const ICON = body => '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" ' +
+  const ICON: (body: string) => string = body => '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" ' +
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + "</svg>";
   const SAVE_ICONS =
     `<span class="tk-ico down">${ICON('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>')}</span>` +
@@ -131,21 +131,21 @@
     try { return typeof localStorage !== "undefined" ? localStorage : null; }
     catch (err) { return null; }
   }
-  const record = value => value && typeof value === "object" && !Array.isArray(value);
-  const successful = value => record(value) && !value.error && value.ok !== false && value.success !== false;
-  function tokenAnswer(answer) {
+  const record: (value: unknown) => unknown = value => value && typeof value === "object" && !Array.isArray(value);
+  const successful: (value: ReadingMarks | null | undefined) => unknown = value => record(value) && !value.error && value.ok !== false && value.success !== false;
+  function tokenAnswer(answer: TokensDaily & ReadingMarks) {
     return successful(answer) && Array.isArray(answer.days) && answer.days.every(day =>
       record(day) && typeof day.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day.date) &&
       Number.isFinite(day.total) && day.total >= 0);
   }
-  function limitsAnswer(answer) {
+  function limitsAnswer(answer: any) {
     if (!successful(answer)) return false;
     if (Object.keys(answer).some(key => !["claude", "codex", "fetched", "now", "refreshing"].includes(key))) return false;
     return ["claude", "codex"].every(tool => answer[tool] == null || (record(answer[tool]) &&
       ["five_hour", "weekly"].every(span => answer[tool][span] == null ||
         (record(answer[tool][span]) && Number.isFinite(answer[tool][span].used)))));
   }
-  function readCache(store, key, valid) {
+  function readCache<A>(store: Storage | null | undefined, key: string, valid: (answer: A) => unknown): { at: number | null; answer: A } | null {
     const saved = memory.get(store || noStore);
     if (saved && saved[key]) return saved[key];
     try {
@@ -154,13 +154,13 @@
     } catch (err) {}
     return null;
   }
-  function keepCache(store, key, kept) {
+  function keepCache(store: Storage | null | undefined, key: string, kept: { at: number | null; answer: unknown }) {
     const owner = store || noStore, saved = memory.get(owner) || {};
     saved[key] = kept;
     memory.set(owner, saved);
     try { if (store) store.setItem(key, JSON.stringify(kept)); } catch (err) {}
   }
-  function element(doc, tag, cls, text?) {
+  function element<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, cls: string, text?: string) {
     const node = doc.createElement(tag);
     node.className = cls;
     if (text != null) node.textContent = text;
@@ -168,7 +168,7 @@
   }
   // Keep the timestamp at the panel's text edge. The card glyph follows it
   // only while refreshing; an empty timestamp leaves the glyph at that edge.
-  function statusLine(doc, box, timeClass) {
+  function statusLine(doc: Document, box: HTMLElement, timeClass: string) {
     const footer = element(doc, "div", "tk-status");
     const spinner = element(doc, "span", "cardspin tk-refresh");
     spinner.setAttribute("data-f", "|");
@@ -178,7 +178,7 @@
     footer.appendChild(note);
     footer.appendChild(spinner);
     box.appendChild(footer);
-    function busy(on) {
+    function busy(on: boolean) {
       spinner.hidden = !on;
       spinner.className = "cardspin tk-refresh" + (on ? " on" : "");
       box.setAttribute("aria-busy", String(on));
@@ -191,8 +191,8 @@
   // 1234 is 1.23K, 48210000 is 48.2M: three figures at most, trailing zeros
   // off. Billions are the largest unit: from a thousand of them the count is
   // whole billions with a comma, 1,234B, and never trillions
-  const grouped = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  function compact(n) {
+  const grouped: (n: number) => string = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  function compact(n: number) {
     n = Math.max(0, Number(n) || 0);
     const units: [number, string][] = [[1e9, "B"], [1e6, "M"], [1e3, "K"]];
     for (let i = 0; i < units.length; i++) {
@@ -207,25 +207,25 @@
     return String(Math.round(n));
   }
   // a day as written by the route, read as a calendar day with no zone at all
-  function parts(date) {
+  function parts(date: string) {
     const [y, m, d] = date.split("-").map(Number);
     return { y, m, d, weekday: new Date(Date.UTC(y, m - 1, d)).getUTCDay() };
   }
-  function longDay(date) {
+  function longDay(date: string) {
     const p = parts(date);
     return `${WEEKDAYS[p.weekday]}, ${MONTHS[p.m - 1]} ${p.d}, ${p.y}`;
   }
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  const r1 = n => Math.round(n * 10) / 10;
+  const esc: (s: unknown) => string = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as Record<string, string>)[c]);
+  const r1: (n: number) => number = n => Math.round(n * 10) / 10;
 
   // ---- the foot and the charts' range --------------------------------------
   // the foot's one line, under both charts: the total of this year so far
-  const totalLine = (total, when = "this year") => `<b>${esc(compact(total))}</b> tokens ${when}`;
-  const sum = list => list.reduce((s, d) => s + (d.total || 0), 0);
+  const totalLine = (total: number, when = "this year") => `<b>${esc(compact(total))}</b> tokens ${when}`;
+  const sum: (list: TokenDay[]) => number = list => list.reduce((s, d) => s + (d.total || 0), 0);
   // where both charts start: the first day on or after January 1 of the year
   // the last day falls in, so a reading is cut at the new year and not at 365
   // days. The days before it stay in the reading, for the line's first average
-  function yearStart(days) {
+  function yearStart(days: TokenDay[]) {
     if (!days.length) return 0;
     const first = days[days.length - 1].date.slice(0, 4) + "-01-01";
     const at = days.findIndex(d => d.date >= first);
@@ -238,7 +238,7 @@
   // A silence running up to the last day never counts, and at least MIN_SHOWN
   // days are left
   const MIN_SILENCE = 30, MIN_SHOWN = 28;
-  function useStart(days) {
+  function useStart(days: TokenDay[]) {
     const n = days.length, used = days.map(d => (d.total || 0) > 0);
     let start = used.indexOf(true);
     if (start < 0) return 0;
@@ -256,14 +256,14 @@
   // where the line's picture starts: January 1, or the day use began this
   // year when that is later. The days before it stay in the reading, for its
   // first average
-  function pictureStart(days) {
+  function pictureStart(days: TokenDay[]) {
     const from = yearStart(days);
     return from + useStart(days.slice(from));
   }
-  const thisYear = days => sum(days.slice(yearStart(days)));
+  const thisYear: (days: TokenDay[]) => number = days => sum(days.slice(yearStart(days)));
   // how many days to ask the route for: a year and the week of average before
   // it, or, from January 1 to today and that week, if more
-  function fetchDays(now) {
+  function fetchDays(now: number) {
     const d = new Date(now), start = new Date(d.getFullYear(), 0, 1) as DateValue;
     const sinceJan = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) as DateValue - start) / 864e5) + 1;
     return Math.max(FETCH_DAYS, sinceJan + AVG);
@@ -277,11 +277,11 @@
   // is held to the top quartile plus 1.5 times the quartiles' spread (of the
   // logs), so one enormous day does not wash every other square out
   const STEP = 0.75;
-  function quantile(sorted, q) {
+  function quantile(sorted: number[], q: number) {
     const at = (sorted.length - 1) * q, lo = Math.floor(at), hi = Math.ceil(at);
     return sorted[lo] + (sorted[hi] - sorted[lo]) * (at - lo);
   }
-  function logCuts(active) {
+  function logCuts(active: number[]) {
     const shades = PALETTE.length - 1, logs = active.map(Math.log10);
     const q1 = quantile(logs, 0.25), q3 = quantile(logs, 0.75);
     const top = Math.min(logs[logs.length - 1], q3 + 1.5 * (q3 - q1));
@@ -291,10 +291,10 @@
     if (!(step > 0)) return at.map(() => active[0]);
     return at.map(k => 10 ** (bottom + k * step));
   }
-  function scale(values) {
+  function scale(values: number[]): TokenScale {
     const active = values.filter(v => v > 0).sort((a, b) => a - b);
     const cuts = active.length ? logCuts(active) : [];
-    const level = v => (v > 0 && cuts.length ? 1 + cuts.filter(c => v >= c).length : 0);
+    const level: (v: number) => number = v => (v > 0 && cuts.length ? 1 + cuts.filter(c => v >= c).length : 0);
     return { cuts, level, colour: v => PALETTE[level(v)] };
   }
 
@@ -304,7 +304,7 @@
   // a square that less its gap; the rows and names sit in the middle of any
   // height left over. The line is as wide as the heatmap and as tall as the
   // view. Both hold the weeks from January 1 to the last day (yearWeeks)
-  function geometry(h, weeks = WEEKS) {
+  function geometry(h: unknown, weeks = WEEKS): ChartGeometry {
     const height = Math.max(1, Math.round(Number(h) > 0 ? Number(h) : VIEW_H));
     const step = Math.max(MIN_STEP, Math.floor((height - TOP - 2) / 7));
     const gap = step >= 20 ? 4 : 3, cell = step - gap;
@@ -315,14 +315,14 @@
   }
   // the week columns this year's days take, Sunday on top: the one January 1
   // falls in to the one the last day falls in
-  function yearWeeks(days) {
+  function yearWeeks(days: TokenDay[]) {
     const from = yearStart(days), n = days.length - from;
     if (n <= 0) return 1;
     return Math.floor((parts(days[from].date).weekday + n - 1) / 7) + 1;
   }
 
   // ---- the heatmap ---------------------------------------------------------
-  function heatmapModel(days, h) {
+  function heatmapModel(days: TokenDay[], h: unknown): HeatmapModel {
     const weeks = yearWeeks(days), geo = geometry(h, weeks);
     const year = days.slice(yearStart(days));
     const sc = scale(year.map(d => d.total));
@@ -345,7 +345,7 @@
   }
   // the chart as drawn, at the view's height. The day names are drawn apart
   // (heatPin) into the same place, where they stay while the chart scrolls
-  function heatmapSvg(model) {
+  function heatmapSvg(model: HeatmapModel) {
     const g = model.geo;
     const out = [`<svg class="tk-heat" width="${g.width}" height="${g.height}" viewBox="0 0 ${g.width} ${g.height}" ` +
                  `role="img" aria-label="${esc(compact(model.total))} tokens this year, one square per day">`];
@@ -357,7 +357,7 @@
     out.push("</svg>");
     return out.join("");
   }
-  function heatPin(model) {
+  function heatPin(model: HeatmapModel) {
     const g = model.geo;
     const out = [`<svg width="${LEFT}" height="${g.height}" viewBox="0 0 ${LEFT} ${g.height}" aria-hidden="true">`];
     for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]] as [number, string][])
@@ -370,12 +370,12 @@
       `<i style="background:${c}"></i>`).join("")}More</span>`;
   }
   // a square is one day, and its tip says so
-  function heatTip(cell) {
+  function heatTip(cell: HeatCell) {
     return cell.total > 0
       ? `<b>${esc(compact(cell.total))} tokens that day</b><span>${esc(longDay(cell.date))}</span>`
       : `<b>No tokens that day</b><span>${esc(longDay(cell.date))}</span>`;
   }
-  function drawHeatmap(el, days, spot) {
+  function drawHeatmap(el: ChartLayer, days: TokenDay[], spot?: ChartSpot | null) {
     const foot = `<div class="tk-foot"><span class="tk-sum">${totalLine(thisYear(days))}</span>` +
       `${legendHtml()}</div>`;
     const h = viewHeight(el, foot);
@@ -391,7 +391,7 @@
   const PAD = { left: 48, right: 14, top: 12, bottom: 26 };
   // the trailing mean over each day and the six before it; the first days of
   // a reading shorter than a week average what there is
-  function rolling(values, n = AVG) {
+  function rolling(values: number[], n = AVG) {
     const out = [];
     let sum = 0;
     for (let i = 0; i < values.length; i++) {
@@ -406,10 +406,10 @@
   // busiest day rounded up to the next half step, strictly above it, so a day
   // on a half step gets one half step more. Of the steps that fit, the lowest
   // top wins, then the line count nearest four
-  function niceAxis(max) {
+  function niceAxis(max: number): TokenAxis {
     if (!(max > 0)) return { top: 4, step: 1, ticks: [0, 1, 2, 3, 4] };
     const mag = Math.floor(Math.log10(max));
-    let best = null;
+    let best: { top: number; step: number; count?: number } | null = null;
     for (let e = Math.max(0, mag - 2); e <= mag; e++) for (const f of [1, 2, 5]) {
       const step = f * Math.pow(10, e), half = step / 2;
       const top = Number(((Math.floor(max / half + 1e-9) + 1) * half).toPrecision(12));
@@ -444,7 +444,7 @@
   // and a 7-day average whose week reaches into a gap averages only the days
   // outside it, the way a reading's first days average what there is, so the
   // line does not climb out of the gap from zero
-  function averageOf(days, from = yearStart(days)) {
+  function averageOf(days: TokenDay[], from = yearStart(days)): TokenAverage {
     const vals = days.slice(from).map(d => d.total || 0), n = vals.length;
     const avg = rolling(days.map(d => d.total || 0)).slice(from);
     const firsts = vals.map((_, i) => Math.max(0, from + i - AVG + 1));
@@ -476,11 +476,11 @@
   // average and the gaps are taken from January 1 whichever day the days
   // start on, so a picture that starts where use began draws the screen's
   // own average on every day it shows
-  function seriesOf(days, from = yearStart(days), installed = null) {
+  function seriesOf(days: TokenDay[], from = yearStart(days), installed: string | null = null): TokenSeries {
     const shown = days.slice(from), vals = shown.map(d => d.total || 0), n = shown.length;
     const start = Math.min(from, yearStart(days)), line = averageOf(days, start);
-    const [avg, since, span, gap] = [line.avg, line.since, line.span, line.gap].map(a => a.slice(from - start));
-    const runs = [];
+    const [avg, since, span, gap] = [line.avg, line.since, line.span, line.gap].map(a => a.slice(from - start)) as [number[], string[], number[], boolean[]];
+    const runs: [number, number][] = [];
     for (let i = 0; i < n; ) {
       if (gap[i]) { i++; continue; }
       let j = i;
@@ -488,7 +488,7 @@
       runs.push([i, j - 1]);
       i = j;
     }
-    const months = [];
+    const months: { i: number; label: string }[] = [];
     shown.forEach((d, i) => { const p = parts(d.date); if (p.d === 1) months.push({ i, label: MONTHS[p.m - 1] }); });
     const at = installed ? shown.findIndex(d => d.date === installed) : -1;
     return { shown, vals, avg, since, span, gap, runs, months, n,
@@ -496,7 +496,7 @@
              total: thisYear(days), first: n ? shown[0].date : null, last: n ? shown[n - 1].date : null };
   }
   // the days of each run between gaps, for drawing a line or band run by run
-  const runDays = S => S.runs.map(([a, b]) => Array.from({ length: b - a + 1 }, (_, k) => a + k));
+  const runDays: (S: TokenSeries) => number[][] = S => S.runs.map(([a, b]) => Array.from({ length: b - a + 1 }, (_, k) => a + k));
 
   // ---- how full a year is ----------------------------------------------------
   // a busy, steady year has a tall mark on nearly every day from end to end,
@@ -510,28 +510,28 @@
   // keeps the marks as they are (0); one used on most days at much the same
   // rate from end to end gets them at their calmest (1)
   const FULL_DAYS = [0.6, 0.8], FULL_EVEN = [0.1, 0.3];
-  const ramp = (v, [a, b]: number[]) => Math.max(0, Math.min(1, (v - a) / (b - a)));
-  const lerp = (a, b, t) => a + (b - a) * t;
-  function fullness(vals) {
+  const ramp = (v: number, [a, b]: number[]) => Math.max(0, Math.min(1, (v - a) / (b - a)));
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  function fullness(vals: number[]) {
     const n = vals.length;
     if (n < 4) return { used: 0, even: 0 };
-    const mean = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += vals[i]; return s / (b - a); };
+    const mean = (a: number, b: number) => { let s = 0; for (let i = a; i < b; i++) s += vals[i]; return s / (b - a); };
     const quarters = [0, 1, 2, 3].map(k => mean(Math.floor(k * n / 4), Math.floor((k + 1) * n / 4)));
     const top = Math.max(...quarters);
     return { used: vals.filter(v => v > 0).length / n, even: top > 0 ? Math.min(...quarters) / top : 0 };
   }
-  function calmOf(vals) {
+  function calmOf(vals: number[]) {
     const { used, even } = fullness(vals);
     return ramp(used, FULL_DAYS) * ramp(even, FULL_EVEN);
   }
   // the screen's marks at a calm: the columns' strength and their width as a
   // share of a day's step, and the 7-day line's width
-  const screenMarks = calm => ({ alpha: lerp(0.62, 0.3, calm), width: lerp(0.62, 0.42, calm), line: lerp(2.6, 3.2, calm) });
+  const screenMarks: (calm: number) => ScreenMarks = calm => ({ alpha: lerp(0.62, 0.3, calm), width: lerp(0.62, 0.42, calm), line: lerp(2.6, 3.2, calm) });
 
   // ---- the curved line -------------------------------------------------------
   // a curve through points that never overshoots them (monotone cubic), so no
   // day is drawn higher or lower than its value
-  function slopes(pts) {
+  function slopes(pts: number[][]) {
     const n = pts.length, d = [], t = new Array(n).fill(0);
     for (let i = 0; i < n - 1; i++) d.push((pts[i + 1][1] - pts[i][1]) / (pts[i + 1][0] - pts[i][0]));
     if (n < 2) return t;
@@ -542,9 +542,9 @@
     }
     return t;
   }
-  function curvePath(pts) {
+  function curvePath(pts: number[][]) {
     if (!pts.length) return "";
-    const at = ([x, y]) => r1(x) + " " + r1(y);
+    const at = ([x, y]: number[]) => r1(x) + " " + r1(y);
     if (pts.length < 3) return "M" + pts.map(at).join("L");
     const t = slopes(pts), out = ["M" + at(pts[0])];
     for (let i = 0; i < pts.length - 1; i++) {
@@ -558,7 +558,7 @@
   // ---- the line on the screen ---------------------------------------------------
   // the Editorial look at the view's height, from January 1, as wide as the
   // heatmap of the same days
-  function lineModel(days, h) {
+  function lineModel(days: TokenDay[], h: unknown): LineModel {
     const geo = geometry(h, yearWeeks(days)), pad = PAD;
     const LW = geo.width, LH = geo.height;
     const S = seriesOf(days);
@@ -566,8 +566,8 @@
     const top = axis.top;
     const w = LW - pad.left - pad.right, ht = LH - pad.top - pad.bottom;
     const n = S.n;
-    const xAt = i => pad.left + (n > 1 ? i * w / (n - 1) : w / 2);
-    const yAt = v => pad.top + ht - (v / top) * ht;
+    const xAt: (i: number) => number = i => pad.left + (n > 1 ? i * w / (n - 1) : w / 2);
+    const yAt: (v: number) => number = v => pad.top + ht - (v / top) * ht;
     const points = S.shown.map((d, i) => ({ i, date: d.date, total: S.vals[i], avg: S.avg[i], from: S.since[i],
       span: S.span[i], gap: S.gap[i], x: r1(xAt(i)), y: r1(yAt(S.vals[i])), ya: r1(yAt(S.avg[i])) }));
     // the months along the bottom, at each one's first day; January carries its year
@@ -581,13 +581,13 @@
              box: { ...pad, w, h: ht }, step: n > 1 ? w / (n - 1) : w, calm, marks: screenMarks(calm) };
   }
   // a column rising from the floor to y, its top corners rounded
-  function columnPath(x0, x1, y, base) {
+  function columnPath(x0: number, x1: number, y: number, base: number) {
     const r = Math.min(1.5, (x1 - x0) / 2);
     if (base - y <= 2) return `M${r1(x0)} ${r1(base)}V${r1(y)}H${r1(x1)}V${r1(base)}Z`;
     return `M${r1(x0)} ${r1(base)}V${r1(y + r)}Q${r1(x0)} ${r1(y)} ${r1(x0 + r)} ${r1(y)}H${r1(x1 - r)}` +
            `Q${r1(x1)} ${r1(y)} ${r1(x1)} ${r1(y + r)}V${r1(base)}Z`;
   }
-  function lineSvg(model) {
+  function lineSvg(model: LineModel) {
     const { points, box, width: LW, height: LH, marks } = model;
     const base = box.top + box.h;
     const out = [`<svg class="tk-line" width="${LW}" height="${LH}" viewBox="0 0 ${LW} ${LH}" role="img" ` +
@@ -624,7 +624,7 @@
   // the count names, each sitting on its gridline at the left, drawn apart
   // into the place they held with the gridlines' start, where they stay
   // while the line scrolls. The floor is not named
-  function linePin(model) {
+  function linePin(model: LineModel) {
     const LH = model.height;
     const out = [`<svg width="${PAD.left}" height="${LH}" viewBox="0 0 ${PAD.left} ${LH}" aria-hidden="true">`];
     for (const t of model.ticks) {
@@ -637,7 +637,7 @@
   }
   // a little of each mark, for the key and the tip: a day's column, at the
   // strength the chart draws them, and a stroke of the 7-day line
-  function swatch(avg, marks = screenMarks(0)) {
+  function swatch(avg: boolean, marks = screenMarks(0)) {
     return avg
       ? `<svg class="tk-key" width="20" height="8" aria-hidden="true"><line x1="2" x2="18" y1="4" y2="4" ` +
         `stroke="${AVG_LINE}" stroke-width="2.6" stroke-linecap="round"/></svg>`
@@ -646,12 +646,12 @@
   }
   // the tip names the day, then its total and its 7-day average, each beside
   // its mark. A day in a gap has no average, as no line is drawn there
-  function lineTip(p, marks) {
+  function lineTip(p: LinePoint, marks?: ScreenMarks) {
     return `<b>${esc(longDay(p.date))}</b>` +
            `<span class="tk-row">${swatch(false, marks)}Daily<em>${esc(compact(p.total))}</em></span>` +
            (p.gap ? "" : `<span class="tk-row">${swatch(true)}${p.span}-day average<em>${esc(compact(p.avg))}</em></span>`);
   }
-  function drawLine(el, days, spot) {
+  function drawLine(el: ChartLayer, days: TokenDay[], spot?: ChartSpot | null) {
     const marks = screenMarks(calmOf(seriesOf(days).vals));
     const foot = `<div class="tk-foot"><span class="tk-sum">${totalLine(thisYear(days))}</span>` +
       `<span class="tk-legend">${swatch(false, marks)}Daily${swatch(true)}7-day average</span></div>`;
@@ -667,7 +667,7 @@
   // ---- the view ------------------------------------------------------------
   // the chart in a lane as tall as the view that scrolls sideways, its axis
   // names pinned over the lane's left edge
-  function viewHtml(chart, pin, pinWidth) {
+  function viewHtml(chart: string, pin: string, pinWidth: number) {
     return `<div class="tk-view"><div class="tk-lane">` +
       `<div class="tk-scroll"><div class="tk-chart">${chart}</div></div>` +
       `<div class="tk-pin" style="width:${pinWidth}px">${pin}</div>` +
@@ -676,7 +676,7 @@
   // the height the page gives the view (home-widgets.css), read off the view
   // already there or an empty one set down first; a view not laid out yet
   // draws at the default and is drawn again once it is (panel)
-  function viewHeight(el, foot) {
+  function viewHeight(el: HTMLElement, foot: string) {
     // The foot can wrap differently after a source or view changes. Measure
     // with the incoming foot in place, not the previous drawing's foot.
     el.innerHTML = viewHtml("", "", 0) + foot + TIP;
@@ -691,9 +691,9 @@
   // a redraw brings a new day; one scrolled back keeps its place. The fades
   // name the sides that have more: more-left once the chart has moved under
   // the pinned names, more-right until the latest end is in view
-  function seat(el, spot) {
+  function seat(el: HTMLElement, spot?: ChartSpot | null) {
     const lane = el.querySelector && el.querySelector(".tk-lane");
-    const box = el.querySelector && el.querySelector(".tk-scroll");
+    const box = el.querySelector && el.querySelector<HTMLElement>(".tk-scroll");
     if (!lane || !box) return;
     spot = spot || latest();
     const mark = () => {
@@ -727,8 +727,8 @@
   // rather than nothing: down or away for later days. Past either end it is
   // left to the page. The mouse can also take hold of the chart and drag it
   const LINE_PX = 16;
-  function wheel(el, e) {
-    const box = el.querySelector(".tk-scroll");
+  function wheel(el: ChartLayer, e: Targeted<WheelEvent, Node>) {
+    const box = el.querySelector<HTMLElement>(".tk-scroll");
     if (!box || !box.contains(e.target)) return;
     if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
     const unit = e.deltaMode === 1 ? LINE_PX : e.deltaMode === 2 ? box.clientWidth : 1;
@@ -736,14 +736,14 @@
     box.scrollLeft = before + e.deltaY * unit;
     if (box.scrollLeft !== before) e.preventDefault();
   }
-  function grab(el, e) {
+  function grab(el: ChartLayer, e: Targeted<PointerEvent, Node>) {
     if (e.pointerType !== "mouse" || e.button !== 0) return;
-    const box = el.querySelector(".tk-scroll");
+    const box = el.querySelector<HTMLElement>(".tk-scroll");
     if (!box || !box.contains(e.target) || box.scrollWidth <= box.clientWidth) return;
     el.tkDrag = { id: e.pointerId, x: e.clientX, left: box.scrollLeft, box, moved: false, k: drawnScale(box) };
   }
   // true while a drag has the pointer, so the tip keeps out of its way
-  function drag(el, e) {
+  function drag(el: ChartLayer, e: PointerEvent) {
     const d = el.tkDrag;
     if (!d || e.pointerId !== d.id) return false;
     if (!(e.buttons & 1)) { letGo(el); return false; }
@@ -759,7 +759,7 @@
     d.box.scrollLeft = d.left - dx / d.k;   // the chart stays under the pointer at any scale
     return true;
   }
-  function letGo(el) {
+  function letGo(el: ChartLayer) {
     const d = el.tkDrag;
     if (!d) return;
     el.tkDrag = null;
@@ -775,32 +775,32 @@
   // it, and the next touch, a swipe of the chart or a tap anywhere else, takes
   // it away. a tap is a touch the browser let go of without taking it for a
   // scroll, which it ends with a cancel instead
-  function wire(el) {
+  function wire(el: ChartLayer) {
     if (el.tkWired || !el.addEventListener) return;
     el.tkWired = true;
-    const finger = e => e.pointerType === "touch";
-    el.addEventListener("wheel", e => wheel(el, e), { passive: false });
-    el.addEventListener("pointerdown", e => grab(el, e));
-    el.addEventListener("pointermove", e => { if (!drag(el, e) && !finger(e) && !el.tkDrag?.moved) hover(el, e); });
-    el.addEventListener("pointerup", e => { const moved = el.tkDrag?.moved; letGo(el); if (finger(e) || !moved) hover(el, e); });
+    const finger: (e: PointerEvent) => boolean = e => e.pointerType === "touch";
+    el.addEventListener<"wheel", Targeted<WheelEvent, Node>>("wheel", e => wheel(el, e), { passive: false });
+    el.addEventListener<"pointerdown", Targeted<PointerEvent, Node>>("pointerdown", e => grab(el, e));
+    el.addEventListener<"pointermove", Targeted<PointerEvent, MaybeElement>>("pointermove", e => { if (!drag(el, e) && !finger(e) && !el.tkDrag?.moved) hover(el, e); });
+    el.addEventListener<"pointerup", Targeted<PointerEvent, MaybeElement>>("pointerup", e => { const moved = el.tkDrag?.moved; letGo(el); if (finger(e) || !moved) hover(el, e); });
     el.addEventListener("pointercancel", () => letGo(el));
     el.addEventListener("pointerleave", e => { if (!finger(e) && !el.tkDrag?.moved) unhover(el); });
     const doc = el.ownerDocument;
     if (doc && doc.addEventListener) {
-      const dismiss = e => { if (finger(e)) unhover(el); };
+      const dismiss: (e: PointerEvent) => void = e => { if (finger(e)) unhover(el); };
       doc.addEventListener("pointerdown", dismiss, { capture: true, passive: true });
       el.tkDispose = () => { letGo(el); if (doc.removeEventListener) doc.removeEventListener("pointerdown", dismiss, true); };
     }
   }
-  function unhover(el) {
-    const tip = el.querySelector(".tk-tip");
+  function unhover(el: HTMLElement) {
+    const tip = el.querySelector<HTMLElement>(".tk-tip");
     if (tip) tip.hidden = true;
     for (const n of el.querySelectorAll(".tk-guide, .tk-dot")) n.setAttribute("visibility", "hidden");
     for (const n of el.querySelectorAll(".tk-day.hot")) n.classList.remove("hot");
   }
   // x and y are the window's; the tip stands in the element's own pixels,
   // which are the window's over the scale a page may draw the panel at
-  function place(el, tip, html, x, y) {
+  function place(el: HTMLElement, tip: HTMLElement, html: string, x: number, y: number) {
     tip.innerHTML = html;
     tip.hidden = false;
     const box = el.getBoundingClientRect(), k = drawnScale(el), w = tip.offsetWidth;
@@ -809,13 +809,13 @@
   }
   // the scale an element is drawn at: its width on screen over its own, and 1
   // for one with no width to read
-  function drawnScale(el) {
+  function drawnScale(el: HTMLElement) {
     if (!(el.offsetWidth > 0)) return 1;
     const k = el.getBoundingClientRect().width / el.offsetWidth;
     return Number.isFinite(k) && k > 0 ? k : 1;
   }
-  function hover(el, e) {
-    const drawn = el.tkModel, tip = el.querySelector(".tk-tip");
+  function hover(el: ChartLayer, e: Targeted<PointerEvent, MaybeElement>) {
+    const drawn = el.tkModel, tip = el.querySelector<HTMLElement>(".tk-tip");
     if (!drawn || !tip) return;
     // what has scrolled under the pinned names is out of sight, so not hovered
     const pin = el.querySelector(".tk-pin");
@@ -862,8 +862,8 @@
   // it, which the file carries itself so it is set the same with or without
   // the network) and its inks, and every look carries the squid, the name,
   // the link, and on the line the day the board was first started
-  const SHAPES = { "3:1": [1200, 400], "2:1": [1200, 600] };
-  const SHAPE_OF = { heatmap: "3:1", line: "2:1" };
+  const SHAPES: Record<string, number[]> = { "3:1": [1200, 400], "2:1": [1200, 600] };
+  const SHAPE_OF: Record<string, string> = { heatmap: "3:1", line: "2:1" };
   const PIC_SCALE = 3;
   const REPO_LINK = "github.com/AsteroidHunter/facilitator";
   const INTER_EXPORT = "Inter Export";           // the family the embedded file is added as
@@ -873,20 +873,20 @@
   // the pictures stand on pure white (20261020), whatever paper the page
   // around them has, and so does everything in them painted with the paper:
   // the rings under lines, the haloes round notes, label boxes and dots
-  const LOOK = { ink: "#211D17", sub: "#75695A", line: "#CACACA", paper: "#FFFFFF",
+  const LOOK: PictureLook = { ink: "#211D17", sub: "#75695A", line: "#CACACA", paper: "#FFFFFF",
                  sans: '"IBM Plex Sans", -apple-system, sans-serif', inter: '"Inter", -apple-system, sans-serif',
                  mono: '"IBM Plex Mono", ui-monospace, monospace' };
   // what the dice rolls through, by chart, each a look and what the line
   // shows. The first of each is the one the download button saves and the
   // pop-up opens on: the Poster 7-day average with its band for the line
   // (20261020), the Editorial heatmap
-  const DICE = {
+  const DICE: Record<string, string[][]> = {
     line: [["poster", "band"], ["editorial", "daily"], ["editorial", "band"], ["lab", "daily"],
            ["lab", "dots"], ["poster", "dots"]],
     heatmap: [["editorial"], ["lab"], ["poster"]],
   };
-  const LOOK_NAMES = { editorial: "Editorial", lab: "Lab", poster: "Poster" };
-  const SHOW_NAMES = { daily: "daily and 7-day average", band: "7-day average and band", dots: "weekly dots" };
+  const LOOK_NAMES: Record<string, string> = { editorial: "Editorial", lab: "Lab", poster: "Poster" };
+  const SHOW_NAMES: Record<string, string> = { daily: "daily and 7-day average", band: "7-day average and band", dots: "weekly dots" };
 
   // ---- what a line picture shows -----------------------------------------------
   // the band and the weekly dots run from the 15.9th to the 84.1st
@@ -898,12 +898,12 @@
   // percentiles of days that each count for a weight: each day stands at the
   // middle of its share of the total weight, and a percentile between two
   // days is read off the straight line between them
-  function weighted(pairs) {
+  function weighted(pairs: { v: number; w: number }[]): TokenSpread {
     pairs.sort((a, b) => a.v - b.v);
     const total = pairs.reduce((s, p) => s + p.w, 0);
     let c = 0;
     const at = pairs.map(p => { const m = (c + p.w / 2) / total; c += p.w; return m; });
-    const q = p => {
+    const q: (p: number) => number = p => {
       if (p <= at[0]) return pairs[0].v;
       for (let k = 1; k < at.length; k++)
         if (p <= at[k]) return pairs[k - 1].v + (pairs[k].v - pairs[k - 1].v) * (p - at[k - 1]) / (at[k] - at[k - 1]);
@@ -919,9 +919,9 @@
   // only with 4 or more days outside it, so no dot is a median of a day or
   // two, and a bin wholly in a gap has none. The 7-day blocks themselves are
   // kept for the ticks
-  function spreadOf(S) {
+  function spreadOf(S: TokenSeries) {
     const { vals, gap } = S;
-    const pct = list => { const s = [...list].sort((a, b) => a - b); return { lo: quantile(s, LO_Q), mid: quantile(s, 0.5), hi: quantile(s, HI_Q) }; };
+    const pct: (list: number[]) => TokenSpread = list => { const s = [...list].sort((a, b) => a - b); return { lo: quantile(s, LO_Q), mid: quantile(s, 0.5), hi: quantile(s, HI_Q) }; };
     S.band = vals.map((_, i) => {
       const pairs = [];
       for (let j = Math.max(0, i - REACH); j <= Math.min(vals.length - 1, i + REACH); j++)
@@ -943,38 +943,38 @@
   // the highest count drawn at each day or bin, as [day, count]: the day and
   // its 7-day average, the band's top and the 7-day average over it, or a
   // bin's top
-  function highsOf(S, c) {
+  function highsOf(S: TokenSeries, c: string) {
     if (c === "dots") return S.bins.map(b => [b.at, b.hi]);
     return S.vals.map((v, i) => [i, Math.max(c === "daily" ? v : S.band[i].hi, S.avg[i])]);
   }
   // the highest value a content draws, for its axis
-  function peakOf(S, c) {
+  function peakOf(S: TokenSeries, c: string) {
     if (c === "daily") return Math.max(0, ...S.vals);
     if (c === "band") return Math.max(0, ...S.band.map(b => b.hi), ...S.avg);
     return Math.max(0, ...S.bins.map(b => b.hi));
   }
   const LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  const longDate = date => { const p = parts(date); return `${LONG[p.m - 1]} ${p.d}`; };
-  const shortDate = date => { const p = parts(date); return `${MONTHS[p.m - 1]} ${p.d}`; };
+  const longDate: (date: string) => string = date => { const p = parts(date); return `${LONG[p.m - 1]} ${p.d}`; };
+  const shortDate: (date: string) => string = date => { const p = parts(date); return `${MONTHS[p.m - 1]} ${p.d}`; };
   // two days, short: "Oct 6 to 12", or "Sep 29 to Oct 5" across a month
-  const shortRange = (a, b) => (parts(a).m === parts(b).m ? `${shortDate(a)} to ${parts(b).d}` : `${shortDate(a)} to ${shortDate(b)}`);
-  const spanWords = S => `${longDate(S.first)} to ${longDate(S.last)}, ${parts(S.last).y}`;
+  const shortRange = (a: string, b: string) => (parts(a).m === parts(b).m ? `${shortDate(a)} to ${parts(b).d}` : `${shortDate(a)} to ${shortDate(b)}`);
+  const spanWords: (S: { first: string | null; last: string | null }) => string = S => `${longDate(S.first)} to ${longDate(S.last)}, ${parts(S.last).y}`;
   // the content's own high point, for a note: the busiest day, the highest
   // 7-day average, the bin with the highest median
-  function highOf(S, c) {
+  function highOf(S: TokenSeries, c: string) {
     if (c === "daily") { const i = S.vals.indexOf(Math.max(...S.vals)); return { i, v: S.vals[i], words: ["Busiest day", `${compact(S.vals[i])} on ${shortDate(S.shown[i].date)}`] }; }
     if (c === "band") { const i = S.avg.indexOf(Math.max(...S.avg)); return { i, v: S.avg[i], words: ["Highest 7-day average", `${compact(S.avg[i])} on ${shortDate(S.shown[i].date)}`] }; }
     if (!S.bins.length) return { i: 0, v: 0, words: ["", ""] };
     const b = S.bins.reduce((p, q) => (q.mid > p.mid ? q : p));
     return { i: b.at, v: b.mid, words: ["Busiest week", `${compact(b.mid)} median, ${shortRange(S.shown[b.u0].date, S.shown[b.u1].date)}`] };
   }
-  const xMap = (x0, x1, i0, i1) => i => (i1 > i0 ? x0 + (i - i0) * (x1 - x0) / (i1 - i0) : (x0 + x1) / 2);
+  const xMap: (x0: number, x1: number, i0: number, i1: number) => (i: number) => number = (x0, x1, i0, i1) => i => (i1 > i0 ? x0 + (i - i0) * (x1 - x0) / (i1 - i0) : (x0 + x1) / 2);
   // an axis with room for a label at the top of a chart: `highs` are [day,
   // count] pairs, and the highest count among the days whose place falls in
   // [x0, x1] must sit below the label's lowest edge, so the label never
   // covers the data whatever shape the year has. The axis as it was when it
   // already does
-  function roomFor(axis, highs, xAt, x0, x1, labelBottom, top, base) {
+  function roomFor(axis: TokenAxis, highs: number[][], xAt: (i: number) => number, x0: number, x1: number, labelBottom: number, top: number, base: number) {
     const reach = Math.max(0, ...highs.filter(([i]) => xAt(i) >= x0 && xAt(i) <= x1).map(([, v]) => v));
     const need = reach / (1 - (labelBottom - top) / (base - top));
     return need >= axis.top ? niceAxis(need) : axis;
@@ -984,7 +984,7 @@
   // The columns share the width from left to right, so the squares are as
   // large as the weeks allow, and never so large that the seven rows pass
   // maxStep a row, so early in a year the weeks stand from the left
-  function yearHeat(days, left, right, gap, maxStep = Infinity) {
+  function yearHeat(days: TokenDay[], left: number, right: number, gap: number, maxStep = Infinity) {
     const year = days.slice(yearStart(days));
     const sc = scale(year.map(d => d.total));
     const lead = year.length ? parts(year[0].date).weekday : 0;
@@ -999,41 +999,41 @@
   // where a heatmap's rows start: the block of month names and seven rows set
   // in the middle of the room between two heights, and the largest row step
   // that room takes
-  const heatTop = (h, from, to, names = 26) => Math.round(from + (to - from - names - h.rows) / 2) + names;
-  const heatStep = (from, to, gap, names = 26) => (to - from - names + gap) / 7;
+  const heatTop = (h: { rows: number }, from: number, to: number, names = 26) => Math.round(from + (to - from - names - h.rows) / 2) + names;
+  const heatStep = (from: number, to: number, gap: number, names = 26) => (to - from - names + gap) / 7;
 
   // the pictures' daily marks at a calm (calmOf): Editorial's columns, their
   // strength and their width as a share of a day's step, and its 7-day line;
   // Lab's dots, their radius and strength, and its line. At 0 they are the
   // mock's own
-  const pictureMarks = calm => ({ col: lerp(0.62, 0.3, calm), colWidth: lerp(0.62, 0.42, calm), colLine: lerp(3, 3.6, calm),
+  const pictureMarks: (calm: number) => PictureMarks = calm => ({ col: lerp(0.62, 0.3, calm), colWidth: lerp(0.62, 0.42, calm), colLine: lerp(3, 3.6, calm),
                                   dot: lerp(2.6, 1.7, calm), dotAlpha: lerp(0.55, 0.3, calm), dotLine: lerp(2.2, 2.8, calm) });
 
   // ---- the three looks ------------------------------------------------------
   // painting on ctx in the board's inks and faces (face), with the squid
   // (logo) and the daily marks at a calm. Each look paints a line picture,
   // line(S, shows), from a series with its spread, and a heatmap, heat(days)
-  function looks(ctx, face, logo, calm = 0) {
+  function looks(ctx: CanvasRenderingContext2D, face: PictureLook, logo: PictureLogo | null, calm = 0): Record<string, PictureLookPainter> {
     const INK = face.ink, SUB = face.sub, PAPER = face.paper;
     const SANS = face.sans, INTER = face.inter, MONO = face.mono || LOOK.mono;
     const M = pictureMarks(calm);
-    const F = (weight, size, family = SANS) => `${weight} ${size}px ${family}`;
-    const rgba = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
-    const spacing = px => { if ("letterSpacing" in ctx) ctx.letterSpacing = px + "px"; };
-    function put(str, x, y, fill, font, align = "left", space = 0) {
+    const F = (weight: number, size: number, family = SANS) => `${weight} ${size}px ${family}`;
+    const rgba = (hex: string, a: number) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+    const spacing: (px: number) => void = px => { if ("letterSpacing" in ctx) ctx.letterSpacing = px + "px"; };
+    function put(str: string, x: number, y: number, fill: string, font: string, align: CanvasTextAlign = "left", space = 0) {
       ctx.font = font; ctx.fillStyle = fill; ctx.textAlign = align; ctx.textBaseline = "alphabetic";
       spacing(space);
       ctx.fillText(str, x, y);
       spacing(0);
     }
-    function widthOf(str, font, space = 0) {
+    function widthOf(str: string, font: string, space = 0) {
       ctx.font = font; spacing(space);
       const w = ctx.measureText(str).width;
       spacing(0);
       return w;
     }
     // text with a ring of the paper round it, where it crosses lines
-    function haloed(str, x, y, fill, font, align, ring = PAPER, width = 5) {
+    function haloed(str: string, x: number, y: number, fill: string, font: string, align: CanvasTextAlign, ring = PAPER, width = 5) {
       ctx.save();
       ctx.font = font; ctx.textAlign = align; ctx.textBaseline = "alphabetic";
       ctx.lineJoin = "round"; ctx.lineWidth = width; ctx.strokeStyle = ring;
@@ -1042,7 +1042,7 @@
       ctx.restore();
     }
     // a run of words and little keys on one baseline; a key is { w, draw(x, y) }
-    function run(items, x, y, fill, font) {
+    function run(items: (string | PictureKey)[], x: number, y: number, fill: string, font: string) {
       let at = x;
       for (const it of items) {
         if (typeof it === "string") { put(it, at, y, fill, font); at += widthOf(it, font); }
@@ -1052,7 +1052,7 @@
     // the squid, the name and the link as the board sets them: the name's ink
     // ends on `right`, the squid's a little before it, both centred on `mid`,
     // and the link under them as wide as the two
-    function lockup({ right, mid, size = 28, side = 38, linkGap = 8 }) {
+    function lockup({ right, mid, size = 28, side = 38, linkGap = 8 }: { right: number; mid: number; size?: number; side?: number; linkGap?: number }) {
       ctx.font = F(700, size, INTER); spacing(-0.02 * size);
       const t = ctx.measureText("Facilitator");
       const base = mid + (t.actualBoundingBoxAscent - t.actualBoundingBoxDescent) / 2;
@@ -1065,7 +1065,7 @@
       const left = logoX + ink.x0 * side;
       if (logo) ctx.drawImage(logo.image, logoX, mid - (ink.y0 + ink.y1) / 2 * side, side, side);
       const bottom = Math.max(base + t.actualBoundingBoxDescent, mid + (ink.y1 - ink.y0) * side / 2);
-      const linkFont = s => `300 ${s}px ${INTER}`;
+      const linkFont: (s: number) => string = s => `300 ${s}px ${INTER}`;
       ctx.font = linkFont(20);
       const probe = ctx.measureText(REPO_LINK);
       const ls = 20 * (right - left) / ((probe.actualBoundingBoxLeft + probe.actualBoundingBoxRight) || 1);
@@ -1076,8 +1076,8 @@
     }
     // a line through points, or a curve through them that never overshoots
     // (slopes, as the screen's line is drawn)
-    const straight = (pts, move = true) => pts.forEach(([x, y], i) => (i || !move ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    function curve(pts, { move = true, back = false } = {}) {
+    const straight = (pts: number[][], move = true) => pts.forEach(([x, y], i) => (i || !move ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    function curve(pts: number[][], { move = true, back = false }: { move?: boolean; back?: boolean } = {}) {
       const n = pts.length, t = slopes(pts);
       if (n < 3) return straight(back ? [...pts].reverse() : pts, move);
       if (!back) {
@@ -1095,20 +1095,20 @@
       }
     }
     // a stroke with a ring of paper under it, so it stands off what it crosses
-    function stroked(build, colour, width, ring = PAPER, ringWidth = width + 3) {
+    function stroked(build: () => void, colour: string, width: number, ring: string | null = PAPER, ringWidth = width + 3) {
       ctx.save();
       ctx.lineJoin = "round"; ctx.lineCap = "round";
       if (ring) { ctx.beginPath(); build(); ctx.strokeStyle = ring; ctx.lineWidth = ringWidth; ctx.stroke(); }
       ctx.beginPath(); build(); ctx.strokeStyle = colour; ctx.lineWidth = width; ctx.stroke();
       ctx.restore();
     }
-    const heatKey = (x, y, size) => {
+    const heatKey = (x: number, y: number, size: number) => {
       put("More", x, y, SUB, F(400, size), "right");
       x -= widthOf("More", F(400, size)) + 10;
       for (let i = PALETTE.length - 1; i >= 0; i--) { x -= 15; ctx.fillStyle = PALETTE[i]; ctx.beginPath(); ctx.roundRect(x, y - 12, 15, 15, 3.5); ctx.fill(); x -= 4; }
       put("Less", x - 6, y, SUB, F(400, size), "right");
     };
-    const total = (tot, x, y, size) => {
+    const total = (tot: number, x: number, y: number, size: number) => {
       put(compact(tot), x, y, INK, F(600, size));
       put(" tokens this year", x + widthOf(compact(tot), F(600, size)), y, SUB, F(400, size));
     };
@@ -1116,7 +1116,7 @@
     // ---- Editorial: a larger title with the key in the line under it, values
     // named on their gridlines inside the chart, light columns for the days
     // and a curved deep line over them, and a quiet foot
-    const editorial = {
+    const editorial: EditorialLook = {
       keys: {
         col: () => ({ w: 20, draw: (x, y) => { ctx.fillStyle = rgba(SOFT, M.col); ctx.beginPath(); ctx.roundRect(x + 5, y - 13, 7, 15, [2, 2, 0, 0]); ctx.fill(); } }),
         line: width => ({ w: 32, draw: (x, y) => stroked(() => { ctx.moveTo(x + 5, y - 5); ctx.lineTo(x + 27, y - 5); }, DEEP, width, null) }),
@@ -1169,7 +1169,7 @@
           const x = xAt(S.install), w = Math.max(widthOf(INSTALLED, F(500, 13)), widthOf(longDate(S.shown[S.install].date), F(400, 13)));
           axis = roomFor(axis, highsOf(S, c), xAt, x - 12 - w, x - 4, top + 36, top, base);
         }
-        const g = { xAt, yAt: v => base - v / axis.top * (base - top), base, step: (x1 - x0) / Math.max(1, S.n - 1) };
+        const g: EditorialFrame = { xAt, yAt: v => base - v / axis.top * (base - top), base, step: (x1 - x0) / Math.max(1, S.n - 1) };
         // gridlines, each named where it starts, the floor a shade stronger
         for (const t of axis.ticks) {
           const y = Math.round(g.yAt(t)) + 0.5;
@@ -1216,7 +1216,7 @@
     // names in whichever top corner the data leaves empty, or, where neither
     // is, with the axis raised to make room for it, so it never covers the
     // data whatever its shape
-    const lab = {
+    const lab: LabLook = {
       draw(S, c, g) {
         const runs = runDays(S);
         if (c === "daily") {
@@ -1242,8 +1242,8 @@
         return S.vals.map((v, i) => [g.xAt(i), Math.max(v, S.avg[i])]);
       },
       legend(c) {
-        const dot = (x, y, r, fill) => { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = fill; ctx.fill(); };
-        const ln = (x, y, colour, w) => { ctx.strokeStyle = colour; ctx.lineWidth = w; ctx.lineCap = "butt"; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 24, y); ctx.stroke(); };
+        const dot = (x: number, y: number, r: number, fill: string) => { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = fill; ctx.fill(); };
+        const ln = (x: number, y: number, colour: string, w: number) => { ctx.strokeStyle = colour; ctx.lineWidth = w; ctx.lineCap = "butt"; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 24, y); ctx.stroke(); };
         if (c === "daily") return [[(x, y) => { for (const dx of [6, 12, 18]) dot(x + dx, y, M.dot, rgba(MID, M.dotAlpha)); }, "Daily"],
                                    [(x, y) => ln(x, y, DEEP, M.dotLine), "7-day average"]];
         return [[(x, y) => dot(x + 12, y, 4.2, DEEP), "Weekly median"],
@@ -1267,15 +1267,15 @@
         const rows = this.legend(c), lf = F(400, 13.5);
         const lw = 46 + Math.max(...rows.map(r => widthOf(r[1], lf))) + 18, lh = 12 + rows.length * 22;
         const ly = top + 12, need = ly + lh + 10 - top, highs = this.highs(S, c, { xAt });
-        const reach = lx => Math.max(0, ...highs.filter(([x]) => x >= lx - 10 && x <= lx + lw + 10).map(([, v]) => v));
+        const reach: (lx: number) => number = lx => Math.max(0, ...highs.filter(([x]) => x >= lx - 10 && x <= lx + lw + 10).map(([, v]) => v));
         const instX = S.install >= 0 ? xAt(S.install) : -1e9;
         // the install label stands right of its line, or, where that would
         // pass the plot's right edge (a board first started not long ago),
         // left of it
         const markW = S.install >= 0 ? Math.max(widthOf(INSTALLED, F(500, 12.5)), widthOf(shortDate(S.last) + ", 2026", F(400, 12, MONO))) : 0;
         const markRight = instX + 11 + markW <= R;
-        const clearOfMark = lx => (markRight ? lx > instX + 150 || lx + lw < instX - 4 : lx > instX + 4 || lx + lw < instX - 11 - markW);
-        const fits = (lx, axisTop) => reach(lx) / axisTop < 1 - need / (base - top) && clearOfMark(lx);
+        const clearOfMark: (lx: number) => boolean = lx => (markRight ? lx > instX + 150 || lx + lw < instX - 4 : lx > instX + 4 || lx + lw < instX - 11 - markW);
+        const fits = (lx: number, axisTop: number) => reach(lx) / axisTop < 1 - need / (base - top) && clearOfMark(lx);
         // the axis is fitted to the highest thing drawn, the days' dots included
         const peak = Math.max(0, ...highs.map(([, v]) => v));
         let axis = niceAxis(peak), lx = fx0 + 16;
@@ -1288,7 +1288,7 @@
         if (S.install >= 0)
           axis = markRight ? roomFor(axis, highs, x => x, instX + 3, instX + 11 + markW, top + 36, top, base)
                            : roomFor(axis, highs, x => x, instX - 11 - markW, instX - 3, top + 36, top, base);
-        const g = { xAt, yAt: v => base - v / axis.top * (base - top) };
+        const g: PictureFrame = { xAt, yAt: v => base - v / axis.top * (base - top) };
         const axisInk = "#4A4239", grid = "#E9E3D9";
         // faint lines at each named count, then the two axes and their ticks, all under the data
         for (const t of axis.ticks) { ctx.fillStyle = grid; ctx.fillRect(fx0 + 1, Math.round(g.yAt(t)), R - fx0 - 1, 1); }
@@ -1357,7 +1357,7 @@
     // the band and the bars shaded light to deep by height the way the
     // heatmap is, a tag on the install day, notes on a quiet start and the
     // high point, and no foot
-    const poster = {
+    const poster: PosterLook = {
       shade(top, base, alpha = 1) {
         const g = ctx.createLinearGradient(0, top, 0, base);
         g.addColorStop(0, rgba(DEEP, alpha)); g.addColorStop(0.38, rgba(MID, alpha));
@@ -1390,10 +1390,10 @@
         }
       },
       keys(c) {
-        const line = { w: 30, draw: (x, y) => stroked(() => { ctx.moveTo(x, y - 5); ctx.lineTo(x + 22, y - 5); }, DEEP, 3, null) };
-        const band = { w: 30, draw: (x, y) => { ctx.save(); ctx.globalAlpha = 0.8; ctx.fillStyle = this.shade(y - 14, y + 2); ctx.beginPath(); ctx.roundRect(x, y - 13, 22, 15, 3); ctx.fill(); ctx.restore(); } };
-        const ring = { w: 16, draw: (x, y) => { ctx.beginPath(); ctx.arc(x + 7, y - 5, 5, 0, 7); ctx.fillStyle = PAPER; ctx.fill(); ctx.lineWidth = 2.6; ctx.strokeStyle = DEEP; ctx.stroke(); } };
-        const capsule = { w: 16, draw: (x, y) => { ctx.fillStyle = this.shade(y - 18, y + 4); ctx.beginPath(); ctx.roundRect(x + 1, y - 17, 12, 24, 6); ctx.fill(); } };
+        const line = { w: 30, draw: (x: number, y: number) => stroked(() => { ctx.moveTo(x, y - 5); ctx.lineTo(x + 22, y - 5); }, DEEP, 3, null) };
+        const band = { w: 30, draw: (x: number, y: number) => { ctx.save(); ctx.globalAlpha = 0.8; ctx.fillStyle = this.shade(y - 14, y + 2); ctx.beginPath(); ctx.roundRect(x, y - 13, 22, 15, 3); ctx.fill(); ctx.restore(); } };
+        const ring = { w: 16, draw: (x: number, y: number) => { ctx.beginPath(); ctx.arc(x + 7, y - 5, 5, 0, 7); ctx.fillStyle = PAPER; ctx.fill(); ctx.lineWidth = 2.6; ctx.strokeStyle = DEEP; ctx.stroke(); } };
+        const capsule = { w: 16, draw: (x: number, y: number) => { ctx.fillStyle = this.shade(y - 18, y + 4); ctx.beginPath(); ctx.roundRect(x + 1, y - 17, 12, 24, 6); ctx.fill(); } };
         if (c === "band") return [line, "7-day average", "      ", band, "1 sigma range"];
         return [ring, "Weekly median", "      ", capsule, "1 sigma range"];
       },
@@ -1420,7 +1420,7 @@
         const xAt = xMap(x0, x1, 0, S.n - 1);
         // the install tag's place, which does not hang on the counts
         const tagY = top + 6, tagFont = F(600, 13.5);
-        let tagBox = null;
+        let tagBox: { x: number; x0: number; x1: number; y1: number } | null = null;
         if (S.install >= 0) {
           const x = Math.round(xAt(S.install)) + 0.5, tw = widthOf(INSTALLED, tagFont) + 30;
           tagBox = { x, x0: x - tw / 2, x1: x + tw / 2, y1: tagY + 28 };
@@ -1436,16 +1436,16 @@
         const hi = highOf(S, c), nf = [F(600, 14), F(400, 14)];
         const nw = Math.max(widthOf(hi.words[0], nf[0]), widthOf(hi.words[1], nf[1]));
         const under = tagBox ? tagBox.y1 + 26 : top + 50;
-        const plan = axisTop => {
-          const g = { xAt, yAt: v => base - v / axisTop * (base - top), top, base }, hx = xAt(hi.i), tops = this.tops(S, c, g);
+        const plan: (axisTop: number) => PosterPlan = axisTop => {
+          const g: PosterFrame = { xAt, yAt: v => base - v / axisTop * (base - top), top, base }, hx = xAt(hi.i), tops = this.tops(S, c, g);
           const box = ([side, ny]: number[]) => (side === 2
             ? { x0: tagBox.x < hx ? tagBox.x - 10 - nw : tagBox.x + 10, x1: tagBox.x < hx ? tagBox.x - 10 : tagBox.x + 10 + nw, y0: ny - 15, y1: ny + 27 }
             : { x0: side < 0 ? hx - 14 - nw : hx + 14, x1: side < 0 ? hx - 14 : hx + 14 + nw, y0: ny - 15, y1: ny + 27 });
-          const inside = b => b.x0 >= x0 && b.x1 <= x1;
+          const inside: (b: NoteBox) => boolean = b => b.x0 >= x0 && b.x1 <= x1;
           // clear of the tag, and of its line down to the floor
-          const offTag = b => !(tagBox && ((b.x0 < tagBox.x1 + 8 && b.x1 > tagBox.x0 - 8 && b.y0 < tagBox.y1 + 4) ||
+          const offTag: (b: NoteBox) => boolean = b => !(tagBox && ((b.x0 < tagBox.x1 + 8 && b.x1 > tagBox.x0 - 8 && b.y0 < tagBox.y1 + 4) ||
                                            (tagBox.x > b.x0 - 6 && tagBox.x < b.x1 + 6)));
-          const clear = b => inside(b) && offTag(b) && tops.every(([x, y]) => x < b.x0 - 4 || x > b.x1 + 4 || y > b.y1 + 10);
+          const clear: (b: NoteBox) => boolean = b => inside(b) && offTag(b) && tops.every(([x, y]) => x < b.x0 - 4 || x > b.x1 + 4 || y > b.y1 + 10);
           const spots = [[-1, top + 8], [1, top + 8], [-1, under], [1, under], ...(tagBox ? [[2, under]] : [])];
           return { g, hx, box, spot: spots.find(sp => clear(box(sp))),
                    first: spots.find(sp => inside(box(sp)) && offTag(box(sp))) || spots.find(sp => inside(box(sp))) || spots[0] };
@@ -1533,7 +1533,7 @@
   // one picture of a chart, DICE[kind][pick], painted on ctx at its laid out
   // size: a heatmap of this year's days, or a line from where use began.
   // calm is for tests and the proof frames; a picture works its own out
-  function paintLook(ctx, kind, pick, days, installed, face = LOOK, logo = null, calm) {
+  function paintLook(ctx: CanvasRenderingContext2D, kind: string, pick: number, days: TokenDay[], installed?: string | null, face = LOOK, logo: PictureLogo | null = null, calm?: number) {
     const [look, shows] = DICE[kind][pick];
     if (kind === "heatmap") return looks(ctx, face, logo)[look].heat(days);
     const S = spreadOf(seriesOf(days, pictureStart(days), installed));
@@ -1545,8 +1545,8 @@
   // share sheet open for a moment after the press
   // the squid's file has clear margin round it, so its ink box is found once
   // (as fractions of the file) for the heading to be centred on and sized by
-  let logoLoad = null;
-  function inkBox(img) {
+  let logoLoad: Promise<PictureLogo | null> | null = null;
+  function inkBox(img: CanvasImageSource) {
     const fallback = { x0: 0, y0: 0, x1: 1, y1: 1 };
     try {
       const size = 160, c = document.createElement("canvas");
@@ -1561,7 +1561,7 @@
     } catch (err) { return fallback; }
   }
   function loadLogo() {
-    if (!logoLoad) logoLoad = new Promise(done => {
+    if (!logoLoad) logoLoad = new Promise<PictureLogo | null>(done => {
       if (typeof Image !== "function") return done(null);
       const img = new Image();
       img.onload = () => done({ image: img, ink: inkBox(img) });
@@ -1572,8 +1572,8 @@
   }
   // the one font the picture carries itself (INTER_LATIN, at the foot of this
   // file), added to the page's faces once
-  let interLoad = null;
-  function loadInter(doc) {
+  let interLoad: Promise<void> | null = null;
+  function loadInter(doc: Document) {
     if (!interLoad) interLoad = Promise.resolve().then(() => {
       if (typeof FontFace !== "function" || !doc.fonts || !doc.fonts.add) return;
       const face = new FontFace(INTER_EXPORT, `url(data:font/woff2;base64,${INTER_LATIN})`, { weight: "100 900" });
@@ -1581,23 +1581,23 @@
     });
     return interLoad;
   }
-  function loadFaces(doc, look) {
+  function loadFaces(doc: Document, look: PictureLook) {
     const set = doc.fonts;
     if (!set || typeof set.load !== "function") return Promise.resolve();
     return Promise.all([loadInter(doc), ...[`400 13px ${look.sans}`, `500 13px ${look.sans}`, `600 24px ${look.sans}`,
                                             `400 13px ${look.mono || LOOK.mono}`]
-      .map(f => set.load(f).catch(() => null))]).then(() => {});
+      .map(f => set.load(f).catch<null>(() => null))]).then(() => {});
   }
-  function lookOf(node) {
+  function lookOf(node: Element): PictureLook {
     const view = node.ownerDocument && node.ownerDocument.defaultView;
     const css = view && view.getComputedStyle ? view.getComputedStyle(node) : null;
-    const get = (name, fallback) => (css && css.getPropertyValue(name).trim()) || fallback;
+    const get = (name: string, fallback: string) => (css && css.getPropertyValue(name).trim()) || fallback;
     return { ink: get("--ink", LOOK.ink), sub: get("--sub", LOOK.sub), line: get("--line", LOOK.line),
              paper: LOOK.paper, sans: get("--sans", LOOK.sans), mono: get("--mono", LOOK.mono),
              inter: `"${INTER_EXPORT}", ` + get("--inter", LOOK.inter) };
   }
   // the canvas a picture is painted on, at three times its laid out size
-  function pictureCanvas(doc, kind, pick, days, installed, look, logo, calm) {
+  function pictureCanvas(doc: Document, kind: string, pick: number, days: TokenDay[], installed?: string | null, look?: PictureLook, logo?: PictureLogo | null, calm?: number) {
     const [width, height] = SHAPES[SHAPE_OF[kind]];
     const canvas = doc.createElement("canvas");
     canvas.width = width * PIC_SCALE;
@@ -1607,7 +1607,7 @@
     paintLook(ctx, kind, pick, days, installed, look, logo, calm);
     return canvas;
   }
-  function pictureBlob(canvas) {
+  function pictureBlob(canvas: HTMLCanvasElement) {
     return new Promise<Blob>((done, fail) => canvas.toBlob(b => (b ? done(b) : fail(new Error("no picture"))), "image/png"));
   }
   // a picture's file name: facilitator_20261020_Robin.png, the day as eight
@@ -1615,11 +1615,11 @@
   // other file name the board gives holds a name, so it is not lowercased),
   // then _2, _3 for the day's second and third. A name with nothing a file
   // name can carry, or no name, is left out: facilitator_20261020_2.png
-  const dayStamp = now => {
-    const d = new Date(now), pad = n => String(n).padStart(2, "0");
+  const dayStamp: (now: number) => string = now => {
+    const d = new Date(now), pad: (n: number) => string = n => String(n).padStart(2, "0");
     return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
   };
-  function pictureName(now, name, n = 1) {
+  function pictureName(now: number, name?: string | null, n = 1) {
     const first = (String(name || "").trim().split(/\s+/)[0] || "").replace(/[^\p{L}\p{N}_-]/gu, "");
     return ["facilitator", dayStamp(now), first, n > 1 ? String(n) : ""].filter(Boolean).join("_") + ".png";
   }
@@ -1628,9 +1628,9 @@
   // has saved before, so the board numbers them itself. next() only reads;
   // take() counts the file in
   const PICTURES_KEY = "home.pictures";
-  function pictureCount(store) {
+  function pictureCount(store: Storage | null | undefined): { next(now: number): number; take(now: number): number } {
     const owner = store || noStore;
-    function read(day) {
+    function read(day: string) {
       let kept = (memory.get(owner) || {})[PICTURES_KEY];
       try { const saved = store && JSON.parse(store.getItem(PICTURES_KEY)); if (record(saved)) kept = saved; } catch (err) {}
       return record(kept) && kept.day === day && Number.isInteger(kept.count) && kept.count > 0 ? kept.count : 0;
@@ -1649,7 +1649,7 @@
   }
   // the picture as a file the browser can hand to the share sheet, or null
   // where it cannot
-  function shareable(win, blob, name) {
+  function shareable(win: Window | null, blob: Blob, name: string) {
     const nav = win && win.navigator;
     if (!nav || typeof nav.canShare !== "function" || typeof File !== "function") return null;
     const file = new File([blob], name, { type: "image/png" });
@@ -1658,7 +1658,7 @@
   // a phone that can share a file keeps the picture for the overlay's Share,
   // which opens the share sheet, to go to Photos or Files; the Mac, and a
   // phone whose browser cannot share a file, saves a download
-  async function deliver(doc, blob, name, share) {
+  async function deliver(doc: Document, blob: Blob, name: string, share: boolean) {
     if (share && shareable(doc.defaultView, blob, name)) return "ready";
     const url = URL.createObjectURL(blob), link = doc.createElement("a");
     link.href = url; link.download = name; link.style.display = "none";
@@ -1701,10 +1701,10 @@
                 '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
   };
   // a die's face, Lucide's dice (ISC) with the pips as filled dots
-  const PIPS = { 1: [[12, 12]], 2: [[15.5, 8.5], [8.5, 15.5]], 3: [[16, 8], [12, 12], [8, 16]],
+  const PIPS: Record<number, number[][]> = { 1: [[12, 12]], 2: [[15.5, 8.5], [8.5, 15.5]], 3: [[16, 8], [12, 12], [8, 16]],
                  4: [[8, 8], [16, 8], [8, 16], [16, 16]], 5: [[8, 8], [16, 8], [12, 12], [8, 16], [16, 16]],
                  6: [[8, 7.5], [16, 7.5], [8, 12], [16, 12], [8, 16.5], [16, 16.5]] };
-  const dieFace = n => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" ' +
+  const dieFace: (n: number) => string = n => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" ' +
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<rect width="18" height="18" x="3" y="3" rx="3"/>' +
     PIPS[n].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.6" fill="currentColor" stroke="none"/>`).join("") + "</svg>";
@@ -1715,7 +1715,7 @@
   const SHOT_WORDS = { share: "Could not share the picture.", save: "Could not save the picture.",
                        draw: "Could not draw that chart." };
   const SHOT_TITLES = { saved: "Chart downloaded!", ready: "Chart ready!" };
-  const KIND_NAMES = { heatmap: "heatmap", line: "line chart" };
+  const KIND_NAMES: Record<string, string> = { heatmap: "heatmap", line: "line chart" };
   // the die tumbles this long, its face turning this many times on the way;
   // a glass button stays pressed at least GLASS_HOLD, as the bar's do
   const ROLL_MS = 650, ROLL_TURNS = 3, GLASS_HOLD = 120;
@@ -1729,7 +1729,7 @@
   const SHOT_COVER_MS = 180, SHOT_COVER_EASE = "cubic-bezier(.42,.06,.38,1)";
   // the look the dice turns up next: each of the chart's other looks once,
   // in a shuffled order, before any comes round again
-  function nextLook(bags, kind, now, random = Math.random) {
+  function nextLook(bags: Record<string, number[]>, kind: string, now: number, random = Math.random) {
     let bag = (bags[kind] || []).filter(p => p !== now);
     if (!bag.length) {
       bag = DICE[kind].map((_, p) => p).filter(p => p !== now);
@@ -1742,7 +1742,7 @@
   // Share: the system's share sheet where the browser can hand it the file,
   // else the picture onto the clipboard. shared, closed (the sheet put away
   // unsent), copied or failed
-  async function sharePicture(win, blob, name) {
+  async function sharePicture(win: Window, blob: Blob, name: string) {
     const file = shareable(win, blob, name);
     if (file) {
       try { await win.navigator.share({ files: [file], title: PIC_TITLE }); return "shared"; }
@@ -1759,8 +1759,8 @@
   // the file is saved. make(kind, pick) makes another look's picture, keep(blob)
   // saves one as a new file, answering its outcome and name, and share(blob,
   // name) shares one; later and cancel are the timers, random the dice's luck
-  function overlay(doc, { blob, name, kind, saved, make, keep, share, later, cancel, random = Math.random }) {
-    const el = (tag, cls, text?) => element(doc, tag, cls, text);
+  function overlay(doc: Document, { blob, name, kind, saved, make, keep, share, later, cancel, random = Math.random }: ShotOptions): ShotOverlay {
+    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => element(doc, tag, cls, text);
     const veil = el("div", "qn-veil sp-veil tk-shot-veil");
     const box = el("div", "qn-glass tk-shot");
     box.dataset.kind = kind;
@@ -1775,7 +1775,7 @@
     pill.setAttribute("role", "group");
     pill.setAttribute("aria-label", "Chart");
     pill.appendChild(el("span", "tk-thumb"));
-    const kinds = {};
+    const kinds: Record<string, HTMLButtonElement> = {};
     for (const [key, label] of VIEWS) {
       const b = el("button", "tk-opt", label);
       b.type = "button";
@@ -1792,11 +1792,11 @@
     head.appendChild(pill);
     head.appendChild(cross);
     const frame = el("div", "tk-shot-frame");
-    let pic = el("img", "tk-shot-pic");
+    let pic: ShotPicture = el("img", "tk-shot-pic");
     frame.appendChild(pic);
     // the dice's cover over the picture while the next look is drawn: the
     // paper, half clear, with the download button's spinner in its middle
-    const cover = el("div", "tk-shot-cover");
+    const cover: HTMLDivElement & { tkFade?: Animation | null } = el("div", "tk-shot-cover");
     cover.setAttribute("aria-hidden", "true");
     cover.innerHTML = ICON('<path d="M21 12a9 9 0 1 1-6.219-8.56"/>');
     frame.appendChild(cover);
@@ -1830,24 +1830,24 @@
     veil.appendChild(box);
     doc.body.appendChild(veil);
 
-    let shown = true, downOutside = false, rolling = false, asked = 0, copiedTimer = null, keptTimer = null;
+    let shown = true, downOutside = false, rolling = false, asked = 0, copiedTimer: number | null = null, keptTimer: number | null = null;
     // every timer it sets, so putting it away stops them all
-    const timers = new Set();
-    const wait = (fn, ms) => { const id = later(() => { timers.delete(id); fn(); }, ms); timers.add(id); return id; };
-    const stop = id => { if (id == null) return; cancel(id); timers.delete(id); };
+    const timers = new Set<number>();
+    const wait = (fn: () => void, ms: number) => { const id = later(() => { timers.delete(id); fn(); }, ms); timers.add(id); return id; };
+    const stop: (id: number | null) => void = id => { if (id == null) return; cancel(id); timers.delete(id); };
     // the pictures made while it is up, by chart and look, each with its
     // address and, once saved, its file's name
-    const made = new Map(), urls = [];
-    const slot = (k, p) => k + ":" + p;
-    const entry = (b, n) => { const url = URL.createObjectURL(b); urls.push(url); return { blob: b, url, name: n }; };
+    const made = new Map<string, ShotEntry>(), urls: string[] = [];
+    const slot = (k: string, p: number) => k + ":" + p;
+    const entry = (b: Blob, n: string | null | undefined): ShotEntry => { const url = URL.createObjectURL(b); urls.push(url); return { blob: b, url, name: n }; };
     made.set(slot(kind, 0), entry(blob, saved ? name : null));
     let at = { kind, pick: 0 };
     const current = () => made.get(slot(at.kind, at.pick));
     const back = doc.activeElement;
-    const say = words => { note.textContent = words; };
-    const hold = e => { if (shown && !box.contains(e.target)) box.focus({ preventScroll: true }); };
-    const face = n => { die.innerHTML = dieFace(n); die.dataset.face = String(n); };
-    function seat(k) {
+    const say: (words: string) => void = words => { note.textContent = words; };
+    const hold: (e: Targeted<FocusEvent, Node>) => void = e => { if (shown && !box.contains(e.target)) box.focus({ preventScroll: true }); };
+    const face: (n: number) => void = n => { die.innerHTML = dieFace(n); die.dataset.face = String(n); };
+    function seat(k: string) {
       pill.dataset.on = k;
       for (const [key] of VIEWS) {
         kinds[key].classList.toggle("on", key === k);
@@ -1859,16 +1859,16 @@
     const win = doc.defaultView;
     const moves = !!win && typeof win.getComputedStyle === "function" && typeof frame.animate === "function";
     const still = () => !!(win && typeof win.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    const tall = node => parseFloat(win.getComputedStyle(node).height) || 0;
-    const strength = node => { const o = parseFloat(win.getComputedStyle(node).opacity); return Number.isFinite(o) ? o : 1; };
-    let grow = null, growTo = 0, growMs = 0;
+    const tall: (node: Element) => number = node => parseFloat(win.getComputedStyle(node).height) || 0;
+    const strength: (node: Element) => number = node => { const o = parseFloat(win.getComputedStyle(node).opacity); return Number.isFinite(o) ? o : 1; };
+    let grow: MsAnimation | null = null, growTo = 0, growMs = 0;
     // the frame eased from the height it was drawn at (from) to the picture
     // now in it, the box around it following, so the head and the row move
     // with its edges and keep their own size and corners. turned round on its
     // way it goes back in the time it had spent, never under .4 of the whole,
     // as a card's picture does (cardPictureTurn in card-logic.js); one already
     // on its way to that height goes on. answers the share of the whole time
-    function resize(from) {
+    function resize(from: number) {
       const to = tall(pic), going = grow && grow.playState === "running";
       if (going && Math.abs(to - growTo) < 0.5) return Math.max(0.4, (growMs - (grow.currentTime || 0)) / SHOT_GLIDE_MS);
       const part = going ? Math.min(1, Math.max(0.4, (grow.currentTime || 0) / SHOT_GLIDE_MS)) : 1;
@@ -1876,7 +1876,7 @@
       grow = null;
       if (still() || Math.abs(to - from) < 0.5) return part;
       const mine = grow = frame.animate([{ height: from + "px" }, { height: to + "px" }],
-        { duration: SHOT_GLIDE_MS * part, easing: SHOT_GLIDE_EASE });
+        { duration: SHOT_GLIDE_MS * part, easing: SHOT_GLIDE_EASE }) as MsAnimation;
       growTo = to; growMs = SHOT_GLIDE_MS * part;
       mine.onfinish = () => { if (grow === mine) grow = null; };
       return part;
@@ -1886,7 +1886,7 @@
     // and fades out, so the two cross-fade with no dip between them and
     // neither moves. one still on its way out comes back from where its fade
     // had got to. answers how long the change takes
-    function place(next) {
+    function place(next: ShotPicture) {
       if (next === pic) return 0;
       const from = moves ? tall(frame) : 0, old = pic;
       let left = 1;
@@ -1910,7 +1910,7 @@
       return ms;
     }
     // the cover up or away, from where its fade has got to
-    function veiled(on, ms, ease) {
+    function veiled(on: boolean, ms: number, ease: string) {
       if (cover.classList.contains("on") === on) return;
       const from = moves ? strength(cover) : 0;
       cover.classList.toggle("on", on);
@@ -1920,15 +1920,15 @@
     }
     // a look's picture to put in the frame: the one still fading out of it,
     // or a new one, decoded first so it never comes in blank
-    function drawn(k, p, e) {
-      const there = [...frame.children].find(n => n !== pic && n.dataset.slot === slot(k, p));
+    function drawn(k: string, p: number, e: ShotEntry): Promise<ShotPicture> {
+      const there = [...frame.children].find(n => n !== pic && n.dataset.slot === slot(k, p)) as ShotPicture | undefined;
       if (there) return Promise.resolve(there);
       const node = el("img", "tk-shot-pic");
       node.dataset.slot = slot(k, p);
       node.src = e.url;
       return typeof node.decode === "function" ? node.decode().then(() => node, () => node) : Promise.resolve(node);
     }
-    function show(k, p, node) {
+    function show(k: string, p: number, node: ShotPicture) {
       at = { kind: k, pick: p };
       const [look, shows] = DICE[k][p];
       box.dataset.kind = k;
@@ -1943,7 +1943,7 @@
       keeper.dataset.state = "idle";
     }
     // a look's picture, made the first time it is asked for
-    function pictureOf(k, p) {
+    function pictureOf(k: string, p: number): Promise<ShotEntry | null | undefined> {
       if (made.has(slot(k, p))) return Promise.resolve(made.get(slot(k, p)));
       return Promise.resolve().then(() => make(k, p)).then(b => {
         if (!shown) return null;
@@ -1988,7 +1988,7 @@
     // lands on that look's own number as it is swapped in. the picture is
     // under the cover all the while, at least as long as the tumble, and the
     // next look fades in as the cover goes. a press while it rolls does nothing
-    const bags = {};
+    const bags: Record<string, number[]> = {};
     dice.addEventListener("click", () => {
       if (!shown || rolling) return;
       rolling = true;
@@ -2000,7 +2000,7 @@
       veiled(true, SHOT_COVER_MS, SHOT_COVER_EASE);
       for (let turn = 1; turn < ROLL_TURNS; turn++)
         wait(() => face(1 + ((Number(die.dataset.face) + turn + Math.floor(random() * 4)) % 6)), ROLL_MS * turn / ROLL_TURNS);
-      Promise.all([pictureOf(k, p).then(e => (e && ours() ? drawn(k, p, e) : null)), new Promise(done => wait(done, ROLL_MS))])
+      Promise.all([pictureOf(k, p).then(e => (e && ours() ? drawn(k, p, e) : null)), new Promise<void>(done => wait(done, ROLL_MS))])
         .then(([node]) => { if (node && ours()) show(k, p, node); })
         .catch(() => { if (ours()) say(SHOT_WORDS.draw); })
         .then(() => {
@@ -2015,7 +2015,7 @@
     // the download button: the spinner while the file is made and handed
     // over, at least as long as the panel's, then the check for a moment.
     // keep is asked inside the press itself, as a phone's share sheet needs
-    const mark = state => {
+    const mark: (state: string) => void = state => {
       keeper.dataset.state = state;
       if (state === "busy") keeper.setAttribute("aria-busy", "true"); else keeper.removeAttribute("aria-busy");
     };
@@ -2026,7 +2026,7 @@
       mark("busy");
       const e = current();
       const work = Promise.resolve().then(() => keep(e.blob));
-      Promise.all([work.catch(() => ({ outcome: "failed" })), new Promise(done => wait(done, SPIN_MIN))])
+      Promise.all([work.catch<{ outcome: string; name?: string }>(() => ({ outcome: "failed" })), new Promise<void>(done => wait(done, SPIN_MIN))])
         .then(([got]) => {
           if (!shown) return;
           const { outcome, name: file } = got || {};
@@ -2043,7 +2043,7 @@
         });
     });
     // a button at work says so to the pointer and takes no second press
-    const busy = (b, on) => { b.dataset.busy = on ? "1" : ""; b.setAttribute("aria-busy", String(on)); };
+    const busy = (b: HTMLElement, on: boolean) => { b.dataset.busy = on ? "1" : ""; b.setAttribute("aria-busy", String(on)); };
     // the share sheet is opened inside the press itself, which a phone asks for
     send.addEventListener("click", () => {
       if (send.dataset.busy === "1") return;
@@ -2065,7 +2065,7 @@
     // while the pointer holds it and at least GLASS_HOLD, and Share, a pill,
     // grows across by the few pixels a circle does
     for (const b of [dice, keeper, send]) {
-      let since = 0, letGo = null;
+      let since = 0, letGo: number | null = null;
       b.addEventListener("pointerdown", e => {
         if (e.button !== 0) return;
         stop(letGo); letGo = null;
@@ -2105,11 +2105,11 @@
   // ---- the panel -----------------------------------------------------------
   // one rectangle: a heading and the pill on top, the chart under them. load
   // answers the route's reading; the default asks the board for it
-  function readView(store) {
+  function readView(store: Storage | BoardSettingsStore | null | undefined) {
     try { const v = store && store.getItem(VIEW_KEY); return VIEWS.some(([k]) => k === v) ? v : "line"; }
     catch (err) { return "line"; }
   }
-  function panel(root, opts: TokenPanelOptions = {}) {
+  function panel(root: HTMLElement, opts: TokenPanelOptions = {}): TokenPanel {
     const doc = root.ownerDocument || document;
     const store = "store" in opts ? opts.store : localStore();
     // Chart preference can be a synced settings store; data belongs only to
@@ -2118,7 +2118,7 @@
     const clock = opts.now || (() => Date.now());
     const load = opts.load || (() => fetch("/tokens/daily?days=" + fetchDays(clock()))
       .then(r => { if (!r.ok) throw new Error("tokens " + r.status); return r.json(); }));
-    const el = (tag, cls, text?) => element(doc, tag, cls, text);
+    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => element(doc, tag, cls, text);
     const box = el("div", "tk-panel");
     const head = el("div", "tk-head");
     const title = el("div", "tk-title");
@@ -2127,7 +2127,7 @@
     pill.setAttribute("role", "group");
     pill.setAttribute("aria-label", "Chart");
     pill.appendChild(el("span", "tk-thumb"));
-    const buttons = {};
+    const buttons: Record<string, HTMLButtonElement> = {};
     for (const [key, label] of VIEWS) {
       const b = el("button", "tk-opt", label);
       b.type = "button";
@@ -2165,8 +2165,8 @@
     root.textContent = "";
     root.appendChild(box);
 
-    const spots = { heatmap: latest(), line: latest() };
-    const kept = readCache(cacheStore, TOKENS_KEY, tokenAnswer);
+    const spots: Record<string, ChartSpot> = { heatmap: latest(), line: latest() };
+    const kept = readCache<TokensDaily>(cacheStore, TOKENS_KEY, tokenAnswer);
     let data = kept && kept.answer, at = kept ? kept.at : null;
     let message = "Counting tokens", drawnAt = "";
     const sizeOf = () => stage.clientWidth + "x" + stage.clientHeight;
@@ -2200,7 +2200,7 @@
     }
     // Each view keeps its own scrolling position. Both layers stay mounted so
     // opacity can crossfade in either direction, including a rapid reversal.
-    function show(key) {
+    function show(key: string) {
       if (destroyed || key === view || !VIEWS.some(([k]) => k === key)) return;
       view = key;
       try { if (store) store.setItem(VIEW_KEY, key); } catch (err) {}
@@ -2211,7 +2211,7 @@
     // fetched the first time there is something to save
     const later = opts.later || ((fn, ms) => setTimeout(fn, ms));
     const cancel = opts.cancel || (id => clearTimeout(id));
-    let saving = false, warmed = false, doneTimer = null;
+    let saving = false, warmed = false, doneTimer: number | null = null;
     function warm() {
       if (warmed) return;
       warmed = true;
@@ -2222,7 +2222,7 @@
     // handed over; done: the check, for a moment, then back to idle. A picture
     // that failed goes straight back to idle, and so does one kept for a
     // phone's share sheet, which nothing has saved yet
-    function mark(state) {
+    function mark(state: string) {
       save.dataset.state = state;
       if (state === "busy") save.setAttribute("aria-busy", "true"); else save.removeAttribute("aria-busy");
     }
@@ -2230,7 +2230,7 @@
     // for the day and the profile's first name, read at each press, and
     // numbered in this browser (pictureName, pictureCount). profile, share
     // and random are for tests
-    let shot = null, first = null;
+    let shot: ShotOverlay | null = null, first: string | null = null;
     const win = doc.defaultView;
     const share = opts.sharePicture || ((blob, name) => sharePicture(win, blob, name));
     const profile = opts.profile || (() => (typeof fetch === "function"
@@ -2241,9 +2241,9 @@
     const takeName = () => pictureName(clock(), first, count.take(clock()));
     // a phone that can share a file keeps the picture for the overlay, and
     // saves through the share sheet, opened inside the press
-    const phoneShares = blob => !!opts.share && !!shareable(win, blob, nextName());
+    const phoneShares: (blob: Blob) => boolean = blob => !!opts.share && !!shareable(win, blob, nextName());
     // the overlay's download button: the chart on show as a new file
-    function keep(blob) {
+    function keep(blob: Blob) {
       if (phoneShares(blob)) {
         const name = nextName();
         return Promise.resolve(share(blob, name)).then(outcome => {
@@ -2260,8 +2260,8 @@
       if (doneTimer != null) { cancel(doneTimer); doneTimer = null; }
       mark("busy");
       const began = clock(), kind = view, days = data.days, installed = data.installed;
-      const make = (k, pick) => picture({ doc, kind: k, pick, days, installed, look: lookOf(box) });
-      return Promise.resolve().then(profile).catch(() => null).then(name => { first = name || null; })
+      const make = (k: string, pick: number) => picture({ doc, kind: k, pick, days, installed, look: lookOf(box) });
+      return Promise.resolve().then(profile).catch<null>(() => null).then(name => { first = name || null; })
         .then(() => make(kind, 0))
         .then(blob => {
           if (phoneShares(blob)) return { outcome: "ready", blob, name: nextName() };
@@ -2284,12 +2284,12 @@
         });
     }
     save.addEventListener("click", download);
-    let observer = null;
+    let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver === "function") {
       observer = new ResizeObserver(() => { if (sizeOf() !== drawnAt) draw(); });
       observer.observe(stage);
     }
-    let asking = null;
+    let asking: Promise<void> | null = null;
     function refresh() {
       if (destroyed) return Promise.resolve();
       if (asking) return asking;
@@ -2324,7 +2324,7 @@
   // ---- the limits box ------------------------------------------------------
   // the plan windows GET /limits can answer with, in the order they are shown:
   // the tool, the window and the words on the row
-  const LIMIT_ROWS = [["claude", "five_hour", "Claude 5-hour"], ["claude", "weekly", "Claude weekly"],
+  const LIMIT_ROWS: ["claude" | "codex", "five_hour" | "weekly", string][] = [["claude", "five_hour", "Claude 5-hour"], ["claude", "weekly", "Claude weekly"],
                       ["codex", "five_hour", "Codex 5-hour"], ["codex", "weekly", "Codex weekly"]];
   // the bars wear the chart's colours: the daily line's colour for the fill and
   // the heatmap's second tint for the track
@@ -2337,8 +2337,8 @@
   // tool the answer leaves out, or a window it has no number for, has no row.
   // given the time in seconds, a window whose reset has passed is 0, since the
   // number kept with it describes a window that is over
-  function limitRows(answer, now?) {
-    const rows = [];
+  function limitRows(answer: LimitsAnswer | null | undefined, now?: number | null) {
+    const rows: { label: string; used: number }[] = [];
     if (!answer || typeof answer !== "object") return rows;
     for (const [tool, span, label] of LIMIT_ROWS) {
       const w = answer[tool] && answer[tool][span];
@@ -2350,7 +2350,7 @@
   }
   // How old the last successful reading is, updated by the page while Home
   // is open. A failed request never moves this clock forward.
-  function ago(seconds) {
+  function ago(seconds: number) {
     const s = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
     if (s < 60) return "now";
     const m = Math.floor(s / 60);
@@ -2360,7 +2360,7 @@
     const d = Math.floor(h / 24);
     return d + (d === 1 ? " day ago" : " days ago");
   }
-  function limits(root, opts: LimitsOptions = {}) {
+  function limits(root: HTMLElement, opts: LimitsOptions = {}): LimitsBox {
     const doc = root.ownerDocument || document;
     const store = "store" in opts ? opts.store : localStore();
     const clock = opts.now || (() => Date.now());
@@ -2368,7 +2368,7 @@
     const cancel = opts.cancel || (id => clearTimeout(id));
     const load = opts.load || (() => fetch("/limits")
       .then(r => { if (!r.ok) throw new Error("limits " + r.status); return r.json(); }));
-    const el = (tag, cls, text?) => element(doc, tag, cls, text);
+    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => element(doc, tag, cls, text);
     const box = el("div", "tk-panel lm-box");
     box.appendChild(el("span", "lm-title", "Usage Limits"));
     const content = el("div", "lm-rows");
@@ -2377,9 +2377,9 @@
     root.textContent = "";
     root.appendChild(box);
     root.hidden = false;
-    const kept = readCache(store, LIMITS_KEY, limitsAnswer);
+    const kept = readCache<LimitsAnswer>(store, LIMITS_KEY, limitsAnswer);
     let data = kept && kept.answer, at = kept ? kept.at : null;
-    let drawn = null, destroyed = false, message = "Reading usage limits";
+    let drawn: { labels: string[]; rows: { fill: HTMLElement; bar: HTMLElement; pct: HTMLElement }[] } | null = null, destroyed = false, message = "Reading usage limits";
     function tick() {
       status.note.textContent = at == null ? "" : "Last updated: " + ago((clock() - at) / 1000);
     }
@@ -2423,7 +2423,7 @@
       });
       tick();
     }
-    function take(answer) {
+    function take(answer: LimitsAnswer) {
       if (!limitsAnswer(answer)) throw new Error("Invalid limits reading");
       // An empty response can mean a local provider is temporarily unavailable.
       // Retain a previous reading and its time until usable numbers return.
@@ -2437,7 +2437,7 @@
       keepCache(store, LIMITS_KEY, { at, answer });
       draw();
     }
-    let asking = null, wave = 0, timer = null;
+    let asking: Promise<void> | null = null, wave = 0, timer: number | null = null;
     function stopFollow() {
       if (timer != null) { cancel(timer); timer = null; }
     }

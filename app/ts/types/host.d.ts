@@ -10,7 +10,7 @@
 interface CardParts {
   box: HTMLElement;
   reply: HTMLElement;
-  replyview: HTMLElement;
+  replyview: AnswerView;
   meta: HTMLElement;
   ta: CardTextarea;
   send: HTMLButtonElement;
@@ -29,12 +29,12 @@ interface CardParts {
   // the answered panel's wrapper, and the panel while the card shows a reply the
   // board recorded a batch for, with the name of that reply
   answwrap: HTMLElement;
-  answ: HTMLElement | null;
+  answ: AnsweredPanel | null;
   answId: string | null;
   // the sent panel's wrapper, and the panel while something sent is unanswered,
   // with what it was drawn from
   sentwrap: HTMLElement;
-  sent: HTMLElement | null;
+  sent: AnsweredPanel | null;
   sentKey: string;
   sentItems: SentItem[];
   // the row's own autosize and the send square's seat
@@ -52,7 +52,7 @@ interface CardParts {
   // the phone's: the card's body and the row's twin, how far its answer is scrolled,
   // and the place to scroll it back to once its words are drawn again
   body?: HTMLElement;
-  twin?: HTMLElement;
+  twin?: HTMLTextAreaElement;
   replyTop?: number;
   scrollDue?: { raw: string; top: number };
   // the phone's watch of the band at the answer's foot and of the card's size, and the
@@ -86,6 +86,16 @@ interface CardParts {
   hasWt?: boolean;
   historyVersion?: unknown;
 
+  // card-logic.js's: the band at the sent bubbles' top the page last wrote (sentKeepScroll),
+  // a scroll back to the head owed for when the card is next laid out (headOnSwap), and
+  // its page turn while it runs (turnBegin)
+  sentBandWas?: number;
+  headDue?: boolean;
+  turning?: TurnRun | null;
+  // card-logic.js's: where the reader's caret last stood in the answer (replyCaret)
+  replyMark?: Range;
+  // card-logic.js's: the count of replies this page last drew on the card (readOnArrival)
+  replyCount?: number;
   // card-logic.js's band at the answer's foot (watchBand): its last height and its writer
   bandAt?: number;
   bandWrite?: () => void;
@@ -99,6 +109,10 @@ interface CardParts {
   printTimer?: number;
   sendGuard?: number;
   sentMerge?: SentMergeRun | null;
+  // card-logic.js's: the flights of sent words from the row to their bubble, and the
+  // latest of them (armSentMotion)
+  sentMotions?: Set<SentMotion>;
+  sentMotion?: SentMotion | null;
   // card-logic.js's: what was sent while the card's earlier sends were still on their
   // way, held to go after them, and how many sends are on their way
   sentHeld?: SentItem[];
@@ -114,10 +128,27 @@ interface CardParts {
   rowHigh?: number;
   rowRise?: { t: number; dir: number; raf: number; last: number };
   pipeScroll?: number | null;
+  // card-logic.js's watch of the reader's own scrolling of the answer (watchReading): when
+  // the reader last scrolled it, and when the page itself last moved it (scrollCardTop,
+  // and the phone's seatScroll), which is not the reader's
+  readAt?: number;
+  quietScroll?: number;
+  // the phone's: the messages not getting through whose marks the sent panel was last
+  // opened to show (drawSent)
+  sentWarned?: string;
+}
+// a card's answer scroller (replyview), marked by card-logic.js while a panel over the
+// answer is cut back: the room under the answer is held, and its scroll is watched
+// (holdSlack, trimSlack)
+interface AnswerView extends HTMLElement {
+  answHeld?: boolean;
+  answSlackWatch?: boolean;
 }
 // a card's typing row: the attachments it is still reading in (card-logic.js's attach)
 interface CardTextarea extends HTMLTextAreaElement {
   attachmentPending?: number;
+  // when a key was last typed in it (card-logic.js's typing watch, turnHolding)
+  typedAt?: number;
 }
 // a title's sweep across its ticket (card-logic.js's omniSweep): the card, its way, the
 // title it goes to, its light, the latest card it was asked for, whether it has crossed
@@ -161,6 +192,16 @@ interface HostState {
   boxes: HostBox[];
   now?: number;
   fetchedAt?: number;
+  // the projects, the tab bar's record and each lane's folder: the board's reading and
+  // the phone's carry them, the onboarding's does not (allRowsOf, tabRecord, labelOf)
+  projects?: BoardProject[];
+  tabs?: BoardTabs;
+  pwds?: Record<string, string>;
+  // each lane's workspaces, in the board's reading: what the board's poolScope reads off
+  // the reading it is handed (curWs)
+  workspaces?: Record<string, Workspace[]>;
+  // each server's link, in the board's reading and the phone's (remoteFaded, lanePlace)
+  remote?: RemoteReading;
 }
 
 // the page's way to show and select a card (select)

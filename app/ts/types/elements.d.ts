@@ -29,6 +29,9 @@ interface HTMLElement {
   _fade?: number;
   _air?: number;
   _up?: number;
+  // and on the phone's card list, how far a section can still scroll down (tickBands,
+  // m.html)
+  _down?: number;
 }
 
 // chrome's credentialless frame (the magic box's website frame, card-logic.js): a frame

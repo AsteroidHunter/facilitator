@@ -119,17 +119,18 @@ type BoardLineMessage = { type: "line"; rev: number; quiet: string } | { type: "
 // one that hears them: a page's client, or a page inside it through its relay
 type BoardLineListener = (message: BoardLineMessage) => void;
 // what a page tells its client (connect): the revision of the reading it holds, how it
-// reads, whether a card is moving, whether its last reading did not get through, what
-// it does as the line comes up and goes down, its reading at load, and for a page
-// inside another, the relay it hears that page's line through
+// reads (a promise for the reading, or nothing for a page that reads on its own
+// schedule), whether a card is moving, whether its last reading did not get through,
+// what it does as the line comes up and goes down, its reading at load, still out, and
+// for a page inside another, the relay it hears that page's line through
 interface BoardLinePage {
   held?: () => number | null;
-  read: () => unknown;
+  read: () => PromiseLike<unknown> | void;
   moving?: () => boolean;
   failed?: () => boolean;
   up?: () => void;
   down?: () => void;
-  first?: unknown;
+  first?: PromiseLike<unknown> | null;
   feed?: (hear: BoardLineListener) => () => void;
 }
 // a page's client (connect's answer): whether the line is up, one reading now through
@@ -140,6 +141,11 @@ interface BoardLineClient {
   relay(child: BoardLinePage): BoardLineClient;
   stop(): void;
 }
+// a shared worker's own scope as the line's worker side reads it (worker): each window
+// that joins is a connect event, a message event that carries the window's port
+interface BoardLineScope {
+  addEventListener(type: "connect", listener: (event: MessageEvent) => void): void;
+}
 // the one line itself, in the worker or in a page with no worker (hub)
 interface BoardLineHub {
   start(): void;
@@ -148,7 +154,7 @@ interface BoardLineHub {
 }
 interface BoardLineApi {
   connect(page: BoardLinePage): BoardLineClient;
-  worker(scope: EventTarget): void;
+  worker(scope: BoardLineScope): void;
   hub(say: BoardLineListener): BoardLineHub;
   FLOOR_MS: number;
   RING_WAIT_MS: number;
@@ -209,7 +215,7 @@ interface PhoneViewDraft {
   value?: string;
   start?: number | null;
   end?: number | null;
-  dir?: string | null;
+  dir?: "forward" | "backward" | "none" | null;
   raw?: string;
   focus?: boolean;
   replyTop?: number;
@@ -261,11 +267,31 @@ interface PhoneViewHost {
   // the view holds, or a board with no line
   listen(source: Window, page: BoardLinePage): BoardLineClient | null;
 }
+// what a page hands createHost: the window the view stands in, its own side of a
+// hand-over, its live line to relay to the phone page inside (BoardLine's client, or
+// null for a board with no line), what it does as that page connects, and after each
+// hand-over
+interface PhoneViewHostOptions {
+  window: Window;
+  adapter: PhoneViewAdapter;
+  line?: BoardLineClient | null;
+  childConnected?(child: Window): void;
+  changed?(): void;
+}
+// the page's document as the view reads it (createHost's show): the body's children
+// are read for an html element's members (inert), which an svg element reads as
+// undefined
+interface PhoneViewDocument extends Document {
+  readonly body: PhoneViewBody;
+}
+interface PhoneViewBody extends HTMLElement {
+  readonly children: HTMLCollectionOf<PageElement>;
+}
 interface MacPhoneViewApi {
   portrait(width: number, height: number, leftRight: number, wasPortrait?: boolean): boolean;
-  readDrafts(els: Record<string, object>, shelf?: Record<string, PhoneViewDraft>): Record<string, PhoneViewDraft>;
-  writeDraft(el: object | null | undefined, saved: PhoneViewDraft): void;
-  createHost(options: object): PhoneViewHost;
+  readDrafts(els: Record<string, PhoneViewParts>, shelf?: Record<string, PhoneViewDraft>): Record<string, PhoneViewDraft>;
+  writeDraft(el: PhoneViewParts | null | undefined, saved: PhoneViewDraft): void;
+  createHost(options: PhoneViewHostOptions): PhoneViewHost;
 }
 
 // ---- compose-format.js (ComposeFormat) ------------------------------------------------
@@ -313,7 +339,115 @@ interface ComposeOptions {
   textValue?: boolean;
   placeholder?: () => string;
   newline?: (event: KeyboardEvent) => boolean;
-  enterTrace?: (...what: unknown[]) => void;
+  // the page's developer trace of an Enter the row decided (noteEnter): where it was
+  // decided, the key, and what the row made of it
+  enterTrace?: (step: string, event: KeyboardEvent, branch: string) => void;
+}
+// the editor's own state, view and line of text (@codemirror/state, @codemirror/view),
+// by the short names compose-format.js's functions take them under
+type CmState = import("@codemirror/state").EditorState;
+type CmView = import("@codemirror/view").EditorView;
+type CmLine = import("@codemirror/state").Line;
+// the editor's view with its own measuring pass, which the package's typings keep
+// internal (EditorView.measure, there at runtime in the vendored bundle):
+// compose-format.js finishes the editor's measuring with it before it writes a row's
+// scroll (wearFace)
+type CmMeasuredView = CmView & { measure(flush?: boolean): void };
+// the parse the editor's markdown language makes (@lezer/common, named here through the
+// editor's language package, which hands it out): its tree, a node of it, and a node as
+// a walk over the tree meets it
+type CmTree = ReturnType<typeof import("@codemirror/language").syntaxTree>;
+type CmNode = ReturnType<CmTree["resolveInner"]>;
+type CmNodeRef = Parameters<Parameters<CmTree["iterate"]>[0]["enter"]>[0];
+// an extension of the markdown parser (@lezer/markdown's MarkdownConfig), as the editor's
+// markdown package takes one (LIST_BREAK)
+type CmMarkdownConfig = Exclude<NonNullable<NonNullable<Parameters<typeof import("@codemirror/lang-markdown").markdown>[0]>["extensions"]>, readonly unknown[]>;
+// the element a composer row is (attach): a textarea, or for a row attached with
+// textValue an element whose words are its text, read for a textarea's members, which
+// such an element has none of
+type ComposeHost = HTMLElement & Partial<HTMLTextAreaElement>;
+// a listener a page put on a row, moved onto the editor while the editor is on
+// (trackListeners, moveListeners)
+interface ComposeListener {
+  type: string;
+  fn: EventListenerOrEventListenerObject;
+  opts?: boolean | AddEventListenerOptions;
+}
+// a row's pick in its own characters (hostSelection): its anchor, and its head where
+// the pick has one apart from it
+interface ComposeSelection {
+  anchor: number;
+  head?: number;
+}
+// the handle compose-format.js keeps for a row (attach): what a page keeps
+// (ComposeField), and the row's own bookkeeping: the editor bundle it wears, whether it
+// was let go, the listeners the page put on it, the focus bridge and the return key's
+// listener, the field's own style and editable mark from before, where the field
+// stood, whether the editor is in its own update, the page's latest scroll write, the
+// pointer hold's timer, whether the editor is wanted, the state put aside as it came
+// off and the pick it was put aside with, whether the editor changed the words, the
+// editor's class and the field's typing attributes, whether its words are its text,
+// and the page's placeholder, its test of a new line and its trace of the return key
+interface ComposeRow<T extends HTMLElement = ComposeHost> extends ComposeField<T> {
+  C: Cm6 | null;
+  dropped: boolean;
+  listeners: ComposeListener[];
+  bridge: (() => void) | null;
+  enter: ((event: KeyboardEvent) => void) | null;
+  heldStyle: string;
+  heldEditable: string | null;
+  seat: ChildNode | null;
+  inUpdate: boolean;
+  scrollAsk: number;
+  holdTimer: number;
+  wanted: boolean;
+  parked: { state: CmState; pick: ComposeSelection } | null;
+  edited: boolean;
+  shellClass: string;
+  typing: Record<string, string>;
+  textValue: boolean;
+  placeholder: (() => string) | null;
+  newline: (event: KeyboardEvent) => boolean;
+  enterTrace: ((step: string, event: KeyboardEvent, branch: string) => void) | null;
+}
+// the run a line's quote angles take (the layer's walk): where it starts and ends, its
+// space included, whether that space has been typed, and where its last angle stands
+interface ComposeQuoteRun {
+  from: number;
+  to: number;
+  live: boolean;
+  end: number;
+}
+// a container in front of a position in a row (containers): a quote's angle, with
+// whether its space has been typed, or a list item, with its node, whether its marker
+// is on the position's own line, its number and its mark; each with where its marker
+// starts and ends on its own first line, its space included, and that space
+interface ComposeContainer {
+  quote?: boolean;
+  live?: boolean;
+  item?: CmNode;
+  own?: boolean;
+  number?: number | null;
+  mark?: string;
+  from: number;
+  to: number;
+  space: string;
+}
+// one change a new line makes (newlineChange, renumber)
+interface ComposeChange {
+  from: number;
+  to: number;
+  insert: string;
+}
+// a node of a pasted page (htmlMarkdown): a text node, read for its words, or an
+// element, read for its tag, its attributes and its children
+type PastedNode = MaybeElement & Partial<Pick<Text, "data">>;
+// a walk over an element's text nodes alone (NodeFilter.SHOW_TEXT): every node it gives
+// is text (compose-format.js's pointOffset and offsetPoint; the board and page.html
+// name the same in their own declarations)
+interface TextWalker extends TreeWalker {
+  currentNode: Text;
+  nextNode(): Text | null;
 }
 interface ComposeFormatApi {
   STORE_KEY: string;
@@ -340,12 +474,15 @@ interface ChosenFolder {
   name: string;
   short: string;
 }
+// a page's own step on a choice (FolderPickerOptions): handed the chosen folder, it
+// answers words to show in place of closing, or nothing to close with the folder
+type PickerChoose = (folder: ChosenFolder) => string | null | undefined | Promise<string | null | undefined>;
 // how a page opens the picker: the panel or the phone's drop, what it does with a
 // choice, the drop's capsule and the buttons at the ends of its row, and where the
 // focus goes when what had it is gone
 interface FolderPickerOptions {
   kind?: "panel" | "drop";
-  choose?: (folder: ChosenFolder) => unknown;
+  choose?: PickerChoose;
   anchor?: Element | null;
   span?: (Element | null)[];
   back?: HTMLElement | null;
@@ -421,6 +558,29 @@ interface PickerGo {
   up?: number;
   hotPath?: string;
 }
+// the picker open on the page (live): its Picker, the shade and the panel, what it was
+// opened with, how its promise is answered and the promise, where the focus was, whether
+// it is being drawn, the working spinner's timer and step, the watch on the page's
+// body, and the listeners it took for the window's resizes and keys. P is the Picker
+// class, which is the factory's own
+interface FolderPickerLive<P> {
+  picker: P;
+  veil: HTMLDivElement;
+  panel: HTMLDivElement;
+  opts: FolderPickerOptions;
+  resolve: (folder: ChosenFolder | null) => void;
+  promise: Promise<ChosenFolder | null>;
+  was: Element | null;
+  drawing: boolean;
+  spin: number;
+  frame: number;
+  watch: MutationObserver | null;
+  onResize?: () => void;
+  keys?: (e: Targeted<KeyboardEvent, PickerKeyTarget>) => void;
+}
+// a key's target as the picker reads it (key): a node of the page, an element of the
+// picker when it is inside it, read for a field's words once it is matched as one
+type PickerKeyTarget = MaybeElement & { value?: string };
 // what a picker is made with for tests: its way to ask the board, its store, its clock
 interface PickerDeps {
   ask?: (url: string, init?: RequestInit) => Promise<PickerAnswer>;
@@ -433,9 +593,10 @@ interface FolderPickerApi {
   isOpen(): boolean;
   close(): void;
   Picker: new (opts?: FolderPickerOptions) => object;
-  when(sec: number, now?: number): string;
-  whenShort(sec: number, now?: number): string;
-  itemsText(row: object): string;
+  // a folder's modified time, in seconds; a row with none reads as nothing
+  when(sec: number | undefined, now?: number): string;
+  whenShort(sec: number | undefined, now?: number): string;
+  itemsText(row: { items?: number | null; itemsCut?: boolean }): string;
   readView(store: Storage | BoardSettingsStore | null | undefined): string;
   writeView(store: Storage | BoardSettingsStore | null | undefined, view: string): void;
   VIEW_KEY: string;
@@ -492,11 +653,18 @@ interface GraphModel {
   laneOf: Map<string, GraphLane>;
   now: number | null;
 }
+// a link on the timeline (timeline's arcs): the link, and the rows of the card it leaves
+// and the card it reaches
+interface GraphArc {
+  edge: GraphEdge;
+  a: number;
+  b: number;
+}
 // the timeline of a set of cards (timeline)
 interface GraphTimeline {
   rows: GraphNode[];
   index: Map<string, number>;
-  arcs: { edge: GraphEdge; a: number; b: number }[];
+  arcs: GraphArc[];
   t0: number;
   t1: number;
 }
@@ -504,15 +672,15 @@ interface LinkGraphLogic {
   model(answer: AllLinksAnswer | null, lanes: { id: string; name?: string }[] | null | undefined): GraphModel;
   neighbours(m: GraphModel, id: string, depth: number): Set<string>;
   within(m: GraphModel, ids: Set<string> | null): GraphEdge[];
-  upTo(edges: GraphEdge[], step: number): { edges: GraphEdge[]; ids: Set<string>; last: GraphEdge | null };
+  upTo(edges: GraphEdge[], step: number): GraphShown;
   colourOf(node: GraphNode, by: string, m: GraphModel): string;
   radius(degree: number): number;
   timeline(m: GraphModel, ids: Set<string> | null): GraphTimeline;
   ticks(t0: number, t1: number, px: number, gap?: number):
     { step: number; unit: string; ticks: { t: number; label: string; major: boolean }[] };
   matches(node: GraphNode, text: unknown, laneName?: string): boolean;
-  when(ts: unknown, now?: unknown): string;
-  day(ts: unknown, now?: unknown): string;
+  when(ts: number | null, now?: number | null): string;
+  day(ts: number | null, now?: number | null): string;
   number(id: string): string;
   laneColour(i: number): string;
   SECTIONS: string[];
@@ -531,13 +699,163 @@ interface LinkGraphOptions {
   store?: Storage | BoardSettingsStore | null;
   fetch?(url: string, init?: RequestInit): Promise<Response>;
 }
+// what a replay step shows (upTo, and the sheet's shown): the links, the cards they
+// touch, and the last of them
+interface GraphShown {
+  edges: GraphEdge[];
+  ids: Set<string>;
+  last: GraphEdge | null;
+}
+// a point on the sheet's drawing, in its css pixels
+interface GraphPoint {
+  x: number;
+  y: number;
+}
+// the graph view's zoom and place (the sheet's tf)
+interface GraphTransform {
+  k: number;
+  x: number;
+  y: number;
+}
+// the span of time the timeline shows (the sheet's tv)
+interface GraphSpan {
+  t0: number;
+  t1: number;
+}
+// a box on the drawing (litBoxes, drawLabels' places): its left, right, top and bottom
+interface GraphBox {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+// the reading as the sheet holds it (the sheet's m): the model's, its cards moved by the
+// simulation, which writes their places on them
+interface GraphSheetModel extends GraphModel {
+  nodes: GraphSimNode[];
+  byId: Map<string, GraphSimNode>;
+}
+// a row of choices on the sheet (pill): its box, its way to show a value as the one on,
+// and to turn one of its values off, with why
+interface GraphPill {
+  box: HTMLElement;
+  set(value: string | number): void;
+  disable(value: string | number, off: boolean, why?: string): void;
+}
+// the sheet's parts (build): the veil and the page on it, the head with its choices,
+// the find box and the count, the body with the canvas, the legend, the zoom buttons,
+// the hover card and the note, the foot with the play button, the slider and the time,
+// and the canvas's pen
+interface GraphSheetParts {
+  veil: HTMLElement;
+  page: HTMLElement;
+  head: HTMLElement;
+  view: GraphPill;
+  scope: GraphPill;
+  depth: GraphPill;
+  depthWrap: HTMLElement;
+  colour: GraphPill;
+  find: HTMLInputElement;
+  count: HTMLElement;
+  body: HTMLElement;
+  canvas: HTMLCanvasElement;
+  legend: HTMLElement;
+  zoom: HTMLElement;
+  tip: HTMLElement;
+  note: HTMLElement;
+  play: HTMLButtonElement;
+  slider: HTMLInputElement;
+  at: HTMLElement;
+  ctx: CanvasRenderingContext2D;
+}
+// what is under a point on the timeline (timelineAt): a link, or a card's row
+interface GraphHit {
+  arc?: GraphEdge;
+  id?: string;
+}
+// a press on the drawing (onDown): on the graph a card it drags, or the paper, which
+// pans the view; on the timeline what was under it, and it pans. where it went down,
+// where the view stood (the graph's zoom and place, or the timeline's span and scroll),
+// and whether it has moved
+interface GraphPress {
+  node?: GraphSimNode;
+  hit?: GraphHit | null;
+  pan?: boolean;
+  p: GraphPoint;
+  from?: Partial<GraphTransform> & { tv?: GraphSpan; scroll?: number };
+  moved: boolean;
+}
+// the sheet as it stands (graph.js's S): made yet and open, how it was opened, its parts,
+// the reading and what went wrong reading it; the reader's choices (the view, the cards,
+// the depth, the colours, the find box's words and the groups hidden); the card at the
+// local graph's centre, the cards and links in scope, the replay's step and what it
+// shows, and the cards the find box matches; the replay's timer and the last card come
+// in; the card and the link under the pointer, the cards lit and how far their fade has
+// gone, a press and the frame asked for; the simulation, the view's zoom and place,
+// whether the reader has moved it, each card's last place and each title's width; the
+// timeline, its span and its scroll; the focus to go back to, and whether motion is cut
+interface GraphSheet {
+  built: boolean;
+  open: boolean;
+  opts: LinkGraphOptions;
+  ui: GraphSheetParts | null;
+  m: GraphSheetModel | null;
+  error: string;
+  view: "graph" | "timeline";
+  scope: "global" | "local";
+  depth: number;
+  colour: "lane" | "section";
+  find: string;
+  hidden: Set<string>;
+  focus: { id: string; title?: string } | null;
+  ids: Set<string> | null;
+  edges: GraphEdge[];
+  step: number;
+  shown: GraphShown | null;
+  hits: Set<string> | null;
+  play: number;
+  pulse: { step: number; at: number };
+  hover: string | null;
+  hoverArc: GraphEdge | null;
+  lit: Set<string> | null;
+  mix: number;
+  press: GraphPress | null;
+  frame: number;
+  sim: import("d3-force").Simulation<GraphSimNode, GraphSimLink> | null;
+  tf: GraphTransform;
+  moved: boolean;
+  pos: Map<string, GraphPoint>;
+  labelW: Map<string, number>;
+  tl: GraphTimeline | null;
+  tv: GraphSpan | null;
+  scroll: number;
+  back: Element | null;
+  reduce: boolean;
+}
+// what the sheet is showing, for the checks on the page (peek): its choices, the replay's
+// step and steps, the cards in scope and shown, the local graph's centre, the view's zoom
+// and place, and where a card's dot and a card's row are drawn
+interface GraphPeek {
+  view: string;
+  scope: string;
+  depth: number;
+  colour: string;
+  step: number;
+  steps: number;
+  cards: number;
+  shown: number;
+  focus: string | null;
+  tf: GraphTransform;
+  at(id: string): GraphPoint | null;
+  row(id: string): GraphPoint | null;
+}
 interface LinkGraphApi {
   logic: LinkGraphLogic;
   open(opts?: LinkGraphOptions): Promise<void>;
   close(how?: string): void;
   isOpen(): boolean;
   // for the checks on the page: what the sheet is showing
-  peek(): object | null;
+  peek(): GraphPeek | null;
 }
 
 // ---- home-widgets.js (TokenWidgets) ---------------------------------------------------
@@ -673,12 +991,12 @@ interface PictureLook {
 interface TokenPanel {
   root: HTMLElement;
   show(view: string): void;
-  refresh(): unknown;
+  refresh(): Promise<void>;
   tick(): void;
   destroy(): void;
-  download(): unknown;
+  download(): Promise<void>;
   view(): string;
-  overlay(): unknown;
+  overlay(): ShotOverlay | null;
 }
 // what a page, or a test, hands the token panel (panel): the store the chart's choice
 // is kept in and the one its last reading is cached in, the clock, the reading and the
@@ -691,16 +1009,29 @@ interface TokenPanelOptions {
   load?: () => Promise<TokensDaily>;
   later?: (fn: (value?: unknown) => void, ms: number) => number;
   cancel?: (id: number) => void;
-  sharePicture?: (blob: Blob, name: string) => unknown;
+  sharePicture?: (blob: Blob, name: string) => string | Promise<string>;
   profile?: () => Promise<string | null> | null;
   share?: boolean;
   random?: () => number;
 }
 // one chart's layer on the panel: the model it last drew, which its pin and tip read,
-// and the way to let go of what it listens to
+// whether its listeners are on, the drag of its lane the mouse has hold of, and the
+// way to let go of what it listens to
 interface ChartLayer extends HTMLElement {
-  tkModel?: { kind: string; model: HeatmapModel | LineModel } | null;
+  tkModel?: { kind: "heatmap"; model: HeatmapModel } | { kind: "line"; model: LineModel } | null;
+  tkWired?: boolean;
+  tkDrag?: ChartDrag | null;
   tkDispose?: () => void;
+}
+// the mouse's hold of a chart's lane (grab, drag): the pointer, where it took hold and
+// where the lane stood, the lane, whether it has moved, and the scale it is drawn at
+interface ChartDrag {
+  id: number;
+  x: number;
+  left: number;
+  box: HTMLElement;
+  moved: boolean;
+  k: number;
 }
 // a picture asked of the token charts (picture): the document it is drawn in, its kind
 // and which of its looks, the days, the install day, its inks, and its calm
@@ -731,7 +1062,7 @@ interface LimitsOptions {
 // the limits box on the home page (limits)
 interface LimitsBox {
   root: HTMLElement;
-  refresh(follow?: number): unknown;
+  refresh(follow?: number): Promise<void>;
   tick(): void;
   pause(): void;
   destroy(): void;
@@ -745,6 +1076,154 @@ interface TokenAverage {
   span: number[];
   gap: boolean[];
 }
+// the marks that say an answer failed (successful): an error, or ok or success false
+interface ReadingMarks {
+  error?: unknown;
+  ok?: unknown;
+  success?: unknown;
+}
+// the pictures' daily marks at a calm (pictureMarks): Editorial's columns, their
+// strength, width and 7-day line, and Lab's dots, their radius, strength and line
+interface PictureMarks {
+  col: number;
+  colWidth: number;
+  colLine: number;
+  dot: number;
+  dotAlpha: number;
+  dotLine: number;
+}
+// the squid as a picture paints it (loadLogo): its image, and its ink's box as
+// fractions of the file (inkBox)
+interface PictureLogo {
+  image: CanvasImageSource;
+  ink: { x0: number; y0: number; x1: number; y1: number };
+}
+// a little key in a run of words on a picture (run): its width, and how it is drawn
+// at a place on the baseline
+interface PictureKey {
+  w: number;
+  draw: (x: number, y: number) => void;
+}
+// where a line picture's days and counts stand (the looks' draw): a day's place across
+// and a count's height
+interface PictureFrame {
+  xAt: (i: number) => number;
+  yAt: (v: number) => number;
+}
+// Editorial's frame: the floor too, and a day's step
+interface EditorialFrame extends PictureFrame {
+  base: number;
+  step: number;
+}
+// Poster's frame: the chart's top and its floor too
+interface PosterFrame extends PictureFrame {
+  top: number;
+  base: number;
+}
+// a note's box on a Poster line (plan's box): its edges
+interface NoteBox {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+// where Poster's high point note goes at an axis (plan): the frame, the point's place
+// across, a spot's box, the first spot clear of everything, and the first spot to try
+// when none is
+interface PosterPlan {
+  g: PosterFrame;
+  hx: number;
+  box: (spot: number[]) => NoteBox;
+  spot: number[] | undefined;
+  first: number[];
+}
+// a look of the pictures (looks): its line picture of a series and what it shows, and
+// its heatmap of the days
+interface PictureLookPainter {
+  line(S: TokenSeries, shows: string): void;
+  heat(days: TokenDay[]): void;
+}
+// the Editorial look: its keys and the key row under the title, its marks, and its head
+interface EditorialLook extends PictureLookPainter {
+  keys: {
+    col: () => PictureKey;
+    line: (width: number) => PictureKey;
+    band: () => PictureKey;
+    gap: () => PictureKey;
+  };
+  keyRow(c: string): (string | PictureKey)[];
+  draw(S: TokenSeries, c: string, g: EditorialFrame): void;
+  head(L: number, R: number): void;
+}
+// the Lab look: its marks, the highest thing drawn at each place across, its legend's
+// rows (a key's drawing and its words), and its head
+interface LabLook extends PictureLookPainter {
+  draw(S: TokenSeries, c: string, g: PictureFrame): void;
+  highs(S: TokenSeries, c: string, g: { xAt: (i: number) => number }): number[][];
+  legend(c: string): [(x: number, y: number) => void, string][];
+  head(L: number, R: number): void;
+}
+// the Poster look: its shading by height, its marks, its keys, its head over the year's
+// total, and the top of what is drawn at each place across
+interface PosterLook extends PictureLookPainter {
+  shade(top: number, base: number, alpha?: number): CanvasGradient;
+  draw(S: TokenSeries, c: string, g: PosterFrame): void;
+  keys(c: string): (string | PictureKey)[];
+  head(tot: number, L: number, R: number): void;
+  tops(S: TokenSeries, c: string, g: PictureFrame): number[][];
+}
+// a picture made in the overlay (overlay's made): its file, its address, and once it
+// is saved, its file's name
+interface ShotEntry {
+  blob: Blob;
+  url: string;
+  name: string | null | undefined;
+}
+// an animation on the document's timeline, as Element.animate makes one: its times are
+// milliseconds, where the dom types them as any of css's numbers (the overlay's grow)
+interface MsAnimation extends Animation {
+  currentTime: number | null;
+}
+// a picture in the overlay's frame, with the fade it is running (place, veiled)
+interface ShotPicture extends HTMLImageElement {
+  tkFade?: Animation | null;
+}
+// what the overlay is shown with (overlay): the picture just made and its file's name,
+// its chart, whether the file is saved, and how another look is made, how one is saved
+// as a new file and how one is shared, its timers, and the dice's luck
+interface ShotOptions {
+  blob: Blob;
+  name: string | null | undefined;
+  kind: string;
+  saved: boolean;
+  make: (kind: string, pick: number) => Promise<Blob>;
+  keep: (blob: Blob) => Promise<{ outcome: string; name?: string }>;
+  share: (blob: Blob, name?: string | null) => string | Promise<string>;
+  later: (fn: (value?: unknown) => void, ms: number) => number;
+  cancel: (id: number) => void;
+  random?: () => number;
+}
+// the overlay on the page (overlay): its veil and box, its putting away and whether it
+// is up, its title, chart buttons, dice, download and share buttons and its note, its
+// frame and the dice's cover, and for the checks the picture on show, which chart and
+// look it is, and its file
+interface ShotOverlay {
+  root: HTMLElement;
+  box: HTMLElement;
+  close(): void;
+  isOpen(): boolean;
+  title: HTMLElement;
+  kinds: Record<string, HTMLButtonElement>;
+  dice: HTMLButtonElement;
+  keep: HTMLButtonElement;
+  share: HTMLButtonElement;
+  note: HTMLElement;
+  frame: HTMLElement;
+  cover: HTMLElement;
+  image(): HTMLImageElement;
+  at(): { kind: string; pick: number };
+  picture(): ShotEntry | undefined;
+}
 interface TokenWidgetsApi {
   PALETTE: string[];
   LINE: string;
@@ -754,7 +1233,7 @@ interface TokenWidgetsApi {
   FETCH_DAYS: number;
   VIEW_H: number;
   MIN_STEP: number;
-  compact(n: unknown): string;
+  compact(n: number): string;
   longDay(date: string): string;
   scale(values: number[]): TokenScale;
   rolling(values: number[], n?: number): number[];
@@ -778,7 +1257,7 @@ interface TokenWidgetsApi {
   FULL_DAYS: number[];
   FULL_EVEN: number[];
   screenMarks(calm: number): ScreenMarks;
-  pictureMarks(calm: number): object;
+  pictureMarks(calm: number): PictureMarks;
   SHAPES: Record<string, number[]>;
   SHAPE_OF: Record<string, string>;
   PIC_SCALE: number;
@@ -788,14 +1267,14 @@ interface TokenWidgetsApi {
   LOOK: PictureLook;
   lookOf(node: Element): PictureLook;
   paintLook(ctx: CanvasRenderingContext2D, kind: string, pick: number, days: TokenDay[], installed?: string | null,
-            face?: PictureLook, logo?: CanvasImageSource | null, calm?: number): void;
+            face?: PictureLook, logo?: PictureLogo | null, calm?: number): void;
   pictureCanvas(doc: Document, kind: string, pick: number, days: TokenDay[], installed?: string | null,
-                look?: PictureLook, logo?: CanvasImageSource | null, calm?: number): HTMLCanvasElement;
+                look?: PictureLook, logo?: PictureLogo | null, calm?: number): HTMLCanvasElement;
   pictureName(now: number, name?: string | null, n?: number): string;
   pictureCount(store: Storage | null | undefined): { next(now: number): number; take(now: number): number };
   PICTURES_KEY: string;
   picture(o: PictureAsk): Promise<Blob>;
-  overlay(doc: Document, o: object): object;
+  overlay(doc: Document, o: ShotOptions): ShotOverlay;
   nextLook(bags: Record<string, number[]>, kind: string, now: number, random?: () => number): number;
   sharePicture(win: Window, blob: Blob, name: string): Promise<string>;
   ROLL_MS: number;
@@ -818,7 +1297,7 @@ interface TokenWidgetsApi {
   viewHtml(chart: string, pin: string, pinWidth: number): string;
   seat(el: HTMLElement, spot?: ChartSpot | null): void;
   panel(root: HTMLElement, opts?: TokenPanelOptions): TokenPanel;
-  limitRows(answer: unknown, now?: number | null): { label: string; used: number }[];
+  limitRows(answer: LimitsAnswer | null | undefined, now?: number | null): { label: string; used: number }[];
   ago(seconds: number): string;
   limits(root: HTMLElement, opts?: LimitsOptions): LimitsBox;
   LIMIT_FILL: string;
@@ -833,7 +1312,7 @@ interface TokenWidgetsApi {
 interface ReportPulse {
   late: number;
   lateMax: number;
-  error: unknown;
+  error: ReportError | null;
 }
 // a page's report of a problem it caught: what kind, the error it caught (anything
 // thrown, read for its message and its stack), and anything more

@@ -3,12 +3,12 @@
    ready, so input cannot arrive between taking a draft and handing it over. */
 (function (root) {
   "use strict";
-  function portrait(width, height, leftRight, wasPortrait) {
+  function portrait(width: number, height: number, leftRight: number, wasPortrait?: boolean) {
     return height > width * (1.2 + (wasPortrait ? -.06 : .06)) ||
       width < leftRight * (.5 + (wasPortrait ? -.04 : .04));
   }
-  function readDrafts(els, shelf = {}) {
-    const drafts = {};
+  function readDrafts(els: Record<string, PhoneViewParts>, shelf: Record<string, PhoneViewDraft> = {}) {
+    const drafts: Record<string, PhoneViewDraft> = {};
     for (const [id, saved] of Object.entries<PhoneViewDraft>(shelf)) drafts[id] = { ...saved, replyTop: saved.top || 0 };
     for (const [id, el] of Object.entries<PhoneViewParts>(els)) {
       if (!el.ta) continue;
@@ -18,27 +18,27 @@
     }
     return drafts;
   }
-  function writeDraft(el, saved) {
+  function writeDraft(el: PhoneViewParts | null | undefined, saved: PhoneViewDraft) {
     if (!el?.ta) return;
     el.ta.value = saved.value;
     el.ta.setSelectionRange(saved.start || 0, saved.end || 0, saved.dir || "none");
     el.tick?.();
     if (el.replyview) el.replyview.scrollTop = saved.replyTop || 0;
   }
-  function createHost(options) {
-    let child = null, childWindow = null, frame = null, wanted = false, active = false;
-    let transferring = false, timer = null, failed = false;
-    let composing = false, lastPhone = null, recovering = false;
+  function createHost(options: PhoneViewHostOptions): PhoneViewHost {
+    let child: PhoneViewAdapter | null = null, childWindow: Window | null = null, frame: HTMLIFrameElement | null = null, wanted = false, active = false;
+    let transferring = false, timer: number | null = null, failed = false;
+    let composing = false, lastPhone: PhoneViewState | null = null, recovering = false;
     // the phone document hears the board's live line through the board's own
     // (options.line, board-line.js relay) and opens none of its own
-    let relay = null;
-    const doc = options.window.document, win = options.window;
+    let relay: BoardLineClient | null = null;
+    const doc: PhoneViewDocument = options.window.document, win = options.window;
     const status = doc.createElement("div");
     status.id = "phoneviewstatus"; status.setAttribute("role", "status"); status.hidden = true;
     doc.body.append(status);
     doc.addEventListener("compositionstart", () => { composing = true; }, true);
     doc.addEventListener("compositionend", () => { composing = false; schedule(); }, true);
-    function note(text) { status.textContent = text; status.hidden = !text; }
+    function note(text: string) { status.textContent = text; status.hidden = !text; }
     function schedule() {
       if (timer) return;
       timer = win.setTimeout(() => { timer = null; tick(); }, 120);
@@ -57,7 +57,7 @@
       frame.addEventListener("error", () => { failed = true; tick(); });
       doc.body.appendChild(frame);
     }
-    function show(on) {
+    function show(on: boolean) {
       active = on;
       win.macPhoneInactive = on;
       if (childWindow) childWindow.macPhoneInactive = !on;

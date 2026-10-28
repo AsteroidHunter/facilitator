@@ -93,3 +93,237 @@ interface PhoneMagicFrame {
   close: { left: string };
   part?: number;
 }
+
+// the white "server down" screen's count to its next try (downRetry): started, stopped,
+// and asked to try at once
+interface DownRetry {
+  start(): void;
+  stop(): void;
+  now(): void;
+}
+
+// the board as the phone draws it (readBoard, lastState): the phone's reading with its
+// live section spread over it, where it came (data.live || {}), and the reading's own
+// bookkeeping taken off (live, ops, epoch, delta, gone, after, ids, count), every card
+// it holds, and when it was asked for
+type PhoneBoard = Omit<PhoneState, "live" | "ops" | "epoch" | "delta" | "gone" | "after" | "ids" | "count" | "boxes"> & Partial<PhoneLive> & { boxes: PhoneBox[]; fetchedAt: number };
+
+// where one of the phone's operations stands (ops): being sent and resent, sent no
+// more with its outcome unknown, refused or never landed, or landed
+type PhoneOpState = "pending" | "unsure" | "failed" | "applied";
+// one operation the phone has asked the board and not yet heard back on (mintOp, kept in
+// storage under OPS_KEY): its id, a send or a new card, when it was made, its tries,
+// whether it waits to try again, when a reading last asked after it, and where it
+// stands; a send's card, words and whether it opens a done card again, a new card's
+// project; and as it goes, whether it names the card it makes, whether the card list
+// moves on once it lands, why it failed and who said so, when the arrow sent it again,
+// whether the board refused it, and the card list's move it may ask for (captureSentView)
+interface PhoneOp {
+  id: string;
+  kind: "send" | "create";
+  ts: number;
+  tries: number;
+  waiting: boolean;
+  asked: number;
+  state: PhoneOpState;
+  box?: string;
+  text?: string;
+  reopen?: boolean;
+  owner?: string;
+  fresh?: boolean;
+  advance?: boolean;
+  why?: string;
+  by?: string;
+  since?: number;
+  refused?: boolean;
+  followView?: () => boolean;
+}
+
+// a second Enter or arrow press waited for (armPhoneEnterAgain, phoneEnterAgain): the
+// card and the send it follows, which press it was, the list's view it was made in and
+// until when it counts, whether the send has landed, whether the move was asked for and
+// whether it opens the card list, whether it still stands, and its timer
+interface EnterIntent {
+  id: string;
+  op: PhoneOp;
+  source: string;
+  view: string;
+  deadline: number;
+  delivered: boolean;
+  advance: boolean;
+  opens: boolean;
+  active: boolean;
+  timer: number | null;
+}
+
+// the developer trace of a card being made (createDiagnostics): the card once the board
+// has named it, and the trace's open stages, each a token of the history's begin
+interface CreateDiagnostic {
+  box?: string;
+  response?: unknown;
+  insertion?: unknown;
+  selected?: unknown;
+}
+
+// a finger on the project list (projCarry): the row under it and its project, where it
+// came down, and the timer that lifts the row once the press is held; once lifted, the
+// rows and their resting rectangles, the held row's place among them and the place it
+// would land in now
+interface ProjCarry {
+  el: Element;
+  ow: string;
+  x: number;
+  y: number;
+  rects: DOMRect[] | null;
+  timer?: number;
+  rows?: Element[];
+  idx?: number;
+  slot?: number;
+}
+
+// the home heading's mark and version as kept in this phone (brandAsk, BRAND_KEY): the
+// version, the mark's picture as a data address, and when they were read
+interface HomeBrand {
+  version: string;
+  mark: string;
+  at: number;
+}
+
+// one ticket of the card list (phoneRow): the row, its title, its age and its engine,
+// and the marks it wears (rowMarks)
+interface PhoneRowParts {
+  row: HTMLDivElement;
+  ttl: HTMLDivElement;
+  age: HTMLSpanElement;
+  eng: HTMLSpanElement;
+  marks: number;
+}
+// one section of the card list as it was last painted (phonePanes): its rows by card,
+// and the note it shows while it has none
+interface PhonePane {
+  rows: Map<string, PhoneRowParts>;
+  none: HTMLElement | null;
+}
+
+// the card list's spring worked out for one speed (listSpring's spring): how long it
+// runs, the share still to go and its speed toward the rest at each millisecond, and the
+// most it stands from its rest on the way
+interface ListSpringPath {
+  ms: number;
+  left: (t: number) => number;
+  rate: (t: number) => number;
+  most: number;
+}
+// a run of the card list's fraction (listSpring, listRun): where it leaves from and goes
+// to, how long it takes, its curve and its keyframes' [share of the run, fraction], its
+// fraction and speed at each millisecond; and as it is played, whether it is played as
+// keyframes and until when it moves, for a refit the drop and the lift it goes between,
+// and whether its keyframes have started (playList)
+interface PhoneListRun {
+  from: number;
+  to: number;
+  ms: number;
+  ease: string;
+  points: [number, number][];
+  at: (t: number) => number;
+  velocity: (t: number) => number;
+  keyed?: boolean;
+  until?: number;
+  fit?: [number, number];
+  lift?: [number, number];
+  played?: boolean;
+}
+// one keyframe of the card list's run for one of its parts (playList): made from the
+// fraction, the card's drop and the drawer's lift at that point
+type ListFrame = (v: number, drop: number, lift: number) => Keyframe;
+
+// the end of a pull of a menu (the menu drag's end): a finger's lift or cancel, read
+// for the fingers it lifted, or the mouse's release, read for where it was let go
+type ReleaseEvent = (TouchEvent & Partial<Pick<MouseEvent, "clientX" | "clientY">>) | (MouseEvent & Partial<Pick<TouchEvent, "changedTouches">>);
+
+// a touch as the developer trace follows it (the gesture diagnostics): what it is doing
+// and the layer over the page that may take it, where it came down, whether it has
+// shown its intent, and the menu's side the layer belongs to; on the answer, the
+// scroller, the card, when it started and where the answer stood, how many scrolls it
+// made, whether it went far, whether a handler cancelled it, whether it waits to be
+// judged and its timer, whether a pull was on, what took it, and when it ended
+interface GestureTouch {
+  action: string | null;
+  layer: string | null;
+  x: number;
+  y: number;
+  intended: boolean;
+  side?: string;
+  scroller?: Element;
+  box?: string | null;
+  start?: number;
+  top?: number;
+  count?: number;
+  far?: boolean;
+  prevented?: boolean;
+  armed?: boolean;
+  dragging?: boolean;
+  timer?: number;
+  taken?: string;
+  ended?: number;
+}
+// where a card's answer stands in its scroller (the gesture diagnostics' measure), in
+// whole pixels: its scroll, how far it can scroll, how tall it is seen, and its edge
+interface ScrollerStand {
+  top: number;
+  range: number;
+  view: number;
+  edge: string;
+}
+
+// one frame of the startup curtain's stillness watch (startupFrame): the card frame's
+// height and width, the typing row's height, the answer's height, scroll and seen height,
+// the viewport's height, and how many of the card's pictures are still coming
+interface StartupFrame {
+  ph: number;
+  pw: number;
+  rh: number;
+  sh: number;
+  st: number;
+  ch: number;
+  vh: number;
+  art: number;
+}
+
+// the cards of the reading last drawn, exactly as the board sent them (mergeReading,
+// servedCards): its revision and the server run that made it, the cards by id and in
+// order, and a fresh copy of each for the page to draw
+interface ServedCards {
+  rev: number;
+  epoch: string | null;
+  cards: Map<string, PhoneBox>;
+  order: string[];
+  boxes: PhoneBox[];
+}
+
+// an Enter as the developer trace reads it (notePhoneEnter): the key's press or the
+// input it makes, in the row, its editor or the page, each read only for the fields it
+// has
+type EnterEvent = Event & Partial<Pick<KeyboardEvent, "key" | "code" | "keyCode" | "shiftKey" | "repeat" | "isComposing">> & Partial<Pick<InputEvent, "inputType">>;
+
+// a finger swiping the card on show sideways (the card swipe's drag): where it came
+// down, how far it has gone, the stage's width, whether it is a swipe and whether it
+// was turned down, its last moves; and once the motion begins, the way it goes, the
+// card coming in, and the two cards' boxes
+interface CardDrag {
+  x: number;
+  y: number;
+  dx: number;
+  width: number;
+  decided: boolean;
+  rejected: boolean;
+  moves: { t: number; dx: number }[];
+  dir?: number;
+  pick?: HostBox;
+  out?: HTMLElement;
+  into?: HTMLElement;
+}
+
+// a property of an element's style that reads as words, a length or a colour (the
+// drawer's px, which reads one off the box's computed style as a number)
+type StyleWords = Extract<{ [K in keyof CSSStyleDeclaration]: CSSStyleDeclaration[K] extends string ? K : never }[keyof CSSStyleDeclaration], string>;

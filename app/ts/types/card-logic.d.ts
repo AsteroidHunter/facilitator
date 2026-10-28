@@ -48,7 +48,7 @@ interface CardPictureView {
   veil: Element;
   to: PictureRect;
   at: PictureRect;
-  back: HTMLElement | null;
+  back: Element | null;
   closing: boolean;
   touch: PictureTouch | null;
   drag: PictureDrag | null;
@@ -62,6 +62,14 @@ interface CardPictureView {
 // the field a drop lands in (installCardPageGuard): a text field, which may be disabled
 // or read only, an editable element or the editor's content, which are neither
 type DropField = Node & Partial<Pick<HTMLInputElement, "disabled" | "readOnly">>;
+// an event the page guard reads for a link or a picture under it (installCardPageGuard's
+// linkFor and activate): a click, a press, a drag or the Enter key, with a mouse's button
+// where it has one
+type LinkEvent = Targeted<MouseEvent | (KeyboardEvent & Partial<Pick<MouseEvent, "button" | "clientX" | "clientY">>), MaybeElement>;
+// a card's magic box, which holds its view for the page guard (magicView, magicBoxPicture)
+interface MagicBoxElement extends HTMLElement {
+  _view?: MagicView;
+}
 
 // one message on a card's sent panel (sentLaunch, sentItems): its words, its stage on
 // the way, its operation id, when it was sent and by which route, where it stands with
@@ -75,8 +83,19 @@ type SettingsLight = HTMLElement & Partial<Pick<HTMLButtonElement, "type">>;
 interface AnsweredPanel extends HTMLDivElement {
   answRoom?: (() => void) | null;
   answWatch?: ResizeObserver;
-  sentMsgs?: unknown[];
+  // its runs open and cut back, numbered, the answer's scroller it rides in, and the two
+  // ends of the run on its way (openAnswered)
+  answRun?: number;
+  answView?: AnswerView | null;
+  answSpan?: { from: number; to: number; band: number | null } | null;
+  // a sent bubble's glide as a send pushes it up (armSentMotion)
+  sentGlide?: SentGlide;
+  sentMsgs?: PanelMessage[];
   sentAgain?: () => void;
+  // the bubble's word is held for a merge, and its runs of the word coming in are
+  // numbered (setMark, showMark)
+  markHeld?: boolean;
+  markRun?: number;
 }
 interface SentItem {
   // the board's: what is done once the message's flight has landed
@@ -88,6 +107,16 @@ interface SentItem {
   route?: string;
   state?: string;
   field?: string;
+  // the mark its row wears while it is not getting through: a ring while it is tried
+  // again, fail once it is not sent (the phone's opBadge, card-logic.js's sentFailed)
+  badge?: string;
+  // card-logic.js's, for a send held under the fail mark (sentFailed, sentCross): the
+  // board refused it, the board has been asked about it since, and an ask is on its way
+  refused?: boolean;
+  checked?: boolean;
+  asking?: boolean;
+  // who sent it, where it was not the reader (sentFrom, pendingBy)
+  by?: "agent";
 }
 
 // the page's global scope as attach reads the composer off it (globalThis.ComposeFormat):
@@ -153,7 +182,20 @@ interface TrayHold {
 // the reply a card shows and the messages it was given (liveAnswered, histAnswered)
 interface AnsweredMeta {
   id: string;
-  answered: AnsweredMessage[] | null;
+  answered: PanelMessage[] | null;
+}
+// a message a panel shows (stackAnswered): its words, and as far as it has them who sent
+// it, when, its stage and state on the way, its operation and the badge its row wears.
+// the onboarding's answered messages carry their words alone
+type PanelMessage = { text: string; badge?: string } & Partial<Omit<AnsweredMessage, "text">> & Partial<Omit<SentItem, "text">>;
+// a card's older replies as the board answers them (histList): their words, oldest
+// first, and as far as the board says it, what each was given (ReplyMeta). the
+// onboarding's own pages carry their messages' words alone, or nothing
+type HistoryList = readonly string[] & { meta?: HistoryMeta[] };
+interface HistoryMeta {
+  id?: string | null;
+  ts?: number;
+  answered?: PanelMessage[] | null;
 }
 
 // what each card shortcut's value is (CARD_SHORTCUT_DEFINITIONS): a step of -1 or 1,
@@ -193,12 +235,24 @@ type ShortcutActions = {
 // two sent bubbles merging into one (sentMove): the earlier bubble and the later, the
 // panels it moves, where it stands, its timers, and the shifts it made
 interface SentMergeRun {
-  a: HTMLElement;
-  b: HTMLElement;
-  panels: HTMLElement[];
+  a: AnsweredPanel;
+  b: AnsweredPanel;
+  panels: AnsweredPanel[];
+  // the ground laid over the earlier bubble as it falls into the later (sentMerge)
+  floor?: SentGlider;
   stage: string;
   timers: number[];
-  shifts: unknown[];
+  shifts: Animation[];
+  // the merge's layer in the joined bubble, the seat's position before the merge set
+  // it, and for a column the moment its fall ends (sentMerge, sentColumnMerge)
+  layer?: HTMLElement;
+  seatPosition?: string;
+  end?: number;
+  // the fall's frame, the earlier bubble's own visibility while it is hidden for the fall,
+  // and how far the seat's band is held for it (sentMerge, sentBand)
+  raf?: number;
+  visibility?: string;
+  held?: number;
 }
 
 // a cubic bezier's two control points, x1, y1, x2, y2 (sentCurve)
@@ -239,7 +293,11 @@ interface MagicPage {
   word: string;
   loads: number;
   said: number;
-  tries: unknown;
+  tries: number;
+  // how far past its frame the page last said it stood, and how many times in a row the
+  // same (pageTall)
+  over?: number;
+  same?: number;
   height: number;
   seen: { top: number; whole: number; client: number };
   sent: number;
@@ -258,7 +316,7 @@ interface MagicPage {
   wrev: number | null;
   sends: number[];
   save: MagicWidgetSave | null;
-  reads?: Promise<{ status: number; body: MagicWidgetRecord | null }>;
+  reads?: Promise<{ status: number; body: WidgetRecordAnswer | null }>;
   readAt?: number;
   reading?: boolean;
 }
@@ -288,6 +346,9 @@ interface MagicScroller {
     readonly isConnected: boolean;
     ownerDocument: Document;
     children: { animate(frames: Keyframe[], timing: { duration?: number }): { cancel(): void } }[];
+    // it is no element of this page: it has no node type and no contains of its own
+    readonly nodeType?: undefined;
+    contains?: undefined;
   };
 }
 // what a magic box's view draws: a magic box's body, or the pipe's words as markdown
@@ -310,10 +371,10 @@ interface MagicHooks {
   back?: () => void;
   create?: () => void;
   escape?: () => void;
-  key?: (key: { type: string; key: string; ctrlKey?: boolean; [k: string]: unknown }) => void;
+  key?: (key: ScrollKey) => void;
   heard?: (tall: number, width: number) => void;
   pageHeight?: (width: number) => number;
-  expand?: (back?: unknown) => boolean;
+  expand?: (back?: Element | null) => boolean;
   // whether the person is at the box now, for a widget's message to be passed on
   atBox?: () => boolean;
 }
@@ -340,7 +401,7 @@ interface MagicView {
   waiting?: () => boolean;
   expand?: (on: boolean) => void;
   solo?: (img: HTMLImageElement | null) => void;
-  picture?: (img: HTMLImageElement, back?: unknown) => boolean;
+  picture?: (img: HTMLImageElement, back?: Element | null) => boolean;
   widget?: MagicWidget | null;
   widgetSync?: (magic: CardMagic | null | undefined) => void;
 }
@@ -376,19 +437,499 @@ interface CardSearchState {
   note: string;
   building: boolean;
   waiting: boolean;
-  picked?: () => unknown;
+  picked?: () => SearchHit | null;
   type?: (q: string) => void;
   move?: (step: number) => void;
   point?: (at: number) => void;
-  settle?: (told: (picked: unknown) => void) => void;
+  settle?: (told: (picked: SearchHit | null) => void) => void;
   halt?: () => void;
 }
 // what a card search is made with: the page's fetch, the lane it keeps to, a timer, and
 // who is told of a change (cardSearch)
 interface CardSearchOptions {
-  ask: (url: string, signal?: AbortSignal) => Promise<{ status: number; body: unknown }>;
+  ask: (url: string, signal?: AbortSignal) => Promise<{ status: number; body: SearchAnswer | null }>;
   lane?: string | null;
   later?: (fn: () => void, ms: number) => number;
   cancel?: (id: number) => void;
   changed?: (s: CardSearchState) => void;
 }
+
+// one card shortcut (CARD_SHORTCUT_DEFINITIONS): its action, whether the mini card's
+// keys see it, and its test of a key, answering its value or null
+type CardShortcutDefinition = {
+  [A in keyof CardShortcutValues]: { action: A; mini: boolean; match: (e: KeyboardEvent) => CardShortcutValues[A] | null };
+}[keyof CardShortcutValues];
+
+// a key read for its name and modifiers alone (responseScrollChord, responseScrollKeyUp)
+type KeyChord = Pick<KeyboardEvent, "key" | "ctrlKey" | "shiftKey" | "metaKey" | "altKey" | "isComposing">;
+// a key the response scroll reads (responseScrollKey and the rest): a page's keydown or
+// keyup, or the key an agent's page in a box says it took, made up to read as one
+// (magicView's hooks.key): its kind and name, its modifiers, whether it repeats, and the
+// element it was aimed at
+interface ScrollKey {
+  type: string;
+  key: string;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  repeat: boolean;
+  isComposing: boolean;
+  defaultPrevented: boolean;
+  readonly target: MaybeElement | null;
+  preventDefault(): void;
+}
+// what the response scroll moves (responseScrollKey's find): a card's parts, or a stand-in
+// for them with the scroller and, where it has one, the box around it: a magic box's words,
+// the pipe's, an agent's page asked through its frame (pageScroller), the phone's list
+type ScrollParts = { replyview: HTMLElement | MagicScroller["replyview"]; box?: HTMLElement } & Partial<Omit<CardParts, "replyview" | "box">>;
+// the page's word on what may be scrolled now (responseScrollKey's find): its id, its
+// project and its parts
+interface ScrollCard {
+  id: string;
+  owner: string;
+  el: ScrollParts;
+}
+// a press of control+s (responseScrollKey): what it was on, the page and the focus it
+// found, when it came, and when it was let go
+interface ResponseScrollPress extends ScrollCard {
+  doc: Document;
+  focus: Element | null;
+  at: number;
+  released?: number;
+}
+// the response scroll's motion under way (responseScrolling): the press, the page's word
+// asked each frame, its way, the last frame's time, where it stands, how long it has been
+// held and eased, the speed it eases from, its frame and the compositor's glide
+interface ResponseScrollRun extends ResponseScrollPress {
+  find: () => ScrollCard | null;
+  dir: number;
+  last: number;
+  pos: number;
+  held: number;
+  eased: number | null;
+  from: number;
+  frame: number;
+  glide?: { at: number; path: (t: number) => number; runs: Animation[] } | null;
+}
+
+// a card's line in its empty typing box as kept (composeRead): the line shown and the
+// lines still to come, as places in COMPOSE_LINES
+interface ComposeEntry {
+  line: number;
+  bag: number[];
+}
+
+// a file a card's kept draft holds (draftFile): the board's address for its upload, and
+// what its square on the tray shows
+interface DraftFile {
+  url: string;
+  name: string;
+  kind: string;
+  ext: string;
+  total: number;
+}
+// what a card's row was left holding (draftsRead): its words and its uploaded files
+interface CardDraft {
+  text: string;
+  files: DraftFile[];
+}
+// an Omni ticket's number, its artwork and the artwork's address (omniTicket)
+interface OmniTicketInfo {
+  number: number;
+  variant: number;
+  src: string;
+}
+
+// how small and how large a box may be dragged, in grid cells (RESIZE_LIMITS)
+interface ResizeLimit {
+  minW: number;
+  maxW: number;
+  minH: number;
+  maxH: number;
+}
+// a box as a drag of its edge began (clampResize): its left, top, width and height, and its
+// far edges, in stage pixels
+interface ResizeStart {
+  left: number;
+  top: number;
+  w: number;
+  h: number;
+  right: number;
+  bottom: number;
+}
+
+// a drop or a paste on a typing row (wireAttachmentTransfer): read for the files a drop's
+// data or a paste's clipboard carries, whichever the event is
+type DropOrPaste = (DragEvent | ClipboardEvent) & Partial<Pick<DragEvent, "dataTransfer"> & Pick<ClipboardEvent, "clipboardData">>;
+// the board's answer to an upload and to a question after one (POST and GET /upload): the
+// file's address once stored, its size, whether a try already stored it, whether it is
+// still arriving, or why it was refused
+interface UploadAnswer {
+  url?: string;
+  size?: number;
+  replayed?: boolean;
+  arriving?: boolean;
+  error?: string;
+}
+
+// the flight of a sent message's words from the typing row to their bubble
+// (armSentMotion): its end at once, the stop of the bubbles it pushes, the bubble it lands
+// in, and its start once the bubble stands
+interface SentMotion {
+  cancel(): void;
+  stopShifts(): void;
+  panel: AnsweredPanel | null;
+  play(): void;
+}
+
+// a box in the viewport's pixels: its left and top, its width and height (sentMorphBox and
+// the flight's frames)
+interface ViewBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+// a bubble's glide up as a later send pushes it (armSentMotion): the animation and how far
+// it set off from
+interface SentGlide {
+  shift: Animation;
+  x: number;
+  y: number;
+}
+// the ground laid over a bubble falling into a merge, pushed up by a send as the bubbles
+// are (armSentMotion)
+interface SentGlider extends HTMLElement {
+  sentGlide?: SentGlide;
+}
+// the flight's seat (armSentMotion): the new bubble as laid out, the glide a later send
+// gives it and the flight's moment it set off at, and the last glide seen on it
+interface SentSeat {
+  base: ViewBox;
+  glide: SentGlide | null;
+  since: number;
+  seen: SentGlide | null;
+}
+// one moment of a flight (armSentMotion's at): the travelling box, and where the words
+// stand and their scale
+interface SentFlightFrame {
+  box: ViewBox;
+  x: number;
+  y: number;
+  k: number;
+}
+// a copy of the typing row or a bubble for a flight (sentSnapshot): each of the bubble's
+// messages with its copy
+interface SentCopy extends HTMLElement {
+  sentInk?: { source: Element; copy: Element }[];
+}
+
+// one bubble's share of the messages shown (sentGroups): the standing bubble it is, or a
+// number past them for a new one, and its messages
+interface SentGroup {
+  id: number;
+  msgs: PanelMessage[];
+}
+
+// a box by its four edges, in a bubble's own pixels (the merge's U0, L0, U1 and L1)
+interface EdgeBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+// two bubbles' merge as it is planned (sentMerge's spec): where the earlier and the later
+// stand before and after, and their corner
+interface MergeSpec {
+  U0: EdgeBox;
+  L0: EdgeBox;
+  U1: EdgeBox;
+  L1: EdgeBox;
+  r: number;
+}
+// the joined bubble's foot through a merge (sentMergeFoot): its nodes in the layer, and its
+// ways to hold the copies of the words in its window, to quiet a copy's own foot, to stand
+// at a frame, and to fade a copy's own cut as it comes down into the joined one
+interface MergeFoot {
+  nodes: HTMLElement[];
+  hold(holder: HTMLElement): void;
+  quiet(copy: Element): void;
+  place(L: EdgeBox, p: number): void;
+  under(cut: Element, y: number): void;
+}
+// one bubble's fall in a column (sentColumnPlan): where it stands, its height, its drop,
+// the room under it, where its foot meets what it lands on, the box it ends as, and the
+// moments it lands and touches
+interface ColumnFall {
+  U0: EdgeBox;
+  tall: number;
+  drop: number;
+  gap: number;
+  under: number;
+  U1: EdgeBox;
+  lands?: number;
+  touch?: number;
+}
+// a column's fall worked out once (sentColumnPlan)
+interface ColumnPlan {
+  falls: ColumnFall[];
+  L0: EdgeBox;
+  L1: EdgeBox;
+  W: number;
+  r: number;
+  pull: number;
+  last: number;
+  end: number;
+}
+// a bubble's joint with what is under it at a moment of a column's fall
+// (sentColumnShape): its share of its drop, how far it has flowed out and sunk, how far
+// it has settled, its bulge and its reach
+interface ColumnJoint {
+  share: number;
+  ew: number;
+  sunk: number;
+  settle: number;
+  bow?: number;
+  k?: number;
+}
+// an element of a card read by its tag for what an element of that tag has (stillCopy): a
+// field's words and tick, a canvas's drawing, a player's loading and sound
+type TaggedElement = HTMLElement & Partial<Pick<HTMLInputElement, "value" | "checked">> & Partial<Pick<HTMLCanvasElement, "getContext">> & Partial<Pick<HTMLMediaElement, "preload" | "muted">>;
+// a new answer's turn of the card's page (turnBegin): a print or a glide, where the sheet
+// stands and where the sent panel stood, the sheet and its page, the part of the card it is
+// laid in, and the clock that ends it
+interface TurnRun {
+  mode: string;
+  top?: number;
+  left?: number;
+  from?: number;
+  sheet?: HTMLElement;
+  page?: HTMLElement;
+  region?: HTMLElement;
+  timer?: number;
+}
+// one of the card's three flags as a tap sets it (FLAG_KINDS): its kind, the card's field
+// for it, the class it paints and the word a note names it by
+interface FlagSpec {
+  kind: string;
+  field: "docked" | "parked" | "done";
+  cls: string;
+  word: string;
+}
+
+// a card's new answer as the page turn reads it (turnBegin, turnStays): the board's
+// reading of the card, or the onboarding's landing, with its id, the kind of reply on the
+// card and the messages the reply was given
+type TurnBox = { id: string; replyKind?: string; answered?: PanelMessage[] | null };
+
+// what a card's flag stood at in the last reading that spoke of it (holdFlags): its three
+// flags and its state, the state taken away where an answer named a flag newer than it
+interface FlagTruth {
+  docked: boolean;
+  parked: boolean;
+  done: boolean;
+  state: CardShownState | null;
+}
+// a tap on one of a card's flags this page stands behind until the board answers it
+// (flagHolds, setFlag): the card and the flag, the board's last word on it and the card
+// it was written into, the attempt on its way, the value wanted, whether it is still owed
+// to the board, when it gives up, the board's clock at the tap, whether the board has
+// answered it, its window's timer, and the moment before which no reading may repaint it
+interface FlagHold {
+  id: string;
+  kind: string;
+  truth: FlagTruth | null;
+  boxRef: HostBox | null;
+  sending: number;
+  want?: boolean;
+  owed?: boolean;
+  until?: number;
+  basis?: number;
+  settled?: boolean;
+  timer?: number | null;
+  guard?: number;
+}
+// the board's answer to a flag's tap (POST /dock, /park, /done): taken or not, why it kept
+// what it had, and the flags as it holds them now
+interface FlagAnswer {
+  ok?: boolean;
+  stale?: string;
+  docked?: boolean;
+  parked?: boolean;
+  done?: boolean;
+}
+// a card's answer as the reader's caret stands in it (replyCaret, readOnlyReply): an
+// element of the page, kept read only from the first time the caret goes in
+type CaretReply = PageElement & { readOnlyKept?: boolean };
+// what the reader's caret can be put into the answer of (replyCaret): a card's parts, or
+// the pipe's stand-in for them, with where the caret last stood in it
+interface CaretParts {
+  reply: CaretReply;
+  replyview?: HTMLElement;
+  replyMark?: Range;
+  cycleStop?: boolean;
+}
+
+// what one saved edit of a quick note asks of its attachment (quickNoteAttachStep): the
+// card its words now name, that the reference attaching it was deleted, or a figure no
+// card carries
+interface QuickNoteStep {
+  attach?: string;
+  detach?: boolean;
+  missing?: string;
+}
+// what a quick note's session is made with (quickNoteSession's deps): the page's fetch, a
+// storage, the cards the board holds now, and a timer
+interface QuickNoteDeps {
+  fetch: (url: string, init?: RequestInit) => Promise<Response>;
+  storage: Storage;
+  boxes: () => HostBox[];
+  schedule: (fn: () => void, ms: number) => number;
+  cancel: (id: number) => void;
+}
+// what the quick note's overlay is made with (quickNoteOverlay's opts): the session's
+// needs, and who is told as it opens, closes, changes and comes to rest
+interface QuickNoteOverlayOptions extends QuickNoteDeps {
+  onOpen?: () => void;
+  onClose?: () => void;
+  onChange?: (s: QuickNoteSession) => void;
+  onMoved?: () => void;
+}
+
+// what says when the settings page is narrow (settingsPage's narrow): the window's query
+// (matchMedia), the width of one element (widthQuery), or a page's own word, which hears
+// no change
+interface SettingsNarrow {
+  readonly matches: boolean;
+  addEventListener?(type: string, fn: () => void): void;
+}
+// what the settings page is made with (settingsPage's opts): its close, the Mac window's
+// buttons, the Mac's look, and what says it is narrow
+interface SettingsPageOptions {
+  close: () => void;
+  lights?: boolean;
+  mac?: boolean;
+  narrow?: SettingsNarrow;
+}
+// what an overlay tells its page as it opens and closes (settingsOverlay, feedbackOverlay)
+interface OverlayHooks {
+  onOpen?: () => void;
+  onClose?: () => void;
+}
+// the feedback box's parts in the page's markup (feedbackBox's els): the element wearing
+// its state, its textarea, its send arrow and its note line
+interface FeedbackEls {
+  box: HTMLElement;
+  ta: HTMLTextAreaElement;
+  send: HTMLButtonElement;
+  note: HTMLElement;
+}
+// what the feedback box is made with (feedbackBox's opts): its wait, whether the profile
+// has its name and email, the send that answers whether it went, the page's Enter rule,
+// and who is told once the words are changed from code
+interface FeedbackOptions {
+  wait?: number;
+  ready?: boolean;
+  send: (text: string) => unknown;
+  enter: (e: KeyboardEvent) => boolean;
+  moved?: () => void;
+}
+// the feedback box's moves for its page (feedbackBox): the profile's name and email came
+// or went, a count down is called off, and where it stands
+interface FeedbackBoxApi {
+  setReady(now: boolean): void;
+  cancel(): void;
+  state(): string;
+}
+
+// a picture's fit in its box (magicView's zoomFit): its place and size, and the box's own
+// width and height
+type ZoomFit = PictureRect & { W: number; H: number };
+// the zoom of the picture a magic box shows expanded (magicView's z): the picture, its fit
+// and where it stands now, its motion, the fingers or the mouse on it, the last tap, and a
+// Safari pinch's start
+interface ZoomState {
+  img: HTMLImageElement | null;
+  to: ZoomFit | null;
+  at: PictureRect | null;
+  grow: Animation | null;
+  touch: PictureTouch | null;
+  drag: PictureDrag | null;
+  tapped: { t: number; x: number; y: number } | null;
+  pinch: number | null;
+}
+// Safari's gesture events, a trackpad's pinch (gesturestart, gesturechange, gestureend):
+// the pinch's scale and where it is
+type GestureLike = UIEvent & { scale: number; clientX: number; clientY: number };
+// the events the magic box's picture zooms by (magicView's zoomOn): an element's own, and
+// Safari's gestures
+interface ZoomEventMap extends HTMLElementEventMap {
+  gesturestart: GestureLike;
+  gesturechange: GestureLike;
+  gestureend: GestureLike;
+}
+// a widget page's request (widgetNote): a JSON-RPC message as the page posted it, every
+// part unchecked until it is read
+interface WidgetRequest {
+  jsonrpc?: unknown;
+  id?: unknown;
+  method?: unknown;
+  params?: unknown;
+}
+// a widget request's params, unchecked: a message's words and the id it is about, and the
+// widget's memory
+interface WidgetParams {
+  text?: unknown;
+  about?: unknown;
+  state?: unknown;
+}
+
+// what /search answers (_get_search, card_search.py): the cards found, the index's state
+// while it is still being built, or why it could not search
+interface SearchAnswer {
+  results?: SearchHit[];
+  index?: { ready?: boolean };
+  error?: string;
+}
+// a run of a snippet's or a title's words, marked where they matched or not (searchSplit)
+interface SearchPiece {
+  text: string;
+  mark: boolean;
+}
+// what GET /update answers (_update_progress): the run's epoch, the version shown, and the
+// update this run started: where it stands, its stage, and a refusal's first line
+interface UpdateAnswer {
+  epoch: string;
+  version: string;
+  state: string;
+  stage?: string;
+  message?: string;
+}
+// what POST /update answers (_post_update): started, the run that started it, or why not
+interface UpdateStart {
+  ok?: boolean;
+  epoch?: string;
+  error?: string;
+}
+// what the update's progress view does with one answer (updateNext): reload the page, say
+// the update failed, show a stage on the run to wait on, or wait while nothing answers
+type UpdateStep = { do: "reload" } | { do: "fail"; message: string } | { do: "stage"; stage: string; epoch: string } | { do: "wait"; stage: string; epoch?: undefined };
+// what the update's pop-up is made with (updateView's opts): one answer to GET /update,
+// the start, the later, and the reload
+interface UpdateViewOptions {
+  ask: () => Promise<UpdateAnswer | null>;
+  start: () => Promise<UpdateStart | null>;
+  later: () => unknown;
+  reload: () => void;
+}
+// the update's pop-up for its page (updateView): each reading's update shown, where it
+// stands, and its veil
+interface UpdateViewApi {
+  see(update: UpdateReading | null | undefined, held: boolean): void;
+  mode(): string;
+  root: HTMLElement;
+}
+
+// what GET /magic/widget answers (_get_magic_widget): the widget's record, or why not
+type WidgetRecordAnswer = MagicWidgetRecord & { error?: string };

@@ -189,9 +189,12 @@ interface HomeRows extends HTMLElement {
 }
 
 // a page of the ticket drawer (#tiksheet .tikpane): its rows' ages, each row with the
-// card it stands for, written again on each reading (writeAges)
+// card it stands for, written again on each reading (writeAges), the band tickBands
+// last set below its rows, and its rows themselves (paintTicketPane), each a div
 interface TicketPane extends HTMLElement {
   ages?: { id: string; span: HTMLElement; text: string }[];
+  _down?: number;
+  readonly children: HTMLCollectionOf<HTMLElement>;
 }
 // a seat the file navigator may stand in (FILENAV_SLOTS, FILENAV_MOUNTS): its box and
 // the stub's words
@@ -206,7 +209,7 @@ interface FileNavKept {
   root: string;
   kind: string;
   rel: string;
-  mtime: number;
+  mtime: string;
   clean: string;
   state: import("@codemirror/state").EditorState;
   top: number;
@@ -244,3 +247,405 @@ declare namespace projNote {
 declare namespace setPane {
   let _t: number;
 }
+
+// the board hands a style's setProperty a number (graph.js's pill: how many choices it
+// has and which is on), which it reads as its words, as css's own conversion does
+interface CSSStyleDeclaration {
+  setProperty(property: string, value: string | number | null, priority?: string): void;
+}
+
+// the board's reading as the page holds it (lastState): /state's answer, with when the
+// page asked for it (poll)
+interface BoardReading extends BoardState {
+  fetchedAt?: number;
+}
+// the onboarding laid over the board (onboard): its frame, its way of going, whether a
+// frame failed to load it, the timer that takes it away, when it last ended, and whether
+// its last card has saved the profile
+interface BoardOnboard {
+  frame: HTMLIFrameElement | null;
+  away: (() => void) | null;
+  failed: boolean;
+  leaving: number;
+  ended: number;
+  saved: boolean;
+}
+// a lane's worktrees as /worktrees names them (_lane_worktrees, laneWorktrees): the
+// lane's standing branch and every name the bar's fork offers
+interface LaneWorktrees {
+  current: string;
+  names: string[];
+}
+// an element whose words the board writes from a count (secEls' cnt): the dom writes a
+// number as its words
+interface CountWords extends HTMLElement {
+  get textContent(): string | null;
+  set textContent(value: string | number | null);
+}
+// a section of the board's two lists (secEls): its list of cards and its count
+interface BoardSectionEls {
+  list: HTMLElement;
+  cnt: CountWords;
+}
+// a press on a row of the project list, before and during its carry (projCarry): the row
+// and its lane, where the press began, the rows' resting boxes once it lifts (null
+// before), whether it is pulled out of its box, the list it is in, that box and the rows'
+// selector, and once it lifts the rows, its place among them and the place it would drop in
+interface ProjCarry {
+  el: Element;
+  ow: string;
+  x: number;
+  y: number;
+  rects: DOMRect[] | null;
+  out: boolean;
+  list: HTMLElement;
+  box: HTMLElement;
+  row: string;
+  rows?: Element[];
+  idx?: number;
+  slot?: number;
+}
+// a piece of the bar's glass the pointer holds (glassPress): its press, its release after
+// the least time a press shows, and its drop with no wait
+interface GlassPress {
+  press(): void;
+  release(): void;
+  drop(): void;
+}
+// the new project tab while it chooses its folder (draft): the screen it shows, the lane
+// it came from, and its folder picker being open. nothing on the page sets it today, so
+// it stays null
+interface BoardDraft {
+  screen: string;
+  from: string;
+  picking: boolean;
+}
+
+// a page of a project, as the board's record holds it (state.pages[owner], _page_record):
+// its id, its kind ("board" or "blank") and when it was made; a page this browser has just
+// made and no reading names yet (pageRow) has no time
+interface BoardPage {
+  id: string;
+  kind: string;
+  created?: number;
+}
+
+// the board's own parts of a card (els[id]) beyond the contract in host.d.ts: the words
+// its age in the outline last read (writeAge), and the typing row's box as rowBox last
+// wrote it: its height, and what of the words stood under the row, its scroll and its
+// height then
+interface CardParts {
+  tageText?: string;
+  rowBoxAt?: string;
+  rowKept?: { under: number; top: number; height: number };
+}
+// a send's second press, waited for (armEnterAgain): the card, the press it came from
+// (Enter or the arrow), the view it was made in and its deadline, whether the send has
+// landed, whether the second press came, whether it still stands, and its timer
+interface EnterIntent {
+  id: string;
+  source: string;
+  view: string;
+  deadline: number;
+  delivered: boolean;
+  advance: boolean;
+  active: boolean;
+  timer: number | null;
+}
+// what a send is asked to do after it lands (doSend): move on to the next card, and the
+// second press it waits for
+interface DeskSendOpts {
+  advance?: boolean;
+  enterIntent?: EnterIntent | null;
+}
+// the music player as the board last heard it (spotState): playing, the item and its
+// kind, shuffle and repeat, whether the item is in the library, and its length and how
+// far it has played, in milliseconds
+interface SpotState {
+  playing: boolean;
+  id: string | null;
+  kind: string;
+  shuffle: boolean;
+  repeat: string;
+  saved: boolean;
+  dur: number;
+  progress: number;
+}
+// the item the player shows, kept in this browser (spotAsk, spotRemember): its id, name
+// and kind, the artist or the show, the album or the publisher, and the cover
+interface SpotTrack {
+  id: string | null;
+  name: string;
+  kind: string;
+  artist: string;
+  album: string;
+  img: string;
+}
+// the item of the music player's answer (/me/player's item, spotify's web api): a song,
+// or a podcast episode with its show; its artists, album and covers, and its length
+interface SpotItem {
+  id?: string;
+  name?: string;
+  type?: string;
+  show?: { name?: string; publisher?: string };
+  artists?: { name: string }[];
+  album?: { name?: string; images?: { url: string }[] };
+  images?: { url: string }[];
+  duration_ms?: number;
+}
+// spotify's answer to a sign-in or a renewal (accounts.spotify.com/api/token)
+interface SpotTokenAnswer {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number;
+}
+
+// the reading card-logic.js hands the board's own hooks (poolScope) is the board's, which
+// carries its lanes' workspaces (curWs)
+interface HostState {
+  workspaces?: Record<string, Workspace[]>;
+}
+
+// a card's parts as pipeTall reads them: the send square's parent, the row's compose, is
+// read for an element's size, where the dom names only a parent node, which a document or
+// a fragment would read as undefined
+type PipeCardParts = CardParts & { send: { readonly parentNode: ParentNode & Partial<Element> } };
+
+// a picture or a file picked into the quick chat's tray (c3Pick, c3Picks): its blob's
+// address, its name and kind, its size once read, its thumbnail, and whether a send took it
+interface C3Pick {
+  url: string;
+  name: string;
+  kind: string;
+  w: number;
+  h: number;
+  wrap: HTMLElement;
+  taken: boolean;
+}
+// a picture of a line the quick chat sent (c3Out's shots): its blob's address, its size,
+// kind and name
+interface C3Shot {
+  url: string;
+  w: number;
+  h: number;
+  kind: string;
+  name: string;
+}
+// a line of the quick chat handed over and not yet back from /thread (c3Out): its id,
+// when, its words, whether it failed and whether the board refused it, its operation id,
+// the addresses its files went to, the files and their pictures, how many files a reload
+// lost, and whether the board is being asked about it
+interface C3Out {
+  id: string;
+  at: number;
+  text: string;
+  failed: boolean;
+  op: string;
+  refused: boolean;
+  urls: string[];
+  files: File[];
+  shots: C3Shot[];
+  missingFiles?: number;
+  asking?: boolean;
+}
+// one piece of a quick chat message (c3Events' blocks): a picture by its address, a file
+// with its kind, name and the address it went to, or words
+interface C3Block {
+  shot: boolean;
+  text?: string;
+  src?: string;
+  attachment?: boolean;
+  kind?: string;
+  name?: string;
+  uploaded?: string;
+}
+// one thing the quick chat draws (c3Events): its key, its side, its time, the line of
+// this page's it stands for, and its pieces
+interface C3Event {
+  key: string;
+  role: string;
+  at: number;
+  out?: C3Out;
+  blocks: C3Block[];
+}
+
+// one entry of a folder as the file navigator lists it (_nav_entry): its name and kind,
+// whether it may be opened, for a file its extension, size and time (nanoseconds, in
+// words, so no digit is rounded away), and for one that may not be opened, why
+interface NavEntry {
+  name: string;
+  type: "dir" | "file" | "other";
+  avail: boolean;
+  ext?: string;
+  size?: number;
+  mtime?: string;
+  reason?: string;
+}
+// one of a lane's two folders (_get_navfiles' roots): its name, its kind and whether it is
+// there
+interface NavRoot {
+  root: string;
+  kind: string;
+  exists: boolean;
+}
+// /navfiles (_get_navfiles): the lane's two folders, the folder listed (its kind, its name
+// and the directory under it), whether that directory is there, and what is in it
+interface NavFilesAnswer {
+  roots: NavRoot[];
+  kind: string;
+  root: string;
+  dir: string;
+  exists: boolean;
+  entries: NavEntry[];
+}
+// /navfile (_get_navfile): a file's words, with its folder, its path, its time and whether
+// its lines end in windows endings
+interface NavFileAnswer {
+  root: string;
+  rel: string;
+  text: string;
+  mtime: string;
+  crlf: boolean;
+}
+// /navsave's answer (_post_navsave): saved and the file's new time, or what went wrong
+interface NavSaveAnswer {
+  ok?: boolean;
+  mtime?: string;
+  error?: string;
+}
+// where the file navigator stands in one lane's folder (fileNavBrowseState): the
+// directory, the row selected and how far the list is scrolled
+interface FileNavPlace {
+  dir: string;
+  selected: string;
+  scroll: number;
+}
+// the text file open in the navigator's editor (fileNavOpen): its lane, its folder and
+// that folder's kind, its path and its time as it was read
+interface FileNavOpen {
+  lane: string;
+  root: string;
+  kind: string;
+  rel: string;
+  mtime: string;
+}
+// a picture or an info card open in the navigator in place of the list (fileNavShown)
+interface FileNavShown {
+  lane: string;
+  root: string;
+  rel: string;
+  type: "image" | "info";
+}
+// what a row of the navigator's list was drawn in (fileNavDrawList's ctx): the lane, the
+// folder and its kind, the directory and the navigator's generation then
+interface FileNavRowContext {
+  lane: string;
+  root: string;
+  kind: string;
+  dir: string;
+  gen: number;
+}
+// the board's own layer over the editor's live preview (mdLayer): whether the editor has
+// the focus, and the decorations drawn for it
+interface MdLayerValue {
+  lit: boolean;
+  deco: import("@codemirror/view").DecorationSet;
+}
+
+// a picture's rectangle on the screen (p3Fit): its left, top, width and height
+interface P3Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+// the picture panel's picture opened over the board (p3Zoom): the picture, where it
+// stands open, the veil under it, whether it is going back, and its own and the veil's
+// motion
+interface P3Zoom {
+  img: HTMLImageElement;
+  to: P3Rect;
+  veil: Element;
+  closing: boolean;
+  anim?: Animation;
+  veilAnim?: Animation;
+}
+// the first run's intro (introRun): whether it holds the curtain, whether the board's
+// first reading came meanwhile, the onboarding's frame, the page's own sound and the fades
+interface IntroRun {
+  on: boolean;
+  drawn: boolean;
+  frame: HTMLIFrameElement | null;
+  audio: AudioContext | null;
+  fades: Animation[];
+}
+// one note of the startup sound (startupSound's note): its pitch and start, its peak,
+// attack and length, its partials ([frequency ratio, level, length ratio]), and a glide
+interface StartupNote {
+  f: number;
+  t: number;
+  peak?: number;
+  attack?: number;
+  len?: number;
+  partials?: number[][];
+  glideTo?: number;
+  glideTime?: number;
+}
+// written in front of board-settings.js while the board has not yet made its startup
+// sound (server.py's board settings script)
+declare var BOARD_STARTUP_SOUND: boolean | undefined;
+
+// a reading of the board as /state answers the board (readState, deskMerge): a whole
+// reading, or a lean one built on the reading the page holds (_desk_reading), read for the
+// fields of either; one with no delta is a whole reading
+type DeskAnswer = Partial<BoardState> & Partial<BoardDelta>;
+// the reading the page holds as the board sent it (deskHeld): its revision, the run it came
+// from (null for one never to be built on), the whole reading, read by field name as the
+// lean readings name them, each card by its id, and the cards' order
+interface DeskHeld {
+  rev: number;
+  epoch: string | null;
+  reading: BoardState & Record<string, unknown>;
+  cards: Map<string, BoardBox>;
+  order: string[];
+}
+
+// a box being dragged on the stage (dragging): the box, where the press stood in it, the
+// stage's origin on the screen, and where the box stands now on the stage
+interface BoardDrag {
+  el: Element;
+  dx: number;
+  dy: number;
+  sx: number;
+  sy: number;
+  x: number;
+  y: number;
+}
+// a press on a box in edit mode, which becomes a drag only once it moves (editPending):
+// the box, where the press began, where it stood in the box, and the stage's origin
+interface BoardEditPress {
+  el: Element;
+  px: number;
+  py: number;
+  dx: number;
+  dy: number;
+  sx: number;
+  sy: number;
+}
+// a box being sized by an edit mode handle (sizing): the box and the handle's way, where
+// the press began, the box's edges and size as it began (ResizeStart), whether it has
+// moved, and as it moves its new left and top and its new width and height
+interface BoardSizing extends ResizeStart {
+  el: Element;
+  dir: string;
+  px: number;
+  py: number;
+  moved: boolean;
+  x?: number;
+  y?: number;
+  outw?: number;
+  outh?: number;
+}
+// a field the block caret follows (the fat caret's trackable): a textarea, a text input
+// or an editable element, read for a field's caret and words where it is one
+type CaretField = HTMLElement & Partial<Pick<HTMLInputElement, "selectionStart" | "selectionEnd" | "value" | "type">>;

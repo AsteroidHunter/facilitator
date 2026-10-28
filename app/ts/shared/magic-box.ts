@@ -52,7 +52,7 @@
   // turned over: fit.left is then the screen x of the workspace's inner left
   // edge, and the gap is kept to the card's left edge. The agent's response
   // piped out beside a long reply (index.html) stands either side
-  function place(card, fit, want, side) {
+  function place(card: MagicRect, fit: MagicFit, want?: MagicWant | null, side?: string) {
     const scale = fit.scale || 1;
     const leftward = side === "left";
     const edge = ((leftward ? fit.left : fit.right) - fit.tx) / scale;   // the workspace's edge, on the stage
@@ -75,7 +75,7 @@
   // what the box shows, at its own size inside a room {width, height}: want as
   // place() takes it. The phone's drawer is such a room, with no card beside it.
   // MagicBox.fit
-  function fitRoom(room, want) {
+  function fitRoom(room: { width: number; height: number }, want?: MagicWant | null) {
     let { width, height } = room;
     if (want && want.width > 0 && want.height > 0) {
       const head = Math.min(want.head || 0, height);
@@ -97,7 +97,7 @@
   // square: a site that will not be framed, which stays a square, as large as
   // the shorter side allows, in the middle
   const BIG = { mac: 0.9, phone: 0.95 };
-  function grow(room, share, square, inside) {
+  function grow(room: MagicRect, share: number, square?: boolean, inside?: MagicRect | null) {
     let width = room.width * share, height = room.height * share;
     let left = room.left + (room.width - width) / 2, top = room.top + (room.height - height) / 2;
     if (inside) {
@@ -290,7 +290,7 @@
   // keeps a second tap from zooming (TAPS). widget: the page is a widget and is
   // given its way to talk with the board (WIDGET), after the word, so the word
   // is said first on load
-  function pageDoc(html, word, sized, tall, widget) {
+  function pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean) {
     const W = JSON.stringify(String(word)).replace(/</g, "\\u003c");
     const told = sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT + PAGE_ESCAPE : "";
     const hello = word ? '<script>addEventListener("load", () => parent.postMessage(' + W + ', "*"))' +
@@ -317,7 +317,7 @@
   // time the page in it has loaded, which the board takes as the page's load
   const HOLDER = "<style>html,body{margin:0;height:100%;overflow:hidden}" +
     "iframe{display:block;border:0;width:100%;height:100%}</style>";
-  function holderDoc(page) {
+  function holderDoc(page: unknown) {
     const P = JSON.stringify(String(page)).replace(/</g, "\\u003c");
     return '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_POLICY + '">' +
       '<meta name="referrer" content="no-referrer">' + HOLDER + '<body><script>(() => {' +

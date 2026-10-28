@@ -15,7 +15,7 @@ function folderPickerBundle(){
   if (folderPickerLoad) return folderPickerLoad;
   folderPickerLoad = new Promise<boolean>(res => {
     let left = 2, good = true;
-    const done = ok => {
+    const done: (ok: boolean) => void = ok => {
       good = good && ok;
       if (--left) return;
       if (!good || !window.FolderPicker) folderPickerLoad = null;

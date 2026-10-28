@@ -17,6 +17,9 @@ declare var COMPOSE_FORMAT_DEFAULT: boolean | undefined;
 // board-settings.js for (index.html, page.html); a page without one keeps its
 // settings in its browser's own storage
 declare var boardSettings: BoardSettingsStore | undefined;
+// the phone page inside the Mac's narrow view is not the one on show (Window's
+// macPhoneInactive below), read through globalThis by card-logic.js's draftSave
+declare var macPhoneInactive: boolean | undefined;
 
 interface Window {
   // card-logic.js's page guard is on (installCardPageGuard)
@@ -24,6 +27,9 @@ interface Window {
   // the page hands its keys to the folder picker while it is open (card-logic.js,
   // page.html)
   folderPickerKeys?: boolean;
+  // the Mac board's test of the Chrome shortcuts it blocks (index.html), which the
+  // folder picker asks of its own window or of the board around the phone view
+  chromeShortcutBlocked?: (e: KeyboardEvent) => boolean;
   // card-logic.js's way to let one download link past its link guard
   clickDownload?: (link: HTMLAnchorElement) => void;
   // hover-labels.js has put its listeners on this window
@@ -85,4 +91,9 @@ declare function parseFloat(string: string | number): number;
 // and a store a number or a flag to keep, which it keeps as its words (String(value))
 interface Storage {
   setItem(key: string, value: unknown): void;
+}
+// and an element a number to set as an attribute, which it sets as its words (the marks
+// home-widgets.js moves onto a day of the line: setAttribute("cx", p.x))
+interface Element {
+  setAttribute(qualifiedName: string, value: string | number): void;
 }

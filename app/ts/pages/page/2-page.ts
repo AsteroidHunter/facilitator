@@ -10,21 +10,21 @@ const SECTIONS = [["toolmeta", "Tool meta"], ["triagemeta", "Triage meta"],
 // below. the project section's owner is whichever tab is open, so no project id
 // is written here and a fresh board with only the tool lane shows just it
 const METAS = ["toolmeta", "triagemeta"];
-function metaOwnerOf(key){
+function metaOwnerOf(key: string){
   return key === "toolmeta" ? "facilitator" : (activeOwner !== "facilitator" ? activeOwner : null);
 }
-const NAME = { facilitator: "facilitator agent" };
-const laneName = ow => NAME[ow] || (ow + " agent");   // project lanes name themselves
-const els = {};       // box id -> {box, reply, meta, ta, send, donebtn, toc, sec}
-const secEls = {}, tocGroups = {};
-let lastState = null;
+const NAME: Record<string, string> = { facilitator: "facilitator agent" };
+const laneName: (ow: string) => string = ow => NAME[ow] || (ow + " agent");   // project lanes name themselves
+const els: Record<string, PageCard> = {};       // box id -> {box, reply, meta, ta, send, donebtn, toc, sec}
+const secEls: Record<string, PageSection> = {}, tocGroups: Record<string, HTMLElement> = {};
+let lastState: PageState | null = null;
 
 // focus mode: one discussion fills the page. Cards form a grid: each project
 // (owner) is a row, its conversations the columns; arrows walk it, the left
 // bar jumps anywhere directly.
 const FOCUS = document.body.classList.contains("focus");
 let selectedId = localStorage.getItem("selbox") || null;
-const lastSel = {};   // owner -> the card you were on when you left its row
+const lastSel: Record<string, string> = {};   // owner -> the card you were on when you left its row
 
 // project tabs: one owner shown at a time; ?project=owner locks a pulled-out
 // window to that project alone
@@ -36,7 +36,7 @@ let knownOwnerIds = new Set<string>();
 let validActiveOwnerIds = new Set<string>();
 if (LOCKED) document.body.classList.add("locked");
 
-function showOwnerRefusal(message){
+function showOwnerRefusal(message: string){
   ownerReady = false;
   ownerRefused = true;
   let notice = document.getElementById("owner-refused");
@@ -53,7 +53,7 @@ function clearOwnerRefusal(){
   ownerRefused = false;
   document.getElementById("owner-refused")?.remove();
 }
-function validateActiveOwner(state){
+function validateActiveOwner(state: PageState){
   knownOwnerIds = new Set(Object.keys(state.pwds || {}));
   validActiveOwnerIds = new Set([...knownOwnerIds].filter(owner => owner !== "qchat"));
   if (LOCKED){
@@ -111,12 +111,12 @@ if (MOCK){
   validActiveOwnerIds = new Set(["example"]);
 }
 
-function labelOf(state, owner){
+function labelOf(state: PageState, owner: string){
   const dir = (state.pwds || {})[owner] || "";
   return dir.split("/").filter(Boolean).pop() || owner;
 }
 
-function pickInRow(state, owner){
+function pickInRow(state: PageState, owner: string){
   const row = state.boxes.filter(b => b.owner === owner);
   if (!row.length) return null;
   return (lastSel[owner] && row.find(b => b.id === lastSel[owner]))
@@ -124,7 +124,7 @@ function pickInRow(state, owner){
       || row[0];
 }
 
-function setTab(owner){
+function setTab(owner: string){
   if (!ownerReady || !validActiveOwnerIds.has(owner)) return;
   if (MOCK) return;   // one lane in the sandbox, and the saved project key stays untouched
   if (LOCKED && owner !== LOCKED) return;
@@ -148,9 +148,9 @@ function deselect(){
   for (const r of document.querySelectorAll("#tiklist .trow")) r.classList.remove("on");
 }
 
-let tabDrag = null;   // one grip, two gestures: sideways reorders the bar, a downward tug tears the tab out
-let tabGlide = null;  // the settle timer after a drop; the bar may not repaint under it
-function renderTabs(st){
+let tabDrag: TabDrag | null = null;   // one grip, two gestures: sideways reorders the bar, a downward tug tears the tab out
+let tabGlide: number | null = null;  // the settle timer after a drop; the bar may not repaint under it
+function renderTabs(st: PageState){
   if (!FOCUS || !st) return;
   if (tabDrag?.mode === "reorder" || tabGlide) return;   // a live drag owns the bar; the repaint lands after the drop
   const bar = document.getElementById("tabbar");
@@ -245,7 +245,7 @@ function startReorder(){
   t.el.classList.add("dragging");
   for (const el of t.tabs) if (el !== t.el) el.classList.add("gliding");
 }
-function moveReorder(e){
+function moveReorder(e: MouseEvent){
   const t = tabDrag, r = t.rects, i = t.idx;
   const raw = e.clientX - t.x;
   // the strip contains only what you see: the held tab pins at the ends,
@@ -296,8 +296,8 @@ function dropReorder(){
 // the plus tab: a fresh tab in a choosing state. It becomes a real lane only
 // when a folder is picked; switching away first drops it, no half-made lanes.
 const DRAFT = "__new__";
-let draft = null;   // {path} while the new tab is choosing its folder
-function projNote(msg){
+let draft: TabDraft | null = null;   // {path} while the new tab is choosing its folder
+function projNote(msg: string){
   const n = document.getElementById("projnote");
   n.textContent = msg;
   n.classList.add("show");
@@ -326,7 +326,7 @@ function plusClick(){
 // the landing's panel: every open tab as a plain informational row by its
 // display name; no row is a control (the tab bar owns switching), and the
 // row of the project already showing reads bold
-function renderHome(st){
+function renderHome(st: PageState){
   if (!draft || draft.screen !== "home" || !st) return;
   const box = document.getElementById("nprows");
   const owners = rowsOf(st);
@@ -361,14 +361,14 @@ document.getElementById("npstart").addEventListener("click", async () => {
     // r.machine is this Mac or one of the owner's servers, which the folder
     // is kept with: the same path on another machine is another folder
     const server = r.machine && r.machine !== "this" ? r.machine : "";
-    const serverOf = ow => ((lastState.projects || []).find(p => p && p.id === ow) || {}).server || "";
+    const serverOf: (ow: string) => string = ow => ((lastState.projects || []).find(p => p && p.id === ow) || {} as Partial<BoardProject>).server || "";
     // a folder already behind an open tab: name that tab instead of refusing
     const open = lastState && rowsOf(lastState)
       .find(ow => (lastState.pwds || {})[ow] === path && serverOf(ow) === server);
     if (open){ projNote("that folder is already open as " + labelOf(lastState, open)); return; }
     const px = await fetch("/project?name=" + encodeURIComponent(name) + (server ? "&machine=" + encodeURIComponent(server) : ""),
-        { method: "POST", body: path }).catch(() => null);
-    const pr = px ? await px.json().catch(() => null) : null;
+        { method: "POST", body: path }).catch((): null => null);
+    const pr: ProjectAnswer | null = px ? await px.json().catch((): null => null) : null;
     // a server answers its refusal in plain words already
     if (server && !px?.ok && pr?.error){ projNote(pr.error); return; }
     if (!px?.ok || !pr?.id){
@@ -377,7 +377,7 @@ document.getElementById("npstart").addEventListener("click", async () => {
       // collides with a reserved internal lane: older servers refuse those,
       // so the note must not claim the folder is already open
       let msg = { "body must be a folder under home": "that folder is outside your home folder",
-                  "empty name": "that folder has no usable name" }[pr?.error]
+                  "empty name": "that folder has no usable name" }[pr?.error as string]
               || "could not create that project";
       if (pr?.error === "duplicate project"){
         const named = lastState && rowsOf(lastState).some(ow => labelOf(lastState, ow) === name);
@@ -397,13 +397,13 @@ document.getElementById("npstart").addEventListener("click", async () => {
 
 // which replies the owner has laid eyes on: box id -> time of the viewing;
 // selecting a card counts as reading the reply it shows
-const seenReplies = JSON.parse(localStorage.getItem("seenReplies") || "{}");
-function markSeen(id){
+const seenReplies: Record<string, number> = JSON.parse(localStorage.getItem("seenReplies") || "{}");
+function markSeen(id: string){
   seenReplies[id] = Date.now() / 1000;
   localStorage.setItem("seenReplies", JSON.stringify(seenReplies));
 }
 
-function select(id, opts?){
+function select(id: string, opts?: { focus?: boolean }){
   if (!els[id]) return;
   cancelAutoNext();
   if (hist && hist.id !== id) histExit(hist.id);   // every card opens on its live reply
@@ -428,7 +428,7 @@ function select(id, opts?){
   scrollTo({ top: 0, behavior: "instant" });
 }
 
-function updatePwd(st?){
+function updatePwd(st?: PageState){
   st = st || lastState;
   if (!FOCUS || !st) return;
   // no selection (an empty lane): the active tab's own folder, never the global default
@@ -440,8 +440,8 @@ function updatePwd(st?){
 }
 
 // project rows in fixed order: tool meta on top, the rest as the board lists them
-function rowsOf(state){
-  const owners = [];
+function rowsOf(state: PageState){
+  const owners: string[] = [];
   for (const b of state.boxes)
     if (b.owner !== "qchat" && !owners.includes(b.owner)) owners.push(b.owner);   // the quick chat lane never gets a tab
   // stored project lanes keep their tab even with every card deleted
@@ -451,14 +451,14 @@ function rowsOf(state){
   // a dragged tab order outlives reloads and server restarts: saved lanes
   // lead in their saved sequence, lanes the array does not know keep the
   // natural order after them, and stale saved ids must never throw
-  let saved = [];
+  let saved: string[] = [];
   try { saved = JSON.parse(localStorage.getItem("taborder") || "[]"); } catch (err) {}
   if (!Array.isArray(saved)) saved = [];
   const lead = saved.filter(ow => owners.includes(ow));
   return [...lead, ...owners.filter(ow => !lead.includes(ow))];
 }
 
-function nav(dx, dy, opts?){
+function nav(dx: number, dy: number, opts?: { focus?: boolean }){
   if (!FOCUS || !lastState) return;
   const st = lastState;
   const cur = st.boxes.find(b => b.id === selectedId) || st.boxes[0];
@@ -478,7 +478,7 @@ function nav(dx, dy, opts?){
 
 // keep a valid selection within the active project: fall back when the
 // selected box is gone, unset, or belongs to another tab
-function applySelection(state){
+function applySelection(state: PageState){
   if (!FOCUS || !state.boxes.length || draft) return;   // a choosing tab holds no card
   const pool = state.boxes.filter(b => b.owner === activeOwner);
   if (!pool.length){ deselect(); updatePwd(state); return; }   // an empty lane shows plain paper, never another lane's card
@@ -493,7 +493,7 @@ function applySelection(state){
   updatePwd(state);
 }
 
-function statusOf(b){
+function statusOf(b: PageBox){
   if (b.bucket === "meta") return b.owner === "facilitator" ? "toolmeta" : "triagemeta";
   // the left-tab group comes from the one state too: done -> Done, parked ->
   // Later, everything live -> Now
@@ -501,13 +501,13 @@ function statusOf(b){
   return s === "done" ? "done" : s === "parked" ? "later" : "now";
 }
 
-function h(tag, cls?, text?){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, text?: string | null): HTMLElementTagNameMap[K]{ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 // One renderer and one URL policy serve every card and document surface.
-function fmt(t){ return CardMarkdown.render(t || ""); }
-function replyFull(b){ return b.replyFull == null ? (b.reply || "") : b.replyFull; }
+function fmt(t: string){ return CardMarkdown.render(t || ""); }
+function replyFull(b: PageBox){ return b.replyFull == null ? (b.reply || "") : b.replyFull; }
 
-function build(state){
+function build(state: PageState){
   const sections = document.getElementById("sections");
   const toc = document.getElementById("toc");
   for (const [key, label] of SECTIONS){
@@ -521,7 +521,7 @@ function build(state){
       plus.addEventListener("click", async () => {
         const metaOwner = metaOwnerOf(key);
         if (!metaOwner) return;
-        const r = await fetch("/create?owner=" + metaOwner, { method: "POST" }).then(x => x.json()).catch(() => null);
+        const r = await fetch("/create?owner=" + metaOwner, { method: "POST" }).then(x => x.json()).catch((): null => null);
         if (r?.id) localStorage.setItem("focusbox", r.id);
         poll();
       });
@@ -549,7 +549,7 @@ function build(state){
 
 // true when a live selection touches el. intersectsNode catches a cross-boundary
 // pick whose commonAncestorContainer sits outside el; collapsed/empty give false.
-function boxHasSelection(el){
+function boxHasSelection(el: Node){
   const sel = getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
   for (let i = 0; i < sel.rangeCount; i++){
@@ -560,7 +560,7 @@ function boxHasSelection(el){
 }
 
 // one box + its outline entry, inserted at its position within its section
-function makeBox(b, i, state){
+function makeBox(b: PageBox, i: number, state: PageState){
   noteDoing("card");
     const entry = h("div", "toc-entry");
     entry.appendChild(h("span", "tage"));
@@ -704,8 +704,8 @@ function makeBox(b, i, state){
     syncOmniCard(els[b.id], b);
 
     // explicit focus ring: title -> text -> Send -> cross -> moon -> (wrap)
-    const ring = [titleEl, ta, send, x, arc];
-    for (const node of [ta, send, x, arc]){
+    const ring: HTMLElement[] = [titleEl, ta, send, x, arc];
+    for (const node of [ta, send, x, arc] as HTMLElement[]){
       node.addEventListener("keydown", e => {
         if (e.key === "Tab"){
           e.preventDefault();
@@ -726,7 +726,7 @@ function addRows(){
     addBtn.addEventListener("click", async () => {
       const owner = metaOwnerOf(key);
       if (!owner) return;
-      const r = await fetch("/create?owner=" + owner, { method: "POST" }).then(x => x.json()).catch(() => null);
+      const r = await fetch("/create?owner=" + owner, { method: "POST" }).then(x => x.json()).catch((): null => null);
       if (r?.id) localStorage.setItem("focusbox", r.id);  // survive the rebuild reload
       poll();  // unknown id triggers the rebuild
     });
@@ -749,7 +749,7 @@ function landFocus(){
 
 // a just-created card: the cursor starts in the title; Enter saves the name
 // and drops the cursor into the message input
-function editTitle(id, opts?){
+function editTitle(id: string, opts?: { fromClick?: boolean }){
   opts = opts || {};
   const el = els[id]; if (!el) return;
   const t = el.titleEl, old = t.textContent;
@@ -794,13 +794,13 @@ function editTitle(id, opts?){
 
 // after a send, three quiet seconds moves you on; any typing or a manual
 // card switch cancels the jump
-let autoNext = null;
+let autoNext: number | null = null;
 const AUTONEXT_MS = 0;   // future user setting: quiet time after a send before moving on
 function cancelAutoNext(){ clearTimeout(autoNext); autoNext = null; }
 
 // after a send, move to the next YELLOW card: one awaiting a read, never a
 // green working card or a grey queued one
-function jumpNextYellow(fromId){
+function jumpNextYellow(fromId: string){
   if (!lastState) return;
   const p = poolOf(lastState).filter(b =>
     !b.done && !(b.writing || b.bg) && b.ball === "you" && b.id !== fromId);
@@ -811,7 +811,7 @@ function jumpNextYellow(fromId){
 // the stamp on a sent-and-waiting message: a short clock time, plus a plain
 // month-and-day date in front only when the send was not today; empty when
 // the send time is unknown (entries queued before the server recorded times)
-function stampText(ts){
+function stampText(ts: number){
   if (!ts) return "";
   const d = new Date(ts * 1000);
   if (isNaN(d.getTime())) return "";
@@ -823,7 +823,7 @@ function stampText(ts){
   return day + ", " + clock;
 }
 
-function stampHTML(ts){
+function stampHTML(ts: number){
   const s = stampText(ts);   // digits, letters and punctuation only; nothing to escape
   return s ? '<span class="stamp">' + s + "</span>" : "";
 }
@@ -831,17 +831,17 @@ function stampHTML(ts){
 // writing to a done or parked card takes it back to doing. /send clears parked
 // on the server for every sender. The done flag is read here before the send
 // and flipped after the message is in, so a flip that fails can never eat it
-function boxDone(id){
+function boxDone(id: string){
   const b = lastState && lastState.boxes.find(x => x.id === id);
   return !!(b && b.done);
 }
 
-function undone(id){
+function undone(id: string){
   fetch("/done?box=" + encodeURIComponent(id) + "&v=0", { method: "POST" })
     .then(() => poll()).catch(() => {});
 }
 
-async function doSend(id){
+async function doSend(id: string){
   const el = els[id];
   const text = el.ta.value.trim();
   if (!text) return;
@@ -875,13 +875,13 @@ async function doSend(id){
   }
 }
 
-function selectNextDoing(id){
+function selectNextDoing(id: string){
   const doing = poolOf(lastState).filter(b =>
     !b.done && !b.parked && b.id !== id && b.id !== "0" && b.id !== "t0");
   if (doing.length) select(doing[0].id); else deselect();
 }
 
-async function toggleFlag(id, kind){
+async function toggleFlag(id: string, kind: string){
   const cls = kind === "done" ? "done" : "parked";
   const on = els[id].box.classList.contains(cls);
   const current = lastState?.boxes.find(b => b.id === id);
@@ -900,25 +900,25 @@ async function toggleFlag(id, kind){
 // dataset.raw keeps holding the live text, so apply()'s rewrite guard leaves
 // the view alone across polls; an actual new reply changes the raw, which
 // drops the cached thread and snaps the card back to live.
-const histCache = {};   // box id -> promise of past agent replies, oldest first, live excluded
-let hist = null;        // {id, step} while an older reply shows; step 1 = one back from live
+const histCache: Record<string, Promise<string[]>> = {};   // box id -> promise of past agent replies, oldest first, live excluded
+let hist: HistStep | null = null;        // {id, step} while an older reply shows; step 1 = one back from live
 
-function histList(id){
+function histList(id: string){
   if (!histCache[id]){
     histCache[id] = fetch("/thread?box=" + encodeURIComponent(id) + "&n=200")
-      .then(x => x.json())
+      .then(x => x.json() as Promise<ThreadAnswer>)
       .then(r => {
         const list = (r.messages || []).filter(m => m.kind === "agent").map(m => m.replyFull ?? m.text);
         // the newest transcript entry is normally the live reply itself
         if (list.length && els[id] && list[list.length - 1] === els[id].reply.dataset.raw) list.pop();
         return list;
       })
-      .catch(() => { delete histCache[id]; return []; });
+      .catch((): string[] => { delete histCache[id]; return []; });
   }
   return histCache[id];
 }
 
-function histExit(id){
+function histExit(id: string){
   const was = hist && hist.id === id;
   if (was) hist = null;
   const el = els[id];
@@ -934,7 +934,7 @@ function histExit(id){
   }
 }
 
-async function histStep(dir){   // +1 steps older, -1 steps back toward live
+async function histStep(dir: number){   // +1 steps older, -1 steps back toward live
   if (!FOCUS || !selectedId || !els[selectedId]) return;
   const id = selectedId;
   const list = await histList(id);
@@ -954,7 +954,7 @@ async function histStep(dir){   // +1 steps older, -1 steps back toward live
   if (DOC) docMirrorReply(id);   // the document view shows the same walk
 }
 
-function apply(state){
+function apply(state: PageState){
   for (const id of Object.keys(els)){    // deleted boxes leave the page
     if (!state.boxes.some(b => b.id === id)){
       if (hist && hist.id === id) hist = null;
@@ -972,7 +972,7 @@ function apply(state){
   // scroll anchor: whatever you're typing in (else the box under the viewport
   // center — what you're reading) must not move when boxes above fold/expand.
   // Focus mode shows one box, so there is nothing to anchor against.
-  let anchorEl = null, anchorTop = 0;
+  let anchorEl: Element | null = null, anchorTop = 0;
   if (!FOCUS){
     // whatever is being typed in, which is the plain field or the editor the
     // typed formatting puts in its place
@@ -1153,9 +1153,9 @@ function tickClock(){
 // ---- workspaces and the trio (rail / goal box / task box) -----------------
 // One class of element: all three render from the same workspace record and
 // post to the same endpoints the agent uses.
-let selectedWs = null;    // workspace within the active project
-let selectedTask = null;  // task picked by clicking its dot
-let taskFilter = null;    // when set, the carousel shows that task's chats
+let selectedWs: string | null = null;    // workspace within the active project
+let selectedTask: string | null = null;  // task picked by clicking its dot
+let taskFilter: string | null = null;    // when set, the carousel shows that task's chats
 
 // ---- the chosen view, one per project ----------------------------------------
 // doing, deferred and done choose a view of one project's cards, so the choice
@@ -1175,8 +1175,8 @@ let taskFilter = null;    // when set, the carousel shows that task's chats
 // keeps the same record under the same keys, in card-logic.js.
 const TICKET_VIEWS = ["todo", "deferred", "done"];
 const TICKET_VIEW_KEY = "tikview.";   // + the lane's own id, which is never parsed back out
-const ticketViews = {};               // lane id -> the view chosen for it
-function ticketViewOf(owner){
+const ticketViews: Record<string, string> = {};               // lane id -> the view chosen for it
+function ticketViewOf(owner: string){
   if (!owner) return TICKET_VIEWS[0];
   let view = ticketViews[owner];
   if (!TICKET_VIEWS.includes(view)){
@@ -1188,7 +1188,7 @@ function ticketViewOf(owner){
   return view;
 }
 // one lane's choice, refused unless it is one of the three views
-function setTicketViewOf(owner, view){
+function setTicketViewOf(owner: string, view: string){
   if (!owner || !TICKET_VIEWS.includes(view)) return false;
   ticketViews[owner] = view;
   try { if (!MOCK) localStorage.setItem(TICKET_VIEW_KEY + owner, view); } catch (err) {}
@@ -1210,17 +1210,17 @@ function paintViewTabs(){
   }
 }
 
-function curWs(state){
+function curWs(state: PageState){
   const list = (state.workspaces || {})[activeOwner] || [];
   return list.find(w => w.id === selectedWs) || list[0] || null;
 }
 
-async function api(path, body?){
+async function api(path: string, body?: string){
   try { await fetch(path, { method: "POST", body: body || "" }); } catch (e) {}
   poll();
 }
 
-function renderWorkspaces(state){
+function renderWorkspaces(state: PageState){
   const el = document.getElementById("wslist");
   const list = (state.workspaces || {})[activeOwner] || [];
   const cur = curWs(state);
@@ -1235,21 +1235,21 @@ function renderWorkspaces(state){
   }
 }
 
-function fmtStart(ts){
+function fmtStart(ts: number){
   if (!ts) return "";
   const d = new Date(ts * 1000);
   return MONTHS3[d.getMonth()] + " " + ord(d.getDate());
 }
 
-function taskOf(w, tid){ return w ? w.tasks.find(t => t.id === tid) : null; }
+function taskOf(w: PageWorkspace | null, tid: string | null){ return w ? w.tasks.find(t => t.id === tid) : null; }
 
-function selectTask(tid){
+function selectTask(tid: string){
   selectedTask = selectedTask === tid ? null : tid;
   taskFilter = null;   // selection highlights chats now, never filters them
   if (lastState) apply(lastState);
 }
 
-function renderTrio(state){
+function renderTrio(state: PageState){
   const w = curWs(state);
   const dots = document.getElementById("rail-dots");
   const start = document.getElementById("rail-start");
@@ -1283,7 +1283,7 @@ function renderTrio(state){
 }
 
 // inline edit for the trio's texts: swap the span for an input; Enter saves
-function inlineEdit(spanEl, initial, onSave){
+function inlineEdit(spanEl: HTMLElement, initial: string, onSave: (v: string) => unknown){
   if (spanEl.querySelector("input")) return;
   spanEl.textContent = "";
   const inp = document.createElement("input");
@@ -1291,7 +1291,7 @@ function inlineEdit(spanEl, initial, onSave){
   spanEl.appendChild(inp);
   inp.focus();
   inp.select();
-  const finish = save => {
+  const finish: (save: boolean) => void = save => {
     const v = inp.value.trim();
     spanEl.textContent = initial || "";
     if (save) onSave(v);
@@ -1308,7 +1308,7 @@ function inlineEdit(spanEl, initial, onSave){
 // one name per card: done, parked, working, new, yours, queued. consumers
 // map the name to their own classes, group numbers, and colors; the two
 // helpers under it keep old per-site quirks exactly as they were.
-function cardState(b){
+function cardState(b: PageBoxRead){
   // the server now computes one authoritative state per card; the inline
   // version stays only as a fallback for an older server that omits it
   const s = b.state || (
@@ -1325,7 +1325,7 @@ function cardState(b){
 // the queue panel's view: a parked card sorts and colors as if open. state is
 // nulled in the copy so cardState recomputes from the flags instead of handing
 // back the server's "parked" when we peel the park off
-function queueState(b){ return b.parked ? cardState({ ...b, parked: false, state: null }) : cardState(b); }
+function queueState(b: PageBoxRead){ return b.parked ? cardState({ ...b, parked: false, state: null }) : cardState(b); }
 // The visible row number and the durable ready-to-test display gate: kept here
 // in step with card-logic.js, which the board and phone share but this typed
 // page does not load.
@@ -1335,14 +1335,14 @@ function queueState(b){ return b.parked ? cardState({ ...b, parked: false, state
 // "card N" / "cN" parser) and quickNoteCard; server.py _post_quicknote_new and
 // _post_quicknote_attach; parked/quick-note.js syncQuickNoteChip (the note
 // chip). the quick note is hidden in this version and kept so it can come back
-function ticketNum(id){
+function ticketNum(id: unknown){
   const s = String(id == null ? "" : id);
   const m = /^m(\d+)$/.exec(s);
   if (m) return m[1];
   if (/^[0-9]/.test(s)) return s;
   return "";
 }
-function omniTicket(title){
+function omniTicket(title: string | null){
   const match = /^Omni Ticket #([1-9]\d*)$/.exec(String(title == null ? "" : title));
   if (!match) return null;
   const number = Number(match[1]);
@@ -1355,7 +1355,7 @@ function omniTicket(title){
 // a card keep this element for as long as the page is open. so it stays out of
 // sight, asks again a little later a few times, and shows once it has loaded
 const OMNI_ART_RETRY_MS = [4000, 12000, 30000];
-function omniArtGuard(image){
+function omniArtGuard(image: HTMLImageElement){
   let tries = 0;
   image.addEventListener("load", () => { image.style.display = ""; tries = 0; });
   image.addEventListener("error", () => {
@@ -1369,7 +1369,7 @@ function omniArtGuard(image){
     }, OMNI_ART_RETRY_MS[tries++]);
   });
 }
-function omniArt(info, cls){
+function omniArt(info: OmniArt, cls: string){
   const image = h("img", cls);
   omniArtGuard(image);
   image.src = info.src;
@@ -1379,45 +1379,45 @@ function omniArt(info, cls){
   image.setAttribute("aria-hidden", "true");
   return image;
 }
-function syncOmniCard(el, b){
+function syncOmniCard(el: PageCard, b: PageBox){
   if (!el || !el.box || !el.titleEl) return null;
   const info = omniTicket(b && b.title);
   el.box.classList.toggle("omni-card", !!info);
   if (el.toc) el.toc.classList.toggle("omni-card", !!info);
   const head = el.titleEl.parentNode;
-  let image = head && head.querySelector(".omni-card-art");
+  let image = head && head.querySelector<HTMLImageElement>(".omni-card-art");
   if (!info){ if (image) image.remove(); return null; }
   if (!image){ image = omniArt(info, "omni-card-art"); head.insertBefore(image, el.titleEl); }
   image.src = info.src;
   image.dataset.variant = String(info.variant);
   return info;
 }
-function appendOmniRowArt(row, inner, b){
+function appendOmniRowArt(row: HTMLElement, inner: HTMLElement, b: PageBox){
   const info = omniTicket(b && b.title);
   if (!info) return null;
   row.classList.add("omni-ticket");
   inner.appendChild(omniArt(info, "omni-art"));
   return info;
 }
-function testReady(b){ return !!(b && b.testing) && queueState(b) === "yours"; }
+function testReady(b: PageBox | undefined){ return !!(b && b.testing) && queueState(b) === "yours"; }
 // unfolding the ready-to-test fold, in step with card-logic.js, which says why:
 // a click on the folded corner, or control+u on the selected card, asks the
 // board to lower the marker. the sandbox asks the board for nothing
-function foldHit(x, y, fold){ return fold > 0 && x >= 0 && y >= 0 && x <= fold && y <= fold; }
-function onFold(row, e){
+function foldHit(x: number, y: number, fold: number){ return fold > 0 && x >= 0 && y >= 0 && x <= fold && y <= fold; }
+function onFold(row: HTMLElement, e: MouseEvent){
   if (!row || !row.classList.contains("testc")) return false;
   const r = row.getBoundingClientRect();
   const fold = parseFloat(getComputedStyle(row).getPropertyValue("--fold")) || 0;
   return foldHit(r.right - e.clientX, e.clientY - r.top, fold);
 }
-function unfoldTicket(id){
+function unfoldTicket(id: string){
   if (MOCK) return Promise.resolve();
   return fetch("/testing?box=" + encodeURIComponent(id) + "&v=0", { method: "POST" })
     .catch(() => {}).then(() => poll());
 }
 // the strict await of the bar count and auto-select: pending vetoes it, and
 // so does work in flight, claimed or registered; green outranks the ball
-function awaitsYou(b){
+function awaitsYou(b: PageBox){
   const s = cardState(b);
   // done/parked and work-in-flight are all folded into the state; a still-new
   // card only awaits you when the ball sits with you, and pending vetoes the
@@ -1428,14 +1428,14 @@ function awaitsYou(b){
 // ---- the carousel: the workspace's other chats as a queue -----------------
 // Front: chats the agent has addressed (yellow), newest first. Back: chats
 // answered and waiting on the agent (green), the just-answered one last.
-function poolOf(state){
+function poolOf(state: PageState){
   const w = curWs(state);
   return state.boxes.filter(b =>
     b.owner === activeOwner && b.id !== "q" && (!w || b.ws === w.id))
     .sort((a, b) => {
       // an untouched new card stays on top; the first send drops it into the
       // waiting group; anything green (in progress) sinks below all of that
-      const g = x => ({ "new": 0, yours: 1, queued: 2, working: 3, done: 4 })[queueState(x)];
+      const g: (x: PageBox) => number = x => ({ "new": 0, yours: 1, queued: 2, working: 3, done: 4 } as Record<string, number>)[queueState(x)];
       if (g(a) !== g(b)) return g(a) - g(b);
       if (g(a) === 0) return (b.ts || 0) - (a.ts || 0);   // newest created on top
       if (g(a) === 1) return (b.agentTs || 0) - (a.agentTs || 0);   // newest agent reply on top
@@ -1443,7 +1443,7 @@ function poolOf(state){
     });
 }
 
-function carouselRow(state){
+function carouselRow(state: PageState){
   const w = curWs(state);
   let pool = poolOf(state);
   pool = pool.filter(b => b.id !== selectedId);
@@ -1455,7 +1455,7 @@ function carouselRow(state){
   return [...you, ...wait, ...done];
 }
 
-function relAge(ts){
+function relAge(ts: number){
   if (!ts) return "no reply yet";
   const sec = Date.now() / 1000 - ts;
   if (sec < 60) return "replied just now";
@@ -1466,7 +1466,7 @@ function relAge(ts){
 
 // the to-do box: same list as the rail's dots, earliest at the top, the ones
 // nearer the goal at the bottom; either side can add, edit, cycle, or remove
-function renderTodos(state){
+function renderTodos(state: PageState){
   const list = document.getElementById("todolist");
   const w = curWs(state);
   const sig = w ? w.id + "|" + w.tasks.map(t => t.id + t.status + t.text).join(",") + "|" + selectedTask : "";
@@ -1502,7 +1502,7 @@ function renderTodos(state){
   }
 }
 
-function shortAge(ts){
+function shortAge(ts: number){
   if (!ts) return "";
   const sec = Date.now() / 1000 - ts;
   if (sec < 60) return "now";
@@ -1516,7 +1516,7 @@ function shortAge(ts){
 // frame itself (see the tage line below), so the ticker and the poll-driven
 // re-renders never fight over the text. ages return on the next quiet poll.
 const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
-let spinFrame = 0, spinTimer = null;
+let spinFrame = 0, spinTimer: number | null = null;
 function syncSpinner(){
   const has = document.querySelector("#tiklist .trow.working");
   if (has && spinTimer == null){
@@ -1530,7 +1530,7 @@ function syncSpinner(){
     clearInterval(spinTimer); spinTimer = null;
   }
 }
-function renderCarousel(state){
+function renderCarousel(state: PageState){
   const tik = document.getElementById("tiklist");
   const chips = document.getElementById("chips");
   const w = curWs(state);
@@ -1558,7 +1558,7 @@ function renderCarousel(state){
     // selected row; only a selection new to this rendered list is revealed
     const selectedBefore = tik.querySelector<HTMLElement>(".trow.on")?.dataset.id;
     // remember where each row sat, so survivors glide instead of teleporting
-    const oldPos = {};
+    const oldPos: Record<string, number> = {};
     for (const prev of tik.children as HTMLCollectionOf<HTMLElement>) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
     tik.textContent = "";
     for (const b of pool){
@@ -1620,7 +1620,7 @@ function renderCarousel(state){
   // a distinction the collapsed state can't draw. the color, though, is the one
   // state: green while working (a claim or a live bg job), else yellow
   const need = pool.filter(b => cardState(b) !== "done" && (b.writing || b.ball === "you"));
-  const chipColor = b => queueState(b) === "working" ? "g" : "y";
+  const chipColor: (b: PageBox) => string = b => queueState(b) === "working" ? "g" : "y";
   const csig = need.map(b => b.id + chipColor(b)).join(",");
   if (chips.dataset.sig !== csig){
     chips.dataset.sig = csig;
@@ -1643,9 +1643,9 @@ function renderCarousel(state){
   syncSpinner();
 }
 
-function ord(n){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
+function ord(n: number){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
 
-function age(ts){
+function age(ts: number){
   if (!ts) return "";
   const s = Date.now() / 1000 - ts;
   if (s < 60) return "now";
@@ -1685,7 +1685,7 @@ function lockRefused(){
   } catch (e) {}
   return new Error("the board's lock refused this window");
 }
-async function lockChecked(answer){
+async function lockChecked(answer: Response){
   if (answer.status === 401) throw lockRefused();
   if (answer.ok) try { sessionStorage.removeItem(LOCK_RELOAD_MARK); } catch (e) {}
   return answer.json();
@@ -1695,7 +1695,7 @@ let pollFails = 0;
 // phone: the banner is for a server that did not answer, and nothing else
 async function poll(){
   noteDoing("poll");
-  let state;
+  let state: BoardState;
   try {
     state = await lockChecked(await fetch("/state"));
   } catch (e) {
@@ -1799,7 +1799,7 @@ addEventListener("keydown", e => {
   // each button writes the view of the project being looked at, and nothing
   // else: another project keeps whatever view was chosen for it, and one that
   // has never been given a view opens on doing
-  const setView = v => {
+  const setView: (v: string) => void = v => {
     if (!setTicketViewOf(activeOwner, v)) return;
     paintViewTabs();
     if (lastState) apply(lastState);
@@ -1825,14 +1825,14 @@ document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
 
 // resizable outline: drag the grip, clamped, remembered
 {
-  const clamp = w => Math.max(170, Math.min(420, w));
+  const clamp: (w: number) => number = w => Math.max(170, Math.min(420, w));
   const saved = parseInt(settingsStore.getItem("tocw") || "", 10);
   if (saved) document.documentElement.style.setProperty("--tocw", clamp(saved) + "px");
   const grip = document.getElementById("tocgrip");
   grip.addEventListener("mousedown", e => {
     e.preventDefault();
     grip.classList.add("drag"); document.body.classList.add("resizing");
-    const move = ev => {
+    const move: (ev: MouseEvent) => void = ev => {
       const w = clamp(ev.clientX);
       document.documentElement.style.setProperty("--tocw", w + "px");
     };
@@ -1904,9 +1904,9 @@ fitStage();
 // the star lines and persist per project. the step and the lines are the
 // board's (index.html), so a place either page saves is on the other's lines
 const GRID = 1440 * 0.008 / 2;     // one step on the stage, half the star pitch
-const onStar = v => Math.round((v - GRID) / GRID) * GRID + GRID;   // nearest star line
+const onStar: (v: number) => number = v => Math.round((v - GRID) / GRID) * GRID + GRID;   // nearest star line
 const REGION_SEL = "main, #clockbox, #rail, #tickets, #magic1, #magic2, #todobox, #goalbox";
-function regionId(el){ return el.tagName === "MAIN" ? "main" : el.id; }
+function regionId(el: Element){ return el.tagName === "MAIN" ? "main" : el.id; }
 function applySavedLayout(){
   if (!ownerReady) return;
   for (const el of document.querySelectorAll<HTMLElement>(REGION_SEL)){
@@ -1936,7 +1936,7 @@ function applySavedLayout(){
     }
   }
 }
-let dragging = null;
+let dragging: RegionDrag | null = null;
 let dragEnabled = true;    // hold Option and drag a box to move it; snaps to the grid
 const mouse = { x: 0, y: 0 };   // the resize hotkey targets the box under the cursor
 addEventListener("pointermove", e => { mouse.x = e.clientX; mouse.y = e.clientY; });
@@ -1972,17 +1972,17 @@ addEventListener("pointerup", () => {
 // the same star grid and saves under the same keys as the option gestures,
 // which keep working in both modes
 let editMode = false;
-let editPending = null;    // pointerdown seen; becomes a drag only after real movement
-let sizing = null;
+let editPending: RegionPress | null = null;    // pointerdown seen; becomes a drag only after real movement
+let sizing: RegionSizing | null = null;
 let squelchClick = false;  // a drag just ended; swallow the click it produced
 const handleLayer = document.createElement("div");
 handleLayer.id = "edithandles";
 document.getElementById("stage").appendChild(handleLayer);
-let handleItems = [];
+let handleItems: RegionHandle[] = [];
 let handleRaf = 0;
-const HANDLE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize",
+const HANDLE_CURSOR: Record<string, string> = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize",
   sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
-function setEditMode(on){
+function setEditMode(on: boolean){
   if (!FOCUS) return;
   editMode = on;
   document.body.classList.toggle("editmode", on);
@@ -2074,7 +2074,7 @@ function trackHandles(){
   }
   handleRaf = requestAnimationFrame(trackHandles);
 }
-function beginSize(e, el, dir){
+function beginSize(e: PointerEvent, el: Element, dir: string){
   if (!editMode || e.button !== 0) return;
   e.preventDefault();   // keeps the grab from focusing or selecting anything
   e.stopPropagation();
@@ -2209,9 +2209,9 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   // itself (a zero size inline block sits exactly on the text baseline), so
   // it matches the caret rects the layout engine reports. fbA and fbD are the
   // font's full cell above and below the baseline, from canvas TextMetrics
-  const mcache = new Map();
+  const mcache = new Map<string, FontMetrics>();
   const mctx = document.createElement("canvas").getContext("2d");
-  function fmetrics(cs){
+  function fmetrics(cs: CSSStyleDeclaration): FontMetrics{
     const key = cs.fontStyle + "|" + cs.fontWeight + "|" + cs.fontSize + "|" + cs.fontFamily;
     let m = mcache.get(key);
     if (m) return m;
@@ -2243,7 +2243,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
 
   // the width of the lane a field's scrollbar sits in, read off the element
   // rather than written down, so wrapping in the mirror matches the field
-  function gutterWidth(el, cs){
+  function gutterWidth(el: HTMLElement, cs: CSSStyleDeclaration){
     const g = el.offsetWidth - el.clientWidth
             - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
     return g > 0 ? g : 0;
@@ -2252,7 +2252,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   // offsetWidth is an integer, but flex layout routinely gives a field a
   // fractional border-box width. Losing that fraction can put the mirror just
   // across a wrap boundary and move a whole trailing word to the wrong line.
-  function fieldBoxWidth(el, cs){
+  function fieldBoxWidth(el: HTMLElement, cs: CSSStyleDeclaration){
     let width = parseFloat(cs.width);
     if (!Number.isFinite(width) || width <= 0) return el.offsetWidth;
     if (cs.boxSizing !== "border-box"){
@@ -2267,21 +2267,21 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   // flag or ZWJ emoji. Older browsers fall back to a complete code point plus
   // the common extenders and joins. Rare newer cluster rules may therefore use
   // one code point's advance there, but never half of a UTF-16 surrogate.
-  let graphemeSegmenter = null;
+  let graphemeSegmenter: Intl.Segmenter | null = null;
   try {
     if (Intl && Intl.Segmenter)
       graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   } catch (e) {}
-  let markRe = null;
+  let markRe: RegExp | null = null;
   try { markRe = new RegExp("\\p{Mark}", "u"); } catch (e) {}
-  const cpSize = cp => cp > 0xFFFF ? 2 : 1;
-  const isExtend = cp =>
+  const cpSize: (cp: number) => number = cp => cp > 0xFFFF ? 2 : 1;
+  const isExtend: (cp: number) => boolean = cp =>
     (markRe && markRe.test(String.fromCodePoint(cp))) ||
     (cp >= 0xFE00 && cp <= 0xFE0F) ||
     (cp >= 0xE0100 && cp <= 0xE01EF) ||
     (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
     (cp >= 0xE0020 && cp <= 0xE007F);
-  function firstGrapheme(text){
+  function firstGrapheme(text: string){
     if (!text) return "";
     if (graphemeSegmenter){
       const first = graphemeSegmenter.segment(text)[Symbol.iterator]().next();
@@ -2311,7 +2311,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
     return text.slice(0, end);
   }
 
-  function graphemeAt(text, at){
+  function graphemeAt(text: string, at: number){
     if (at < 0 || at >= text.length) return "";
     if (graphemeSegmenter){
       const segments = graphemeSegmenter.segment(text);
@@ -2362,7 +2362,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   // Read the advance from a DOM Range in the actual laid-out text. This keeps
   // font fallback, kerning, variable-font axes, letter spacing, zoom and tab
   // stops in the browser's hands instead of duplicating them in a width table.
-  function textAdvance(node, from, text){
+  function textAdvance(node: Node, from: number, text: string){
     if (!node || !text || /[\r\n]/.test(text)) return null;
     try {
       const rg = document.createRange();
@@ -2372,8 +2372,8 @@ document.getElementById("taskstatus").addEventListener("click", () => {
     } catch (e) { return null; }
   }
 
-  function textPoint(root, offset){
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  function textPoint(root: Node, offset: number){
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT) as TextWalker;
     let node;
     while ((node = walk.nextNode())){
       if (offset <= node.data.length) return { node, offset };
@@ -2382,7 +2382,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
     return null;
   }
 
-  function editableAdvance(root, caret, line){
+  function editableAdvance(root: Node, caret: Range, line: { top: number; bottom: number } | null){
     if (!root.contains(caret.startContainer) && caret.startContainer !== root) return null;
     try {
       const before = document.createRange();
@@ -2400,17 +2400,17 @@ document.getElementById("taskstatus").addEventListener("click", () => {
     } catch (e) { return null; }
   }
 
-  let cur = null, isField = false;
-  const trackable = el => {
+  let cur: CaretHost | null = null, isField = false;
+  const trackable: (el: FocusedElement) => CaretHost | null = el => {
     if (!el || el.nodeType !== 1) return null;
     if (el.tagName === "TEXTAREA") return el;
     if (el.tagName === "INPUT") return (el.type === "text" || el.type === "search") ? el : null;
-    return el.closest("[contenteditable]");
+    return el.closest<HTMLElement>("[contenteditable]");
   };
 
   // textarea and input path: rebuild the mirror with the field's font, box
   // and wrap rules, text up to the caret, then read the marker's spot
-  function fieldCaret(el): CaretBox | null{
+  function fieldCaret(el: CaretHost): CaretBox | null{
     if (el.selectionStart == null) return null;
     const cs = getComputedStyle(el);
     const r = el.getBoundingClientRect();
@@ -2419,7 +2419,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
                      "fontOpticalSizing","lineHeight","letterSpacing","wordSpacing",
                      "textTransform","textIndent","textAlign","direction","tabSize",
                      "paddingTop","paddingRight","paddingBottom","paddingLeft",
-                     "borderTopWidth","borderRightWidth","borderBottomWidth","borderLeftWidth"])
+                     "borderTopWidth","borderRightWidth","borderBottomWidth","borderLeftWidth"] as const)
       mirror.style[p] = cs[p];
     mirror.style.borderStyle = "solid";
     mirror.style.borderColor = "transparent";
@@ -2486,7 +2486,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   }
 
   // contenteditable path: a collapsed range reports the caret box directly
-  function ceCaret(el): CaretBox{
+  function ceCaret(el: HTMLElement): CaretBox{
     const cs = getComputedStyle(el);
     const fs = parseFloat(cs.fontSize);
     const m = fmetrics(cs);
@@ -2549,7 +2549,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   const queue = () => { if (!raf) raf = requestAnimationFrame(place); };
   queueFatCaret = queue;
 
-  document.addEventListener("focusin", e => {
+  document.addEventListener<"focusin", Targeted<FocusEvent, FocusedElement>>("focusin", e => {
     const el = trackable(e.target);
     if (cur && cur !== el) cur.classList.remove("fc-hide");
     cur = el;
@@ -2582,12 +2582,12 @@ document.getElementById("taskstatus").addEventListener("click", () => {
 // (board-settings.js), so they are the board's and not one browser's, and
 // survive the board moving to another port. every task read and write goes
 // through this one object; a route of their own would change only load and save.
-const docTasks = {
+const docTasks: DocTaskStore = {
   key(lane){ return "doc.tasks." + lane; },
   load(lane){
     if (MOCK) return docMockTasks;   // the sandbox holds its tasks in memory, never in the real key
     try {
-      const raw = JSON.parse(settingsStore.getItem(this.key(lane)) || "[]");
+      const raw: Partial<DocTask>[] = JSON.parse(settingsStore.getItem(this.key(lane)) || "[]");
       if (!Array.isArray(raw)) return [];
       return raw
         .filter(t => t && typeof t.title === "string")
@@ -2601,19 +2601,19 @@ const docTasks = {
   },
 };
 
-const docEls = {};        // box id -> the section's parts, so a poll never rebuilds a line being typed in
-const docHeads = {};      // task key -> the heading line drawn in the document flow
-let docSel = null;        // the section the arrows and plain typing land on
+const docEls: Record<string, DocParts> = {};        // box id -> the section's parts, so a poll never rebuilds a line being typed in
+const docHeads: Record<string, HTMLElement> = {};      // task key -> the heading line drawn in the document flow
+let docSel: string | null = null;        // the section the arrows and plain typing land on
 
 // the lane's chats in the state's own order: creation order, and a reply
 // never moves one
-function docPool(state){
+function docPool(state: PageState){
   const w = curWs(state);
   return state.boxes.filter(b => b.owner === activeOwner && b.id !== "q" && (!w || b.ws === w.id));
 }
 // the three pages read the one card state, same as the board's tabs, and the
 // same per-project choice the board's list is drawn from
-function docPage(state){
+function docPage(state: PageState){
   const view = curView();
   return docPool(state).filter(b => {
     const s = cardState(b);
@@ -2622,7 +2622,7 @@ function docPage(state){
          : (s !== "done" && s !== "parked");
   });
 }
-function docDot(b){
+function docDot(b: PageBox){
   const s = cardState(b);
   return s === "done" ? "d-green" : (s === "parked" || s === "queued") ? "d-grey" : "d-yellow";
 }
@@ -2630,15 +2630,15 @@ function docDot(b){
 // the typed structure of the page, read once and drawn twice: the document
 // shows it as headings with sections under them, the outline mirrors it as
 // headings with rows. chats made before any heading come first, ungrouped.
-function docStructure(state){
+function docStructure(state: PageState){
   const rows = docPage(state);
   const tasks = docTasks.load(activeOwner);
-  const filed = new Map();
+  const filed = new Map<string, number>();
   tasks.forEach((t, i) => t.boxes.forEach(id => filed.set(id, i)));
   // an old stored task can carry no id, so the position stands in for one
-  const groups = tasks.map((t, i) => ({ key: t.id || "t" + i, title: t.title,
+  const groups = tasks.map<DocGroup>((t, i) => ({ key: t.id || "t" + i, title: t.title,
                                         boxes: t.boxes, rows: [] }));
-  const loose = [];
+  const loose: PageBox[] = [];
   for (const b of rows){
     const i = filed.get(b.id);
     if (i != null && groups[i]) groups[i].rows.push(b);
@@ -2647,7 +2647,7 @@ function docStructure(state){
   return { groups, loose };
 }
 
-function docSelect(id, opts?){
+function docSelect(id: string | null, opts?: { quiet?: boolean }){
   docSel = id;
   if (els[id]) select(id);   // the reply-history walk reads the board's own selection
   for (const k of Object.keys(docEls)) docEls[k].sec.classList.toggle("on", k === id);
@@ -2657,7 +2657,7 @@ function docSelect(id, opts?){
   if (sec && !opts?.quiet) sec.scrollIntoView({ block: "nearest" });
 }
 
-function docWalk(dir){
+function docWalk(dir: number){
   if (!lastState) return;
   // the arrows follow the page as it reads, headings and all
   const st = docStructure(lastState);
@@ -2670,11 +2670,11 @@ function docWalk(dir){
 
 // the walk through older replies writes into the hidden board card; carry it
 // across so the document shows the step
-function docMirrorReply(id){
+function docMirrorReply(id: string){
   if (docEls[id] && els[id]) docEls[id].prose.innerHTML = els[id].reply.innerHTML;
 }
 
-function docSend(id, text){
+function docSend(id: string, text: string){
   if (MOCK) return docMockSend(id, text);   // the sandbox answers itself, with no request
   const reopen = boxDone(id);   // before the send, same rule as the board card
   fetch("/send?box=" + encodeURIComponent(id), { method: "POST", body: text })
@@ -2683,7 +2683,7 @@ function docSend(id, text){
 }
 
 // a chat title renames in place, the same gesture as the board's card title
-function docEditTitle(id){
+function docEditTitle(id: string){
   const t = docEls[id] && docEls[id].title;
   if (!t || t.isContentEditable) return;
   const old = t.textContent;
@@ -2712,7 +2712,7 @@ function docEditTitle(id){
 
 // a heading renames where it stands, the same gesture as a chat title. the
 // store is the one the outline reads, so the new name shows in both places
-function docRenameTask(key, name){
+function docRenameTask(key: string, name: string){
   const list = docTasks.load(activeOwner);
   const i = list.findIndex((t, n) => (t.id || "t" + n) === key);
   if (i < 0 || list[i].title === name) return;
@@ -2721,7 +2721,7 @@ function docRenameTask(key, name){
   if (lastState) renderDoc(lastState);
 }
 
-function docEditHead(el){
+function docEditHead(el: HTMLElement){
   if (el.isContentEditable) return;
   const old = el.textContent;
   // the outline heading mirrors every keystroke, same as the chat titles
@@ -2743,7 +2743,7 @@ function docEditHead(el){
   el.onblur = () => { if (el.isContentEditable) commit(); };
 }
 
-function docHeadEl(g){
+function docHeadEl(g: DocGroup){
   const el = h("div", "doctask", g.title);
   el.dataset.task = g.key;
   el.addEventListener("mousedown", () => docEditHead(el));
@@ -2753,11 +2753,11 @@ function docHeadEl(g){
 // the block an empty line rests under, the same cell the plain line drew for
 // itself out of a pseudo element. one per editor, since a node can stand in
 // only one place
-function restingBlock(){
+function restingBlock(): any{
   return h("span", "docblock");
 }
 
-function docSection(b){
+function docSection(b: PageBox){
   const sec = h("div", "docsec");
   sec.dataset.id = b.id;
   const title = h("div", "doctitle", b.title);
@@ -2795,7 +2795,7 @@ function docSection(b){
   return { sec, title, path, pend, prose, line };
 }
 
-function docUpdate(b, parts){
+function docUpdate(b: PageBox, parts: DocParts){
   if (!parts.title.isContentEditable && parts.title.textContent !== b.title)
     parts.title.textContent = b.title;
   const dir = (lastState && lastState.pwds ? lastState.pwds[b.owner] : "") || "";
@@ -2818,7 +2818,7 @@ function docUpdate(b, parts){
 
 // the outline is the mirror: the same headings and the same order the
 // document draws, in the list's own typography
-function docOutline(state, st){
+function docOutline(state: PageState, st: { groups: DocGroup[]; loose: PageBox[] }){
   const box = document.getElementById("docoutline");
   // a repaint mid rename would replace the mirrored row under the typer's
   // hands; the next tick repaints once the edit ends
@@ -2836,7 +2836,7 @@ function docOutline(state, st){
   box.dataset.sig = sig;
   box.textContent = "";
 
-  const rowEl = b => {
+  const rowEl: (b: PageBox) => HTMLElement = b => {
     const s = cardState(b);
     const r = h("div", "docrow " + docDot(b) + (s === "done" ? " d-done" : "") +
                        (b.id === docSel ? " on" : ""));
@@ -2864,7 +2864,7 @@ function docOutline(state, st){
   }
 }
 
-function renderDoc(state){
+function renderDoc(state: PageState){
   const wrap = document.getElementById("docsections");
   const st = docStructure(state);
   // document order: the unfiled chats, then a heading and the chats under it,
@@ -2942,11 +2942,11 @@ function renderDoc(state){
 }
 
 // the bottom line: a task heading, or a whole new chat
-function docTitleFrom(text){
+function docTitleFrom(text: string){
   const words = text.replace(/\s+/g, " ").trim().split(" ").slice(0, 7).join(" ");
   return words.length > 60 ? words.slice(0, 60).trim() : words;
 }
-async function docCompose(text){
+async function docCompose(text: string){
   if (!ownerReady) return;
   const first = text.split("\n")[0].trim();
   if (/^task\s+\S/i.test(first)){
@@ -2962,7 +2962,7 @@ async function docCompose(text){
   const short = !text.includes("\n") && text.length <= 60;
   const title = short ? text : docTitleFrom(text);
   const r = await fetch("/create?owner=" + encodeURIComponent(activeOwner),
-                        { method: "POST", body: title }).then(x => x.json()).catch(() => null);
+                        { method: "POST", body: title }).then(x => x.json()).catch((): null => null);
   if (!r || !r.id) return;
   const list = docTasks.load(activeOwner);
   if (list.length){
@@ -2981,11 +2981,11 @@ async function docCompose(text){
 // leaves the page, no stored key is touched, and a reload starts it over.
 const DOCMOCKPWD = "/Users/you/projects/example";   // a made-up folder, never a real one
 const DOCMOCKANSWER = "A reply would land here; this sandbox answers every message with this line.";
-let docMockState = null;   // built at boot, thrown away on reload
-let docMockTasks = [];     // the task headings, held here instead of the board's settings
+let docMockState: PageState | null = null;   // built at boot, thrown away on reload
+let docMockTasks: DocTask[] = [];     // the task headings, held here instead of the board's settings
 let docMockSeq = 0;
 
-function docMockChat(id, title, mins, st, reply){
+function docMockChat(id: string, title: string, mins: number, st: CardShownState, reply: string): PageBox{
   const t = Math.floor(Date.now() / 1000) - mins * 60;
   return { id, owner: activeOwner, ws: "w1", title, reply,
            ts: t, agentTs: t, state: st,
@@ -2994,7 +2994,7 @@ function docMockChat(id, title, mins, st, reply){
            ball: st === "yours" ? "you" : "agent" };
 }
 
-function docMockBuild(){
+function docMockBuild(): PageState{
   docMockTasks = [
     { id: "k1", title: "Make search useful", boxes: ["m2"] },
     { id: "k2", title: "Quiet the keyboard", boxes: ["m3"] },
@@ -3023,12 +3023,12 @@ function docMockBuild(){
   };
 }
 
-function docMockFind(id){ return docMockState.boxes.find(b => b.id === id); }
+function docMockFind(id: string){ return docMockState.boxes.find(b => b.id === id); }
 function docMockPaint(){ if (docMockState) renderDoc(docMockState); }
 
 // a send lands as your pending message, and the canned answer arrives a moment
 // later, so the whole transition can be watched
-function docMockSend(id, text){
+function docMockSend(id: string, text: string){
   const b = docMockFind(id);
   if (!b) return;
   b.pendingTexts = b.pendingTexts.concat(text);
@@ -3048,14 +3048,14 @@ function docMockSend(id, text){
   }, 2000);
 }
 
-function docMockTitle(id, name){
+function docMockTitle(id: string, name: string){
   const b = docMockFind(id);
   if (!b) return;
   b.title = name;
   docMockPaint();
 }
 
-function docMockCompose(text){
+function docMockCompose(text: string){
   const short = !text.includes("\n") && text.length <= 60;
   const title = short ? text : docTitleFrom(text);
   const id = "m" + (++docMockSeq);
@@ -3139,16 +3139,16 @@ applySavedLayout();
 // board's clock in that reading. Never while the banner says the board is
 // unreachable, which the draw would take down
 let pageTicker = 0;
-function pageTimed(on){
+function pageTimed(on: boolean){
   if (on && !pageTicker) pageTicker = setInterval(poll, 1200);
   else if (!on && pageTicker){ clearInterval(pageTicker); pageTicker = 0; }
 }
 const PAGE_TICK_MS = 30000;
-let pageLine = null;
+let pageLine: BoardLineClient | null = null;
 function pageTick(){
   if (document.hidden || !pageLine || !pageLine.up || pollFails >= 3 || !lastState) return;
   const gone = typeof lastState.now === "number" ? Math.max(0, Date.now() / 1000 - lastState.now) : 0;
-  const listenerGap = {};
+  const listenerGap: Record<string, number> = {};
   for (const [ow, gap] of Object.entries<number>(lastState.listenerGap || {})) listenerGap[ow] = gap + gone;
   try { apply({ ...lastState, listenerGap }); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("render", e);

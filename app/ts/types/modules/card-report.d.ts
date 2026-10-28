@@ -8,4 +8,4 @@ declare var reportWho: () => { window: string; doing: string };
 declare var reportPulse: () => ReportPulse;
 declare var reportNotice: (report: object) => void;
 declare var reportProblem: ReportProblem;
-declare var phoneHistory: PhoneHistory | undefined;
+declare var phoneHistory: PhoneHistoryMoves | undefined;

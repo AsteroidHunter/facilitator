@@ -22,10 +22,10 @@
    markup and asks the server through a function it is handed, so the tests
    can run it with no page. The rest of the file puts one on the page. */
 (function installFolderPicker(root, factory) {
-  const api = factory(root);
+  const api = factory(root as typeof window);
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root && root.document) root.FolderPicker = api;
-})(typeof globalThis === "object" ? globalThis : this, function folderPickerFactory(root) {
+})(typeof globalThis === "object" ? globalThis : this, function folderPickerFactory(root: typeof window): FolderPickerApi {
   "use strict";
 
   const VIEW_KEY = "folderview";   // the panel's view, a board setting (board-settings.js)
@@ -37,7 +37,7 @@
 
   // ---- marks: the board's own where it has one (the house, the folder, the
   // plus, MAGIC_CROSS in card-logic.js), Lucide outlines otherwise
-  const MARKS = {
+  const MARKS: Record<string, string> = {
     folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
     home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5"/>',
     desktop: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
@@ -56,22 +56,22 @@
     list: '<path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/>',
     columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>'
   };
-  const mark = (k, cls?) => '<svg class="fp-i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+  const mark = (k: string, cls?: string) => '<svg class="fp-i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + MARKS[k] + "</svg>";
   const CROSS = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3333" stroke-linecap="round" ' +
     'aria-hidden="true"><path d="M1.936 1.936L8.064 8.064M8.064 1.936L1.936 8.064"></path></svg>';
   const PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" ' +
     'aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>';
-  const PLACE_MARK = { home: "home", desktop: "desktop", documents: "documents", downloads: "downloads" };
-  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const capital = s => { s = String(s || ""); return s ? s[0].toUpperCase() + s.slice(1) : s; };
-  const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+  const PLACE_MARK: Record<string, string> = { home: "home", desktop: "desktop", documents: "documents", downloads: "downloads" };
+  const esc: (s: unknown) => string = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[c]);
+  const capital: (s: string | null | undefined) => string = s => { s = String(s || ""); return s ? s[0].toUpperCase() + s.slice(1) : s; };
+  const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
 
   // ---- dates and counts, the way the mocks write them --------------------------
   // Today, 09:41 / Yesterday, 18:20 / 16 Oct 2026, and in the drop the first
   // part alone, without this year: Today / Yesterday / 16 Oct
-  const dayOf = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  function when(sec, now = Date.now()){
+  const dayOf: (d: Date) => number = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  function when(sec: number | undefined, now = Date.now()){
     if (typeof sec !== "number" || !isFinite(sec)) return "";
     const d = new Date(sec * 1000), days = Math.round((dayOf(new Date(now)) - dayOf(d)) / 86400000);
     const hm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
@@ -79,15 +79,15 @@
     if (days === 1) return "Yesterday, " + hm;
     return d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear();
   }
-  function whenShort(sec, now = Date.now()){
+  function whenShort(sec: number | undefined, now = Date.now()){
     return when(sec, now).split(",")[0].replace(new RegExp(" " + new Date(now).getFullYear() + "$"), "");
   }
   // a count the server stopped reads with a plus; no count reads as nothing
-  function count(row){
+  function count(row: { items?: number | null; itemsCut?: boolean }){
     if (!row || typeof row.items !== "number") return "";
     return row.items + (row.itemsCut ? "+" : "");
   }
-  function itemsText(row){
+  function itemsText(row: { items?: number | null; itemsCut?: boolean }){
     const n = count(row);
     return n && n + (row.items === 1 && !row.itemsCut ? " item" : " items");
   }
@@ -96,14 +96,14 @@
   function storeOf(){
     try { return root.boardSettings || root.localStorage || null; } catch (_) { return null; }
   }
-  function readView(store){
+  function readView(store: Storage | BoardSettingsStore | null | undefined){
     try { return store && store.getItem(VIEW_KEY) === "columns" ? "columns" : "list"; } catch (_) { return "list"; }
   }
-  function writeView(store, view){
+  function writeView(store: Storage | BoardSettingsStore | null | undefined, view: string){
     try { if (store) store.setItem(VIEW_KEY, view); } catch (_) {}
   }
 
-  async function askBoard(url, init){
+  async function askBoard(url: string, init?: RequestInit): Promise<PickerAnswer>{
     try {
       const r = await root.fetch(url, { cache: "no-store", credentials: "same-origin", ...(init || {}) });
       let json = null;
@@ -117,7 +117,7 @@
   // ---- one picker: its state, its moves and its drawing ------------------------
   class Picker {
     declare kind: "panel" | "drop";
-    declare chooseFn: ((folder: ChosenFolder) => unknown) | null;
+    declare chooseFn: PickerChoose | null;
     declare ask: (url: string, init?: RequestInit) => Promise<PickerAnswer>;
     declare store: Storage | BoardSettingsStore | null;
     declare now: () => number;
@@ -245,13 +245,13 @@
     }
     // the sidebar row that stays on: a machine's stays wherever it leads, and a
     // place's while the folder is inside it; outside it the machine's is on
-    placeFor(L){
+    placeFor(L: PickerListing){
       const m = this.M;
       if (!m || this.place === m.id) return m ? m.id : this.place;
       const place = (m.places || []).find(p => p.id === this.place);
       return place && (L.trail || []).some(t => t.path === place.path) ? place.id : m.id;
     }
-    refusal(t, error){
+    refusal(t: string, error: string | undefined){
       const machine = this.M ? this.M.name : "this machine";
       switch (error){
         case "no folder there": return "No folder at " + t + " on " + machine;
@@ -275,7 +275,7 @@
       if (!ok) this.fwd = [];
       return ok;
     }
-    choosePlace(id){
+    choosePlace(id: string | undefined){
       const m = this.M;
       if (!m || this.busy) return null;
       if (id === m.id) return this.go(m.top, { place: id, base: m.top });
@@ -288,7 +288,7 @@
     // listings kept are this machine's, so they go with it, and a switch that
     // could not list the other machine stays where it was and says why. an
     // offline machine is not asked at all
-    async switchMachine(x){
+    async switchMachine(x: PickerMachine){
       if (x.online === false){
         this.note = x.name + " is offline";
         this.changed();
@@ -305,12 +305,12 @@
       }
       return ok;
     }
-    goTyped(text){
+    goTyped(text: string | null | undefined){
       const t = String(text == null ? "" : text).trim();
       if (!t || this.busy || this.failed) return null;
       return this.go(t, { typed: t, from: this.at && this.at.path, up: 2 });
     }
-    openRow(i){
+    openRow(i: number){
       const r = this.rows().filter(x => !x.draft)[i];
       return r && !this.off ? this.go(r.path) : null;
     }
@@ -327,7 +327,7 @@
       }
       return out;
     }
-    moveHot(step){
+    moveHot(step: number){
       const n = this.rows().filter(r => !r.draft).length;
       if (!n || this.off) return;
       this.hot = this.hot < 0 ? (step > 0 ? 0 : n - 1) : Math.max(0, Math.min(n - 1, this.hot + step));
@@ -348,7 +348,7 @@
       this.changed();
       return true;
     }
-    async nameFolder(value){
+    async nameFolder(value?: string | null){
       const n = this.naming;
       if (!n || n.sending) return false;
       const name = String(value == null ? n.value : value).trim();
@@ -392,7 +392,7 @@
       return folder;
     }
 
-    async setView(view){
+    async setView(view: string | undefined){
       if (this.kind !== "panel" || (view !== "list" && view !== "columns") || view === this.view) return;
       this.view = view;
       writeView(this.store, view);
@@ -419,10 +419,10 @@
     }
 
     // ---- drawing --------------------------------------------------------------
-    target(path){ this.targets.push(path); return ' data-t="' + (this.targets.length - 1) + '"'; }
+    target(path: string){ this.targets.push(path); return ' data-t="' + (this.targets.length - 1) + '"'; }
     // tip is the button's hover label on the Mac pages (hover-labels.js): its
     // name and its key, written the way the labels write keys
-    ib(a, label, tip, k, disabled, extra = ""){
+    ib(a: string, label: string, tip: string, k: string, disabled: boolean, extra = ""){
       return '<button type="button" class="fp-ib" data-a="' + a + '" aria-label="' + label + '" data-tip="' + tip + '"' +
         (disabled ? " disabled" : "") + extra + ">" + mark(k) + "</button>";
     }
@@ -451,7 +451,7 @@
       const n = this.naming;
       return '<input class="fp-rn" data-f="name" value="' + esc(n.value) + '" aria-label="The new folder\'s name" spellcheck="false" autocomplete="off" autocapitalize="off">';
     }
-    machineRow(m, cls){
+    machineRow(m: PickerMachine, cls: string){
       const on = this.place === m.id ? " fp-on" : "", off = m.online === false ? " fp-off" : "";
       return '<button type="button" class="' + cls + on + off + '" data-a="place" data-p="' + esc(m.id) + '" title="' +
         esc(m.online === false ? m.name + " is offline" : m.name) + '">' + mark(m.kind === "server" ? "server" : "computer") +
@@ -619,10 +619,10 @@
   // ---- the picker on the page ---------------------------------------------------
   // one at a time. live holds the open one: its Picker, its two layers, what it
   // was opened with, where the focus was, and how its promise is answered
-  let live = null;
+  let live: FolderPickerLive<Picker> | null = null;
   const doc = root && root.document;
 
-  function shown(el){
+  function shown(el: Element | null | undefined){
     if (!el || !el.isConnected || el === doc.body || el === doc.documentElement) return false;
     const view = el.ownerDocument.defaultView;
     return el.getClientRects().length > 0 && view.getComputedStyle(el).visibility !== "hidden" && !el.closest("[inert]");
@@ -632,11 +632,11 @@
   // anchor and span (the drop's capsule and the two buttons at the ends of its
   // row) and back (where the focus goes if the element that had it is no longer
   // shown). answers the chosen folder {machine, path, name, short}, or null
-  function open(opts = {}){
+  function open(opts: FolderPickerOptions = {}){
     if (live) return live.promise;
     const picker = new Picker(opts);
-    let resolve;
-    const promise = new Promise(r => { resolve = r; });
+    let resolve: (folder: ChosenFolder | null) => void;
+    const promise = new Promise<ChosenFolder | null>(r => { resolve = r; });
     const veil = doc.createElement("div");
     veil.className = "fp fp-veil" + (picker.kind === "drop" ? " fp-soft" : "");
     const panel = doc.createElement("div");
@@ -645,7 +645,7 @@
     panel.setAttribute("aria-modal", "true");
     panel.setAttribute("aria-label", "Open a new folder");
     panel.tabIndex = -1;
-    const L = live = { picker, veil, panel, opts, resolve, promise, was: doc.activeElement, drawing: false, spin: 0, frame: 0, watch: null };
+    const L: FolderPickerLive<Picker> = live = { picker, veil, panel, opts, resolve, promise, was: doc.activeElement, drawing: false, spin: 0, frame: 0, watch: null };
     doc.body.append(veil, panel);
     if (picker.kind === "drop") placeDrop(L);
     bind(L);
@@ -659,7 +659,7 @@
   // the drop stands over the capsule it came from, as the phone's project list
   // does: centred on it and kept between the row's two end buttons, DROP_AIR
   // above it, at most DROP_W wide and DROP_H tall, and below the top's safe area
-  function placeDrop(L){
+  function placeDrop(L: FolderPickerLive<Picker>){
     const a = L.opts.anchor && L.opts.anchor.getBoundingClientRect();
     const de = doc.documentElement, wide = de.clientWidth, high = de.clientHeight;
     const ends = (L.opts.span || []).map(el => el && el.getBoundingClientRect());
@@ -671,10 +671,10 @@
       top: "max(calc(env(safe-area-inset-top, 0px) + 12px), " + (top - DROP_AIR - DROP_H) + "px)" });
   }
 
-  function bind(L){
+  function bind(L: FolderPickerLive<Picker>){
     const { picker: p, panel, veil } = L;
-    panel.addEventListener("click", e => {
-      const b = e.target.closest && e.target.closest("[data-a]");
+    panel.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+      const b = e.target.closest && e.target.closest<HTMLButtonElement>("[data-a]");
       if (!b || !panel.contains(b) || b.disabled) return;
       const d = b.dataset;
       switch (d.a){
@@ -686,7 +686,7 @@
         case "menu": p.menu = p.menu === d.m ? null : d.m; p.changed(); break;
         case "new": p.newFolder(); break;
         case "edit": p.edit = true; p.note = ""; p.typed = null; p.changed(); focusField(L, true); break;
-        case "go": { const f = panel.querySelector("[data-f=path]"); if (f) p.goTyped(f.value); break; }
+        case "go": { const f = panel.querySelector<HTMLInputElement>("[data-f=path]"); if (f) p.goTyped(f.value); break; }
         case "choose": chooseNow(L); break;
         case "cancel": close(null); break;
       }
@@ -694,7 +694,7 @@
     // a press outside an open pop-up only shuts it, as a Mac menu does; a press
     // on Cancel or the cross drops a folder being named before the field's
     // leaving would make it
-    panel.addEventListener("pointerdown", e => {
+    panel.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
       const t = e.target;
       if (p.naming && t.closest && t.closest("[data-a=cancel]")) p.naming = null;
       if (p.menu && !(t.closest && t.closest(".fp-menu, [data-a=menu]"))){
@@ -702,17 +702,17 @@
         p.menu = null; p.changed();
       }
     }, true);
-    panel.addEventListener("input", e => {
+    panel.addEventListener<"input", Targeted<InputEvent, HTMLInputElement>>("input", e => {
       const t = e.target;
       if (t.matches("[data-f=path]")) p.typed = t.value;
       else if (t.matches("[data-f=name]") && p.naming) p.naming.value = t.value;
     });
-    panel.addEventListener("focusout", e => {
+    panel.addEventListener<"focusout", Targeted<Crossing<FocusEvent>, Element & { value?: string }>>("focusout", e => {
       if (L.drawing || live !== L || !e.target.matches("[data-f=name]") || !p.naming || p.naming.sending) return;
       if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest("[data-a=cancel]")) return;
       p.nameFolder(e.target.value);
     });
-    panel.addEventListener("scroll", e => {
+    panel.addEventListener<"scroll", Targeted<Event, MaybeElement>>("scroll", e => {
       if (e.target.classList && (e.target.classList.contains("fp-ls") || e.target.classList.contains("fp-col"))) bands(L);
     }, true);
     // a click on the shade closes it, as it shuts the project list
@@ -737,9 +737,9 @@
     }
   }
 
-  function render(L){
+  function render(L: FolderPickerLive<Picker>){
     const p = L.picker, panel = L.panel;
-    const active = doc.activeElement, inside = active && panel.contains(active) && active !== panel;
+    const active: Element & Partial<HTMLInputElement> | null = doc.activeElement, inside = active && panel.contains(active) && active !== panel;
     const keepField = inside && active.dataset && active.dataset.f ? { f: active.dataset.f, start: active.selectionStart, end: active.selectionEnd } : null;
     const keepButton = inside && !keepField && active.dataset && /^(up|fwd|view|new|edit|menu|go)$/.test(active.dataset.a || "")
       ? '[data-a="' + active.dataset.a + '"]' + (active.dataset.v ? '[data-v="' + active.dataset.v + '"]' : "") : null;
@@ -747,7 +747,7 @@
     L.drawing = true;
     panel.innerHTML = p.kind === "drop" ? p.drawDrop() : p.drawPanel();
     L.drawing = false;
-    const field = keepField && panel.querySelector('[data-f="' + keepField.f + '"]');
+    const field = keepField && panel.querySelector<HTMLInputElement>('[data-f="' + keepField.f + '"]');
     const button = keepButton && panel.querySelector(keepButton + ":not(:disabled)");
     if (field && !field.disabled){
       field.focus({ preventScroll: true });
@@ -755,7 +755,7 @@
     } else if (button) button.focus({ preventScroll: true });
     else if (inside || active === panel || !active || active === doc.body) panel.focus({ preventScroll: true });
     if (p.naming && !p.naming.focused){
-      const name = panel.querySelector("[data-f=name]");
+      const name = panel.querySelector<HTMLInputElement>("[data-f=name]");
       if (name){ name.focus({ preventScroll: true }); name.select(); p.naming.focused = true; }
     }
     const newList = panel.querySelector(".fp-ls");
@@ -770,14 +770,14 @@
   }
 
   // how far each list has scrolled and still can, as far as the 22px ramp
-  function bands(L){
+  function bands(L: FolderPickerLive<Picker>){
     for (const ls of L.panel.querySelectorAll(".fp-ls, .fp-col")){
       const up = Math.min(22, ls.scrollTop), down = Math.min(22, Math.max(0, ls.scrollHeight - ls.clientHeight - ls.scrollTop));
       ls.style.setProperty("--fp-up", up + "px");
       ls.style.setProperty("--fp-down", down + "px");
     }
   }
-  function spin(L){
+  function spin(L: FolderPickerLive<Picker>){
     const any = L.panel.querySelector(".fp-spin");
     if (any && !L.spin) L.spin = setInterval(() => {
       L.frame = (L.frame + 1) % SPIN.length;
@@ -785,14 +785,14 @@
     }, SPIN_MS);
     else if (!any && L.spin){ clearInterval(L.spin); L.spin = 0; }
   }
-  function focusField(L, select){
-    const f = L.panel.querySelector("[data-f=path]");
+  function focusField(L: FolderPickerLive<Picker>, select: boolean){
+    const f = L.panel.querySelector<HTMLInputElement>("[data-f=path]");
     if (!f) return;
     f.focus({ preventScroll: true });
     if (select) f.select();
   }
 
-  async function chooseNow(L){
+  async function chooseNow(L: FolderPickerLive<Picker>){
     const folder = await L.picker.choose();
     if (folder && live === L) close(folder);
   }
@@ -800,7 +800,7 @@
   // closes the open picker with what it answers. the focus goes back to where
   // it was, if that is still shown, else to the opener's own place for it, else
   // nowhere, and never stays in the picker
-  function close(result){
+  function close(result: ChosenFolder | null){
     const L = live;
     if (!L) return;
     live = null;
@@ -821,7 +821,7 @@
   // the Chrome shortcuts the board blocks (chromeShortcutBlocked, index.html):
   // the picker's keys stop before the board's guard hears them, so it is asked
   // from here, on the board or from the phone view's own board
-  function blocked(e){
+  function blocked(e: KeyboardEvent){
     let test = root.chromeShortcutBlocked;
     if (typeof test !== "function"){
       try { test = root.parent && root.parent !== root ? root.parent.chromeShortcutBlocked : null; } catch (_) { test = null; }
@@ -835,7 +835,7 @@
   // up, Escape shuts a pop-up, leaves the drop's path field, drops a folder
   // being named, and otherwise closes. a button keeps its own Enter and Space,
   // a field its typing, and Tab stays inside
-  function key(e){
+  function key(e: Targeted<KeyboardEvent, PickerKeyTarget>){
     const L = live;
     if (!L) return;
     e.stopImmediatePropagation();
@@ -890,7 +890,7 @@
       case "Enter": e.preventDefault(); if (p.hot >= 0) p.openRow(p.hot); else chooseNow(L); break;
     }
   }
-  function trap(L, e){
+  function trap(L: FolderPickerLive<Picker>, e: KeyboardEvent){
     const all = [...L.panel.querySelectorAll("button:not(:disabled), input:not(:disabled)")].filter(shown);
     if (!all.length) return;
     e.preventDefault();

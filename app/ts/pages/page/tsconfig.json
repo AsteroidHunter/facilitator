@@ -13,6 +13,7 @@
     "../../types/reports.d.ts",
     "../../types/caret.d.ts",
     "../../types/vendored.d.ts",
+    "page.d.ts",
     "../../types/modules/card-markdown.d.ts",
     "../../types/modules/card-report.d.ts",
     "../../types/modules/compose-format.d.ts",
