@@ -4199,6 +4199,11 @@
         <small class="sethelp">Bold, italic, strikethrough, quotes and bullets are drawn in the composer as you type.</small></label>
       <input type="checkbox" role="switch" id="setformat">
     </div>
+    <div class="setrow">
+      <label class="setlabel" for="setcurses"><span>Replace curse words</span>
+        <small class="sethelp">Curse words in the messages you send are saved as [expletive], so the board, its history and agents only see the tag. Messages sent before stay as they are.</small></label>
+      <input type="checkbox" role="switch" id="setcurses">
+    </div>
   </div>
   <div data-section="improvements" data-label="Improvements">
     <div class="setrow fbrow">
@@ -4323,7 +4328,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.3.47</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.3.49</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -6354,7 +6359,7 @@ function select(id, opts){
   // card whose row has no field is a no-op.
   if (els[id].tick) els[id].tick();
   syncDesktopHistoryAvailability(id);
-  // the ticket rows re-render on the poll, up to a second later; the selection
+  // the ticket rows re-render only on the board's next reading; the selection
   // shadow must move the instant of the click, so flip the class directly,
   // and bring the chosen row into the panel's view in the same breath
   for (const r of document.querySelectorAll("#tiklist .trow")){
@@ -7944,7 +7949,8 @@ function drawListeners(state, gone = 0){
 }
 
 // a card's age in the outline, written only when it reads differently: a
-// thousand cards written every 1.2 s with the same words cost a whole pass
+// thousand cards written on every reading and every tick with the same words
+// cost a whole pass
 function writeAge(el, b){
   const text = age(b.ts);
   if (el.tageText === text) return;
@@ -13378,11 +13384,13 @@ function deskStill(){
 // three throws from anywhere in the render path raised pollFails to three and
 // painted the banner over a server that was answering perfectly. The banner
 // keeps its wording and its three strikes and now means what it says; a render
-// that fails is reported and the board keeps polling, because one card that
+// that fails is reported and the board keeps reading, because one card that
 // will not draw should not stop the rest.
 //
-// timed is the 1.2 s timer's own reading. one that finds the board standing
-// still (DESK_SAME) draws only what the clock moves (drawClock) rather than the
+// timed is the reading a ring of the board's live line asks for in a window on
+// screen, and the 1.2 s timer's own while that line is down (the board's live
+// line, at the end of this page). one that finds the board standing still
+// (DESK_SAME) draws only what the clock moves (drawClock) rather than the
 // whole board again, as long as the page holds nothing of its own that waits
 // for the board's word (deskStill); one that brings a change is copied and
 // drawn in slices between the page's frames (deskCopy, applySliced). a reading
@@ -14627,6 +14635,11 @@ function updateWatch(state){
   // (applyNewLayout)
   const layout = document.getElementById("setlayout");
   const layoutOn = () => settingsStore.getItem("newlayout") === "1";
+  // whether the reader's curse words are saved as [expletive] (_curse_free in
+  // server.py): the board's expletives setting, "1" for on and absent for
+  // off, so every window and the phone's drawer show the same choice
+  const curses = document.getElementById("setcurses");
+  const masking = () => settingsStore.getItem("expletives") === "1";
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
   // time as each is changed. a change the board refuses (an empty name, an
@@ -14748,6 +14761,7 @@ function updateWatch(state){
       updateCheck.checked = checking();
       showWait();
       layout.checked = layoutOn();
+      curses.checked = masking();
       readProfile();
       readBin();
     },
@@ -14782,6 +14796,11 @@ function updateWatch(state){
     if (layout.checked) settingsStore.setItem("newlayout", "1");
     else settingsStore.removeItem("newlayout");
     applyNewLayout();
+  });
+  curses.checked = masking();
+  curses.addEventListener("change", () => {
+    if (curses.checked) settingsStore.setItem("expletives", "1");
+    else settingsStore.removeItem("expletives");
   });
   btn.addEventListener("click", () => view.open());
   const feedbackBtn = document.getElementById("feedbackbtn");

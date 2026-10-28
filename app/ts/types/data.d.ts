@@ -59,6 +59,8 @@ interface BoardBox {
   pending: number;
   pendingTexts: string[];
   pendingStamps: number[];
+  // the operation id each queued message was sent under, null for one sent without
+  pendingOps: (string | null)[];
   pendingBy: ("agent" | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];

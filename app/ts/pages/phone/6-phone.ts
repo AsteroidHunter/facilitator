@@ -1310,8 +1310,11 @@ function landSend(op: PhoneOp, result: OpResult){
   const el = ensureCard(op.box);
   if (!el) return;
   if (op.followView?.()) renderTickets(lastState);
-  // saved by the board now: sent, which reads Delivered, until a reading says more
-  el.sentItems = [...el.sentItems, { text: op.text, stage: "sent" }];
+  // saved by the board now: sent, which reads Delivered, until a reading says
+  // more. it keeps its operation id, so the reading that brings the words as
+  // saved, which can differ from the typed ones (_curse_free), finds it in the
+  // bubble it flew into (sentGroups)
+  el.sentItems = [...el.sentItems, { text: op.text, op: op.id, stage: "sent" }];
   drawSent(el, op.box);
   el.sendGuard = Date.now();
   if (el.meta.textContent.indexOf("send ") === 0) el.meta.textContent = "";
@@ -5790,6 +5793,31 @@ function keyBytes(b64url: string){
 // the editor it is drawn with is fetched once, early, so the row is already
 // wearing it by the time anybody types in it
 ComposeFormat.preload();
+// whether the reader's curse words are saved as [expletive]: the board's
+// expletives setting, "1" for on and absent for off, since the board does the
+// swap for the Mac and this phone alike (_curse_free in server.py). Like the
+// usage switch it is read from the board when the page starts and again when
+// its section is opened, and a flip goes straight back to the board; one the
+// board does not take flips back
+{
+  const curses = document.getElementById<HTMLInputElement>("setcurses");
+  let asked = 0;
+  const shown: (answer: SettingsAnswer | null) => void = answer => { if (answer && answer.values) curses.checked = answer.values.expletives === "1"; };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
+  };
+  curses.addEventListener("change", () => {
+    const on = curses.checked, mine = ++asked;
+    fetch("/settings", { method: "POST", body: JSON.stringify({ expletives: on ? "1" : null }) })
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(answer => { if (mine === asked) shown(answer); },
+            () => { if (mine === asked) curses.checked = !on; });
+  });
+  document.querySelector('#setpage .sp-item[data-section="editor"]')?.addEventListener("click", read);
+  read();
+}
 // the profile the Mac keeps (GET /profile): shown here and changed only on the
 // Mac, where it lives. Read when the page starts and again when its section is
 // opened. The picture is the one the Mac drew for it (none until the Mac has
