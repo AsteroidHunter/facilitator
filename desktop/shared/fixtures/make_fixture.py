@@ -87,7 +87,7 @@ TS_PATCH = 'TAILSCALE_APP = os.environ.get("FACILITATOR_FAKE_TAILSCALE_APP", "/n
 OPEN_ANCHOR = '["/usr/bin/open", "-na", "Google Chrome", "--args",'
 OPEN_PATCH = ('["/bin/sh", "-c", \'printf "%s\\\\n" "$3" >> "$FACILITATOR_APP_OPEN_LOG"\', '
               '"open-in-browser", "--args",')
-APP_ANCHOR = 'command = ["open", "-na", "Google Chrome", "--args", f"--app={url}"]'
+APP_ANCHOR = 'command = ["open", "-na", "Google Chrome", "--args", f"--app={launch_url(cfg, url)}"]'
 APP_PATCH = ('command = ["/bin/sh", "-c", \'printf "%s\\\\n" "$2" >> "$FACILITATOR_APP_OPEN_LOG"\', '
              '"open-app", "--args", f"--app={url}"]')
 ASK_ANCHOR = 'osascript = shutil.which("osascript")'
