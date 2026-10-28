@@ -1,6 +1,8 @@
 {
   "extends": "../../tsconfig.pages.json",
   "compilerOptions": {
+    "noImplicitAny": true,
+    "noImplicitThis": true,
     "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-board.tsbuildinfo"
   },
   "files": [

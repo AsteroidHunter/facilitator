@@ -1,8 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noImplicitAny": true,
-    "noImplicitThis": true,
+    "strictNullChecks": true,
     "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-phone.next.tsbuildinfo"
   }
 }
