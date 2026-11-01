@@ -9,9 +9,14 @@
     "allowImportingTsExtensions": true,
     "types": ["node"],
     "typeRoots": ["../../tools/typescript/node_modules/@types"],
+    "paths": {
+      "@codemirror/*": ["../../tools/typescript/node_modules/@codemirror/*"],
+      "codemirror-live-markdown": ["../../tools/typescript/node_modules/codemirror-live-markdown"]
+    },
     "strict": false,
     "noImplicitAny": false,
     "tsBuildInfoFile": "../../tools/typescript/.tsbuildinfo/app-tests.tsbuildinfo"
   },
-  "include": ["*.cts", "*.mts"]
+  "include": ["*.cts", "*.mts", "types/*.d.ts", "../ts/types/data.d.ts", "../ts/types/reports.d.ts",
+              "../ts/types/elements.d.ts", "../ts/types/apis.d.ts", "../ts/types/dom-overloads.d.ts"]
 }

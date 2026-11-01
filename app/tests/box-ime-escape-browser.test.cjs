@@ -13,7 +13,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
-const F = require("./box-typing-fixture.cjs");
+const F = require("./box-typing-fixture.cts");
 const { settle } = F;
 
 let plain, formatted;

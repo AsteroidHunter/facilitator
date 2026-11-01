@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const { mkdtemp, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { ROOT, startBoard } = require("./board-fixture.cjs");
+const { ROOT, startBoard } = require("./board-fixture.cts");
 
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const day = back => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);

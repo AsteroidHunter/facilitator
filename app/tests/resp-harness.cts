@@ -2,15 +2,15 @@
 // throwaway product server against an ephemeral loopback port pair, a fake HOME,
 // and a fake tailscale command, then a private headless Chrome. Nothing here
 // touches the live board on 8877 or the real Tailscale app.
-const { execFileSync, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } =
+const { execFileSync, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile }: typeof import("node:fs/promises") =
   require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -37,7 +37,7 @@ exit 0
 // server's PATH is the fake bin folder alone, so a test decides what commands
 // exist (a fake codex) and no real one can be started. env: more variables for
 // the server.
-async function launch({ seed, files = [], onlyBin = false, env = {} } = {}) {
+async function launch({ seed, files = [], onlyBin = false, env = {} }: RespHarnessOptions = {}): Promise<RespHarness> {
   const fixtureDir = await realpath(appFolder("facilitator-resp-"));
   const binDir = path.join(fixtureDir, "fakebin");
   await mkdir(binDir, { recursive: true });
@@ -105,7 +105,7 @@ async function launch({ seed, files = [], onlyBin = false, env = {} } = {}) {
   // targets without activation calls. With no env var it launches a
   // private headless Chrome exactly as before, so CI and reviewers run unchanged.
   const cdpEndpoint = (process.env.FACILITATOR_CDP_ENDPOINT || "").replace(/\/$/, "");
-  let browser, browserConn = null;
+  let browser: RespHarnessBrowser, browserConn: import("puppeteer-core").Connection | null | undefined = null;
   if (cdpEndpoint) {
     const info = await (await fetch(cdpEndpoint + "/json/version")).json();
     browser = await puppeteer.connect({
@@ -121,21 +121,21 @@ async function launch({ seed, files = [], onlyBin = false, env = {} } = {}) {
   // instant it exists, so a failure mid-openBoard and stop() can both close ONLY
   // our own targets and never the shared browser, its default context, or an
   // unknown tab.
-  const ownedTargets = new Set();
+  const ownedTargets = new Set<string>();
 
-  async function post(route, body) {
+  async function post(route: string, body?: string) {
     const response = await fetch(origin + route, { method: "POST", body });
     const result = await response.json();
     if (response.status !== 200)
       throw new Error(`${route}: ${response.status} ${JSON.stringify(result)}`);
     return result;
   }
-  async function makeProject(name) {
+  async function makeProject(name: string) {
     const dir = path.join(fixtureDir, "projects", name);
     await mkdir(dir, { recursive: true });
     return (await post("/project?name=" + encodeURIComponent(name), dir)).id;
   }
-  const seedStorage = entries => { for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value); };
+  const seedStorage: (entries: Record<string, string>) => void = entries => { for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value); };
   // Connect-mode init, injected once as an on-new-document script. It seeds the
   // fixture origin ONE time (a sessionStorage flag survives reloads, so reload
   // and persistence tests keep their state instead of being wiped every
@@ -145,7 +145,7 @@ async function launch({ seed, files = [], onlyBin = false, env = {} } = {}) {
   // touches this fixture's own ephemeral origin, never profile-wide data. The
   // board itself never calls requestFullscreen, so blocking it changes no
   // production behavior; it only stops a stray test from driving OS fullscreen.
-  function connectInit(entries, fixtureOrigin) {
+  function connectInit(entries: Record<string, string> | null, fixtureOrigin: string) {
     try {
       if (window === window.top && location.origin === fixtureOrigin &&
           !sessionStorage.getItem("__fx_seeded")) {
@@ -182,8 +182,8 @@ async function launch({ seed, files = [], onlyBin = false, env = {} } = {}) {
 
   // prep is an optional evaluateOnNewDocument function run before navigation (for
   // example to install a controllable matchMedia). Existing callers omit it.
-  async function openBoard(storage, viewport, prep) {
-    let context, page, ctxWrap;
+  async function openBoard(storage: Record<string, string> | null, viewport?: import("puppeteer-core").Viewport, prep?: () => unknown) {
+    let context: import("puppeteer-core").BrowserContext, page: import("puppeteer-core").Page, ctxWrap: RespHarnessBoard["context"];
     await clearBoardSettings();
     if (browserConn) {
       // Connect mode (shared background Chrome). Create the test page as a
@@ -194,13 +194,13 @@ async function launch({ seed, files = [], onlyBin = false, env = {} } = {}) {
       // only by the unique ephemeral origin plus the one-time seed above; two
       // boards opened at the SAME origin at the same time would share storage, so
       // callers that need independent storage use separate fixtures.
-      let resolveT, rejectT;
-      const tp = new Promise((res, rej) => { resolveT = res; rejectT = rej; });
-      let wantId = null;
-      const onC = t => { if (wantId && t._targetId === wantId) resolveT(t); };
+      let resolveT!: (target: RespHarnessTarget) => void, rejectT!: (error: Error) => void;
+      const tp = new Promise<RespHarnessTarget>((res, rej) => { resolveT = res; rejectT = rej; });
+      let wantId: string | null = null;
+      const onC: (t: RespHarnessTarget) => void = t => { if (wantId && t._targetId === wantId) resolveT(t); };
       browser.on("targetcreated", onC);
       const to = setTimeout(() => rejectT(new Error("target-create timeout")), 15000);
-      let ownedId = null;
+      let ownedId: string | null = null;
       try {
         const created = await browserConn.send("Target.createTarget",
           { url: "about:blank", background: true });
@@ -210,13 +210,13 @@ async function launch({ seed, files = [], onlyBin = false, env = {} } = {}) {
         const already = browser.targets().find(t => t._targetId === ownedId);
         if (already) resolveT(already);
         const target = await tp;
-        page = await target.page();
+        page = await target.page() as import("puppeteer-core").Page;
         if (prep) await page.evaluateOnNewDocument(prep);
         await page.evaluateOnNewDocument(connectInit, storage || null, origin);
         await page.setViewport(viewport || { width: 1440, height: 900 });
         await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
         await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState);
-        await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")).visibility === "visible");
+        await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
       } catch (e) {
         if (ownedId) {
           try { await browserConn.send("Target.closeTarget", { targetId: ownedId }); } catch {}
@@ -238,7 +238,7 @@ async function launch({ seed, files = [], onlyBin = false, env = {} } = {}) {
       await page.setViewport(viewport || { width: 1440, height: 900 });
       await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState);
-      await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")).visibility === "visible");
+      await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
       ctxWrap = context;
     }
     await page.waitForFunction(() => !globalThis.boardSettings || !boardSettings.busy);
@@ -263,4 +263,5 @@ async function launch({ seed, files = [], onlyBin = false, env = {} } = {}) {
   return { origin, browser, fixtureDir, binDir, output: () => output, post, makeProject, openBoard, stop };
 }
 
-module.exports = { launch };
+module.exports = { launch } satisfies Api;
+export type Api = { launch: typeof launch };

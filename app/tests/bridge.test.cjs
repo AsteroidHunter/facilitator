@@ -11,7 +11,7 @@ const {
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const run = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");

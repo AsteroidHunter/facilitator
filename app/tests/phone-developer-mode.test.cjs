@@ -5,7 +5,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
-const { fixture } = require("./phone-history-fixture.cjs");
+const { fixture } = require("./phone-history-fixture.cts");
 const html = readFileSync(process.env.PHONE_DEVELOPER_SOURCE || path.join(__dirname, "..", "m.html"), "utf8");
 const logic = readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8");
 const between = (text, first, last) => {

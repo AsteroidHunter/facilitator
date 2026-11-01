@@ -10,7 +10,7 @@ const { createServer, request: httpRequest } = require("node:http");
 const { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "data", ".venv", "bin", "python3");
@@ -62,7 +62,7 @@ async function startServer(config) {
   await mkdir(dir, { recursive: true });
   const port = await freePort();
   await writeFile(path.join(dir, "server.py"), serverSource);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
   await copyFile(path.join(ROOT, "index.html"), path.join(dir, "index.html"));
   if (config !== undefined) {
     await writeFile(path.join(dataOf(dir), "run.config.json"), JSON.stringify(config));

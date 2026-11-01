@@ -18,7 +18,7 @@ const vm = require("node:vm");
 const { mkdtemp, readFile, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { boardState, startBoard } = require("./phone-board-fixture.cjs");
+const { boardState, startBoard } = require("./phone-board-fixture.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 let outer, board, html, logic;

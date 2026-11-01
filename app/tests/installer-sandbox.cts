@@ -2,12 +2,12 @@
 // with fake claude, codex, mdfind, open, uv and brew on PATH. PATH holds the
 // fakes, then /usr/bin and /bin only, so no real Chrome lookup, uv, brew, node or
 // download can be reached. Every fake that is called writes a line to calls.log.
-const { execFile } = require("node:child_process");
-const crypto = require("node:crypto");
-const fs = require("node:fs/promises");
-const os = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const crypto: typeof import("node:crypto") = require("node:crypto");
+const fs: typeof import("node:fs/promises") = require("node:fs/promises");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
 
 const exec = promisify(execFile);
 const root = path.resolve(__dirname, "..");
@@ -60,7 +60,7 @@ async function pythonPath() {
   return goodPython;
 }
 
-async function script(file, text) {
+async function script(file: string, text: string) {
   await fs.writeFile(file, text);
   await fs.chmod(file, 0o755);
 }
@@ -86,7 +86,7 @@ async function script(file, text) {
 // a few lines and then exit with an error. brew: true puts a fake Homebrew on
 // PATH that would install uv, so a test can show it is never asked.
 async function sandbox({ agents = ["claude"], chrome = "spotlight", python = "system", uv = "present",
-  venvPython = "3.14.0", uvVersion = "0.11.18", node = false, hang = "", fail = "", brew = false } = {}) {
+  venvPython = "3.14.0", uvVersion = "0.11.18", node = false, hang = "", fail = "", brew = false }: InstallerSandboxOptions = {}): Promise<InstallerSandbox> {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "facilitator-installer-")));
   const home = path.join(dir, "home");
   const repo = path.join(dir, "repo");
@@ -202,7 +202,7 @@ if [ -n "$out" ]; then cat "${path.join(dir, "served-installer.sh")}" > "$out"; 
     for (const [file, line, pin] of [
       [path.join("app", "facilitator"), /^UV_INSTALL_SHA256 = "[0-9a-f]{64}"$/m, `UV_INSTALL_SHA256 = "${sum}"`],
       ["install.sh", /^UV_INSTALL_SHA256='[0-9a-f]{64}'$/m, `UV_INSTALL_SHA256='${sum}'`],
-    ]) {
+    ] satisfies [string, RegExp, string][]) {
       const text = await fs.readFile(path.join(repo, file), "utf8");
       if (line.test(text)) await fs.writeFile(path.join(repo, file), text.replace(line, pin));
     }
@@ -244,4 +244,5 @@ if [ -n "$out" ]; then cat "${path.join(dir, "served-installer.sh")}" > "$out"; 
   };
 }
 
-module.exports = { sandbox, root };
+module.exports = { sandbox, root } satisfies Api;
+export type Api = { sandbox: typeof sandbox; root: typeof root };

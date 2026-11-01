@@ -11,7 +11,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
-const { copyBridgeFiles, dataOf, freePortPair, stubWindow, windowOpens } = require('./fixture-auth.cjs');
+const { copyBridgeFiles, dataOf, freePortPair, stubWindow, windowOpens } = require('./fixture-auth.cts');
 
 const exec = promisify(execFile);
 // what a ready inspect answers on the Mac: the lane, its port and runbook, and

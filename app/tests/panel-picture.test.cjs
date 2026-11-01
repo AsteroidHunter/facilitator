@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 const { mkdir, symlink, writeFile } = require("node:fs/promises");
 const path = require("node:path");
-const { startBoard } = require("./board-fixture.cjs");
+const { startBoard } = require("./board-fixture.cts");
 
 let board, folder;
 

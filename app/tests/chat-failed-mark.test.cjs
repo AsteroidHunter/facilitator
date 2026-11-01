@@ -7,7 +7,7 @@ const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -27,7 +27,7 @@ before(async () => {
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.notEqual(source, patched);
   await writeFile(path.join(app, "server.py"), patched);
-  require("./fixture-auth.cjs").copyBridgeFiles(app);
+  require("./fixture-auth.cts").copyBridgeFiles(app);
   for (const name of ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "cm-markdown.js",
     "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js", "card-tokens.css"])
     await copyFile(path.join(ROOT, name), path.join(app, name));

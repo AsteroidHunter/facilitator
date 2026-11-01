@@ -6,7 +6,7 @@ const { createServer, request: httpRequest } = require("node:http");
 const { appendFile, copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -100,7 +100,7 @@ before(async () => {
   const patched = ported.replace("TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");
   assert.notEqual(patched, ported, "test server typing hold was not patched");
   await writeFile(path.join(fixtureDir, "server.py"), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await copyFile(path.join(ROOT, "card-markdown.js"), path.join(fixtureDir, "card-markdown.js"));
   await copyFile(path.join(ROOT, "card-tokens.css"), path.join(fixtureDir, "card-tokens.css"));
   await copyFile(path.join(ROOT, "card-logic.js"), path.join(fixtureDir, "card-logic.js"));

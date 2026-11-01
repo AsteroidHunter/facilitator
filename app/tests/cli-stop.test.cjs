@@ -24,7 +24,7 @@ const { access } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
-const { dataOf } = require("./fixture-auth.cjs");
+const { dataOf } = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -1160,7 +1160,7 @@ async function buildLive(ignoreTerm) {
       + "        signal.signal(stopper, stopping)\n    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n");
   }
   await writeFile(live.server, source);
-  require("./fixture-auth.cjs").copyBridgeFiles(board);
+  require("./fixture-auth.cts").copyBridgeFiles(board);
   await writeFile(path.join(dataOf(board), "run.config.json"), JSON.stringify({ port: live.port, lanes: [] }));
   await writeFile(path.join(dataOf(board), "seed.json"), JSON.stringify({
     title: "cli stop fixture",

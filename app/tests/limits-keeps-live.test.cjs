@@ -9,7 +9,7 @@ const { after, test } = require("node:test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { installCodex, codexReply, windowOf, logLine, py, serve } = require("./limits-fixture.cjs");
+const { installCodex, codexReply, windowOf, logLine, py, serve } = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;      // the year 2100
 const DAY = 86400;

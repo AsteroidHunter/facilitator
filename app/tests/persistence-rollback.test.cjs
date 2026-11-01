@@ -13,7 +13,7 @@ const { once } = require("node:events");
 const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
 const { homedir, tmpdir } = require("node:os");
 const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const ACK_GRACE_S = 1.0;   // ACK_GRACE in this fixture
@@ -121,7 +121,7 @@ before(async () => {
   binDir = path.join(outer, "bin");
   await mkdir(app);
   await mkdir(binDir);
-  port = await require("./fixture-auth.cjs").freePortPair();
+  port = await require("./fixture-auth.cts").freePortPair();
   origin = `http://127.0.0.1:${port}`;
   bridgeOrigin = `http://127.0.0.1:${port + 1}`;
   let source = await readFile(path.join(ROOT, "server.py"), "utf8");
@@ -157,7 +157,7 @@ before(async () => {
     '                raise RuntimeError("cannot start new thread")\n' +
     '            threading.Thread(target=_push_turn, args=(bid,), daemon=True).start()');
   await writeFile(path.join(app, "server.py"), source);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "rollback fixture",
     items: [

@@ -1,6 +1,19 @@
 // Capture, target and bubble dispatch only. No browser or server.
 class Node {
-  constructor(parent, kind = "body") {
+  declare parent: Node | null;
+  declare kind: string;
+  declare listeners: PageEventModelListener[];
+  declare isContentEditable: boolean;
+  declare blurs: number;
+  declare idl?: (e: PageEventModelEvent) => void;
+  declare keyHandler?: (e: PageEventModelEvent) => void;
+  declare body?: Node;
+  declare activeElement?: Node;
+  declare textContent?: string;
+  declare scrollLeft?: number;
+  declare getElementById?: (id: string) => Node;
+  declare querySelector?: (selector: string) => unknown;
+  constructor(parent: Node | null, kind = "body") {
     this.parent = parent; this.kind = kind; this.listeners = [];
     this.isContentEditable = kind === "title";
     this.blurs = 0;
@@ -9,25 +22,25 @@ class Node {
       this.keyHandler = fn;
     } });
   }
-  addEventListener(type, fn, options = false) {
+  addEventListener(type: string, fn: (e: PageEventModelEvent) => void, options: any = false) {
     const capture = options === true || !!options.capture;
     if (!this.listeners.some(l => l.type === type && l.fn === fn && l.capture === capture))
       this.listeners.push({ type, fn, capture, passive: options.passive });
   }
-  removeEventListener(type, fn, options = false) {
+  removeEventListener(type: string, fn: (e: PageEventModelEvent) => void, options: any = false) {
     const capture = options === true || !!options.capture;
     this.listeners = this.listeners.filter(l => l.type !== type || l.fn !== fn || l.capture !== capture);
   }
   matches() { return ["input", "textarea", "textbox", "editor"].includes(this.kind); }
   closest() {
-    for (let n = this; n; n = n.parent) if (n.isContentEditable || n.matches()) return n;
+    for (let n: Node | null = this; n; n = n.parent) if (n.isContentEditable || n.matches()) return n;
     return null;
   }
   blur() { this.blurs++; }
 }
-function dispatch(target, over) {
-  const path = []; for (let n = target; n; n = n.parent) path.push(n);
-  const e = { type: "keydown", key: "s", code: "KeyS", metaKey: true, ctrlKey: false, altKey: false,
+function dispatch(target: PageEventModelTarget, over: Partial<PageEventModelEvent>) {
+  const path: PageEventModelTarget[] = []; for (let n: PageEventModelTarget | null = target; n; n = n.parent) path.push(n);
+  const e: PageEventModelEvent = { type: "keydown", key: "s", code: "KeyS", metaKey: true, ctrlKey: false, altKey: false,
     shiftKey: false, repeat: false, isComposing: false, cancelable: true, bubbles: true,
     defaultPrevented: false, cancelBubble: false, immediate: false, target, ...over,
     composedPath: () => path,
@@ -35,7 +48,7 @@ function dispatch(target, over) {
     stopPropagation() { this.cancelBubble = true; },
     stopImmediatePropagation() { this.immediate = this.cancelBubble = true; },
   };
-  const invoke = (node, capture, phase) => {
+  const invoke = (node: PageEventModelTarget, capture: boolean, phase: number) => {
     e.currentTarget = node; e.eventPhase = phase;
     // A phase uses a snapshot, but removal takes effect at once. Additions on
     // a node not reached yet participate when that later phase is entered.
@@ -60,4 +73,5 @@ function dispatch(target, over) {
   return e;
 }
 
-module.exports = { Node, dispatch };
+module.exports = { Node, dispatch } satisfies Api;
+export type Api = { Node: typeof Node; dispatch: typeof dispatch };

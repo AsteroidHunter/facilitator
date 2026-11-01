@@ -28,7 +28,7 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const puppeteer = require("puppeteer-core");
-const box = require("./board-sandbox.cjs");
+const box = require("./board-sandbox.cts");
 
 const execFileAsync = promisify(execFile);
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";

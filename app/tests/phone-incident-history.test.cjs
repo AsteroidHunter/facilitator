@@ -4,7 +4,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
 
-const { fixture } = require("./phone-history-fixture.cjs");
+const { fixture } = require("./phone-history-fixture.cts");
 const OP = "12345678-1234-4234-8234-123456789abc";
 const latest = f => f.calls.at(-1).reports[0];
 const plain = v => JSON.parse(JSON.stringify(v));

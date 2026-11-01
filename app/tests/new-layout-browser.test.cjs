@@ -12,7 +12,7 @@ const { readFileSync, mkdtempSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const puppeteer = require("puppeteer-core");
-const { startBoard } = require("./board-fixture.cjs");
+const { startBoard } = require("./board-fixture.cts");
 const { isSetting } = require("../board-settings.js");
 
 const ROOT = path.resolve(__dirname, "..");

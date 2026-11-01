@@ -17,8 +17,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
-const { startBoard, ROOT } = require("./board-fixture.cjs");
-const { noProfile } = require("./fixture-auth.cjs");
+const { startBoard, ROOT } = require("./board-fixture.cts");
+const { noProfile } = require("./fixture-auth.cts");
 
 const ONBOARDING = fs.readFileSync(path.join(ROOT, "onboarding.html"), "utf8");
 const MAC = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");

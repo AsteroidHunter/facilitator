@@ -317,7 +317,7 @@ before(async () => {
   assert.match(patched, /TAILSCALE_APP = "\/facilitator-test\/no-tailscale-app"/,
     "the fixture could fall through to the real Mac app");
   await writeFile(path.join(fixtureDir, "server.py"), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({ title: "push test", items: [] }));
   await installFakeTailscale();
   await setTailscale(CONNECTED, {});
@@ -347,7 +347,7 @@ before(async () => {
   await new Promise(resolve => pushService.listen(0, "127.0.0.1", resolve));
   pushOrigin = `http://127.0.0.1:${pushService.address().port}`;
 
-  port = await require('./fixture-auth.cjs').freePortPair();
+  port = await require('./fixture-auth.cts').freePortPair();
   origin = `http://127.0.0.1:${port}`;
   bridgeOrigin = `http://127.0.0.1:${port + 1}`;
   execFileSync(pythonExecutable, ["-c", "import bridge_auth; bridge_auth.set_password('FixturePush7!')"],
@@ -709,7 +709,7 @@ test("a bridge drop between subscriptions stops the batch and keeps earlier resu
 // This is what shows, when a switch turns itself off, which link went and when.
 
 const { createHash } = require("node:crypto");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 const recOf = endpoint => createHash("sha256").update(endpoint).digest("hex").slice(0, 8);
 
 async function linesOfKind(kind, count, match = () => true, ms = 3000) {

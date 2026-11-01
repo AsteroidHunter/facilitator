@@ -17,9 +17,9 @@ const SOURCE = new URL("../card-logic.js", import.meta.url);
 const flushReal = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); };
 
 // ---- the clock ---------------------------------------------------------------
-export function makeClock(start = 1_760_000_000_000){
+export function makeClock(start = 1_760_000_000_000): SnoozeFixtureClock{
   let ms = start, seq = 0;
-  const timers = new Map();
+  const timers = new Map<number, SnoozeFixtureTimer>();
   return {
     get ms(){ return ms; },
     get sec(){ return ms / 1000; },
@@ -48,10 +48,10 @@ export function makeClock(start = 1_760_000_000_000){
 
 // ---- the small DOM -----------------------------------------------------------
 export function newEl(){
-  const classes = new Set();
+  const classes = new Set<string>();
   let own = "";
   const el = {
-    dataset: {}, children: [], parentNode: null,
+    dataset: {}, children: [] as SnoozeFixtureElement[], parentNode: null,
     classList: {
       add(...c){ for (const x of c) classes.add(x); },
       remove(...c){ for (const x of c) classes.delete(x); },
@@ -65,7 +65,7 @@ export function newEl(){
     appendChild(n){ el.children.push(n); n.parentNode = el; return n; },
     setAttribute(){}, removeAttribute(){}, addEventListener(){},
     querySelector(){ return null; },
-  };
+  } as SnoozeFixtureElement;
   // the DOM's own rule about text, and the one a note node depends on: writing
   // text to a node throws away the children it was holding, and those children
   // are detached from it. A fixture that leaves that out cannot see a page
@@ -95,10 +95,10 @@ function makeDocument(){
   };
 }
 
-function makeStorage(){
-  const map = new Map();
+function makeStorage(): SnoozeFixtureStorage{
+  const map = new Map<string, string>();
   return {
-    getItem: k => (map.has(k) ? map.get(k) : null),
+    getItem: k => (map.has(k) ? map.get(k)! : null),
     setItem: (k, v) => map.set(k, String(v)),
     removeItem: k => map.delete(k),
   };
@@ -107,7 +107,7 @@ function makeStorage(){
 // ---- the invented board ------------------------------------------------------
 // _shown's shape, enough of it for colour and place: the two flags first, then
 // the queue, then whose turn it is
-function shownState(b){
+function shownState(b: SnoozeFixtureCardFields){
   if (b.done) return "done";
   if (b.parked) return "parked";
   if (b.pending.length) return "queued";
@@ -115,7 +115,7 @@ function shownState(b){
   return b.ball === "you" ? "yours" : "queued";
 }
 
-export function makeBoard(clock, cards){
+export function makeBoard(clock: SnoozeFixtureClock, cards?: SnoozeFixtureCardSeed[]){
   const boxes = (cards || [
     { id: "1", title: "first card", owner: "facilitator", ball: "you", replies: 1, agentTs: clock.sec - 300 },
     { id: "2", title: "second card", owner: "facilitator", ball: "you", replies: 1, agentTs: clock.sec - 600 },
@@ -124,7 +124,7 @@ export function makeBoard(clock, cards){
     pending: [], ball: "you", ...c,
   })).map(c => ({ ...c, state: shownState(c) }));
 
-  const board = {
+  const board: SnoozeFixtureBoardBuilding = {
     rev: 1,
     boxes,
     log: [],                       // every request as it was made
@@ -147,7 +147,7 @@ export function makeBoard(clock, cards){
     // a message queued straight onto the board, the way a send that reached it
     // before a snooze did would be
     send(id, text){
-      const b = board.box(id);
+      const b = board.box(id)!;
       b.pending.push({ text, ts: clock.sec });
       b.parked = false; b.ball = "me"; b.ts = clock.sec;
       b.state = shownState(b);
@@ -165,7 +165,7 @@ export function makeBoard(clock, cards){
     },
   };
 
-  const once = (rule, path) => {
+  const once = <R extends SnoozeFixtureRule>(rule: R | null, path: string) => {
     if (!rule || rule.path !== path) return null;
     if (rule.times != null){
       if (rule.times <= 0) return null;
@@ -173,19 +173,19 @@ export function makeBoard(clock, cards){
     }
     return rule;
   };
-  const nextDelay = path => {
+  const nextDelay: (path: string) => number = path => {
     const queued = board.delayQueue[path];
-    if (Array.isArray(queued) && queued.length) return queued.shift();
+    if (Array.isArray(queued) && queued.length) return queued.shift()!;
     return board.delays[path] || 0;
   };
-  const takeAnswer = path => {
+  const takeAnswer: (path: string) => SnoozeFixtureAnswer | null = path => {
     const at = board.answers.findIndex(a => a.path === path);
     return at < 0 ? null : board.answers.splice(at, 1)[0];
   };
 
   // the park handler as the patched server writes it: the page's own command
   // order first, then the later-message protection, then the value
-  function park(params){
+  function park(params: Record<string, string>): SnoozeFixtureRouteAnswer{
     const box = board.box(params.box);
     if (!box) return [400, { error: "bad box" }];
     const want = (params.v ?? "1") === "1";
@@ -213,7 +213,7 @@ export function makeBoard(clock, cards){
     return [200, { ok: true, parked: box.parked, done: box.done, rev: board.rev }];
   }
 
-  const phoneBox = b => ({
+  const phoneBox: (b: SnoozeFixtureCard) => Record<string, unknown> = b => ({
     id: b.id, bucket: b.bucket, title: b.title, replyFull: "", done: b.done, replies: b.replies,
     olderReplies: 0, ball: b.ball, parked: b.parked, ts: b.ts, owner: b.owner,
     pending: b.pending.length, pendingTexts: b.pending.map(m => m.text),
@@ -221,9 +221,9 @@ export function makeBoard(clock, cards){
     writing: false, bg: false, state: b.state,
   });
 
-  function phoneState(params){
+  function phoneState(params: Record<string, string>): SnoozeFixtureRouteAnswer{
     const since = params.since === "" || params.since == null ? null : Number(params.since);
-    const out = { rev: board.rev, changed: since === null || since !== board.rev, live: { agents: {} } };
+    const out: Record<string, unknown> = { rev: board.rev, changed: since === null || since !== board.rev, live: { agents: {} } };
     if (board.carryNow) out.now = clock.sec;
     if (out.changed) Object.assign(out, {
       title: "facilitator", tabs: { order: [], closed: [] }, pwds: { facilitator: "/lane/facilitator" },
@@ -232,8 +232,8 @@ export function makeBoard(clock, cards){
     return [200, out];
   }
 
-  function uiState(){
-    const out = {
+  function uiState(): SnoozeFixtureRouteAnswer{
+    const out: Record<string, unknown> = {
       boxes: board.boxes.map(b => ({ ...phoneBox(b), reply: "", replyShort: "", context: "" })),
       rev: board.rev, pwds: { facilitator: "/lane/facilitator" }, projects: [],
       tabs: { order: [], closed: [] }, title: "facilitator", agents: {},
@@ -242,7 +242,7 @@ export function makeBoard(clock, cards){
     return [200, out];
   }
 
-  function route(path, params, body){
+  function route(path: string, params: Record<string, string>, body: unknown): SnoozeFixtureRouteAnswer{
     if (path === "/park" || path === "/done") return park(params);
     if (path === "/m/state") return phoneState(params);
     if (path === "/state") return uiState();
@@ -254,7 +254,7 @@ export function makeBoard(clock, cards){
   // since that is what a server builds and a slow link merely delays; a command
   // is applied at the far end of its delay, since that is where it arrives. A
   // message can therefore reach the board while a snooze is still travelling
-  const reading = path => path === "/m/state" || path === "/state";
+  const reading: (path: string) => boolean = path => path === "/m/state" || path === "/state";
 
   // The one thing this fixture must be honest about: ARRIVAL AND THE CALLER'S
   // PROMISE ARE TWO DIFFERENT EVENTS. A deadline or a network failure ends the
@@ -265,7 +265,7 @@ export function makeBoard(clock, cards){
   board.fetch = (url, init = {}) => {
     const [path, qs] = String(url).split("?");
     const params = Object.fromEntries(new URLSearchParams(qs || ""));
-    const entry = { path, params, method: init.method || "GET", at: clock.ms,
+    const entry: SnoozeFixtureRequest = { path, params, method: init.method || "GET", at: clock.ms,
                     delivered: null, answer: null, status: 0 };
     board.log.push(entry);
     const lost = once(board.drop, path);     // never arrives
@@ -279,7 +279,7 @@ export function makeBoard(clock, cards){
         entry.delivered = clock.ms;
         const refused = once(board.refuse, path);
         const override = takeAnswer(path);
-        let status, answer;
+        let status: number, answer: unknown;
         if (refused){
           status = refused.status; answer = { error: "refused" };
         } else if (override && override.apply === false){
@@ -310,12 +310,12 @@ export function makeBoard(clock, cards){
     });
   };
 
-  return board;
+  return board as SnoozeFixtureBoard;
 }
 
 // ---- the shared helper, loaded the way a page loads it ------------------------
-export function loadLogic({ clock, board }){
-  const sandbox = {
+export function loadLogic({ clock, board }: { clock: SnoozeFixtureClock; board: SnoozeFixtureBoard }){
+  const sandbox: SnoozeFixtureSandbox = {
     console,
     document: makeDocument(),
     localStorage: makeStorage(),
@@ -324,29 +324,29 @@ export function loadLogic({ clock, board }){
     clearTimeout: id => clock.clearTimeout(id),
     setInterval: () => 0,
     clearInterval: () => {},
-    Date: class extends Date { static now(){ return clock.ms; } },
+    Date: class extends Date { static override now(){ return clock.ms; } },
     AbortSignal: { timeout: ms => ({ deadlineAt: clock.ms + ms }) },
     CardMarkdown: { render: t => String(t || "") },
     // what a page declares for itself
     els: {}, lastState: null, selectedId: null, activeOwner: "facilitator", lastSel: {},
     poll(){}, select(){}, growPend(){}, apply(){}, reportProblem: null,
   };
-  const ctx = createContext(sandbox);
+  const ctx = createContext(sandbox) as SnoozeFixtureContext;
   runInContext(readFileSync(SOURCE, "utf8"), ctx, { filename: "card-logic.js" });
   return ctx;
 }
 
-export function heldTaps(ctx){ return runInContext("Object.keys(flagHolds)", ctx); }
+export function heldTaps(ctx: SnoozeFixtureContext): string[]{ return runInContext("Object.keys(flagHolds)", ctx); }
 
 // ---- the phone page ----------------------------------------------------------
 // m.html's own pass over a reading, with the two lines this change touches:
 // holdFlags before anything is drawn, and the note the poll may not clear
-export function makePhone(ctx, board, clock){
-  const page = { list: [], view: "todo", problems: [], lastRev: null, reads: 0, fails: 0 };
+export function makePhone(ctx: SnoozeFixtureContext, board: SnoozeFixtureBoard, clock: SnoozeFixtureClock){
+  const page: SnoozeFixturePhonePageBuilding = { list: [], view: "todo", problems: [], lastRev: null, reads: 0, fails: 0 };
 
-  const makeBox = id => (ctx.els[id] = { box: newEl(), meta: newEl(), reply: newEl(), titleEl: newEl() });
+  const makeBox: (id: string) => SnoozeFixturePhoneCard = id => (ctx.els[id] = { box: newEl(), meta: newEl(), reply: newEl(), titleEl: newEl() });
 
-  function apply(state){
+  function apply(state: SnoozeFixtureReading){
     for (const id of Object.keys(ctx.els))
       if (!state.boxes.some(b => b.id === id)) delete ctx.els[id];
     for (const b of state.boxes){
@@ -361,7 +361,7 @@ export function makePhone(ctx, board, clock){
     page.list = ctx.viewPool(state).map(b => b.id);
   }
 
-  let run = null, again = false;
+  let run: Promise<void> | null = null, again = false;
   function poll(){
     if (run){ again = true; return run.then(() => run || null); }
     run = read().finally(() => { run = null; if (again){ again = false; poll(); } });
@@ -411,14 +411,14 @@ export function makePhone(ctx, board, clock){
   page.setView = v => { ctx.setTicketViewOf("facilitator", v); page.view = v; if (ctx.lastState) apply(ctx.lastState); };
   page.select = id => { ctx.selectedId = id; };
   page.selected = () => ctx.selectedId;
-  return page;
+  return page as SnoozeFixturePhonePage;
 }
 
 // ---- the desktop page --------------------------------------------------------
 // index.html's pass, including the small card in the corner, which shares the
 // one els entry with the large card and reaches the same shared helper
-export function makeDesktop(ctx, board, clock){
-  const page = { sections: {}, problems: [], reads: 0, fails: 0 };
+export function makeDesktop(ctx: SnoozeFixtureContext, board: SnoozeFixtureBoard, clock: SnoozeFixtureClock){
+  const page: SnoozeFixtureDesktopPageBuilding = { sections: {}, problems: [], reads: 0, fails: 0 };
 
   // the desktop card's own shape, which is not the phone's: the note element
   // (metaNote) is a child of a box the page also keeps a name for (meta). Both
@@ -432,12 +432,12 @@ export function makeDesktop(ctx, board, clock){
     return { box, meta, metaNote, toc };
   };
 
-  const build = state => {
+  const build: (state: SnoozeFixtureReading) => void = state => {
     for (const b of state.boxes)
       if (!ctx.els[b.id]) ctx.els[b.id] = makeCard();
   };
 
-  function apply(state){
+  function apply(state: SnoozeFixtureReading){
     for (const id of Object.keys(ctx.els))
       if (!state.boxes.some(b => b.id === id)) delete ctx.els[id];
     for (const b of state.boxes){
@@ -483,11 +483,11 @@ export function makeDesktop(ctx, board, clock){
   page.note = id => (ctx.els[id] ? ctx.els[id].metaNote.textContent : "");
   page.section = id => page.sections[id];
   page.toc = id => (ctx.els[id] ? ctx.els[id].toc.className : null);
-  return page;
+  return page as SnoozeFixtureDesktopPage;
 }
 
 // ---- one page, ready to tap --------------------------------------------------
-export async function openPage(kind = "phone", cards){
+export async function openPage<K extends keyof SnoozeFixturePages = "phone">(kind: K | "phone" = "phone", cards?: SnoozeFixtureCardSeed[]): Promise<SnoozeFixtureOpened<K>>{
   const clock = makeClock();
   const board = makeBoard(clock, cards);
   const ctx = loadLogic({ clock, board });
@@ -495,5 +495,5 @@ export async function openPage(kind = "phone", cards){
   const first = page.poll();
   await clock.advance(1);
   await first;
-  return { clock, board, ctx, page };
+  return { clock, board, ctx, page } as SnoozeFixtureOpened<K>;
 }

@@ -5,7 +5,7 @@
 // listener runs in a VM (hotkey-pages.cjs); no browser.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { macPage } = require("./hotkey-pages.cjs");
+const { macPage } = require("./hotkey-pages.cts");
 
 const PAGES = ["blank", "new project"];
 const CARD_KEYS = ["cmd+t", "ctrl+shift+right", "right", "ctrl+shift+up", "escape", "enter", "ctrl+shift+enter", "ctrl+enter",

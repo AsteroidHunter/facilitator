@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
-const { sandbox } = require('./installer-sandbox.cjs');
+const { sandbox } = require('./installer-sandbox.cts');
 const exec = promisify(execFile);
 const root = path.resolve(__dirname, '..');
 

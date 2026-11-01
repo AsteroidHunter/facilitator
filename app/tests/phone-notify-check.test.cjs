@@ -9,7 +9,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
-const { plain, startPage } = require("./push-record-fixture.cjs");
+const { plain, startPage } = require("./push-record-fixture.cts");
 
 const check = (reg, perm, sub, source = "start") => ({ kind: "notifycheck", source, perm, reg, sub });
 const lost = (reg, source = "start") => ({ kind: "notifylost", source, reg });

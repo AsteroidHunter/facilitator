@@ -15,12 +15,12 @@
 // every claim, so nothing else about the claim needs writing down. hb, when
 // given, is the heartbeat the card was saved with in place of a fresh one, for
 // a note whose work went quiet while the board was down.
-const fs = require("node:fs");
-const path = require("node:path");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
-function saveNotes(data, id, texts, { took = false, hb = null } = {}) {
+function saveNotes(data: string, id: string, texts: string[], { took = false, hb = null }: { took?: boolean; hb?: number | null } = {}) {
   const statePath = path.join(data, "state.json");
-  const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+  const state: SavedNotesState = JSON.parse(fs.readFileSync(statePath, "utf8"));
   const card = state.boxes.find(box => box.id === id);
   if (!card) throw new Error(`no card ${id} to save a note on`);
   const start = Date.now() / 1000;
@@ -55,9 +55,9 @@ function saveNotes(data, id, texts, { took = false, hb = null } = {}) {
 // its last completed reply and a progress row goes into the transcript, while
 // the card's reply count, its state, its turn and its heartbeat stay as they
 // were. What the claim marked read went with the claim at the restart.
-function saveProgress(data, id, text) {
+function saveProgress(data: string, id: string, text: string) {
   const statePath = path.join(data, "state.json");
-  const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+  const state: SavedNotesState = JSON.parse(fs.readFileSync(statePath, "utf8"));
   const card = state.boxes.find(box => box.id === id);
   if (!card) throw new Error(`no card ${id} to save a progress update on`);
   const ts = Date.now() / 1000;
@@ -70,4 +70,5 @@ function saveProgress(data, id, text) {
   }) + "\n");
 }
 
-module.exports = { saveNotes, saveProgress };
+module.exports = { saveNotes, saveProgress } satisfies Api;
+export type Api = { saveNotes: typeof saveNotes; saveProgress: typeof saveProgress };

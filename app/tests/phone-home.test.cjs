@@ -18,10 +18,10 @@ const { mkdtemp, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cjs");
-const { boardState } = require("./phone-board-fixture.cjs");
-const { REST } = require("./phone-rest-geometry.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
+const { boardState } = require("./phone-board-fixture.cts");
+const { REST } = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");

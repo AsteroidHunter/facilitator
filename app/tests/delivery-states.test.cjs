@@ -14,8 +14,8 @@ const { once } = require("node:events");
 const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
-const { saveNotes } = require("./saved-notes.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
+const { saveNotes } = require("./saved-notes.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const ACK_GRACE_S = 1.5;   // ACK_GRACE in this fixture
@@ -94,7 +94,7 @@ before(async () => {
   app = path.join(outer, "app");
   await mkdir(app);
   await mkdir(path.join(outer, "logs"));
-  port = await require("./fixture-auth.cjs").freePortPair();
+  port = await require("./fixture-auth.cts").freePortPair();
   origin = `http://127.0.0.1:${port}`;
   let source = await readFile(path.join(ROOT, "server.py"), "utf8");
   source = patch(source, "PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
@@ -103,7 +103,7 @@ before(async () => {
   // so a message sent here is free to go out at once
   source = patch(source, "TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");
   await writeFile(path.join(app, "server.py"), source);
-  require("./fixture-auth.cjs").copyBridgeFiles(app);
+  require("./fixture-auth.cts").copyBridgeFiles(app);
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "delivery fixture",
     items: [

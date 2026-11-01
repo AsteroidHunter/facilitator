@@ -25,7 +25,7 @@ const { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } = require
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PASS = "LaunchFixture7!";
@@ -109,7 +109,7 @@ before(async () => {
     "the fixture could fall through to the real Tailscale app");
   source = patched;
   await writeFile(path.join(app, "server.py"), source);
-  require("./fixture-auth.cjs").copyBridgeFiles(app);
+  require("./fixture-auth.cts").copyBridgeFiles(app);
   for (const name of COPIED) await copyFile(path.join(ROOT, name), path.join(app, name));
   await cp(path.join(ROOT, "assets"), path.join(app, "assets"), { recursive: true });
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
@@ -121,7 +121,7 @@ before(async () => {
     execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
   execFileSync(python, ["-c", `import bridge_auth; bridge_auth.set_password(${JSON.stringify(PASS)})`],
     { cwd: app });
-  port = await require("./fixture-auth.cjs").freePortPair();
+  port = await require("./fixture-auth.cts").freePortPair();
   child = spawn(python, [path.join(app, "server.py")], {
     cwd: app,
     env: { ...process.env, PATH: bin + path.delimiter + "/usr/bin:/bin",

@@ -8,7 +8,7 @@ const { after, before, test } = require("node:test");
 const { readFile, readdir, stat } = require("node:fs/promises");
 const fs = require("node:fs");
 const path = require("node:path");
-const { ROOT, startBoard } = require("./board-fixture.cjs");
+const { ROOT, startBoard } = require("./board-fixture.cts");
 
 let board;
 

@@ -5,7 +5,7 @@
 // the fit's internal numbers.
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 
 let fx;
 const DESIGN_CONTENT_BOTTOM = 789;   // the default board's real foot, in design px

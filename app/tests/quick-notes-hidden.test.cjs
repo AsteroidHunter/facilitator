@@ -11,9 +11,9 @@ const { spawn } = require("node:child_process");
 const { copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { launch } = require("./resp-harness.cjs");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { launch } = require("./resp-harness.cts");
+const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";

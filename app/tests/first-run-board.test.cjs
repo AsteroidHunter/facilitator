@@ -10,7 +10,7 @@ const { createServer } = require("node:http");
 const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { dataOf } = require("./fixture-auth.cjs");
+const { dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -41,11 +41,11 @@ async function api(origin, route, options = {}) {
 async function startServer({ config, seed, state } = {}) {
   const dir = path.join(baseDir, "srv-" + (++seq), "app");
   await mkdir(dir, { recursive: true });
-  const port = await require('./fixture-auth.cjs').freePortPair();
+  const port = await require('./fixture-auth.cts').freePortPair();
   const patched = serverSource.replace(
     "PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   await writeFile(path.join(dir, "server.py"), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
   if (config !== undefined) {
     const withDirs = {
       ...config,

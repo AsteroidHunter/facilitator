@@ -18,7 +18,7 @@
 // headless Chrome. Both avoid taking focus.
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 
 const W = 1512, H_WIN = 744, H_MID = 820, H_FULL = 949;
 const sleep = ms => new Promise(r => setTimeout(r, ms));

@@ -14,8 +14,8 @@ const { once } = require("node:events");
 const { appendFile, copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));

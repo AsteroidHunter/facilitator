@@ -8,8 +8,8 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
-const { launch } = require("./resp-harness.cjs");
-const { installCodex, codexReply, windowOf } = require("./limits-fixture.cjs");
+const { launch } = require("./resp-harness.cts");
+const { installCodex, codexReply, windowOf } = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;
 const MAC = { width: 1512, height: 982 };

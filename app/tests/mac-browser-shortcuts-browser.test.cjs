@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const { before, after, test } = require("node:test");
 const puppeteer = require("puppeteer-core");
-const { startBoard } = require("./board-fixture.cjs");
+const { startBoard } = require("./board-fixture.cts");
 let browser, session, board, id;
 const targets = new Set();
 before(async () => {

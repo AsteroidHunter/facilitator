@@ -10,7 +10,7 @@ const { createServer } = require("node:http");
 const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PROJECT = "orchard";    // a project lane, given by run.config.json and a saved card
@@ -59,7 +59,7 @@ before(async () => {
   const patched = ported.replace("TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");
   assert.notEqual(patched, ported, "test server typing hold was not patched");
   await writeFile(path.join(serverDir, "server.py"), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(serverDir, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(serverDir, "server.py")));
   await writeFile(path.join(dataOf(serverDir), "run.config.json"), JSON.stringify({
     lanes: [
       { owner: "facilitator", dir: serverDir },

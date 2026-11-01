@@ -2060,7 +2060,7 @@ test("both pages load the box's script, and the board keeps the box out of the r
   assert.ok(!fit.includes("magicbox") && !regions.includes("magicbox"));
   assert.match(html, /MagicBox\.place\(/);
   assert.match(read("server.py"), /Route\("\/magic-box\.js", _static\("magic-box\.js"/);
-  assert.match(read("tests/fixture-auth.cjs"), /'magic-box\.js'/);
+  assert.match(read("tests/fixture-auth.cts"), /'magic-box\.js'/);
 });
 
 test("people and agents know it as the magic box: the pages' labels, the command, its help, the runbook and the skill", () => {

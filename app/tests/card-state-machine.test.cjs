@@ -6,8 +6,8 @@ const { createServer } = require("node:http");
 const { mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
-const { saveNotes } = require("./saved-notes.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
+const { saveNotes } = require("./saved-notes.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const REFUSAL = "notes were removed; send progress as a normal /reply under /working";
@@ -98,7 +98,7 @@ before(async () => {
   const patched = ported.replace("TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");
   assert.notEqual(patched, ported, "test server typing hold was not patched");
   await writeFile(path.join(fixtureDir, "server.py"), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "state test",
     items: [{ id: "m1", bucket: "meta", title: "State test", owner: "facilitator" }],

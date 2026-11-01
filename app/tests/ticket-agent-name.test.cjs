@@ -15,8 +15,8 @@ const { promisify } = require("node:util");
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
-const { freePortPair } = require("./fixture-auth.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { freePortPair } = require("./fixture-auth.cts");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 let child, fixtureDir, origin, port;
 const settle = (ms = 25) => new Promise(r => setTimeout(r, ms));
@@ -84,7 +84,7 @@ before(async () => {
   src = src.replace("TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");
   assert.ok(src.includes("TYPING_HOLD = 0.0"), "typing hold anchor");
   await writeFile(path.join(fixtureDir, "server.py"), src);
-  require(path.join(ROOT, "tests", "fixture-auth.cjs")).copyBridgeFiles(fixtureDir);
+  require(path.join(ROOT, "tests", "fixture-auth.cts")).copyBridgeFiles(fixtureDir);
   await copyFile(path.join(ROOT, "m-manifest.json"), path.join(fixtureDir, "m-manifest.json"));
   await copyFile(path.join(ROOT, "agent_names.py"), path.join(fixtureDir, "agent_names.py"));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({

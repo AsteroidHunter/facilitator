@@ -360,7 +360,7 @@ test("the server writes a line report to the dated client log and refuses an old
   await w.clock.to(310000); w.hide();
   const reports = await w.reports();
   assert.equal(reports.length, 2);
-  const { appFolder, copyBridgeFiles } = require("./fixture-auth.cjs");
+  const { appFolder, copyBridgeFiles } = require("./fixture-auth.cts");
   const dir = appFolder("facilitator-line-reports-");
   try {
     await copyFile(path.join(ROOT, "server.py"), path.join(dir, "server.py"));

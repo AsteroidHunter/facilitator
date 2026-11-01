@@ -6,7 +6,7 @@
 // and can never get in the way of the tap.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { plain, fakeIndexedDB, loadWorker } = require("./push-record-fixture.cjs");
+const { plain, fakeIndexedDB, loadWorker } = require("./push-record-fixture.cts");
 
 const TAP = /^[0-9a-f]{8}$/;
 const DEAD = [0xde, 0xad, 0xbe, 0xef];

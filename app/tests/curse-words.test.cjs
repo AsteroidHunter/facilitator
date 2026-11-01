@@ -15,7 +15,7 @@ const { execFileSync } = require("node:child_process");
 const { readFile, readdir, rename, writeFile } = require("node:fs/promises");
 const { request } = require("node:http");
 const path = require("node:path");
-const { startBoard } = require("./board-fixture.cjs");
+const { startBoard } = require("./board-fixture.cts");
 
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "curse-fixture-pass-7";

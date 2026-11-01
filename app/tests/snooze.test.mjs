@@ -18,7 +18,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openPage, heldTaps } from "./fixture.mjs";
+import { openPage, heldTaps } from "./fixture.mts";
 
 const parkCalls = board => board.asked("/park").map(e => e.params.v);
 

@@ -4,7 +4,7 @@
 // against a fake IndexedDB and a fake board; nothing here starts a server.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { OK, plain, fakeIndexedDB, loadWorker } = require("./push-record-fixture.cjs");
+const { OK, plain, fakeIndexedDB, loadWorker } = require("./push-record-fixture.cts");
 
 const WORKER = "facilitator-m-13";
 const answered = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });

@@ -2,14 +2,14 @@
 // each screen edge steps in by half of --sink of that side, and the page is
 // laid out at 1 - sink of its full size, its type included. A length the page
 // states in page pixels is therefore that many times REST of a real pixel.
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
-const SINK = parseFloat(/--sink:([\d.]+);/.exec(readFileSync(path.join(__dirname, "..", "m.html"), "utf8"))[1]);
+const SINK = parseFloat(/--sink:([\d.]+);/.exec(readFileSync(path.join(__dirname, "..", "m.html"), "utf8"))![1]);
 const REST = 1 - SINK;
 
 // the figures a test needs for a screen of this size
-function restAt(width, height) {
+function restAt(width: number, height: number) {
   const stepX = width * SINK / 2, stepY = height * SINK / 2;
   return {
     stepX, stepY,
@@ -20,4 +20,5 @@ function restAt(width, height) {
   };
 }
 
-module.exports = { SINK, REST, restAt };
+module.exports = { SINK, REST, restAt } satisfies Api;
+export type Api = { SINK: typeof SINK; REST: typeof REST; restAt: typeof restAt };

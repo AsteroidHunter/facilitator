@@ -34,9 +34,9 @@ const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
-const fixture = require("./compose-cdp-fixture.cjs");
-const M = require("./compose-walk-model.cjs");
-const W = require("./compose-walk-matrix.cjs");
+const fixture = require("./compose-cdp-fixture.cts");
+const M = require("./compose-walk-model.cts");
+const W = require("./compose-walk-matrix.cts");
 
 const { DESKTOP, PHONE, ROW, settle, card, clearLane, open, pickDesktopCard, pickPhoneCard, editorOn, until } = fixture;
 const OUT = process.env.COMPOSE_WALK_OUT || "";

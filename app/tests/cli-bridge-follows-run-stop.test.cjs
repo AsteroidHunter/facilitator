@@ -16,7 +16,7 @@ const net = require("node:net");
 const path = require("node:path");
 const { execFile, execFileSync } = require("node:child_process");
 const { promisify } = require("node:util");
-const box = require("./board-sandbox.cjs");
+const box = require("./board-sandbox.cts");
 
 const execFileAsync = promisify(execFile);
 const PASS = "correct-horse-7!";

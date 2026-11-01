@@ -8,7 +8,7 @@ const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require('
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const puppeteer = require('puppeteer-core');
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, '..');
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, '../data/.venv/bin/python3');
@@ -48,7 +48,7 @@ before(async () => {
   const patched = source.replace('PORT = 8877', "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.notEqual(patched, source);
   await writeFile(path.join(fixtureDir, 'server.py'), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, 'server.py')));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, 'server.py')));
   for (const name of COPIED) await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));
   await mkdir(path.join(fixtureDir, 'assets'));
   for (const name of await readdir(path.join(ROOT, 'assets')))

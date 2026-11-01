@@ -8,7 +8,7 @@
 // no browser.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { phonePage } = require("./hotkey-pages.cjs");
+const { phonePage } = require("./hotkey-pages.cts");
 
 const FIXED = [
   ["cmd+t", ["create"]],

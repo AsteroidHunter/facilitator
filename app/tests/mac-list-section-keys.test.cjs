@@ -5,7 +5,7 @@
 // browser, no board, no network.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { macPage, between } = require("./hotkey-pages.cjs");
+const { macPage, between } = require("./hotkey-pages.cts");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");

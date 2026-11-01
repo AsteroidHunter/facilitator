@@ -22,13 +22,13 @@
 // port by a copy of server.py with its port patched. No live board, no real
 // card, no port 8877, and none of the owner's own tabs are touched.
 "use strict";
-const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "data", ".venv", "bin", "python3");
@@ -46,17 +46,17 @@ const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json"
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
                 "index.html", "page.html", "tokens.py"];
 
-const board = { browser: null, child: null, dir: "", origin: "", session: null, made: 0 };
+const board: ComposeCdpBoard = { browser: null, child: null, dir: "", origin: "", session: null, made: 0 };
 
 function origin() { return board.origin; }
 
 function settle(ms = 130) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+  return new Promise<void>(resolve => setTimeout(resolve, ms));
 }
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as ComposeCdpProbeServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -65,20 +65,20 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(board.origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function card(title, ...replies) {
+async function card(title: string, ...replies: string[]): Promise<string> {
   const made = await api("/create?owner=facilitator", title);
   assert.equal(made.status, 200);
   for (const reply of replies) await api(`/reply?box=${made.body.id}`, reply);
   return made.body.id;
 }
 
-async function sentTexts(id) {
-  const state = await (await fetch(board.origin + "/state")).json();
+async function sentTexts(id: string) {
+  const state: BrowserFixtureBoardState = await (await fetch(board.origin + "/state")).json();
   const box = state.boxes.find(entry => entry.id === id);
   return (box && box.pendingTexts) || [];
 }
@@ -86,7 +86,7 @@ async function sentTexts(id) {
 // every card an earlier check left is put out of the doing view, so each one
 // walks only the cards it made itself
 async function clearLane() {
-  const state = await (await fetch(board.origin + "/state")).json();
+  const state: BrowserFixtureBoardState = await (await fetch(board.origin + "/state")).json();
   for (const box of state.boxes) {
     if (box.owner === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
@@ -96,15 +96,15 @@ async function clearLane() {
 
 async function start() {
   // the copy's code in app/ of a sandbox of its own, its files in data/ beside it
-  board.dir = require("./fixture-auth.cjs").appFolder("facilitator-compose-audit-");
-  const data = require("./fixture-auth.cjs").dataOf(board.dir);
+  board.dir = require("./fixture-auth.cts").appFolder("facilitator-compose-audit-");
+  const data: string = require("./fixture-auth.cts").dataOf(board.dir);
   await mkdir(path.join(board.dir, "logs"));
   const port = await freePort();
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.notEqual(patched, source, "fixture server port was not patched");
   await writeFile(path.join(board.dir, "server.py"), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(board.dir, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(board.dir, "server.py")));
   for (const name of COPIED) await copyFile(path.join(ROOT, name), path.join(board.dir, name));
   await mkdir(path.join(board.dir, "assets"));
   for (const name of await readdir(path.join(ROOT, "assets"))) {
@@ -160,7 +160,7 @@ async function start() {
 
 async function stopFixture() {
   if (!board.child || board.child.exitCode !== null || board.child.signalCode !== null) return;
-  const ended = new Promise(resolve => board.child.once("exit", resolve));
+  const ended = new Promise(resolve => board.child!.once("exit", resolve));
   board.child.kill("SIGTERM");
   const quit = await Promise.race([
     ended.then(() => true),
@@ -181,15 +181,15 @@ async function stop() {
 
 // ---- one background tab, made on the url it is going to read ----------------
 
-async function backgroundPage(url) {
-  const browser = board.browser;
-  const seen = [];
-  let stopListening = null;
-  let timer = null;
-  const found = new Promise((resolve, reject) => {
-    const onCreated = async target => {
+async function backgroundPage(url: ComposeCdpTabUrl) {
+  const browser = board.browser!;
+  const seen: string[] = [];
+  let stopListening: (() => void) | null = null;
+  let timer: NodeJS.Timeout | null = null;
+  const found = new Promise<ComposeCdpPage>((resolve, reject) => {
+    const onCreated: (target: import("puppeteer-core").Target) => Promise<void> = async target => {
       if (target.type() !== "page") return;
-      let page = null;
+      let page: import("puppeteer-core").Page | null = null;
       try { page = await target.page(); } catch (error) { return; }
       if (!page) return;
       // a target can answer with its opening url a moment after it is made, so
@@ -213,9 +213,9 @@ async function backgroundPage(url) {
     if (timer) clearTimeout(timer);
     if (stopListening) stopListening();
   };
-  let targetId = null;
+  let targetId: string | null = null;
   try {
-    ({ targetId } = await board.session.send("Target.createTarget",
+    ({ targetId } = await board.session!.send("Target.createTarget",
       { url: url.href, background: true }));
   } catch (error) {
     found.catch(() => {});
@@ -234,10 +234,10 @@ async function backgroundPage(url) {
 // A condition polled from here rather than inside the page. Both work in a
 // background target; polling from here keeps the wait independent of anything
 // the page's own clock is doing.
-async function until(page, fn, what, timeout = 30000, arg) {
+async function until<A>(page: import("puppeteer-core").Page, fn: import("puppeteer-core").EvaluateFunc<[A]>, what: string, timeout = 30000, arg?: A) {
   const deadline = Date.now() + timeout;
   for (;;) {
-    if (await page.evaluate(fn, arg)) return;
+    if (await page.evaluate(fn, arg as A)) return;
     if (Date.now() > deadline) throw new Error("waited " + timeout + "ms for " + what);
     await settle(120);
   }
@@ -246,14 +246,14 @@ async function until(page, fn, what, timeout = 30000, arg) {
 // the stand-in visual viewport the phone's keyboard is played with
 function fakeViewport() {
   const vv = new EventTarget();
-  const geom = { height: null, width: null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
+  const geom: ComposeCdpViewportGeometry = { height: null, width: null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
   Object.defineProperty(vv, "height", { get: () => geom.height ?? window.innerHeight });
   Object.defineProperty(vv, "width", { get: () => geom.width ?? window.innerWidth });
-  for (const key of ["offsetTop", "offsetLeft", "pageTop", "pageLeft", "scale"])
+  for (const key of ["offsetTop", "offsetLeft", "pageTop", "pageLeft", "scale"] as const)
     Object.defineProperty(vv, key, { get: () => geom[key] });
   Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
   window.__keyboard = {
-    set(height, offsetTop = 0, scale = 1) {
+    set(height: number, offsetTop = 0, scale = 1) {
       geom.height = height; geom.offsetTop = offsetTop; geom.scale = scale;
       vv.dispatchEvent(new Event("resize"));
       vv.dispatchEvent(new Event("scroll"));
@@ -261,12 +261,12 @@ function fakeViewport() {
   };
 }
 
-async function open(route, viewport, opts = {}) {
+async function open(route: string, viewport: import("puppeteer-core").Viewport, opts: ComposeCdpOpenOptions = {}): Promise<ComposeCdpTab> {
   const sep = route.includes("?") ? "&" : "?";
   const nonce = "cfaudit" + Date.now().toString(36) + (board.made++).toString(36);
   const url = { nonce, href: board.origin + route + sep + "cfaudit=" + nonce };
   const page = await backgroundPage(url);
-  const problems = [];
+  const problems: string[] = [];
   await page.setViewport(viewport);
   // A background tab is a hidden page: it paints no frame, so the board's
   // start never lifts its curtain and no row in it can take a caret. The tab
@@ -305,7 +305,7 @@ async function open(route, viewport, opts = {}) {
   return { page, problems };
 }
 
-async function shot(page, name) {
+async function shot(page: import("puppeteer-core").Page, name: string) {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   await page.screenshot({ path: path.join(SHOTS, name + ".png") });
@@ -313,7 +313,7 @@ async function shot(page, name) {
 
 // ---- the row, whichever face it is wearing ----------------------------------
 
-async function pickDesktopCard(page, id) {
+async function pickDesktopCard(page: import("puppeteer-core").Page, id: string) {
   await until(page, cardId => typeof els !== "undefined" && !!els[cardId],
     "the card to reach the board", 15000, id);
   await page.evaluate(cardId => select(cardId), id);
@@ -321,12 +321,12 @@ async function pickDesktopCard(page, id) {
     "the card to be the picked one", 10000, id);
 }
 
-async function pickPhoneCard(page, id) {
+async function pickPhoneCard(page: import("puppeteer-core").Page, id: string) {
   await until(page, cardId => !!document.querySelector(`#box-${cardId}.sel`),
     "the phone card to be the picked one", 15000, id);
 }
 
-async function editorOn(page, selector = "article.box.sel .cffield") {
+async function editorOn(page: import("puppeteer-core").Page, selector = "article.box.sel .cffield") {
   await until(page, where => !!document.querySelector(where),
     "the editor to stand in for the row (" + selector + ")", 30000, selector);
 }
@@ -335,36 +335,36 @@ async function editorOn(page, selector = "article.box.sel .cffield") {
 // a focus event. Writing the row's value builds the editor's state afresh and
 // leaves it asleep however the caret stands, so the words go in first and the
 // caret is taken afterwards.
-async function lay(page, text, selector = ROW) {
+async function lay(page: import("puppeteer-core").Page, text: string, selector = ROW) {
   await page.evaluate(([where, value]) => {
-    const row = document.querySelector(where);
+    const row = document.querySelector<HTMLTextAreaElement>(where)!;
     row.value = value;
     row.dispatchEvent(new Event("input", { bubbles: true }));
     row.blur();
   }, [selector, text]);
-  await page.evaluate(where => document.querySelector(where).focus(), selector);
+  await page.evaluate(where => document.querySelector<HTMLElement>(where)!.focus(), selector);
   await until(page, where => ComposeFormat.focused(document.querySelector(where)),
     "the prepared row to hold the caret", 10000, selector);
   await settle(180);
 }
 
-function caretTo(page, from, to = from, selector = ROW) {
+function caretTo(page: import("puppeteer-core").Page, from: number, to = from, selector = ROW) {
   return page.evaluate(([where, a, b]) => {
-    document.querySelector(where).setSelectionRange(a, b);
-  }, [selector, from, to]);
+    document.querySelector<HTMLTextAreaElement>(where)!.setSelectionRange(a, b);
+  }, [selector, from, to] as const);
 }
 
 // what the row holds and what is actually drawn on it. textContent and not
 // innerText: a replaced range is out of the DOM altogether, so what is left in
 // the line is exactly the characters the reader can see, and a painted bullet
 // is a pseudo element that was never in it either way.
-function rowRead(page, selector = ROW) {
+function rowRead(page: import("puppeteer-core").Page, selector = ROW): Promise<ComposeCdpRowRead> {
   return page.evaluate(where => {
-    const row = document.querySelector(where);
+    const row = document.querySelector<ComposeHost>(where)!;
     const shell = row.closest(".cffield") || document;
     const content = shell.querySelector(".cm-content");
     const value = row.value == null ? row.textContent : row.value;
-    const painted = (node, pseudo) => {
+    const painted = (node: Element, pseudo?: string) => {
       const style = getComputedStyle(node, pseudo || null);
       return style.webkitTextFillColor || style.color;
     };
@@ -407,15 +407,15 @@ function rowRead(page, selector = ROW) {
 
 // where a known run of the reader's own words actually starts, found by the
 // words themselves and never by a span the drawing puts around anything
-function wordsAt(page, needle, selector = ROW) {
+function wordsAt(page: import("puppeteer-core").Page, needle: string, selector = ROW): Promise<ComposeCdpWordsAt | null> {
   return page.evaluate(([where, text]) => {
-    const row = document.querySelector(where);
+    const row = document.querySelector(where)!;
     const shell = row.closest(".cffield") || document;
     const line = [...shell.querySelectorAll(".cm-line")]
       .find(node => node.textContent.includes(text));
     if (!line) return null;
-    const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-    const nodes = [];
+    const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT) as TextWalker;
+    const nodes: Text[] = [];
     let node;
     while ((node = walk.nextNode())) nodes.push(node);
     let offset = line.textContent.indexOf(text);
@@ -448,4 +448,5 @@ module.exports = {
   origin, settle, until, api, card, sentTexts, clearLane,
   start, stop, open, shot,
   pickDesktopCard, pickPhoneCard, editorOn, lay, caretTo, rowRead, wordsAt,
-};
+} satisfies Api;
+export type Api = { DESKTOP: typeof DESKTOP; PHONE: typeof PHONE; ROW: typeof ROW; EDGE: typeof EDGE; SHOTS: typeof SHOTS; origin: typeof origin; settle: typeof settle; until: typeof until; api: typeof api; card: typeof card; sentTexts: typeof sentTexts; clearLane: typeof clearLane; start: typeof start; stop: typeof stop; open: typeof open; shot: typeof shot; pickDesktopCard: typeof pickDesktopCard; pickPhoneCard: typeof pickPhoneCard; editorOn: typeof editorOn; lay: typeof lay; caretTo: typeof caretTo; rowRead: typeof rowRead; wordsAt: typeof wordsAt };

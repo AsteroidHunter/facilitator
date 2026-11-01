@@ -17,7 +17,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
-const fixture = require("./compose-cdp-fixture.cjs");
+const fixture = require("./compose-cdp-fixture.cts");
 
 const { PHONE, ROW, settle, until, card, clearLane, sentTexts, open,
         pickPhoneCard, editorOn, rowRead } = fixture;

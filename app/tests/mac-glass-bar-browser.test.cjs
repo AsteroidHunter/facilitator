@@ -6,7 +6,7 @@
 // bar. Driven on a throwaway board at 1512 by 982; nothing reads the real board.
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 
 const VIEW = { width: 1512, height: 982 };
 const NEAR = 0.6;

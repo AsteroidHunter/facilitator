@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { sandbox } = require("./installer-sandbox.cjs");
+const { sandbox } = require("./installer-sandbox.cts");
 
 const PASSWORD = "Sandbox-pass-2026!";
 const PHONE = "Would you like to use the phone client? (y / n) ";

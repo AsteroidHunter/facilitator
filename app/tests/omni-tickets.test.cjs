@@ -7,7 +7,7 @@ const { once } = require("node:events");
 const { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON ||
@@ -58,13 +58,13 @@ before(async () => {
   outer = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-omni-")));
   app = path.join(outer, "app");
   await mkdir(app);
-  port = await require("./fixture-auth.cjs").freePortPair();
+  port = await require("./fixture-auth.cts").freePortPair();
   origin = `http://127.0.0.1:${port}`;
   let source = await readFile(path.join(ROOT, "server.py"), "utf8");
   source = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.match(source, /FACILITATOR_TEST_PORT/, "fixture port patch did not apply");
   await writeFile(path.join(app, "server.py"), source);
-  require("./fixture-auth.cjs").copyBridgeFiles(app);
+  require("./fixture-auth.cts").copyBridgeFiles(app);
   await mkdir(path.join(app, "assets"));
   for (let number = 1; number <= 3; number++)
     await copyFile(path.join(ROOT, "assets", `ticket-${number}.webp`),

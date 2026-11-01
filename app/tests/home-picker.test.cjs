@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 
 const HTML = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 const sleep = ms => new Promise(r => setTimeout(r, ms));

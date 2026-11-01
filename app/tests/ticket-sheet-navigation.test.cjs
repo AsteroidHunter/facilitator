@@ -8,7 +8,7 @@
 // without a reset jump.
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 
 let fx;
 const settle = ms => new Promise(r => setTimeout(r, ms));

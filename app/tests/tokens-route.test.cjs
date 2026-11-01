@@ -26,8 +26,8 @@ const fs = require("node:fs");
 const { mkdtemp, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();

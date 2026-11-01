@@ -14,7 +14,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const box = require("./board-sandbox.cjs");
+const box = require("./board-sandbox.cts");
 
 const PASS = "correct-horse-7!";
 const NAME = "__Host-facilitator_session";

@@ -1,36 +1,36 @@
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const source = readFileSync(process.env.PHONE_REPORT_SOURCE || path.join(__dirname, "..", "card-report.js"), "utf8");
-function fixture(name = "phone", { setup } = {}) {
-  let now = 0, next = 0, answer = "saved";
-  const timers = new Map(), intervals = [], windowEvents = {}, documentEvents = {}, calls = [], beacons = [], frames = [];
-  const listen = store => (name, fn) => (store[name] ||= []).push(fn);
-  const fire = (store, name, value = {}) => { for (const fn of store[name] || []) fn(value); };
-  const classes = new Set();
-  const body = { classList: { contains: name => classes.has(name) } };
+function fixture<N extends string = "phone">(name: N | "phone" = "phone", { setup }: { setup?: (context: any) => void } = {}): PhoneHistoryFixtureParts & { history: PhoneHistoryFixtureHistory<N> } {
+  let now = 0, next = 0, answer: PhoneHistoryFixtureAnswer = "saved";
+  const timers = new Map<number, PhoneHistoryFixtureTimer>(), intervals: PhoneHistoryFixtureInterval[] = [], windowEvents: PhoneHistoryFixtureListeners = {}, documentEvents: PhoneHistoryFixtureListeners = {}, calls: any[] = [], beacons: PhoneHistoryFixtureBeacon[] = [], frames: ((time: number) => void)[] = [];
+  const listen: (store: PhoneHistoryFixtureListeners) => (name: string, fn: (event: any) => void) => number = store => (name, fn) => (store[name] ||= []).push(fn);
+  const fire = (store: PhoneHistoryFixtureListeners, name: string, value: unknown = {}) => { for (const fn of store[name] || []) fn(value); };
+  const classes = new Set<string>();
+  const body: { classList: { contains(name: string): boolean } } = { classList: { contains: name => classes.has(name) } };
   const document = { hidden: false, addEventListener: listen(documentEvents), body, activeElement: body };
-  const navigator = { onLine: true, sendBeacon: (url, body) => { beacons.push({ url, body }); return true; } };
+  const navigator = { onLine: true, sendBeacon: (url: string, body: Blob) => { beacons.push({ url, body }); return true; } };
   const context = vm.createContext({
     Blob, AbortController, URL, Promise, console, document, navigator,
     location: { href: "https://fixture.invalid/m" },
     performance: { now: () => now }, Date: { now: () => 1800000000000 + now },
-    setTimeout(fn, ms = 0) { const id = ++next; timers.set(id, { fn, at: now + ms }); return id; },
-    clearTimeout(id) { timers.delete(id); }, setInterval(fn, ms) { intervals.push({ fn, ms }); },
-    requestAnimationFrame(fn) { frames.push(fn); return frames.length; },
+    setTimeout(fn: () => void, ms = 0) { const id = ++next; timers.set(id, { fn, at: now + ms }); return id; },
+    clearTimeout(id: number) { timers.delete(id); }, setInterval(fn: () => void, ms: number) { intervals.push({ fn, ms }); },
+    requestAnimationFrame(fn: (time: number) => void) { frames.push(fn); return frames.length; },
     addEventListener: listen(windowEvents),
-    fetch: async (url, init = {}) => {
+    fetch: async (url: string, init: RequestInit = {}) => {
       if (url !== "/clientlog") {
         if (url === "/broken") throw new Error("fixture request failure");
         return { ok: true };
       }
-      calls.push(JSON.parse(init.body));
+      calls.push(JSON.parse(init.body as string));
       if (typeof answer === "function") return answer(url, init, calls.at(-1));
       if (answer === "throw") throw new Error("fixture telemetry failure");
       // a receiver still on schema 4, which refuses a v5 history outright
       if (answer === "v4" && calls.at(-1).reports[0].v === 5) return { ok: false, status: 400 };
-      if (answer === "timeout") return new Promise((resolve, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+      if (answer === "timeout") return new Promise((resolve, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
       if (answer === "status") return { ok: false };
       const stored = answer === "saved" || answer === "v4";
       return { ok: true, json: async () => ({ ok: true, written: stored ? 1 : 0, dropped: stored ? 0 : 1 }) };
@@ -64,4 +64,5 @@ function fixture(name = "phone", { setup } = {}) {
   };
 }
 
-module.exports = { fixture };
+module.exports = { fixture } satisfies Api;
+export type Api = { fixture: typeof fixture };

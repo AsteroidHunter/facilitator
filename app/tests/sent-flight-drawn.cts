@@ -4,15 +4,15 @@
 // A layer with no animation yet stands where its inline transform puts it.
 // Used by the send motion tests' stand-in pages, whose animate() keeps every
 // animation it is asked for on the node (node.animations).
-const numbers = text => (String(text || "").match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi) || []).map(Number);
+const numbers: (text: string | null | undefined) => number[] = text => (String(text || "").match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi) || []).map(Number);
 
 // the animation a layer is running: the newest one not cancelled
-function running(node) {
+function running<R extends SentFlightDrawnRun>(node: { animations?: R[] }) {
   return (node.animations || []).filter(run => run.playState !== "idle" && !run.cancelled).at(-1) || null;
 }
 
 // the numbers of a layer's transform at ms of its animation
-function valueAt(node, ms) {
+function valueAt(node: SentFlightDrawnLayer, ms: number) {
   const run = running(node);
   if (!run) return numbers(node.style.transform);
   const keys = run.keys, length = run.options.duration;
@@ -29,11 +29,11 @@ function valueAt(node, ms) {
 // and scale (x and y from the box's top left, as the frame-by-frame flight
 // wrote them); origin is where the ground stands, which is the viewport's
 // origin when the chain holds together
-function drawn(shell, ms) {
+function drawn(shell: SentFlightDrawnShell, ms: number) {
   const clips = shell.querySelectorAll(".sentmorph-clip");
   if (clips.length !== 4) throw new Error("the flight has " + clips.length + " clips, not four");
-  const ground = shell.querySelector(".sentmorph-ground");
-  const words = shell.querySelector(".sentmorph-target");
+  const ground = shell.querySelector(".sentmorph-ground")!;
+  const words = shell.querySelector(".sentmorph-target")!;
   const [c1, c2, c3, c4] = clips.map(clip => valueAt(clip, ms));
   const g = valueAt(ground, ms);
   const room = { width: parseFloat(clips[0].style.width), height: parseFloat(clips[0].style.height) };
@@ -46,4 +46,5 @@ function drawn(shell, ms) {
   };
 }
 
-module.exports = { drawn, running, valueAt, numbers };
+module.exports = { drawn, running, valueAt, numbers } satisfies Api;
+export type Api = { drawn: typeof drawn; running: typeof running; valueAt: typeof valueAt; numbers: typeof numbers };

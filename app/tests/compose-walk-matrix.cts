@@ -5,7 +5,7 @@
 // THIS IS NOT A TEST FILE. compose-walk-browser.test.cjs walks it in a real
 // browser and compose-walk-model.test.cjs checks it without one.
 "use strict";
-const M = require("./compose-walk-model.cjs");
+const M: import("./compose-walk-model.cts").Api = require("./compose-walk-model.cts");
 
 const LONG = Array.from({ length: 40 }, (_, i) => "word" + i).join(" ");
 
@@ -49,15 +49,15 @@ const SHAPES = {
 
 // ---- positions ---------------------------------------------------------------
 
-function boundaries(doc) {
-  const out = new Set();
+function boundaries(doc: string) {
+  const out = new Set<number>();
   for (const line of M.splitLines(doc))
     for (const start of M.clusterStarts(line.text)) out.add(line.from + start);
   return out;
 }
 
 // a position inside the line's longest word, or its middle
-function middleOf(line) {
+function middleOf(line: ComposeWalkLine) {
   const words = [...new Intl.Segmenter("en", { granularity: "word" }).segment(line.text)]
     .filter(w => w.isWordLike);
   if (words.length) {
@@ -75,11 +75,11 @@ function middleOf(line) {
 // over all of it. `wraps` leaves out the wrap points of a wrapped line, where
 // a caret is on two rows at once. On the formatted face a caret cannot stand
 // between a quote's hidden angles, so no position is made there.
-function positions(doc, C, wraps = new Set(), face = "formatted") {
+function positions(doc: string, C: ComposeWalkEditor | null, wraps: Set<number> = new Set(), face = "formatted") {
   const ok = boundaries(doc);
   if (face === "formatted") for (const [a, b] of M.atoms(doc)) for (let p = a + 1; p < b; p++) ok.delete(p);
-  const out = new Map();
-  const add = (anchor, head, label) => {
+  const out = new Map<string, ComposeWalkPosition>();
+  const add = (anchor: number, head: number, label: string) => {
     if (!ok.has(anchor) || !ok.has(head) || wraps.has(anchor) || wraps.has(head)) return;
     const key = anchor + ":" + head;
     if (!out.has(key)) out.set(key, { anchor, head, label });
@@ -173,13 +173,13 @@ const PASTES = {
   "an address": { plain: "https://example.com/x" },
 };
 
-const typed = text => [...text].map(ch => ["type", ch]);
+const typed: (text: string) => ComposeWalkStep[] = text => [...text].map(ch => ["type", ch]);
 
 // The edits, each a list of steps. A step is a typed character, a key, the
 // row's new line key (Shift+Enter on the Mac, return on the phone's keyboard)
 // or a paste.
-function edits(face) {
-  const out = [];
+function edits(face: string) {
+  const out: ComposeWalkMatrixEdit[] = [];
   out.push({ name: "type a letter", steps: typed("x") });
   for (const s of STARTERS) {
     out.push({ name: `type "${s}"`, steps: typed(s) });
@@ -203,10 +203,10 @@ function edits(face) {
 
 // ---- what each step should leave ----------------------------------------------
 
-const from = s => Math.min(s.anchor, s.head);
-const to = s => Math.max(s.anchor, s.head);
+const from: (s: ComposeWalkSelection) => number = s => Math.min(s.anchor, s.head);
+const to: (s: ComposeWalkSelection) => number = s => Math.max(s.anchor, s.head);
 
-function deleteTo(s, target) {
+function deleteTo(s: ComposeWalkState, target: number) {
   if (from(s) !== to(s)) return M.st(s.doc.slice(0, from(s)) + s.doc.slice(to(s)), from(s));
   const a = Math.min(s.head, target), b = Math.max(s.head, target);
   return M.st(s.doc.slice(0, a) + s.doc.slice(b), a);
@@ -214,7 +214,7 @@ function deleteTo(s, target) {
 
 // one step from a state: { state, rule } with blurred when the key leaves the
 // box, or { vertical } for an up or down move this file cannot place itself
-function step(s, st, face, layout) {
+function step(s: ComposeWalkState, st: ComposeWalkStep, face: string, layout: ComposeWalkLayout | null): ComposeWalkOutcome {
   const [kind, arg] = st;
   if (kind === "type") return { state: M.typeText(s, arg), rule: "typed" };
   if (kind === "paste") return { state: M.paste(s, arg, face, M.loadEditor()), rule: "pasted" };
@@ -259,7 +259,7 @@ function step(s, st, face, layout) {
     // box: on the formatted face a line starts where its words start, past a
     // quote's hidden angles, where Home stops as well
     const hidden = face === "formatted" ? M.atoms(s.doc) : [];
-    const startOf = line => { const at = hidden.find(([a]) => a === line.from); return at ? at[1] : line.from; };
+    const startOf: (line: ComposeWalkLine) => number = line => { const at = hidden.find(([a]) => a === line.from); return at ? at[1] : line.from; };
     const empty = from(s) === to(s);
     let head = s.head;
     if (!forward && empty && head === startOf(M.lineAt(lines, head))) head = M.lineAt(lines, head).from;
@@ -289,4 +289,5 @@ function step(s, st, face, layout) {
   return { state: moved, rule: face === "plain" ? "mac: the field's own move" : "cm: the editor's move" };
 }
 
-module.exports = { SHAPES, positions, edits, step, STARTERS, MOVES, PASTES };
+module.exports = { SHAPES, positions, edits, step, STARTERS, MOVES, PASTES } satisfies Api;
+export type Api = { SHAPES: typeof SHAPES; positions: typeof positions; edits: typeof edits; step: typeof step; STARTERS: typeof STARTERS; MOVES: typeof MOVES; PASTES: typeof PASTES };

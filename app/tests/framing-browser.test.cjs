@@ -10,8 +10,8 @@ const { mkdtemp, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const puppeteer = require("puppeteer-core");
-const { freePortPair } = require("./fixture-auth.cjs");
-const { startBoard } = require("./board-fixture.cjs");
+const { freePortPair } = require("./fixture-auth.cts");
+const { startBoard } = require("./board-fixture.cts");
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 

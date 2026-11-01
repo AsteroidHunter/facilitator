@@ -1,30 +1,30 @@
 // Shared by the tests of what the phone records about its notifications: the
 // service worker run against a fake IndexedDB and a fake board, and the page's
 // start-up check lifted out of m.html and run against a small fake browser.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const WORKER_SOURCE = readFileSync(process.env.PHONE_WORKER_SOURCE || path.join(ROOT, "m-sw.js"), "utf8");
 const PAGE_SOURCE = readFileSync(path.join(ROOT, "m.html"), "utf8");
-const plain = value => JSON.parse(JSON.stringify(value));
-const later = fn => setImmediate(fn);
+const plain: (value: unknown) => any = value => JSON.parse(JSON.stringify(value));
+const later: (fn: () => void) => NodeJS.Immediate = fn => setImmediate(fn);
 
 // Just enough of IndexedDB for the worker's one store: transactions that
 // complete once their requests are done, add / getAll / getAllKeys / delete,
 // auto-increment keys that are never reused, and a read-only mode that refuses
 // writes. `fail` makes every open fail the way a browser with storage turned
 // off does.
-function fakeIndexedDB() {
-  const dbs = new Map();
+function fakeIndexedDB(): PushRecordFakeIndexedDB {
+  const dbs = new Map<string, PushRecordFakeDatabase>();
   const idb = {
     fail: false,
     opens: 0,
-    open(name) {
+    open(name: string) {
       idb.opens++;
-      const request = {};
+      const request: PushRecordFakeRequest = {};
       later(() => {
         if (idb.fail) {
           request.error = new Error("storage unavailable");
@@ -35,18 +35,18 @@ function fakeIndexedDB() {
         const fresh = !db;
         if (fresh) dbs.set(name, db = { stores: new Map() });
         request.result = {
-          createObjectStore(store, options) {
-            db.stores.set(store, { key: options.keyPath, next: 1, rows: new Map() });
+          createObjectStore(store: string, options: { keyPath: string }) {
+            db!.stores.set(store, { key: options.keyPath, next: 1, rows: new Map() });
           },
-          transaction(store, mode) {
-            const held = db.stores.get(store);
-            const tx = { pending: 0, done: false };
+          transaction(store: string, mode: IDBTransactionMode) {
+            const held = db!.stores.get(store)!;
+            const tx: PushRecordFakeTransaction = { pending: 0, done: false };
             const settle = () => later(() => {
               if (!tx.pending && !tx.done) { tx.done = true; tx.oncomplete?.({ target: tx }); }
             });
-            const ask = (writes, work) => {
+            const ask = (writes: boolean, work: () => unknown) => {
               if (writes && mode === "readonly") throw new Error("ReadOnlyError");
-              const req = {};
+              const req: PushRecordFakeRequest = {};
               tx.pending++;
               later(() => {
                 req.result = work();
@@ -93,21 +93,21 @@ const OK = { ok: true, status: 200, json: async () => ({ authenticated: true }) 
 // `clock.now` is the worker's idea of the time, moved by the fake board so a
 // slow check can be told without waiting for one.
 async function loadWorker({ idb = fakeIndexedDB(), net = {}, clock = { now: 1_800_000_000_000 },
-                            noIndexedDB = false, shouldShow = () => {}, random } = {}) {
-  const handlers = {};
+                            noIndexedDB = false, shouldShow = () => {}, random }: PushRecordWorkerOptions = {}): Promise<PushRecordWorker> {
+  const handlers: Record<string, (event: PushRecordWorkerEvent) => void> = {};
   // the windows the worker finds and what opening one does, for a tapped notification
-  const windows = { all: async () => [], open: async () => {}, asked: [], opened: [] };
-  const shown = [];
-  const calls = [];
-  const order = [];
-  const deadlines = [];
-  const board = {
+  const windows: PushRecordFakeWindows = { all: async () => [], open: async () => {}, asked: [], opened: [] };
+  const shown: { title: string; options: any }[] = [];
+  const calls: { url: string; init: RequestInit }[] = [];
+  const order: string[] = [];
+  const deadlines: number[] = [];
+  const board: PushRecordFakeBoard = {
     auth: async () => OK,
     log: async () => ({ ok: true, status: 200 }),
     ...net,
   };
-  class FakeDate extends Date { static now() { return clock.now; } }
-  const context = {
+  class FakeDate extends Date { static override now() { return clock.now; } }
+  const context: PushRecordWorkerContext = {
     URL, Promise, Math, Number, JSON, Date: FakeDate, RegExp, Error, DOMException,
     // a deadline that comes after a few real milliseconds, with the reason a browser gives
     AbortSignal: {
@@ -123,7 +123,7 @@ async function loadWorker({ idb = fakeIndexedDB(), net = {}, clock = { now: 1_80
       calls.push({ url, init });
       if (url === "/auth/check") return board.auth(init);
       order.push("log");
-      return board.log(JSON.parse(init.body), init);
+      return board.log(JSON.parse(init.body as string), init);
     },
     caches: { keys: async () => [], open: async () => ({ addAll: async () => {} }) },
     self: {
@@ -148,8 +148,8 @@ async function loadWorker({ idb = fakeIndexedDB(), net = {}, clock = { now: 1_80
   // the browser's source of random bytes, when a test wants to choose them
   if (random) context.crypto = { getRandomValues: bytes => { bytes.set(random); return bytes; } };
   vm.runInNewContext(WORKER_SOURCE, context, { filename: "m-sw.js" });
-  const dispatch = async (type, event = {}) => {
-    const work = [];
+  const dispatch = async (type: string, event: Record<string, unknown> = {}) => {
+    const work: Promise<unknown>[] = [];
     handlers[type]({ ...event, waitUntil: promise => { work.push(promise); } });
     // A handler can extend the event again while its routing promise is live.
     let from = 0;
@@ -161,11 +161,11 @@ async function loadWorker({ idb = fakeIndexedDB(), net = {}, clock = { now: 1_80
       if (failed) throw failed.reason;
     }
   };
-  const push = (payload = { box: "m101", title: "First card" }) =>
+  const push = (payload: Record<string, unknown> = { box: "m101", title: "First card" }) =>
     dispatch("push", { data: { json: () => payload } });
-  const logged = () => calls.filter(call => call.url === "/clientlog").map(call => JSON.parse(call.init.body));
+  const logged = () => calls.filter(call => call.url === "/clientlog").map(call => JSON.parse(call.init.body as string));
   const closed = { n: 0 };
-  const click = (box, notification = {}) => dispatch("notificationclick", {
+  const click = (box?: string, notification: Record<string, unknown> = {}) => dispatch("notificationclick", {
     notification: { data: box === undefined ? undefined : { box }, close() { closed.n++; }, ...notification },
   });
   return { dispatch, push, click, closed, shown, calls, order, deadlines, idb, clock, board, logged, handlers, windows };
@@ -186,14 +186,14 @@ function pageBlock() {
 //   subscription  "yes" | "no" | "throws"
 //   pushManager   false: the page has no PushManager
 function startPage({ permission = "granted", worker = true, subscription = "yes", pushManager = true,
-                     active = true, controller = true, registered = false, clock = { now: 1_800_000_000_000 } } = {}) {
-  const reports = [];
-  const posted = [];
+                     active = true, controller = true, registered = false, clock = { now: 1_800_000_000_000 } }: PushRecordPageOptions = {}): PushRecordPage {
+  const reports: any[] = [];
+  const posted: any[] = [];
   const asked = { registration: 0, subscription: 0 };
-  const windowEvents = {}, documentEvents = {};
-  const listen = store => (name, fn) => (store[name] ||= []).push(fn);
+  const windowEvents: PushRecordPageListeners = {}, documentEvents: PushRecordPageListeners = {};
+  const listen: (store: PushRecordPageListeners) => (name: string, fn: (event: any) => void) => number = store => (name, fn) => (store[name] ||= []).push(fn);
   const address = "https://push.example.test/send/very-secret-address-0123456789";
-  const mailbox = { postMessage: message => posted.push(plain(message)) };
+  const mailbox: { postMessage(message: unknown): void } = { postMessage: message => posted.push(plain(message)) };
   const registration = {
     active: active ? mailbox : null,
     pushManager: {
@@ -206,15 +206,15 @@ function startPage({ permission = "granted", worker = true, subscription = "yes"
       },
     },
   };
-  const navigator = {};
+  const navigator: PushRecordPageNavigator = {};
   if (worker) {
     navigator.serviceWorker = {
       controller: controller ? mailbox : null,
       getRegistration: async () => { asked.registration++; return worker === "none" ? undefined : registration; },
     };
   }
-  class FakeDate extends Date { static now() { return clock.now; } }
-  const context = vm.createContext({ macHost: null,
+  class FakeDate extends Date { static override now() { return clock.now; } }
+  const context: PushRecordPageContext = vm.createContext({ macHost: null,
     Date: FakeDate, Promise, JSON, Array,
     navigator,
     document: { hidden: false, addEventListener: listen(documentEvents) },
@@ -237,4 +237,5 @@ function startPage({ permission = "granted", worker = true, subscription = "yes"
   };
 }
 
-module.exports = { ROOT, OK, plain, fakeIndexedDB, loadWorker, startPage, pageBlock };
+module.exports = { ROOT, OK, plain, fakeIndexedDB, loadWorker, startPage, pageBlock } satisfies Api;
+export type Api = { ROOT: typeof ROOT; OK: typeof OK; plain: typeof plain; fakeIndexedDB: typeof fakeIndexedDB; loadWorker: typeof loadWorker; startPage: typeof startPage; pageBlock: typeof pageBlock };

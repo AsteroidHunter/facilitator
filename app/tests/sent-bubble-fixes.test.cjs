@@ -8,7 +8,7 @@ const { readFileSync } = require("node:fs");
 const { test } = require("node:test");
 const path = require("node:path");
 const vm = require("node:vm");
-const { drawn, running } = require("./sent-flight-drawn.cjs");
+const { drawn, running } = require("./sent-flight-drawn.cts");
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 

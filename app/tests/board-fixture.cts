@@ -1,14 +1,14 @@
 // A copy of the board on a free pair of ports in a throwaway folder, with the
 // page files the desktop and phone pages need, for the tests that talk to the
 // whole server. Nothing here touches port 8877.
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { request } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { readFileSync } = require("node:fs");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { copyBridgeFiles, freePortPair, stubWindow, windowOpens } = require("./fixture-auth.cjs");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { request }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { copyBridgeFiles, freePortPair, stubWindow, windowOpens }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PAGE_FILES = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
@@ -26,7 +26,7 @@ const SEED = { title: "fixture board", items: [
 // not unless asked, so the tests about something else run as they always did.
 // The copy is laid out as a checkout: the code in app/ and the board's files
 // (seed, config, state, profile) in data/ beside it
-async function startBoard({ seed = SEED, config, env = {}, extra = [], prepare, lock = false } = {}) {
+async function startBoard({ seed = SEED, config, env = {}, extra = [], prepare, lock = false }: BoardFixtureOptions = {}): Promise<BoardFixture> {
   const outer = await mkdtemp(path.join(tmpdir(), "facilitator-fixture-"));
   const app = path.join(outer, "app");
   const data = path.join(outer, "data");
@@ -50,11 +50,11 @@ async function startBoard({ seed = SEED, config, env = {}, extra = [], prepare, 
   if (prepare) await prepare({ app, data, logs, outer });
 
   const origin = `http://127.0.0.1:${port}`;
-  const board = { app, data, logs, origin, outer, port, windowDir, child: null };
+  const board = { app, data, logs, origin, outer, port, windowDir, child: null } as BoardFixture;
   // the agent key the board made at its first start, and the header that
   // carries it; none before the board has started once
   const key = () => { try { return readFileSync(path.join(data, "agent.key"), "utf8").trim(); } catch { return ""; } };
-  const keyed = () => (key() ? { Authorization: `Bearer ${key()}` } : {});
+  const keyed = (): Record<string, string> => (key() ? { Authorization: `Bearer ${key()}` } : {});
   async function launch() {
     const child = spawn(process.env.FACILITATOR_TEST_PYTHON || "python3", [path.join(app, "server.py")], {
       cwd: app,
@@ -81,13 +81,13 @@ async function startBoard({ seed = SEED, config, env = {}, extra = [], prepare, 
   return Object.assign(board, {
     key, keyed,
     // one raw request to the board's own port, as its own page would make it
-    call(method, route, body, headers = {}) {
-      return new Promise((resolve, reject) => {
+    call(method: string, route: string, body?: string, headers: Record<string, string> = {}) {
+      return new Promise<BoardFixtureResponse>((resolve, reject) => {
         const req = request({ host: "127.0.0.1", port, method, path: route,
           headers: { Host: `127.0.0.1:${port}`, Origin: origin, "Sec-Fetch-Site": "same-origin", ...headers } }, res => {
-          const chunks = [];
+          const chunks: Buffer[] = [];
           res.on("data", chunk => chunks.push(chunk));
-          res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
+          res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers,
             text: Buffer.concat(chunks).toString("utf8") }));
         });
         req.on("error", reject);
@@ -96,7 +96,7 @@ async function startBoard({ seed = SEED, config, env = {}, extra = [], prepare, 
     },
     // the reader's own message on a card, sent as the board's page sends it:
     // a send without the page's headers is an agent's. query adds to box=
-    async say(box, text, query = "") {
+    async say(box: string, text: string, query = "") {
       const r = await board.call("POST", `/send?box=${encodeURIComponent(box)}${query}`, text);
       return { status: r.status, body: JSON.parse(r.text) };
     },
@@ -106,9 +106,9 @@ async function startBoard({ seed = SEED, config, env = {}, extra = [], prepare, 
     async windowCookie() {
       const asked = await board.call("POST", "/window/open", "", keyed());
       if (asked.status !== 200) throw new Error(`the board opened no window: ${asked.status} ${asked.text}`);
-      const app = windowOpens(windowDir).at(-1).find(arg => arg.startsWith("--app="));
+      const app = windowOpens(windowDir).at(-1)!.find(arg => arg.startsWith("--app="))!;
       const where = new URL(app.slice("--app=".length));
-      const opened = await new Promise((resolve, reject) => {
+      const opened = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
         const req = request({ host: "127.0.0.1", port, path: where.pathname + where.search,
           headers: { Host: `127.0.0.1:${port}`, "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate",
                      "Sec-Fetch-Dest": "document" } }, resolve);
@@ -121,9 +121,10 @@ async function startBoard({ seed = SEED, config, env = {}, extra = [], prepare, 
       return set[0].split(";")[0];
     },
     // stop the server, leave the folder as it is, and start the same board again
-    async restart(between) { await halt(); if (between) await between(); await launch(); },
+    async restart(between?: () => unknown) { await halt(); if (between) await between(); await launch(); },
     async stop() { await halt(); await rm(outer, { recursive: true, force: true }); },
   });
 }
 
-module.exports = { ROOT, startBoard };
+module.exports = { ROOT, startBoard } satisfies Api;
+export type Api = { ROOT: typeof ROOT; startBoard: typeof startBoard };

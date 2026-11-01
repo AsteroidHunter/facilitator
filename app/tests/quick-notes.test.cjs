@@ -14,8 +14,8 @@ const fs = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");

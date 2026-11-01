@@ -9,17 +9,17 @@
 //
 // Nothing here reads the real board or its state file; the board lives in a
 // temp folder that the caller removes.
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { readFileSync, writeFileSync, mkdirSync } = require("node:fs");
-const path = require("node:path");
-const { copyBridgeFiles, dataOf, freePortPair } = require("./fixture-auth.cjs");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { readFileSync, writeFileSync, mkdirSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { copyBridgeFiles, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-const LANES = [["facilitator", 0.6], ["pastureland", 0.15], ["tokens", 0.1], ["wiki", 0.08], ["hayloft", 0.07]];
+const LANES: [string, number][] = [["facilitator", 0.6], ["pastureland", 0.15], ["tokens", 0.1], ["wiki", 0.08], ["hayloft", 0.07]];
 const T0 = 1757000000;
 
-function prng(seed){
+function prng(seed: number){
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -33,22 +33,22 @@ function words(){
   // the top of the repository
   const text = [path.join(ROOT, "RUNBOOK.md"), path.join(ROOT, "..", "README.md"), path.join(ROOT, "..", "CONTRIBUTING.md")]
     .map(file => readFileSync(file, "utf8")).join("\n");
-  return text.match(/[A-Za-z][A-Za-z'-]*/g);
+  return text.match(/[A-Za-z][A-Za-z'-]*/g)!;
 }
 
 // cards: how many; seed: which board. The default makes a full phone reading
 // of about 800 KB, the size the phone's own logs show on Sep 27
-function boardState({ cards = 705, seed = 912, dir } = {}){
+function boardState({ cards = 705, seed = 912, dir }: PhoneBoardFixtureStateOptions = {}): PhoneBoardFixtureState{
   const rand = prng(seed);
   const pool = words();
-  const pick = n => Array.from({ length: n }, () => pool[Math.floor(rand() * pool.length)]);
-  const between = (lo, hi) => lo + Math.floor(rand() * (hi - lo + 1));
+  const pick: (n: number) => string[] = n => Array.from({ length: n }, () => pool[Math.floor(rand() * pool.length)]);
+  const between = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
   const sentence = () => {
     const w = pick(between(7, 22)).join(" ");
     return w[0].toUpperCase() + w.slice(1) + ".";
   };
-  const prose = chars => {
-    const parts = [];
+  const prose: (chars: number) => string = chars => {
+    const parts: string[] = [];
     let size = 0;
     while (size < chars){
       const para = rand() < 0.25
@@ -64,7 +64,7 @@ function boardState({ cards = 705, seed = 912, dir } = {}){
     for (const [name, share] of LANES){ if ((r -= share) < 0) return name; }
     return LANES[0][0];
   };
-  const boxes = [];
+  const boxes: PhoneBoardFixtureBox[] = [];
   for (let n = 1; n <= cards; n++){
     const done = rand() < 0.85;
     const replies = between(1, 9);
@@ -91,7 +91,7 @@ function boardState({ cards = 705, seed = 912, dir } = {}){
   };
 }
 
-function patch(source, from, to){
+function patch(source: string, from: string, to: string){
   const out = source.replace(from, to);
   if (out === source) throw new Error(`fixture patch did not apply: ${from}`);
   return out;
@@ -99,7 +99,7 @@ function patch(source, from, to){
 
 // a server on the board above, from the server.py source given (this
 // checkout's by default). Answers { origin, port, dir, stop }
-async function startBoard(outer, { source, state, extraPatches = [] } = {}){
+async function startBoard(outer: string, { source, state, extraPatches = [] }: PhoneBoardFixtureStartOptions = {}): Promise<PhoneBoardFixtureServer>{
   const dir = path.join(outer, "app");
   mkdirSync(dir, { recursive: true });
   const port = await freePortPair();
@@ -136,4 +136,5 @@ async function startBoard(outer, { source, state, extraPatches = [] } = {}){
   };
 }
 
-module.exports = { boardState, startBoard };
+module.exports = { boardState, startBoard } satisfies Api;
+export type Api = { boardState: typeof boardState; startBoard: typeof startBoard };

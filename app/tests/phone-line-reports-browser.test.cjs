@@ -15,7 +15,7 @@ const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
-const { startBoard } = require("./board-fixture.cjs");
+const { startBoard } = require("./board-fixture.cts");
 
 const ENDPOINT = (process.env.FACILITATOR_CDP_ENDPOINT || "").replace(/\/$/, "");
 const skip = ENDPOINT ? false : "set FACILITATOR_CDP_ENDPOINT to a running Chrome's debugging address";

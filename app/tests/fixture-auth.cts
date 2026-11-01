@@ -1,9 +1,9 @@
 // A copied server is a complete product server, including its guarded socket.
 // Keep old board fixtures honest when they move server.py to a temporary home.
-const fs = require('node:fs');
-const net = require('node:net');
-const os = require('node:os');
-const path = require('node:path');
+const fs: typeof import("node:fs") = require('node:fs');
+const net: typeof import("node:net") = require('node:net');
+const os: typeof import("node:os") = require('node:os');
+const path: typeof import("node:path") = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -11,13 +11,13 @@ const ROOT = path.resolve(__dirname, '..');
 // what it writes in data/ beside that folder, which is where the server looks
 // (its own folder's parent, then data). So a copy always goes one level down
 // in a sandbox of its own, never straight into the shared temporary folder.
-function dataOf(app) {
+function dataOf(app: string) {
   return path.join(path.dirname(app), 'data');
 }
 
 // a fresh sandbox under the temporary folder with app/ and data/ made in it;
 // answers app/, and the sandbox to remove afterwards is its parent
-function appFolder(prefix) {
+function appFolder(prefix: string) {
   const outer = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const app = path.join(outer, 'app');
   fs.mkdirSync(app);
@@ -42,7 +42,7 @@ function appFolder(prefix) {
 // refuses to start without data_folder.py, which says where its files are.
 // dir is the copy's code folder; the profile goes into data/ beside it.
 const PROFILE = { name: 'Fixture Owner', email: null, email_yes: false, work: null, time_zone: null };
-function copyBridgeFiles(dir) {
+function copyBridgeFiles(dir: string) {
   for (const name of ['bridge_auth.py', 'bridge_gate.py', 'm-gate.html', 'm-splash.js',
                       'home-widgets.css', 'home-widgets.js', 'board-settings.js', 'mac-phone-view.js',
                       'magic-box.js', 'folder-picker.js', 'folder-picker.css', 'board-line.js',
@@ -57,12 +57,12 @@ function copyBridgeFiles(dir) {
   if (!fs.existsSync(profile)) fs.writeFileSync(profile, JSON.stringify(PROFILE) + '\n', { mode: 0o600 });
 }
 
-function noProfile(dir) {
+function noProfile(dir: string) {
   fs.rmSync(path.join(dataOf(dir), 'profile.json'), { force: true });
 }
 
-function bind(server, port) {
-  return new Promise((resolve, reject) => {
+function bind(server: import("node:net").Server, port: number) {
+  return new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => {
       server.removeListener('error', reject);
@@ -71,13 +71,13 @@ function bind(server, port) {
   });
 }
 
-function close(server) {
+function close(server: import("node:net").Server) {
   return new Promise(resolve => server.close(resolve));
 }
 
 async function freePortPair() {
   for (let attempt = 0; attempt < 50; attempt++) {
-    const local = net.createServer();
+    const local = net.createServer() as FixtureAuthBoundServer;
     await bind(local, 0);
     const port = local.address().port;
     if (port >= 65535) { await close(local); continue; }
@@ -105,7 +105,7 @@ async function freePortPair() {
 // script's first lines set them, as a line of sent.jsonl, and answers what
 // send-answer holds, or SENT. windowOpens, sendArguments and windowSends read
 // them back.
-const STAND_IN = (log, take, after) => `#!/usr/bin/env python3
+const STAND_IN = (log: string, take: number, after: string) => `#!/usr/bin/env python3
 import json, os, re, sys
 here = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(here, ${JSON.stringify(log)}), "a") as f:
@@ -121,7 +121,7 @@ def value(name):
     return text if text[0] != '"' else re.sub(r'\\(.)', r'\1', text[1:-1])
 with open(os.path.join(here, "sent.jsonl"), "a") as f:
     f.write(json.dumps([value(n) for n in ("wanted", "place", "expected", "goal")]) + "\n")`;
-function stubWindow(source, dir) {
+function stubWindow(source: string, dir: string) {
   fs.mkdirSync(dir, { recursive: true });
   const open = path.join(dir, 'open');
   const osascript = path.join(dir, 'osascript');
@@ -146,13 +146,14 @@ function stubWindow(source, dir) {
   return patched;
 }
 
-function readLines(file) {
+function readLines(file: string) {
   try { return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); }
   catch { return []; }
 }
-const windowOpens = dir => readLines(path.join(dir, 'opened.jsonl'));
-const windowSends = dir => readLines(path.join(dir, 'sent.jsonl'));
-const sendArguments = dir => readLines(path.join(dir, 'send-argv.jsonl'));
+const windowOpens: (dir: string) => string[][] = dir => readLines(path.join(dir, 'opened.jsonl'));
+const windowSends: (dir: string) => FixtureAuthWindowSend[] = dir => readLines(path.join(dir, 'sent.jsonl'));
+const sendArguments: (dir: string) => string[][] = dir => readLines(path.join(dir, 'send-argv.jsonl'));
 
 module.exports = { appFolder, copyBridgeFiles, dataOf, freePortPair, noProfile, PROFILE, sendArguments, stubWindow,
-                   windowOpens, windowSends };
+                   windowOpens, windowSends } satisfies Api;
+export type Api = { appFolder: typeof appFolder; copyBridgeFiles: typeof copyBridgeFiles; dataOf: typeof dataOf; freePortPair: typeof freePortPair; noProfile: typeof noProfile; PROFILE: typeof PROFILE; sendArguments: typeof sendArguments; stubWindow: typeof stubWindow; windowOpens: typeof windowOpens; windowSends: typeof windowSends };

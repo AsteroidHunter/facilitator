@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 const { readFile, readdir, writeFile } = require("node:fs/promises");
 const path = require("node:path");
-const { startBoard } = require("./board-fixture.cjs");
+const { startBoard } = require("./board-fixture.cts");
 
 // these cases are about the Bin, not the typing hold (typing-hold.test.cjs), so
 // a message sent here is free to go out at once

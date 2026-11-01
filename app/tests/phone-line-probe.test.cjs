@@ -18,7 +18,7 @@ const { readFileSync } = require("node:fs");
 const { copyFile, rm, writeFile } = require("node:fs/promises");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
-const { fixture } = require("./phone-history-fixture.cjs");
+const { fixture } = require("./phone-history-fixture.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const HTML = readFileSync(path.join(ROOT, "m.html"), "utf8");
@@ -332,7 +332,7 @@ test("ten minutes of the line save whole as schema 7, and the server writes them
     resume: 0, at: -609000 });
   assert.ok(report.events.filter(e => e.at < -120000).every(e => stream.includes(e)));
 
-  const { appFolder, copyBridgeFiles } = require("./fixture-auth.cjs");
+  const { appFolder, copyBridgeFiles } = require("./fixture-auth.cts");
   const dir = appFolder("facilitator-line-probe-");
   try {
     await copyFile(path.join(ROOT, "server.py"), path.join(dir, "server.py"));

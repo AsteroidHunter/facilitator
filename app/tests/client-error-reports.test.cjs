@@ -84,7 +84,7 @@ before(async () => {
   assert.notEqual(patched, source, "test server port was not patched");
   assert.match(patched, /TAILSCALE_APP = "\/facilitator-test\/no-tailscale-app"/);
   await writeFile(path.join(fixtureDir, "server.py"), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "client reports fixture",
     items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
@@ -583,8 +583,8 @@ test("v5 response gesture fields pass validation, are bounded, and are refused b
 // Three kinds, each of fixed words, flags and bounded numbers. A report with a
 // field that is not listed or a value that is not allowed refuses the whole
 // batch, so no address, key or text can be written down by sending one.
-const { loadWorker, startPage } = require("./push-record-fixture.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { loadWorker, startPage } = require("./push-record-fixture.cts");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const shownReport = (over = {}) => ({ kind: "pushreceived", outcome: "shown", ms: 41, status: 200, ago: 3, n: 7,
   worker: "facilitator-m-7", ...over });

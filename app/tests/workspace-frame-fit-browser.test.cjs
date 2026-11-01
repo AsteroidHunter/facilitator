@@ -3,7 +3,7 @@
 // distinguish real frame clearance from mere viewport containment.
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 
 let fx;
 

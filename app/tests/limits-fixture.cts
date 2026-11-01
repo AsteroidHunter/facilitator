@@ -2,10 +2,10 @@
 // app server's two calls the way the real one does (and can hang, fail or count
 // its starts), the numbers Codex and Claude Code hand over, and a small runner
 // for the Python module. Nothing here starts a real codex or reads a real log.
-const { execFileSync } = require("node:child_process");
-const fs = require("node:fs");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = execFileSync(process.env.FACILITATOR_TEST_PYTHON || "python3",
@@ -45,14 +45,14 @@ for line in sys.stdin:
 `;
 
 // a fake codex in binDir. reply is the result of account/rateLimits/read
-function installCodex(binDir, { reply = codexReply(), mode = "ok" } = {}) {
+function installCodex(binDir: string, { reply = codexReply(), mode = "ok" }: LimitsFixtureCodexOptions = {}) {
   fs.mkdirSync(binDir, { recursive: true });
   const file = path.join(binDir, "codex");
   fs.writeFileSync(file, FAKE_CODEX);
   fs.chmodSync(file, 0o755);
-  const at = name => path.join(binDir, name);
-  const lines = name => fs.existsSync(at(name)) ? fs.readFileSync(at(name), "utf8").split("\n").filter(Boolean) : [];
-  const codex = {
+  const at: (name: string) => string = name => path.join(binDir, name);
+  const lines: (name: string) => string[] = name => fs.existsSync(at(name)) ? fs.readFileSync(at(name), "utf8").split("\n").filter(Boolean) : [];
+  const codex: LimitsFixtureCodex = {
     setReply(value) { fs.writeFileSync(at("reply.json"), JSON.stringify(value)); },
     setMode(value) { fs.writeFileSync(at("mode.txt"), value); },
     setDelay(seconds) { fs.writeFileSync(at("delay.txt"), String(seconds)); },
@@ -66,12 +66,12 @@ function installCodex(binDir, { reply = codexReply(), mode = "ok" } = {}) {
   return codex;
 }
 
-const snapshot = (limitId, primary, secondary) => ({ limitId, limitName: null, primary, secondary, credits: null, planType: "plus" });
-const windowOf = (usedPercent, windowDurationMins, resetsAt) => ({ usedPercent, windowDurationMins, resetsAt });
+const snapshot = (limitId: string, primary: LimitsFixtureWindow | null, secondary: LimitsFixtureWindow | null) => ({ limitId, limitName: null, primary, secondary, credits: null, planType: "plus" });
+const windowOf = (usedPercent: number, windowDurationMins: number, resetsAt: number) => ({ usedPercent, windowDurationMins, resetsAt });
 
 // the account/rateLimits/read result: the account's own bucket, and a model's
 // beside it that must never be read
-function codexReply({ five = windowOf(32, 300, 4102444800), week = windowOf(61, 10080, 4102444800) } = {}) {
+function codexReply({ five = windowOf(32, 300, 4102444800), week = windowOf(61, 10080, 4102444800) }: { five?: LimitsFixtureWindow | null; week?: LimitsFixtureWindow | null } = {}): LimitsFixtureCodexReply {
   const own = snapshot("codex", five, week);
   return {
     rateLimits: own,
@@ -83,8 +83,8 @@ function codexReply({ five = windowOf(32, 300, 4102444800), week = windowOf(61, 
 }
 
 // a token_count line of a Codex session log, with the limits it carries
-function logLine(stamp, limitId, primary, secondary) {
-  const win = w => w && { used_percent: w[0], window_minutes: w[1], resets_at: w[2] };
+function logLine(stamp: string, limitId: string, primary: LimitsFixtureLogWindow | null, secondary: LimitsFixtureLogWindow | null) {
+  const win: (w: LimitsFixtureLogWindow | null) => object | null = w => w && { used_percent: w[0], window_minutes: w[1], resets_at: w[2] };
   return JSON.stringify({
     timestamp: stamp, type: "event_msg",
     payload: { type: "token_count", info: null,
@@ -95,7 +95,7 @@ function logLine(stamp, limitId, primary, secondary) {
 
 // the Python module under test, run from the repo's own folder; the code
 // prints one JSON value
-function py(code, env = {}) {
+function py(code: string, env: Record<string, string> = {}) {
   const out = execFileSync(PYTHON, ["-c", code], {
     cwd: ROOT, encoding: "utf8", env: { ...process.env, ...env }, timeout: 30000,
   });
@@ -114,10 +114,10 @@ exit 0
 // a board of its own on a spare port: its own folder, its own HOME, and a PATH
 // that holds a fake tailscale and, when asked for, a fake codex, and nothing else
 // every, when given, is the seconds between two asks of Codex in place of five minutes
-async function serve({ codex = null, claude = null, level = "info", every = 0 } = {}) {
-  const { spawn } = require("node:child_process");
-  const { tmpdir } = require("node:os");
-  const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cjs");
+async function serve({ codex = null, claude = null, level = "info", every = 0 }: LimitsFixtureServeOptions = {}) {
+  const { spawn }: typeof import("node:child_process") = require("node:child_process");
+  const { tmpdir }: typeof import("node:os") = require("node:os");
+  const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
   const dir = fs.realpathSync(appFolder("facilitator-limits-"));
   const home = path.join(dir, "home"), bin = path.join(dir, "bin");
   fs.mkdirSync(home);
@@ -143,14 +143,14 @@ async function serve({ codex = null, claude = null, level = "info", every = 0 } 
     items: [{ id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" }],
   }));
   if (claude) fs.writeFileSync(path.join(dataOf(dir), "claude-limits.json"), JSON.stringify(claude));
-  const board = {
+  const board: LimitsFixtureBoard = {
     dir, home, bin, child: null,
     codex: codex ? installCodex(bin, codex) : null,
     origin: `http://127.0.0.1:${await freePortPair()}`,
     claudeFile: path.join(dataOf(dir), "claude-limits.json"),
     cacheFile: path.join(dataOf(dir), "tokens-cache.json"),
     async start() {
-      const env = { ...process.env, HOME: home, TZ: "UTC", PATH: bin, FACILITATOR_LOG_LEVEL: level,
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, TZ: "UTC", PATH: bin, FACILITATOR_LOG_LEVEL: level,
                     FACILITATOR_TEST_PORT: new URL(board.origin).port, FACILITATOR_LOG_DIR: path.join(dir, "logs") };
       delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME;
       board.child = spawn(PYTHON, [path.join(dir, "server.py")], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -167,7 +167,7 @@ async function serve({ codex = null, claude = null, level = "info", every = 0 } 
     async stop() {
       if (!board.child || board.child.exitCode !== null) return;
       board.child.kill("SIGTERM");
-      await new Promise(resolve => board.child.once("exit", resolve));
+      await new Promise(resolve => board.child!.once("exit", resolve));
     },
     async get(route) {
       const response = await fetch(board.origin + route);
@@ -192,4 +192,5 @@ async function serve({ codex = null, claude = null, level = "info", every = 0 } 
   return board;
 }
 
-module.exports = { ROOT, PYTHON, installCodex, codexReply, windowOf, logLine, py, serve };
+module.exports = { ROOT, PYTHON, installCodex, codexReply, windowOf, logLine, py, serve } satisfies Api;
+export type Api = { ROOT: typeof ROOT; PYTHON: typeof PYTHON; installCodex: typeof installCodex; codexReply: typeof codexReply; windowOf: typeof windowOf; logLine: typeof logLine; py: typeof py; serve: typeof serve };

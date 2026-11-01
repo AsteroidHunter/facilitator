@@ -5,7 +5,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
-const { fixture } = require("./phone-history-fixture.cjs");
+const { fixture } = require("./phone-history-fixture.cts");
 const root = path.join(__dirname, "..");
 const html = readFileSync(process.env.PHONE_TIMING_SOURCE || path.join(root, "m.html"), "utf8");
 const logic = readFileSync(process.env.SCROLL_LOGIC_SOURCE || path.join(root, "card-logic.js"), "utf8");
@@ -204,14 +204,14 @@ test("a saved keyboard trace passes the real route validator and reaches the dat
   const { execFile } = require("node:child_process");
   const { promisify } = require("node:util");
   // the copy in app/ of a sandbox of its own, its data/ beside it
-  const dir = require("./fixture-auth.cjs").appFolder("facilitator-keyboard-timing-");
+  const dir = require("./fixture-auth.cts").appFolder("facilitator-keyboard-timing-");
   try {
     const f = phone(); f.at(1000); f.start(); f.advance(16);
     const job = f.history.jobStart("board"); f.history.jobEnd(job); f.advance(100); f.stop();
     f.at(22000); await f.run();
     assert.equal(f.calls.length, 1);
     await copyFile(process.env.PHONE_TIMING_SERVER || path.join(root, "server.py"), path.join(dir, "server.py"));
-    require("./fixture-auth.cjs").copyBridgeFiles(dir);
+    require("./fixture-auth.cts").copyBridgeFiles(dir);
     await writeFile(path.join(dir, "batch.json"), JSON.stringify(f.calls[0]));
     const { stdout } = await promisify(execFile)(process.env.FACILITATOR_TEST_PYTHON || "python3", ["-c", `
 import copy, json

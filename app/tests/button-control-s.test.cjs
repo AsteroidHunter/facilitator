@@ -9,7 +9,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const vm = require("node:vm");
-const { macPage, phonePage } = require("./hotkey-pages.cjs");
+const { macPage, phonePage } = require("./hotkey-pages.cts");
 
 // focus a node as a click or Tab leaves it, press Control + S there
 function controlS(f, node) {

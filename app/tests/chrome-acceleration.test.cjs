@@ -9,7 +9,7 @@ const { test } = require("node:test");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { sandbox } = require("./installer-sandbox.cjs");
+const { sandbox } = require("./installer-sandbox.cts");
 
 const PHONE = "Would you like to use the phone client? (y / n) ";
 const ASK = "Turn on Chrome graphics acceleration?\n\n  y - yes (recommended)\n  n - no\n\nanswer: ";

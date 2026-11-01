@@ -23,8 +23,8 @@ const { chmod, copyFile, readFile, readdir, rm, stat, writeFile } = require("nod
 const path = require("node:path");
 const { promisify } = require("node:util");
 const vm = require("node:vm");
-const { ROOT, startBoard } = require("./board-fixture.cjs");
-const { sendArguments, windowOpens, windowSends } = require("./fixture-auth.cjs");
+const { ROOT, startBoard } = require("./board-fixture.cts");
+const { sendArguments, windowOpens, windowSends } = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const LIFE = 2;   // seconds a launch code lives in this copy, so its end can be waited for

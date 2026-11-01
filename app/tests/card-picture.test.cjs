@@ -8,7 +8,7 @@ const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { Node, dispatch } = require('./page-event-model.cjs');
+const { Node, dispatch } = require('./page-event-model.cts');
 const root = path.join(__dirname, '..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const source = read('card-logic.js');

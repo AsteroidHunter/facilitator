@@ -4,7 +4,7 @@
 // the panel, moves it back. The open tool is remembered across reloads.
 const assert = require("node:assert/strict");
 const { after, before, describe, test } = require("node:test");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 
 // Hidden for v0: the toolbar and its Notes drawer are not in the page. The suite is kept
 // whole, and skipped as a suite so its fixtures never start.

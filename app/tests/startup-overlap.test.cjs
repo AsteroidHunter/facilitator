@@ -7,8 +7,8 @@ const { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
-const { copyBridgeFiles } = require("./fixture-auth.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { copyBridgeFiles } = require("./fixture-auth.cts");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");

@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { sandbox, root } = require("./installer-sandbox.cjs");
+const { sandbox, root } = require("./installer-sandbox.cts");
 
 const URLS = {
   claude: "https://code.claude.com/docs/en/overview",

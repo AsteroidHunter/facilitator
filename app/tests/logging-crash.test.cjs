@@ -14,7 +14,7 @@ const { createServer } = require("node:http");
 const { mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
 const { homedir, tmpdir } = require("node:os");
 const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 // what the fixture throws when nothing else is asked for: plain words, which is
@@ -67,7 +67,7 @@ async function fixture(name) {
   patched = patched.replace("        server.run(sockets=[sock, bridge_sock])", fatal);
   assert.notEqual(patched, beforeFatal, "the fatal start was not patched in");
   await writeFile(path.join(app, "server.py"), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "crash fixture",
     items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],

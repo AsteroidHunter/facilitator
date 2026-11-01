@@ -8,7 +8,7 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { ROOT, PYTHON } = require("./limits-fixture.cjs");
+const { ROOT, PYTHON } = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;
 const PAST = 1000000000;

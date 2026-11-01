@@ -8,10 +8,10 @@ const { promisify } = require("node:util");
 const run = promisify(execFile);
 
 test("confirmed incident writes report disk failure, retain rate capacity, and use dated rotation", async () => {
-  const dir = require("./fixture-auth.cjs").appFolder("facilitator-incident-log-");
+  const dir = require("./fixture-auth.cts").appFolder("facilitator-incident-log-");
   try {
     await copyFile(path.join(__dirname, "..", "server.py"), path.join(dir, "server.py"));
-    require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
+    require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
     const { stdout } = await run(process.env.FACILITATOR_TEST_PYTHON || "python3", ["-c", `
 import json, logging
 from pathlib import Path
@@ -45,10 +45,10 @@ print("Confirmed failure/success and existing dated size/count rotation passed")
 });
 
 test("a v5 no-scroll history is written whole, and its schema-4 fallback shape is still written as v4", async () => {
-  const dir = require("./fixture-auth.cjs").appFolder("facilitator-incident-v5-");
+  const dir = require("./fixture-auth.cts").appFolder("facilitator-incident-v5-");
   try {
     await copyFile(path.join(__dirname, "..", "server.py"), path.join(dir, "server.py"));
-    require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
+    require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
     const { stdout } = await run(process.env.FACILITATOR_TEST_PYTHON || "python3", ["-c", `
 import json
 import server as s
@@ -99,10 +99,10 @@ print("v5 write, v4/v3 fallback writes and older-version refusals passed")
 });
 
 test("slow requests are thresholded, bounded by route, and accept only canonical operation correlation", async () => {
-  const dir = require("./fixture-auth.cjs").appFolder("facilitator-slow-request-");
+  const dir = require("./fixture-auth.cts").appFolder("facilitator-slow-request-");
   try {
     await copyFile(path.join(__dirname, "..", "server.py"), path.join(dir, "server.py"));
-    require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
+    require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
     const { stdout } = await run(process.env.FACILITATOR_TEST_PYTHON || "python3", ["-c", `
 import server as s
 seen = []

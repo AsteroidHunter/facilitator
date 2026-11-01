@@ -9,7 +9,7 @@
 // no codex is started. Every number is invented.
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 
 const FUTURE = 4102444800;
 const MAC = { width: 1512, height: 982 };

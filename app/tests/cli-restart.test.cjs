@@ -24,7 +24,7 @@ const { constants } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -1407,7 +1407,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
     const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
     assert.notEqual(patched, source, "test server port was not patched");
     await writeFile(path.join(board, "server.py"), patched);
-    require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(board, "server.py")));
+    require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(board, "server.py")));
     await writeFile(path.join(dataOf(board), "run.config.json"), JSON.stringify({ port: livePort, lanes: [] }));
     await writeFile(path.join(dataOf(board), "seed.json"), JSON.stringify({
       title: "cli restart fixture",
@@ -1538,7 +1538,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
 // cookie kept in the window's jar). Everything else is real: the server and
 // its lock, the restart, the board sending the tab on with a launch code only
 // it and Chrome see, and the cookie. Every pid this touches is one it started.
-const { freePortPair, stubWindow } = require("./fixture-auth.cjs");
+const { freePortPair, stubWindow } = require("./fixture-auth.cts");
 
 // the window, in Python, beside the CLI: open_page is an address typed into
 // the tab, page_read is the board page's own reading of /state
@@ -1630,7 +1630,7 @@ async function oldWindowWorld(t) {
   // the board's window goes to stand-ins in window/, never to the real Chrome
   const windowDir = path.join(nest, "window");
   await writeFile(path.join(board, "server.py"), stubWindow(patched, windowDir));
-  require("./fixture-auth.cjs").copyBridgeFiles(board);
+  require("./fixture-auth.cts").copyBridgeFiles(board);
   await writeFile(path.join(dataOf(board), "run.config.json"), JSON.stringify({ port: boardPort, lanes: [] }));
   await writeFile(path.join(dataOf(board), "seed.json"), JSON.stringify({
     title: "old window fixture",

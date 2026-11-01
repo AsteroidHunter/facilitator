@@ -7,8 +7,8 @@ const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const puppeteer = require("puppeteer-core");
-const { REST } = require("./phone-rest-geometry.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { REST } = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "../data/.venv/bin/python3");
@@ -39,7 +39,7 @@ before(async()=>{
   fixture=appFolder("m687-swipe-"); const port=await freePort();
   const source=(await readFile(path.join(ROOT,"server.py"),"utf8")).replace("PORT = 8877","PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   await writeFile(path.join(fixture,"server.py"),source);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(fixture,"server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixture,"server.py")));
   for(const name of ["m.html","m-sw.js","m-manifest.json","card-markdown.js","card-tokens.css","card-logic.js","card-report.js","compose-format.js","cm-markdown.js"])
     await copyFile(path.join(ROOT,name),path.join(fixture,name));
   await mkdir(path.join(fixture,"assets"));

@@ -37,8 +37,8 @@ const WORDS = new Intl.Segmenter("en", { granularity: "word" });
 
 // ---- the document ------------------------------------------------------------
 
-function splitLines(doc) {
-  const out = [];
+function splitLines(doc: string) {
+  const out: ComposeWalkLine[] = [];
   let from = 0;
   for (const [n, text] of doc.split("\n").entries()) {
     out.push({ n, from, to: from + text.length, text });
@@ -47,31 +47,31 @@ function splitLines(doc) {
   return out;
 }
 
-function lineAt(lines, pos) {
+function lineAt<L extends ComposeWalkLine>(lines: L[], pos: number) {
   for (const line of lines) if (pos <= line.to) return line;
   return lines[lines.length - 1];
 }
 
 // the grapheme cluster boundaries of one line
-function clusterStarts(text) {
-  const out = [];
+function clusterStarts(text: string) {
+  const out: number[] = [];
   for (const piece of GRAPHEMES.segment(text)) out.push(piece.index);
   out.push(text.length);
   return out;
 }
-function clusterBefore(text, at) {
+function clusterBefore(text: string, at: number) {
   let last = 0;
   for (const start of clusterStarts(text)) { if (start >= at) break; last = start; }
   return last;
 }
-function clusterAfter(text, at) {
+function clusterAfter(text: string, at: number) {
   for (const start of clusterStarts(text)) if (start > at) return start;
   return text.length;
 }
 
 // cm: the editor's three kinds of character, for word motion and deletion
 const WORD_CHAR = /[\p{Alphabetic}\p{Number}_]/u;
-function category(ch) {
+function category(ch: string) {
   if (!/\S/.test(ch)) return "space";
   if (WORD_CHAR.test(ch)) return "word";
   return "other";
@@ -81,7 +81,7 @@ function category(ch) {
 const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
 const EXTENDING = /^[\p{M}\ufe00-\ufe0f\u200d]$/u;
 
-function columns(text) {
+function columns(text: string) {
   let width = 0;
   for (const ch of text) width += ch === "\t" ? 4 - (width % 4) : 1;
   return width;
@@ -110,21 +110,21 @@ const ENDS_TEXT = /^(?:#{1,6}[ \t]+|#{1,6}$)/;
 // a quote's lines are the ones carrying their own angle. Where several markers
 // stand on one line ("- - a", "- > a"), they are read the way the card and the
 // editor both read them: one inside the other.
-function structure(doc) {
+function structure(doc: string) {
   const lines = splitLines(doc);
-  const out = [];
-  let fence = null;
-  const stacks = new Map();       // quote depth -> the list items open at that depth
+  const out: ComposeWalkLineRecord[] = [];
+  let fence: string | null = null;
+  const stacks = new Map<number, ComposeWalkItemStack>();       // quote depth -> the list items open at that depth
   let blankAbove = true;
   let openText = false;           // the line above was an item's words, which a lazy line may go on
   let lastDepth = 0;
-  const stackAt = depth => {
+  const stackAt: (depth: number) => ComposeWalkItemStack = depth => {
     if (!stacks.has(depth)) stacks.set(depth, Object.assign([], { lastRoot: null }));
-    return stacks.get(depth);
+    return stacks.get(depth)!;
   };
-  const reset = depth => stacks.set(depth, Object.assign([], { lastRoot: null }));
+  const reset: (depth: number) => void = depth => stacks.set(depth, Object.assign([], { lastRoot: null }));
   for (const line of lines) {
-    const rec = { ...line, kind: "plain", depth: 0, live: 0, quotes: [], items: [], inners: [],
+    const rec: ComposeWalkLineRecord = { ...line, kind: "plain", depth: 0, live: 0, quotes: [], items: [], inners: [],
                   heading: null, carried: [], inline: line.from, code: false, contexts: [] };
     out.push(rec);
     const text = line.text;
@@ -143,8 +143,8 @@ function structure(doc) {
     if (!text.trim()) { rec.kind = "blank"; blankAbove = true; openText = false; rec.inline = null; continue; }
     // the angles at the head of the line, each with the space it owns
     let at = 0;
-    for (let m; (m = /^ {0,3}>( ?)/.exec(text.slice(at)));) {
-      const lead = /^ */.exec(text.slice(at))[0].length;
+    for (let m: RegExpExecArray | null; (m = /^ {0,3}>( ?)/.exec(text.slice(at)));) {
+      const lead = /^ */.exec(text.slice(at))![0].length;
       rec.quotes.push({ quote: true, own: true, from: at + lead, to: at + m[0].length, space: m[1] });
       at += m[0].length;
     }
@@ -152,7 +152,7 @@ function structure(doc) {
     // angle that has its space (an angle still waiting for one, after the
     // last finished one, stays on show); a new line carries the quote as far
     // as the angles run with one space at most between them
-    let held = null;
+    let held: { to: number; ready: boolean } | null = null;
     for (const q of rec.quotes) {
       const ready = !!q.space;
       if (!held) held = { to: q.to, ready };
@@ -175,7 +175,7 @@ function structure(doc) {
     // a quote at the margin ends a list standing outside it; one indented as
     // far as an item's words is inside that item, as the card and the editor
     // read it
-    let around = null;
+    let around: ComposeWalkItem[] | null = null;
     if (rec.depth) {
       const lead = rec.quotes[0].from, outer = stackAt(0);
       if (outer.some(entry => lead >= entry.contentCol)) {
@@ -185,7 +185,7 @@ function structure(doc) {
     }
     const body = text.slice(at);
     const stack = stackAt(rec.depth);
-    const indent = columns(/^[ \t]*/.exec(body)[0]);
+    const indent = columns(/^[ \t]*/.exec(body)![0]);
     if (indent >= 4 && blankAbove && !stack.length) {
       rec.kind = "code"; rec.code = true; rec.inline = null; blankAbove = false; openText = false;
       // a quote holding the code is still a quote to the editor's commands
@@ -199,12 +199,12 @@ function structure(doc) {
     }
     // the list items whose marker is on this line, one inside the other, and
     // any quote standing inside one of them: the line's own chain
-    let off = at + /^[ \t]*/.exec(body)[0].length;
+    let off = at + /^[ \t]*/.exec(body)![0].length;
     let next = ITEM.exec(text.slice(off));
     if (next || blankAbove) {
       while (stack.length && indent < stack[stack.length - 1].contentCol) stack.pop();
     }
-    const chain = [];
+    const chain: ComposeWalkContainer[] = [];
     for (;;) {
       if (next) {
         const [whole, mark, gap] = next;
@@ -214,7 +214,7 @@ function structure(doc) {
         const closer = ordered ? mark.slice(-1) : null;
         const prev = parent ? parent.children[parent.children.length - 1] : stack.lastRoot;
         const same = !!prev && prev.ordered === ordered && (ordered ? prev.closer === closer : prev.bullet === mark);
-        const entry = {
+        const entry: ComposeWalkItem = {
           line: rec.n, markCol: col, contentCol: col + mark.length + gap.length, quoteLen: at,
           ordered, number: ordered ? parseInt(mark, 10) : null, closer, bullet: ordered ? null : mark,
           gap, children: [], parent, first: !same, prev: same ? prev : null,
@@ -235,7 +235,7 @@ function structure(doc) {
         if (!run) break;
         const drawnTo = /^(?:>[ \t]?)*>[ \t]/.exec(run[0]);
         const start = off;
-        for (let m; (m = /^>( ?)/.exec(text.slice(off)));) {
+        for (let m: RegExpExecArray | null; (m = /^>( ?)/.exec(text.slice(off)));) {
           const own = { quote: true, own: true, from: off, to: off + m[0].length, space: m[1],
                         live: !!drawnTo && off + m[0].length <= start + drawnTo[0].length };
           rec.inners.push(own);
@@ -315,30 +315,30 @@ function structure(doc) {
 // with the markup each one hides. The card reads inline markup a line at a
 // time, and a line's words are parsed on their own; a no-break space stands in
 // front so the line's first word is read as a word and not as a block.
-function inlineSpans(C, text) {
+function inlineSpans(C: ComposeWalkEditor | null, text: string) {
   if (!C || !text) return [];
   const tree = C.markdownLanguage.parser.parse("\u00a0" + text);
-  const spans = [];
-  const at = n => n - 1;
+  const spans: ComposeWalkSpan[] = [];
+  const at: (n: number) => number = n => n - 1;
   tree.iterate({
     enter: node => {
       const name = node.name;
       if (name === "Emphasis" || name === "StrongEmphasis" || name === "Strikethrough" || name === "InlineCode") {
-        const style = { Emphasis: "e", StrongEmphasis: "s", Strikethrough: "x", InlineCode: "c" }[name];
-        const marks = [];
+        const style = { Emphasis: "e", StrongEmphasis: "s", Strikethrough: "x", InlineCode: "c" }[name] as ComposeWalkSpanStyle;
+        const marks: [number, number][] = [];
         for (let child = node.node.firstChild; child; child = child.nextSibling)
           if (/Mark$/.test(child.name)) marks.push([at(child.from), at(child.to)]);
         spans.push({ style, from: at(node.from), to: at(node.to), marks, text: [at(node.from), at(node.to)] });
         return name !== "InlineCode";
       }
       if (name === "Link") {
-        const kids = [];
+        const kids: ComposeWalkSyntaxNode[] = [];
         for (let child = node.node.firstChild; child; child = child.nextSibling) kids.push(child);
         const marksOnly = kids.filter(k => k.name === "LinkMark");
         // an inline link, [words](address); a bracket pair alone is words
         if (marksOnly.length < 4 || !kids.some(k => k.name === "URL")) return true;
         const textFrom = at(marksOnly[0].to), textTo = at(marksOnly[1].from);
-        const marks = [[at(node.from), textFrom], [textTo, at(node.to)]];
+        const marks: [number, number][] = [[at(node.from), textFrom], [textTo, at(node.to)]];
         spans.push({ style: "l", from: at(node.from), to: at(node.to), marks, text: [textFrom, textTo] });
         return true;
       }
@@ -356,8 +356,8 @@ function inlineSpans(C, text) {
 
 // box: the quote angles the row hides, which the caret steps over whole and a
 // deletion takes whole, as the editor does with an atomic range
-function atoms(doc) {
-  const out = [];
+function atoms(doc: string) {
+  const out: [number, number][] = [];
   for (const line of structure(doc)) {
     if (line.live) out.push([line.from, line.from + line.live]);
     const inner = line.inners.filter(q => q.live);
@@ -365,12 +365,12 @@ function atoms(doc) {
   }
   return out;
 }
-function outOfAtoms(doc, pos, forward) {
+function outOfAtoms(doc: string, pos: number, forward: boolean) {
   for (const [a, b] of atoms(doc)) if (a < pos && pos < b) return forward ? b : a;
   return pos;
 }
 
-function touches(ranges, from, to) {
+function touches(ranges: ComposeWalkRange[], from: number, to: number) {
   return ranges.some(range => range.to >= from && range.from <= to);
 }
 
@@ -380,21 +380,21 @@ function touches(ranges, from, to) {
 //   item    the line hangs on a list item's column
 //   quote   the line carries the quote bar
 //   heading the heading's level, 0 for none
-function drawn(C, doc, ranges) {
+function drawn(C: ComposeWalkEditor | null, doc: string, ranges: ComposeWalkRange[]): ComposeWalkDrawnLine[] {
   return drawing(C, doc, ranges).lines;
 }
 // the positions whose characters are not on show
-function hiddenSet(C, doc, ranges) {
+function hiddenSet(C: ComposeWalkEditor | null, doc: string, ranges: ComposeWalkRange[]) {
   return drawing(C, doc, ranges).hidden;
 }
-function drawing(C, doc, ranges) {
-  const all = new Set();
+function drawing(C: ComposeWalkEditor | null, doc: string, ranges: ComposeWalkRange[]) {
+  const all = new Set<number>();
   const lines = structure(doc).map(line => {
-    const hidden = new Set();
-    const styles = new Map();
-    const paint = new Set();
-    const hide = (from, to) => { for (let p = from; p < to; p++) hidden.add(p); };
-    const mark = (from, to, style) => {
+    const hidden = new Set<number>();
+    const styles = new Map<number, string>();
+    const paint = new Set<number>();
+    const hide = (from: number, to: number) => { for (let p = from; p < to; p++) hidden.add(p); };
+    const mark = (from: number, to: number, style: string) => {
       for (let p = from; p < to; p++) styles.set(p, (styles.get(p) || "") + style);
     };
     const onLine = touches(ranges, line.from, line.to);
@@ -420,7 +420,7 @@ function drawing(C, doc, ranges) {
     }
     // a run is the characters on show next to each other in one style
     let shown = "", last = "";
-    const runs = [];
+    const runs: [string, string][] = [];
     for (let p = line.from; p < line.to; p++) {
       if (hidden.has(p)) { all.add(p); continue; }
       const ch = paint.has(p) ? "•" : doc[p];
@@ -437,20 +437,20 @@ function drawing(C, doc, ranges) {
 
 // ---- edits -------------------------------------------------------------------------
 
-function st(doc, anchor, head = anchor) { return { doc, anchor, head }; }
-const from = s => Math.min(s.anchor, s.head);
-const to = s => Math.max(s.anchor, s.head);
+function st(doc: string, anchor: number, head = anchor): ComposeWalkState { return { doc, anchor, head }; }
+const from: (s: ComposeWalkSelection) => number = s => Math.min(s.anchor, s.head);
+const to: (s: ComposeWalkSelection) => number = s => Math.max(s.anchor, s.head);
 
-function replace(s, a, b, text, caret) {
+function replace(s: ComposeWalkState, a: number, b: number, text: string, caret?: number) {
   const doc = s.doc.slice(0, a) + text + s.doc.slice(b);
   return st(doc, caret == null ? a + text.length : caret);
 }
 
-function typeText(s, text) { return replace(s, from(s), to(s), text); }
+function typeText(s: ComposeWalkState, text: string): ComposeWalkState { return replace(s, from(s), to(s), text); }
 
 // the renumbering a new or moved item brings, written in after the change it
 // follows, all of it later in the document than that change
-function withFixes(state, changes, fixes) {
+function withFixes(state: ComposeWalkState, changes: ComposeWalkChange[], fixes: ComposeWalkChange[]) {
   if (!fixes.length) return state;
   const delta = changes.reduce((sum, c) => sum + c.insert.length - (c.to - c.from), 0);
   let doc = state.doc, shift = delta;
@@ -466,9 +466,9 @@ function withFixes(state, changes, fixes) {
 // from it count on from where it now stands (renumberList): one on for an item
 // put in after it, offset -2 when the item itself leaves the list. A list
 // written all in ones stays so
-function renumber(lines, entry, offset = 0) {
-  const out = [];
-  let count = entry.number;
+function renumber(lines: ComposeWalkLineRecord[], entry: ComposeWalkItem, offset = 0) {
+  const out: ComposeWalkChange[] = [];
+  let count = entry.number!;
   for (const l of lines) {
     if (l.n <= entry.line) continue;
     const own = l.items.find(it => it.item.parent === entry.parent && it.item.quoteLen === entry.quoteLen);
@@ -484,19 +484,19 @@ function renumber(lines, entry, offset = 0) {
   }
   return out;
 }
-function isInside(item, entry) {
+function isInside(item: ComposeWalkItem, entry: ComposeWalkItem) {
   for (let p = item.parent; p; p = p.parent) if (p === entry) return true;
   return false;
 }
 
 // a container's marker as the next line carries it, and its blank: what a
 // line inside it has in front of its words
-function marker(c) {
+function marker(c: ComposeWalkContainer) {
   if (c.quote) return ">" + c.space;
-  const it = c.item;
-  return (it.ordered ? String(Math.min(it.number + 1, 999999999)) + it.closer : it.bullet) + c.space;
+  const it = c.item!;
+  return (it.ordered ? String(Math.min(it.number! + 1, 999999999)) + it.closer : it.bullet) + c.space;
 }
-function blank(c, width) {
+function blank(c: ComposeWalkContainer, width: number | null) {
   let out = c.quote ? ">" : "";
   if (width != null) { while (out.length < width) out += " "; return out; }
   for (let r = c.to - c.from - out.length - c.space.length; r > 0; r--) out += " ";
@@ -504,14 +504,14 @@ function blank(c, width) {
 }
 
 // ---- a new line (Obsidian's smart lists, cm's continuation) ----
-function newline(s) {
+function newline(s: ComposeWalkState) {
   const picked = from(s) !== to(s);
   // box: with words picked, the new line is the one a caret at the pick's
   // start makes, read on the line as it stands, and it takes the pick's place
   const doc = s.doc, pos = from(s), end = to(s);
   const lines = structure(doc);
   const line = lineAt(lines, pos);
-  const plain = rule => ({ state: replace(s, pos, end, "\n"), rule });
+  const plain: (rule: string) => ComposeWalkEdit = rule => ({ state: replace(s, pos, end, "\n"), rule });
   const col = pos - line.from;
   // box: nothing is carried inside code; cm: a caret still at a quote's
   // angles, before the code it holds, carries the quote (only a fenced block
@@ -557,7 +557,7 @@ function newline(s) {
   }
   const inside = d.item && !d.own;           // a line of an item's own words, under its marker
   let h = "";
-  if (!inside || /^[\s\d.)\-+*>]*/.exec(line.text)[0].length >= d.to) {
+  if (!inside || /^[\s\d.)\-+*>]*/.exec(line.text)![0].length >= d.to) {
     for (let f = 0, last = c.length - 1; f <= last; f++)
       h += f === last && !inside ? marker(c[f]) : blank(c[f], f < last ? c[f + 1].from - h.length : null);
   }
@@ -575,7 +575,7 @@ function newline(s) {
 // ---- Backspace -----
 // cm: deleteMarkupBackward, read on the lines as Obsidian reads them, then the
 // editor's own one character
-function backspace(s, face) {
+function backspace(s: ComposeWalkState, face: string): ComposeWalkEdit {
   if (from(s) !== to(s)) return { state: replace(s, from(s), to(s), ""), rule: "delete the selection" };
   const pos = s.head, doc = s.doc;
   if (pos === 0) return { state: s, rule: "nothing before" };
@@ -607,7 +607,7 @@ function backspace(s, face) {
            rule: "one character" };
 }
 
-function charBackTarget(line, pos, face) {
+function charBackTarget(line: ComposeWalkLine, pos: number, face: string) {
   const before = line.text.slice(0, pos - line.from);
   if (pos === line.from) return pos - 1;
   // cm: inside the indentation Backspace goes back to the last indent stop
@@ -628,7 +628,7 @@ function charBackTarget(line, pos, face) {
   return line.from + start;
 }
 
-function deleteForward(s, face) {
+function deleteForward(s: ComposeWalkState, face: string) {
   if (from(s) !== to(s)) return replace(s, from(s), to(s), "");
   const line = lineAt(splitLines(s.doc), s.head);
   if (s.head === line.to) return s.head === s.doc.length ? s : replace(s, s.head, s.head + 1, "");
@@ -637,11 +637,11 @@ function deleteForward(s, face) {
 }
 
 // cm: deleteGroupBackward and deleteGroupForward
-function groupTarget(doc, pos, forward) {
+function groupTarget(doc: string, pos: number, forward: boolean) {
   const lines = splitLines(doc);
   const line = lineAt(lines, pos);
   let i = pos;
-  for (let cat = null;;) {
+  for (let cat: string | null = null;;) {
     if (i === (forward ? line.to : line.from)) {
       if (i === pos && line.n !== (forward ? lines.length - 1 : 0)) i += forward ? 1 : -1;
       break;
@@ -658,7 +658,7 @@ function groupTarget(doc, pos, forward) {
 }
 
 // the Mac text field's own word steps: over what is not a word, then over a word
-function nativeWordTarget(doc, pos, forward) {
+function nativeWordTarget(doc: string, pos: number, forward: boolean) {
   const pieces = [...WORDS.segment(doc)];
   if (forward) {
     for (const piece of pieces) {
@@ -676,10 +676,10 @@ function nativeWordTarget(doc, pos, forward) {
 
 // ---- motion -----
 // cm: moveByChar with an optional test, across line ends as one "\n"
-function moveByChar(doc, pos, forward, by) {
+function moveByChar(doc: string, pos: number, forward: boolean, by?: (initial: string) => (ch: string) => boolean) {
   const lines = splitLines(doc);
   let line = lineAt(lines, pos);
-  let cur = pos, check = null;
+  let cur = pos, check: ((ch: string) => boolean) | null = null;
   for (;;) {
     let next, ch;
     const off = cur - line.from;
@@ -698,7 +698,7 @@ function moveByChar(doc, pos, forward, by) {
     cur = next;
   }
 }
-function byGroup(initial) {
+function byGroup(initial: string): (ch: string) => boolean {
   let cat = category(initial);
   return ch => { const c = category(ch); if (cat === "space") cat = c; return cat === c; };
 }
@@ -706,19 +706,19 @@ function byGroup(initial) {
 // cm: Home, End and Command with the side arrows. rows answers where the visual
 // row a position stands on starts and ends; a line that does not wrap is its
 // own one row
-function lineBoundary(doc, head, forward, rows) {
+function lineBoundary(doc: string, head: number, forward: boolean, rows: ComposeWalkRows | null) {
   const line = lineAt(splitLines(doc), head);
   const row = rows ? rows(head) : { from: line.from, to: line.to };
   let r = forward ? row.to : row.from;
   if (r === head && r !== (forward ? line.to : line.from)) r = forward ? line.to : line.from;
   if (!forward && r === line.from && line.text.length) {
-    const space = /^\s*/.exec(line.text.slice(0, 100))[0].length;
+    const space = /^\s*/.exec(line.text.slice(0, 100))![0].length;
     if (space && head !== line.from + space) r = line.from + space;
   }
   return r;
 }
 
-function nativeLineBoundary(doc, head, forward, rows) {
+function nativeLineBoundary(doc: string, head: number, forward: boolean, rows: ComposeWalkRows | null) {
   const line = lineAt(splitLines(doc), head);
   const row = rows ? rows(head) : { from: line.from, to: line.to };
   return forward ? row.to : row.from;
@@ -726,11 +726,11 @@ function nativeLineBoundary(doc, head, forward, rows) {
 
 // A move key: the selection it leaves, or null for one this file cannot place
 // without the page's own layout (up and down).
-function move(s, key, shift, face, rows) {
+function move(s: ComposeWalkState, key: string, shift: boolean, face: string, rows: ComposeWalkRows | null) {
   const native = face === "plain";
   const empty = from(s) === to(s);
-  const collapse = forward => st(s.doc, forward ? to(s) : from(s));
-  const go = head => (shift ? st(s.doc, s.anchor, head) : st(s.doc, head));
+  const collapse: (forward: boolean) => ComposeWalkState = forward => st(s.doc, forward ? to(s) : from(s));
+  const go: (head: number) => ComposeWalkState = head => (shift ? st(s.doc, s.anchor, head) : st(s.doc, head));
   const h = s.head;
   switch (key) {
     case "ArrowLeft": case "ArrowRight": {
@@ -763,12 +763,12 @@ function move(s, key, shift, face, rows) {
 // it back out; anywhere else the board's own Tab steps out of the box (box).
 // The nesting is written in spaces as wide as the marker above, which reads
 // as the same level to Obsidian, the card and the editor alike.
-function tab(s, shift, face) {
+function tab(s: ComposeWalkState, shift: boolean, face: string): ComposeWalkEdit {
   if (face === "plain") return { blurred: true, state: s, rule: "box: Tab steps out of the box" };
   const lines = structure(s.doc);
   const touched = lines.filter(l => l.to >= from(s) && l.from <= to(s) && l.items.length);
   if (!touched.length) return { blurred: true, state: s, rule: "box: Tab steps out of the box" };
-  const edits = [];
+  const edits: ComposeWalkChange[] = [];
   for (const l of touched) {
     const own = l.items[0], it = own.item;
     const at = l.from + it.quoteLen;            // where the item's indent starts
@@ -784,7 +784,7 @@ function tab(s, shift, face) {
   if (!edits.length) return { state: s, rule: "obsidian: Shift+Tab on an item at the margin does nothing" };
   // a position at an insertion moves on with the words after it, and one in a
   // removed indent lands where the indent was
-  const map = p => {
+  const map: (p: number) => number = p => {
     let out = p;
     for (const e of edits) {
       if (e.insert) { if (p >= e.from) out += e.insert.length; }
@@ -801,7 +801,7 @@ function tab(s, shift, face) {
 
 // ---- paste ------
 const URLISH = /^(https?:\/\/|mailto:|xmpp:|www\.)/;
-function paste(s, data, face, C) {
+function paste(s: ComposeWalkState, data: ComposeWalkPaste, face: string, C: ComposeWalkEditor): ComposeWalkState {
   const plain = String(data.plain || "").replace(/\r\n?/g, "\n");
   if (face === "formatted" && data.markdown != null) return typeText(s, data.markdown);   // obsidian: html arrives as markdown
   if (face === "formatted" && from(s) !== to(s) && URLISH.test(plain) && linkable(s, C)) {
@@ -817,13 +817,13 @@ function paste(s, data, face, C) {
 // cm: only words with no markup of their own in the pick or at its edges, and
 // no block starting or ending inside it (pasteURLAsLink), read on the parse
 // the editor makes, where a list marker ends a line of text above it
-let parser = null;
-function docParser(C) {
+let parser: ComposeWalkParser | null = null;
+function docParser(C: ComposeWalkEditor) {
   if (!parser) parser = C.markdownLanguage.parser.configure({ parseBlock: [{ name: "ListBreak",
     endLeaf: (cx, line) => /^(?:[-*+]|\d{1,9}[.)])[ \t]/.test(line.text.slice(line.pos)) }] });
   return parser;
 }
-function linkable(s, C) {
+function linkable(s: ComposeWalkState, C: ComposeWalkEditor) {
   const a = from(s), b = to(s);
   let blocked = false;
   docParser(C).parse(s.doc).iterate({ from: a, to: b,
@@ -834,20 +834,20 @@ function linkable(s, C) {
 
 // The vendored editor bundle, read in node for its markdown parser alone: the
 // inline spans above are the parser's, the lines are this file's own.
-let editor = null;
-function loadEditor() {
+let editor: ComposeWalkEditor | null = null;
+function loadEditor(): ComposeWalkEditor {
   if (editor) return editor;
-  const vm = require("node:vm");
-  const fs = require("node:fs");
-  const path = require("node:path");
+  const vm: typeof import("node:vm") = require("node:vm");
+  const fs: typeof import("node:fs") = require("node:fs");
+  const path: typeof import("node:path") = require("node:path");
   const source = fs.readFileSync(path.join(__dirname, "..", "cm-markdown.js"), "utf8");
-  const sandbox = { console };
+  const sandbox: any = { console };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(source + ";globalThis.CM6 = CM6;", sandbox);
   editor = sandbox.CM6;
-  return editor;
+  return editor!;
 }
 
 module.exports = {
@@ -855,4 +855,5 @@ module.exports = {
   splitLines, lineAt, structure, inlineSpans, drawn, hiddenSet, atoms, outOfAtoms, columns,
   st, typeText, newline, backspace, deleteForward, groupTarget, nativeWordTarget,
   moveByChar, byGroup, lineBoundary, move, tab, paste, clusterStarts, category,
-};
+} satisfies Api;
+export type Api = { loadEditor: typeof loadEditor; splitLines: typeof splitLines; lineAt: typeof lineAt; structure: typeof structure; inlineSpans: typeof inlineSpans; drawn: typeof drawn; hiddenSet: typeof hiddenSet; atoms: typeof atoms; outOfAtoms: typeof outOfAtoms; columns: typeof columns; st: typeof st; typeText: typeof typeText; newline: typeof newline; backspace: typeof backspace; deleteForward: typeof deleteForward; groupTarget: typeof groupTarget; nativeWordTarget: typeof nativeWordTarget; moveByChar: typeof moveByChar; byGroup: typeof byGroup; lineBoundary: typeof lineBoundary; move: typeof move; tab: typeof tab; paste: typeof paste; clusterStarts: typeof clusterStarts; category: typeof category };

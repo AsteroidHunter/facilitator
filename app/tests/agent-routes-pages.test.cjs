@@ -12,7 +12,7 @@ const { after, before, test } = require("node:test");
 const { request } = require("node:http");
 const { readFile, readdir, writeFile } = require("node:fs/promises");
 const path = require("node:path");
-const { startBoard } = require("./board-fixture.cjs");
+const { startBoard } = require("./board-fixture.cts");
 
 const SEED = { title: "agent routes board", items: [
   { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },

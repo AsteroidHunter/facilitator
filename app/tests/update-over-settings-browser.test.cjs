@@ -13,7 +13,7 @@
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 const puppeteer = require("puppeteer-core");
-const { startBoard } = require("./board-fixture.cjs");
+const { startBoard } = require("./board-fixture.cts");
 
 const CDP_URL = process.env.CHROME_CDP_URL || "http://127.0.0.1:9222";
 const EXTRA = ["board-settings.js", "mac-phone-view.js", "board-line.js", "board-line-worker.js", "magic-box.js",

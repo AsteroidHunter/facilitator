@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { before, after, test } = require("node:test");
 const { mkdir } = require("node:fs/promises");
 const path = require("node:path");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 const SHOTS = process.env.GLASS_PRESS_SHOTS || "";
 let fx;
 before(async () => { fx = await launch(); });

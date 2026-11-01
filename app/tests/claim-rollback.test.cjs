@@ -16,7 +16,7 @@ const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("nod
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -104,7 +104,7 @@ async function probe(code) {
   const dir = path.join(await mkdtemp(path.join(outer, "probe-")), "app");
   await mkdir(dir);
   await writeFile(path.join(dir, "server.py"), await readFile(path.join(app, "server.py"), "utf8"));
-  require('./fixture-auth.cjs').copyBridgeFiles(dir);
+  require('./fixture-auth.cts').copyBridgeFiles(dir);
   const { stdout } = await execFileAsync("python3", ["-c", code], {
     cwd: dir,
     env: { ...process.env, FACILITATOR_TEST_PORT: "1", FACILITATOR_LOG_DIR: path.join(dir, "logs") },
@@ -137,7 +137,7 @@ before(async () => {
   app = path.join(outer, "app");
   logs = path.join(outer, "logs");
   await mkdir(app);
-  port = await require('./fixture-auth.cjs').freePortPair();
+  port = await require('./fixture-auth.cts').freePortPair();
   origin = `http://127.0.0.1:${port}`;
   let source = await readFile(path.join(ROOT, "server.py"), "utf8");
   source = patch(source, "PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
@@ -147,7 +147,7 @@ before(async () => {
   // so a message sent here is free to go out at once
   source = patch(source, "TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");
   await writeFile(path.join(app, "server.py"), source);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "claims fixture",
     items: [

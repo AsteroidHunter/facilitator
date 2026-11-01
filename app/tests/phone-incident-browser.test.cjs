@@ -13,7 +13,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { before, after, test } = require("node:test");
 const puppeteer = require("puppeteer-core");
-const box = require("./board-sandbox.cjs");
+const box = require("./board-sandbox.cts");
 const ROOT = path.resolve(__dirname, "..");
 const EVIDENCE = process.env.FACILITATOR_INCIDENT_EVIDENCE || path.join(os.tmpdir(), "facilitator-incident-browser");
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
@@ -50,9 +50,9 @@ async function saveFinished(page, saved = true) {
 }
 async function fixture(t, options = {}) {
   // the copy's code in app/ of a sandbox of its own, its files in data/ beside it
-  const dir = require("./fixture-auth.cjs").appFolder("facilitator-incident-browser-");
+  const dir = require("./fixture-auth.cts").appFolder("facilitator-incident-browser-");
   // the agent key a current server made in data/ at its start, as a header
-  const place = { data: require("./fixture-auth.cjs").dataOf(dir) };
+  const place = { data: require("./fixture-auth.cts").dataOf(dir) };
   const keyed = () => box.keyed(place);
   let child, context, page;
   const errors = [], requests = [];
@@ -88,7 +88,7 @@ async function fixture(t, options = {}) {
              'TAILSCALE_APP = "/facilitator-test/no-tailscale-app"');
   assert.match(patched, /TAILSCALE_APP = "\/facilitator-test\/no-tailscale-app"/);
   await fs.writeFile(path.join(dir, "server.py"), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
   for (const name of ["m.html", "card-logic.js", "card-report.js", "card-markdown.js", "card-tokens.css",
                       "compose-format.js", "cm-markdown.js", "m-sw.js", "m-manifest.json"]) {
     if (name === "card-report.js") {
@@ -105,7 +105,7 @@ async function fixture(t, options = {}) {
       marker + "\nwindow.__fixtureCreateDiagnosticCount = () => createDiagnostics.size;"));
   }
   await fs.cp(path.join(ROOT, "assets"), path.join(dir, "assets"), { recursive: true });
-  await fs.writeFile(path.join(require("./fixture-auth.cjs").dataOf(dir), "seed.json"), JSON.stringify({ title: "Diagnostic fixture", items: [
+  await fs.writeFile(path.join(require("./fixture-auth.cts").dataOf(dir), "seed.json"), JSON.stringify({ title: "Diagnostic fixture", items: [
     { id: "0", bucket: "meta", title: "Invented standing card", owner: "facilitator" },
     ...Array.from({ length: 20 }, (_, i) => ({ id: "m" + (i + 1), bucket: "meta", owner: "facilitator", title: "Invented card " + (i + 1) })),
   ] }));

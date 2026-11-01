@@ -5,8 +5,8 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const M = require("./compose-walk-model.cjs");
-const W = require("./compose-walk-matrix.cjs");
+const M = require("./compose-walk-model.cts");
+const W = require("./compose-walk-matrix.cts");
 
 const C = M.loadEditor();
 const caret = p => [{ from: p, to: p }];

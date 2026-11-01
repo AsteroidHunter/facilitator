@@ -23,7 +23,7 @@ const TOKENS = readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 const DESKTOP = readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const markdown = require("../card-markdown.js");
-const { drawn } = require("./sent-flight-drawn.cjs");
+const { drawn } = require("./sent-flight-drawn.cts");
 
 // ---- the stand-in dom ---------------------------------------------------------
 // just enough of an element for the panel: classes, attributes, children, a

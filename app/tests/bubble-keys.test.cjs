@@ -12,8 +12,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
-const { macPage, phonePage } = require("./hotkey-pages.cjs");
-const { dispatch } = require("./page-event-model.cjs");
+const { macPage, phonePage } = require("./hotkey-pages.cts");
+const { dispatch } = require("./page-event-model.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");

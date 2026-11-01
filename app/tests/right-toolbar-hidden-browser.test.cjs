@@ -4,7 +4,7 @@
 // nothing.
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 
 let fx;
 let projectId;

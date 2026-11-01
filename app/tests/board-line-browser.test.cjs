@@ -26,8 +26,8 @@ const { after, before, test } = require("node:test");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { startBoard } = require("./board-fixture.cjs");
-const { windowOpens } = require("./fixture-auth.cjs");
+const { startBoard } = require("./board-fixture.cts");
+const { windowOpens } = require("./fixture-auth.cts");
 
 const ENDPOINT = (process.env.FACILITATOR_CDP_ENDPOINT || "").replace(/\/$/, "");
 const skip = ENDPOINT ? false : "set FACILITATOR_CDP_ENDPOINT to a running Chrome's debugging address";

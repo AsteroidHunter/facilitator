@@ -9,7 +9,7 @@ const { test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
 const { once } = require("node:events");
-const box = require("./board-sandbox.cjs");
+const box = require("./board-sandbox.cts");
 
 test("the server binds the pair run.config.json names, and its lock says so", async () => {
   const source = fs.readFileSync(path.join(box.ROOT, "server.py"), "utf8");

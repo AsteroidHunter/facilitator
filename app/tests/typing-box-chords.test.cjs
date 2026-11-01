@@ -8,7 +8,7 @@
 // No browser (see hotkey-pages.cjs).
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { macPage, phonePage } = require("./hotkey-pages.cjs");
+const { macPage, phonePage } = require("./hotkey-pages.cts");
 
 // place, key, what the page does with the key there
 const MAC_FIXED = [

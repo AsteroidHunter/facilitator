@@ -14,7 +14,7 @@ const { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } = require("node
 const { homedir, tmpdir } = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -109,7 +109,7 @@ before(async () => {
   const patched = ported.replace("TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");
   assert.notEqual(patched, ported, "test server typing hold was not patched");
   await writeFile(path.join(appDir, "server.py"), patched);
-  require('./fixture-auth.cjs').copyBridgeFiles(appDir);
+  require('./fixture-auth.cts').copyBridgeFiles(appDir);
 });
 
 after(async () => {
@@ -409,7 +409,7 @@ test("no message text and no path ever reaches a log line; the transcript keeps 
   const logs = path.join(wrapper, "logs");
   await mkdir(app, { recursive: true });
   await writeFile(path.join(app, "server.py"), await readFile(path.join(appDir, "server.py")));
-  require('./fixture-auth.cjs').copyBridgeFiles(app);
+  require('./fixture-auth.cts').copyBridgeFiles(app);
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "keep out",
     items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
@@ -498,7 +498,7 @@ async function boardFolder(name, level) {
   const quick = source.replace("ACK_GRACE = 90.0", "ACK_GRACE = 1.0");
   assert.notEqual(quick, source, "the unconfirmed claim's clock was not patched");
   await writeFile(path.join(app, "server.py"), quick);
-  require('./fixture-auth.cjs').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "debug fixture",
     items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],

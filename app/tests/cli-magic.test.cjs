@@ -12,8 +12,8 @@ const { copyFile, mkdir, mkdtemp, rm, writeFile } = require("node:fs/promises");
 const { createServer } = require("node:net");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
-const { ROOT, startBoard } = require("./board-fixture.cjs");
-const { appFolder, dataOf } = require("./fixture-auth.cjs");
+const { ROOT, startBoard } = require("./board-fixture.cts");
+const { appFolder, dataOf } = require("./fixture-auth.cts");
 
 let board, cli;
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.alloc(64, 7)]);

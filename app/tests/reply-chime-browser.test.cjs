@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
-const { launch } = require("./resp-harness.cjs");
+const { launch } = require("./resp-harness.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const VIEW = { width: 1512, height: 982 };

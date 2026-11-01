@@ -15,7 +15,7 @@ const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 const { readFile } = require("node:fs/promises");
 const path = require("node:path");
-const { startBoard } = require("./board-fixture.cjs");
+const { startBoard } = require("./board-fixture.cts");
 
 const HOLD_MS = 3500;   // TYPING_HOLD in server.py
 const LATE_MS = 500;    // how late the waiting listener may be told, at most

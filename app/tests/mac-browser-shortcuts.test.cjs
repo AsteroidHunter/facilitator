@@ -12,7 +12,7 @@ const logic = read("card-logic.js");
 const guard = html.slice(html.indexOf("function chromeShortcutBlocked(e){"), html.indexOf("\n</script>", html.indexOf("function chromeShortcutBlocked(e){")));
 assert.ok(guard.includes("installChromeShortcutGuard();"));
 
-const { Node, dispatch } = require("./page-event-model.cjs");
+const { Node, dispatch } = require("./page-event-model.cts");
 function world({ platform = "MacIntel", userAgentData, board = true } = {}) {
   const window = new Node(null, "window"), document = new Node(window, "document"), body = new Node(document);
   document.body = body; document.activeElement = body;

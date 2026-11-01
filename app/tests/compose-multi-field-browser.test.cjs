@@ -25,7 +25,7 @@
 // activates or closes a browser.
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
-const fixture = require("./compose-cdp-fixture.cjs");
+const fixture = require("./compose-cdp-fixture.cts");
 
 const { DESKTOP, ROW, settle, until, card, clearLane, open,
         pickDesktopCard, editorOn } = fixture;

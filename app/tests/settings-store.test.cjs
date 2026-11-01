@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { once } = require("node:events");
-const box = require("./board-sandbox.cjs");
+const box = require("./board-sandbox.cts");
 
 let place, port, run;
 const url = route => `http://127.0.0.1:${port}${route}`;
