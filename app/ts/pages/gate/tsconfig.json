@@ -1,9 +1,10 @@
 {
   "extends": "../../tsconfig.pages.json",
   "compilerOptions": {
-    "strictNullChecks": true,
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "noImplicitAny": true,
-    "noImplicitThis": true,
     "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-gate.tsbuildinfo"
   },
   "files": [
