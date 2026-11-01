@@ -1,7 +1,9 @@
 {
   "extends": "./tsconfig.drawer.json",
   "compilerOptions": {
-    "strictNullChecks": true,
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-phone-drawer.next.tsbuildinfo"
   }
 }

@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.pages.json",
   "compilerOptions": {
+    "strictNullChecks": true,
     "noImplicitAny": true,
     "noImplicitThis": true,
     // its declaration files are checked too, for drawer-check.d.ts: the base skips them
