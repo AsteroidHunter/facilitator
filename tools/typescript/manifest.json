@@ -332,10 +332,10 @@
     {
       "page": "app/m.html",
       "regions": [
-        "app/ts/pages/phone/1-page-guard.ts",
-        "app/ts/pages/phone/2-watch-pictures.ts",
-        "app/ts/pages/phone/3-page-zoom-guard.ts",
-        "app/ts/pages/phone/4-screen-height.ts",
+        "app/ts/pages/phone/1-screen-height.ts",
+        "app/ts/pages/phone/2-page-guard.ts",
+        "app/ts/pages/phone/3-watch-pictures.ts",
+        "app/ts/pages/phone/4-page-zoom-guard.ts",
         "app/ts/pages/phone/5-web-fonts.ts",
         "app/ts/pages/phone/6-phone.ts",
         "app/ts/pages/phone/7-spare-page.ts",

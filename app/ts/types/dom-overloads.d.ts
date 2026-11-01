@@ -5,6 +5,12 @@
 // repeats the dom's own form: a call with no type argument resolves exactly as it
 // would without this file.
 
+// performance.getEntriesByType("navigation"): the navigation's own entry, which the dom
+// types as any entry, read for how this load came about (pageNoteFind)
+interface Performance {
+  getEntriesByType(type: "navigation"): PerformanceNavigationTiming[];
+}
+
 // document.getElementById<HTMLInputElement>("x") for an element the page's own markup
 // makes an input, a textarea or the like
 interface Document {

@@ -21,6 +21,7 @@ declare const CARD_PICTURE_EASE: PhoneDrawerHost["CARD_PICTURE_EASE"];
 declare const cardPictureStill: PhoneDrawerHost["cardPictureStill"];
 declare var cardPictureTurn: PhoneDrawerHost["cardPictureTurn"];
 declare var imeKey: PhoneDrawerHost["imeKey"];
+declare var cardShortcut: PhoneDrawerHost["cardShortcut"];
 declare var poll: PhoneDrawerHost["poll"];
 declare var listMoving: PhoneDrawerHost["listMoving"];
 declare var showMenu: PhoneDrawerHost["showMenu"];

@@ -137,6 +137,8 @@ interface PhoneSendOp extends PhoneOpBase {
   kind: "send";
   box: string;
   text: string;
+  // the words the board will save, where they are not the words typed (sentCurseFree)
+  saved?: string;
   reopen?: boolean;
   followView?: () => boolean;
   owner?: undefined;

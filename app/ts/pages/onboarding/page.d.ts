@@ -119,6 +119,8 @@ interface OnboardingCard {
   pending: SentItem[];
   replyTimer: number;
   held: OnboardingLanding | null;
+  // a new answer held until a merge of the waiting bubbles has ended (land, turnAgain)
+  waiting?: OnboardingLanding | null;
   replies: number;
   pages: OnboardingPage[];
   asking: string | null;

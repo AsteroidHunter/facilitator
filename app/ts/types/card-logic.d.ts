@@ -93,6 +93,8 @@ interface AnsweredPanel extends HTMLDivElement {
   // numbered (setMark, showMark)
   markHeld?: boolean;
   markRun?: number;
+  // a landed bubble's change to its saved words, while it runs (sentReword)
+  sentReword?: SentRewordRun | null;
 }
 // a sent bubble (sentBubble): an answered panel standing in a card's seat at its foot,
 // which always holds its messages, from the moment it is made
@@ -119,6 +121,9 @@ interface SentItem {
   asking?: boolean;
   // who sent it, where it was not the reader (sentFrom, pendingBy)
   by?: "agent";
+  // the words the board will save for it, where they are not the words typed
+  // (sentCurseFree), which its bubble shows
+  saved?: string;
 }
 
 // the page's global scope as attach reads the composer off it (globalThis.ComposeFormat):
@@ -317,6 +322,12 @@ interface MagicPage {
   scroller?: MagicScroller;
   // the page's own holder said it loaded (MagicBox.holderDoc)
   loaded?: () => void;
+  // the cover over its frame, the card's box it is, the card:revision it is kept under
+  // and the widget it is (magicView's build)
+  cover: HTMLElement;
+  box?: string | null;
+  key: string | null;
+  widget: MagicWidget | null;
   // a widget's page (widgetNote): whether it has asked widget/ready, the record's
   // revision it was last told, when it last sent (the last minute's), its saves, and
   // the reading its asks share and whether a fresh one is on its way
@@ -371,6 +382,10 @@ interface MagicPicture {
 }
 // what a page asks of a magic box's view (magicView's hooks)
 interface MagicHooks {
+  // how many agents' pages stay loaded out of sight while their cards are not shown,
+  // and what is told when one made ahead has loaded (magicView's keep)
+  keep?: number;
+  made?: () => void;
   placed?: () => void;
   moving?: () => boolean;
   openSite?: (url: string) => void;
@@ -412,13 +427,19 @@ interface MagicView {
   picture?: (img: HTMLImageElement, back?: Element | null) => boolean;
   widget?: MagicWidget | null;
   widgetSync?: (magic: CardMagic | null | undefined) => void;
+  // a page made ahead for a card of wanted (card:revision), the kept pages let go
+  // but those of keys, what is kept, and a key handed to a widget's page
+  prepare?: (box: MagicShown | null | undefined, wanted?: Set<string> | null) => boolean;
+  keepOnly?: (keys: Set<string>) => void;
+  kept?: () => { key: string | null; said: boolean; age: number }[];
+  widgetKey?: (e: KeyboardEvent) => boolean;
 }
 
 // a magic box's view as magicView hands it back: its moves, whether it is expanded and
 // the picture it shows alone, all set on it before it is returned (the view starts as a
 // literal without them, and the page guard finds it on its box from that moment)
 type MagicViewMade = MagicView & Required<Pick<MagicView, "clear" | "draw" | "widgetSync" | "pageScroller" | "want" |
-  "waiting" | "expand" | "solo" | "picture" | "big" | "alone">>;
+  "waiting" | "expand" | "solo" | "picture" | "big" | "alone" | "prepare" | "keepOnly" | "kept" | "widgetKey">>;
 
 // a card the search found (/search's results, card_search.py): the card, its title,
 // lane and section, when it was made and last changed, and the message it matched in,
@@ -600,6 +621,8 @@ interface SentMotion {
   stopShifts(): void;
   panel: AnsweredPanel | null;
   play(): void;
+  // other saved words, taken while the flight is in the air (sentReword)
+  reword?: () => void;
 }
 
 // a box in the viewport's pixels: its left and top, its width and height (sentMorphBox and
@@ -629,7 +652,13 @@ interface SentSeat {
   glide: SentGlide | null;
   since: number;
   seen: SentGlide | null;
+  // the ease from the seat the flight was heading for over to the one laid out, once
+  // saved words have been read in the air (reword)
+  swap: SentSwap | null;
 }
+// how far the seat the flight was heading for stands from the one laid out, the
+// flight's moment the ease set off at, and how long it runs (armSentMotion's reword)
+type SentSwap = ViewBox & { since: number; length?: number };
 // one moment of a flight (armSentMotion's at): the travelling box, and where the words
 // stand and their scale
 interface SentFlightFrame {
@@ -721,6 +750,10 @@ type TaggedElement = HTMLElement & Partial<Pick<HTMLInputElement, "value" | "che
 // a new answer's turn of the card's page (turnBegin): a print or a glide, where the sheet
 // stands and where the sent panel stood, the sheet and its page, the part of the card it is
 // laid in, and the clock that ends it
+// a merge a new answer waits for (turnWaits): the merge's run
+interface TurnWait {
+  run: SentMergeRun;
+}
 interface TurnRun {
   mode: string;
   top?: number;
@@ -954,6 +987,102 @@ interface UpdateViewApi {
   see(update: UpdateReading | null | undefined, held: boolean): void;
   mode(): string;
   root: HTMLElement;
+}
+
+// a landed bubble's change to its saved words (sentReword): how it is landed at once;
+// quiet, by a redraw, which asks for the next merge itself (a frame's clock, when a frame
+// lands it, is not quiet)
+interface SentRewordRun {
+  land: ((quiet?: boolean | number) => void) | null;
+}
+// what a bubble's change to its saved words starts from (sentRewording): the flight
+// still carrying it, or its box and a copy of it as it stood
+type SentRewordFrom = { flight: SentMotion; rect?: undefined; copy?: undefined } |
+  { flight?: undefined; rect: DOMRect; copy: SentCopy };
+// a word of a copy's messages where the copy lays it out (sentRoll's read): its text
+// node and where in it the word starts, the word, how many line boxes it takes, the
+// block it stands in, its first box's top and foot, whether it starts a line it
+// wrapped to, and the span it is set in once pinned (pin)
+interface SentRollWord {
+  node: Text;
+  at: number;
+  text: string;
+  lines: number;
+  block: HTMLElement | null;
+  top: number;
+  bottom: number;
+  wrapped?: boolean;
+  word?: HTMLSpanElement;
+}
+// where a node stands in a copy and how big it is, in the copy's own px (sentRoll's placer)
+interface SentRollBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+// a copy as sentRoll measures it: where a node stands in it, its scale and its cut
+interface SentRollPlace {
+  at: (node: Element) => SentRollBox;
+  s: { x: number; y: number };
+  cut: number;
+}
+// a word going or coming in a roll, and its box (sentRoll)
+interface SentRollSide {
+  one: SentRollWord;
+  box: SentRollBox;
+}
+// a line of the change, by its middle and its height, and what stands on it (sentRoll)
+interface SentRollLine {
+  mid: number;
+  height: number;
+  top: number;
+  items: SentRollItem[];
+}
+// what stands on a line of the change (sentRoll): from x0 to x1, a still or sliding
+// word, or a roll with the word going and the word coming and the word its box is set
+// beside; then its place in order and its line, and for a roll its box, whether it is
+// set in the copy as it stood, its spans and where the box stands as set down
+interface SentRollItem {
+  x0: number;
+  x1: number;
+  slide?: { word: HTMLElement; dx: number; dy: number };
+  out?: SentRollSide;
+  in?: SentRollSide;
+  host?: HTMLElement | null;
+  n?: number;
+  line?: SentRollLine;
+  inWas?: boolean;
+  box?: HTMLSpanElement;
+  spans?: { side: "out" | "in"; span: HTMLSpanElement; word: SentRollSide; dx?: number; dy?: number }[];
+  set?: SentRollBox;
+}
+// the board's word list as its pages read it (GET /expletives, expletives.page_rules)
+interface CurseRules {
+  anywhere: string[];
+  alone: string[];
+  never: string[];
+  endings?: string[];
+  infixes?: string[];
+  tag: string;
+  linkTag: string;
+}
+// the list made into patterns (curseWords): the words, the tags and what an address is
+interface CurseWords {
+  pattern: RegExp;
+  tag: string;
+  linkTag: string;
+  address: RegExp;
+}
+// a span of a text, from its start to its end (curseMarkdownLinks, curseMerged)
+type CurseSpan = [number, number];
+// what the page knows of the board's curse words (SENT_CURSES): the switch as last read,
+// the list as patterns, the page's own read of the switch, and its asks
+interface SentCurses {
+  on: boolean;
+  words: CurseWords | null;
+  switch: (() => boolean) | null;
+  asked: number;
 }
 
 // what GET /magic/widget answers (_get_magic_widget): the widget's record, or why not

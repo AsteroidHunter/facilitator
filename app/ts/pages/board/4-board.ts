@@ -225,6 +225,114 @@ for (const type of ["click", "pointerdown", "keydown", "submit"]){
 }
 
 
+// ---- the page note -------------------------------------------------------------
+// when the page's own Chrome process ends, the window goes white and the page
+// hears nothing: no pagehide, and what the reporter holds for page hide goes with
+// it. so the page keeps one small note in this window's sessionStorage, which
+// belongs to the tab rather than to the process and so outlives it. it is written
+// when the page starts and once a minute after: when the page started, the card
+// open, whether the page was on screen, its JS heap in MB at the last five writes
+// and the most it has been, how late its own timer ran, when the last key was
+// pressed, where the last error was thrown and the page's version. a normal close
+// (pagehide) takes the note away, and a page back from the back/forward cache
+// writes it again. a page that starts and finds a note still there follows a page
+// that ended without closing, and sends what the note held to the board's log at
+// once, as one line. a key press costs one time in memory: what was typed, card
+// text and messages are never read
+const PAGE_NOTE_KEY = "facilitator-page-note", PAGE_NOTE_EVERY = 60000, PAGE_NOTE_HEAPS = 5;
+const pageNoteStarted = Date.now();
+const pageNoteVersion = String(document.getElementById("npversion")?.textContent || "")
+  .replace(/[^A-Za-z0-9.-]/g, "").slice(0, 20);
+const pageNoteHeaps: number[] = [];
+let pageNoteTimer = 0, pageNoteKey = 0, pageNotePeak = 0;
+document.addEventListener("keydown", () => { pageNoteKey = Date.now(); }, { capture: true, passive: true });
+// the JS heap in MB. Chrome alone has it; -1 elsewhere (the Tauri app's WebKit)
+function pageNoteHeap(){
+  try { return performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1; }
+  catch (_) { return -1; }
+}
+function pageNoteWrite(){
+  try {
+    const heap = pageNoteHeap();
+    if (heap >= 0){
+      pageNoteHeaps.push(heap);
+      if (pageNoteHeaps.length > PAGE_NOTE_HEAPS) pageNoteHeaps.shift();
+      if (heap > pageNotePeak) pageNotePeak = heap;
+    }
+    const who = typeof reportWho === "function" ? reportWho() : { window: "", doing: "" };
+    const pulse = typeof reportPulse === "function" ? reportPulse() : { late: 0, lateMax: 0, error: null };
+    const note: PageNote = { win: who.window, start: pageNoteStarted, at: Date.now(),
+      box: typeof selectedId === "string" ? selectedId : "", doing: who.doing, shown: !document.hidden,
+      heaps: pageNoteHeaps, peak: pageNotePeak, late: pulse.late, lateMax: pulse.lateMax,
+      version: pageNoteVersion };
+    if (pageNoteKey) note.key = pageNoteKey;
+    if (pulse.error) note.err = { file: pulse.error.file, line: pulse.error.line, at: pulse.error.at };
+    sessionStorage.setItem(PAGE_NOTE_KEY, JSON.stringify(note));
+  } catch (_) {}
+}
+function pageNoteStart(){
+  if (pageNoteTimer) return;
+  pageNoteWrite();
+  pageNoteTimer = setInterval(pageNoteWrite, PAGE_NOTE_EVERY);
+}
+function pageNoteStop(){
+  clearInterval(pageNoteTimer);
+  pageNoteTimer = 0;
+  try { sessionStorage.removeItem(PAGE_NOTE_KEY); } catch (_) {}
+}
+// a stretch of time in words: "5 h 58 min", "3 min 20 s", "52 s"
+function pageNoteSpan(ms: number){
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s >= 3600) return Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min";
+  if (s >= 60) return Math.floor(s / 60) + " min " + (s % 60) + " s";
+  return s + " s";
+}
+function pageNoteFind(){
+  let found = null;
+  try { found = JSON.parse(sessionStorage.getItem(PAGE_NOTE_KEY) || "null"); } catch (_) {}
+  // this load's own note is no news
+  if (found && typeof reportWho === "function" && found.win === reportWho().window) return;
+  try { sessionStorage.removeItem(PAGE_NOTE_KEY); } catch (_) { return; }
+  if (!found || typeof found.at !== "number" || typeof found.start !== "number") return;
+  try {
+    const whole: (n: unknown) => number | null = n => (typeof n === "number" && isFinite(n) ? Math.round(n) : null);
+    const said = (n: unknown, unit: string) => (whole(n) === null ? "unknown" : whole(n) + " " + unit);
+    const before: (at: number) => string = at => (whole(at) === null ? "" : " " + pageNoteSpan(found.at - at) + " before the last note");
+    const time: (at: number) => string = at => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
+    const ago = Math.max(0, Date.now() - found.at);
+    const box = String(found.box || "").slice(0, 64);
+    const heaps = (Array.isArray(found.heaps) ? found.heaps as unknown[] : []).map(whole).filter(n => n !== null);
+    const nav = String(performance.getEntriesByType?.("navigation")?.[0]?.type || "unknown").replace(/_/g, " ");
+    const err = found.err && typeof found.err === "object" ? found.err : null;
+    const parts = [
+      "the page stopped without closing: window " + found.win + " (" + (found.version || "unknown version") + "), open "
+        + pageNoteSpan(found.at - found.start) + (box ? ", card " + box : "")
+        + ", " + (found.shown ? "on screen" : "hidden"),
+      "last note " + time(found.at) + ", " + pageNoteSpan(ago) + " before this load",
+      heaps.length ? "JS heap MB at the last " + (heaps.length > 1 ? heaps.length + " notes " : "note ")
+        + heaps.join(", ") + ", at most " + said(found.peak, "MB") : "JS heap not readable",
+      "timer " + said(found.late, "ms") + " late, " + said(found.lateMax, "ms") + " at worst in the last minute",
+      whole(found.key) ? "last key" + before(found.key) : "no key pressed",
+      "this load: " + nav + (document.wasDiscarded ? ", discarded by Chrome" : ", not discarded"),
+      err ? "last error at " + (String(err.file || "").slice(0, 40) || "unknown") + ":" + (whole(err.line) || 0) + (before(err.at) && "," + before(err.at))
+        : "no error",
+    ];
+    // only the plain characters the board's log keeps; any other drops the line's words
+    const message = parts.join("; ").replace(/[^A-Za-z0-9 ,.:;()\/-]/g, "").slice(0, 500);
+    // an error, so it reaches the board's log at every log level; late is the
+    // time from the last note to this page's start, as the phone's note has it
+    const report = { kind: "error", message, file: "", line: 0, box, late: ago,
+      doing: String(found.doing || "idle").slice(0, 40), count: 1 };
+    // at once, not at the next hide: this page may end the same way
+    if (typeof reportNotice === "function") reportNotice(report);
+    else if (typeof reportProblem === "function") reportProblem("error", new Error(message), report);
+  } catch (_) {}
+}
+pageNoteFind();
+pageNoteStart();
+window.addEventListener("pagehide", pageNoteStop);
+window.addEventListener("pageshow", e => { if (e.persisted) pageNoteStart(); });
+
 // ---- the lane's worktrees -------------------------------------------------
 // the card's top bar names a worktree, and the names come from git by way of
 // /worktrees rather than from anything typed here. one entry per lane, held for
@@ -296,7 +404,12 @@ function boardFadeTake(){
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
   const body = document.body, stage = document.getElementById("stage");
   if (!stage || body.classList.contains("pageblank") || !body.classList.contains("layout-ready")) return null;
-  const still = stillCopy(stage);
+  // the copy holds only what is drawn. on the board every card but the one on
+  // show (.sel) is display:none, so the others are left out of it: they are
+  // nearly all of the stage, and copying them made a switch late
+  const hidden = [];
+  for (const k of Object.keys(els)) if (!els[k].box.classList.contains("sel")) hidden.push(els[k].box);
+  const still = stillCopy(stage, { leave: hidden });
   still.copy.classList.add("boardghost");
   return { ...still, owner: activeOwner };
 }
@@ -2113,8 +2226,8 @@ function statusOf(b: BoardBox){
 // so is the page turn that takes the one up to the other when an answer lands.
 // what the desktop tells them: the panel over the answer taking or giving back
 // its room re-snaps the answer's lines against it (the sent panel's own word is
-// sentRoom, below, which only writes its band again), and a new answer held back while the
-// reader was busy is shown by asking the board again
+// sentRoom, below, which only writes its band again), and a new answer that
+// waited for a merge of the waiting bubbles is shown by asking the board again
 answeredRoomChanged = snapCard;
 turnAgain = () => poll();
 
@@ -2430,11 +2543,16 @@ function snapCard(){
       const markRoom = parseFloat(getComputedStyle(answ).marginBottom) || 0;
       const top0 = firstLine ? inkTop(firstLine) - (answ.getBoundingClientRect().bottom + markRoom) : 0;
       const bottom0 = lastLine ? pendingTop - inkBottom(lastLine) : top0;
-      // When the answer is short, the large body region below its only line is
-      // content room rather than a boundary gap; it cannot be made equal by moving
-      // the line. In that case keep the line at the smallest top gap and put the
-      // snap remainder below it.
-      const balanced = bottom0 > line * 2 ? 0 : (bottom0 - top0) / 2;
+      // When the answer ends above the foot measured here (pendingTop, the
+      // bar's top edge), the white below its last line is room it did not need
+      // rather than a boundary gap; it cannot be made equal by moving the line.
+      // In that case keep the line at the smallest top gap and put the snap
+      // remainder below it. Only an answer that runs on past that edge is framed
+      // by it. Telling the two apart by distance alone (two lines) missed an
+      // answer that ended a line or two above the bar, and pushed it up to a
+      // line further down off the panel than every other card's.
+      const ends = !lines.some(q => q.height > 2 && inkBottom(q) > pendingTop);
+      const balanced = (ends || bottom0 > line * 2) ? 0 : (bottom0 - top0) / 2;
       const upper = Math.max(0, Math.min(s, balanced));
       const lower = s - upper;
       r.style.marginTop = upper.toFixed(2) + "px";
@@ -2676,16 +2794,12 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     const x = h("button", "xbtn", "×");
     x.setAttribute("aria-label", "done");
     x.dataset.tip = SECTION_CHIP_TIPS.done;
-    x.addEventListener("click", async e => {
+    x.addEventListener("click", e => {
       e.stopPropagation();
       if (chipOff(x)) return;   // a done card: the cross has nothing left to do
-      const { order, section } = cardDeparture(lastState, b.id);   // the list as it stands, before the close
-      // the server reads the current record atomically, so a handler born with
-      // an empty card can never erase replies that arrived on later polls
-      await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
-      // dismiss this card from the center and jump to the next ongoing chat, so no extra click is needed
-      selectNextCard(b.id, order, section);
-      poll();
+      // dismiss this card from the center and its ticket from the list at once,
+      // and jump to the next ongoing chat, so no extra click is needed
+      boardCloseCard(b.id);
     });
     topbar.appendChild(x);   // the done mark is an item of the bar now, not a pinned corner
     // the card's own number, its id; the same number the quick note's "card N" /
@@ -2849,9 +2963,6 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     ta.addEventListener("input", () => {
       cancelAutoNext();
       tick();
-      // the moment of the last key, which is what holds a new answer back
-      // while the reader is typing (turnHolding in card-logic.js)
-      noteTyping(ta);
       draftSave(b.id);   // kept on this Mac as it is typed (card-logic.js)
     });
     // a focus moves no scroll inside the field, so a caret put at the end of a
@@ -2962,8 +3073,6 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     if (window.ResizeObserver) new ResizeObserver(() => {
       if (document.body.classList.contains("newlayout")) queueFatCaret();
     }).observe(tray);
-    // and the reader's own scrolling of the answer, which holds a page turn back
-    watchReading(els[b.id]);
 
     // Tab on the card walks the title, the text box and the card and nothing else (cardTab),
     // and no other part of the card is a stop of the browser's own Tab (quietStops); a
@@ -3369,11 +3478,11 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     // a new answer on the card on show turns the page (card-logic.js): the sheet
     // over the page the reader was on is laid here, before anything of the new
     // one is drawn, and turnGo below glides it once the new page stands under
-    // it. while the reader is busy with the card the new answer is held back,
-    // and this pass leaves the answer and both panels exactly as they stand
+    // it. while it waits for a merge of the waiting bubbles, this pass leaves
+    // the answer and both panels exactly as they stand
     const turn = el.reply.dataset.raw !== rawReply ? turnBegin(el, b) : null;
-    const held = turn === TURN_HELD;
-    if (!held && el.reply.dataset.raw !== rawReply){
+    const waits = turn === TURN_WAIT;
+    if (!waits && el.reply.dataset.raw !== rawReply){
       el.reply.dataset.raw = rawReply;
       delete histCache[b.id];   // a fresh reply outdates the cached history
       if (hist && hist.id === b.id) histExit(b.id);   // and snaps a history view back to live
@@ -3429,7 +3538,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     // bringing the same list touches no dom at all, and a reading asked for
     // before this page's own last send landed knows nothing of it and may not
     // take it away
-    if (!held && (state.fetchedAt || 0) >= (el.sendGuard || 0)){
+    if (!waits && (state.fetchedAt || 0) >= (el.sendGuard || 0)){
       el.sentItems = sentFrom(b);
       syncSent(el, el.sentItems);
     }
@@ -3439,10 +3548,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     // histExit is what hands it back to the live reply. the pass compares the
     // reply's own name, so a poll carrying the same reply again touches no dom
     // at all and nothing near the composer moves
-    if (!held){
-      el.liveMeta = liveAnswered(b);
-      if (!(hist && hist.id === b.id)) syncAnswered(el, el.liveMeta);
-    }
+    if (!waits && !(hist && hist.id === b.id)) syncAnswered(el, liveAnswered(b));
     // the new page stands under the sheet: the glide and the print
     turnGo(el, turn);
     const cs = cardState(b);   // one state: box color, left tab, and toc all read it
@@ -4374,9 +4480,10 @@ panelPoll(); setInterval(panelPoll, 4000);
 
 // a card's magic box: the box beside the card on screen that the card's agent
 // filled (POST /magic, or `facilitator magic`). each card keeps its own and only
-// the one on screen is ever built, so at most one live frame is on the page. the
+// the one on screen is shown; an agent's page beside it may stay loaded, hidden
+// and drawing nothing, for a few cards (MAGIC_KEEP, below). the
 // card's magic field says whether it has one, whether it is open, which
-// revision and which lines join it to its card; what it holds is read from
+// revision and which line joins it to its card; what it holds is read from
 // /magic/body when that revision moves, ahead of the owner coming to the card
 // (magicFetch), so flipping to a card shows its box in the same frame as the
 // card. MagicBox.place (magic-box.js) works out where it stands. the box shows what it
@@ -4386,7 +4493,14 @@ panelPoll(); setInterval(panelPoll, 4000);
 // green button at its bar's left expands it over the dimmed board (magicBig).
 // bodies: card id -> {rev, box, wait}, what each open box holds; pictures and
 // heights: "id:rev" -> a picture fetched and read, {src, natural}, and a page's
-// height at a width, {w, h}
+// height at a width, {w, h}.
+// an agent's page stays loaded, hidden, once its card is left, and the pages of
+// the project on screen are loaded ahead (magicPrepare), up to MAGIC_KEEP, so
+// clicking a card shows its page in the same frame as the card, as a picture or
+// words are shown. a page made afresh on each click kept the box waiting on a
+// new frame and process, the page's load and a widget's reading of its record
+// (magicView's keep)
+const MAGIC_KEEP = 6;
 const MB: MacMagicBox = { el: document.getElementById("magicbox")!, line: document.getElementById("mbline")!, id: null, rev: 0, asked: 0,
   rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null }, known: null,
   bodies: new Map(), pictures: new Map(), heights: new Map(), measuring: null };
@@ -4407,6 +4521,9 @@ if (MB.el){
     moving: () => !!MB.move,
     pageHeight: width => magicHeight(MB.id + ":" + MB.rev, width),
     heard: (height, width) => { if (MB.id) MB.heights.set(MB.id + ":" + MB.rev, { w: width, h: height }); },
+    // pages kept once their cards are left, and made ahead for the project on
+    // screen, the next as each one loads (magicPrepare)
+    keep: MAGIC_KEEP, made: () => magicPrepare(),
     // the owner is at the box, for a widget's message: the keys are in it (its
     // page's frame has the focus), or the pointer is over it (magicPointer)
     // and nothing else on the board has the keys, so keys typed on the card
@@ -4472,12 +4589,14 @@ function magicSync(){
     // opened again while it was sinking: it rises back from where it is
     boxBack(MB);
     magicPlace();
-    // and a widget's page hears what its agent answered since
-    MB.view!.widgetSync(b.magic);
   }
+  // and a widget's page hears what its agent answered since, a page kept
+  // from its card's last showing as well
+  MB.view!.widgetSync(b.magic);
 }
-// the box off the page with everything in it, so a frame that was showing
-// stops running the moment its card is not the one on screen. it is left
+// the box off the page with everything in it, so nothing of it shows once its
+// card is not the one on screen: an agent's page is kept loaded and hidden
+// (magicView's keep), and anything else goes. it is left
 // risen: whether the next one rises in is magicLoad's to say. an expanded box
 // is put back first, unless keep: the same card's next revision, which
 // stays expanded and carries on any move it is making (magicMove)
@@ -4572,7 +4691,26 @@ function magicAhead(){
   for (const [id, have] of MB.bodies) if (!live.has(id + ":" + have.rev) && have.box) MB.bodies.delete(id);
   for (const key of MB.pictures.keys()) if (!live.has(key)) MB.pictures.delete(key);
   for (const key of MB.heights.keys()) if (!live.has(key)) MB.heights.delete(key);
+  // a kept page goes with its box closed or filled again, or its card done
+  MB.view!.keepOnly(new Set(lastState!.boxes.filter(x => x.magic && x.magic.open && !x.done).map(x => x.id + ":" + x.magic!.rev)));
   magicMeasure();
+}
+// the pages of the project on screen loaded ahead and kept (magicView's keep):
+// its open boxes' pages on cards not done, those out of Deferred first, one at
+// a time (a page still loading is waited for, up to five seconds, and the next
+// is made as one says it has loaded) and once the measuring is done, so
+// loading the board is not slowed. every reading of the board and every
+// project switch asks again (magicAhead, by way of magicMeasure)
+function magicPrepare(){
+  if (!MB.el || !lastState || MB.measuring || MB.view!.kept().some(k => !k.said && k.age < 5000)) return;
+  const mine = lastState.boxes.filter(x => x.owner === activeOwner && !x.done && x.magic && x.magic.open && x.magic.kind === "html");
+  mine.sort((a, b) => !!a.parked as unknown as number - (!!b.parked as unknown as number));
+  const wanted = new Set(mine.slice(0, MAGIC_KEEP).map(x => x.id + ":" + x.magic!.rev));
+  for (const x of mine.slice(0, MAGIC_KEEP)){
+    const have = MB.bodies.get(x.id);
+    if (!have || !have.box || have.rev !== x.magic!.rev) continue;
+    if (MB.view!.prepare(have.box, wanted)) return;
+  }
 }
 // a page's height measured before its card is first shown: the page laid out
 // once, unseen, in a sealed frame of its own at the width it will be shown at,
@@ -4584,7 +4722,7 @@ const MEASURE_SETTLE = 300, MEASURE_MOST = 3000;
 function magicMeasure(){
   if (!MB.el || MB.measuring) return;
   const room = magicRoom();
-  if (!room) return;
+  if (!room) return magicPrepare();
   const width = room.most.width - 2 * (parseFloat(getComputedStyle(MB.el).borderLeftWidth) || 0);
   for (const [id, have] of MB.bodies){
     const key = id + ":" + have.rev;
@@ -4610,6 +4748,8 @@ function magicMeasure(){
     document.body.appendChild(frame);
     return;
   }
+  // nothing left to measure: the pages of the project on screen are made ahead
+  magicPrepare();
 }
 addEventListener("message", e => {
   const m = MB.measuring;
@@ -4737,8 +4877,8 @@ function boxSink(box: RiseBox, off: () => void){
 function magicPlace(){
   if (!MB.el || !MB.el.classList.contains("on")) return;
   if (MB.move) return;
-  // expanded, it draws no lines: any it had are fading out (magicLineFade),
-  // which takes them off
+  // expanded, it draws no line: one it had is fading out (magicLineFade),
+  // which takes it off
   if (MB.view!.big){ if (!MB.lineFade) MB.line.classList.remove("on"); magicPlaceBig(); return; }
   MB.line.classList.remove("on");
   const room = magicRoom();
@@ -4750,7 +4890,7 @@ function magicPlace(){
   Object.assign(MB.el.style, { left: at.left + "px", top: at.top + "px", width: at.width + "px",
     height: at.height + "px", visibility: MB.view!.waiting() ? "hidden" : "" });
   if (MB.el.style.visibility === "hidden") return;
-  // shown: its lines to the card, and the rise if it is new on the card
+  // shown: its line to the card, and the rise if it is new on the card
   magicLine(rect, at);
   boxRise(MB);
   if (room.side === "left") magicLineLeft(rect, at);
@@ -4789,11 +4929,11 @@ function magicPlaceBig(){
 // stays full. the keys moving while it is on its way take it to its new
 // strength from where it has got to (magicHold). once it lands it is placed
 // as it always is, a picture from its words shown alone (view.solo) giving
-// way to the words as it lands beside the card. its lines to the card fade
-// on the same time and curve, from how strongly they were drawn as it set
+// way to the words as it lands beside the card. its line to the card fades
+// on the same time and curve, from how strongly it was drawn as it set
 // off (lines, magicLineStop): out as it expands and in as it comes back
 // (magicLineFade). with reduced motion it does not travel: it fades in where
-// it now stands, quickly (BIG_FADE_MS), and the lines fade with it
+// it now stands, quickly (BIG_FADE_MS), and the line fades with it
 const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;
 function magicMove(from: ReturnType<typeof magicMoveStop>, lines: number){
   const s = MB.el.style;
@@ -4832,11 +4972,11 @@ function magicMoveStop(){
   MB.el.classList.remove("moving");
   return at;
 }
-// the lines to the card on the box's way (magicMove), from strength from, on
-// its time: expanding, the lines it had stay where they were drawn and fade
-// out, and are taken off as they reach nothing, so none is left the frame it
-// is expanded; coming back, the lines just drawn at its place beside the card
-// fade in, to whatever the rise gives them, so they are whole the frame it
+// the line to the card on the box's way (magicMove), from strength from, on
+// its time: expanding, the line it had stays where it was drawn and fades
+// out, and is taken off as it reaches nothing, so none is left the frame it
+// is expanded; coming back, the line just drawn at its place beside the card
+// fades in, to whatever the rise gives it, so it is whole the frame it
 // lands
 function magicLineFade(from: number, time: KeyframeAnimationOptions){
   const line = MB.line;
@@ -4850,8 +4990,8 @@ function magicLineFade(from: number, time: KeyframeAnimationOptions){
     fade.onfinish = () => { if (MB.lineFade === fade) MB.lineFade = null; };
   }
 }
-// how strongly the lines are drawn now, 0 when they are not, however far a
-// fade of theirs has got, which stops there
+// how strongly the line is drawn now, 0 when it is not, however far its
+// fade has got, which stops there
 function magicLineStop(){
   const now = MB.line.classList.contains("on") ? +getComputedStyle(MB.line).opacity : 0;
   if (MB.lineFade){ MB.lineFade.cancel(); MB.lineFade = null; }
@@ -4942,52 +5082,43 @@ function magicRoom(){
   if (side) fit.left = lim.left - FRAME_CLEAR;
   return { S, sr, rect, fit, side, most: MagicBox.place(rect, fit, undefined, side) };
 }
-// the lines from the card to its box, the ones every box draws, as the owner
-// chose them in the connector mock (mock-box-connector-20261013.html:
-// Two lines, Dashed, n = 52). two level dashed lines across the gap, with no
-// tabs, each from the card's right edge to the box's left edge and no further,
-// so nothing of it is under either, which shows through whichever is faded:
-//   the first sits a share of the box's height down from its top and the
-//     second the same share up from its foot: the mock's n of 52 on its box
-//     488 high, so the two keep the same look on a box of any size and never
-//     meet
-//   each is dashes 6 long with gaps of 4, 4/3 wide (two thirds of the 2 the
-//     mock drew, thinned later), with flat ends, in the card's
-//     edge colour, counted from the box's edge, so a whole dash ends exactly
-//     at it
-// a gap narrower than 8 px gives null, and no line is drawn
-const TWO = { gap: 8, share: 52 / 488, width: 4 / 3, dash: 6, space: 4 };
-function magicTwo(card: MagicRect, box: MagicRect){
+// the line from the card to its box, the one every box draws, as the owner
+// chose it in views.html (view 5: one middle line). one level solid
+// line across the gap at exactly the middle of the box's height, from the
+// card's right edge to the box's left edge and no further, so nothing of it is
+// under either, which shows through whichever is faded. it is 4/3 wide (two
+// thirds of the 2 the connector mock drew, thinned later), with flat ends,
+// in the card's edge colour. the box always stands within the card's height
+// (MagicBox.place: its top is the largest box's, which is shorter than the
+// card and centred on it), so its middle is always beside the card. a gap
+// narrower than 8 px gives null, and no line is drawn
+const LINE = { gap: 8, width: 4 / 3 };
+function magicMiddle(card: MagicRect, box: MagicRect){
   const cr = card.left + card.width;
-  if (box.left - cr < TWO.gap) return null;
-  const n = box.height * TWO.share;
-  const ys = [box.top + n, box.top + box.height - n];
-  return { ys, from: cr, to: box.left };
+  if (box.left - cr < LINE.gap) return null;
+  return { y: box.top + box.height / 2, from: cr, to: box.left };
 }
 function magicLine(card: MagicRect, box: MagicRect){
-  const two = magicTwo(card, box);
-  if (!two) return;
-  // the card's own edge colour, read off the card, so the lines are always it
+  const mid = magicMiddle(card, box);
+  if (!mid) return;
+  // the card's own edge colour, read off the card, so the line is always it
   const ink = getComputedStyle(document.querySelector("main")!).borderTopColor;
-  // each path starts at the box's edge, where its dashes are counted from. both
-  // are one group, which wears the shadow (#mbline.on > g)
-  MB.line.innerHTML = '<g>' + two.ys.map(y => '<path d="M' + two.to.toFixed(2) + ' ' + y.toFixed(2) + 'L' +
-    two.from.toFixed(2) + ' ' + y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + TWO.width +
-    '" stroke-linecap="butt" stroke-dasharray="' + TWO.dash + ' ' + TWO.space + '"/>').join("") + '</g>';
+  // in a group, which wears the shadow (#mbline.on > g)
+  MB.line.innerHTML = '<g><path d="M' + mid.from.toFixed(2) + ' ' + mid.y.toFixed(2) + 'L' + mid.to.toFixed(2) + ' ' +
+    mid.y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + LINE.width + '" stroke-linecap="butt"/></g>';
   MB.line.classList.add("on");
 }
-// the same two lines for a box left of the card, where the new layout stands
-// it (magicRoom): the card and the box are turned over so magicTwo measures
-// them as it measures a box on the right, and the lines are turned back, from
-// the box's right edge to the card's left edge, dashes counted from the box
+// the same line for a box left of the card, where the new layout stands it
+// (magicRoom): the card and the box are turned over so magicMiddle measures
+// them as it measures a box on the right, and the line is turned back, from
+// the card's left edge to the box's right edge
 function magicLineLeft(card: MagicRect, box: MagicRect){
   const turn: (r: MagicRect) => MagicRect = r => ({ left: -(r.left + r.width), top: r.top, width: r.width, height: r.height });
-  const two = magicTwo(turn(card), turn(box));
-  if (!two) return;
+  const mid = magicMiddle(turn(card), turn(box));
+  if (!mid) return;
   const ink = getComputedStyle(document.querySelector("main")!).borderTopColor;
-  MB.line.innerHTML = '<g>' + two.ys.map(y => '<path d="M' + (-two.to).toFixed(2) + ' ' + y.toFixed(2) + 'L' +
-    (-two.from).toFixed(2) + ' ' + y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + TWO.width +
-    '" stroke-linecap="butt" stroke-dasharray="' + TWO.dash + ' ' + TWO.space + '"/>').join("") + '</g>';
+  MB.line.innerHTML = '<g><path d="M' + (-mid.from).toFixed(2) + ' ' + mid.y.toFixed(2) + 'L' + (-mid.to).toFixed(2) + ' ' +
+    mid.y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + LINE.width + '" stroke-linecap="butt"/></g>';
   MB.line.classList.add("on");
 }
 if (MB.el){
@@ -5134,6 +5265,18 @@ addEventListener<"keydown", Targeted<KeyboardEvent, MaybeElement>>("keydown", e 
   e.preventDefault();
   getSelection()!.selectAllChildren(words);
 });
+// control+shift+left and right while the box is expanded go to the widget's
+// page in it, which flips its items with them, as they would with the keys in
+// the page (view.widgetKey), and not to the cards under the dimmed board.
+// heard in capture, ahead of the board's and the small card's own, and only
+// while nothing over the box holds the keys (magicEscape). a box that holds
+// no widget's page, or one put back, leaves the keys as they were
+if (MB.el) addEventListener("keydown", e => {
+  if (!FOCUS || !MB.view!.big || e.altKey || imeKey(e) || !boardKeysLive() || projOpen() || searchOpen || p3Zoom || cardPictureShown) return;
+  const shortcut = cardShortcut(e);
+  if (!shortcut || shortcut.action !== "navigate" || !MB.view!.widgetKey(e)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+}, true);
 
 // ---- the response piped out beside a long reply -------------------------------
 // the card's typing row grows in two steps. it grows a line at a time to the
@@ -5156,9 +5299,11 @@ addEventListener<"keydown", Targeted<KeyboardEvent, MaybeElement>>("keydown", e 
 // step. it rises and sinks quicker than the box, over PIPE_MS on the box's
 // curve, and dims what it stands for and over to PIPE_DIM (pipeDim). its brace
 // stops PIPE_CLEAR short of the card and of it (pipeBrace), its lines
-// PIPE_STROKE wide, half the box's lines (TWO.width)
+// PIPE_STROKE wide, half the box's line (LINE.width), dashed 6 long with
+// gaps of 4 (BRACE), as the box's two lines were before its one middle line
 const PIPE_MS = 600, PIPE_DIM = .1, PIPE_CLEAR = 8;
-const PIPE_STROKE = TWO.width / 2;
+const PIPE_STROKE = LINE.width / 2;
+const BRACE = { share: 52 / 488, dash: 6, space: 4 };
 const PIPE: PipeBox = { el: document.getElementById("pipebox")!, line: document.getElementById("pipeline")!,
   ground: document.getElementById("pipeground")!, id: null, raw: null, ms: PIPE_MS,
   aside: ["tickets", "clockbox"].map(id => document.getElementById(id)!).filter(Boolean), dim: pipeDim,
@@ -5371,8 +5516,7 @@ function pipeSync(){
     else pipeOff();
     return;
   }
-  // the response the card shows, its live one (a new answer is held back from
-  // the card while the reply is typed, and from here with it)
+  // the response the card shows, its live one
   const raw = el.reply.dataset.raw || "";
   if (PIPE.id !== shownId){
     // new beside the card: it comes flat, as a box new on its card does, and
@@ -5532,21 +5676,22 @@ function pipeInk(words: Element){
 // top, its own top edge there), and the foot arm with its foot, in by its
 // corner (round). the two lines toward the card stand a line of the
 // response's words (apart) apart, either side of the point, a set way under
-// the top arm: where the magic box's first line stands
-// on the largest box beside this card (TWO), or half way down a response too
-// short for that, and no further apart than half of what is left of the brace.
+// the top arm: 52/488 of the largest box beside this card (BRACE.share),
+// where the magic box's upper line stood when it had two, or half way down a
+// response too short for that, and no further apart than half of what is left
+// of the brace.
 // so the upper set keeps its height and the lower stretches with the response.
 // each line is dashed from the corner it leaves, and the spines from the
 // point, each starting half the line's width back so the corners close. a gap
 // with no room on either side of the spine for a clear end and a dash gives null
-function pipeBrace(card: MagicRect, box: MagicRect, side: string, most: MagicRect, { round = 0, lead = round, apart = TWO.space + PIPE_STROKE, clear = 0 }: { round?: number; lead?: number; apart?: number; clear?: number } = {}){
+function pipeBrace(card: MagicRect, box: MagicRect, side: string, most: MagicRect, { round = 0, lead = round, apart = BRACE.space + PIPE_STROKE, clear = 0 }: { round?: number; lead?: number; apart?: number; clear?: number } = {}){
   const s = side === "left" ? -1 : 1;
   const from = s > 0 ? card.left + card.width : card.left;
   const to = s > 0 ? box.left : box.left + box.width;
   const spine = (from + to) / 2, w = PIPE_STROKE / 2;
-  if (s * (to - from) / 2 < clear + w + TWO.dash) return null;
+  if (s * (to - from) / 2 < clear + w + BRACE.dash) return null;
   const top = box.top + lead, foot = box.top + box.height - round;
-  const point = top + Math.min(most.height * TWO.share, (foot - top) / 2);
+  const point = top + Math.min(most.height * BRACE.share, (foot - top) / 2);
   const nub = Math.min(apart / 2, (foot - top) / 4);
   const up = point - nub, down = point + nub, near = to - s * clear, far = from + s * clear;
   const upper = [[spine - s * w, top, near, top], [spine, up + w, spine, top], [spine + s * w, up, far, up]];
@@ -5562,12 +5707,12 @@ function pipeLine(card: MagicRect, box: MagicRect, side: string, most: MagicRect
   const apart = words ? parseFloat(getComputedStyle(words).lineHeight) || 0 : 0;
   const brace = pipeBrace(card, box, side, most, { round, lead: lead == null ? round : lead, apart, clear: PIPE_CLEAR });
   if (!brace) return;
-  // the card's own edge colour, read off the card, as the box's lines are. it is
+  // the card's own edge colour, read off the card, as the box's line is. it is
   // drawn again only when it has moved: each key typed at the second step places it
   const ink = getComputedStyle(document.querySelector("main")!).borderTopColor;
   const drawn = '<g>' + brace.segments.map(([x1, y1, x2, y2]) => '<path d="M' + x1.toFixed(2) + ' ' +
     y1.toFixed(2) + 'L' + x2.toFixed(2) + ' ' + y2.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' +
-    PIPE_STROKE + '" stroke-linecap="butt" stroke-dasharray="' + TWO.dash + ' ' + TWO.space + '"/>').join("") + '</g>';
+    PIPE_STROKE + '" stroke-linecap="butt" stroke-dasharray="' + BRACE.dash + ' ' + BRACE.space + '"/>').join("") + '</g>';
   if (drawn !== PIPE.drawn){ PIPE.drawn = drawn; PIPE.line.innerHTML = drawn; }
   PIPE.line.classList.add("on");
 }
@@ -8000,11 +8145,7 @@ function renderMiniCards(state: BoardReading){
         }
       });
       ta.addEventListener("keyup", e => e.stopPropagation());
-      ta.addEventListener("input", () => {
-        ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px";
-        // a key here holds a new answer on this card back, as on the large one
-        noteTyping(ta);
-      });
+      ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; });
       // reading and typing here count for the card as they do on the large one
       readOnCompose(ta, b.id);
       watchTyping(ta, b.id);
@@ -8013,8 +8154,6 @@ function renderMiniCards(state: BoardReading){
                              answwrap, answ: null, answId: null,
                              sentwrap, sent: null, sentKey: "", sentItems: [],
                              tick: () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; } };
-      // and the reader's own scrolling of its answer, which holds a turn back too
-      watchReading(el);
       list.appendChild(box);
     }
     // one card at a time; the rest stay built so their half-typed messages
@@ -8034,21 +8173,21 @@ function renderMiniCards(state: BoardReading){
     // a new one on the card on show turns the page as the large card's does
     // (turnBegin in card-logic.js): the sent panel rises to the head of the card
     // with the new answer under it, in one glide, or the answer is printed in
-    // place when nothing was sent. it waits while the reader is busy with the
-    // card, and a card built just now has nothing to turn from
+    // place when nothing was sent. it waits for a merge of the waiting bubbles,
+    // as the large card's does, and a card built just now has nothing to turn from
     const shortReply = replyShort(b);
     const turn = el.reply.dataset.raw !== undefined && el.reply.dataset.raw !== shortReply
       ? turnBegin(el, b) : null;
-    const held = turn === TURN_HELD;
-    if (!held && el.reply.dataset.raw !== shortReply){
+    const waits = turn === TURN_WAIT;
+    if (!waits && el.reply.dataset.raw !== shortReply){
       el.reply.dataset.raw = shortReply;
       el.reply.innerHTML = fmt(shortReply);
     }
     // the large card's own passes, told to answer to nobody: the small card has
     // no answer to re-snap when a panel opens or is cut back. a reading asked
     // for before this card's own last send landed may not take it away
-    if (!held) syncAnswered(el, liveAnswered(b), null);
-    if (!held && (state.fetchedAt || 0) >= (el.sendGuard || 0)){
+    if (!waits) syncAnswered(el, liveAnswered(b), null);
+    if (!waits && (state.fetchedAt || 0) >= (el.sendGuard || 0)){
       el.sentItems = sentFrom(b);
       syncSent(el, el.sentItems);
     }
@@ -8242,6 +8381,7 @@ function renderCarousel(state: BoardReading){
   // two-section jump; each is its own group's pool
   if (sheet){
     for (const name of TICKET_VIEWS){
+      if (tikShownOnly && name !== curView()) continue;   // a close's own draw (closeCardNow)
       const pane = sheet.querySelector<TicketPane>('.tikpane[data-view="' + name + '"]');
       if (pane) paintTicketPane(pane, viewPoolFor(state, name), name, state, laneSig);
     }
@@ -9071,10 +9211,9 @@ async function poll(timed = false){
     seedSeenOnce(state);
     // and the settings, which have a revision of their own: another window's
     // arrangement is read when it moves, and used at the next tab switch or
-    // reload, as it was when the browser kept them
+    // reload, as it was when the browser kept them. the new layout and the
+    // waiting order are drawn as soon as they are read (settingsStore.onChange)
     if (settingsStore.notice) settingsStore.notice(state.settingsRev);
-    // the new layout is the one setting taken at once, whichever window turned it
-    applyNewLayout();
     const caretBefore = focusedCaretContext();
     // a card this page has just put in the Bin stays out of the reading
     binHide(state);
@@ -9219,13 +9358,13 @@ function boardMoveLive(){
     !(selectedId && els[selectedId]?.wtmenu?.classList.contains("open"));
 }
 
-// the large card's close from the done keys: the cross's own request, then the
-// cross's own hop to the next doing card, once the board has answered
-async function boardCloseCard(id: string){
-  const { order, section } = cardDeparture(lastState, id);
-  await fetch(closeCardUrl(id), { method: "POST" }).catch(() => {});
-  selectNextCard(id, order, section);
-  poll();
+// the large card's close, from the cross and the done keys alike: the card and
+// its ticket leave together on the press, the hop goes to the next doing card,
+// and the board is told after (closeCardNow, card-logic.js). the server reads
+// the current record atomically, so a handler born with an empty card can never
+// erase replies that arrived on later polls
+function boardCloseCard(id: string){
+  return closeCardNow(id, card => fetch(closeCardUrl(card), { method: "POST" }));
 }
 
 // the section keys' one path on the large card: a meta card moved the way its
@@ -10105,6 +10244,17 @@ function applyNewLayout(){
   if (shown && shown.tick) shown.tick();
   queueFatCaret();
 }
+// another window's turn of a setting, once this one has fetched it from the
+// board: the new layout and the order of the cards waiting on the reader are
+// the two taken at once, so they are drawn again with the new value
+if (settingsStore.onChange) settingsStore.onChange(keys => {
+  try {
+    if (keys.includes("newlayout")) applyNewLayout();
+    if (keys.includes("waitnewest") && lastState) renderCarousel(lastState);
+  } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("render", e);
+  }
+});
 let dragging: BoardDrag | null = null;
 let dragEnabled = true;    // hold Option and drag a box to move it; snaps to the grid
 const mouse = { x: 0, y: 0 };   // the resize hotkey targets the box under the cursor
@@ -10249,6 +10399,11 @@ function updateWatch(state: BoardReading){
   // off, so every window and the phone's drawer show the same choice
   const curses = document.getElementById<HTMLInputElement>("setcurses")!;
   const masking = () => settingsStore.getItem("expletives") === "1";
+  // a send's bubble shows its saved words from the press, worked out on the
+  // board's own list (sentCurseFree, in card-logic.js) while this switch,
+  // which follows the board, is on
+  SENT_CURSES.switch = masking;
+  sentCursesRead();
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
   // time as each is changed. a change the board refuses (an empty name, an

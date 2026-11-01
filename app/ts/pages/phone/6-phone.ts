@@ -476,9 +476,6 @@ function makeBox(b: PhoneBox){
   };
   ta.addEventListener("input", () => {
     clearPhoneEnterAgain();
-    // the moment of the last key, which is what holds a new answer back while
-    // the reader is typing (turnHolding in card-logic.js)
-    noteTyping(ta);
     tick(true);
     draftSave(b.id);   // kept on this phone as it is typed (card-logic.js)
   });
@@ -627,8 +624,6 @@ function makeBox(b: PhoneBox){
   // the answer has scrolled away under the title
   watchBand(els[b.id]);
   watchRise(replyview);
-  // and the reader's own scrolling of the answer, which holds a page turn back
-  watchReading(els[b.id]);
   // and the row's height, on the frame the card is shown
   watchShown(els[b.id]);
   return els[b.id];
@@ -656,12 +651,12 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
     const rawReply = replyFull(b);
     // a new answer on the card on show turns the page, as it does on the desktop
     // (card-logic.js): the sheet over the page the reader was on is laid before
-    // anything of the new one is drawn, and turnGo below glides it. while the
-    // reader is busy with the card the new answer is held back, and this pass
-    // leaves the answer and both panels exactly as they stand
+    // anything of the new one is drawn, and turnGo below glides it. while it
+    // waits for a merge of the waiting bubbles, this pass leaves the answer and
+    // both panels exactly as they stand
     const turn = el.reply.dataset.raw !== rawReply ? turnBegin(el, b) : null;
-    const held = turn === TURN_HELD;
-    if (!held && el.reply.dataset.raw !== rawReply){
+    const waits = turn === TURN_WAIT;
+    if (!waits && el.reply.dataset.raw !== rawReply){
       el.reply.dataset.raw = rawReply;
       delete histCache[b.id];
       if (hist && hist.id === b.id) histExit(b.id);
@@ -687,17 +682,17 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
     // and clear the panel in view. el.sendGuard is the moment the send landed,
     // and stands at the end of time while one is still in flight
     const stale = (state.fetchedAt || 0) < (el.sendGuard || 0);
-    if (!held && !stale) syncSentPhone(el, b);
+    if (!waits && !stale){
+      syncSentPhone(el, b);
+      el.sentDrawnAt = state.fetchedAt || 0;   // the reading the panel stands on (sentCatchUp)
+    }
     // and the panel over the answer: the reply the card is showing, and the
     // messages the board recorded that reply was given. while an older page is
     // on show the stepper owns that panel, so the poll leaves it alone and
     // histExit is what hands it back to the live reply. the pass compares the
     // reply's own name, so a poll carrying the same reply again touches no dom
     // at all and nothing near the typing row moves
-    if (!held){
-      el.liveMeta = liveAnswered(b);
-      if (!(hist && hist.id === b.id)) syncAnswered(el, el.liveMeta);
-    }
+    if (!waits && !(hist && hist.id === b.id)) syncAnswered(el, liveAnswered(b));
     // the new page stands under the sheet: the glide and the print
     turnGo(el, turn);
     const cs = cardState(b);
@@ -737,7 +732,8 @@ function dropCard(id: string, gone?: boolean){
   }
   omniSweepEnd(el);
   turnEnd(el);
-  clearTimeout(el.turnHeld); clearTimeout(el.printTimer);
+  el.turnWait = null;
+  clearTimeout(el.printTimer);
   if (el.bandObserver) el.bandObserver.disconnect();
   if (el.shownObserver) el.shownObserver.disconnect();
   // the row's typed formatting is held by the formatter as well as by this
@@ -763,7 +759,6 @@ function seatScroll(el: CardParts){
   if (!due || !cardLaidOut(el)) return;
   el.scrollDue = null;
   if (el.reply.dataset.raw !== due.raw) return;
-  el.quietScroll = Date.now();
   el.replyview.scrollTop = due.top;
 }
 
@@ -864,7 +859,8 @@ function boxHasSelection(el: Node){
 function sentOf(el: CardParts, id: string){
   const batch = el.sentItems.slice();
   for (const op of localSends(id))
-    batch.push({ text: op.text, op: op.id, state: op.state, badge: opBadge(op), stage: "local" });
+    batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
+      badge: opBadge(op), stage: "local" });
   return batch;
 }
 function drawSent(el: CardParts, id: string, arrive?: boolean){
@@ -918,19 +914,19 @@ function sentMarkAct(el: Partial<CardParts>, id: string, act: string){
   if (act === "retry") resendOp(op);
   else if (act === "cross") crossOp(op);
 }
-// a new answer held back while the reader was busy is shown by drawing the
-// reading this page already holds, since the board has nothing newer to say
+// a new answer that waited for a merge of the waiting bubbles is shown by
+// drawing the reading this page already holds, since the board has nothing
+// newer to say
 turnAgain = () => { if (lastState) apply(lastState); };
 
 // ---- sending, closing, parking, naming ------------------------------------------
 // what the cross on the card does, and what the key that stands for it does: the
 // card is closed and the next one still open takes the screen, so the screen is
-// never left holding a card that has just gone
-async function closeCard(id: string){
-  const { order, section } = cardDeparture(lastState, id);
-  await fetch(closeCardUrl(id), { method: "POST" }).catch(() => {});
-  selectNextCard(id, order, section);
-  poll();
+// never left holding a card that has just gone. the card and its ticket in the
+// list leave together on the press, and the board is told after (closeCardNow,
+// card-logic.js)
+function closeCard(id: string){
+  return closeCardNow(id, card => fetch(closeCardUrl(card), { method: "POST" }));
 }
 function undone(id: string){
   fetch("/done?box=" + encodeURIComponent(id) + "&v=0", { method: "POST" }).then(() => poll()).catch(() => {});
@@ -1055,13 +1051,15 @@ const OPS_KEY = "pendops";
 // stay in the typing row and the card says why
 const OPS_MAX = 50;
 // how long a send is resent on its own, counted from the press or from the
-// last time the arrow sent it again. well under the two days the board
-// promises to keep a receipt, so every retry still finds its receipt and lands
-// at most once. past this the operation is unsure: nothing more is sent, the
-// words stay on the card, and every reading asks the board for its receipt.
-// OP_TRY_MS and OP_CERTAIN_MS, one try's deadline and how long "unknown" proves
-// the words never landed, are shared with the desktop in card-logic.js
-const OP_GIVE_UP_MS = 12 * 3600 * 1000;
+// last time the arrow sent it again: 15 minutes, so a message never reaches the
+// board long after it was meant. well under the two days the board promises to
+// keep a receipt, so every retry still finds its receipt and lands at most
+// once. past this the operation is unsure: nothing more is sent, the row wears
+// the red mark with its arrow and cross, the words stay on the card, and every
+// reading asks the board for its receipt. OP_TRY_MS and OP_CERTAIN_MS, one
+// try's deadline and how long "unknown" proves the words never landed, are
+// shared with the desktop in card-logic.js
+const OP_GIVE_UP_MS = 15 * 60 * 1000;
 const OP_ASK_MAX = 32;                       // receipts one reading may ask after, the board's own cap
 // pending: being sent and resent. unsure: no more sends, the outcome unknown,
 // kept and asked about. failed: the board refused it or has no receipt inside
@@ -1138,7 +1136,7 @@ function runOps(lane: string){
       for (;;){
         const op = ops.find(o => o.state === "pending" && laneOf(o) === lane);
         if (!op) return;
-        if (Date.now() - (op.since || op.ts) > OP_GIVE_UP_MS){ markUnsure(op, "no answer from the board for half a day"); continue; }
+        if (Date.now() - (op.since || op.ts) > OP_GIVE_UP_MS){ markUnsure(op, "no answer from the board for 15 minutes"); continue; }
         if (await tryOp(op) === "retry"){
           op.waiting = true;
           drawOpState(op);
@@ -1314,8 +1312,10 @@ function landSend(op: PhoneSendOp, result: OpResult){
   // more. it keeps its operation id, so the reading that brings the words as
   // saved, which can differ from the typed ones (_curse_free), finds it in the
   // bubble it flew into (sentGroups)
-  el.sentItems = [...el.sentItems, { text: op.text, op: op.id, stage: "sent" }];
+  el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
+    op: op.id, stage: "sent" }];
   drawSent(el, op.box);
+  sentCursesRead();   // the next send's saved words, on the board's list as it is now
   el.sendGuard = Date.now();
   if (el.meta.textContent.indexOf("send ") === 0) el.meta.textContent = "";
   if (op.reopen) undone(op.box);   // the message is in; the flip rides behind it
@@ -1406,7 +1406,12 @@ function doSend(id: string, opts?: { advance?: boolean }){
   const text = trayMessage(el, typed);
   if (!text){ endPhoneTrace(trace); return; }
   const reopen = boxDone(id);
-  const op = mintOp("send", { box: id, text, reopen });
+  // the words the board will keep, when they are not the ones typed: the
+  // bubble shows them from the press and its flight changes the typed words
+  // to them in the air (sentCurseFree, in card-logic.js); the typed words are
+  // what is sent, and what a take back gives back
+  const saved = sentCurseFree(text);
+  const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}) });
   if (!op){
     // the store is full: the words stay in the row, and the card says why.
     // this clears on its own once a reading finds room again
@@ -3911,6 +3916,23 @@ function syncSentPhone(el: CardParts, b: PhoneBox){
   el.sentItems = sentFrom(b);
   drawSent(el, b.id);
 }
+// a send that landed after the reading a card's sent panel was last drawn
+// from. a reading asked before it landed leaves the panel as the send drew it,
+// Delivered (drawCard), and its revision is kept, so the reading after it
+// answers nothing new and draws no card. that answer was asked after the send
+// landed, and says the board's record of the card held here is the board's
+// record now: the panel is drawn from it, so a message read or answered since
+// shows so at once. a card whose new answer waits for a merge is left as it
+// stands, to the pass that draws it (turnAgain)
+function sentCatchUp(asked: number){
+  for (const [id, el] of Object.entries(els)){
+    if (!(el.sendGuard! > (el.sentDrawnAt || 0)) || el.sendGuard! > asked) continue;
+    const b = lastState!.boxes.find(x => x.id === id);
+    if (!b || el.reply.dataset.raw !== replyFull(b)) continue;
+    syncSentPhone(el, b);
+    el.sentDrawnAt = asked;
+  }
+}
 
 // ---- reading the board -------------------------------------------------------------
 // one reading at a time, each with a deadline, spaced POLL_MS apart while the
@@ -4044,7 +4066,22 @@ function linkTouched(){
   // a touch on the white screen itself is not use of the app
   if (opening && !document.body.classList.contains("down")) opening = false;
 }
+// a 401 is the phone's sign-in ended: signed out, the phone password changed
+// on the Mac, or 30 days unused. The page opens itself again, and the board
+// answers that open with the password page. The mark kept for this tab stops a
+// page that is refused again from opening itself over and over, and the next
+// good reading lets it go (readBoard)
+const SIGNIN_RELOAD_MARK = "facilitator-signin-reload";
+function signinEnded(){
+  try {
+    if (sessionStorage.getItem(SIGNIN_RELOAD_MARK)) return false;
+    sessionStorage.setItem(SIGNIN_RELOAD_MARK, "1");
+  } catch (_) { return false; }
+  location.reload();
+  return true;
+}
 function linkDown(asked: number, response: Response | null){
+  if (response && response.status === 401 && signinEnded()) return;
   // an answer that refuses is still an answer: the board is there
   if (response && (response.status === 401 || response.status === 403)){ linkUp(asked); return; }
   if (opening && asked >= openedAt && !document.body.classList.contains("down")){
@@ -4219,6 +4256,7 @@ async function readBoard(){
     try {
       pollFails = 0; pollGap = POLL_MS;
       linkUp(asked);
+      try { sessionStorage.removeItem(SIGNIN_RELOAD_MARK); } catch (_) {}
       startupAnswered();   // a reading got through: the startup globe turns again
       versionSeen(data.version);
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
@@ -4293,6 +4331,7 @@ async function readBoard(){
           const rendering = tracePhone("begin", "render", { rev: lastRev });
           Object.assign(lastState, data.live || {});
           lastState.fetchedAt = asked;
+          sentCatchUp(asked);
           // the board's own clock comes on every answer, changed or not, and a tap
           // names the moment it happened by it
           if (typeof data.now === "number") lastState.now = data.now;
@@ -5802,7 +5841,11 @@ ComposeFormat.preload();
 {
   const curses = document.getElementById<HTMLInputElement>("setcurses")!;
   let asked = 0;
-  const shown: (answer: SettingsAnswer | null) => void = answer => { if (answer && answer.values) curses.checked = answer.values.expletives === "1"; };
+  const shown: (answer: SettingsAnswer | null) => void = answer => {
+    if (!answer || !answer.values) return;
+    curses.checked = answer.values.expletives === "1";
+    SENT_CURSES.on = curses.checked;   // what a send's bubble shows at the press (sentCurseFree)
+  };
   const read = () => {
     const mine = ++asked;
     fetch("/settings").then(r => r.ok ? r.json() : null)
@@ -5817,6 +5860,10 @@ ComposeFormat.preload();
   });
   document.querySelector('#setpage .sp-item[data-section="editor"]')?.addEventListener("click", read);
   read();
+  // the board's word list with it, for the same, and again whenever the app
+  // comes back on screen, since the switch can be flipped on the Mac meanwhile
+  sentCursesRead();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sentCursesRead(); });
 }
 // the profile the Mac keeps (GET /profile): shown here and changed only on the
 // Mac, where it lives. Read when the page starts and again when its section is

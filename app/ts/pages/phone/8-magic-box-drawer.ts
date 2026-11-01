@@ -30,6 +30,12 @@ PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
   escape: () => { if (!cardPictureShown) phoneMagicSmall(true); },
   expand: from => { phoneMagicBig(from); return PB.view.big; },
   moving: () => !!PB.move,
+  // an agent's page stays loaded, hidden, once its card is left, for the last
+  // three, so going back to a card has it in the drawer as it was, with no
+  // second load and no second reading of a widget's record over the line
+  // (magicView's keep). none are made ahead here, as the Mac's are: the
+  // phone's frames run on the page's own thread, beside its swipes
+  keep: 3,
   // the owner is at the box, for a widget's message: it is out, in the drawer
   // or expanded over the page, and nothing else on the page has the keys, so
   // keys typed on the card below it never count
@@ -85,8 +91,9 @@ function phoneMagicSync(){
   const b = phoneMagicCard();
   if (!b){ phoneMagicOff(); return; }
   if (PB.id !== b.id || PB.rev !== b.magic.rev) phoneMagicLoad(b.id, b.magic.rev);
-  // a widget's page hears what its agent answered since
-  else PB.view.widgetSync(b.magic);
+  // a widget's page hears what its agent answered since, a page kept from its
+  // card's last showing as well
+  PB.view.widgetSync(b.magic);
 }
 // the box gone with everything in it, and the drawer back if it was out for it
 function phoneMagicOff(){
@@ -168,6 +175,8 @@ function phoneMagicShows(seen: MagicPicture | null){
 // share the line with the box being looked at
 function phoneMagicAhead(){
   if (!lastState) return;
+  // a kept page goes with its box closed or filled again, or its card done
+  PB.view.keepOnly(new Set(lastState.boxes.filter(x => x.magic && x.magic.open && !x.done).map(x => x.id + ":" + x.magic!.rev)));
   const { build, keep } = nearbyCards();
   const open: (id: string) => PhoneMagicCard | null = id => {
     const b = lastState!.boxes.find(x => x.id === id);
@@ -462,6 +471,17 @@ addEventListener("keydown", e => {
   if (!PB.view.big || e.key !== "Escape" || e.defaultPrevented || imeKey(e)) return;
   e.preventDefault(); e.stopImmediatePropagation();
   if (!e.repeat) phoneMagicSmall(true);
+}, true);
+// control+shift+left and right while it is expanded go to the widget's page in
+// it, which flips its items with them, as they would with the keys in the page
+// (view.widgetKey), and not to the cards behind it; ahead of the drawer's own
+// keys, which would step the card. a box that holds no widget's page, or one
+// put back, leaves the keys as they were
+addEventListener("keydown", e => {
+  if (!PB.view.big || e.altKey || imeKey(e) || cardPictureShown) return;
+  const shortcut = cardShortcut(e);
+  if (!shortcut || shortcut.action !== "navigate" || !PB.view.widgetKey(e)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
 }, true);
 // the cross: the drawer goes back and the box is put away, as the board's
 // cross does; what it held is kept, and the card's agent brings it back by

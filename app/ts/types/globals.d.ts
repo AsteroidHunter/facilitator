@@ -88,6 +88,14 @@ interface Navigator {
 // the pages hand parseFloat a number where a style is empty (vcs.paddingTop || 0), which
 // it reads as the number's own words
 declare function parseFloat(string: string | number): number;
+// what Chrome alone has, read where it is there: the JS heap's size, and whether the tab
+// was discarded before this load (the board's page note, pageNoteHeap and pageNoteFind)
+interface Performance {
+  readonly memory?: { readonly usedJSHeapSize: number };
+}
+interface Document {
+  readonly wasDiscarded?: boolean;
+}
 // and a store a number or a flag to keep, which it keeps as its words (String(value))
 interface Storage {
   setItem(key: string, value: unknown): void;

@@ -95,6 +95,10 @@ interface CardParts {
   sentBandWas?: number;
   headDue?: boolean;
   turning?: TurnRun | null;
+  // the phone's: the reading its sent panel was last drawn from (sentCatchUp)
+  sentDrawnAt?: number;
+  // card-logic.js's: the merge a new answer waits for (turnWaits)
+  turnWait?: TurnWait | null;
   // card-logic.js's: where the reader's caret last stood in the answer (replyCaret)
   replyMark?: Range;
   // card-logic.js's: the count of replies this page last drew on the card (readOnArrival)

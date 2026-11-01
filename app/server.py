@@ -36,14 +36,43 @@ they always did.
 
 Endpoints:
   GET  /                    -> index.html, the card board
-  GET  /?launch=CODE        -> a launch code from /window/launch, spent: opened
-                               as a page it sets the window's cookie (HttpOnly,
+  GET  /?launch=CODE        -> a launch code the board put in a window it
+                               opened or sent on, spent: opened as a page it
+                               sets the window's cookie (HttpOnly,
                                SameSite=Strict) and answers 303 to /, with
                                the rest of the query, so the code leaves the
                                address bar. A code is good once, for 60
-                               seconds
-  POST /window/launch       -> {code, seconds}: a launch code for the window
-                               `facilitator run` opens. With the agent key only
+                               seconds, and no route ever answers with one
+  POST /window/open         -> the board opens its own window in Chrome, as
+                               `facilitator run` asks it to: the body is the
+                               page (empty for the board's root), only this
+                               board's own page on loopback, in any spelling,
+                               is taken, and the board opens it as
+                               http://127.0.0.1:PORT/ with only the page's
+                               project kept from its query, the window a
+                               chromeless app window on it with a launch
+                               code inside, full screen when run.config.json's
+                               app_fullscreen is true. {opened: true}, or 502
+                               {error, said: the first line open printed},
+                               and then the code is cancelled. With the agent
+                               key only
+  POST /window/relaunch     -> {"tabs": [[window id, place, url], ...]}, the
+                               Chrome tabs showing the board that `facilitator
+                               restart` read: each one is sent, where it is,
+                               to its own page, which loads it again (a
+                               board page, in any loopback spelling, as
+                               http://127.0.0.1:PORT/ with only its project
+                               kept; the config's app_url page as it is;
+                               any other page is left alone). Only while
+                               the board keeps no window cookie, as on the
+                               first restart after an update from before the
+                               lock, does each own page go with a launch code
+                               of its own. {sent: ["SENT", "GONE", "CHANGED" or
+                               null, one per tab]}; the code of every send
+                               that is not SENT is cancelled. With the agent
+                               key only
+  POST /window/launch       -> 410: the board hands out no launch code. With
+                               the agent key only
   GET  /page                -> page.html, the same lanes drawn as one typed page
   GET  /state               -> full UI state (pages read this), with rev, the
                                board's revision: every saved change moves it,
@@ -424,9 +453,10 @@ Endpoints:
                                card filling the screen, the card list in a
                                drawer off the left edge; before sign-in the bridge
                                serves m-gate.html with PWA installation steps.
-                               m.html goes out with card-tokens.css's text in
-                               place of its link, so the startup curtain's first
-                               frame needs no second file
+                               m.html goes out with card-tokens.css's and
+                               home-widgets.css's text in place of their links,
+                               so the startup curtain's first frame needs no
+                               second file
   GET  /auth/check          -> bridge session status and password setup status
   POST /auth/login          -> JSON {password}; sets a persistent HttpOnly cookie
   POST /auth/logout         -> invalidates that session and clears its cookie
@@ -466,7 +496,8 @@ Endpoints:
                                signed with a VAPID token openssl produces; the
                                phone's worker uses that event identity directly.
                                A subscription the push service reports gone
-                               (404, 410) is dropped.
+                               (404, 410) is dropped, and so is one whose
+                               bridge session has ended.
                                Each subscribe, unsubscribe, drop and skipped
                                session writes one log line with a short hash of
                                the endpoint and the number now stored
@@ -591,6 +622,14 @@ Endpoints:
                                whether it was. Answers {ok, rev, values}.
                                Never moves the board's revision, so a box
                                dragged on the desktop sends no phone a new board
+  GET  /expletives          -> {on, rules}: whether "Replace curse words" is on,
+                               and the word list as the pages need it to work
+                               out a send's saved words at the press
+                               (expletives.page_rules: anywhere, alone, never,
+                               endings, infixes, tag, linkTag), or rules null
+                               when the list cannot be read. The board still
+                               does the swap itself (_curse_free), and its
+                               words are the ones kept
   GET  /spotify/session     -> the Spotify sign-in magic box 1 plays with,
                                {access, refresh, expires, scopes}, or {} when
                                none is kept: in settings.json, owner-only, so a
@@ -815,9 +854,10 @@ Endpoints:
                                for the daily usage counts, at every log level.
                                Confirmation follows a successful log write/flush
   GET  /thread?box=ID&n=N   -> last N user/agent/note messages of a box from the
-                               transcript (read by the quick chat panel and the
-                               page view's own stepper); a user message an agent
-                               sent for the reader carries by and agent
+                               transcript (read by the page view's reply
+                               history and the dormant chat in magic box 3); a
+                               user message an agent sent for the reader
+                               carries by and agent
   GET  /history?box=ID      -> {"replies": [...]}: one card's older final
                                replies, oldest first, without the one the card
                                is showing and without its progress notes, at
@@ -1230,7 +1270,7 @@ import urllib.error
 import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse, quote, unquote_plus
+from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse, quote, unquote_plus
 
 # the owner's servers and their links. A copy of the board without the file,
 # as the tests' fixtures make, has no links, no socket for them and no gate
@@ -2514,20 +2554,39 @@ def _lane_in_touch(ow: str) -> bool:
 # `curl -K data/agent.curl` carries it and it never shows in ps. Both are for
 # this account alone, in a folder for this account alone.
 #
-# The window cookie comes with a launch code: `facilitator run` asks the
-# running board for one with the agent key (POST /window/launch) and opens the
-# window on /?launch=CODE. A code is good once, for LAUNCH_LIFE seconds, and is
-# held in memory alone. Opening it as a page sets the cookie, HttpOnly and
-# SameSite=Strict, and sends the window on to / so the code leaves the address
-# bar. The board keeps only the cookie's hash, in data/window-keys.json, so
-# that file alone opens nothing.
+# The window cookie comes with a launch code, and the board hands that code to
+# nobody: only Chrome ever gets it. `facilitator run` asks the board, with the
+# agent key, to open its window (POST /window/open), and the board opens it in
+# Chrome itself, on /?launch=CODE, full screen when run.config.json says
+# app_fullscreen. After a restart the command reads Chrome's tabs and hands the
+# board the ones showing it (POST /window/relaunch), and the board sends each
+# one, where it is, to its own page again. Only while it keeps no window
+# cookie at all, the first restart after an update from before the lock, does
+# each tab get a code of its own there, which lets those windows in; once any
+# window has been let in, a relaunch makes no code, so a caller naming a tab
+# of a Chrome of its own gets a reload and nothing more. A caller with the
+# key gets a window on the screen and never the code. A code is good once, for
+# LAUNCH_LIFE seconds, and is held in memory alone, and one whose window did
+# not open, or whose send did not end SENT, is cancelled at once. Opening it
+# as a page sets the cookie, HttpOnly and SameSite=Strict, and sends the
+# window on to / so the code leaves the address bar. The board keeps only the
+# cookie's hash, in data/window-keys.json, so that file alone opens nothing.
 #
 # The limit, which no secret sent over a loopback port can close: while the
 # board is down, during a restart say, a program of another account can take
 # its port and catch what the window or an agent sends it. A cookie also
 # belongs to the host and not the port, so Chrome sends the window cookie to
 # every port of 127.0.0.1, and a page another account serves on one of them
-# could catch it when opened in that Chrome.
+# could catch it when opened in that Chrome. A launch code, last, sits in the
+# arguments of open and of the Chrome it starts while the board opens its
+# window: for under a second, or for that Chrome's whole life when the launch
+# started Chrome, by which time the code is spent. A program of this account
+# reading the process list could take it there and race Chrome to it, and if
+# it wins it gets a window cookie of its own. The window the code was meant
+# for then shows the lock's page, unless its Chrome already holds a window
+# cookie, in which case it just loads the board and nothing on the screen
+# shows the race. A tab sent on after a restart gets its code inside the
+# script osascript reads on its standard input, in no program's arguments.
 AGENT_KEY_PATH = DATA / "agent.key"
 AGENT_CURL_PATH = DATA / "agent.curl"
 WINDOW_KEYS_PATH = DATA / "window-keys.json"
@@ -2718,6 +2777,232 @@ def _spend_launch(code: str) -> bool:
     return until is not None and time.monotonic() < until
 
 
+def _cancel_launch(code: str) -> None:
+    """The code is good no more: its window did not open, or its send did not
+    end SENT, so nothing is waiting to spend it."""
+    _launches.pop(_key_digest(code), None)
+
+
+# ---- the board's window, opened and sent on by the board itself ---------------
+# The two programs the window goes through, by their full paths so nothing on
+# PATH can stand in for them and catch a code. A test's copy of this file puts
+# stand-ins here, so no test ever opens or asks the real Chrome
+OPEN_PROGRAM = "/usr/bin/open"
+OSASCRIPT_PROGRAM = "/usr/bin/osascript"
+OPEN_WAIT = 30              # seconds `open` may take before the window counts as not opened
+SEND_WAIT = 10              # seconds one tab's send may take
+WINDOW_TABS_MAX = 64        # board tabs one relaunch sends on; any past these are left as they are
+WINDOW_BODY_MAX = 65536     # bytes a window route reads
+WINDOW_ROUTES = frozenset({"/window/open", "/window/relaunch", "/window/launch"})
+LOOPBACK_SPELLINGS = frozenset({"localhost", "::1", "ip6-localhost"})
+# the one part of a board tab's query the board carries on to the page it
+# opens or sends a tab to: a pulled-out window's project, the one query
+# index.html keeps (its other, a Spotify sign-in's code, is spent as the
+# page lands)
+WINDOW_QUERY_KEPT = ("project",)
+# One tab, named by its window's id and its place there, sent to an address
+# as one typed into it, and only while it still shows the page it was read
+# showing. Whether Chrome is running is read by AppleScript itself, which
+# neither starts Chrome nor asks System Events, so the one permission it can
+# need is the one to control Chrome, the one the command's own reading of the
+# tabs has just used: macOS asks it for the app at the head of the process
+# chain, and the board doing this is the one that same command has just
+# started. The window is not brought to the front. The address holds a launch
+# code, and a program's arguments can be read by any program of this account
+# in the process list, so the script goes to osascript on its standard input
+# with no arguments at all: the window's id, the place, the page and the
+# address are written into its first lines (_send_tab_script), as text that
+# no value can end, since only printable ASCII is let in and its backslashes
+# and quotes are escaped.
+SEND_TAB_SCRIPT = "\n".join([
+    '  if not (application "Google Chrome" is running) then return "GONE"',
+    '  tell application "Google Chrome"',
+    '    set candidates to (every window whose id is wanted)',
+    '    if (count of candidates) is not 1 then return "GONE"',
+    '    set win to item 1 of candidates',
+    '    if (count of tabs of win) < place then return "GONE"',
+    '    set seen to (URL of (tab place of win)) as text',
+    '    set agreed to false',
+    '    considering case',
+    '      set agreed to (seen = expected)',
+    '    end considering',
+    '    if not agreed then return "CHANGED"',
+    '    set URL of (tab place of win) to goal',
+    '  end tell',
+    '  return "SENT"',
+    'end run',
+])
+
+
+def _page_key(url: str):
+    """A page reduced to what decides which page it is, as the command reads
+    it: the scheme, the host with every loopback spelling one host, the port
+    with a missing one the scheme's default, and the path with a bare host and
+    a trailing slash both "/". None for anything that is not an http or https
+    page."""
+    try:
+        bits = urlparse((url or "").strip())
+        host = (bits.hostname or "").lower()
+        port = bits.port
+    except ValueError:
+        return None
+    if bits.scheme not in ("http", "https") or not host:
+        return None
+    parts = host.split(".")
+    loopback = host.strip("[]") in LOOPBACK_SPELLINGS or (
+        len(parts) == 4 and parts[0] == "127" and all(p.isdigit() and int(p) < 256 for p in parts))
+    path = "/" + (bits.path or "/").lstrip("/")
+    return (bits.scheme, "loopback" if loopback else host,
+            port or {"http": 80, "https": 443}[bits.scheme], path.rstrip("/") or "/")
+
+
+def _own_page(url: str) -> str | None:
+    """When that address is this board's own page on this Mac's loopback, in
+    any spelling, the board's own address for it, built here and never taken
+    from the caller: http://127.0.0.1:PORT/, the one address the board's
+    port listens on, with only the address's project kept from its query, so a
+    launch code the caller sends is dropped. A caller naming
+    http://[::1]:PORT/, localhost or 127.0.0.2 gets 127.0.0.1, so no code is
+    ever written into an address some other program could listen on. None
+    for any other address, which never gets a code."""
+    if not isinstance(url, str) or re.search(r"[\x00-\x20\x7f]", url):
+        return None
+    if _page_key(url) != ("http", "loopback", PORT, "/"):
+        return None
+    kept = [(name, value) for name, value in parse_qsl(urlparse(url.strip()).query, keep_blank_values=True)
+            if name in WINDOW_QUERY_KEPT]
+    return f"http://127.0.0.1:{PORT}/" + ("?" + urlencode(kept) if kept else "")
+
+
+def _with_launch(page: str) -> tuple:
+    """The board's own page with a new launch code at the end of its query,
+    and the code, so a window that does not take it can cancel it."""
+    code = _new_launch()
+    bits = urlparse(page)
+    return bits._replace(query=(bits.query + "&" if bits.query else "") + "launch=" + code).geturl(), code
+
+
+def _window_config() -> dict:
+    try:
+        cfg = json.loads((DATA / "run.config.json").read_text())
+    except Exception:
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def _open_window(page: str) -> tuple:
+    """Open the board's window in Chrome as `facilitator run` always opened
+    it: a new chromeless app window on the page, with a launch code only
+    Chrome sees, and full screen when run.config.json's app_fullscreen is
+    true (a config without it opens as it always did). The answer for the
+    command: opened, or the first line `open` said, so it can say Chrome did
+    not open. A window that did not open leaves its code cancelled."""
+    address, code = _with_launch(page)
+    command = [OPEN_PROGRAM, "-na", "Google Chrome", "--args", f"--app={address}"]
+    if _window_config().get("app_fullscreen") is True:
+        command.append("--start-fullscreen")
+    try:
+        opened = subprocess.run(command, capture_output=True, text=True, timeout=OPEN_WAIT)
+    except subprocess.TimeoutExpired:
+        _cancel_launch(code)
+        return 502, {"error": "could not open Chrome", "said": "open did not finish"}
+    except OSError as error:
+        _cancel_launch(code)
+        return 502, {"error": "could not open Chrome", "said": error.strerror or type(error).__name__}
+    if opened.returncode == 0:
+        return 200, {"opened": True}
+    _cancel_launch(code)
+    lines = (opened.stderr or "").strip().splitlines()
+    return 502, {"error": "could not open Chrome", "said": lines[0] if lines else ""}
+
+
+SCRIPT_TEXT_SHAPE = re.compile(r"[\x20-\x7e]*")   # what a value written into a script may hold
+
+
+def _script_text(value: str) -> str:
+    """A printable ASCII value as an AppleScript string, which nothing in it
+    can end."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _send_tab_script(wid: int, place: int, expected: str, goal: str) -> str:
+    return "\n".join(["on run", f"  set wanted to {int(wid)}", f"  set place to {int(place)}",
+                      f"  set expected to {_script_text(expected)}", f"  set goal to {_script_text(goal)}",
+                      SEND_TAB_SCRIPT])
+
+
+def _send_tab(wid: int, place: int, expected: str, goal: str):
+    """"SENT", "GONE" or "CHANGED" as the send script says, or None when
+    Chrome could not be asked, or a page or address holds anything but
+    printable ASCII (Chrome reads every tab's address as plain ASCII). The
+    script, with the address in it, goes to osascript on its standard input,
+    and osascript is given no arguments."""
+    if not (SCRIPT_TEXT_SHAPE.fullmatch(expected) and SCRIPT_TEXT_SHAPE.fullmatch(goal)):
+        return None
+    try:
+        done = subprocess.run([OSASCRIPT_PROGRAM, "-"], input=_send_tab_script(wid, place, expected, goal),
+                              capture_output=True, text=True, timeout=SEND_WAIT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    answer = done.stdout.strip() if done.returncode == 0 else ""
+    return answer if answer in ("SENT", "GONE", "CHANGED") else None
+
+
+def _relaunch_tabs(tabs: list) -> list:
+    """Send each tab the command read showing the board, where it is, to its
+    own page: for this board's own page, the address _own_page builds,
+    which loads the board again; the page the config's app_url names, as it
+    is. Anything else is not the board's and is left alone (None).
+
+    A launch code goes with the board's own page only while the board keeps
+    no window cookie at all (window-keys.json missing or empty): that is the
+    first restart after an update from a version before the lock, whose
+    windows hold no cookie yet, and this lets them in where they are. It is
+    decided once for the whole relaunch, so every tab of that restart, in
+    any Chrome profile, gets a code of its own. Once any window has been let
+    in, a relaunch makes no code: each tab just loads its page again, so one
+    whose Chrome holds the cookie shows the board, and a tab of some other
+    Chrome a caller names gets a reload and nothing it can spend. A code
+    whose send did not end SENT (a tab gone or changed, or Chrome not asked)
+    is cancelled before the next tab, so it lets nothing in."""
+    app_page = _page_key(_window_config().get("app_url") or "")
+    coded = not _window_keys
+    answers = []
+    for wid, place, url in tabs:
+        own = _own_page(url)
+        if own is not None and not coded:
+            answers.append(_send_tab(wid, place, url, own))
+        elif own is not None:
+            goal, code = _with_launch(own)
+            answer = _send_tab(wid, place, url, goal)
+            if answer != "SENT":
+                _cancel_launch(code)
+            answers.append(answer)
+        elif app_page is not None and _page_key(url) == app_page:
+            answers.append(_send_tab(wid, place, url, url))
+        else:
+            answers.append(None)
+    return answers
+
+
+def _window_tabs(raw: bytes):
+    """The tabs a relaunch names, [[window id, place, url], ...], or None for
+    a body that is not that."""
+    try:
+        tabs = json.loads(raw.decode("utf-8")).get("tabs")
+    except (ValueError, UnicodeDecodeError, AttributeError):
+        return None
+    if not isinstance(tabs, list):
+        return None
+    out = []
+    for tab in tabs[:WINDOW_TABS_MAX]:
+        if not (isinstance(tab, list) and len(tab) == 3 and all(type(n) is int and n > 0 for n in tab[:2])
+                and isinstance(tab[2], str) and len(tab[2]) <= 8192):
+            return None
+        out.append(tab)
+    return out
+
+
 def _agent_request(scope: dict) -> bool:
     """Whether an agent sent this request, rather than one of the board's own
     pages: one that came through the agent door, or that carries the board's
@@ -2805,12 +3090,14 @@ def _agent_class(owner: str) -> str:
 # event loop, not on the condition above. Every change to the board comes
 # through _notify: every save that lands calls it (_save), the board clock
 # calls it when a field that moves with no save changes (_board_tick), and a
-# typing change calls it for the typing hold. It moves a version number
-# and asks the loop to wake every waiter, and a waiter that reads the version
-# before sleeping and again on waking can never miss a change that landed in
-# between. _LOOP is the running loop, set by the application's lifespan; a
-# change made before it runs, or after it has gone, wakes nobody, and that is
-# right, since nobody is waiting then.
+# message send and a widget send each call it once more, right after their own
+# save has rung and the typing hold has moved. A typing report (_post_typing)
+# only moves the hold: it never calls _notify, so it wakes no page and no
+# agent. _notify moves a version number and asks the loop to wake every waiter,
+# and a waiter that reads the version before sleeping and again on waking can
+# never miss a change that landed in between. _LOOP is the running loop, set by
+# the application's lifespan; a change made before it runs, or after it has
+# gone, wakes nobody, and that is right, since nobody is waiting then.
 _change_version = 0
 _LOOP = None
 _wakers: set = set()
@@ -5057,7 +5344,8 @@ def _push_turn(bid: str) -> None:
     Runs on its own thread: it reads the subscriptions under the lock, checks
     that Tailscale is connected and serving this board before each send, talks
     to push services with the lock released, and takes it again only to keep
-    successes or drop subscriptions the services report gone."""
+    successes or drop subscriptions the services report gone and the ones
+    whose sign-in has ended."""
     with _lock:
         subs = list(_state.get("push_subs", []))
         box = _box(bid)
@@ -5065,13 +5353,19 @@ def _push_turn(bid: str) -> None:
                              separators=(",", ":")).encode()
     gone = []
     gone_status = {}
+    ended = set()   # (endpoint, session) of the ones whose sign-in has ended
     worked = None
     for sub in subs:
-        # A sign-out or password change invalidates delivery as well as HTTP
-        # access. Pre-upgrade subscriptions have no session and are skipped.
+        # A sign-out, a password change or 30 days unused ends a sign-in, and
+        # with it delivery as well as HTTP access. Its subscription is skipped,
+        # said so once, and dropped below; a phone that signs in again sends
+        # its subscription again. Pre-upgrade subscriptions have no session and
+        # go the same way.
         if _BRIDGE_AUTH is None or not _BRIDGE_AUTH.has_session_digest(sub.get("session")):
             _info("pushsession", bid, rec=_push_rec(sub.get("endpoint", "")),
                   reason="no live session", count=len(subs))
+            if _BRIDGE_AUTH is not None:
+                ended.add((sub.get("endpoint"), sub.get("session")))
             continue
         # Probe immediately before every service call. A bridge can go down
         # while an earlier phone's push service is answering, and that must
@@ -5097,17 +5391,20 @@ def _push_turn(bid: str) -> None:
         if code in (404, 410):
             gone.append(sub["endpoint"])
             gone_status[sub["endpoint"]] = code
-    if gone or worked:
+    if gone or worked or ended:
         with _lock:
             if worked:
                 # what the next start line reads, so a board coming back up can
                 # say when a phone was last actually reached
                 _state["push_last_ok"] = {"ts": time.time(), "host": worked}
             dropped = []
-            if gone:
+            if gone or ended:
                 held = _state.get("push_subs", [])
                 dropped = [s["endpoint"] for s in held if s.get("endpoint") in gone]
-                _state["push_subs"] = [s for s in held if s.get("endpoint") not in gone]
+                # an ended one goes only if it still names the ended sign-in: a
+                # phone that signed in again meanwhile has sent a new record
+                _state["push_subs"] = [s for s in held if s.get("endpoint") not in gone
+                                       and (s.get("endpoint"), s.get("session")) not in ended]
             _save()
             for endpoint in dropped:
                 _info("pushgone", bid, rec=_push_rec(endpoint), status=gone_status[endpoint],
@@ -6982,13 +7279,20 @@ def _get_laneimg(q: Query, _):
     return 404, {"error": "not found"}
 
 
-# the one sheet the phone page links that its first frame is drawn with. /m is
-# served with the sheet's own text in place of this link, so the startup
-# curtain is painted from the page's bytes alone instead of after a second
-# request. the file stays the one copy: the desktop page and the phone's worker
-# still ask for it by name, and a sheet that cannot be read leaves the link,
-# which asks for it the way the page always did
-PHONE_SHEET_LINK = b'<link rel="stylesheet" href="/card-tokens.css">'
+# the two sheets the phone page links in its head: the shared card sheet its
+# first frame is drawn with, and Home's panel sheet. /m is served with each
+# sheet's own text in place of its link, so the startup curtain is painted from
+# the page's bytes alone instead of after a second request. Home's sheet keeps
+# its id, which homeBundle looks for before it adds the link itself. the files
+# stay the one copy: the desktop page still asks for them by name, and a sheet
+# that cannot be read leaves its link, which asks for it the way the page
+# always did. each entry is the link, the file, and the tag it goes out in
+PHONE_SHEETS = (
+    (b'<link rel="stylesheet" href="/card-tokens.css">', "card-tokens.css",
+     b'<style data-sheet="/card-tokens.css">'),
+    (b'<link id="homesheet" rel="stylesheet" href="/home-widgets.css">', "home-widgets.css",
+     b'<style id="homesheet" data-sheet="/home-widgets.css">'),
+)
 
 
 def _get_phone_page(q: Query, _):
@@ -6996,14 +7300,15 @@ def _get_phone_page(q: Query, _):
     if not p.is_file():
         return 404, {"error": "not found"}
     page = p.read_bytes()
-    try:
-        sheet = (HERE / "card-tokens.css").read_bytes()
-    except OSError:
-        return _packed(q, page, ctype)
-    if b"</style" in sheet.lower():
-        return _packed(q, page, ctype)   # it would close the element it is put in
-    inline = b'<style data-sheet="/card-tokens.css">\n' + sheet + b"</style>"
-    return _packed(q, page.replace(PHONE_SHEET_LINK, inline, 1), ctype)
+    for link, name, tag in PHONE_SHEETS:
+        try:
+            sheet = (HERE / name).read_bytes()
+        except OSError:
+            continue
+        if b"</style" in sheet.lower():
+            continue   # it would close the element it is put in
+        page = page.replace(link, tag + b"\n" + sheet + b"</style>", 1)
+    return _packed(q, page, ctype)
 
 
 def _app_name(title: str) -> str:
@@ -8433,6 +8738,22 @@ def _curse_free(text: str) -> str | None:
     except (ImportError, OSError, ValueError) as e:
         _error("expletivesfail", reason=getattr(e, "strerror", None) or type(e).__name__)
         return None
+
+
+def _get_expletives(q: Query, _):
+    """The switch and the board's own word list as its pages need them to work
+    out a message's saved words at the press (card-logic.js, curseWords), so a
+    sent bubble takes them in the air rather than when the board's copy comes
+    back: on, and the rules (expletives.page_rules), or null rules when the
+    list cannot be read, which leaves the page to wait for the board's words."""
+    with _settings_lock:
+        on = _settings_file()["values"].get(EXPLETIVES_SETTING) == "1"
+    try:
+        import expletives
+        rules = expletives.page_rules()
+    except (ImportError, OSError, ValueError):
+        rules = None
+    return 200, {"on": on, "rules": rules}
 
 
 # the via values /send keeps on a message: the small card, and the voice layer
@@ -10531,7 +10852,8 @@ def _post_startup_sound(q: Query, text: str):
 # going to update-output.txt beside state.json and never to a pipe back here.
 # Started this way, the update writes the stage it has reached on lines of
 # their own (@stage downloading, setting-up, restarting), restarts the board
-# only when the board's own code changed, and opens no window. GET /update
+# only when the board's own code changed, and opens one window only when no
+# open tab could be reached and no window key is kept. GET /update
 # reads those lines, and how the update ended when it ends under this server: a
 # page-only update ends with this server still running, and the page reloads;
 # one that restarts the board ends this server, and the page reloads once a
@@ -11986,6 +12308,8 @@ ROUTES = [
     Route("/board-settings.js", _endpoint(_get_board_settings_js), methods=["GET"]),
     Route("/settings", _endpoint(_get_settings), methods=["GET"]),
     Route("/settings", _endpoint(_post_settings, "text"), methods=["POST"]),
+    # the curse word switch and list, for the pages' own swap at the press
+    Route("/expletives", _endpoint(_get_expletives), methods=["GET"]),
     Route("/spotify/session", _endpoint(_get_spotify_session), methods=["GET"]),
     Route("/spotify/session", _endpoint(_post_spotify_session, "text"), methods=["POST"]),
     Route("/usage/email", _endpoint(_post_usage_email, "text", USAGE_EMAIL_BODY_MAX), methods=["POST"]),
@@ -12137,10 +12461,13 @@ class BoardLock(SiteGuard):
     agent gets the key. /unread alone answers without either: it reads two
     counts and nothing else, which a Stop hook pasted into an agent's
     settings asks for. The phone's door is the bridge gate's and passes
-    through untouched. Here too are the two steps of the window's cookie (see
-    _lock_up): POST /window/launch, with the key, gives a launch code, and a
-    page open of /?launch=CODE spends it, sets the cookie and sends the window
-    on to /. Refusals are written down as SiteGuard writes its own."""
+    through untouched. Here too are the window's routes (see _lock_up), for
+    the key alone: POST /window/open opens the board's window in Chrome with
+    a launch code inside, POST /window/relaunch loads the board's tabs again,
+    with one each only while no window has been let in, and neither answer
+    holds a code. A page open of /?launch=CODE
+    spends one, sets the cookie and sends the window on to /. Refusals are
+    written down as SiteGuard writes its own."""
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http" or _via_gate(scope):
@@ -12148,12 +12475,12 @@ class BoardLock(SiteGuard):
             return
         method, path = scope.get("method", ""), scope.get("path", "")
         keyed, windowed = _keyed(scope), _windowed(scope)
-        if (method, path) == ("POST", "/window/launch"):
+        if method == "POST" and path in WINDOW_ROUTES:
             if not keyed:
                 await self._refuse(scope, receive, send, "no agent key")
                 return
-            await Response(json.dumps({"code": _new_launch(), "seconds": int(LAUNCH_LIFE)}).encode(),
-                           media_type="application/json",
+            status, answer = await self._window(path, receive)
+            await Response(json.dumps(answer).encode(), status_code=status, media_type="application/json",
                            headers={"Cache-Control": "no-store"})(scope, receive, send)
             return
         if method in ("GET", "HEAD") and path == "/":
@@ -12164,6 +12491,37 @@ class BoardLock(SiteGuard):
             await self.app(scope, receive, send)
             return
         await self._refuse(scope, receive, send, "no key or window cookie")
+
+    async def _window(self, path: str, receive) -> tuple:
+        """(status, answer) for a window route. /window/open takes the page
+        to open as its body (empty for the board's own root) and opens the
+        address _own_page builds for it, /window/relaunch
+        {"tabs": [[window id, place, url], ...]}. POST /window/launch, which
+        once handed out a code, answers that it does not, and opens nothing:
+        a command from before this answer opens or reloads the page itself
+        when it gets no code, so opening one here would give two windows."""
+        if path == "/window/launch":
+            return 410, {"error": "the board no longer hands out launch codes: it opens its own window "
+                                  "(POST /window/open) and sends its tabs on (POST /window/relaunch)"}
+        raw = b""
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return 400, {"error": "the request body did not arrive"}
+            raw += message.get("body", b"")
+            if len(raw) > WINDOW_BODY_MAX:
+                return 413, {"error": "body too large"}
+            if not message.get("more_body"):
+                break
+        if path == "/window/open":
+            page = _own_page(raw.decode("utf-8", "replace").strip() or f"http://127.0.0.1:{PORT}/")
+            if page is None:
+                return 400, {"error": "the board opens only its own page on this Mac"}
+            return await run_in_threadpool(_open_window, page)
+        tabs = _window_tabs(raw)
+        if tabs is None:
+            return 400, {"error": 'send {"tabs": [[window id, place, url], ...]}'}
+        return 200, {"sent": await run_in_threadpool(_relaunch_tabs, tabs)}
 
     async def _launch(self, scope, receive, send, code: str, windowed: bool) -> bool:
         """A page open of /?launch=CODE, answered: a code still good, opened

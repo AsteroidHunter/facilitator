@@ -662,3 +662,29 @@ type CaretField = HTMLElement & Partial<Pick<HTMLInputElement, "selectionStart" 
 // empty, so selectedId && els[selectedId] reads as the card's parts or null. a card's id
 // is never empty (the phone's PhoneCardId)
 type BoardCardId = string & {};
+
+// the page note this window keeps in its sessionStorage (pageNoteWrite): the window, when
+// the page started and when the note was written, the card open, what the page was doing,
+// whether it was on screen, its JS heap in MB at the last writes and the most it has been,
+// how late its timer ran, the page's version, and when the last key was pressed and where
+// the last error was thrown
+interface PageNote {
+  win: string;
+  start: number;
+  at: number;
+  box: string;
+  doing: string;
+  shown: boolean;
+  heaps: number[];
+  peak: number;
+  late: number;
+  lateMax: number;
+  version: string;
+  key?: number;
+  err?: { file: string; line: number; at: number };
+}
+// this browser's own store has none of the board store's onChange, which the board reads
+// off the store it uses to tell the two apart (settingsStore.onChange)
+interface Storage {
+  readonly onChange?: undefined;
+}

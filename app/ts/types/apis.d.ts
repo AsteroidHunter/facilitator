@@ -61,6 +61,8 @@ interface BoardSettingsStore {
   readonly length: number;
   // /state's settingsRev: a newer one is read
   notice(serverRev: unknown): void;
+  // fn(keys) is called with the keys a reading from the board changed
+  onChange(fn: (keys: string[]) => void): void;
   flush(leaving?: boolean): void;
   readonly rev: number;
   readonly busy: boolean;
@@ -203,6 +205,8 @@ interface MagicBoxApi {
   PAGE_POLICY: string;
   KEYS_GUARD: string;
   ZOOM_GUARD: string;
+  // the script that mutes a page kept loaded out of sight (magicView's keep)
+  PAGE_HUSH: string;
   WIDGET: string;
   pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean): string;
   holderDoc(page: unknown): string;

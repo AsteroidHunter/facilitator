@@ -12,6 +12,7 @@ so the board is handed bytes and never a path. Prints the board's answer as
 one JSON line, or exits 1 with the board's words; never a key or the
 board's address. Runs on python3 3.7 and newer, standard library only."""
 
+import errno
 import http.client
 import io
 import json
@@ -36,7 +37,7 @@ MAGIC_HELP = """usage: magic.py CARD KIND (CONTENT | --file PATH | -) [--title T
        magic.py CARD answer ABOUT (TEXT | --file PATH | -) [--agent NAME]
        magic.py CARD widget
 
-On one of the owner's servers, what `facilitator magic` is on the Mac, with
+On one of the person's servers, what `facilitator magic` is on the Mac, with
 the same words. Fill a card's magic box on the Mac board and open it, in
 place of what it held. KIND is text, markdown, html, image or url. CONTENT
 is the words, or one https address for url and image; --file sends a file's
@@ -45,7 +46,7 @@ hides the box and keeps it, reopen shows it again, show prints what it
 holds.
 
 --widget NAME (lowercase letters, digits and -) makes an html page a widget:
-the owner's messages typed in it reach you in /wait and /fresh as
+the person's messages typed in it reach you in /wait and /fresh as
 widget_messages, and never on the card. answer puts your answer about ABOUT,
 one of the page's own ids ("" for none), into the open widget, never on the
 card; --agent names you. widget prints the widget's messages, answers and
@@ -56,6 +57,11 @@ words when it refuses."""
 class LinkDown(Exception):
     """The board's door does not answer: the tailnet, the Mac or the board is
     away."""
+
+
+class Blocked(LinkDown):
+    """The operating system or a sandbox did not let this process connect to
+    the board's door, which says nothing about whether the board is up."""
 
 
 def remote_record():
@@ -156,7 +162,9 @@ def ask(rec, method, route, key, body=None):
             raw, status = response.read(), response.status
         else:
             status, raw = early
-    except (OSError, ValueError, IndexError, http.client.HTTPException):
+    except (OSError, ValueError, IndexError, http.client.HTTPException) as problem:
+        if isinstance(problem, PermissionError) or getattr(problem, "errno", None) in (errno.EPERM, errno.EACCES):
+            raise Blocked()
         raise LinkDown()
     finally:
         conn.close()
@@ -238,7 +246,7 @@ def main(argv):
         sys.exit("magic: " + what + " is not one of " + ", ".join(MAGIC_KINDS) + ", " + ", ".join(MAGIC_ACTIONS) + ", answer")
     rec = remote_record()
     if rec is None:
-        sys.exit("magic: this is not one of the owner's servers; on the Mac run facilitator magic")
+        sys.exit("magic: this is not one of the person's servers; on the Mac run facilitator magic")
     keys = lane_keys(rec)
     if not keys:
         sys.exit("magic: no lane on this server has a key yet: onboard first")
@@ -259,6 +267,10 @@ def main(argv):
             sys.exit(refusal(*refused))
         if what != "show":
             status, answer = ask(rec, method, route + "?" + urllib.parse.urlencode(query), chosen, body)
+    except Blocked:
+        sys.exit("magic: the operating system or a sandbox blocked this call to the board; that does not "
+                 "mean the board is down. Run the command again through the host's permission retry, "
+                 "as the facilitator skill says")
     except LinkDown:
         sys.exit("magic: the board cannot be reached now (the Mac asleep, Tailscale or the board down); "
                  "try again in a minute")

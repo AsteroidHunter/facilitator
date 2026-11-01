@@ -18,7 +18,7 @@ const path = require("node:path");
 const ROOT = path.resolve(__dirname, "..");        // app/ of this checkout
 const REPO = path.resolve(ROOT, "..");              // this checkout
 // the last commit that kept the board's files at the checkout's top
-const OLD_LAYOUT = "89b439e";
+const OLD_LAYOUT = "fd2a4aa4";
 // one Python, with the server's packages, for the old board, the new one and
 // both commands; the fake uv's .venv hands over to it
 const OWN_VENV = path.join(REPO, "data", ".venv", "bin", "python3");
@@ -191,6 +191,16 @@ async function makeWorld({ fresh = false } = {}) {
     fs.mkdirSync(path.join(w.dev, "app", "updates"), { recursive: true });
     for (const name of ["facilitator", "data_folder.py", "shell_integration.py", "server.py", "bridge_auth.py", "bridge_gate.py", "m-gate.html"])
       fs.copyFileSync(path.join(ROOT, name), path.join(w.dev, "app", name));
+    // the board opens its window and sends its tabs on through open and
+    // osascript by their full paths: here, through the same stand-ins
+    const server = path.join(w.dev, "app", "server.py");
+    let source = fs.readFileSync(server, "utf8");
+    for (const [name, stand] of [["OPEN_PROGRAM", "open"], ["OSASCRIPT_PROGRAM", "osascript"]]) {
+      const line = new RegExp(`^${name} = "/usr/bin/[a-z]+"$`, "m");
+      assert.match(source, line, `server.py names no ${name} to stand in for`);
+      source = source.replace(line, `${name} = ${JSON.stringify(path.join(w.bin, stand))}`);
+    }
+    fs.writeFileSync(server, source);
     fs.copyFileSync(path.join(ROOT, "updates", "README.md"), path.join(w.dev, "app", "updates", "README.md"));
     fs.writeFileSync(path.join(w.dev, "app", "index.html"), '<span id="npversion">v0.2.415</span>\n');
     fs.writeFileSync(path.join(w.dev, "app", "requirements.txt"), "\n");
@@ -371,7 +381,8 @@ test("an older checkout with its board running moves every file into data/ throu
   assert.equal(alive(oldPid), false, "the old board is still running");
   // Chrome cannot be asked here (osascript answers nothing) and the board,
   // from before the lock, has let no window in, so any window open on it is
-  // refused now: one window opens, on a launch link, as facilitator run opens it
+  // refused now: the board opens one window, on a launch link, as it opens one
+  // for facilitator run
   const opened = fs.existsSync(w.opened) ? fs.readFileSync(w.opened, "utf8").trim().split("\n") : [];
   assert.equal(opened.length, 1, `windows opened: ${opened.join(" | ")}`);
   assert.match(opened[0],
@@ -620,7 +631,7 @@ test("a pull by hand with no update leaves the new command and server refusing, 
   fillOldBoard(w);
   w.pushNew();
   w.git(w.user, "pull", "-q", "--ff-only");
-  for (const words of [["status"], ["run"], ["restart"], ["magic", "m1", "show"], ["uninstall", "--keep-attachments"]]) {
+  for (const words of [["status"], ["run"], ["restart"], ["magic", "m1", "show"], ["uninstall", "--keep-data"]]) {
     const res = await run(PYTHON, [w.cli, ...words], { cwd: w.base, env: w.env });
     assert.equal(res.code, 1, words.join(" "));
     assert.match(res.stderr, /still in their old place at the top of .* \(.*\), so the board stayed down\.\n  Run facilitator update to move them into data\/\. Nothing was changed\./, words.join(" "));
