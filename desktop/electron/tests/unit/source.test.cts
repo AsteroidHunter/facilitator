@@ -1,12 +1,12 @@
 // the fingerprints facilitator restart compares (scripts/source.mjs), over a
 // temporary checkout: an edit to the app's code changes source, one to the board or
 // to the app's tests and docs does not, and the lockfile has its own
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { pathToFileURL } = require("node:url");
-const { test } = require("node:test");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { pathToFileURL }: typeof import("node:url") = require("node:url");
+const { test }: typeof import("node:test") = require("node:test");
 
 const MODULE = pathToFileURL(path.resolve(__dirname, "..", "..", "scripts", "source.mjs")).href;
 

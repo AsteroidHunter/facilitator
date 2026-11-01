@@ -1,12 +1,12 @@
 // the quit's order and its questions, with nothing running: which questions each way
 // of quitting asks, and the page's "Leave site?" as a test run answers it
-const assert = require("node:assert/strict");
-const { EventEmitter } = require("node:events");
-const { test } = require("node:test");
-const { quitQuestions, lanesAtStake, agentsQuestion, keepsBoard, replacedLaunch, REPLACED_MS } =
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { EventEmitter }: typeof import("node:events") = require("node:events");
+const { test }: typeof import("node:test") = require("node:test");
+const { quitQuestions, lanesAtStake, agentsQuestion, keepsBoard, replacedLaunch, REPLACED_MS }: import("../../ts/pure/quit-order").Api =
   require("../../src/pure/quit-order");
-const { LeaveQuestion, QUESTION } = require("../../src/leave-question");
-const { parseCommand } = require("../../src/pure/commands");
+const { LeaveQuestion, QUESTION }: import("../../ts/leave-question").Api = require("../../src/leave-question");
+const { parseCommand }: import("../../ts/pure/commands").Api = require("../../src/pure/commands");
 
 test("which questions each way of quitting asks", () => {
   // the app's own Quit, from its menu, the Dock or the menu bar item: all three
@@ -60,24 +60,24 @@ test("the page's question: Chrome's words, Cancel the default", () => {
 });
 
 test("a test run's answers: stay with none queued, the queued one otherwise; a signal's quit leaves unasked", () => {
-  const lines = [];
-  const win = { isDestroyed: () => false, isVisible: () => false };
+  const lines: LogLine[] = [];
+  const win = { isDestroyed: () => false, isVisible: () => false } as Electron.BrowserWindow;
   let why = "reload";
   let ask = true;
   let presented = 0;
   const q = new LeaveQuestion(win, { log: l => lines.push(l), answers: [], present: () => { presented += 1; },
                                      why: () => why, ask: () => ask });
   const page = new EventEmitter();
-  q.wire(page);
+  q.wire(page as Electron.WebContents);
   const fire = () => {
     let prevented = false;
     page.emit("will-prevent-unload", { preventDefault: () => { prevented = true; } });
     return prevented;
   };
   assert.equal(fire(), false, "nothing queued: the page stays");
-  q.answers.push("leave");
+  q.answers!.push("leave");
   assert.equal(fire(), true, "leave lets the unload go ahead");
-  q.answers.push("stay");
+  q.answers!.push("stay");
   why = "navigate";
   assert.equal(fire(), false);
   why = "quit";
@@ -95,7 +95,7 @@ test("a test run's answers: stay with none queued, the queued one otherwise; a s
 });
 
 test("the test channel's leave verb", () => {
-  const p = c => parseCommand(JSON.stringify(c));
+  const p: (c: unknown) => ReturnType<typeof parseCommand> = c => parseCommand(JSON.stringify(c));
   assert.deepEqual(p({ do: "leave" }), { verb: "leave" });
   assert.deepEqual(p({ do: "leave", answer: "stay" }), { verb: "leave", answer: "stay" });
   assert.deepEqual(p({ do: "leave", answer: "leave" }), { verb: "leave", answer: "leave" });

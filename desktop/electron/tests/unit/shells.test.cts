@@ -3,13 +3,13 @@
 // only harmless commands (pwd, echo, stty, sleep, exit). it starts where it is told,
 // carries none of the app's variables, takes a resize, shows a running job, ends on
 // SIGHUP with its job, and closes on exit with status 0
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const pty = require("node-pty");
-const { Shells } = require("../../src/shells");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const pty: typeof import("node-pty") = require("node-pty");
+const { Shells }: import("../../ts/shells").Api = require("../../src/shells");
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-electron-shells-")));
 const home = path.join(scratch, "home");
@@ -19,9 +19,9 @@ fs.mkdirSync(project, { recursive: true });
 fs.writeFileSync(path.join(home, ".zshrc"), "");
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
-const output = new Map();
-const exits = new Map();
-const logs = [];
+const output = new Map<number, string>();
+const exits = new Map<number, { code: number; signal: number | undefined }>();
+const logs: LogLine[] = [];
 const shells = new Shells({
   log: line => logs.push(line),
   pty,
@@ -34,8 +34,8 @@ const shells = new Shells({
 });
 after(() => shells.endAllNow());
 
-const sleep = ms => new Promise(done => setTimeout(done, ms));
-async function until(read, ms = 15000) {
+const sleep: (ms: number) => Promise<void> = ms => new Promise(done => setTimeout(done, ms));
+async function until<T>(read: () => T, ms = 15000): Promise<NonNullable<T>> {
   const end = Date.now() + ms;
   for (;;) {
     const value = read();
@@ -44,9 +44,9 @@ async function until(read, ms = 15000) {
     await sleep(50);
   }
 }
-const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const alive: (pid: number) => boolean = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 // a marker the shell prints only once it has run the line, never in the typed echo
-const ran = (id, n) => output.has(id) && output.get(id).includes(`done-${n * 7}`);
+const ran = (id: number, n: number) => output.has(id) && output.get(id)!.includes(`done-${n * 7}`);
 
 test("a login shell in the project's folder: pwd, echo, a terminal's variables and none of the app's",
   { timeout: 30000 }, async () => {
@@ -56,11 +56,11 @@ test("a login shell in the project's folder: pwd, echo, a terminal's variables a
     shells.write(s.id, 'pwd; echo "[$FACILITATOR_APP_PROFILE][$FACILITATOR_TEST_PORT][$ELECTRON_RUN_AS_NODE]' +
                        '[$TERM][$COLORTERM][$TERM_PROGRAM][$HOME]"; stty size; echo done-$((1*7))\r');
     await until(() => ran(s.id, 1));
-    const text = output.get(s.id);
+    const text = output.get(s.id)!;
     assert.ok(text.includes(project + "\r\n"), "pwd is the project's folder");
     assert.ok(text.includes(`[][][][xterm-256color][truecolor][Facilitator][${home}]`), text);
     assert.ok(text.includes("30 100"), "the pseudo terminal is 30 rows by 100 columns");
-    assert.ok(/^ttys\d+$|^\/dev\/ttys\d+$/.test(shells.list()[0].tty), "a pseudo terminal of its own");
+    assert.ok(/^ttys\d+$|^\/dev\/ttys\d+$/.test(shells.list()[0].tty!), "a pseudo terminal of its own");
   });
 
 test("a resize reaches the shell", { timeout: 30000 }, async () => {
@@ -70,7 +70,7 @@ test("a resize reaches the shell", { timeout: 30000 }, async () => {
   assert.equal(shells.resize(s.id, 132.5, 41), false);
   shells.write(s.id, "stty size; echo done-$((2*7))\r");
   await until(() => ran(s.id, 2));
-  assert.ok(output.get(s.id).includes("41 132"));
+  assert.ok(output.get(s.id)!.includes("41 132"));
   assert.deepEqual([shells.list()[0].cols, shells.list()[0].rows], [132, 41]);
 });
 
@@ -82,7 +82,7 @@ test("a running job is seen, and ending the shell ends the job with it", { timeo
   assert.deepEqual(jobs, [{ id: s.id, lane: "alpha", names: ["sleep"] }]);
   const title = await until(() => shells.titles().find(t => t.id === s.id) || null);
   assert.equal(title.process, "sleep");
-  const ps = require("node:child_process").execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid=,comm="], { encoding: "utf8" });
+  const ps: string = require("node:child_process").execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid=,comm="], { encoding: "utf8" });
   const sleeper = ps.split("\n").map(l => l.trim().split(/\s+/)).find(([, ppid, comm]) => Number(ppid) === s.pid &&
                                                                        /sleep$/.test(comm || ""));
   assert.ok(sleeper, "the sleep under the shell");
@@ -104,7 +104,7 @@ test("exit ends a shell with status 0; a folder that is not there opens in the h
     assert.equal(s.folder, home);
     shells.write(s.id, "pwd; echo done-$((3*7)); exit\r");
     await until(() => exits.get(s.id));
-    assert.ok(output.get(s.id).includes(home + "\r\n"));
+    assert.ok(output.get(s.id)!.includes(home + "\r\n"));
     assert.deepEqual(exits.get(s.id), { code: 0, signal: 0 });
     assert.equal(alive(s.pid), false);
   });

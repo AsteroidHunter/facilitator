@@ -1,29 +1,29 @@
 // step 4.14: the usable clock's triggers, the profile choice, the configuration and
 // the board's port, the board's files, the command parser, the permission allowlist
 // and the log buffer
-const assert = require("node:assert/strict");
-const path = require("node:path");
-const { test } = require("node:test");
-const { triggerFor } = require("../../src/pure/clock");
-const { chooseProfile, bakedCheckoutOf } = require("../../src/pure/profile");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const { triggerFor }: import("../../ts/pure/clock").Api = require("../../src/pure/clock");
+const { chooseProfile, bakedCheckoutOf }: import("../../ts/pure/profile").Api = require("../../src/pure/profile");
 const { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, guardFlags,
-        NO_FOLDER, NEEDED } = require("../../src/pure/config");
-const { parseCommand } = require("../../src/pure/commands");
-const { allowed, installPermissions } = require("../../src/permissions");
-const { boardNavigation } = require("../../src/pure/routing");
-const { createLog } = require("../../src/log");
+        NO_FOLDER, NEEDED }: import("../../ts/pure/config").Api = require("../../src/pure/config");
+const { parseCommand }: import("../../ts/pure/commands").Api = require("../../src/pure/commands");
+const { allowed, installPermissions }: import("../../ts/permissions").Api = require("../../src/permissions");
+const { boardNavigation }: import("../../ts/pure/routing").Api = require("../../src/pure/routing");
+const { createLog }: import("../../ts/log").Api = require("../../src/log");
 
 const O = "http://127.0.0.1:38167";
 
 // a stand-in for reading files: the run config of each folder named here
-function configs(byFolder) {
+function configs(byFolder: Record<string, string | null>): (file: string) => string {
   return file => {
     for (const [folder, text] of Object.entries(byFolder))
       if (file === path.join(folder, "data", "run.config.json")) {
         if (text === null) break;
         return text;
       }
-    const error = new Error("no such file");
+    const error: NodeJS.ErrnoException = new Error("no such file");
     error.code = "ENOENT";
     throw error;
   };
@@ -57,7 +57,7 @@ test("the profile choice's four cases", () => {
 });
 
 test("the configuration: the environment before the file, then nothing", () => {
-  const same = p => p;
+  const same: (p: string) => string = p => p;
   const read = configs({ "/tmp/a/board": '{"port": 8879}', "/Users/o/f": '{"port": 8881, "lanes": []}' });
   const fromEnv = resolveConfig({ FACILITATOR_APP_CHECKOUT: "/tmp/a/board", FACILITATOR_APP_PORT: "38167" },
                                 { checkout: "/Users/o/f", env: { CODEX_HOME: "/x" } }, same, read);
@@ -76,12 +76,12 @@ test("the configuration: the environment before the file, then nothing", () => {
   assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "relative/board" }, null, same, read).error, NO_FOLDER);
   assert.equal(resolveConfig({}, { checkout: "relative" }, same, read).error, NO_FOLDER);
   // a bundle built before the port moved into the config still carries one; the config wins
-  assert.equal(resolveConfig({}, { checkout: "/Users/o/f", port: 8877 }, same, read).port, 8881);
+  assert.equal(resolveConfig({}, { checkout: "/Users/o/f", port: 8877 } as BakedApp, same, read).port, 8881);
   assert.equal(originOf(8877), "http://127.0.0.1:8877");
 });
 
 test("the board's port is read from data/run.config.json the way the server reads it", () => {
-  const cases = [
+  const cases: [string | null, number][] = [
     ['{"port": 8879}', 8879], ['{"port": "8879"}', 8879], ['{"port": " 8879 "}', 8879], ['{"port": "+8879"}', 8879],
     ['{"port": "8_879"}', 8879], ['{"port": 8879.7}', 8879], ['{"port": true}', 8877], ['{"port": false}', 8877],
     ['{"port": null}', 8877], ['{"port": "88x"}', 8877], ['{"port": [8879]}', 8877], ['{"port": 0}', 8877],
@@ -105,7 +105,7 @@ test("app_fullscreen opens a first launch in full screen only when it is true", 
 
 test("the board's files: app/ and data/, with S2's sentence naming the first missing one", () => {
   assert.deepEqual(NEEDED, ["app/server.py", "app/facilitator", "data/.venv/bin/python3"]);
-  const has = names => p => names.some(n => p === path.join("/b", n));
+  const has: (names: string[]) => (p: string) => boolean = names => p => names.some(n => p === path.join("/b", n));
   assert.equal(checkFiles("/b", has(["data", "app/server.py", "app/facilitator", "data/.venv/bin/python3"])), null);
   assert.deepEqual(checkFiles("/b", has(["data", "app/facilitator", "data/.venv/bin/python3"])),
                    { missing: "app/server.py", text: "The board folder /b has no app/server.py." });
@@ -114,7 +114,7 @@ test("the board's files: app/ and data/, with S2's sentence naming the first mis
   assert.deepEqual(checkFiles("/b", has(["data", "app/server.py", "app/facilitator"])),
                    { missing: "data/.venv/bin/python3", text: "The board folder /b has no data/.venv/bin/python3." });
   // the top-level facilitator alone is not the board's command
-  assert.equal(checkFiles("/b", has(["data", "facilitator", "data/.venv/bin/python3", "app/server.py"])).missing,
+  assert.equal(checkFiles("/b", has(["data", "facilitator", "data/.venv/bin/python3", "app/server.py"]))!.missing,
                "app/facilitator");
   // a checkout that has not moved its files into data/ yet is told how to
   for (const top of [".venv", "state.json"])
@@ -164,20 +164,20 @@ test("the permission allowlist: two permissions, the board's origin only", () =>
 });
 
 test("the permissions and the routing follow the board's address when the board moves", () => {
-  let now = O;
-  const ses = { setPermissionRequestHandler: fn => { ses.request = fn; }, setPermissionCheckHandler: fn => { ses.check = fn; } };
-  installPermissions(ses, () => now);
-  assert.equal(ses.check(null, "fullscreen", O), true);
+  let now: string | null = O;
+  const ses: FakeSession = { setPermissionRequestHandler: fn => { ses.request = fn; }, setPermissionCheckHandler: fn => { ses.check = fn; } };
+  installPermissions(ses as unknown as Electron.Session, () => now);
+  assert.equal(ses.check!(null, "fullscreen", O), true);
   const moved = "http://127.0.0.1:38169";
   now = moved;
-  assert.equal(ses.check(null, "fullscreen", O), false, "the old address is denied after a move");
-  assert.equal(ses.check(null, "fullscreen", moved), true);
-  const answers = [];
-  ses.request(null, "clipboard-sanitized-write", ok => answers.push(ok), { requestingUrl: moved + "/" });
-  ses.request(null, "clipboard-sanitized-write", ok => answers.push(ok), { requestingUrl: O + "/" });
+  assert.equal(ses.check!(null, "fullscreen", O), false, "the old address is denied after a move");
+  assert.equal(ses.check!(null, "fullscreen", moved), true);
+  const answers: boolean[] = [];
+  ses.request!(null, "clipboard-sanitized-write", ok => answers.push(ok), { requestingUrl: moved + "/" });
+  ses.request!(null, "clipboard-sanitized-write", ok => answers.push(ok), { requestingUrl: O + "/" });
   assert.deepEqual(answers, [true, false]);
   now = null;
-  assert.equal(ses.check(null, "fullscreen", moved), false, "no board, no permission");
+  assert.equal(ses.check!(null, "fullscreen", moved), false, "no board, no permission");
   // the routing verdicts take the address they are asked with
   assert.deepEqual(boardNavigation(moved + "/page", moved), { action: "allow" });
   assert.deepEqual(boardNavigation(O + "/page", moved), { action: "outside" });
@@ -199,7 +199,7 @@ test("log lines wait for the guard's hello, then go in order", () => {
   const log = createLog();
   log({ kind: "launch", pid: 1 });
   log({ kind: "config", source: "env" });
-  const sent = [];
+  const sent: LogLine[] = [];
   log.attach(line => sent.push(JSON.parse(line)));
   log({ kind: "usable", trigger: "launch" });
   assert.deepEqual(sent.map(l => l.kind), ["launch", "config", "usable"]);

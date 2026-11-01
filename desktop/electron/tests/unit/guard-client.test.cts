@@ -1,20 +1,20 @@
 // step 4.14: the guard client against a fake guard: event parsing, log lines after
 // hello, retry, quit and its wait for bye, and the restart-once rule
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { test } = require("node:test");
-const { GuardClient, TWICE_TEXT } = require("../../src/guard");
-const { createLog } = require("../../src/log");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const { GuardClient, TWICE_TEXT }: import("../../ts/guard").Api = require("../../src/guard");
+const { createLog }: import("../../ts/log").Api = require("../../src/log");
 
-const FAKE = path.join(__dirname, "fake-guard.cjs");
-const sleep = ms => new Promise(done => setTimeout(done, ms));
+const FAKE = path.join(__dirname, "fake-guard.cts");
+const sleep: (ms: number) => Promise<void> = ms => new Promise(done => setTimeout(done, ms));
 
-function client(mode, opts = {}) {
+function client(mode: string, opts: Partial<GuardClientOptions> = {}) {
   const record = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-guard-client-")), "input.txt");
-  const events = [];
-  const fatal = [];
+  const events: GuardEvent[] = [];
+  const fatal: string[] = [];
   const log = createLog();
   const g = new GuardClient({
     argv: [process.execPath, FAKE, mode, record], cwd: __dirname, env: process.env, log,
@@ -23,7 +23,7 @@ function client(mode, opts = {}) {
   return { g, events, fatal, log, record, input: () => (fs.existsSync(record) ? fs.readFileSync(record, "utf8") : "") };
 }
 
-async function until(check, ms = 5000) {
+async function until(check: () => unknown, ms = 5000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (check()) return true;
@@ -70,7 +70,7 @@ test("quit waits for bye, or the guard's exit, or its time", async () => {
   const timed = await hang.g.quit(300);
   assert.deepEqual(timed, { timedOut: true });
   assert.ok(Date.now() - began < 1500);
-  hang.g.current.end();
+  hang.g.current!.end();
 });
 
 test("detach is sent as itself and waits for bye, and the guard is not started again", async () => {

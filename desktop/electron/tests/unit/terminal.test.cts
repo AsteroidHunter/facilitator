@@ -3,27 +3,27 @@
 // running job, the panel's place and its expanding, its look held to the board's own
 // sheets, the test channel's terminal verb, and that no terminal file opens a port or
 // names a route while the board's own files are as the board left them
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { test } = require("node:test");
-const { commandFor, TABLE } = require("../../../shared/terminal/keys.js");
-const { loginShell, shellArgs, shellEnv, langFor, FALLBACK_SHELL } = require("../../src/pure/shell-env");
-const { parsePs, jobsUnder, describeJobs, commandName } = require("../../src/pure/jobs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const { test }: typeof import("node:test") = require("node:test");
+const { commandFor, TABLE }: FacilitatorTerminalKeys = require("../../../shared/terminal/keys.js");
+const { loginShell, shellArgs, shellEnv, langFor, FALLBACK_SHELL }: import("../../ts/pure/shell-env").Api = require("../../src/pure/shell-env");
+const { parsePs, jobsUnder, describeJobs, commandName }: import("../../ts/pure/jobs").Api = require("../../src/pure/jobs");
 const { panelBounds, belowBounds, panelHeight, dragged, parsePanelState, bezier, between, turnShare, sideGap,
-        MIN_HEIGHT, BOARD_LEFT, WIDTH_SHARE, BIG_SHARE, BIG_MS, BIG_EASE, FADE_MS, ROUND, BELOW } = require("../../src/pure/panel");
-const { parseCommand } = require("../../src/pure/commands");
-const { readLanes, projectFor } = require("../../src/pure/projects");
+        MIN_HEIGHT, BOARD_LEFT, WIDTH_SHARE, BIG_SHARE, BIG_MS, BIG_EASE, FADE_MS, ROUND, BELOW }: import("../../ts/pure/panel").Api = require("../../src/pure/panel");
+const { parseCommand }: import("../../ts/pure/commands").Api = require("../../src/pure/commands");
+const { readLanes, projectFor }: import("../../ts/pure/projects").Api = require("../../src/pure/projects");
 
 const PROJECT = path.resolve(__dirname, "..", "..");
 const WORKTREE = path.resolve(PROJECT, "..", "..");
 const SHARED_TERMINAL = path.join(WORKTREE, "desktop", "shared", "terminal");
 
 test("the terminal's keys: Terminal.app's, in either event shape, never with Option", () => {
-  const page = (code, mods = {}) => commandFor({ code, metaKey: !!mods.meta, shiftKey: !!mods.shift, ctrlKey: !!mods.ctrl,
+  const page = (code: string, mods: KeyMods = {}) => commandFor({ code, metaKey: !!mods.meta, shiftKey: !!mods.shift, ctrlKey: !!mods.ctrl,
                                                  altKey: !!mods.alt });
-  const input = (code, mods = {}) => commandFor({ code, meta: !!mods.meta, shift: !!mods.shift, control: !!mods.ctrl,
+  const input = (code: string, mods: KeyMods = {}) => commandFor({ code, meta: !!mods.meta, shift: !!mods.shift, control: !!mods.ctrl,
                                                   alt: !!mods.alt });
   for (const read of [page, input]) {
     assert.equal(read("KeyT", { meta: true }), "new-tab");
@@ -46,7 +46,7 @@ test("the terminal's keys: Terminal.app's, in either event shape, never with Opt
     for (const [code, mods] of [["KeyC", { meta: true }], ["KeyV", { meta: true }], ["KeyQ", { meta: true }],
                                 ["KeyT", { meta: true, alt: true }], ["KeyW", { meta: true, shift: true }],
                                 ["KeyC", { ctrl: true }], ["KeyR", { ctrl: true }], ["KeyD", { ctrl: true }],
-                                ["Escape", {}], ["KeyT", {}], ["BracketRight", { meta: true }], ["Tab", {}]])
+                                ["Escape", {}], ["KeyT", {}], ["BracketRight", { meta: true }], ["Tab", {}]] as [string, KeyMods][])
       assert.equal(read(code, mods), null, code + JSON.stringify(mods));
   }
   assert.equal(commandFor(null), null);
@@ -67,7 +67,7 @@ test("the shell's environment: the app's own less the app's, the engine's and th
     FACILITATOR_APP_PROFILE: "/p", FACILITATOR_TEST_PORT: "18811", FACILITATOR_LOG_DIR: "/l", ELECTRON_RUN_AS_NODE: "1",
     CHROME_DESKTOP: "c", NODE_OPTIONS: "--inspect", TERM_PROGRAM: "Apple_Terminal", TERM_SESSION_ID: "s", TMUX: "t",
     PWD: "/elsewhere", SHLVL: "3", npm_config_cache: "/c", COLUMNS: "80", NUMBER: 5,
-  }, { shell: "/bin/zsh", home: "/Users/x", user: "x", locale: "en-GB", version: "0.2.439" });
+  } as unknown as EnvVars, { shell: "/bin/zsh", home: "/Users/x", user: "x", locale: "en-GB", version: "0.2.439" });
   assert.deepEqual(Object.keys(env).sort(), ["COLORTERM", "HOME", "LANG", "LOGNAME", "PATH", "SHELL", "SSH_AUTH_SOCK",
     "TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "USER", "__CFBundleIdentifier"]);
   assert.equal(env.TERM, "xterm-256color");
@@ -110,7 +110,7 @@ test("a running job is any process under the shell but screen and tmux", () => {
 });
 
 test("a project whose folder is on a server gets a shell in this Mac's home folder, and its message names the server", () => {
-  const os = require("node:os");
+  const os: typeof import("node:os") = require("node:os");
   // the server project's dir is a folder that exists on this Mac too: it must not be used
   const here = os.tmpdir();
   const state = {
@@ -206,16 +206,16 @@ test("expanded, the panel keeps its width and takes nine tenths of the window's 
 // the board's own sheets, read where the board keeps them, against the copies the
 // terminal's page and the board window's preload carry
 test("the terminal's look is the board's: its glass, the card's corner, the magic box's buttons, the bar's pills", () => {
-  const read = (...p) => fs.readFileSync(path.join(WORKTREE, ...p), "utf8");
+  const read = (...p: string[]) => fs.readFileSync(path.join(WORKTREE, ...p), "utf8");
   const tokens = read("app", "card-tokens.css"), board = read("app", "index.html"), logic = read("app", "card-logic.js");
   const box = read("app", "magic-box.js");
   const css = fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.css"), "utf8");
   const html = fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.html"), "utf8");
   const page = fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.js"), "utf8");
   const preload = fs.readFileSync(path.join(PROJECT, "src", "board", "board-preload.js"), "utf8");
-  const flat = s => s.replace(/\s+/g, " ").trim();
-  const has = (text, piece, why) => assert.ok(flat(text).includes(flat(piece)), why + ": " + piece);
-  const between2 = (text, start, end) => {
+  const flat: (s: string) => string = s => s.replace(/\s+/g, " ").trim();
+  const has = (text: string, piece: string, why: string) => assert.ok(flat(text).includes(flat(piece)), why + ": " + piece);
+  const between2 = (text: string, start: string, end: string) => {
     const at = text.indexOf(start);
     assert.ok(at >= 0, start);
     return text.slice(at + start.length, text.indexOf(end, at + start.length));
@@ -325,7 +325,7 @@ test("the terminal's look is the board's: its glass, the card's corner, the magi
 });
 
 test("the test channel's terminal verb, the window's size and the terminal's capture", () => {
-  const p = c => parseCommand(JSON.stringify(c));
+  const p: (c: unknown) => ReturnType<typeof parseCommand> = c => parseCommand(JSON.stringify(c));
   assert.deepEqual(p({ do: "terminal", op: "open" }), { verb: "terminal", op: "open" });
   assert.deepEqual(p({ do: "terminal", op: "command", name: "new-tab" }), { verb: "terminal", op: "command", name: "new-tab" });
   assert.ok(p({ do: "terminal", op: "command", name: "rm -rf" }).error);
@@ -383,9 +383,9 @@ test("no terminal file opens a port, serves a page or names a route; the board's
     const changed = spawnSync("git", ["-C", WORKTREE, "diff", "--name-only", base.stdout.trim(), "--", "app", "data"],
                               { encoding: "utf8" });
     assert.equal(changed.status, 0);
-    const manifest = JSON.parse(fs.readFileSync(path.join(WORKTREE, "tools", "typescript", "manifest.json"), "utf8"));
+    const manifest: { outputs: { output: string }[]; pages: { page: string }[] } = JSON.parse(fs.readFileSync(path.join(WORKTREE, "tools", "typescript", "manifest.json"), "utf8"));
     const built = new Set([...manifest.outputs.map(o => o.output), ...manifest.pages.map(p => p.page)]);
-    const allowed = name => name === "app/facilitator" || name === "app/RUNBOOK.md" || name.startsWith("app/tests/") ||
+    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/RUNBOOK.md" || name.startsWith("app/tests/") ||
       name.startsWith("app/ts/") || built.has(name);
     const others = changed.stdout.split("\n").filter(Boolean).filter(name => !allowed(name));
     assert.deepEqual(others, [], "the board's server or pages changed on this branch");

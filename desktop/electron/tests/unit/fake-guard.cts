@@ -1,12 +1,12 @@
 // a stand-in for the board guard that speaks its protocol, for the guard client's
 // tests: argv[2] picks its behaviour, argv[3] is a file its input lines go to
-const fs = require("node:fs");
-const readline = require("node:readline");
+const fs: typeof import("node:fs") = require("node:fs");
+const readline: typeof import("node:readline") = require("node:readline");
 
 const mode = process.argv[2] || "normal";
 const record = process.argv[3];
-const say = event => process.stdout.write(JSON.stringify(event) + "\n");
-const note = line => { if (record) fs.appendFileSync(record, line + "\n"); };
+const say: (event: Record<string, unknown>) => boolean = event => process.stdout.write(JSON.stringify(event) + "\n");
+const note: (line: string) => void = line => { if (record) fs.appendFileSync(record, line + "\n"); };
 
 say({ event: "hello", protocol: 1 });
 if (mode === "crash") setTimeout(() => process.exit(3), 300);

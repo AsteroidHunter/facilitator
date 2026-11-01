@@ -1,16 +1,16 @@
 // the build's walk for board data inside a bundle (scripts/board-data.mjs), over a
 // temporary folder: the board's files anywhere, the servers' two files only in a
 // folder named remote
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { pathToFileURL } = require("node:url");
-const { test } = require("node:test");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { pathToFileURL }: typeof import("node:url") = require("node:url");
+const { test }: typeof import("node:test") = require("node:test");
 
 const MODULE = pathToFileURL(path.resolve(__dirname, "..", "..", "scripts", "board-data.mjs")).href;
 
-function tree(files) {
+function tree(files: string[]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "board-data-test-"));
   for (const name of files) {
     fs.mkdirSync(path.join(root, path.dirname(name)), { recursive: true });

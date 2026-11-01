@@ -1,8 +1,8 @@
 // the share menu's rules (src/pure/share.js): only pictures, whose first bytes match
 // their type, within the limits, kept under plain names with their type's extension
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { sharedPictures, pictureName, MOST_FILES, MOST_BYTES } = require("../../src/pure/share");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { sharedPictures, pictureName, MOST_FILES, MOST_BYTES }: import("../../ts/pure/share").Api = require("../../src/pure/share");
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]);
@@ -12,7 +12,7 @@ test("the chart's picture is shared under the board's own name", () => {
   const got = sharedPictures({ files: [{ name: "facilitator_20261021_Robin_2.png", type: "image/png", bytes: PNG }] });
   assert.deepEqual(got, [{ name: "facilitator_20261021_Robin_2.png", bytes: PNG }]);
   assert.deepEqual(sharedPictures({ files: [{ name: "a.jpeg", type: "image/jpeg", bytes: JPEG },
-                                            { name: "b", type: "image/webp", bytes: WEBP }] }).map(f => f.name),
+                                            { name: "b", type: "image/webp", bytes: WEBP }] })!.map(f => f.name),
                    ["a.jpeg", "b.webp"]);
 });
 
@@ -38,5 +38,5 @@ test("anything but pictures within the limits is refused", () => {
   const big = new Uint8Array(MOST_BYTES + 1);
   big.set(PNG);
   assert.equal(sharedPictures({ files: [{ ...png, bytes: big }] }), null);
-  assert.equal(sharedPictures({ files: Array.from({ length: MOST_FILES }, () => png) }).length, MOST_FILES);
+  assert.equal(sharedPictures({ files: Array.from({ length: MOST_FILES }, () => png) })!.length, MOST_FILES);
 });

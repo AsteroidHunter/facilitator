@@ -1,8 +1,8 @@
 // step 4.14: root S9's routing table, row by row, and the addresses around it
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { boardNavigation, boardNewWindow, popupNavigation, popupNewWindow, describe } = require("../../src/pure/routing");
-const { downloadVerdict, savePath, safeName } = require("../../src/pure/downloads");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { boardNavigation, boardNewWindow, popupNavigation, popupNewWindow, describe }: import("../../ts/pure/routing").Api = require("../../src/pure/routing");
+const { downloadVerdict, savePath, safeName }: import("../../ts/pure/downloads").Api = require("../../src/pure/downloads");
 
 const O = "http://127.0.0.1:38167";
 
@@ -79,7 +79,7 @@ test("the board's own blob: and data: downloads are saved; web downloads go outs
 
 test("a saved download takes chrome's numbering when its name is taken, and stays in its folder", () => {
   const taken = new Set(["/d/facilitator-tokens-daily-2026-10-18.png", "/d/facilitator-tokens-daily-2026-10-18 (1).png"]);
-  const exists = p => taken.has(p);
+  const exists: (p: string) => boolean = p => taken.has(p);
   assert.equal(savePath("/d", "facilitator-tokens-daily-2026-10-18.png", exists),
                "/d/facilitator-tokens-daily-2026-10-18 (2).png");
   assert.equal(savePath("/d", "fresh.png", exists), "/d/fresh.png");

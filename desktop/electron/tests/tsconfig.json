@@ -1,0 +1,17 @@
+{
+  "extends": "../../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "moduleDetection": "force",
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "strict": false,
+    "noImplicitAny": false,
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-tests.tsbuildinfo"
+  },
+  "include": ["unit/*.cts", "../ts/*.ts", "../ts/pure/*.ts", "../ts/types/app.d.ts", "../ts/types/main.d.ts",
+              "../../shared/ts/types/bridges.d.ts", "types/*.d.ts"]
+}

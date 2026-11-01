@@ -1,18 +1,18 @@
 // step 4.14: the floor, chrome's zoom steps, the window's saved place, and the
 // board window's options
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { floorFor, insideWorkArea, FLOOR_W, FLOOR_H } = require("../../src/pure/floor");
-const { zoomStep, ZOOM_STEPS } = require("../../src/pure/zoom");
-const { parseState, serializeState, chooseBounds } = require("../../src/pure/window-state");
-const { boardWindowOptions, popupOptions, PAPER } = require("../../src/pure/window-options");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { floorFor, insideWorkArea, FLOOR_W, FLOOR_H }: import("../../ts/pure/floor").Api = require("../../src/pure/floor");
+const { zoomStep, ZOOM_STEPS }: import("../../ts/pure/zoom").Api = require("../../src/pure/zoom");
+const { parseState, serializeState, chooseBounds }: import("../../ts/pure/window-state").Api = require("../../src/pure/window-state");
+const { boardWindowOptions, popupOptions, PAPER }: import("../../ts/pure/window-options").Api = require("../../src/pure/window-options");
 
-const close = (a, b) => Math.abs(a - b) < 0.001;
+const close = (a: number, b: number) => Math.abs(a - b) < 0.001;
 
 test("the floor is 1000 x 964, capped to the work area less the title bar", () => {
   assert.equal(FLOOR_W, 1000);
   assert.equal(FLOOR_H, 964);
-  const cases = [
+  const cases: [{ width: number; height: number }, number, Size][] = [
     // work area, title bar, content floor
     [{ width: 1512, height: 945 }, 28, { w: 1000, h: 917 }],
     [{ width: 1512, height: 945 }, 32, { w: 1000, h: 913 }],
@@ -25,7 +25,7 @@ test("the floor is 1000 x 964, capped to the work area less the title bar", () =
     [{ width: 900, height: 700 }, 28, { w: 900, h: 672 }],
   ];
   for (const [area, bar, want] of cases) {
-    const f = floorFor(area, { w: 0, h: bar });
+    const f = floorFor(area as Rect, { w: 0, h: bar });
     assert.deepEqual(f.content, want, JSON.stringify(area) + " " + bar);
     assert.deepEqual(f.window, { w: want.w, h: want.h + bar });
     assert.ok(f.content.w <= 1000);
@@ -97,7 +97,7 @@ test("the board window is sandboxed, isolated, without node, with its one preloa
   assert.equal(o.backgroundColor, PAPER);
   assert.equal(o.backgroundColor, "#F5F4F1");
   assert.equal(o.fullscreenable, true);
-  const w = o.webPreferences;
+  const w = o.webPreferences!;
   assert.equal(w.sandbox, true);
   assert.equal(w.contextIsolation, true);
   assert.equal(w.nodeIntegration, false);
@@ -107,11 +107,11 @@ test("the board window is sandboxed, isolated, without node, with its one preloa
   assert.equal(o.tabbingIdentifier, undefined);
   assert.equal(o.titleBarStyle, undefined);
   assert.equal(o.minWidth, undefined);
-  const p = popupOptions("parent");
+  const p = popupOptions("parent" as unknown as Electron.BrowserWindow);
   assert.equal(p.parent, "parent");
   assert.equal(p.show, true);
-  assert.equal(popupOptions("parent", true).show, false, "a background run's popup is shown without activating");
-  assert.equal(p.webPreferences.sandbox, true);
-  assert.equal(p.webPreferences.nodeIntegration, false);
-  assert.equal(p.webPreferences.preload, undefined);
+  assert.equal(popupOptions("parent" as unknown as Electron.BrowserWindow, true).show, false, "a background run's popup is shown without activating");
+  assert.equal(p.webPreferences!.sandbox, true);
+  assert.equal(p.webPreferences!.nodeIntegration, false);
+  assert.equal(p.webPreferences!.preload, undefined);
 });
