@@ -1,14 +1,15 @@
 {
   "extends": "../../../../tools/typescript/tsconfig.base.json",
   "compilerOptions": {
-    "strictNullChecks": true,
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "lib": ["es2025", "webworker"],
     "module": "preserve",
     "types": [],
     // its declaration files are checked too: the base skips them
     "skipLibCheck": false,
     "noImplicitAny": true,
-    "noImplicitThis": true,
     "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-worker-phone.tsbuildinfo"
   },
   "files": ["../../types/workers/service-worker.d.ts", "../../types/workers/push-log.d.ts", "../m-sw.ts"]
