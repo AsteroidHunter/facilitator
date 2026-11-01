@@ -39,8 +39,9 @@ interface CardParts {
   sentItems: SentItem[];
   // the row's own autosize and the send square's seat
   tick?: RowTick;
-  // the sent panel's room changed: the band is written again
-  sentRoom?: () => void;
+  // the sent panel's room changed: the band is written again. the board and the phone
+  // let it go (null) as they take a card away
+  sentRoom?: (() => void) | null;
 
   // the board's and the onboarding's: the card's top bar and its history marks
   topbar?: HTMLElement;
@@ -50,11 +51,12 @@ interface CardParts {
   // the onboarding's
   barHint?: HTMLElement;
   // the phone's: the card's body and the row's twin, how far its answer is scrolled,
-  // and the place to scroll it back to once its words are drawn again
+  // and the place to scroll it back to once its words are drawn again, with the answer
+  // it was left on (a draft's, which may name none), null once it is taken
   body?: HTMLElement;
   twin?: HTMLTextAreaElement;
   replyTop?: number;
-  scrollDue?: { raw: string; top: number };
+  scrollDue?: { raw?: string; top: number } | null;
   // the phone's watch of the band at the answer's foot and of the card's size, and the
   // count of its older replies and the request asking for it
   bandObserver?: ResizeObserver;
@@ -73,16 +75,17 @@ interface CardParts {
   trayHeld?: Set<string>;
   trayClosing?: Animation | null;
   // the board's: its line in the table of contents, its section, its worktree
-  // picker and its history's version
+  // picker and its history's version. the worktree picker is dormant today, and the
+  // board stores its four parts as null
   wstat?: HTMLElement;
   toc?: HTMLElement;
   tage?: HTMLElement | null;
   sec?: string;
   tocTitle?: HTMLElement | null;
-  branch?: HTMLElement;
-  bname?: HTMLElement;
-  wtpick?: HTMLElement;
-  wtmenu?: HTMLElement;
+  branch?: HTMLElement | null;
+  bname?: HTMLElement | null;
+  wtpick?: HTMLElement | null;
+  wtmenu?: HTMLElement | null;
   hasWt?: boolean;
   historyVersion?: unknown;
 
@@ -158,8 +161,8 @@ interface OmniSweepRun {
   id: string;
   dir: string;
   title: string;
-  light: HTMLElement | null;
-  latest: HostBox | null;
+  light: HTMLElement;
+  latest: HostBox | null | undefined;
   crossed: boolean;
   glint: HTMLElement | null;
   rowFrom: string;
@@ -184,8 +187,9 @@ interface CardTitle extends HTMLElement {
 type CardEls = Record<string, CardParts>;
 
 // a card as card-logic.js reads it off the page's reading: the board's (BoardBox) and the
-// phone's (PhoneBox) carry these fields, the onboarding's own cards only some of them
-type HostBox = Partial<BoardBox> & { id: string };
+// phone's (PhoneBox) carry these fields, the onboarding's own cards only some of them, and
+// no reply id (null) until their first answer lands (onboarding.html's cards, land)
+type HostBox = Partial<Omit<BoardBox, "replyId">> & { id: string; replyId?: string | null };
 // the page's last reading of the board (lastState): the cards, the board's clock when
 // it was read, and when the page asked for it
 interface HostState {
@@ -204,5 +208,7 @@ interface HostState {
   remote?: RemoteReading;
 }
 
-// the page's way to show and select a card (select)
-type SelectFn = (id: string, opts?: object) => void;
+// the page's way to show and select a card (select), with how: chosen, browsed to, or
+// stepped to, and with the focus; jumpNextYellow hands on what its caller gave it, which
+// on the phone is null
+type SelectFn = (id: string, opts?: { browse?: boolean; hop?: boolean; focus?: boolean } | null) => void;

@@ -173,10 +173,11 @@ interface MagicRect {
   width: number;
   height: number;
 }
-// what the box's content asks for: its own size, and a head above it
+// what the box's content asks for: its own height always, and a picture its width and a
+// head above it too (card-logic.js's view.want, the phone's drawer frame)
 interface MagicWant {
   width?: number;
-  height?: number;
+  height: number;
   head?: number;
 }
 // the workspace a card's box stands in (place): its edges on the screen, the stage's
@@ -210,12 +211,14 @@ interface MagicBoxApi {
 
 // ---- mac-phone-view.js (MacPhoneView) -------------------------------------------------
 
-// one card's draft as the Mac's narrow view hands it between the two pages
+// one card's draft as the Mac's narrow view hands it between the two pages: its
+// words and the caret's ends and way, which every draft carries (readDrafts, and the
+// phone's shelf, which copies them from its typing row)
 interface PhoneViewDraft {
-  value?: string;
-  start?: number | null;
-  end?: number | null;
-  dir?: "forward" | "backward" | "none" | null;
+  value: string;
+  start: number;
+  end: number;
+  dir: "forward" | "backward" | "none";
   raw?: string;
   focus?: boolean;
   replyTop?: number;
@@ -223,19 +226,20 @@ interface PhoneViewDraft {
 }
 // a card's parts as the narrow view reads its draft from them and writes one back
 // (readDrafts, writeDraft): the typing row, the answer and its words, the field the
-// editor wears, and the row's own redraw
+// editor wears (null on a row that wears none), and the row's own redraw
 interface PhoneViewParts {
   ta?: HTMLTextAreaElement;
   reply?: HTMLElement;
-  field?: { focused(): boolean };
+  field?: { focused(): boolean } | null;
   replyview?: HTMLElement;
   tick?: () => void;
 }
-// what a page hands the other at a hand-over (its adapter's capture): the project, the
+// what a page hands the other at a hand-over (its adapter's capture): the project (null
+// from the board while the server names none, the board's activeOwner), the
 // card on show and whether it is being browsed, whether the home page is up, the
 // reading's revision, the list's view, each project's last card, and the drafts
 interface PhoneViewState {
-  owner: string;
+  owner: string | null;
   id: string | null;
   browsing: boolean;
   home: boolean;
@@ -439,9 +443,9 @@ interface ComposeChange {
   to: number;
   insert: string;
 }
-// a node of a pasted page (htmlMarkdown): a text node, read for its words, or an
-// element, read for its tag, its attributes and its children
-type PastedNode = MaybeElement & Partial<Pick<Text, "data">>;
+// a node of a pasted page (htmlMarkdown): one of a parsed body's nodes, a text node read
+// for its words or an element read for its tag, its attributes and its children
+type PastedNode = ChildNode & Partial<Pick<Element, "tagName" | "getAttribute" | "children">> & Partial<Pick<Text, "data">>;
 // a walk over an element's text nodes alone (NodeFilter.SHOW_TEXT): every node it gives
 // is text (compose-format.js's pointOffset and offsetPoint; the board and page.html
 // name the same in their own declarations)
@@ -623,10 +627,13 @@ interface GraphNode {
 // a card as the link graph's simulation moves it (the graph view's layout): its place,
 // where it is held, its speed, and its radius on the drawing
 type GraphSimNode = GraphNode & import("d3-force").SimulationNodeDatum & { r?: number };
+// a card the simulation holds (the sheet's sim): layout sets its radius before it starts
+// it, and the simulation writes its place as it starts (initializeNodes)
+type GraphLaidNode = GraphSimNode & { r: number; x: number; y: number };
 // a link as the simulation reads it: made from one card's id to another's, which the
 // simulation replaces with the cards themselves as it starts (forceLink's
 // initialize), before its accessors read them
-type GraphSimLink = import("d3-force").SimulationLinkDatum<GraphSimNode> & { source: GraphSimNode; target: GraphSimNode };
+type GraphSimLink = import("d3-force").SimulationLinkDatum<GraphLaidNode> & { source: GraphLaidNode; target: GraphLaidNode };
 // a link as the link graph holds it (model)
 interface GraphEdge {
   from: string;
@@ -821,7 +828,7 @@ interface GraphSheet {
   mix: number;
   press: GraphPress | null;
   frame: number;
-  sim: import("d3-force").Simulation<GraphSimNode, GraphSimLink> | null;
+  sim: import("d3-force").Simulation<GraphLaidNode, GraphSimLink> | null;
   tf: GraphTransform;
   moved: boolean;
   pos: Map<string, GraphPoint>;
@@ -937,6 +944,9 @@ interface TokenSeries {
   bins?: TokenBin[];
   blocks?: number[];
 }
+// a series with the spread a picture adds (spreadOf), which sets all three: the band, the
+// bins and the blocks
+type SpreadSeries = TokenSeries & Required<Pick<TokenSeries, "band" | "bins" | "blocks">>;
 // the count axis (niceAxis)
 interface TokenAxis {
   top: number;
@@ -1140,7 +1150,7 @@ interface PosterPlan {
 // a look of the pictures (looks): its line picture of a series and what it shows, and
 // its heatmap of the days
 interface PictureLookPainter {
-  line(S: TokenSeries, shows: string): void;
+  line(S: SpreadSeries, shows: string): void;
   heat(days: TokenDay[]): void;
 }
 // the Editorial look: its keys and the key row under the title, its marks, and its head
@@ -1152,14 +1162,14 @@ interface EditorialLook extends PictureLookPainter {
     gap: () => PictureKey;
   };
   keyRow(c: string): (string | PictureKey)[];
-  draw(S: TokenSeries, c: string, g: EditorialFrame): void;
+  draw(S: SpreadSeries, c: string, g: EditorialFrame): void;
   head(L: number, R: number): void;
 }
 // the Lab look: its marks, the highest thing drawn at each place across, its legend's
 // rows (a key's drawing and its words), and its head
 interface LabLook extends PictureLookPainter {
-  draw(S: TokenSeries, c: string, g: PictureFrame): void;
-  highs(S: TokenSeries, c: string, g: { xAt: (i: number) => number }): number[][];
+  draw(S: SpreadSeries, c: string, g: PictureFrame): void;
+  highs(S: SpreadSeries, c: string, g: { xAt: (i: number) => number }): number[][];
   legend(c: string): [(x: number, y: number) => void, string][];
   head(L: number, R: number): void;
 }
@@ -1167,10 +1177,10 @@ interface LabLook extends PictureLookPainter {
 // total, and the top of what is drawn at each place across
 interface PosterLook extends PictureLookPainter {
   shade(top: number, base: number, alpha?: number): CanvasGradient;
-  draw(S: TokenSeries, c: string, g: PosterFrame): void;
+  draw(S: SpreadSeries, c: string, g: PosterFrame): void;
   keys(c: string): (string | PictureKey)[];
   head(tot: number, L: number, R: number): void;
-  tops(S: TokenSeries, c: string, g: PictureFrame): number[][];
+  tops(S: SpreadSeries, c: string, g: PictureFrame): number[][];
 }
 // a picture made in the overlay (overlay's made): its file, its address, and once it
 // is saved, its file's name
@@ -1251,7 +1261,7 @@ interface TokenWidgetsApi {
   MARK_AFTER: number;
   averageOf(days: TokenDay[], from?: number): TokenAverage;
   seriesOf(days: TokenDay[], from?: number, installed?: string | null): TokenSeries;
-  spreadOf(S: TokenSeries): TokenSeries;
+  spreadOf(S: TokenSeries): SpreadSeries;
   fullness(vals: number[]): { used: number; even: number };
   calmOf(vals: number[]): number;
   FULL_DAYS: number[];
@@ -1276,7 +1286,7 @@ interface TokenWidgetsApi {
   picture(o: PictureAsk): Promise<Blob>;
   overlay(doc: Document, o: ShotOptions): ShotOverlay;
   nextLook(bags: Record<string, number[]>, kind: string, now: number, random?: () => number): number;
-  sharePicture(win: Window, blob: Blob, name: string): Promise<string>;
+  sharePicture(win: Window | null, blob: Blob, name: string): Promise<string>;
   ROLL_MS: number;
   SHOT_TITLES: Record<string, string>;
   SHOT_GLIDE_MS: number;

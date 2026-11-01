@@ -123,8 +123,8 @@ function paintTicketPane(pane: HTMLElement, pool: HostBox[], view: string, state
     const ttl = h("div", "ttl", b.title);
     inner.appendChild(ttl);
     const meta = h("div", "tmeta");
-    meta.appendChild(h("span", "tage", busy ? spinGlyph(b.id, b) : shortAge(b.agentTs)));
-    const ag = state.agents?.[b.owner];
+    meta.appendChild(h("span", "tage", busy ? spinGlyph(b.id, b) : shortAge(b.agentTs!)));
+    const ag = state.agents?.[b.owner!];
     meta.appendChild(h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : "")));
     inner.appendChild(meta);
     r.appendChild(inner);
@@ -136,7 +136,7 @@ function paintTicketPane(pane: HTMLElement, pool: HostBox[], view: string, state
   pane.scrollTop = keepScroll;
   // surviving rows glide to their new spots, instead of teleporting on a re-sort
   for (const row of pane.children as HTMLCollectionOf<HTMLElement>){
-    const was = row.dataset && oldPos[row.dataset.id];
+    const was = row.dataset && oldPos[row.dataset.id!];
     if (was == null) continue;
     const dy = was - row.getBoundingClientRect().top;
     if (Math.abs(dy) < 2) continue;
@@ -397,7 +397,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
                                    width: w * KB_U - KB_GAP + "px", height: height + "px" });
         const legend = k.arrow ? '<span class="c">' + arrowSvg(k.arrow, 7) + "</span>" :
                        k.fk ? '<span class="c fk">' + k.fk + "</span>" :
-                       k.main || k.letter ? '<span class="c letter">' + (k.main || k.letter).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]) + "</span>" : "";
+                       k.main || k.letter ? '<span class="c letter">' + (k.main || k.letter)!.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" } as Record<string, string>)[c]) + "</span>" : "";
         one.innerHTML = legend + (k.sym ? '<span class="sym ' + k.a + '">' + k.sym + "</span>" : "") +
                         (k.word ? '<span class="word ' + k.a + '">' + k.word + "</span>" : "");
         keyboard.appendChild(one);
@@ -456,7 +456,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   const KEY_NAMES: Record<string, string> = { control: "ctrl", shift: "shift", command: "cmd", option: "opt",
                       "←": "left", "→": "right", "↑": "up", "↓": "down",
                       enter: "return", backspace: "delete", delete: "delete", tab: "tab", escape: "esc" };
-  const keysOf: (text: string) => string[] = text => text.replace(/\u00a0/g, " ").split(/[+/]/).map(part => part.trim().toLowerCase())
+  const keysOf: (text: string) => (string | null)[] = text => text.replace(/\u00a0/g, " ").split(/[+/]/).map(part => part.trim().toLowerCase())
                              .map(part => KEY_NAMES[part] || (/^[a-z0-9[\]\\]$/.test(part) ? part : null));
   const TAPPED = /^double tap /i;
   function chipKeys(chip: Element){
@@ -466,22 +466,22 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     if (TAPPED.test(text)){
       for (let at = chip.previousSibling; at; at = at.previousSibling){
         if (at.nodeName !== "B") continue;
-        const chord = keysOf(at.textContent);
-        if (chord.every(Boolean) && chord[chord.length - 1] === keys[keys.length - 1]) return chord;
+        const chord = keysOf(at.textContent!);
+        if (chord.every(Boolean) && chord[chord.length - 1] === keys[keys.length - 1]) return chord as string[];
       }
-      return keys;
+      return keys as string[];
     }
     let at: WordNode = chip;
     while (keys.length === 1){
       const between = at.previousSibling, chord = between && between.previousSibling;
       if (!(between && between.nodeType === 3 && (between.data === " and " || between.data === ", ") &&
             chord && chord.nodeName === "B")) break;
-      const lead = keysOf(chord.textContent);
+      const lead = keysOf(chord.textContent!);
       if (!lead.every(Boolean)) break;
-      if (lead.length > 1) return [...lead.slice(0, -1), ...keys];
+      if (lead.length > 1) return [...lead.slice(0, -1), ...keys] as string[];
       at = chord;
     }
-    return keys;
+    return keys as string[];
   }
   let hovered: string[] = [];
   function hoverKeys(names: string[]){
@@ -515,28 +515,28 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // the card are drawn each time it is placed and shown, and taken off
   // whenever it is not, as magicPlace does
   const FRAME_CLEAR = 16;   // index.html's
-  const BOX: OnboardingBox = { el: document.getElementById("magicbox"), line: document.getElementById("mbline") };
-  BOX.bar = BOX.el.querySelector(".mbbar");
-  BOX.body = BOX.el.querySelector(".mbbody");
+  const BOX: OnboardingBox = { el: document.getElementById("magicbox")!, line: document.getElementById("mbline")! };
+  BOX.bar = BOX.el.querySelector(".mbbar")!;
+  BOX.body = BOX.el.querySelector(".mbbody")!;
   BOX.body.innerHTML = PHONE_IMAGE;
-  BOX.photo = BOX.body.querySelector("img");
+  BOX.photo = BOX.body.querySelector("img")!;
   function placeBox(){
     const on = cards[at].spec.id === PHOTO_ON;
     BOX.el.classList.toggle("on", on);
     BOX.line.classList.remove("on");
     if (!on) return;
-    const r = document.querySelector("main").getBoundingClientRect();
+    const r = document.querySelector("main")!.getBoundingClientRect();
     const rect = { left: r.left, top: r.top, width: r.width, height: r.height };
     const edge = parseFloat(getComputedStyle(BOX.el).borderRightWidth) || 0;
     const inset = parseFloat(getComputedStyle(document.body).getPropertyValue("--app-inset")) || 0;
     const fit = { scale: 1, tx: 0, right: innerWidth - inset - edge, clear: FRAME_CLEAR };
-    const photo = BOX.photo, edges = BOX.el.offsetWidth - BOX.el.clientWidth;
+    const photo = BOX.photo!, edges = BOX.el.offsetWidth - BOX.el.clientWidth;
     if (!photo.complete || !photo.naturalWidth || !MagicBox.place(rect, fit).shown){
       BOX.el.style.visibility = "hidden";
       return;
     }
     const seat = MagicBox.place(rect, fit, { width: photo.naturalWidth + edges, height: photo.naturalHeight + edges,
-                                             head: BOX.bar.offsetHeight });
+                                             head: BOX.bar!.offsetHeight });
     Object.assign(BOX.el.style, { left: seat.left + "px", top: seat.top + "px", width: seat.width + "px",
                                   height: seat.height + "px", visibility: "" });
     // shown: its lines to the card
@@ -569,7 +569,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const two = magicTwo(card, box);
     if (!two) return;
     // the card's own edge colour, read off the card, so the lines are always it
-    const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
+    const ink = getComputedStyle(document.querySelector("main")!).borderTopColor;
     // each path starts at the box's edge, where its dashes are counted from. both
     // are one group, which wears the shadow (#mbline.on > g)
     BOX.line.innerHTML = '<g>' + two.ys.map(y => '<path d="M' + two.to.toFixed(2) + ' ' + y.toFixed(2) + 'L' +
@@ -655,7 +655,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     box.appendChild(body);
     sections.appendChild(box);
 
-    const el: CardParts = { box, topbar, barHint, titleEl, reply, replyview, meta, metaNote,
+    const el: OnboardingParts = { box, topbar, barHint, titleEl, reply, replyview, meta, metaNote,
                  histctl, histPos, histUp, histDown, hasHistory: false,
                  answwrap, answ: null, answId: null,
                  sentwrap, sent: null, sentKey: "", sentItems: [],
@@ -694,7 +694,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // the answer as it is now
   function pageRaw(card: OnboardingCard, i: number){
     const page = card.pages[i], q = QUESTIONS[i];
-    const parts = [page.head];
+    const parts: (string | false | null | undefined)[] = [page.head];
     if (q){
       // the line a refused send is asked again with, on the page it was sent from
       parts.push(q.ask, q.note, card.askingAt === i && card.asking);
@@ -745,7 +745,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     el.reply.innerHTML = '<div class="obwelcome">' + fmt(el.reply.dataset.raw) + "</div>";
     return card;
   });
-  const onboard = cards.find(c => c.spec.questions);
+  const onboard = cards.find(c => c.spec.questions)!;
   let at = 0, finished = false;
   const boxOf: (card: OnboardingCard) => HostBox | undefined = card => lastState.boxes.find(b => b.id === card.spec.id);
 
@@ -779,7 +779,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
         ta.focus();
       }
     });
-    ta.addEventListener("input", () => { el.tick(); noteTyping(ta); });
+    ta.addEventListener("input", () => { el.tick!(); noteTyping(ta); });
     // Enter sends and Shift + Enter is a new line. Control + Shift + Enter
     // with the box empty only moves (composerEnter in index.html); with words
     // in it, it sends them and stays, since the card that has waited longest is
@@ -804,10 +804,10 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
 
   // the ghost after the title (?hint=title) needs 24px and its own width
   // after the last letter; a last line that leaves less sends it under the line
-  const ghostPen = document.createElement("canvas").getContext("2d");
+  const ghostPen = document.createElement("canvas").getContext("2d")!;
   function seatGhost(card: OnboardingCard){
     if (HINT !== "title" || !card.spec.questions) return;
-    const t = card.el.titleEl, text: MaybeText = t.firstChild;
+    const t = card.el.titleEl, text: MaybeText | null = t.firstChild;
     if (!text || text.nodeType !== 3 || !text.length || !t.getClientRects().length) return;
     const rg = document.createRange();
     rg.setStart(text, text.length - 1);
@@ -875,7 +875,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const text = el.ta.value.trim();
     // the last page asks nothing: a send there calls its lines back instead
     if (!page.field){ printReply(el); return false; }
-    const q = QUESTIONS.find(one => one.field === page.field);
+    const q = QUESTIONS.find(one => one.field === page.field)!;
     if (!text && card.pending.length) return false;
     // a send the question will not take, an empty one on every question, keeps
     // the question and asks again
@@ -894,7 +894,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     // the press, faded, and the flight plays once it has its seat there
     const motion = armSentMotion(el);
     el.ta.value = "";
-    el.tick();
+    el.tick!();
     const item = sentLaunch(el, text, "");
     motion?.play();
     el.metaNote.textContent = "";
@@ -955,7 +955,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
       }, LANDED_WAIT_MS);
     } else {
       const next = card.pages[qi + 1];
-      if (qi + 1 < live) Object.assign(next, { head: gotIt, meta: { id: next.meta.id, answered: meta.answered } });
+      if (qi + 1 < live) Object.assign(next, { head: gotIt, meta: { id: next.meta!.id, answered: meta.answered } });
       Object.assign(card.pages[live], { head: "Changed your " + q.noun + " to " + words + ".", meta });
     }
     dropHistory(card);
@@ -977,9 +977,9 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     syncAnswered(el, { id: b.replyId, answered: b.answered });
     // the ticket: one more reply, just now, and read, since it answers what
     // the reader has just written
-    const box = boxOf(card), now = Date.now() / 1000;
-    Object.assign(box, { replyId: b.replyId, answered: b.answered, replies: box.replies + 1, agentTs: now, ts: now });
-    seenReplies[card.spec.id] = box.replies;
+    const box = boxOf(card)!, now = Date.now() / 1000;
+    Object.assign(box, { replyId: b.replyId, answered: b.answered, replies: box.replies! + 1, agentTs: now, ts: now });
+    seenReplies[card.spec.id] = box.replies!;
     if (b.after) b.after();
     turnGo(el, turn);
     caretQueue();
@@ -1046,12 +1046,12 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // question takes only an address, and the save carries no email, with no yes,
   // for anything else
   const ADDRESS = /^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+$/;
-  const address: (text: string) => string | null = text => text && text.length <= 254 && ADDRESS.test(text) ? text : null;
+  const address: (text: string | null) => string | null = text => text && text.length <= 254 && ADDRESS.test(text) ? text : null;
   // the answers saved as the board's profile (POST /profile), an email given
   // being the yes to feedback mail. whether the board kept them
   async function saveProfile(){
     const email = address(profile.email);
-    const body = { name: profile.name.slice(0, 200), email, emailYes: email != null,
+    const body = { name: profile.name!.slice(0, 200), email, emailYes: email != null,
                    work: profile.work && profile.work.slice(0, 2000), timeZone: profile.timeZone };
     try { return (await fetch("/profile", { method: "POST", body: JSON.stringify(body) })).ok; } catch (e) { return false; }
   }
@@ -1129,7 +1129,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     // the photo's box beside its card, and nowhere else
     placeBox();
     openAtHead(el);
-    el.tick();
+    el.tick!();
     if (el.bandWrite) el.bandWrite();
     seatGhost(card);
     // a 101 card reached before any answer still stands over the keyboard
@@ -1148,7 +1148,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const range = document.createRange();
     range.selectNodeContents(t);
     range.collapse(false);
-    const sel = getSelection();
+    const sel = getSelection()!;
     sel.removeAllRanges();
     sel.addRange(range);
   }
@@ -1227,12 +1227,12 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
       tikTravelIntent = null;
       moveTicketSheet(v, true);
     };
-    document.getElementById("tv-todo").addEventListener("click", () => setView("todo"));
-    document.getElementById("tv-docked").addEventListener("click", () => setView("docked"));
-    document.getElementById("tik-page-back").addEventListener("click", () => slideTicketNames(0));
-    document.getElementById("tik-page").addEventListener("click", () => slideTicketNames(1));
-    document.getElementById("tv-deferred").addEventListener("click", () => setView("deferred"));
-    document.getElementById("tv-done").addEventListener("click", () => setView("done"));
+    document.getElementById("tv-todo")!.addEventListener("click", () => setView("todo"));
+    document.getElementById("tv-docked")!.addEventListener("click", () => setView("docked"));
+    document.getElementById("tik-page-back")!.addEventListener("click", () => slideTicketNames(0));
+    document.getElementById("tik-page")!.addEventListener("click", () => slideTicketNames(1));
+    document.getElementById("tv-deferred")!.addEventListener("click", () => setView("deferred"));
+    document.getElementById("tv-done")!.addEventListener("click", () => setView("done"));
     const PRESS_MIN = 80;
     for (const name of document.querySelectorAll<HTMLElement>("#tikhead .tvb")){
       let since = 0, timer = 0;
@@ -1282,13 +1282,13 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const typing = cardShortcutEditing(e.target);
     switch (key && key.action){
       case "navigate":
-        e.preventDefault(); go(key.value as number); return;
+        e.preventDefault(); go(key!.value as number); return;
       case "plainNavigate":
         if (typing) break;
-        e.preventDefault(); go(key.value as number); return;
+        e.preventDefault(); go(key!.value as number); return;
       case "history":
         e.preventDefault();
-        if (!finished) stepHistory(card, key.value as number);
+        if (!finished) stepHistory(card, key!.value as number);
         return;
       case "escape":
         if (typing) e.target.blur();
@@ -1305,7 +1305,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
         if (!e.repeat) advance();
         return;
       case "sectionChord":
-        if (key.value !== "done" || !card.spec.closing || finished) break;
+        if (key!.value !== "done" || !card.spec.closing || finished) break;
         e.preventDefault();
         finish();
         return;
@@ -1324,17 +1324,17 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // board's bug opens. a press on the bug must not take the page's keys away: it
   // keeps the focus where it was, so Control + Shift + Backspace still marks the
   // last card done
-  const feedback = feedbackBox({ box: document.getElementById("fbbox"), ta: document.getElementById("fbta"),
-    send: document.getElementById("fbsend"), note: document.getElementById("fbnote") }, {
+  const feedback = feedbackBox({ box: document.getElementById("fbbox")!, ta: document.getElementById("fbta")!,
+    send: document.getElementById("fbsend")!, note: document.getElementById("fbnote")! }, {
     send: text => fetch("/feedback", { method: "POST", body: JSON.stringify({ message: text }) })
       .then(r => r.ok, () => false),
     enter: e => e.key === "Enter" && (!e.shiftKey || controlShiftEnter(e)) && !e.altKey && !e.isComposing &&
       !bareControlEnter(e),
     moved: () => caretQueue(),
   });
-  const feedbackSheet = feedbackOverlay(document.body, document.getElementById("fbbox").closest(".fbrow"), {});
-  document.getElementById("obbug").addEventListener("click", () => feedbackSheet.open());
-  document.getElementById("obbug").addEventListener("mousedown", e => e.preventDefault());
+  const feedbackSheet = feedbackOverlay(document.body, document.getElementById("fbbox")!.closest(".fbrow")!, {});
+  document.getElementById("obbug")!.addEventListener("click", () => feedbackSheet.open());
+  document.getElementById("obbug")!.addEventListener("mousedown", e => e.preventDefault());
 
   // the copy button on a card's code block (the command on 101: Phone App),
   // wired as the phone page wires it (m.html); a press keeps the focus where it was
@@ -1365,7 +1365,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     // per font: asc is the inline box's top to the baseline, read in the dom;
     // the cell above and below the baseline and the cap height from the canvas
     const mcache = new Map<string, OnboardingFontMetrics>();
-    const mctx = document.createElement("canvas").getContext("2d");
+    const mctx = document.createElement("canvas").getContext("2d")!;
     function fmetrics(cs: CSSStyleDeclaration): OnboardingFontMetrics{
       const key = cs.fontStyle + "|" + cs.fontWeight + "|" + cs.fontSize + "|" + cs.fontFamily;
       let m = mcache.get(key);
@@ -1396,9 +1396,9 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
       return m;
     }
     // the width of the letter after the caret, or nothing at the end of a line
-    function advanceOf(node: MaybeText, at: number){
-      if (!node || node.nodeType !== 3 || at >= node.length) return null;
-      const code = node.data.codePointAt(at);
+    function advanceOf(node: MaybeText | null, at: number){
+      if (!node || node.nodeType !== 3 || at >= node.length!) return null;
+      const code = node.data!.codePointAt(at)!;
       if (code === 10) return null;
       const rg = document.createRange();
       rg.setStart(node, at);
@@ -1422,7 +1422,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
       mirror.style.width = parseFloat(cs.width) + "px";
       mirror.style.whiteSpace = "pre-wrap";
       mirror.style.wordWrap = "break-word";
-      const typed = el.value.slice(0, el.selectionStart), rest = el.value.slice(el.selectionStart);
+      const typed = el.value!.slice(0, el.selectionStart), rest = el.value!.slice(el.selectionStart);
       mirror.textContent = typed;
       const mr = mirror.getBoundingClientRect();
       let kr, width = null;
@@ -1430,8 +1430,8 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
         // at the end of a word a marker would weld onto it and wrap; the last
         // letter's right edge is the spot
         const rg = document.createRange();
-        rg.setStart(mirror.firstChild, typed.length - 1);
-        rg.setEnd(mirror.firstChild, typed.length);
+        rg.setStart(mirror.firstChild!, typed.length - 1);
+        rg.setEnd(mirror.firstChild!, typed.length);
         const rr = rg.getClientRects()[0] || rg.getBoundingClientRect();
         kr = { left: rr.right, top: rr.top };
       } else {
@@ -1448,14 +1448,14 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     // the title: the caret's own spot, or the last letter's right edge where
     // the browser gives a caret at the end of the words no box
     function titleCaret(el: HTMLElement): OnboardingCaret | null{
-      const sel = getSelection();
+      const sel = getSelection()!;
       if (!sel.rangeCount) return null;
       const rg = sel.getRangeAt(0);
       if (!el.contains(rg.startContainer)) return null;
       const cs = getComputedStyle(el), m = fmetrics(cs);
       const rr = [...rg.getClientRects()].find(q => q.height > 0);
       let x = rr ? rr.left : null, top = rr ? rr.top : null;
-      const text: MaybeText = el.firstChild;
+      const text: MaybeText | null = el.firstChild;
       if (x == null && text && text.nodeType === 3 && text.length){
         const end = document.createRange();
         end.setStart(text, text.length - 1);
@@ -1464,7 +1464,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
         if (q){ x = q.right; top = q.top; }
       }
       if (x == null) return null;
-      return { x, base: top + m.asc, fs: parseFloat(cs.fontSize), capH: m.capH, fbA: m.fbA, fbD: m.fbD,
+      return { x, base: top! + m.asc, fs: parseFloat(cs.fontSize), capH: m.capH, fbA: m.fbA, fbD: m.fbD,
                width: advanceOf(rg.startContainer, rg.startOffset), clip: el.getBoundingClientRect(), title: true };
     }
 
@@ -1473,14 +1473,14 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
       raf = 0;
       if (!cur || !cur.isConnected || !cur.getClientRects().length){ hide(); return; }
       const field = cur.tagName === "TEXTAREA";
-      const collapsed = field ? cur.selectionStart === cur.selectionEnd : getSelection().isCollapsed;
+      const collapsed = field ? cur.selectionStart === cur.selectionEnd : getSelection()!.isCollapsed;
       if (!collapsed){ hide(); return; }   // a selection marks its own spot
       const c = field ? fieldCaret(cur) : titleCaret(cur);
       if (!c){ hide(); return; }
-      const bw = c.width > 0 ? c.width : c.fs * 0.5;
+      const bw = c.width! > 0 ? c.width : c.fs * 0.5;
       let bh, y;
-      if (c.title){ bh = c.capH + 1; y = c.base - bh; }
-      else { bh = c.fs * 1.1; y = c.base - c.fbA + (c.fbA + c.fbD - bh) / 2; }
+      if (c.title){ bh = c.capH! + 1; y = c.base - bh; }
+      else { bh = c.fs * 1.1; y = c.base - c.fbA! + (c.fbA! + c.fbD! - bh) / 2; }
       if (y + bh < c.clip.top - 1 || y > c.clip.bottom + 1){ hide(); return; }
       for (const cell of cells){
         cell.style.left = c.x + "px";

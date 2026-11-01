@@ -61,7 +61,7 @@
       active = on;
       win.macPhoneInactive = on;
       if (childWindow) childWindow.macPhoneInactive = !on;
-      frame.hidden = !on;
+      frame!.hidden = !on;
       doc.body.classList.toggle("phoneview-active", on);
       // Inert siblings preserve their layout boxes for the unchanged fit math.
       for (const el of doc.body.children) {
@@ -73,14 +73,14 @@
           el.inert = el.dataset.phoneInert === "1"; delete el.dataset.phoneInert;
         }
       }
-      if (on) childWindow.focus();
+      if (on) childWindow!.focus();
       else win.focus();
     }
     function tick() {
       if (transferring) return;
       if (recovering) {
-        if (!options.adapter.ready(lastPhone)) { schedule(); return; }
-        try { options.adapter.restore(lastPhone); recovering = false; }
+        if (!options.adapter.ready(lastPhone!)) { schedule(); return; }
+        try { options.adapter.restore(lastPhone!); recovering = false; }
         catch (_) { schedule(); return; }
       }
       const target = wanted;
@@ -141,8 +141,8 @@
         if (active) {
           // pagehide can follow a navigation or the whole app closing. Take
           // a final text copy even if preparing an attachment or repaint fails.
-          try { if (!child.busy()) child.prepare?.(); } catch (_) {}
-          lastPhone = child.capture();
+          try { if (!child!.busy()) child!.prepare?.(); } catch (_) {}
+          lastPhone = child!.capture();
           try { options.adapter.restore(lastPhone); }
           catch (_) { recovering = true; schedule(); }
           show(false);

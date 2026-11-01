@@ -38,11 +38,11 @@ interface Question {
   choices?: string[];
 }
 
-// the magic box beside the phone app's card (BOX): the box, the line to its card, its
-// bar, its body and the photo in it
+// the magic box beside the phone app's card (BOX): the box, the line to its card (an svg
+// in the markup, #mbline), its bar, its body and the photo in it
 interface OnboardingBox {
   el: HTMLElement;
-  line: HTMLElement;
+  line: Element;
   bar?: HTMLElement;
   body?: HTMLElement;
   photo?: HTMLImageElement;
@@ -107,12 +107,15 @@ interface OnboardingLanding {
   answered: { text: string }[];
   after: (() => void) | null;
 }
+// a card's parts as the onboarding builds them (makeCard): the board's, with the top bar,
+// the bar's hint, the note under the reply and the history's marks it always makes
+type OnboardingParts = CardParts & Required<Pick<CardParts, "topbar" | "barHint" | "metaNote" | "histctl">>;
 // one card of the run (cards): its words and its parts, the messages sent and not yet
 // answered, the frame of the answer's wait, an answer held back, its replies and its
 // pages, and the line a refused send is asked again with and the page it is on
 interface OnboardingCard {
   spec: OnboardingSpec;
-  el: CardParts;
+  el: OnboardingParts;
   pending: SentItem[];
   replyTimer: number;
   held: OnboardingLanding | null;
@@ -135,12 +138,12 @@ interface TicketPane extends HTMLElement {
   _down?: number;
 }
 // a node of a card's words that the code reads as text once it has asked its node type
-// (seatGhost, chipKeys, advanceOf): a text node has words and a length
-type MaybeText = Node & Partial<CharacterData>;
+// (seatGhost, advanceOf): a text node has words and a length
+type MaybeText = Node & Partial<Pick<CharacterData, "data" | "length">>;
 // a key's name in a card's words, walked back through its siblings (chipKeys): what
 // stands between two keys may be a text node, with words of its own
 interface WordNode extends Node {
-  readonly previousSibling: (WordNode & ChildNode & Partial<CharacterData>) | null;
+  readonly previousSibling: (WordNode & ChildNode & { readonly data?: string }) | null;
 }
 // the element a nudge plays on (nudge): the title, the reply box or the bar's hint, with
 // the timer that ends it

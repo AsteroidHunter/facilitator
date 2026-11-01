@@ -109,13 +109,13 @@
     // drawn under it and masked to fall outside it only
     function shape(p: HoverLabelSpot) {
       const path = bubble(p.w, p.h - POINTER, POINTER, p.px, p.side === "above", ROUND);
-      tip.style.width = p.w + "px";
-      tip.style.height = p.h + "px";
-      face.style.top = (p.side === "above" ? 0 : POINTER) + "px";
-      glass.style.clipPath = `path("${path}")`;
-      for (const s of tip.querySelectorAll("svg")) s.remove();
+      tip!.style.width = p.w + "px";
+      tip!.style.height = p.h + "px";
+      face!.style.top = (p.side === "above" ? 0 : POINTER) + "px";
+      glass!.style.clipPath = `path("${path}")`;
+      for (const s of tip!.querySelectorAll("svg")) s.remove();
       const id = "hltip" + (++uid), W = p.w + 80, H = p.h + 80;
-      glass.insertAdjacentHTML("beforebegin",
+      glass!.insertAdjacentHTML("beforebegin",
         `<svg class="hl-shade" width="${p.w}" height="${p.h}" aria-hidden="true"><defs>` +
         `<mask id="${id}m" maskUnits="userSpaceOnUse" x="-40" y="-40" width="${W}" height="${H}">` +
         `<rect x="-40" y="-40" width="${W}" height="${H}" fill="#fff"/><path d="${path}" fill="#000"/></mask>` +
@@ -123,7 +123,7 @@
         `<filter id="${id}b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter></defs>` +
         `<g mask="url(#${id}m)"><path d="${path}" fill="rgba(0,0,0,.16)" filter="url(#${id}a)" transform="translate(0 1)"/>` +
         `<path d="${path}" fill="rgba(0,0,0,.09)" filter="url(#${id}b)" transform="translate(0 7)"/></g></svg>`);
-      glass.insertAdjacentHTML("afterend",
+      glass!.insertAdjacentHTML("afterend",
         `<svg class="hl-ring" width="${p.w}" height="${p.h}" aria-hidden="true"><path d="${path}" fill="none" stroke="#c7c7cc" stroke-width="1"/></svg>`);
     }
 
@@ -135,29 +135,29 @@
       if (!name || (!r.width && !r.height)) return;
       if (!tip) make();
       // still while it is filled and moved, so it rises from its new place
-      tip.classList.add("hl-still");
-      tip.classList.remove("on");
+      tip!.classList.add("hl-still");
+      tip!.classList.remove("on");
       const n = doc.createElement("span");
       n.className = "hl-name";
       n.textContent = name;
-      face.replaceChildren(n);
+      face!.replaceChildren(n);
       if (key) {
         const k = doc.createElement("span");
         k.className = "hl-key";
         k.textContent = "(" + key + ")";
-        face.append(" ", k);
+        face!.append(" ", k);
       }
       const view = { left: 0, top: 0, right: win.innerWidth, bottom: win.innerHeight };
-      const p = place(r, face.offsetWidth, face.offsetHeight + POINTER, view);
-      tip.style.left = p.left + "px";
-      tip.style.top = p.top + "px";
-      tip.classList.toggle("above", p.side === "above");
-      tip.classList.toggle("below", p.side === "below");
+      const p = place(r, face!.offsetWidth, face!.offsetHeight + POINTER, view);
+      tip!.style.left = p.left + "px";
+      tip!.style.top = p.top + "px";
+      tip!.classList.toggle("above", p.side === "above");
+      tip!.classList.toggle("below", p.side === "below");
       shape(p);
-      tip.style.setProperty("--in", (warm ? 0 : RISE) + "ms");
-      void tip.offsetWidth;
-      tip.classList.remove("hl-still");
-      tip.classList.add("on");
+      tip!.style.setProperty("--in", (warm ? 0 : RISE) + "ms");
+      void tip!.offsetWidth;
+      tip!.classList.remove("hl-still");
+      tip!.classList.add("on");
       shown = true;
     }
 
@@ -168,8 +168,8 @@
       if (!shown) return;
       shown = false;
       warmUntil = performance.now() + WARM;
-      tip.classList.toggle("hl-still", !!now);
-      tip.classList.remove("on");
+      tip!.classList.toggle("hl-still", !!now);
+      tip!.classList.remove("on");
     }
 
     function leave() {

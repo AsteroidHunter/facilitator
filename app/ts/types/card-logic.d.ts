@@ -15,16 +15,11 @@ interface PictureRect {
 }
 // fingers on an open picture: two pinching (their spread, their middle, the place
 // they started from) or one moving it (where it started and last was, and whether
-// it may still be a tap)
-interface PictureTouch {
-  pinch: boolean;
-  spread?: number;
-  mid?: ScreenPoint;
-  from?: PictureRect;
-  start?: ScreenPoint;
-  last?: ScreenPoint;
-  tap?: boolean;
-}
+// it may still be a tap). each names the other's parts as missing, so a check
+// without strictNullChecks, which does not narrow on a false pinch, still reads them
+type PictureTouch =
+  { pinch: true; spread: number; mid: ScreenPoint; from: PictureRect; start?: undefined; last?: undefined; tap?: undefined } |
+  { pinch: false; start: ScreenPoint; last: ScreenPoint; tap: boolean; spread?: undefined; mid?: undefined; from?: undefined };
 // the mouse holding an open picture
 interface PictureDrag {
   start: ScreenPoint;
@@ -54,7 +49,9 @@ interface CardPictureView {
   drag: PictureDrag | null;
   tapped: PictureTap | null;
   pinch?: number | null;
-  grow?: Animation;
+  // its motion of the moment, let go of (null) once a gesture has run it out
+  // (cardPictureSettle)
+  grow?: Animation | null;
   opening?: Animation;
   dim?: Animation;
 }
@@ -96,6 +93,11 @@ interface AnsweredPanel extends HTMLDivElement {
   // numbered (setMark, showMark)
   markHeld?: boolean;
   markRun?: number;
+}
+// a sent bubble (sentBubble): an answered panel standing in a card's seat at its foot,
+// which always holds its messages, from the moment it is made
+interface SentBubble extends AnsweredPanel {
+  sentMsgs: PanelMessage[];
 }
 interface SentItem {
   // the board's: what is done once the message's flight has landed
@@ -231,13 +233,19 @@ type CardShortcutHit<A extends keyof CardShortcutValues = keyof CardShortcutValu
 type ShortcutActions = {
   [A in keyof CardShortcutValues]?: (e: Targeted<KeyboardEvent, HTMLElement>, shortcut: CardShortcutHit<A>) => unknown;
 };
+// a page's answer to a card shortcut as dispatchCardShortcut calls it: with the key's
+// event and the shortcut it matched, which is always of the answer's own action, as the
+// answer is the one that action names (actions[shortcut.action]). the checker cannot
+// follow that pairing through the union of the answers, so this is a method's type,
+// whose parameters it compares both ways
+type ShortcutCall = { call(event: KeyboardEvent, shortcut: CardShortcutHit): unknown }["call"];
 
 // two sent bubbles merging into one (sentMove): the earlier bubble and the later, the
 // panels it moves, where it stands, its timers, and the shifts it made
 interface SentMergeRun {
-  a: AnsweredPanel;
-  b: AnsweredPanel;
-  panels: AnsweredPanel[];
+  a: SentBubble;
+  b: SentBubble;
+  panels: SentBubble[];
   // the ground laid over the earlier bubble as it falls into the later (sentMerge)
   floor?: SentGlider;
   stage: string;
@@ -406,6 +414,12 @@ interface MagicView {
   widgetSync?: (magic: CardMagic | null | undefined) => void;
 }
 
+// a magic box's view as magicView hands it back: its moves, whether it is expanded and
+// the picture it shows alone, all set on it before it is returned (the view starts as a
+// literal without them, and the page guard finds it on its box from that moment)
+type MagicViewMade = MagicView & Required<Pick<MagicView, "clear" | "draw" | "widgetSync" | "pageScroller" | "want" |
+  "waiting" | "expand" | "solo" | "picture" | "big" | "alone">>;
+
 // a card the search found (/search's results, card_search.py): the card, its title,
 // lane and section, when it was made and last changed, and the message it matched in,
 // with the words around the match and where the matched words are in them
@@ -512,6 +526,11 @@ interface ResponseScrollRun extends ResponseScrollPress {
   frame: number;
   glide?: { at: number; path: (t: number) => number; runs: Animation[] } | null;
 }
+
+// a card as cardState reads it: a page's reading of it, or a copy of one with its state
+// taken off (state: null), so its state is worked out again from its flags (queueState,
+// ticketGreen)
+type StateCard = Omit<HostBox, "state"> & { state?: CardShownState | null };
 
 // a card's line in its empty typing box as kept (composeRead): the line shown and the
 // lines still to come, as places in COMPOSE_LINES
@@ -671,9 +690,12 @@ interface ColumnFall {
   lands?: number;
   touch?: number;
 }
+// a bubble's fall once the plan has worked out the moments it lands and touches,
+// as every fall of a plan has (sentColumnPlan's loop)
+type LandedFall = ColumnFall & { lands: number; touch: number };
 // a column's fall worked out once (sentColumnPlan)
 interface ColumnPlan {
-  falls: ColumnFall[];
+  falls: LandedFall[];
   L0: EdgeBox;
   L1: EdgeBox;
   W: number;
@@ -724,12 +746,13 @@ interface FlagSpec {
 type TurnBox = { id: string; replyKind?: string; answered?: PanelMessage[] | null };
 
 // what a card's flag stood at in the last reading that spoke of it (holdFlags): its three
-// flags and its state, the state taken away where an answer named a flag newer than it
+// flags and its state, as the reading's card carries them, which the onboarding's own
+// cards do not, and the state taken away where an answer named a flag newer than it
 interface FlagTruth {
-  docked: boolean;
-  parked: boolean;
-  done: boolean;
-  state: CardShownState | null;
+  docked: boolean | undefined;
+  parked: boolean | undefined;
+  done: boolean | undefined;
+  state: CardShownState | null | undefined;
 }
 // a tap on one of a card's flags this page stands behind until the board answers it
 // (flagHolds, setFlag): the card and the flag, the board's last word on it and the card
@@ -740,7 +763,9 @@ interface FlagHold {
   id: string;
   kind: string;
   truth: FlagTruth | null;
-  boxRef: HostBox | null;
+  // the reading's card the hold wrote into, which dropFlag gives the truth back to, a
+  // state taken away (null) included, for cardState to work out from the flags
+  boxRef: StateCard | null;
   sending: number;
   want?: boolean;
   owed?: boolean;

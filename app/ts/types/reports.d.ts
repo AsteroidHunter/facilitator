@@ -68,6 +68,20 @@ interface HistoryEvent extends HistoryFields {
   event: string;
   time: number;
 }
+// a bucket of the board's readings (pollSummary): a poll event for each 10 seconds that
+// counts the quick readings and keeps the longest, by the phone's clock and the server's
+interface PollBucket extends HistoryEvent {
+  count: number;
+  ms: number;
+  serverMs: number;
+}
+// a bucket of the observer's runs (observerSample): a phase event for each 20 seconds
+// that counts them and keeps the longest
+interface ObserverBucket extends HistoryEvent {
+  part: string;
+  count: number;
+  ms: number;
+}
 // an event as an incident carries it: at, in ms from the mark, in place of time
 interface IncidentEvent extends HistoryFields {
   event: string;

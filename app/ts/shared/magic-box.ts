@@ -55,7 +55,7 @@
   function place(card: MagicRect, fit: MagicFit, want?: MagicWant | null, side?: string) {
     const scale = fit.scale || 1;
     const leftward = side === "left";
-    const edge = ((leftward ? fit.left : fit.right) - fit.tx) / scale;   // the workspace's edge, on the stage
+    const edge = ((leftward ? fit.left! : fit.right) - fit.tx) / scale;   // the workspace's edge, on the stage
     const clear = (fit.clear || 0) / scale;
     const middle = card.top + card.height / 2;
     const near = leftward ? card.left : card.left + card.width;
@@ -77,10 +77,10 @@
   // MagicBox.fit
   function fitRoom(room: { width: number; height: number }, want?: MagicWant | null) {
     let { width, height } = room;
-    if (want && want.width > 0 && want.height > 0) {
+    if (want && want.width! > 0 && want.height > 0) {
       const head = Math.min(want.head || 0, height);
-      const s = Math.min(1, width / want.width, (height - head) / want.height);
-      width = want.width * s;
+      const s = Math.min(1, width / want.width!, (height - head) / want.height);
+      width = want.width! * s;
       height = want.height * s + head;
     } else if (want && want.height > 0) {
       height = Math.min(height, want.height);

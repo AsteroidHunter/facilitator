@@ -188,7 +188,7 @@ function downPage() {
 // navigation made it (a signal would make it a script's fetch, which the board
 // tells apart), so a request cut off here is left to settle on its own.
 async function openPage(request: Request) {
-  let timer = null;
+  let timer: number | null = null;
   const silence = new Promise<null>(resolve => { timer = setTimeout(resolve, FIRST_ANSWER_MS, null); });
   let answer;
   try {
@@ -196,7 +196,7 @@ async function openPage(request: Request) {
   } catch (error) {
     return downPage();
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer!);
   }
   if (answer === null) return downPage();
   return DOWN_STATUS.includes(answer.status) ? downPage() : answer;
@@ -356,7 +356,7 @@ function pushLogFlush() {
           signal: AbortSignal.timeout(PUSH_LOG_DEADLINE_MS),
         });
         if (!answer.ok) return;
-        await pushLogDrop(part.map(row => row.id));
+        await pushLogDrop(part.map(row => row.id!));
       }
     } catch (error) {
     } finally {

@@ -53,23 +53,23 @@ interface MacMagicMeasure {
   done: () => void;
 }
 // the Mac board's magic box (MB): the card and revision it shows, the last fetch asked,
-// the boxes the board knew were open, each card's fetch, each picture read and each
-// page's height at a width, a page being measured, its view and body, its move and its
-// line's fade, whether the pointer is over it, the moment Tab was last pressed, where
-// the keys were before it took them, its shade and its expand button, the focus a
-// press came from, the watch on its words' size, around its expanding (the focus it
-// goes back to, whether it was held, the shade's timer), and its scroller for
-// control+S
+// the boxes the board knew were open, each card's fetch, each picture read (null while it
+// is being read) and each page's height at a width, a page being measured, its view and
+// body, its move and its line's fade, whether the pointer is over it, the moment Tab was
+// last pressed, where the keys were before it took them, its shade and its expand
+// button, the focus a press came from, the watch on its words' size, around its
+// expanding (the focus it goes back to, whether it was held, the shade's timer), and its
+// scroller for control+S
 interface MacMagicBox extends RiseBox {
   id: string | null;
   rev: number;
   asked: number;
   known: Set<string> | null;
   bodies: Map<string, MacMagicFetch>;
-  pictures: Map<string, MagicPicture>;
+  pictures: Map<string, MagicPicture | null>;
   heights: Map<string, { w: number; h: number }>;
   measuring: MacMagicMeasure | null;
-  view?: MagicView;
+  view?: MagicViewMade;
   body?: HTMLElement;
   move?: Animation | null;
   lineFade?: Animation | null;
@@ -109,7 +109,7 @@ interface PipeBox extends RiseBox {
   side: string | null;
   came: KeysCame | null;
   top: number | null;
-  view?: MagicView;
+  view?: MagicViewMade;
   body?: HTMLElement;
   sized?: ResizeObserver;
   part?: PipePart;
@@ -176,10 +176,10 @@ interface FileNavParts {
   note: HTMLElement;
 }
 // one of the home page's seats (#magic1, #magic3 and the file navigator's): the parts
-// of whichever widget it holds now
+// of whichever widget it holds now, null once that widget has let the seat go
 interface HomeSeat extends HTMLElement {
   _sp?: SpotParts;
-  _p3?: PanelParts;
+  _p3?: PanelParts | null;
   _c3?: ChatParts | null;
   _filenav?: FileNavParts | null;
 }
@@ -216,7 +216,7 @@ interface FileNavKept {
 }
 // where the block caret is drawn (fieldCaret, ceCaret): its left and its baseline, the
 // font's size, its fallback ascent and descent, its capitals' height, the caret's width,
-// the scale across and the clip
+// the scale across and the clip, which every caret carries
 interface BlockCaret {
   x: number;
   base: number;
@@ -226,7 +226,7 @@ interface BlockCaret {
   capH?: number;
   width?: number | null;
   scaleX?: number;
-  clip?: { left: number; top: number; right: number; bottom: number };
+  clip: { left: number; top: number; right: number; bottom: number };
 }
 // a walk over a part's text nodes alone (NodeFilter.SHOW_TEXT): every node it gives is text
 interface TextWalker extends TreeWalker {
@@ -234,9 +234,16 @@ interface TextWalker extends TreeWalker {
   nextNode(): Text | null;
 }
 // a card of magic box 2's small copy of the board (miniEls): the parts it has of a
-// card's, with its title as title, where a card on the board keeps it as titleEl
+// card's, with its title as title, where a card on the board keeps it as titleEl, and
+// the box, the answer, the typing row with its editor and the row's fit it is always
+// built with (renderMiniCards)
 interface MiniCardParts extends Partial<CardParts> {
   title: HTMLElement;
+  box: HTMLElement;
+  reply: HTMLElement;
+  ta: CardTextarea;
+  field: ComposeField;
+  tick: RowTick;
 }
 // a function that keeps its own timer on itself, set inside its own body, where
 // typescript sees no property declared: the project note's (projNote) and the pane's
@@ -407,9 +414,9 @@ interface HostState {
 }
 
 // a card's parts as pipeTall reads them: the send square's parent, the row's compose, is
-// read for an element's size, where the dom names only a parent node, which a document or
-// a fragment would read as undefined
-type PipeCardParts = CardParts & { send: { readonly parentNode: ParentNode & Partial<Element> } };
+// read for an element's size, where the dom names only a parent node (null for a button
+// out of the page), which a document or a fragment would read as undefined
+type PipeCardParts = CardParts & { send: { readonly parentNode: (ParentNode & Partial<Pick<Element, "getBoundingClientRect">>) | null } };
 
 // a picture or a file picked into the quick chat's tray (c3Pick, c3Picks): its blob's
 // address, its name and kind, its size once read, its thumbnail, and whether a send took it
@@ -649,3 +656,9 @@ interface BoardSizing extends ResizeStart {
 // a field the block caret follows (the fat caret's trackable): a textarea, a text input
 // or an editable element, read for a field's caret and words where it is one
 type CaretField = HTMLElement & Partial<Pick<HTMLInputElement, "selectionStart" | "selectionEnd" | "value" | "type">>;
+
+// a card's id as the page holds the one it shows (selectedId, magic box 2's miniId):
+// every string, written string & {}, which typescript does not take for one that may be
+// empty, so selectedId && els[selectedId] reads as the card's parts or null. a card's id
+// is never empty (the phone's PhoneCardId)
+type BoardCardId = string & {};

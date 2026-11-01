@@ -132,7 +132,7 @@
     catch (err) { return null; }
   }
   const record: (value: unknown) => unknown = value => value && typeof value === "object" && !Array.isArray(value);
-  const successful: (value: ReadingMarks | null | undefined) => unknown = value => record(value) && !value.error && value.ok !== false && value.success !== false;
+  const successful: (value: ReadingMarks | null | undefined) => unknown = value => record(value) && !value!.error && value!.ok !== false && value!.success !== false;
   function tokenAnswer(answer: TokensDaily & ReadingMarks) {
     return successful(answer) && Array.isArray(answer.days) && answer.days.every(day =>
       record(day) && typeof day.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day.date) &&
@@ -415,7 +415,7 @@
       const top = Number(((Math.floor(max / half + 1e-9) + 1) * half).toPrecision(12));
       const count = Math.floor(top / step + 1e-9) + 1;
       if (count < 3 || count > 5) continue;
-      if (!best || top < best.top || (top === best.top && Math.abs(count - 4) < Math.abs(best.count - 4)))
+      if (!best || top < best.top || (top === best.top && Math.abs(count - 4) < Math.abs(best.count! - 4)))
         best = { top, step, count };
     }
     if (!best) {
@@ -424,7 +424,7 @@
       best = { top: (Math.floor(max / half + 1e-9) + 1) * half, step: 1 };
       best.count = Math.floor(best.top) + 1;
     }
-    const ticks = Array.from({ length: best.count }, (_, i) => Number((i * best.step).toPrecision(12)));
+    const ticks = Array.from({ length: best.count! }, (_, i) => Number((i * best.step).toPrecision(12)));
     return { top: best.top, step: best.step, ticks };
   }
   // ---- the days a line shows -----------------------------------------------
@@ -682,7 +682,7 @@
     el.innerHTML = viewHtml("", "", 0) + foot + TIP;
     const view = el.querySelector && el.querySelector(".tk-view");
     const h = view && view.clientHeight;
-    return h > 0 ? h : VIEW_H;
+    return h! > 0 ? h : VIEW_H;
   }
   // where a chart's view stands: at its latest end, or a place scrolled back to
   const latest = () => ({ end: true, left: 0 });
@@ -709,7 +709,7 @@
     // reader's, that echo took the view off its latest end, and the last
     // month's name stood cut under the fade. only a move away from where the
     // view was put is the reader's
-    let put = box.scrollLeft;
+    let put: number | null = box.scrollLeft;
     box.addEventListener("scroll", () => {
       if (put !== null && box.scrollLeft === put) { put = null; mark(); return; }
       put = null;
@@ -838,8 +838,8 @@
     if (at < box.left - 4 || at > box.left + box.w + 4) return unhover(el);
     const p = points[Math.max(0, Math.min(points.length - 1,
       Math.round((at - box.left) / box.w * (points.length - 1))))];
-    const guide = svg.querySelector(".tk-guide");
-    const dot = svg.querySelector(".tk-dot:not(.avg)"), mean = svg.querySelector(".tk-dot.avg");
+    const guide = svg.querySelector(".tk-guide")!;
+    const dot = svg.querySelector(".tk-dot:not(.avg)")!, mean = svg.querySelector(".tk-dot.avg")!;
     guide.setAttribute("x1", p.x); guide.setAttribute("x2", p.x); guide.setAttribute("visibility", "visible");
     mean.setAttribute("cx", p.x); mean.setAttribute("cy", p.ya); mean.setAttribute("visibility", p.gap ? "hidden" : "visible");
     dot.setAttribute("cx", p.x); dot.setAttribute("cy", p.y); dot.setAttribute("visibility", "visible");
@@ -919,7 +919,7 @@
   // only with 4 or more days outside it, so no dot is a median of a day or
   // two, and a bin wholly in a gap has none. The 7-day blocks themselves are
   // kept for the ticks
-  function spreadOf(S: TokenSeries) {
+  function spreadOf(S: TokenSeries): SpreadSeries {
     const { vals, gap } = S;
     const pct: (list: number[]) => TokenSpread = list => { const s = [...list].sort((a, b) => a - b); return { lo: quantile(s, LO_Q), mid: quantile(s, 0.5), hi: quantile(s, HI_Q) }; };
     S.band = vals.map((_, i) => {
@@ -938,17 +938,17 @@
         S.bins.unshift({ a, b: end - 1, u0: use[0], u1: use[use.length - 1], at: (use[0] + use[use.length - 1]) / 2,
                          ...pct(use.map(k => vals[k])) });
     }
-    return S;
+    return S as SpreadSeries;
   }
   // the highest count drawn at each day or bin, as [day, count]: the day and
   // its 7-day average, the band's top and the 7-day average over it, or a
   // bin's top
-  function highsOf(S: TokenSeries, c: string) {
+  function highsOf(S: SpreadSeries, c: string) {
     if (c === "dots") return S.bins.map(b => [b.at, b.hi]);
     return S.vals.map((v, i) => [i, Math.max(c === "daily" ? v : S.band[i].hi, S.avg[i])]);
   }
   // the highest value a content draws, for its axis
-  function peakOf(S: TokenSeries, c: string) {
+  function peakOf(S: SpreadSeries, c: string) {
     if (c === "daily") return Math.max(0, ...S.vals);
     if (c === "band") return Math.max(0, ...S.band.map(b => b.hi), ...S.avg);
     return Math.max(0, ...S.bins.map(b => b.hi));
@@ -958,10 +958,10 @@
   const shortDate: (date: string) => string = date => { const p = parts(date); return `${MONTHS[p.m - 1]} ${p.d}`; };
   // two days, short: "Oct 6 to 12", or "Sep 29 to Oct 5" across a month
   const shortRange = (a: string, b: string) => (parts(a).m === parts(b).m ? `${shortDate(a)} to ${parts(b).d}` : `${shortDate(a)} to ${shortDate(b)}`);
-  const spanWords: (S: { first: string | null; last: string | null }) => string = S => `${longDate(S.first)} to ${longDate(S.last)}, ${parts(S.last).y}`;
+  const spanWords: (S: { first: string | null; last: string | null }) => string = S => `${longDate(S.first!)} to ${longDate(S.last!)}, ${parts(S.last!).y}`;
   // the content's own high point, for a note: the busiest day, the highest
   // 7-day average, the bin with the highest median
-  function highOf(S: TokenSeries, c: string) {
+  function highOf(S: SpreadSeries, c: string) {
     if (c === "daily") { const i = S.vals.indexOf(Math.max(...S.vals)); return { i, v: S.vals[i], words: ["Busiest day", `${compact(S.vals[i])} on ${shortDate(S.shown[i].date)}`] }; }
     if (c === "band") { const i = S.avg.indexOf(Math.max(...S.avg)); return { i, v: S.avg[i], words: ["Highest 7-day average", `${compact(S.avg[i])} on ${shortDate(S.shown[i].date)}`] }; }
     if (!S.bins.length) return { i: 0, v: 0, words: ["", ""] };
@@ -1200,7 +1200,7 @@
         ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, 400);
         this.head(L, R);
         const h = yearHeat(days, L + 44, R, 5, heatStep(108, 336, 5)), top = heatTop(h, 108, 336);
-        put(`${longDate(h.first)} to ${longDate(h.last)}, ${parts(h.last).y}`, L, 101, SUB, F(400, 17));
+        put(`${longDate(h.first!)} to ${longDate(h.last!)}, ${parts(h.last!).y}`, L, 101, SUB, F(400, 17));
         for (const mo of h.months) put(mo.label, h.left + mo.col * h.step, top - 12, SUB, F(400, 14));
         for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]] as [number, string][]) put(name, L, top + row * h.step + h.cell / 2 + 5, SUB, F(400, 14));
         for (const c of h.cells) { ctx.fillStyle = c.fill; ctx.beginPath(); ctx.roundRect(h.left + c.col * h.step, top + c.row * h.step, h.cell, h.cell, 4); ctx.fill(); }
@@ -1272,7 +1272,7 @@
         // the install label stands right of its line, or, where that would
         // pass the plot's right edge (a board first started not long ago),
         // left of it
-        const markW = S.install >= 0 ? Math.max(widthOf(INSTALLED, F(500, 12.5)), widthOf(shortDate(S.last) + ", 2026", F(400, 12, MONO))) : 0;
+        const markW = S.install >= 0 ? Math.max(widthOf(INSTALLED, F(500, 12.5)), widthOf(shortDate(S.last!) + ", 2026", F(400, 12, MONO))) : 0;
         const markRight = instX + 11 + markW <= R;
         const clearOfMark: (lx: number) => boolean = lx => (markRight ? lx > instX + 150 || lx + lw < instX - 4 : lx > instX + 4 || lx + lw < instX - 11 - markW);
         const fits = (lx: number, axisTop: number) => reach(lx) / axisTop < 1 - need / (base - top) && clearOfMark(lx);
@@ -1311,7 +1311,7 @@
           ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, floor); ctx.stroke(); ctx.restore();
           const tx = markRight ? x + 7 : x - 7, align = markRight ? "left" : "right";
           haloed(INSTALLED, tx, top + 12, INK, F(500, 12.5), align);
-          haloed(shortDate(S.shown[S.install].date) + ", " + parts(S.last).y, tx, top + 28, SUB, F(400, 12, MONO), align);
+          haloed(shortDate(S.shown[S.install].date) + ", " + parts(S.last!).y, tx, top + 28, SUB, F(400, 12, MONO), align);
         }
         this.draw(S, c, g);
         // names: counts up the left, months along the floor, the axis up the side
@@ -1325,14 +1325,14 @@
         rows.forEach(([key, words], k) => { const y = ly + 17 + k * 22; key(lx + 12, y); put(words, lx + 46, y + 4.5, INK, lf); });
         // the foot
         total(S.total, L, 564, 16);
-        put(`${S.n} days, ${shortDate(S.first)} to ${shortDate(S.last)}, ${parts(S.last).y}`, R, 564, SUB, F(400, 13, MONO), "right");
+        put(`${S.n} days, ${shortDate(S.first!)} to ${shortDate(S.last!)}, ${parts(S.last!).y}`, R, 564, SUB, F(400, 13, MONO), "right");
       },
       heat(days) {
         const W = 1200, L = 36, R = 1164;
         ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, 400);
         this.head(L, R);
         const h = yearHeat(days, L + 40, R, 3, heatStep(98, 326, 3)), top = heatTop(h, 98, 326);
-        put(`${shortDate(h.first)} to ${shortDate(h.last)}, ${parts(h.last).y}`, L, 87, SUB, F(400, 13.5, MONO));
+        put(`${shortDate(h.first!)} to ${shortDate(h.last!)}, ${parts(h.last!).y}`, L, 87, SUB, F(400, 13.5, MONO));
         for (const mo of h.months) put(mo.label, h.left + mo.col * h.step, top - 10, SUB, F(400, 13, MONO));
         for (const [row, name] of [[1, "Mon"], [3, "Wed"], [5, "Fri"]] as [number, string][]) put(name, L, top + row * h.step + h.cell / 2 + 4.5, SUB, F(400, 13, MONO));
         for (const c of h.cells) { ctx.fillStyle = c.fill; ctx.beginPath(); ctx.roundRect(h.left + c.col * h.step, top + c.row * h.step, h.cell, h.cell, 1.5); ctx.fill(); }
@@ -1439,7 +1439,7 @@
         const plan: (axisTop: number) => PosterPlan = axisTop => {
           const g: PosterFrame = { xAt, yAt: v => base - v / axisTop * (base - top), top, base }, hx = xAt(hi.i), tops = this.tops(S, c, g);
           const box = ([side, ny]: number[]) => (side === 2
-            ? { x0: tagBox.x < hx ? tagBox.x - 10 - nw : tagBox.x + 10, x1: tagBox.x < hx ? tagBox.x - 10 : tagBox.x + 10 + nw, y0: ny - 15, y1: ny + 27 }
+            ? { x0: tagBox!.x < hx ? tagBox!.x - 10 - nw : tagBox!.x + 10, x1: tagBox!.x < hx ? tagBox!.x - 10 : tagBox!.x + 10 + nw, y0: ny - 15, y1: ny + 27 }
             : { x0: side < 0 ? hx - 14 - nw : hx + 14, x1: side < 0 ? hx - 14 : hx + 14 + nw, y0: ny - 15, y1: ny + 27 });
           const inside: (b: NoteBox) => boolean = b => b.x0 >= x0 && b.x1 <= x1;
           // clear of the tag, and of its line down to the floor
@@ -1491,16 +1491,16 @@
           const ax = g.xAt(near), ay = base - 4;
           ctx.fillStyle = INK; ctx.fillRect(Math.round(ax), base - 64, 1, 58);
           ctx.beginPath(); ctx.arc(ax + 0.5, ay, 3, 0, 7); ctx.fill();
-          const end = S.shown[12].date, words = parts(end).m === parts(S.first).m ? parts(end).d : shortDate(end);
-          put(`${shortDate(S.first)} to ${words}`, ax - 6, base - 88, INK, F(600, 14));
+          const end = S.shown[12].date, words = parts(end).m === parts(S.first!).m ? parts(end).d : shortDate(end);
+          put(`${shortDate(S.first!)} to ${words}`, ax - 6, base - 88, INK, F(600, 14));
           put("under 500K a day", ax - 6, base - 70, SUB, F(400, 14));
         }
         // the high point and its note, in the place planned above, with a leader down to it
         if (!noted) return;
-        const [side, ny] = p.spot, hx = p.hx, hy = g.yAt(hi.v);
+        const [side, ny] = p.spot!, hx = p.hx, hy = g.yAt(hi.v);
         ctx.fillStyle = INK;
         // a note across the tag's line reaches over to the point, then up or down to it
-        const across = side === 2, b = p.box(p.spot), left = b.x1 <= hx;
+        const across = side === 2, b = p.box(p.spot!), left = b.x1 <= hx;
         if (across) {
           const near = left ? b.x1 + 4 : b.x0 - 4;
           ctx.fillRect(Math.min(near, hx), ny - 0.5, Math.abs(hx - near), 1);
@@ -1551,7 +1551,7 @@
     try {
       const size = 160, c = document.createElement("canvas");
       c.width = c.height = size;
-      const g = c.getContext("2d");
+      const g = c.getContext("2d")!;
       g.drawImage(img, 0, 0, size, size);
       const px = g.getImageData(0, 0, size, size).data;
       let x0 = size, y0 = size, x1 = -1, y1 = -1;
@@ -1602,7 +1602,7 @@
     const canvas = doc.createElement("canvas");
     canvas.width = width * PIC_SCALE;
     canvas.height = height * PIC_SCALE;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d")!;
     ctx.scale(PIC_SCALE, PIC_SCALE);
     paintLook(ctx, kind, pick, days, installed, look, logo, calm);
     return canvas;
@@ -1735,17 +1735,17 @@
       bag = DICE[kind].map((_, p) => p).filter(p => p !== now);
       for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
     }
-    const pick = bag.shift();
+    const pick = bag.shift()!;
     bags[kind] = bag;
     return pick;
   }
   // Share: the system's share sheet where the browser can hand it the file,
   // else the picture onto the clipboard. shared, closed (the sheet put away
   // unsent), copied or failed
-  async function sharePicture(win: Window, blob: Blob, name: string) {
+  async function sharePicture(win: Window | null, blob: Blob, name: string) {
     const file = shareable(win, blob, name);
     if (file) {
-      try { await win.navigator.share({ files: [file], title: PIC_TITLE }); return "shared"; }
+      try { await win!.navigator.share({ files: [file], title: PIC_TITLE }); return "shared"; }
       catch (err) { if (err && err.name === "AbortError") return "closed"; }
     }
     const clip = win && win.navigator && win.navigator.clipboard;
@@ -1842,7 +1842,7 @@
     const entry = (b: Blob, n: string | null | undefined): ShotEntry => { const url = URL.createObjectURL(b); urls.push(url); return { blob: b, url, name: n }; };
     made.set(slot(kind, 0), entry(blob, saved ? name : null));
     let at = { kind, pick: 0 };
-    const current = () => made.get(slot(at.kind, at.pick));
+    const current = () => made.get(slot(at.kind, at.pick))!;
     const back = doc.activeElement;
     const say: (words: string) => void = words => { note.textContent = words; };
     const hold: (e: Targeted<FocusEvent, Node>) => void = e => { if (shown && !box.contains(e.target)) box.focus({ preventScroll: true }); };
@@ -1859,8 +1859,8 @@
     const win = doc.defaultView;
     const moves = !!win && typeof win.getComputedStyle === "function" && typeof frame.animate === "function";
     const still = () => !!(win && typeof win.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    const tall: (node: Element) => number = node => parseFloat(win.getComputedStyle(node).height) || 0;
-    const strength: (node: Element) => number = node => { const o = parseFloat(win.getComputedStyle(node).opacity); return Number.isFinite(o) ? o : 1; };
+    const tall: (node: Element) => number = node => parseFloat(win!.getComputedStyle(node).height) || 0;
+    const strength: (node: Element) => number = node => { const o = parseFloat(win!.getComputedStyle(node).opacity); return Number.isFinite(o) ? o : 1; };
     let grow: MsAnimation | null = null, growTo = 0, growMs = 0;
     // the frame eased from the height it was drawn at (from) to the picture
     // now in it, the box around it following, so the head and the row move
@@ -1870,8 +1870,8 @@
     // on its way to that height goes on. answers the share of the whole time
     function resize(from: number) {
       const to = tall(pic), going = grow && grow.playState === "running";
-      if (going && Math.abs(to - growTo) < 0.5) return Math.max(0.4, (growMs - (grow.currentTime || 0)) / SHOT_GLIDE_MS);
-      const part = going ? Math.min(1, Math.max(0.4, (grow.currentTime || 0) / SHOT_GLIDE_MS)) : 1;
+      if (going && Math.abs(to - growTo) < 0.5) return Math.max(0.4, (growMs - (grow!.currentTime || 0)) / SHOT_GLIDE_MS);
+      const part = going ? Math.min(1, Math.max(0.4, (grow!.currentTime || 0) / SHOT_GLIDE_MS)) : 1;
       if (grow) grow.cancel();
       grow = null;
       if (still() || Math.abs(to - from) < 0.5) return part;
@@ -1963,7 +1963,7 @@
       veil.setAttribute("aria-hidden", "true");
       doc.removeEventListener("focusin", hold);
       if (back && back.isConnected && typeof back.focus === "function") back.focus({ preventScroll: true });
-      else if (box.contains(doc.activeElement)) doc.activeElement.blur();
+      else if (box.contains(doc.activeElement)) doc.activeElement!.blur();
       later(() => { veil.remove(); for (const url of urls) URL.revokeObjectURL(url); }, SHOT_FADE);
     }
     // the pill shows the other chart in its first look (DICE); whichever was
@@ -1979,7 +1979,7 @@
       // pressed again while the chart's own picture is still fading out, the
       // switch turns round to that look rather than its first one
       const leaving = [...frame.children].find(n => n !== pic && n.classList.contains("going") && (n.dataset.slot || "").startsWith(key + ":"));
-      const p = leaving ? Number(leaving.dataset.slot.slice(key.length + 1)) : 0;
+      const p = leaving ? Number(leaving.dataset.slot!.slice(key.length + 1)) : 0;
       pictureOf(key, p).then(e => (e && ours() ? drawn(key, p, e) : null))
         .then(node => { if (node && ours()) show(key, p, node); })
         .catch(() => { if (ours()) { say(SHOT_WORDS.draw); seat(at.kind); } });
@@ -2106,7 +2106,7 @@
   // one rectangle: a heading and the pill on top, the chart under them. load
   // answers the route's reading; the default asks the board for it
   function readView(store: Storage | BoardSettingsStore | null | undefined) {
-    try { const v = store && store.getItem(VIEW_KEY); return VIEWS.some(([k]) => k === v) ? v : "line"; }
+    try { const v = store && store.getItem(VIEW_KEY); return VIEWS.some(([k]) => k === v) ? v! : "line"; }
     catch (err) { return "line"; }
   }
   function panel(root: HTMLElement, opts: TokenPanelOptions = {}): TokenPanel {
@@ -2259,7 +2259,7 @@
       saving = true;
       if (doneTimer != null) { cancel(doneTimer); doneTimer = null; }
       mark("busy");
-      const began = clock(), kind = view, days = data.days, installed = data.installed;
+      const began = clock(), kind = view, days = data!.days, installed = data!.installed;
       const make = (k: string, pick: number) => picture({ doc, kind: k, pick, days, installed, look: lookOf(box) });
       return Promise.resolve().then(profile).catch<null>(() => null).then(name => { first = name || null; })
         .then(() => make(kind, 0))
@@ -2280,7 +2280,7 @@
           } else mark("idle");
           if (shot) shot.close();
           shot = overlay(doc, { blob, name, kind, saved: outcome === "downloaded", make, keep,
-                                share: (b, n) => share(b, n || nextName()), later, cancel, random: opts.random });
+                                share: (b, n) => share(b, n || nextName()), later, cancel, random: opts.random } as ShotOptions);
         });
     }
     save.addEventListener("click", download);
@@ -2415,7 +2415,7 @@
         }
         drawn = { labels: rows.map(r => r.label), rows: parts };
       } else rows.forEach(({ used }, i) => {
-        const part = drawn.rows[i];
+        const part = drawn!.rows[i];
         if (part.pct.textContent === used + "%") return;
         part.fill.style.width = used + "%";
         part.pct.textContent = used + "%";
@@ -2433,7 +2433,7 @@
       if (answer.refreshing && data && !Number.isFinite(answer.fetched)) return;
       data = answer;
       at = Number.isFinite(answer.fetched) && Number.isFinite(answer.now)
-        ? clock() - Math.max(0, answer.now - answer.fetched) * 1000 : clock();
+        ? clock() - Math.max(0, answer.now - answer.fetched!) * 1000 : clock();
       keepCache(store, LIMITS_KEY, { at, answer });
       draw();
     }

@@ -33,8 +33,8 @@
 
   function attachmentInfo(name: unknown) {
     const ext = /\.([a-z0-9]+)$/i.exec(String(name))?.[1].toLowerCase();
-    const info = Object.hasOwn(ATTACHMENT_TYPES, ext) ? ATTACHMENT_TYPES[ext] : null;
-    return info ? { ext, kind: info[0], type: info[1] } : null;
+    const info = Object.hasOwn(ATTACHMENT_TYPES, ext) ? ATTACHMENT_TYPES[ext!] : null;
+    return info ? { ext, kind: info[0], type: info[1] } as AttachmentInfo : null;
   }
 
   function attachmentFile(file: { name?: string; type?: string; size: number }) {
@@ -42,7 +42,7 @@
     let info = attachmentInfo(name);
     // Clipboard files sometimes have a MIME type but no extension.
     if (!info && !/\.[^.]+$/.test(name)) {
-      const type = ({ "audio/x-wav": "audio/wav", "audio/x-m4a": "audio/mp4" } as Record<string, string>)[file.type] || file.type;
+      const type = ({ "audio/x-wav": "audio/wav", "audio/x-m4a": "audio/mp4" } as Record<string, string>)[file.type!] || file.type;
       const ext = Object.keys(ATTACHMENT_TYPES).find(ext => ATTACHMENT_TYPES[ext][1] === type);
       if (ext) { name += "." + ext; info = attachmentInfo(name); }
     }
@@ -107,8 +107,8 @@
     const target = safeImageTarget(raw);
     if (!target) return escapeHTML(raw);
     let name;
-    try { name = decodeURIComponent(target.split(/[?#]/)[0].split("/").pop()); }
-    catch (_) { name = target.split(/[?#]/)[0].split("/").pop(); }
+    try { name = decodeURIComponent(target.split(/[?#]/)[0].split("/").pop()!); }
+    catch (_) { name = target.split(/[?#]/)[0].split("/").pop()!; }
     const info = attachmentInfo(name);
     const href = escapeAttribute(target);
     if (info?.kind === "image" || (!info && imageSyntax)) return '<img class="shot" src="' + href + '" alt="' + escapeAttribute(alt) + '">';
@@ -151,7 +151,7 @@
     for (let i = 0; i < text.length; i++) {
       if (escaped[i]) continue;
       if (text[i] === "(") stack.push(i);
-      else if (text[i] === ")" && stack.length) parenClose[stack.pop()] = i;
+      else if (text[i] === ")" && stack.length) parenClose[stack.pop()!] = i;
     }
     return { escaped, nextBracket, parenClose };
   }
@@ -444,7 +444,7 @@
   // connection has no navigator.clipboard, and a refusal rejects): the block's
   // text is selected where it stands and copied, then the selection is dropped.
   function copySelected(code: Element) {
-    const selection = globalThis.getSelection();
+    const selection = globalThis.getSelection()!;
     const range = document.createRange();
     range.selectNodeContents(code);
     selection.removeAllRanges();
@@ -458,7 +458,7 @@
   // A press on a block's copy button puts the block's text on the clipboard and
   // shows a tick for a moment where the icon was.
   function copyCodeBlock(button: Element) {
-    const code = button.parentElement.querySelector("code");
+    const code = button.parentElement!.querySelector("code");
     const shown = () => {
       button.innerHTML = COPIED_ICON;
       setTimeout(() => { button.innerHTML = COPY_ICON; }, 1200);
@@ -493,7 +493,7 @@
   }
 
   function renderList(lines: string[], start: number, depth: number) {
-    const first = listStart(lines[start]);
+    const first = listStart(lines[start])!;
     const tag = first.ordered ? "ol" : "ul";
     let attrs = first.ordered && first.start !== 1 ? ' start="' + first.start + '"' : "";
     const items = [];

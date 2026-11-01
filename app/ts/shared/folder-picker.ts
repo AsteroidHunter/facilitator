@@ -119,7 +119,7 @@
     declare kind: "panel" | "drop";
     declare chooseFn: PickerChoose | null;
     declare ask: (url: string, init?: RequestInit) => Promise<PickerAnswer>;
-    declare store: Storage | BoardSettingsStore | null;
+    declare store: Storage | BoardSettingsStore | null | undefined;
     declare now: () => number;
     declare view: string;
     declare machines: PickerMachine[];
@@ -265,13 +265,13 @@
     // Back is up one folder and Forward back down the same way, as the mocks do
     up(){
       const L = this.at;
-      if (this.off || !L.parent) return null;
-      this.fwd.push(L.path);
-      return this.go(L.parent, { keepFwd: true, base: this.base === L.path ? L.parent : undefined });
+      if (this.off || !L!.parent) return null;
+      this.fwd.push(L!.path);
+      return this.go(L!.parent, { keepFwd: true, base: this.base === L!.path ? L!.parent : undefined });
     }
     async forward(){
       if (this.off || !this.fwd.length) return false;
-      const ok = await this.go(this.fwd.pop(), { keepFwd: true });
+      const ok = await this.go(this.fwd.pop()!, { keepFwd: true });
       if (!ok) this.fwd = [];
       return ok;
     }
@@ -312,7 +312,7 @@
     }
     openRow(i: number){
       const r = this.rows().filter(x => !x.draft)[i];
-      return r && !this.off ? this.go(r.path) : null;
+      return r && !this.off ? this.go(r.path!) : null;
     }
 
     // the folders of the folder on show, with a new one being named among them
@@ -339,11 +339,11 @@
     // the name; Escape drops it and nothing is made
     newFolder(){
       const L = this.at;
-      if (this.off || L.unreadable || this.naming) return false;
-      const taken = new Set(L.dirs.map(d => d.name.toLowerCase()));
+      if (this.off || L!.unreadable || this.naming) return false;
+      const taken = new Set(L!.dirs.map(d => d.name.toLowerCase()));
       let name = "untitled folder", i = 2;
       while (taken.has(name)) name = "untitled folder " + i++;
-      this.naming = { name, at: L.path, value: name, sending: false, focused: false };
+      this.naming = { name, at: L!.path, value: name, sending: false, focused: false };
       this.menu = null; this.note = ""; this.hot = -1; this.edit = false; this.typed = null;
       this.changed();
       return true;
@@ -380,7 +380,7 @@
     async choose(){
       const L = this.at;
       if (this.off || (this.naming && this.naming.sending)) return null;
-      const folder = { machine: this.machineId, path: L.path, name: L.name, short: L.short };
+      const folder = { machine: this.machineId, path: L!.path, name: L!.name, short: L!.short };
       if (!this.chooseFn) return folder;
       this.busy = true; this.note = "";
       this.changed();
@@ -449,7 +449,7 @@
     }
     nameField(){
       const n = this.naming;
-      return '<input class="fp-rn" data-f="name" value="' + esc(n.value) + '" aria-label="The new folder\'s name" spellcheck="false" autocomplete="off" autocapitalize="off">';
+      return '<input class="fp-rn" data-f="name" value="' + esc(n!.value) + '" aria-label="The new folder\'s name" spellcheck="false" autocomplete="off" autocapitalize="off">';
     }
     machineRow(m: PickerMachine, cls: string){
       const on = this.place === m.id ? " fp-on" : "", off = m.online === false ? " fp-off" : "";
@@ -478,7 +478,7 @@
       }
       const view = this.view;
       let h = '<div class="fp-tb">' +
-        this.ib("up", "Back", "Back (Left)", "left", off || !L.parent) + this.ib("fwd", "Forward", "Forward", "right", off || !this.fwd.length) +
+        this.ib("up", "Back", "Back (Left)", "left", off || !L!.parent) + this.ib("fwd", "Forward", "Forward", "right", off || !this.fwd.length) +
         '<div class="fp-view" role="group" aria-label="View" data-on="' + view + '"><span class="fp-thumb"></span>' +
           '<button type="button" class="fp-vs' + (view === "list" ? " fp-on" : "") + '" data-a="view" data-v="list" aria-label="as a list" data-tip="List View" aria-pressed="' + (view === "list") + '">' + mark("list") + "</button>" +
           '<button type="button" class="fp-vs' + (view === "columns" ? " fp-on" : "") + '" data-a="view" data-v="columns" aria-label="as columns" data-tip="Column View" aria-pressed="' + (view === "columns") + '">' + mark("columns") + "</button></div>" +
@@ -519,14 +519,14 @@
       let h = '<div class="fp-lh"><span class="fp-c-n">Name</span><span class="fp-c-d">Modified</span><span class="fp-c-c">Items</span><span class="fp-c-x"></span></div>';
       h += '<div class="fp-ls' + (this.fresh ? " fp-fresh" : "") + '">';
       const rows = this.rows();
-      if (!rows.length) h += '<div class="fp-empty">No folders inside ' + esc(L.name) + "</div>";
+      if (!rows.length) h += '<div class="fp-empty">No folders inside ' + esc(L!.name) + "</div>";
       let i = 0;
       for (const r of rows){
         if (r.draft){
           h += '<div class="fp-fr fp-sel">' + mark("folder", "fp-fi") + this.nameField() + '<span class="fp-dt"></span><span class="fp-ct"></span>' + mark("right", "fp-cx") + "</div>";
           continue;
         }
-        h += '<button type="button" class="fp-fr' + (i === this.hot ? " fp-hot" : "") + '" data-a="goto"' + this.target(r.path) + ">" + mark("folder", "fp-fi") +
+        h += '<button type="button" class="fp-fr' + (i === this.hot ? " fp-hot" : "") + '" data-a="goto"' + this.target(r.path!) + ">" + mark("folder", "fp-fi") +
           '<span class="fp-nm">' + esc(r.name) + '</span><span class="fp-dt">' + when(r.modified, now) + '</span><span class="fp-ct">' + itemsText(r) + "</span>" +
           mark("right", "fp-cx") + "</button>";
         i++;
@@ -550,7 +550,7 @@
           for (const r of rows){
             if (r.draft){ h += '<div class="fp-fr fp-sel">' + mark("folder", "fp-fi") + this.nameField() + "</div>"; continue; }
             const cls = r.path === c.pick ? (k === cols.length - 2 ? " fp-cur" : " fp-path") : last && i === this.hot ? " fp-hot" : "";
-            h += '<button type="button" class="fp-fr' + cls + '" data-a="goto"' + this.target(r.path) + ">" + mark("folder", "fp-fi") +
+            h += '<button type="button" class="fp-fr' + cls + '" data-a="goto"' + this.target(r.path!) + ">" + mark("folder", "fp-fi") +
               '<span class="fp-nm">' + esc(r.name) + "</span>" + (r.items === 0 ? "" : mark("right", "fp-cx")) + "</button>";
             if (last) i++;
           }
@@ -560,7 +560,7 @@
       h += "</div>";
       // the path bar along the well's foot: home, then the folders down to the
       // one on show, as the pop-up names them
-      const trail = this.at.trail || [];
+      const trail = this.at!.trail || [];
       h += '<div class="fp-pathbar"><div class="fp-crumbs">' +
         trail.map((t, i) => (i ? '<span class="fp-csep">›</span>' : "") + '<button type="button" class="fp-crumb' + (i === trail.length - 1 ? " fp-last" : "") + '" data-a="goto"' +
           this.target(t.path) + ">" + (m && t.path === m.home ? mark("home") : "") + esc(t.name) + "</button>").join("") + "</div></div>";
@@ -576,7 +576,7 @@
       h += '<div class="fp-mh">' + this.machines.map(x => '<button type="button" class="fp-mt' + (x.id === this.machineId ? " fp-on" : "") +
         (x.online === false ? " fp-off" : "") + '" data-a="place" data-p="' + esc(x.id) + '" title="' + esc(x.online === false ? x.name + " is offline" : x.name) + '">' +
         (x.id === "this" ? "" : '<span class="fp-dot' + (x.online === false ? " fp-off" : "") + '"></span>') + "<span>" + esc(x.name) + "</span></button>").join("") + "</div>";
-      const upMark = this.ib("up", "Up one folder", "Parent Folder", "up", off || !L.parent);
+      const upMark = this.ib("up", "Up one folder", "Parent Folder", "up", off || !L!.parent);
       if (this.edit && L){
         h += '<div class="fp-nav">' + upMark + '<input class="fp-fld' + (this.typed != null && this.note ? " fp-bad" : "") + '" data-f="path" value="' +
           esc(this.typed != null ? this.typed : L.short) + '" placeholder="Type or paste a path" aria-label="A path to go to" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="go">' +
@@ -595,13 +595,13 @@
       if (stop !== null) h += stop;
       else {
         const rows = this.rows();
-        if (!rows.length) h += '<div class="fp-empty">No folders inside ' + esc(L.name) + "</div>";
+        if (!rows.length) h += '<div class="fp-empty">No folders inside ' + esc(L!.name) + "</div>";
         let i = 0;
         for (const r of rows){
           const meta = '<span class="fp-tmeta"><span class="fp-tage">' + (r.draft ? "" : count(r)) + '</span><span class="fp-teng">' +
             (r.draft ? "" : whenShort(r.modified, now)) + "</span></span>";
           if (r.draft){ h += '<div class="fp-trow">' + mark("folder", "fp-fi") + this.nameField() + meta + "</div>"; continue; }
-          h += '<button type="button" class="fp-trow' + (i === this.hot ? " fp-hot" : "") + '" data-a="goto"' + this.target(r.path) + ">" +
+          h += '<button type="button" class="fp-trow' + (i === this.hot ? " fp-hot" : "") + '" data-a="goto"' + this.target(r.path!) + ">" +
             mark("folder", "fp-fi") + '<span class="fp-ttl">' + esc(r.name) + "</span>" + meta + "</button>";
           i++;
         }
@@ -624,7 +624,7 @@
 
   function shown(el: Element | null | undefined){
     if (!el || !el.isConnected || el === doc.body || el === doc.documentElement) return false;
-    const view = el.ownerDocument.defaultView;
+    const view = el.ownerDocument.defaultView!;
     return el.getClientRects().length > 0 && view.getComputedStyle(el).visibility !== "hidden" && !el.closest("[inert]");
   }
 
@@ -635,7 +635,7 @@
   function open(opts: FolderPickerOptions = {}){
     if (live) return live.promise;
     const picker = new Picker(opts);
-    let resolve: (folder: ChosenFolder | null) => void;
+    let resolve!: (folder: ChosenFolder | null) => void;
     const promise = new Promise<ChosenFolder | null>(r => { resolve = r; });
     const veil = doc.createElement("div");
     veil.className = "fp fp-veil" + (picker.kind === "drop" ? " fp-soft" : "");
@@ -678,12 +678,12 @@
       if (!b || !panel.contains(b) || b.disabled) return;
       const d = b.dataset;
       switch (d.a){
-        case "goto": p.go(p.targets[+d.t]); break;
+        case "goto": p.go(p.targets[+d.t!]); break;
         case "up": p.up(); break;
         case "fwd": p.forward(); break;
         case "place": p.choosePlace(d.p); break;
         case "view": p.setView(d.v); break;
-        case "menu": p.menu = p.menu === d.m ? null : d.m; p.changed(); break;
+        case "menu": p.menu = p.menu === d.m ? null : d.m!; p.changed(); break;
         case "new": p.newFolder(); break;
         case "edit": p.edit = true; p.note = ""; p.typed = null; p.changed(); focusField(L, true); break;
         case "go": { const f = panel.querySelector<HTMLInputElement>("[data-f=path]"); if (f) p.goTyped(f.value); break; }
@@ -751,7 +751,7 @@
     const button = keepButton && panel.querySelector(keepButton + ":not(:disabled)");
     if (field && !field.disabled){
       field.focus({ preventScroll: true });
-      try { field.setSelectionRange(keepField.start, keepField.end); } catch (_) {}
+      try { field.setSelectionRange(keepField.start!, keepField.end!); } catch (_) {}
     } else if (button) button.focus({ preventScroll: true });
     else if (inside || active === panel || !active || active === doc.body) panel.focus({ preventScroll: true });
     if (p.naming && !p.naming.focused){
@@ -805,7 +805,7 @@
     if (!L) return;
     live = null;
     L.picker.onchange = () => {};
-    root.removeEventListener("resize", L.onResize);
+    root.removeEventListener("resize", L.onResize!);
     if (L.keys) root.removeEventListener("keydown", L.keys, true);
     if (L.watch) L.watch.disconnect();
     if (L.spin) clearInterval(L.spin);
@@ -813,7 +813,7 @@
     L.panel.classList.add("fp-going");
     const back = shown(L.was) ? L.was : shown(L.opts.back) ? L.opts.back : null;
     if (back) back.focus({ preventScroll: true });
-    else if (L.panel.contains(doc.activeElement)) doc.activeElement.blur();
+    else if (L.panel.contains(doc.activeElement)) doc.activeElement!.blur();
     setTimeout(() => { L.veil.remove(); L.panel.remove(); }, 280);
     L.resolve(result || null);
   }
@@ -822,7 +822,7 @@
   // the picker's keys stop before the board's guard hears them, so it is asked
   // from here, on the board or from the phone view's own board
   function blocked(e: KeyboardEvent){
-    let test = root.chromeShortcutBlocked;
+    let test: ((e: KeyboardEvent) => boolean) | null | undefined = root.chromeShortcutBlocked;
     if (typeof test !== "function"){
       try { test = root.parent && root.parent !== root ? root.parent.chromeShortcutBlocked : null; } catch (_) { test = null; }
     }
@@ -842,7 +842,7 @@
     if ((e.metaKey || e.ctrlKey) && e.cancelable && !e.defaultPrevented && blocked(e)) e.preventDefault();
     if (e.isComposing || e.keyCode === 229) return;
     const p = L.picker, panel = L.panel;
-    let t = e.target && e.target.nodeType === 1 ? e.target : null;
+    let t = e.target && e.target.nodeType === 1 ? e.target as PickerKeyTarget & Element : null;
     if (!t || !panel.contains(t)){
       // a key aimed at the page under the picker types nothing there
       if (!e.metaKey && !e.ctrlKey) e.preventDefault();
@@ -874,7 +874,7 @@
         if (loc) loc.focus({ preventScroll: true });
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp"){
         e.preventDefault();
-        const at = items.indexOf(doc.activeElement), step = e.key === "ArrowDown" ? 1 : -1;
+        const at = items.indexOf(doc.activeElement!), step = e.key === "ArrowDown" ? 1 : -1;
         const next = items[at < 0 ? (step > 0 ? 0 : items.length - 1) : (at + step + items.length) % items.length];
         if (next) next.focus({ preventScroll: true });
       }
@@ -894,7 +894,7 @@
     const all = [...L.panel.querySelectorAll("button:not(:disabled), input:not(:disabled)")].filter(shown);
     if (!all.length) return;
     e.preventDefault();
-    const at = all.indexOf(doc.activeElement);
+    const at = all.indexOf(doc.activeElement!);
     all[at < 0 ? (e.shiftKey ? all.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus({ preventScroll: true });
   }
 

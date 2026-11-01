@@ -59,7 +59,7 @@ function laneColour(i: number){
 // time it is drawn at: its own, or for a link with no good time, the later of
 // its two cards' made times
 function model(answer: AllLinksAnswer | null, lanes: { id: string; name?: string }[] | null | undefined): GraphModel{
-  const nodes = [], byId = new Map();
+  const nodes = [], byId = new Map<string, GraphNode>();
   for (const c of (answer && answer.cards) || []){
     if (!c || typeof c.id !== "string" || byId.has(c.id)) continue;
     const n: GraphNode = { id: c.id, title: typeof c.title === "string" ? c.title : "",
@@ -83,14 +83,14 @@ function model(answer: AllLinksAnswer | null, lanes: { id: string; name?: string
   const adj = new Map(nodes.map(n => [n.id, new Set<string>()]));
   for (const e of edges){
     e.mutual = seen.has(e.to + " " + e.from);
-    const a = byId.get(e.from), b = byId.get(e.to);
+    const a = byId.get(e.from)!, b = byId.get(e.to)!;
     a.out++; b.in++; a.degree++; b.degree++;
-    adj.get(e.from).add(e.to);
-    adj.get(e.to).add(e.from);
+    adj.get(e.from)!.add(e.to);
+    adj.get(e.to)!.add(e.from);
     for (const n of [a, b]) if (e.step < n.firstStep){ n.firstStep = e.step; n.first = e.ts; }
     e.at = e.ts != null ? e.ts : (Math.max(a.made || 0, b.made || 0) || null);
   }
-  const names = new Map(), order = [];
+  const names = new Map<string, string>(), order = [];
   for (const l of Array.isArray(lanes) ? lanes : [])
     if (l && typeof l.id === "string" && !names.has(l.id)) names.set(l.id, l.name || l.id);
   const present = new Set(nodes.map(n => n.owner));
@@ -98,7 +98,7 @@ function model(answer: AllLinksAnswer | null, lanes: { id: string; name?: string
   for (const n of nodes) if (!order.includes(n.owner)) order.push(n.owner);
   const laneList = order.map((id, i) => ({ id, name: names.get(id) || id, colour: laneColour(i) }));
   return { nodes, edges, byId, adj, lanes: laneList, laneOf: new Map(laneList.map(l => [l.id, l])),
-    now: isTime(answer && answer.now) ? answer.now : null };
+    now: isTime(answer && answer.now) ? answer!.now : null };
 }
 
 // the cards within depth links of one, either way, the card itself included
@@ -109,7 +109,7 @@ function neighbours(m: GraphModel, id: string, depth: number){
   let ring = [id];
   for (let d = 0; d < depth && ring.length; d++){
     const next = [];
-    for (const at of ring) for (const n of m.adj.get(at)) if (!out.has(n)){ out.add(n); next.push(n); }
+    for (const at of ring) for (const n of m.adj.get(at)!) if (!out.has(n)){ out.add(n); next.push(n); }
     ring = next;
   }
   return out;
@@ -149,7 +149,7 @@ function timeline(m: GraphModel, ids: Set<string> | null): GraphTimeline{
   rows.sort((a, b) => (key(a) - key(b)) || idOrder(a.id, b.id));
   const index = new Map<string, number>(rows.map((n, i) => [n.id, i]));
   const arcs = m.edges.filter(e => index.has(e.from) && index.has(e.to))
-    .map(e => ({ edge: e, a: index.get(e.from), b: index.get(e.to) }));
+    .map(e => ({ edge: e, a: index.get(e.from)!, b: index.get(e.to)! }));
   let t0 = Infinity, t1 = -Infinity;
   for (const n of rows) for (const t of [n.made, n.changed]) if (t != null){ t0 = Math.min(t0, t); t1 = Math.max(t1, t); }
   for (const { edge } of arcs) if (edge.at != null){ t0 = Math.min(t0, edge.at); t1 = Math.max(t1, edge.at); }
@@ -215,15 +215,15 @@ function matches(node: GraphNode, text: unknown, laneName?: string){
 // not now's year
 function when(ts: number | null, now?: number | null){
   if (!isTime(ts)) return "an unknown time";
-  const d = new Date(ts * 1000);
-  const year = isTime(now) && new Date(now * 1000).getFullYear() !== d.getFullYear() ? " " + d.getFullYear() : "";
+  const d = new Date(ts! * 1000);
+  const year = isTime(now) && new Date(now! * 1000).getFullYear() !== d.getFullYear() ? " " + d.getFullYear() : "";
   return dayName(d) + year + ", " + (d.getHours() % 12 || 12) + ":" + String(d.getMinutes()).padStart(2, "0") +
     " " + (d.getHours() < 12 ? "am" : "pm");
 }
 function day(ts: number | null, now?: number | null){
   if (!isTime(ts)) return "an unknown day";
-  const d = new Date(ts * 1000);
-  return dayName(d) + (isTime(now) && new Date(now * 1000).getFullYear() !== d.getFullYear() ? " " + d.getFullYear() : "");
+  const d = new Date(ts! * 1000);
+  return dayName(d) + (isTime(now) && new Date(now! * 1000).getFullYear() !== d.getFullYear() ? " " + d.getFullYear() : "");
 }
 
 const logic = { model, neighbours, within, upTo, colourOf, radius, timeline, ticks, matches, when, day,
@@ -386,7 +386,7 @@ function build(){
   veil.appendChild(page);
   document.body.appendChild(veil);
   S.ui = { veil, page, head, view, scope, depth, depthWrap, colour, find, count, body, canvas, legend, zoom, tip, note,
-    play, slider, at, ctx: canvas.getContext("2d") };
+    play, slider, at, ctx: canvas.getContext("2d")! };
 
   veil.addEventListener("keydown", onKey);
   let downOutside = false;
@@ -408,11 +408,11 @@ function onKey(e: KeyboardEvent){
   e.stopPropagation();
   if (e.key === "Escape"){
     e.preventDefault();
-    if (S.ui.find === document.activeElement && S.ui.find.value){ S.ui.find.value = ""; S.find = ""; refresh(false); return; }
+    if (S.ui!.find === document.activeElement && S.ui!.find.value){ S.ui!.find.value = ""; S.find = ""; refresh(false); return; }
     close();
     return;
   }
-  if (e.target === S.ui.find || e.metaKey || e.ctrlKey) return;
+  if (e.target === S.ui!.find || e.metaKey || e.ctrlKey) return;
   if (e.key === "+" || e.key === "="){ e.preventDefault(); zoomBy(1.4); }
   else if (e.key === "-" || e.key === "_"){ e.preventDefault(); zoomBy(1 / 1.4); }
   else if (e.key === "0"){ e.preventDefault(); fit(true); }
@@ -429,18 +429,18 @@ async function open(opts?: LinkGraphOptions){
   readChoices();
   S.focus = S.opts.focus && typeof S.opts.focus.id === "string" ? S.opts.focus : null;
   if (S.scope === "local" && !S.focus) S.scope = "global";
-  S.find = ""; S.ui.find.value = "";
+  S.find = ""; S.ui!.find.value = "";
   S.hidden.clear();
   S.hover = S.hoverArc = null; S.lit = null; S.mix = 0;
   S.m = null; S.shown = null; S.error = "";
   if (!S.open){
     S.open = true;
     S.back = document.activeElement;
-    S.ui.veil.classList.add("open");
-    S.ui.veil.setAttribute("aria-hidden", "false");
+    S.ui!.veil.classList.add("open");
+    S.ui!.veil.setAttribute("aria-hidden", "false");
     if (S.opts.onOpen) S.opts.onOpen();
   }
-  S.ui.page.focus({ preventScroll: true });
+  S.ui!.page.focus({ preventScroll: true });
   paintControls();
   size();
   say("Reading the links…", "");
@@ -465,13 +465,13 @@ function close(how?: string | Event){
   S.frame = 0;
   S.press = null;
   setHover(null, null);
-  S.ui.veil.classList.remove("open");
-  S.ui.veil.setAttribute("aria-hidden", "true");
+  S.ui!.veil.classList.remove("open");
+  S.ui!.veil.setAttribute("aria-hidden", "true");
   if (S.opts.onClose) S.opts.onClose();
   const to = S.back;
   S.back = null;
   if (how !== "card" && to && to.isConnected && typeof to.focus === "function") to.focus({ preventScroll: true });
-  else if (S.ui.page.contains(document.activeElement)) document.activeElement.blur();
+  else if (S.ui!.page.contains(document.activeElement)) document.activeElement!.blur();
 }
 
 // a card picked on the sheet: the board shows it, and the sheet goes. a card the
@@ -483,7 +483,7 @@ function pickCard(id: string){
 }
 
 function say(head: string, line?: string, retry?: boolean){
-  const n = S.ui.note;
+  const n = S.ui!.note;
   n.textContent = "";
   if (!head){ n.hidden = true; return; }
   n.hidden = false;
@@ -506,27 +506,27 @@ function refresh(again: boolean){
   paintControls();
   stopPlay();
   if (!m){
-    S.ui.canvas.hidden = true;
-    S.ui.legend.textContent = "";
-    S.ui.count.textContent = "";
-    S.ui.slider.disabled = true;
-    S.ui.at.textContent = "";
-    S.ui.play.disabled = true;
+    S.ui!.canvas.hidden = true;
+    S.ui!.legend.textContent = "";
+    S.ui!.count.textContent = "";
+    S.ui!.slider.disabled = true;
+    S.ui!.at.textContent = "";
+    S.ui!.play.disabled = true;
     if (S.error === "old") say("This board needs a restart to draw its links.",
       "Its server is older than the graph. Restart the board, then open this again.");
     else if (S.error) say("Could not read the links.", "The board did not answer.", true);
     return;
   }
   const local = S.scope === "local" && S.focus;
-  S.ids = local ? neighbours(m, S.focus.id, S.depth) : null;
+  S.ids = local ? neighbours(m, S.focus!.id, S.depth) : null;
   S.edges = within(m, S.ids);
   const cards = S.ids ? S.ids.size : m.nodes.length;
-  S.ui.count.textContent = cards ? plural(cards, "card") + " · " + plural(S.edges.length, "link") : "";
+  S.ui!.count.textContent = cards ? plural(cards, "card") + " · " + plural(S.edges.length, "link") : "";
   if (!m.edges.length) say("No links yet.", "Agents link related cards as they work; each link shows here as it is made.");
-  else if (local && !S.ids.size) say("“" + (S.focus.title || number(S.focus.id)) + "” has no links yet.",
+  else if (local && !S.ids!.size) say("“" + (S.focus!.title || number(S.focus!.id)) + "” has no links yet.",
     "Switch to Global for every linked card.");
   else say("");
-  S.ui.canvas.hidden = !!(S.ui.note.hidden === false);
+  S.ui!.canvas.hidden = !!(S.ui!.note.hidden === false);
   if (again){
     S.shown = null;
     S.step = S.edges.length;
@@ -546,7 +546,7 @@ const group: (n: GraphNode) => string = n => (S.colour === "section" ? n.section
 const nodeHidden: (n: GraphNode) => boolean = n => S.hidden.has(group(n));
 
 function paintControls(){
-  const u = S.ui;
+  const u = S.ui!;
   u.view.set(S.view);
   u.scope.set(S.scope);
   u.scope.disable("local", !S.focus, "Open a card on the board first");
@@ -561,10 +561,10 @@ function paintControls(){
 // many of its cards are in scope. a click hides that group's cards and shows
 // them again
 function paintLegend(){
-  const u = S.ui, m = S.m;
+  const u = S.ui!, m = S.m;
   u.legend.textContent = "";
   if (!m || !m.edges.length) return;
-  const counts = new Map();
+  const counts = new Map<string, number>();
   for (const n of m.nodes) if (!S.ids || S.ids.has(n.id)) counts.set(group(n), (counts.get(group(n)) || 0) + 1);
   const groups = S.colour === "section"
     ? SECTIONS.filter(s => counts.has(s)).map(s => ({ key: s, name: SECTION_NAMES[s], colour: SECTION_COLOURS[s] }))
@@ -592,24 +592,24 @@ function setStep(step: number, quiet?: boolean){
   const prev = S.step;
   S.step = clamp(Math.round(step), 0, n);
   const shown = upTo(S.edges, S.step);
-  const visible = shown.edges.filter(e => !nodeHidden(S.m.byId.get(e.from)) && !nodeHidden(S.m.byId.get(e.to)));
+  const visible = shown.edges.filter(e => !nodeHidden(S.m!.byId.get(e.from)!) && !nodeHidden(S.m!.byId.get(e.to)!));
   const ids = new Set<string>();
   for (const e of visible){ ids.add(e.from); ids.add(e.to); }
-  if (S.scope === "local" && S.focus && S.m.byId.has(S.focus.id) && !nodeHidden(S.m.byId.get(S.focus.id))) ids.add(S.focus.id);
+  if (S.scope === "local" && S.focus && S.m!.byId.has(S.focus.id) && !nodeHidden(S.m!.byId.get(S.focus.id)!)) ids.add(S.focus.id);
   S.shown = { edges: visible, ids, last: shown.last };
   if (!quiet && S.step > prev && !S.reduce) S.pulse = { step: S.step, at: performance.now() };
-  const u = S.ui;
+  const u = S.ui!;
   u.slider.max = String(n);
   u.slider.value = String(S.step);
   u.slider.disabled = n < 1;
   u.play.disabled = n < 1;
   u.slider.style.setProperty("--p", n ? (100 * S.step / n) + "%" : "0%");
-  const now = S.m.now;
+  const now = S.m!.now;
   if (!n) u.at.textContent = "";
   else if (S.step === n) u.at.textContent = (n === 1 ? "1 link, " : "All " + n + " links, ") +
     (n === 1 ? when(S.edges[0].at, now) : day(S.edges[0].at, now) + " to " + day(S.edges[n - 1].at, now));
   else if (S.step === 0) u.at.textContent = "No links yet · 0 of " + n;
-  else u.at.textContent = when(shown.last.at, now) + " · " + S.step + " of " + n;
+  else u.at.textContent = when(shown.last!.at, now) + " · " + S.step + " of " + n;
   if (S.hover && !S.shown.ids.has(S.hover)) setHover(null, null);
   draw();
   if (S.pulse.step === S.step) kick();
@@ -619,8 +619,8 @@ function togglePlay(){
   if (S.play){ stopPlay(); return; }
   if (S.step >= S.edges.length) setStep(0, true);
   const every = clamp(9000 / Math.max(1, S.edges.length), 70, 600);
-  S.ui.play.innerHTML = PAUSE;
-  S.ui.play.classList.add("on");
+  S.ui!.play.innerHTML = PAUSE;
+  S.ui!.play.classList.add("on");
   S.play = setInterval(() => {
     if (S.step >= S.edges.length){ stopPlay(); return; }
     setStep(S.step + 1);
@@ -636,11 +636,11 @@ function stopPlay(){
 // ---- drawing ------------------------------------------------------------------
 let W = 0, H = 0, DPR = 1;
 function size(){
-  const r = S.ui.body.getBoundingClientRect();
+  const r = S.ui!.body.getBoundingClientRect();
   DPR = root.devicePixelRatio || 1;
   W = Math.max(1, Math.round(r.width));
   H = Math.max(1, Math.round(r.height));
-  const c = S.ui.canvas;
+  const c = S.ui!.canvas;
   if (c.width !== Math.round(W * DPR) || c.height !== Math.round(H * DPR)){
     c.width = Math.round(W * DPR);
     c.height = Math.round(H * DPR);
@@ -650,8 +650,8 @@ function size(){
 // one frame now, and frames after it while something is moving: the layout
 // settling, the fade under a pointer, a card just come in on the replay
 function draw(){
-  if (!S.open || !S.m || !S.shown || !S.ui.note.hidden) return;
-  const ctx = S.ui.ctx;
+  if (!S.open || !S.m || !S.shown || !S.ui!.note.hidden) return;
+  const ctx = S.ui!.ctx;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, W, H);
@@ -678,7 +678,7 @@ function setHover(id: string | null, arc: GraphEdge | null){
   S.hoverArc = arc;
   if (id && S.m){
     const lit = new Set([id]);
-    for (const e of S.shown.edges){ if (e.from === id) lit.add(e.to); if (e.to === id) lit.add(e.from); }
+    for (const e of S.shown!.edges){ if (e.from === id) lit.add(e.to); if (e.to === id) lit.add(e.from); }
     S.lit = lit;
   } else if (arc){
     S.lit = new Set([arc.from, arc.to]);
@@ -697,7 +697,7 @@ function showTip(){
   tip.textContent = "";
   if (!m || (!S.hover && !S.hoverArc)){ tip.classList.remove("on"); return; }
   if (S.hover){
-    const n = m.byId.get(S.hover);
+    const n = m.byId.get(S.hover)!;
     const top = el("div", "lg-tip-top");
     const dot = el("span", "lg-dot");
     dot.style.setProperty("--c", colourOf(n, S.colour, m));
@@ -708,7 +708,7 @@ function showTip(){
     if (n.branch || n.status) tip.append(el("div", "lg-tip-mono", [n.branch, n.status].filter(Boolean).join(" · ")));
     tip.append(el("div", "lg-tip-hint", S.opts.openCard ? "Click to open · Option-click for its local graph" : "Option-click for its local graph"));
   } else {
-    const e = S.hoverArc, a = m.byId.get(e.from), b = m.byId.get(e.to);
+    const e = S.hoverArc!, a = m.byId.get(e.from)!, b = m.byId.get(e.to)!;
     tip.append(el("div", "lg-tip-top lg-tip-line", "Linked " + when(e.ts, m.now) + (e.agent ? " by " + e.agent : "")));
     tip.append(el("div", "lg-tip-title", a.title || "Untitled"));
     tip.append(el("div", "lg-tip-line", (e.mutual ? "↔ " : "→ ") + (b.title || "Untitled")));
@@ -721,7 +721,7 @@ function showTip(){
 // never covers the cards it is about; with none clear, the one covering least.
 // on the timeline it stays right of the title column and above the legend
 function placeTip(){
-  const tip = S.ui.tip;
+  const tip = S.ui!.tip;
   if (!tip.classList.contains("on")) return;
   const w = tip.offsetWidth, h = tip.offsetHeight;
   const timeline = S.view === "timeline";
@@ -743,16 +743,16 @@ function litBoxes(){
     for (const id of S.lit){
       const n = S.m.byId.get(id);
       if (!n || n.x == null) continue;
-      const x = sx(n.x), y = sy(n.y);
+      const x = sx(n.x), y = sy(n.y!);
       out.push({ x0: x - 90, x1: x + 90, y0: y - 30, y1: y + 30 });
     }
     return out;
   }
   for (const id of S.lit){
-    const i = S.tl.index.get(id);
+    const i = S.tl!.index.get(id);
     if (i != null) out.push({ x0: LABEL_W, x1: W, y0: ry(i) - rowH() / 2 - pad, y1: ry(i) + rowH() / 2 + pad });
   }
-  for (const arc of S.tl.arcs){
+  for (const arc of S.tl!.arcs){
     const e = arc.edge;
     if (e.at == null || !(S.lit.has(e.from) && S.lit.has(e.to)) || !(e === S.hoverArc || e.from === S.hover || e.to === S.hover)) continue;
     const x = tx(e.at), b = bulgeOf(arc);
@@ -778,7 +778,7 @@ function pulseOf(e: { step: number }){
 
 // ---- the graph ----------------------------------------------------------------
 function layout(){
-  const m = S.m, d3 = root.d3;
+  const m = S.m!, d3 = root.d3;
   if (S.sim){ S.sim.stop(); S.sim.on("tick", null); }
   for (const n of m.nodes){ n.fx = n.fy = null; }
   if (!d3 || !d3.forceSimulation){ S.sim = null; return; }
@@ -792,12 +792,12 @@ function layout(){
   const links = S.edges.map(e => ({ source: e.from, target: e.to })) as unknown as GraphSimLink[];
   const local = S.ids && S.focus && m.byId.get(S.focus.id);
   if (local){ local.fx = 0; local.fy = 0; }
-  S.sim = d3.forceSimulation(nodes)
-    .force("link", d3.forceLink<GraphSimNode, GraphSimLink>(links).id(n => n.id).distance(l => 30 + 2.2 * (l.source.r + l.target.r)))
-    .force("charge", d3.forceManyBody<GraphSimNode>().strength(n => -60 - 14 * Math.sqrt(n.degree)).distanceMax(520))
+  S.sim = d3.forceSimulation(nodes as GraphLaidNode[])
+    .force("link", d3.forceLink<GraphLaidNode, GraphSimLink>(links).id(n => n.id).distance(l => 30 + 2.2 * (l.source.r + l.target.r)))
+    .force("charge", d3.forceManyBody<GraphLaidNode>().strength(n => -60 - 14 * Math.sqrt(n.degree)).distanceMax(520))
     .force("x", d3.forceX(0).strength(0.045))
     .force("y", d3.forceY(0).strength(0.045))
-    .force("collide", d3.forceCollide<GraphSimNode>(n => n.r + 4))
+    .force("collide", d3.forceCollide<GraphLaidNode>(n => n.r + 4))
     .alphaDecay(0.035)
     .stop();
   // settle most of the way before the first frame, so the sheet opens on a
@@ -812,7 +812,7 @@ function layout(){
   fit(false);
   if (S.sim.alpha() > S.sim.alphaMin()) S.sim.restart();
 }
-function remember(){ for (const n of S.sim.nodes()) S.pos.set(n.id, { x: n.x, y: n.y }); }
+function remember(){ for (const n of S.sim!.nodes()) S.pos.set(n.id, { x: n.x, y: n.y }); }
 
 const sx: (x: number) => number = x => x * S.tf.k + S.tf.x;
 const sy: (y: number) => number = y => y * S.tf.k + S.tf.y;
@@ -860,22 +860,22 @@ function zoomBy(f: number, at?: GraphPoint){
 }
 
 function drawGraph(ctx: CanvasRenderingContext2D){
-  const m = S.m, nodes = graphNodes(), k = S.tf.k;
+  const m = S.m!, nodes = graphNodes(), k = S.tf.k;
   const lit = S.lit, hov = S.hover ? m.byId.get(S.hover) : null;
   const font = cssFont();
   // the lines: the ink, faint, and those of the card under the pointer in its
   // colour. an arrowhead at the card linked to once the dots are big enough
   ctx.lineCap = "round";
   const lw = clamp(0.7 + 0.35 * k, 0.8, 1.6);
-  for (const e of S.shown.edges){
-    const a = m.byId.get(e.from), b = m.byId.get(e.to);
+  for (const e of S.shown!.edges){
+    const a = m.byId.get(e.from)!, b = m.byId.get(e.to)!;
     if (a.x == null || b.x == null) continue;
     const on = hov && (e.from === hov.id || e.to === hov.id);
     const alpha = Math.min(weight(e.from), weight(e.to));
     const pulse = pulseOf(e);
     const colour = on ? colourOf(hov, S.colour, m) : pulse ? colourOf(a, S.colour, m) : INK;
     const base = on ? 0.9 : pulse ? 0.25 + 0.65 * pulse : 0.2;
-    edgeLine(ctx, a, b, colour, (on ? 1 : alpha) * base, on ? lw + 0.8 : lw, k >= 0.55);
+    edgeLine(ctx, a as GraphLaidNode, b as GraphLaidNode, colour, (on ? 1 : alpha) * base, on ? lw + 0.8 : lw, k >= 0.55);
   }
   // the dots, each ringed in the paper so touching dots stay apart. the local
   // graph's centre wears the ink's ring
@@ -914,7 +914,7 @@ function drawGraph(ctx: CanvasRenderingContext2D){
   drawLabels(ctx, nodes, font, focus);
 }
 
-function edgeLine(ctx: CanvasRenderingContext2D, a: GraphSimNode, b: GraphSimNode, colour: string, alpha: number, width: number, arrow: boolean){
+function edgeLine(ctx: CanvasRenderingContext2D, a: GraphLaidNode, b: GraphLaidNode, colour: string, alpha: number, width: number, arrow: boolean){
   const x1 = sx(a.x), y1 = sy(a.y), x2 = sx(b.x), y2 = sy(b.y);
   const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
   const ux = dx / len, uy = dy / len, k = S.tf.k;
@@ -956,7 +956,7 @@ const short = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1).trimEn
 // is left out, but for the card under the pointer's, which is never left out.
 // with words in the find box only the cards they match have titles
 const overlaps = (a: GraphBox, b: GraphBox) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-function drawLabels(ctx: CanvasRenderingContext2D, nodes: GraphSimNode[], font: { sans: string; mono: string }, focus: string | null){
+function drawLabels(ctx: CanvasRenderingContext2D, nodes: GraphLaidNode[], font: { sans: string; mono: string }, focus: string | null){
   const k = S.tf.k;
   const fadeIn = clamp((k - 0.75) / 0.45, 0, 1);
   const local = S.scope === "local";
@@ -1016,8 +1016,8 @@ function nodeAt(p: GraphPoint){
 // time runs across the plot, right of the title column; the rows run down it
 // under the axis and scroll. tx is a time's place across, ry a row's middle
 const plotRight = () => W - 22;
-const tx: (t: number) => number = t => LABEL_W + (t - S.tv.t0) / (S.tv.t1 - S.tv.t0) * (plotRight() - LABEL_W);
-const txBack: (x: number) => number = x => S.tv.t0 + (x - LABEL_W) / (plotRight() - LABEL_W) * (S.tv.t1 - S.tv.t0);
+const tx: (t: number) => number = t => LABEL_W + (t - S.tv!.t0) / (S.tv!.t1 - S.tv!.t0) * (plotRight() - LABEL_W);
+const txBack: (x: number) => number = x => S.tv!.t0 + (x - LABEL_W) / (plotRight() - LABEL_W) * (S.tv!.t1 - S.tv!.t0);
 const ry: (i: number) => number = i => AXIS_H + 10 + i * rowH() + rowH() / 2 - S.scroll;
 const rowsEnd = () => H - LEGEND_H;
 const rowH = () => clamp(Math.floor((rowsEnd() - AXIS_H - 26) / Math.max(1, S.tl ? S.tl.rows.length : 1)), ROW_MIN, ROW_H);
@@ -1026,17 +1026,17 @@ const maxScroll = () => Math.max(0, AXIS_H + 10 + (S.tl ? S.tl.rows.length : 0) 
 // further the more rows it spans; to the left where the right would run out
 // of the plot, as the newest links do
 function bulgeOf(arc: GraphArc){
-  const x = tx(arc.edge.at);
+  const x = tx(arc.edge.at!);
   const b = Math.min(150, 10 + Math.abs(ry(arc.b) - ry(arc.a)) * 0.42);
   return x + b > plotRight() + 14 ? -b : b;
 }
 
 function drawTimeline(ctx: CanvasRenderingContext2D){
-  const m = S.m, T = S.tl, font = cssFont();
-  const shownIds = S.shown.ids, hov = S.hover, arcOn = S.hoverArc;
+  const m = S.m!, T = S.tl!, font = cssFont();
+  const shownIds = S.shown!.ids, hov = S.hover, arcOn = S.hoverArc;
   const right = plotRight();
-  const cursor = S.step < S.edges.length && S.shown.last ? S.shown.last.at : null;
-  const tk = ticks(S.tv.t0, S.tv.t1, right - LABEL_W);
+  const cursor = S.step < S.edges.length && S.shown!.last ? S.shown!.last.at : null;
+  const tk = ticks(S.tv!.t0, S.tv!.t1, right - LABEL_W);
   const end = rowsEnd();
   // the day lines down the plot
   ctx.save();
@@ -1076,7 +1076,7 @@ function drawTimeline(ctx: CanvasRenderingContext2D){
   for (const arc of T.arcs){
     const e = arc.edge;
     if (e.step > S.step || e.at == null) continue;
-    const a = m.byId.get(e.from), b = m.byId.get(e.to);
+    const a = m.byId.get(e.from)!, b = m.byId.get(e.to)!;
     if (nodeHidden(a) || nodeHidden(b)) continue;
     const on = arcOn === e || (hov && (e.from === hov || e.to === hov));
     const pulse = pulseOf(e);
@@ -1177,7 +1177,7 @@ function drawTimeline(ctx: CanvasRenderingContext2D){
 // an arc's curve: from the card it leaves, out to its bend and back into the
 // card it reaches, at its time. points(arc, n) walks it, for the pointer
 function arcEnds(arc: GraphArc){
-  const x = tx(arc.edge.at), b = bulgeOf(arc);
+  const x = tx(arc.edge.at!), b = bulgeOf(arc);
   return { x, b, y1: ry(arc.a), y2: ry(arc.b), x2: x + Math.sign(b) * 3 };
 }
 function arcPath(ctx: CanvasRenderingContext2D, arc: GraphArc){
@@ -1217,14 +1217,14 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, max: number){
 function zoomTime(f: number, x: number){
   if (!S.tl) return;
   const t = txBack(clamp(x, LABEL_W, plotRight()));
-  const span = clamp((S.tv.t1 - S.tv.t0) / f, HOUR, (S.tl.t1 - S.tl.t0) * 4);
-  const share = (t - S.tv.t0) / (S.tv.t1 - S.tv.t0);
+  const span = clamp((S.tv!.t1 - S.tv!.t0) / f, HOUR, (S.tl.t1 - S.tl.t0) * 4);
+  const share = (t - S.tv!.t0) / (S.tv!.t1 - S.tv!.t0);
   S.tv = { t0: t - share * span, t1: t - share * span + span };
   draw();
 }
 function panTime(px: number){
-  const per = (S.tv.t1 - S.tv.t0) / (plotRight() - LABEL_W);
-  S.tv = { t0: S.tv.t0 + px * per, t1: S.tv.t1 + px * per };
+  const per = (S.tv!.t1 - S.tv!.t0) / (plotRight() - LABEL_W);
+  S.tv = { t0: S.tv!.t0 + px * per, t1: S.tv!.t1 + px * per };
   draw();
 }
 
@@ -1233,10 +1233,10 @@ function timelineAt(p: GraphPoint): GraphHit | null{
   if (p.y < AXIS_H || p.y > rowsEnd()) return null;
   if (p.x > LABEL_W){
     let best = null, bestD = 6;
-    for (const arc of S.tl.arcs){
+    for (const arc of S.tl!.arcs){
       const e = arc.edge;
       if (e.step > S.step || e.at == null) continue;
-      if (nodeHidden(S.m.byId.get(e.from)) || nodeHidden(S.m.byId.get(e.to))) continue;
+      if (nodeHidden(S.m!.byId.get(e.from)!) || nodeHidden(S.m!.byId.get(e.to)!)) continue;
       const { x, b, y1, y2 } = arcEnds(arc);
       if (p.x < Math.min(x, x + b) - 6 || p.x > Math.max(x, x + b) + 6 ||
           p.y < Math.min(y1, y2) - 6 || p.y > Math.max(y1, y2) + 6) continue;
@@ -1248,24 +1248,24 @@ function timelineAt(p: GraphPoint): GraphHit | null{
     if (best) return { arc: best };
   }
   const i = Math.floor((p.y - (AXIS_H + 10) + S.scroll) / rowH());
-  const n = S.tl.rows[i];
+  const n = S.tl!.rows[i];
   if (!n || nodeHidden(n) || (S.hits && !S.hits.has(n.id))) return null;
   return { id: n.id };
 }
 
 // ---- the pointer ----------------------------------------------------------------
-const point: (e: MouseEvent) => GraphPoint = e => { const r = S.ui.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+const point: (e: MouseEvent) => GraphPoint = e => { const r = S.ui!.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 
 function onDown(e: PointerEvent){
   if (e.button !== 0 || !S.m) return;
   const p = point(e);
-  S.ui.canvas.setPointerCapture(e.pointerId);
+  S.ui!.canvas.setPointerCapture(e.pointerId);
   if (S.view === "graph"){
     const n = nodeAt(p);
     S.press = n ? { node: n, p, moved: false } : { pan: true, p, from: { ...S.tf }, moved: false };
   } else {
     const hit = timelineAt(p);
-    S.press = { hit, p, pan: true, from: { tv: { ...S.tv }, scroll: S.scroll }, moved: false };
+    S.press = { hit, p, pan: true, from: { tv: { ...S.tv! }, scroll: S.scroll }, moved: false };
   }
 }
 function onMove(e: PointerEvent){
@@ -1284,16 +1284,16 @@ function onMove(e: PointerEvent){
       setHover(n.id, null);
       placeTip();   // the lit cards move with it
     } else if (S.view === "graph"){
-      S.tf = { k: press.from.k, x: press.from.x + p.x - press.p.x, y: press.from.y + p.y - press.p.y };
-      S.ui.canvas.style.cursor = "grabbing";
+      S.tf = { k: press.from!.k!, x: press.from!.x! + p.x - press.p.x, y: press.from!.y! + p.y - press.p.y };
+      S.ui!.canvas.style.cursor = "grabbing";
       draw();
     } else {
-      const per = (press.from.tv.t1 - press.from.tv.t0) / (plotRight() - LABEL_W);
+      const per = (press.from!.tv!.t1 - press.from!.tv!.t0) / (plotRight() - LABEL_W);
       const dt = (p.x - press.p.x) * per;
-      S.tv = { t0: press.from.tv.t0 - dt, t1: press.from.tv.t1 - dt };
-      S.scroll = clamp(press.from.scroll - (p.y - press.p.y), 0, maxScroll());
+      S.tv = { t0: press.from!.tv!.t0 - dt, t1: press.from!.tv!.t1 - dt };
+      S.scroll = clamp(press.from!.scroll! - (p.y - press.p.y), 0, maxScroll());
       setHover(null, null);
-      S.ui.canvas.style.cursor = "grabbing";
+      S.ui!.canvas.style.cursor = "grabbing";
       draw();
     }
     return;
@@ -1310,8 +1310,8 @@ function onUp(e: PointerEvent){
   const press = S.press;
   S.press = null;
   if (!press) return;
-  if (S.ui.canvas.hasPointerCapture(e.pointerId)) S.ui.canvas.releasePointerCapture(e.pointerId);
-  S.ui.canvas.style.cursor = S.hover || S.hoverArc ? "pointer" : "";
+  if (S.ui!.canvas.hasPointerCapture(e.pointerId)) S.ui!.canvas.releasePointerCapture(e.pointerId);
+  S.ui!.canvas.style.cursor = S.hover || S.hoverArc ? "pointer" : "";
   if (e.type === "pointercancel") return;
   if (press.node){
     const n = press.node;
@@ -1331,7 +1331,7 @@ function onUp(e: PointerEvent){
 }
 // a click opens the card; Option and a click makes it the local graph's centre
 function choose(id: string, centre: boolean){
-  const n = S.m.byId.get(id);
+  const n = S.m!.byId.get(id);
   if (!n) return;
   if (centre){
     S.focus = { id, title: n.title };
@@ -1366,7 +1366,7 @@ root.LinkGraph = { logic, open, close, isOpen: () => S.open,
   peek: () => S.m && { view: S.view, scope: S.scope, depth: S.depth, colour: S.colour, step: S.step,
     steps: S.edges.length, cards: S.ids ? S.ids.size : S.m.nodes.length, shown: S.shown ? S.shown.ids.size : 0,
     focus: S.focus && S.focus.id, tf: { ...S.tf },
-    at: id => { const n = S.m.byId.get(id); return n && n.x != null ? { x: sx(n.x), y: sy(n.y) } : null; },
+    at: id => { const n = S.m!.byId.get(id); return n && n.x != null ? { x: sx(n.x), y: sy(n.y!) } : null; },
     row: id => { const i = S.tl && S.tl.index.get(id); return i == null ? null : { x: 40, y: ry(i) }; } },
 };
 })(globalThis);

@@ -287,7 +287,7 @@
               const line = doc.lineAt(node.from), at = node.from - line.from;
               C.markdownLanguage.parser.parse(line.text).iterate({ enter: bare => {
                 if (bare.name === "URL" && bare.from === at && bare.to > bare.from &&
-                    !/^(Link|Image|Autolink)$/.test(bare.node.parent.name))
+                    !/^(Link|Image|Autolink)$/.test(bare.node.parent!.name))
                   out.push(link.range(node.from, line.from + bare.to));
               } });
               return;
@@ -488,8 +488,8 @@
       update: (value, tr) => {
         let awake = value.awake, held = value.held;
         for (const effect of tr.effects) {
-          if (effect.is(awakeEffect)) awake = effect.value;
-          if (effect.is(holdEffect)) held = effect.value;
+          if (effect.is(awakeEffect!)) awake = effect.value;
+          if (effect.is(holdEffect!)) held = effect.value;
         }
         // a change to the words lets go of a pointer's hold, since what is
         // drawn has to go with them. until then the cursor and the focus are
@@ -645,7 +645,7 @@
                     live: at + m[0].length <= liveTo });
       at += m[0].length;
     }
-    for (let node = C.syntaxTree(state).resolveInner(pos, -1); node; node = node.parent) {
+    for (let node: CmNode | null = C.syntaxTree(state).resolveInner(pos, -1); node; node = node.parent) {
       if (node.name === "FencedCode" || node.name === "CodeBlock") return null;
       if (node.name !== "ListItem") continue;
       const first = doc.lineAt(node.from), at = node.from - first.from;
@@ -672,8 +672,8 @@
   // the numbers after a numbered item, counted on from where it now stands:
   // offset 0 for a new item after it, -2 for the item itself leaving the list
   function renumber(state: CmState, c: ComposeContainer, offset: number, changes: ComposeChange[]) {
-    let count = c.number;
-    for (let next = c.item.nextSibling; next; next = next.nextSibling) {
+    let count = c.number!;
+    for (let next = c.item!.nextSibling; next; next = next.nextSibling) {
       if (next.name !== "ListItem") continue;
       const mark = next.firstChild;
       const digits = mark && mark.name === "ListMark" && /^\d+/.exec(state.sliceDoc(mark.from, mark.to));
@@ -725,7 +725,7 @@
     // it is indented as one, and is an ordinary line when it is not
     const inside = d.item && !d.own;
     let head = "";
-    if (!inside || /^[\s\d.)\-+*>]*/.exec(line.text)[0].length >= d.to)
+    if (!inside || /^[\s\d.)\-+*>]*/.exec(line.text)![0].length >= d.to)
       for (let f = 0, last = c.length - 1; f <= last; f++)
         head += f === last && !inside ? marker(c[f]) : blank(c[f], f < last ? c[f + 1].from - head.length : null);
     let g = pos;
@@ -838,7 +838,7 @@
     const doc = view.state.doc, range = view.state.selection.main;
     // a line's start is where its words start: past a quote's hidden angles,
     // where Home stops as well and a character typed stays in the quote
-    const atoms = view.state.field(layerExtension).atoms;
+    const atoms = view.state.field(layerExtension!).atoms;
     const start: (line: CmLine) => number = line => {
       let at = line.from;
       atoms.between(line.from, line.from, (from, to) => { if (from === line.from) at = to; });
@@ -912,7 +912,7 @@
   // whole when the caret stands right after it (deleteMarkupBackward). Its
   // keymap is left out of this row for the sake of its return key, so its
   // Backspace is taken from that keymap and put in the row's own.
-  let markupBack: import("@codemirror/view").Command | null = null;
+  let markupBack: import("@codemirror/view").Command | null | undefined = null;
   function deleteMarkupBackward(C: Cm6) {
     if (markupBack) return markupBack;
     const probe = C.EditorState.create({ extensions: C.markdown() });
@@ -932,7 +932,7 @@
   function deleteToRowEdge(C: Cm6, view: CmView, forward: boolean) {
     const state = view.state, range = state.selection.main;
     if (state.selection.ranges.length > 1 || !range.empty) return false;
-    const line = state.doc.lineAt(range.head), drawn = state.field(layerExtension).deco;
+    const line = state.doc.lineAt(range.head), drawn = state.field(layerExtension!).deco;
     let edge = view.moveToLineBoundary(range, forward).head;
     for (let moved = true; moved;) {
       moved = false;
@@ -942,7 +942,7 @@
         if (forward && from === edge && to > edge) { edge = to; moved = true; }
       });
     }
-    if (!forward) state.field(layerExtension).atoms.between(line.from, line.from, (from, to) => {
+    if (!forward) state.field(layerExtension!).atoms.between(line.from, line.from, (from, to) => {
       if (from === line.from) edge = Math.max(edge, to);
     });
     const head = range.head;
@@ -970,7 +970,7 @@
     return found ? found[0].length : 0;
   }
   // the outermost list item whose marker, with its space, is on this line
-  function ownItem(C: Cm6, state: CmState, line: CmLine) {
+  function ownItem(C: Cm6, state: CmState, line: CmLine): CmNode | null {
     let found: CmNode | null = null;
     C.syntaxTree(state).iterate({ from: line.from, to: line.to, enter: node => {
       if (found || node.name === "FencedCode" || node.name === "CodeBlock") return false;
@@ -990,7 +990,7 @@
       listed = true;
       if (!outward) {
         // after the quote's angles, where the item's own indent starts
-        const at = line.from + /^(?: {0,3}> ?)*/.exec(line.text)[0].length;
+        const at = line.from + /^(?: {0,3}> ?)*/.exec(line.text)![0].length;
         const above = item.prevSibling && item.prevSibling.name === "ListItem" ? item.prevSibling : null;
         changes.push({ from: at, insert: " ".repeat((above && markerWidth(state, above)) || markerWidth(state, item)) });
         continue;
@@ -1019,12 +1019,12 @@
     let formatted = false;
     const BLOCK = /^(P|DIV|SECTION|ARTICLE|HEADER|FOOTER|MAIN|ASIDE|FIGURE|UL|OL|LI|BLOCKQUOTE|H[1-6]|PRE|HR|TABLE|TBODY|THEAD|TR)$/;
     const inline: (node: PastedNode) => string = node => {
-      if (node.nodeType === 3) return node.data.replace(/[ \t\r\n]+/g, " ");
+      if (node.nodeType === 3) return node.data!.replace(/[ \t\r\n]+/g, " ");
       if (node.nodeType !== 1) return "";
       const words = () => [...node.childNodes].map(inline).join("");
       // the marker hugs the words and the spaces around them stay outside it
       const wrap: (mark: string) => string = mark => {
-        const [, lead, kept, tail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(words());
+        const [, lead, kept, tail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(words())!;
         if (!kept) return lead + tail;
         formatted = true;
         return lead + mark + kept + mark + tail;
@@ -1040,7 +1040,7 @@
           return "`" + code + "`";
         }
         case "A": {
-          const href = node.getAttribute("href") || "", text = words();
+          const href = node.getAttribute!("href") || "", text = words();
           if (!/^(https?:|mailto:)/i.test(href) || !text.trim()) return text;
           formatted = true;
           return "[" + text.trim() + "](" + href + ")";
@@ -1057,9 +1057,9 @@
       let line = "";
       const flush = () => { const done = line.replace(/^ +| +$/gm, ""); if (done.trim()) out.push(done.trim()); line = ""; };
       for (const node of nodes) {
-        if (node.nodeType !== 1 || !BLOCK.test(node.tagName)) { line += inline(node); continue; }
+        if (node.nodeType !== 1 || !BLOCK.test(node.tagName!)) { line += inline(node); continue; }
         flush();
-        const tag = node.tagName;
+        const tag = node.tagName!;
         if (/^H[1-6]$/.test(tag)) {
           formatted = true;
           out.push("#".repeat(+tag[1]) + " " + blocks(node.childNodes, true).replace(/\n+/g, " "));
@@ -1068,9 +1068,9 @@
           out.push(blocks(node.childNodes, false).split("\n").map(l => (l ? "> " + l : ">")).join("\n"));
         } else if (tag === "UL" || tag === "OL") {
           formatted = true;
-          let number = +node.getAttribute("start") || 1;
+          let number = +node.getAttribute!("start")! || 1;
           const items = [];
-          for (const li of node.children) {
+          for (const li of node.children!) {
             if (li.tagName !== "LI") continue;
             const mark = tag === "OL" ? (number++) + ". " : "- ";
             const [first, ...rest] = blocks(li.childNodes, true).split("\n");
@@ -1079,7 +1079,7 @@
           out.push(items.join("\n"));
         } else if (tag === "PRE") {
           formatted = true;
-          out.push("```\n" + node.textContent.replace(/\n$/, "") + "\n```");
+          out.push("```\n" + node.textContent!.replace(/\n$/, "") + "\n```");
         } else if (tag === "HR") {
           formatted = true;
           out.push("---");
@@ -1153,7 +1153,7 @@
           if (event.inputType !== "insertText" || event.isComposing || event.data == null) return false;
           const range = view.state.selection.main;
           let near = false;
-          view.state.field(layerExtension).atoms.between(range.from, range.to, (from, to) => {
+          view.state.field(layerExtension!).atoms.between(range.from, range.to, (from, to) => {
             if (from < range.head && range.head < to) near = true;
             if (!range.empty && ((range.from >= from && range.from <= to) || (range.to >= from && range.to <= to))) near = true;
           });
@@ -1192,7 +1192,7 @@
       // page's line as it is then
       ...(field.placeholder ? [C.placeholder(() => {
         const line = document.createElement("span");
-        line.textContent = field.placeholder();
+        line.textContent = field.placeholder!();
         return line;
       })] : []),
       C.EditorView.lineWrapping,
@@ -1293,7 +1293,7 @@
     const ta = field.ta;
     if (!field.textValue) {
       const back = ta.selectionDirection === "backward";
-      return { anchor: back ? ta.selectionEnd : ta.selectionStart,
+      return { anchor: back ? ta.selectionEnd! : ta.selectionStart!,
                head: back ? ta.selectionStart : ta.selectionEnd };
     }
     const end = { anchor: hostText(field).length };
@@ -1310,7 +1310,7 @@
   function restoreHostSelection(field: ComposeRow, from: number, to: number, backward: boolean) {
     const ta = field.ta;
     if (!field.textValue) {
-      ta.setSelectionRange(from, to, backward ? "backward" : "forward");
+      ta.setSelectionRange!(from, to, backward ? "backward" : "forward");
       return;
     }
     const start = offsetPoint(ta, from), stop = offsetPoint(ta, to);
@@ -1338,12 +1338,12 @@
         set(next: unknown) {
           const text = next == null ? "" : String(next);
           if (text === view.state.doc.toString()) return;
-          view.setState(freshState(field.C, field, text, text.length));
+          view.setState(freshState(field.C!, field, text, text.length));
           field.edited = false;
           // a fresh state starts asleep, as a row nobody is in should. the
           // caret staying in it through the write is no focus event, so the
           // layer is told here that the row is still being typed in
-          if (hasCaret(view)) view.dispatch({ effects: awakeEffect.of(true) });
+          if (hasCaret(view)) view.dispatch({ effects: awakeEffect!.of(true) });
         },
       },
       selectionStart: { get: () => view.state.selection.main.from },
@@ -1423,9 +1423,9 @@
   // on the editor's outer element, which every one of them reaches, and which
   // is after the editor has had the key itself.
   function host(field: ComposeRow, type: string) {
-    if (type === "focus" || type === "blur") return field.view.contentDOM;
-    if (type === "scroll") return field.view.scrollDOM;
-    return field.view.dom;
+    if (type === "focus" || type === "blur") return field.view!.contentDOM;
+    if (type === "scroll") return field.view!.scrollDOM;
+    return field.view!.dom;
   }
 
   function moveListeners(field: ComposeRow, on: boolean) {
@@ -1442,13 +1442,13 @@
     ta.addEventListener = function (type: string, fn: EventListenerOrEventListenerObject | null, opts?: boolean | AddEventListenerOptions) {
       if (fn) field.listeners.push({ type, fn, opts });
       const target = field.view ? host(field, type) : ta;
-      Element.prototype.addEventListener.call(target, type, fn, opts);
+      Element.prototype.addEventListener.call(target, type, fn!, opts);
     };
     ta.removeEventListener = function (type: string, fn: EventListenerOrEventListenerObject | null, opts?: boolean | EventListenerOptions) {
       const at = field.listeners.findIndex(e => e.type === type && e.fn === fn);
       if (at >= 0) field.listeners.splice(at, 1);
       const target = field.view ? host(field, type) : ta;
-      Element.prototype.removeEventListener.call(target, type, fn, opts);
+      Element.prototype.removeEventListener.call(target, type, fn!, opts);
     };
   }
 
@@ -1537,14 +1537,14 @@
     // element so the dispatch lands outside the editor's own update
     for (const event of ["focus", "blur"])
       view.contentDOM.addEventListener(event, () => {
-        if (field.view === view) view.dispatch({ effects: awakeEffect.of(event === "focus") });
+        if (field.view === view) view.dispatch({ effects: awakeEffect!.of(event === "focus") });
       });
     // A pointer's hold (HOLD_MS), taken in the capture pass on the editor's
     // outer element so it is in place before the editor reads where the press
     // landed, and let go a beat after the pointer comes up, or by any key
     const hold: (on: boolean) => void = on => {
       if (field.view !== view) return;
-      if (view.state.field(layerExtension).held !== on) view.dispatch({ effects: holdEffect.of(on) });
+      if (view.state.field(layerExtension!).held !== on) view.dispatch({ effects: holdEffect!.of(on) });
     };
     view.dom.addEventListener("pointerdown", () => {
       clearTimeout(field.holdTimer);
@@ -1600,7 +1600,7 @@
     // an edit that undo could bring back. An untouched empty row is the same
     // row afresh, and several hundred of those are not held for nothing.
     const parked = keep && (view.state.doc.length > 0 || field.edited)
-      ? view.state.update({ effects: [awakeEffect.of(false), holdEffect.of(false)] }).state : null;
+      ? view.state.update({ effects: [awakeEffect!.of(false), holdEffect!.of(false)] }).state : null;
     clearTimeout(field.holdTimer);
     field.parked = null;
     moveListeners(field, false);
@@ -1609,7 +1609,7 @@
     // out of the editor before the editor goes, or the field goes with it
     if (view.dom.parentNode) view.dom.parentNode.insertBefore(field.ta, view.dom);
     view.destroy();
-    Element.prototype.removeEventListener.call(field.ta, "focus", field.bridge);
+    Element.prototype.removeEventListener.call(field.ta, "focus", field.bridge!);
     field.bridge = null;
     field.enter = null;   // it was hung on the editor's own element, which goes
     if (field.heldStyle) field.ta.setAttribute("style", field.heldStyle);

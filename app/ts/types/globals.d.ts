@@ -97,3 +97,34 @@ interface Storage {
 interface Element {
   setAttribute(qualifiedName: string, value: string | number): void;
 }
+
+// the pages clear a timer by a handle that is null while no timer runs (let timer:
+// number | null = null): the browser reads null as the handle 0, which is no timer, as it
+// does a handle it is not handed
+declare function clearTimeout(id: number | null | undefined): void;
+declare function clearInterval(id: number | null | undefined): void;
+
+// and a value that may be missing (null or undefined) to look for among the members of an
+// array or a set that holds none: includes and has answer false and indexOf -1, as they do
+// for any value that is no member (TICKET_VIEWS.includes(view) with a view read off
+// storage, page.html's validActiveOwnerIds.has(activeOwner) while the server names no lane)
+interface Array<T> {
+  includes(searchElement: T | null | undefined, fromIndex?: number): boolean;
+  indexOf(searchElement: T | null | undefined, fromIndex?: number): number;
+}
+interface Set<T> {
+  has(value: T | null | undefined): boolean;
+}
+
+// and JSON.parse what a store answers for a key it has not got (null), which it reads as
+// the words "null" and so answers null (home-widgets.js's readCache:
+// JSON.parse(store.getItem(key))); it answers any, as its own form does
+interface JSON {
+  parse(text: string | null): any;
+}
+// and Object.hasOwn a key that may be missing (undefined), which it reads as the words
+// "undefined", a key no table the pages ask has (card-markdown.js's attachmentInfo, with
+// the extension of a name that has none)
+interface ObjectConstructor {
+  hasOwn(o: object, v: PropertyKey | undefined): boolean;
+}

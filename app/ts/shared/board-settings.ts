@@ -81,8 +81,8 @@
       const mine: Record<string, string> = {};
       try {
         for (let i = 0; i < local.length; i++) {
-          const key = local.key(i);
-          if (isSetting(key)) mine[key] = local.getItem(key);
+          const key = local.key(i)!;
+          if (isSetting(key)) mine[key] = local.getItem(key)!;
         }
       } catch (err) {}
       if (Object.keys(mine).length) {

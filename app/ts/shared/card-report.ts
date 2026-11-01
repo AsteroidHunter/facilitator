@@ -140,7 +140,7 @@
     const real = window.fetch;
     if (typeof real !== "function") return;
     window.fetch = function (input: FetchInput, init?: RequestInit) {
-      return real.apply(this, arguments).catch(function (error: Partial<Error> | null | undefined) {
+      return real.apply(this, arguments as unknown as Parameters<typeof real>).catch(function (error: Partial<Error> | null | undefined) {
         add("fetch", {
           message: (error && error.message) || "the request failed",
           route: routeOf(typeof input === "string" ? input : (input && input.url) || ""),
@@ -303,7 +303,7 @@
       message: (error && error.message) || String(error == null ? "" : error),
       file: where.file, line: where.line, col: where.col,
     };
-    for (const name in (extra || {})) detail[name] = extra[name];
+    for (const name in (extra || {})) detail[name] = extra![name];
     add(kind, detail);
   };
 
@@ -402,7 +402,7 @@
     const boxPattern = /^(?:[mt]?\d+(?:\.\d+)*|q)$/;
     const opPattern = /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
     let ring: HistoryEvent[] = [], lost = 0, sparseLost = 0, suppressed = 0, seq = 0, generation = 0;
-    const important: HistoryEvent[] = [], work: HistoryEvent[] = [], life: HistoryEvent[] = [], pollBuckets: HistoryEvent[] = [], observerBuckets: HistoryEvent[] = [], stream: HistoryEvent[] = [];
+    const important: HistoryEvent[] = [], work: HistoryEvent[] = [], life: HistoryEvent[] = [], pollBuckets: PollBucket[] = [], observerBuckets: ObserverBucket[] = [], stream: HistoryEvent[] = [];
     const collecting = new Set<HistoryCollection>();   // saves still recording their 20 seconds of recovery
     let worker = "unknown", activeRequest: HistoryToken | null = null;
     const session = windowId;
@@ -417,8 +417,8 @@
     const cap = (n: number, max: number) => Math.min(max, Math.max(0, Math.round(n)));
     // Even a broken getter, unavailable clock, or disabled reporter must never
     // escape into a send, focus, navigation or keyboard reconciliation.
-    const safe = <A extends unknown[], R>(fn: (...args: A) => R, fallback?: R) => (...args: A) => {
-      try { return fn(...args); } catch (_) { return fallback; }
+    const safe = <A extends unknown[], R, F = undefined>(fn: (...args: A) => R, fallback?: F) => (...args: A): R | F => {
+      try { return fn(...args); } catch (_) { return fallback as F; }
     };
     // This switch belongs only to the phone recorder. Ordinary page/error and
     // notification reporting above never consults it. Old callers stay enabled.
@@ -449,7 +449,7 @@
       if (uploadJob) {
         clearTimeout(uploadJob.task); clearTimeout(uploadJob.timeout);
         uploadJob.controller?.abort();
-        uploadJob.resolve({ status: "disabled" });
+        uploadJob.resolve!({ status: "disabled" });
         uploadJob = null;
       }
       busy = false; sending = null; inflight = Promise.resolve();
@@ -484,7 +484,7 @@
         timingRow([now, "end", activeScroll.surface]);
         activeScroll.end = now; activeScroll = null;
       } else if (activeScroll && phase === "step" && [top, frame, computed, callback].every(Number.isFinite)) {
-        timingRow([now, "step", surface, computed, Math.min(1000000, Math.max(0, Math.round(top * 100) / 100)), frame, callback]);
+        timingRow([now, "step", surface, computed!, Math.min(1000000, Math.max(0, Math.round(top! * 100) / 100)), frame!, callback!]);
         const gap = now - activeScroll.step;
         activeScroll.step = now;
         if (gap >= 100) automatic("slow-ui");
@@ -525,7 +525,7 @@
     }
     function timingSnapshot(markAt: number, after = 0) {
       const relative: (n: number) => number = n => tenth(Math.max(-SPARSE_AGE, Math.min(POST_MS, n - markAt)));
-      return timingRows.filter(row => row[0] >= markAt - SPARSE_AGE && row.serial > after && row[0] <= markAt + POST_MS)
+      return timingRows.filter(row => row[0] >= markAt - SPARSE_AGE && row.serial! > after && row[0] <= markAt + POST_MS)
         .map(row => {
           const out = row.slice() as TimingRow; out[0] = relative(row[0]);
           if (row[1] === "step") for (const i of [3, 5, 6]) out[i] = relative(row[i] as number);
@@ -605,7 +605,7 @@
     // the phone went without a line while it wanted one: from the line before,
     // or from asking for the line when none has come since the app was shown,
     // through any losses and reopenings between
-    function lineCount(entry: HistoryEvent) {
+    function lineCount(entry: HistoryEvent & { online: boolean }) {
       const t = tally, at = cap(entry.time - t.from, LINE_DAY);
       t.entries++;
       if (lineSince === null) lineSince = entry.time - (entry.ms || 0);
@@ -621,7 +621,7 @@
       }
       if (entry.lifecycle === "stream-open") lineFirst = true;
       if (entry.lifecycle === "stream-lost" && !entry.why) { t.omitted = cap(t.omitted + 1, 1000000000); return; }
-      const item: LineStreamItem = { at, event: entry.lifecycle, ms: cap(entry.ms || 0, 600000), online: entry.online };
+      const item: LineStreamItem = { at, event: entry.lifecycle!, ms: cap(entry.ms || 0, 600000), online: entry.online };
       if (entry.why) item.why = entry.why;
       lineList(t.stream, item);
       if (entry.why === "hidden" || entry.why === "pagehide") lineSince = null;
@@ -637,7 +637,7 @@
       tally = lineTally(now);
       lineN = cap(lineN + 1, 1000000000);
       let net = "unknown";
-      try { if (nets.has(navigator.connection?.type)) net = navigator.connection.type; } catch (_) {}
+      try { if (nets.has(navigator.connection?.type)) net = navigator.connection!.type!; } catch (_) {}
       const report = { kind: "linereport", v: 7, build, n: lineN, unsent: lineUnsent, reason,
         start: t.start, ms: cap(now - t.from, LINE_DAY), net, lines: t.lines, beats: t.beats,
         gapMax: t.gapMax, gaps: t.gaps, stream: t.stream, omitted: t.omitted };
@@ -673,7 +673,7 @@
       viewportAt = sample.time;
       append("viewport", sample.detail, sample.time);
     }
-    function note(event: string, detail?: HistoryFields | null) {
+    function note(event: string, detail?: HistoryFields) {
       if (!enabled) return;
       if (!events.has(event) || (schema < 3 && v3Events.has(event))) return;
       const fields = clean(detail), now = performance.now();
@@ -752,7 +752,7 @@
         if (value && /^\d{1,6}$/.test(value)) serverMs = Number(value);
       } catch (_) {}
       if (schema >= 3 && token.event === "request" && detail?.route === "/m/state" &&
-          detail?.status < 400 && ms < 1000) pollSummary(performance.now(), ms, serverMs);
+          detail?.status as number < 400 && ms < 1000) pollSummary(performance.now(), ms, serverMs);
       if (schema >= 3 && ((token.event === "request" && ms >= 1000) ||
           (token.event === "render" && ms >= 50) ||
           (token.event === "phase" && detail?.action === "state" && ms >= 50))) {
@@ -768,13 +768,13 @@
       if (stable && !waited && ms >= (token.event === "request" ? REQUEST_SLOW : UI_SLOW)) {
         automatic(token.event === "request" ? "slow-request" : "slow-ui");
       }
-      if (stable && token.event === "request" && (detail?.status >= 400 || detail?.outcome === "retry")) automatic("problem");
+      if (stable && token.event === "request" && (detail?.status as number >= 400 || detail?.outcome === "retry")) automatic("problem");
       if (stable && detail?.known && (!detail.present || !detail.shown || !detail.title ||
           (detail.titled && !detail.editing && detail.emptyTitle))) automatic("invariant");
     }
     function capture(reason: string, detail?: HistoryFields | null) {
       note("mark", { ...detail, reason });
-      const now = ring.at(-1).time;
+      const now = ring.at(-1)!.time;
       if (schema >= 3) return captureSparse(reason, now, Date.now());
       let recent = ring.filter(e => now - e.time <= AGE);
       const enterOmitted = recent.some(e => e.event === "enter");
@@ -834,7 +834,7 @@
       return report;
     }
     function finishCollection(initial: IncidentReport): IncidentReport {
-      const markAt = initial._markAt;
+      const markAt = initial._markAt!;
       const post = [...important, ...work, ...life, ...pollBuckets, ...observerBuckets,
         ...(initial.v >= 7 ? stream : [])]
         .filter(e => e.time > markAt && e.time <= markAt + POST_MS && e.event !== "mark");
@@ -989,7 +989,7 @@
           try {
             if (!current()) { resolve({ status: "disabled" }); return; }
             job.controller = new AbortController();
-            job.timeout = setTimeout(() => job.controller.abort(), SAVE_TIMEOUT);
+            job.timeout = setTimeout(() => job.controller!.abort(), SAVE_TIMEOUT);
             let submitted = report;
             let response = await realFetch.call(window, "/clientlog", { method: "POST",
               headers: { "content-type": "application/json" }, body: bodyOf(report),
@@ -1050,7 +1050,7 @@
       return true;
     }
     function collect(initial: IncidentReport, manual: boolean) {
-      const markAt = initial._markAt;
+      const markAt = initial._markAt!;
       return new Promise<MarkResult>(resolve => {
         const current: HistoryCollection = { initial, markAt, resolve, timer: null, manual };
         collecting.add(current);

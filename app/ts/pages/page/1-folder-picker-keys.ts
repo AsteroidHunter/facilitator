@@ -7,7 +7,7 @@
 // picker and its sheet the first time a folder is asked for (folderPickerBundle)
 window.folderPickerKeys = true;
 addEventListener("keydown", e => {
-  if (window.FolderPicker && FolderPicker.isOpen()) FolderPicker.key(e);
+  if (window.FolderPicker && FolderPicker!.isOpen()) FolderPicker!.key(e);
 }, true);
 let folderPickerLoad: Promise<boolean> | null = null;
 function folderPickerBundle(){
@@ -30,7 +30,7 @@ function folderPickerBundle(){
         document.head.append(sheet);
       }
       sheet.addEventListener("load", () => done(true), { once: true });
-      sheet.addEventListener("error", () => { sheet.remove(); done(false); }, { once: true });
+      sheet.addEventListener("error", () => { sheet!.remove(); done(false); }, { once: true });
     }
     if (window.FolderPicker){ done(true); return; }
     const s = document.createElement("script");

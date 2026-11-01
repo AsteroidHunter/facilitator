@@ -6,7 +6,7 @@
   if (typeof installStartupImage === "function") installStartupImage(SPLASH_LOGO);
   const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const showLogin = () => { document.body.classList.add('login'); document.getElementById('password').focus(); };
+  const showLogin = () => { document.body.classList.add('login'); document.getElementById('password')!.focus(); };
   if (installed) showLogin();
   else {
     const img = document.querySelector<HTMLImageElement>('.identity img');
@@ -41,7 +41,7 @@
     } else run();
     setTimeout(run, 600);
   }
-  document.getElementById('use-browser').addEventListener('click', event => { event.preventDefault(); showLogin(); });
+  document.getElementById('use-browser')!.addEventListener('click', event => { event.preventDefault(); showLogin(); });
 
   // ---- the keyboard ----------------------------------------------------------
   // the page's floor is the small viewport's height, which the keyboard does
@@ -66,8 +66,8 @@
   function measure(body: HTMLElement): GateMeasure{
     body.classList.add('kb-measure');
     const origin = body.getBoundingClientRect().top;
-    const lockup = document.querySelector('.identity').getBoundingClientRect();
-    const card = document.getElementById('login-form').getBoundingClientRect();
+    const lockup = document.querySelector('.identity')!.getBoundingClientRect();
+    const card = document.getElementById('login-form')!.getBoundingClientRect();
     body.classList.remove('kb-measure');
     return { width: window.innerWidth, lockupTop: lockup.top - origin, lockupBottom: lockup.bottom - origin,
              cardTop: card.top - origin, cardBottom: card.bottom - origin };
@@ -111,12 +111,12 @@
   window.addEventListener('scroll', placeForKeyboard, { passive: true });
   document.addEventListener('focusin', placeForKeyboard);
   document.addEventListener('focusout', () => requestAnimationFrame(placeForKeyboard));
-  document.getElementById('login-form').addEventListener('submit', async event => {
+  document.getElementById('login-form')!.addEventListener('submit', async event => {
     event.preventDefault();
-    const face = document.querySelector('.login-face');
+    const face = document.querySelector('.login-face')!;
     const field = document.getElementById<HTMLInputElement>('password')!;
-    const button = document.querySelector<HTMLButtonElement>('.connect');
-    const note = document.querySelector('.note');
+    const button = document.querySelector<HTMLButtonElement>('.connect')!;
+    const note = document.querySelector('.note')!;
     button.disabled = true; note.textContent = ''; face.classList.remove('bad','good');
     try {
       const response = await fetch('/auth/login', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:field.value}),cache:'no-store'});

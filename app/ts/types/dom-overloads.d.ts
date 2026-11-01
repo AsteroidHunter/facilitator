@@ -63,6 +63,17 @@ interface Window {
   addEventListener<K extends keyof WindowEventMap>(type: K, listener: (this: Window, ev: WindowEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void;
   addEventListener<K extends keyof WindowEventMap, E extends WindowEventMap[K]>(type: K, listener: (this: Window, ev: E) => unknown, options?: boolean | AddEventListenerOptions): void;
 }
+// the same listener taken off again (folder-picker.js's close takes off the keydown
+// listener its bind put on the window, home-widgets.js's overlay the focusin listener it
+// put on the document)
+interface Window {
+  removeEventListener<K extends keyof WindowEventMap>(type: K, listener: (this: Window, ev: WindowEventMap[K]) => unknown, options?: boolean | EventListenerOptions): void;
+  removeEventListener<K extends keyof WindowEventMap, E extends WindowEventMap[K]>(type: K, listener: (this: Window, ev: E) => unknown, options?: boolean | EventListenerOptions): void;
+}
+interface Document {
+  removeEventListener<K extends keyof DocumentEventMap>(type: K, listener: (this: Document, ev: DocumentEventMap[K]) => unknown, options?: boolean | EventListenerOptions): void;
+  removeEventListener<K extends keyof DocumentEventMap, E extends DocumentEventMap[K]>(type: K, listener: (this: Document, ev: E) => unknown, options?: boolean | EventListenerOptions): void;
+}
 
 // an array's test of its members (some) that reads them as a narrower kind than the
 // array's own, named as a type argument, changes.some<DrawerChange>(change => ...), for

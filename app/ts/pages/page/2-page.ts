@@ -29,7 +29,7 @@ const lastSel: Record<string, string> = {};   // owner -> the card you were on w
 // project tabs: one owner shown at a time; ?project=owner locks a pulled-out
 // window to that project alone
 const LOCKED = new URLSearchParams(location.search).get("project");
-let activeOwner = LOCKED || localStorage.getItem("activeproj") || "facilitator";
+let activeOwner: string | null = LOCKED || localStorage.getItem("activeproj") || "facilitator";
 let ownerReady = false;
 let ownerRefused = false;
 let knownOwnerIds = new Set<string>();
@@ -192,8 +192,8 @@ function renderTabs(st: PageState){
   }
   for (const t of bar.querySelectorAll<HTMLElement>(".ptab:not(.draft)")){
     t.classList.toggle("on", t.dataset.owner === activeOwner);
-    const lbl = t.querySelector(".plabel");
-    const want = labelOf(st, t.dataset.owner);
+    const lbl = t.querySelector(".plabel")!;
+    const want = labelOf(st, t.dataset.owner!);
     if (lbl.textContent !== want) lbl.textContent = want;
   }
 }
@@ -234,7 +234,7 @@ addEventListener("mouseup", e => {
 // the sideways lock: the resting spots are measured once, the held tab lifts,
 // and every swap reads against those fixed midpoints
 function startReorder(){
-  const t = tabDrag;
+  const t = tabDrag!;
   t.tabs = [...document.querySelectorAll("#tabbar .ptab:not(.draft)")];
   t.idx = t.tabs.indexOf(t.el);
   if (t.idx < 0){ tabDrag = null; return; }   // the bar rebuilt under the grip; the drag dies quietly
@@ -246,7 +246,7 @@ function startReorder(){
   for (const el of t.tabs) if (el !== t.el) el.classList.add("gliding");
 }
 function moveReorder(e: MouseEvent){
-  const t = tabDrag, r = t.rects, i = t.idx;
+  const t = tabDrag!, r = t.rects!, i = t.idx!;
   const raw = e.clientX - t.x;
   // the strip contains only what you see: the held tab pins at the ends,
   // and the plus, the rule and a draft tab are never part of the drag
@@ -264,21 +264,21 @@ function moveReorder(e: MouseEvent){
     if (j !== i && center > r[j].left + r[j].width / 2) slot++;
   if (slot === t.slot) return;
   t.slot = slot;
-  const shift = r[i].width + t.gap;
-  for (let j = 0; j < t.tabs.length; j++){
+  const shift = r[i].width + t.gap!;
+  for (let j = 0; j < t.tabs!.length; j++){
     if (j === i) continue;
     const move = j < i ? (j >= slot ? shift : 0) : (j <= slot ? -shift : 0);
-    t.tabs[j].style.transform = move ? "translateX(" + move + "px)" : "";
+    t.tabs![j].style.transform = move ? "translateX(" + move + "px)" : "";
   }
 }
 // the drop: the held tab glides the last stretch down into its slot, the
 // order is written down, and only after the glide does the bar repaint
 function dropReorder(){
-  const t = tabDrag, r = t.rects, i = t.idx, slot = t.slot;
+  const t = tabDrag!, r = t.rects!, i = t.idx!, slot = t.slot!;
   let left = r[i].left;
-  if (slot > i) for (let j = i + 1; j <= slot; j++) left += r[j].width + t.gap;
-  if (slot < i) for (let j = slot; j < i; j++) left -= r[j].width + t.gap;
-  const order = t.tabs.map(el => el.dataset.owner);
+  if (slot > i) for (let j = i + 1; j <= slot; j++) left += r[j].width + t.gap!;
+  if (slot < i) for (let j = slot; j < i; j++) left -= r[j].width + t.gap!;
+  const order = t.tabs!.map(el => el.dataset.owner);
   order.splice(slot, 0, order.splice(i, 1)[0]);
   try { localStorage.setItem("taborder", JSON.stringify(order)); } catch (err) {}
   t.el.style.transition = "transform 220ms cubic-bezier(0.25, 1, 0.5, 1)";
@@ -287,8 +287,8 @@ function dropReorder(){
     tabGlide = null;
     t.el.classList.remove("dragging");
     t.el.style.transition = ""; t.el.style.transform = "";
-    for (const el of t.tabs){ el.classList.remove("gliding"); el.style.transform = ""; }
-    document.getElementById("tabbar").dataset.sig = "";
+    for (const el of t.tabs!){ el.classList.remove("gliding"); el.style.transform = ""; }
+    document.getElementById("tabbar")!.dataset.sig = "";
     if (lastState) renderTabs(lastState);
   }, 240);
 }
@@ -344,7 +344,7 @@ function renderHome(st: PageState){
 // the start button opens the board's own folder picker (folder-picker.js), as
 // the board's does, and the folder chosen in it then creates the lane the same
 // way the old in-page browser did
-document.getElementById("npstart").addEventListener("click", async () => {
+document.getElementById("npstart")!.addEventListener("click", async () => {
   if (!draft || draft.picking) return;   // one picker at a time
   draft.picking = true;
   try {
@@ -352,7 +352,7 @@ document.getElementById("npstart").addEventListener("click", async () => {
     // restart adds them
     if (!await folderPickerBundle()){ projNote("the folder picker needs the server restart"); return; }
     if (!draft) return;
-    const r = await FolderPicker.open({ kind: "panel", back: document.getElementById("npstart") });
+    const r = await FolderPicker!.open({ kind: "panel", back: document.getElementById("npstart") });
     if (!draft) return;   // the draft was dropped while the picker sat open
     if (!r?.path) return; // closed without a choice: nothing to say
     // the server names the folder and writes its path, so nothing here takes
@@ -361,11 +361,11 @@ document.getElementById("npstart").addEventListener("click", async () => {
     // r.machine is this Mac or one of the owner's servers, which the folder
     // is kept with: the same path on another machine is another folder
     const server = r.machine && r.machine !== "this" ? r.machine : "";
-    const serverOf: (ow: string) => string = ow => ((lastState.projects || []).find(p => p && p.id === ow) || {} as Partial<BoardProject>).server || "";
+    const serverOf: (ow: string) => string = ow => ((lastState!.projects || []).find(p => p && p.id === ow) || {} as Partial<BoardProject>).server || "";
     // a folder already behind an open tab: name that tab instead of refusing
     const open = lastState && rowsOf(lastState)
-      .find(ow => (lastState.pwds || {})[ow] === path && serverOf(ow) === server);
-    if (open){ projNote("that folder is already open as " + labelOf(lastState, open)); return; }
+      .find(ow => (lastState!.pwds || {})[ow] === path && serverOf(ow) === server);
+    if (open){ projNote("that folder is already open as " + labelOf(lastState!, open)); return; }
     const px = await fetch("/project?name=" + encodeURIComponent(name) + (server ? "&machine=" + encodeURIComponent(server) : ""),
         { method: "POST", body: path }).catch((): null => null);
     const pr: ProjectAnswer | null = px ? await px.json().catch((): null => null) : null;
@@ -380,7 +380,7 @@ document.getElementById("npstart").addEventListener("click", async () => {
                   "empty name": "that folder has no usable name" }[pr?.error as string]
               || "could not create that project";
       if (pr?.error === "duplicate project"){
-        const named = lastState && rowsOf(lastState).some(ow => labelOf(lastState, ow) === name);
+        const named = lastState && rowsOf(lastState).some(ow => labelOf(lastState!, ow) === name);
         msg = named ? "a project named " + name + " is already open"
                     : "that name is reserved right now, the folder can be added after the next server restart";
       }
@@ -428,13 +428,13 @@ function select(id: string, opts?: { focus?: boolean }){
   scrollTo({ top: 0, behavior: "instant" });
 }
 
-function updatePwd(st?: PageState){
+function updatePwd(st?: PageState | null){
   st = st || lastState;
   if (!FOCUS || !st) return;
   // no selection (an empty lane): the active tab's own folder, never the global default
   const owner = st.boxes.find(x => x.id === selectedId)?.owner
              || (activeOwner !== DRAFT ? activeOwner : null);
-  const dir = (st.pwds || {})[owner] || st.pwd || "";
+  const dir = (st.pwds || {})[owner!] || st.pwd || "";
   const p = document.getElementById("pwdline")!;
   if (p.textContent !== dir) p.textContent = dir;
 }
@@ -504,7 +504,7 @@ function statusOf(b: PageBox){
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, text?: string | null): HTMLElementTagNameMap[K]{ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 // One renderer and one URL policy serve every card and document surface.
-function fmt(t: string){ return CardMarkdown.render(t || ""); }
+function fmt(t: string | undefined){ return CardMarkdown.render(t || ""); }
 function replyFull(b: PageBox){ return b.replyFull == null ? (b.reply || "") : b.replyFull; }
 
 function build(state: PageState){
@@ -700,7 +700,7 @@ function makeBox(b: PageBox, i: number, state: PageState){
 
     els[b.id] = { box, reply, meta, metaNote, histPos, histUp, histDown,
                   pend, ta, send, donebtn: done, wstat, toc: entry, sec,
-                  titleEl, tocTitle: entry.querySelector(".ttitle"), ctx, arc, x };
+                  titleEl, tocTitle: entry.querySelector(".ttitle")!, ctx, arc, x };
     syncOmniCard(els[b.id], b);
 
     // explicit focus ring: title -> text -> Send -> cross -> moon -> (wrap)
@@ -761,7 +761,7 @@ function editTitle(id: string, opts?: { fromClick?: boolean }){
     if (t.textContent){
       const range = document.createRange();
       range.selectNodeContents(t);
-      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      const sel = getSelection()!; sel.removeAllRanges(); sel.addRange(range);
     }
   }
   const end = () => { t.removeAttribute("contenteditable"); t.onkeydown = null; t.onblur = null; };
@@ -876,7 +876,7 @@ async function doSend(id: string){
 }
 
 function selectNextDoing(id: string){
-  const doing = poolOf(lastState).filter(b =>
+  const doing = poolOf(lastState!).filter(b =>
     !b.done && !b.parked && b.id !== id && b.id !== "0" && b.id !== "t0");
   if (doing.length) select(doing[0].id); else deselect();
 }
@@ -972,7 +972,7 @@ function apply(state: PageState){
   // scroll anchor: whatever you're typing in (else the box under the viewport
   // center — what you're reading) must not move when boxes above fold/expand.
   // Focus mode shows one box, so there is nothing to anchor against.
-  let anchorEl: Element | null = null, anchorTop = 0;
+  let anchorEl: Element | null | undefined = null, anchorTop = 0;
   if (!FOCUS){
     // whatever is being typed in, which is the plain field or the editor the
     // typed formatting puts in its place
@@ -1049,7 +1049,7 @@ function apply(state: PageState){
         cs === "done" ? "t-done" : cs === "parked" ? "t-later" : cs === "working" ? "t-writing" : b.pending > 0 ? "t-queued" :
         (cs === "yours" || (cs === "new" && b.ball === "you")) ? "t-you" : "") + (FOCUS && b.id === selectedId ? " t-sel" : "");
       el.toc.style.display = (FOCUS && b.owner !== activeOwner) ? "none" : "";
-      el.toc.querySelector(".tage").textContent = age(b.ts);
+      el.toc.querySelector(".tage")!.textContent = age(b.ts);
     }
   }
   if (anchorEl){
@@ -1062,8 +1062,8 @@ function apply(state: PageState){
   const dot = document.getElementById("dot")!;
   const live = document.getElementById("livetext")!;
   const writingBoxes = state.boxes.filter(x => x.writing);
-  const anyBusy = Object.values(state.busy).some(Boolean);
-  dot.classList.toggle("on", anyBusy || state.queued > 0);
+  const anyBusy = Object.values(state.busy!).some(Boolean);
+  dot.classList.toggle("on", anyBusy || state.queued! > 0);
   live.textContent = writingBoxes.length
       ? ("replying to " + writingBoxes.map(x => x.id).join(" + ") + (state.queued ? " · " + state.queued + " queued" : ""))
       : state.queued ? (state.queued + " queued") : "idle";
@@ -1086,8 +1086,8 @@ function apply(state: PageState){
   const yours = scope.filter(awaitsYou).length;
   // the honest gap: the agent is alive and absent from the listening call
   // with nothing held and no live job registered; say so instead of nothing
-  const offrec = state.agents?.[activeOwner]?.offrecord;
-  document.getElementById("prog").innerHTML = "<b>" + doneN + "</b>/" + scope.length + " done" +
+  const offrec = state.agents?.[activeOwner!]?.offrecord;
+  document.getElementById("prog")!.innerHTML = "<b>" + doneN + "</b>/" + scope.length + " done" +
     (yours ? " · " + yours + " await you" : "") +
     (offrec ? " · <span style='color:#C9A21E'>working, card not marked</span>" : "");
   for (const [key] of SECTIONS){
@@ -1110,12 +1110,12 @@ function apply(state: PageState){
   // composing a claimed reply (busy), or recently between the two. Otherwise: offline.
   const offOwners = Object.keys(state.listening || NAME).filter(ow =>
     (state.everListened || {})[ow] &&
-    !state.listening[ow] && !state.busy[ow] && state.listenerGap[ow] > 300);
+    !state.listening![ow] && !state.busy![ow] && state.listenerGap![ow] > 300);
   document.body.classList.toggle("offline", offOwners.length > 0);
   if (offOwners.length){
-    document.getElementById("offline").textContent =
+    document.getElementById("offline")!.textContent =
       "Offline: " + offOwners.map(ow => laneName(ow) + " (last heard " +
-      Math.round(state.listenerGap[ow] / 60) + " min ago)").join(", ") +
+      Math.round(state.listenerGap![ow] / 60) + " min ago)").join(", ") +
       ". Messages still queue safely; replies resume when that terminal side wakes.";
     live.textContent = offOwners.length === 2 ? "listeners offline" : laneName(offOwners[0]) + " offline";
   }
@@ -1135,15 +1135,15 @@ function tickClock(){
   const time = hr + ":" + String(n.getMinutes()).padStart(2, "0") + ":" +
                String(n.getSeconds()).padStart(2, "0") + " " + ap;
   const date = MONTHS[n.getMonth()] + " " + ord(n.getDate());
-  document.getElementById("ck-day").textContent = day;
-  document.getElementById("ck-time").textContent = time;
-  document.getElementById("ck-date").textContent = date;
+  document.getElementById("ck-day")!.textContent = day;
+  document.getElementById("ck-time")!.textContent = time;
+  document.getElementById("ck-date")!.textContent = date;
   // the same three lines at the top left of the document view
   const dnd = document.getElementById("dn-day");
   if (dnd){
     dnd.textContent = day;
-    document.getElementById("dn-time").textContent = time;
-    document.getElementById("dn-date").textContent = date;
+    document.getElementById("dn-time")!.textContent = time;
+    document.getElementById("dn-date")!.textContent = date;
   }
   // the document view's bar clock; the element is hidden in the board view
   const dc = document.getElementById("docclock");
@@ -1176,19 +1176,19 @@ let taskFilter: string | null = null;    // when set, the carousel shows that ta
 const TICKET_VIEWS = ["todo", "deferred", "done"];
 const TICKET_VIEW_KEY = "tikview.";   // + the lane's own id, which is never parsed back out
 const ticketViews: Record<string, string> = {};               // lane id -> the view chosen for it
-function ticketViewOf(owner: string){
+function ticketViewOf(owner: string | null){
   if (!owner) return TICKET_VIEWS[0];
-  let view = ticketViews[owner];
+  let view: string | null = ticketViews[owner];
   if (!TICKET_VIEWS.includes(view)){
     // the sandbox lane holds its view in memory only, the way it holds its tasks
     try { view = MOCK ? null : localStorage.getItem(TICKET_VIEW_KEY + owner); } catch (err) { view = null; }
-    view = TICKET_VIEWS.includes(view) ? view : TICKET_VIEWS[0];
+    view = TICKET_VIEWS.includes(view) ? view! : TICKET_VIEWS[0];
     ticketViews[owner] = view;
   }
   return view;
 }
 // one lane's choice, refused unless it is one of the three views
-function setTicketViewOf(owner: string, view: string){
+function setTicketViewOf(owner: string | null, view: string){
   if (!owner || !TICKET_VIEWS.includes(view)) return false;
   ticketViews[owner] = view;
   try { if (!MOCK) localStorage.setItem(TICKET_VIEW_KEY + owner, view); } catch (err) {}
@@ -1211,7 +1211,7 @@ function paintViewTabs(){
 }
 
 function curWs(state: PageState){
-  const list = (state.workspaces || {})[activeOwner] || [];
+  const list: PageWorkspace[] = (state.workspaces || {})[activeOwner!] || [];
   return list.find(w => w.id === selectedWs) || list[0] || null;
 }
 
@@ -1222,7 +1222,7 @@ async function api(path: string, body?: string){
 
 function renderWorkspaces(state: PageState){
   const el = document.getElementById("wslist")!;
-  const list = (state.workspaces || {})[activeOwner] || [];
+  const list: PageWorkspace[] = (state.workspaces || {})[activeOwner!] || [];
   const cur = curWs(state);
   const sig = activeOwner + "|" + list.map(w => w.id + w.name).join(",") + "|" + (cur && cur.id);
   if (el.dataset.sig === sig) return;
@@ -1230,18 +1230,18 @@ function renderWorkspaces(state: PageState){
   el.textContent = "";
   for (const w of list){
     const r = h("div", "wsrow" + (cur && w.id === cur.id ? " on" : ""), w.name);
-    r.addEventListener("click", () => { selectedWs = w.id; selectedTask = taskFilter = null; apply(lastState); });
+    r.addEventListener("click", () => { selectedWs = w.id; selectedTask = taskFilter = null; apply(lastState!); });
     el.appendChild(r);
   }
 }
 
-function fmtStart(ts: number){
+function fmtStart(ts: number | undefined){
   if (!ts) return "";
   const d = new Date(ts * 1000);
   return MONTHS3[d.getMonth()] + " " + ord(d.getDate());
 }
 
-function taskOf(w: PageWorkspace | null, tid: string | null){ return w ? w.tasks.find(t => t.id === tid) : null; }
+function taskOf(w: PageWorkspace | null, tid: string | null | undefined){ return w ? w.tasks.find(t => t.id === tid) : null; }
 
 function selectTask(tid: string){
   selectedTask = selectedTask === tid ? null : tid;
@@ -1276,10 +1276,10 @@ function renderTrio(state: PageState){
   line.querySelector(".dotk.goal")?.remove();
   const g = h("span", "dotk goal");
   g.title = (w.goal || "the goal") + " (the reason this workspace exists)";
-  g.addEventListener("mouseenter", () => document.getElementById("goalbox").classList.add("lit"));
-  g.addEventListener("mouseleave", () => document.getElementById("goalbox").classList.remove("lit"));
+  g.addEventListener("mouseenter", () => document.getElementById("goalbox")!.classList.add("lit"));
+  g.addEventListener("mouseleave", () => document.getElementById("goalbox")!.classList.remove("lit"));
   line.appendChild(g);
-  document.getElementById("taskchip").textContent = "";
+  document.getElementById("taskchip")!.textContent = "";
 }
 
 // inline edit for the trio's texts: swap the span for an input; Enter saves
@@ -1365,7 +1365,7 @@ function omniArtGuard(image: HTMLImageElement){
       if (image.isConnected === false) return;
       const src = image.getAttribute("src");
       image.removeAttribute("src");
-      image.src = src;
+      image.src = src!;
     }, OMNI_ART_RETRY_MS[tries++]);
   });
 }
@@ -1387,7 +1387,7 @@ function syncOmniCard(el: PageCard, b: PageBox){
   const head = el.titleEl.parentNode;
   let image = head && head.querySelector<HTMLImageElement>(".omni-card-art");
   if (!info){ if (image) image.remove(); return null; }
-  if (!image){ image = omniArt(info, "omni-card-art"); head.insertBefore(image, el.titleEl); }
+  if (!image){ image = omniArt(info, "omni-card-art"); head!.insertBefore(image, el.titleEl); }
   image.src = info.src;
   image.dataset.variant = String(info.variant);
   return info;
@@ -1542,7 +1542,7 @@ function renderCarousel(state: PageState){
   // panel tab from the one state: done -> done, parked -> deferred, else doing
   const pool = all.filter(b => { const s = cardState(b);
     return view === "done" ? s === "done" : view === "deferred" ? s === "parked" : (s !== "done" && s !== "parked"); });
-  const lane = state.agents?.[activeOwner];
+  const lane = state.agents?.[activeOwner!];
   const sig = view + "|" + (lane ? lane.name + lane.alive : "") + "|" +
               pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
                       ((seenReplies[b.id] || 0) >= (b.agentTs || 0) ? "r" : "") +
@@ -1598,7 +1598,7 @@ function renderCarousel(state: PageState){
     // surviving rows glide to their new spots, the 220ms rise of the sister
     // board, instead of teleporting on every re-sort
     for (const row of tik.children as HTMLCollectionOf<HTMLElement>){
-      const was = row.dataset && oldPos[row.dataset.id];
+      const was = row.dataset && oldPos[row.dataset.id!];
       if (was == null) continue;
       const dy = was - row.getBoundingClientRect().top;
       if (Math.abs(dy) < 2) continue;
@@ -1701,7 +1701,7 @@ async function poll(){
   } catch (e) {
     if (++pollFails >= 3){   // the server itself, distinct from listener-offline
       document.body.classList.add("offline");
-      document.getElementById("offline").textContent =
+      document.getElementById("offline")!.textContent =
         "The facilitator server is unreachable. Nothing sent now will arrive; ask in the terminal to restart it.";
     }
     return;
@@ -1771,7 +1771,7 @@ addEventListener("keydown", e => {
     // control+u: the selected card's ready-to-test ticket unfolds, from where
     // nothing is typed or from that card's own text box, as on the board
     const b = lastState?.boxes.find(x => x.id === selectedId);
-    if ((!typing || t === els[selectedId]?.ta) && testReady(b)){ e.preventDefault(); unfoldTicket(selectedId); }
+    if ((!typing || t === els[selectedId!]?.ta) && testReady(b)){ e.preventDefault(); unfoldTicket(selectedId!); }
     return;
   }
   if (typing){ if (e.key === "Escape") t.blur(); return; }
@@ -1804,14 +1804,14 @@ addEventListener("keydown", e => {
     paintViewTabs();
     if (lastState) apply(lastState);
   };
-  document.getElementById("tv-todo").addEventListener("click", () => setView("todo"));
-  document.getElementById("tv-deferred").addEventListener("click", () => setView("deferred"));
-  document.getElementById("tv-done").addEventListener("click", () => setView("done"));
+  document.getElementById("tv-todo")!.addEventListener("click", () => setView("todo"));
+  document.getElementById("tv-deferred")!.addEventListener("click", () => setView("deferred"));
+  document.getElementById("tv-done")!.addEventListener("click", () => setView("done"));
 }
-document.getElementById("nleft").addEventListener("click", () => nav(-1, 0));
-document.getElementById("nright").addEventListener("click", () => nav(1, 0));
-document.getElementById("nup").addEventListener("click", () => nav(0, -1));
-document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
+document.getElementById("nleft")!.addEventListener("click", () => nav(-1, 0));
+document.getElementById("nright")!.addEventListener("click", () => nav(1, 0));
+document.getElementById("nup")!.addEventListener("click", () => nav(0, -1));
+document.getElementById("ndown")!.addEventListener("click", () => nav(0, 1));
 
 {
   const pick = document.getElementById<HTMLInputElement>("bgpick")!;
@@ -1877,7 +1877,7 @@ document.addEventListener<"click", Targeted<PointerEvent>>("click", e => {
   const b = e.target.closest?.(".copybtn");
   if (!b) return;
   e.stopPropagation();
-  const code = b.parentElement.querySelector("code");
+  const code = b.parentElement!.querySelector("code");
   navigator.clipboard.writeText(code ? code.textContent : "").then(() => {
     b.innerHTML = COPIED_ICON;
     setTimeout(() => { b.innerHTML = COPY_ICON; }, 1200);
@@ -1946,7 +1946,7 @@ addEventListener<"pointerdown", Targeted<PointerEvent>>("pointerdown", e => {
   if (!el) return;
   e.preventDefault();
   const r = el.getBoundingClientRect();
-  const sr = document.getElementById("stage").getBoundingClientRect();
+  const sr = document.getElementById("stage")!.getBoundingClientRect();
   // positions are stage-local; subtract the stage's origin so the box lands
   // under the cursor no matter where the fixed stage is centered
   dragging = { el, dx: e.clientX - r.x, dy: e.clientY - r.y, sx: sr.x, sy: sr.y, x: 0, y: 0 };
@@ -1977,7 +1977,7 @@ let sizing: RegionSizing | null = null;
 let squelchClick = false;  // a drag just ended; swallow the click it produced
 const handleLayer = document.createElement("div");
 handleLayer.id = "edithandles";
-document.getElementById("stage").appendChild(handleLayer);
+document.getElementById("stage")!.appendChild(handleLayer);
 let handleItems: RegionHandle[] = [];
 let handleRaf = 0;
 const HANDLE_CURSOR: Record<string, string> = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize",
@@ -1997,7 +1997,7 @@ function setEditMode(on: boolean){
     sizing = null;
   }
 }
-document.getElementById("editbtn").addEventListener("click", () => setEditMode(!editMode));
+document.getElementById("editbtn")!.addEventListener("click", () => setEditMode(!editMode));
 
 // ---- settings --------------------------------------------------------------
 // the page's own choices for this browser, one panel off the bar. it opens on
@@ -2062,7 +2062,7 @@ function buildHandles(){
 // handles chase the boxes every frame, so they stay glued through drags,
 // resizes and content changes without hooking any other code path
 function trackHandles(){
-  const sr = document.getElementById("stage").getBoundingClientRect();
+  const sr = document.getElementById("stage")!.getBoundingClientRect();
   for (const it of handleItems){
     const r = it.el.getBoundingClientRect();
     if (!r.width && !r.height){ it.hd.style.display = "none"; continue; }
@@ -2079,7 +2079,7 @@ function beginSize(e: PointerEvent, el: Element, dir: string){
   e.preventDefault();   // keeps the grab from focusing or selecting anything
   e.stopPropagation();
   const r = el.getBoundingClientRect();
-  const sr = document.getElementById("stage").getBoundingClientRect();
+  const sr = document.getElementById("stage")!.getBoundingClientRect();
   sizing = { el, dir, px: e.clientX, py: e.clientY,
     left: r.x - sr.x, top: r.y - sr.y, w: r.width, h: r.height,
     // the far edges, snapped: a west or north pull anchors on these
@@ -2134,7 +2134,7 @@ addEventListener<"pointerdown", Targeted<PointerEvent>>("pointerdown", e => {
   // no grab yet: a plain click inside a card must stay a click; only real
   // movement turns it into a drag
   const r = el.getBoundingClientRect();
-  const sr = document.getElementById("stage").getBoundingClientRect();
+  const sr = document.getElementById("stage")!.getBoundingClientRect();
   editPending = { el, px: e.clientX, py: e.clientY,
     dx: e.clientX - r.x, dy: e.clientY - r.y, sx: sr.x, sy: sr.y };
 });
@@ -2156,22 +2156,22 @@ addEventListener("click", e => {
   e.stopPropagation();
 }, true);
 
-document.getElementById("goaledit").addEventListener("click", () => {
+document.getElementById("goaledit")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
-  inlineEdit(document.getElementById("goaltext"), w.goal,
+  inlineEdit(document.getElementById("goaltext")!, w.goal,
     v => api("/ws/goal?owner=" + activeOwner + "&ws=" + w.id, v));
 });
-document.getElementById("taskedit").addEventListener("click", () => {
+document.getElementById("taskedit")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
   const t = taskOf(w, selectedTask) || taskOf(w, w.current);
-  if (t) inlineEdit(document.getElementById("tasktext"), t.text,
+  if (t) inlineEdit(document.getElementById("tasktext")!, t.text,
     v => api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
-  else inlineEdit(document.getElementById("tasktext"), "",
+  else inlineEdit(document.getElementById("tasktext")!, "",
     v => v && api("/ws/task?owner=" + activeOwner + "&ws=" + w.id, v));
 });
-document.getElementById("taskstatus").addEventListener("click", () => {
+document.getElementById("taskstatus")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
   const t = taskOf(w, selectedTask) || taskOf(w, w.current);
@@ -2210,7 +2210,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   // it matches the caret rects the layout engine reports. fbA and fbD are the
   // font's full cell above and below the baseline, from canvas TextMetrics
   const mcache = new Map<string, FontMetrics>();
-  const mctx = document.createElement("canvas").getContext("2d");
+  const mctx = document.createElement("canvas").getContext("2d")!;
   function fmetrics(cs: CSSStyleDeclaration): FontMetrics{
     const key = cs.fontStyle + "|" + cs.fontWeight + "|" + cs.fontSize + "|" + cs.fontFamily;
     let m = mcache.get(key);
@@ -2287,15 +2287,15 @@ document.getElementById("taskstatus").addEventListener("click", () => {
       const first = graphemeSegmenter.segment(text)[Symbol.iterator]().next();
       if (!first.done) return first.value.segment;
     }
-    let end = cpSize(text.codePointAt(0));
+    let end = cpSize(text.codePointAt(0)!);
     if (text.charCodeAt(0) === 13 && text.charCodeAt(1) === 10) return text.slice(0, 2);
-    const firstCp = text.codePointAt(0);
+    const firstCp = text.codePointAt(0)!;
     const nextCp = text.codePointAt(end);
     if (firstCp >= 0x1F1E6 && firstCp <= 0x1F1FF &&
-        nextCp >= 0x1F1E6 && nextCp <= 0x1F1FF) end += cpSize(nextCp);
+        nextCp! >= 0x1F1E6 && nextCp! <= 0x1F1FF) end += cpSize(nextCp!);
     const takeExtenders = () => {
       while (end < text.length){
-        const cp = text.codePointAt(end);
+        const cp = text.codePointAt(end)!;
         if (!isExtend(cp)) break;
         end += cpSize(cp);
       }
@@ -2304,7 +2304,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
     while (text.codePointAt(end) === 0x200D){
       end++;
       if (end >= text.length) break;
-      const cp = text.codePointAt(end);
+      const cp = text.codePointAt(end)!;
       end += cpSize(cp);
       takeExtenders();
     }
@@ -2328,7 +2328,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
     }
     if (at > 0){
       const unit = text.charCodeAt(at);
-      const cp = text.codePointAt(at);
+      const cp = text.codePointAt(at)!;
       if ((unit >= 0xDC00 && unit <= 0xDFFF) || cp === 0x200D || isExtend(cp)) return "";
       let p = at - 1;
       if (p > 0 && text.charCodeAt(p) >= 0xDC00 && text.charCodeAt(p) <= 0xDFFF) p--;
@@ -2339,7 +2339,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
         while (i > 0){
           let j = i - 1;
           if (j > 0 && text.charCodeAt(j) >= 0xDC00 && text.charCodeAt(j) <= 0xDFFF) j--;
-          const before = text.codePointAt(j);
+          const before = text.codePointAt(j)!;
           if (before < 0x1F1E6 || before > 0x1F1FF) break;
           count++; i = j;
         }
@@ -2362,7 +2362,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   // Read the advance from a DOM Range in the actual laid-out text. This keeps
   // font fallback, kerning, variable-font axes, letter spacing, zoom and tab
   // stops in the browser's hands instead of duplicating them in a width table.
-  function textAdvance(node: Node, from: number, text: string){
+  function textAdvance(node: Node | null, from: number, text: string){
     if (!node || !text || /[\r\n]/.test(text)) return null;
     try {
       const rg = document.createRange();
@@ -2432,8 +2432,8 @@ document.getElementById("taskstatus").addEventListener("click", () => {
     // a single-line input never wraps, it scrolls sideways instead
     mirror.style.whiteSpace = el.tagName === "INPUT" ? "pre" : "pre-wrap";
     mirror.style.wordWrap = el.tagName === "INPUT" ? "normal" : "break-word";
-    const typed = el.value.slice(0, el.selectionStart);
-    const rest = el.value.slice(el.selectionStart);
+    const typed = el.value!.slice(0, el.selectionStart);
+    const rest = el.value!.slice(el.selectionStart);
     mirror.textContent = typed;
     const mr = mirror.getBoundingClientRect();
     const fieldScaleX = boxWidth ? r.width / boxWidth : 1;
@@ -2447,8 +2447,8 @@ document.getElementById("taskstatus").addEventListener("click", () => {
       // while the real text stays put, so the block drew one line below the
       // caret; the right edge of the last typed character is the true spot
       const rg = document.createRange();
-      rg.setStart(mirror.firstChild, typed.length - 1);
-      rg.setEnd(mirror.firstChild, typed.length);
+      rg.setStart(mirror.firstChild!, typed.length - 1);
+      rg.setEnd(mirror.firstChild!, typed.length);
       const rr = rg.getClientRects()[0] || rg.getBoundingClientRect();
       kr = { left: rr.right, top: rr.top };
     } else if (!rest && / $/.test(typed) && el.tagName !== "INPUT"){
@@ -2458,8 +2458,8 @@ document.getElementById("taskstatus").addEventListener("click", () => {
       // 1.7px inside the content edge and rides there, on the space's own
       // line; it never drops until a real letter wraps
       const rg = document.createRange();
-      rg.setStart(mirror.firstChild, typed.length - 1);
-      rg.setEnd(mirror.firstChild, typed.length);
+      rg.setStart(mirror.firstChild!, typed.length - 1);
+      rg.setEnd(mirror.firstChild!, typed.length);
       const rr = rg.getClientRects()[0] || rg.getBoundingClientRect();
       const edge = mr.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight) - 1.7;
       kr = { left: Math.min(rr.right, edge), top: rr.top };
@@ -2473,7 +2473,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
       mirror.appendChild(mark);
       kr = mark.getClientRects()[0] || mark.getBoundingClientRect();
       if (rest) width = textAdvance(mark.firstChild, 0,
-                                    graphemeAt(el.value, el.selectionStart));
+                                    graphemeAt(el.value!, el.selectionStart));
     }
     if (width) width *= rangeScaleX;
     const m = fmetrics(cs);
@@ -2492,7 +2492,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
     const m = fmetrics(cs);
     const er = el.getBoundingClientRect();
     const scaleX = el.offsetWidth ? er.width / el.offsetWidth : 1;
-    const sel = getSelection();
+    const sel = getSelection()!;
     if (sel.rangeCount){
       const rg = sel.getRangeAt(0);
       const rr = rg.getBoundingClientRect();
@@ -2511,7 +2511,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   function place(){
     raf = 0;
     if (!cur || !cur.isConnected){ cur = null; bar.classList.remove("on"); return; }
-    const collapsed = isField ? cur.selectionStart === cur.selectionEnd : getSelection().isCollapsed;
+    const collapsed = isField ? cur.selectionStart === cur.selectionEnd : getSelection()!.isCollapsed;
     if (!collapsed){ bar.classList.remove("on"); return; }   // a selection marks its own spot
     const c = isField ? fieldCaret(cur) : ceCaret(cur);
     if (!c){ bar.classList.remove("on"); return; }
@@ -2519,17 +2519,17 @@ document.getElementById("taskstatus").addEventListener("click", () => {
     // when the browser gives their range a usable width; empty positions, line
     // endings and zero-size text keep the accepted half-em cell. This changes
     // only the fixed overlay; the editor and its text never move.
-    const bw = Number.isFinite(c.width) && c.width > 0
-      ? c.width : c.fs * 0.5 * (c.scaleX || 1);
+    const bw = Number.isFinite(c.width) && c.width! > 0
+      ? c.width! : c.fs * 0.5 * (c.scaleX || 1);
     let bh, y;
     if (!isField && cur.classList.contains("title")){
-      bh = c.capH + 1;   // one pixel of optical overshoot above the caps
+      bh = c.capH! + 1;   // one pixel of optical overshoot above the caps
       y = c.base - bh;
     } else {
       // text boxes: 1.1em centered on the glyph band, the accepted look;
       // the font's full bounding cell read too tall here
       bh = c.fs * 1.1;
-      y = c.base - c.fbA + (c.fbA + c.fbD - bh) / 2;
+      y = c.base - c.fbA! + (c.fbA! + c.fbD! - bh) / 2;
     }
     // a caret scrolled out of the field's box must not hover over other ui
     if (y + bh < c.clip.top - 1 || y > c.clip.bottom + 1 ||
@@ -2591,7 +2591,7 @@ const docTasks: DocTaskStore = {
       if (!Array.isArray(raw)) return [];
       return raw
         .filter(t => t && typeof t.title === "string")
-        .map(t => ({ id: String(t.id || ""), title: t.title,
+        .map(t => ({ id: String(t.id || ""), title: t.title!,
                      boxes: Array.isArray(t.boxes) ? t.boxes.map(String) : [] }));
     } catch (e) { return []; }
   },
@@ -2649,11 +2649,11 @@ function docStructure(state: PageState){
 
 function docSelect(id: string | null, opts?: { quiet?: boolean }){
   docSel = id;
-  if (els[id]) select(id);   // the reply-history walk reads the board's own selection
+  if (els[id!]) select(id!);   // the reply-history walk reads the board's own selection
   for (const k of Object.keys(docEls)) docEls[k].sec.classList.toggle("on", k === id);
   for (const r of document.querySelectorAll<HTMLElement>("#docoutline .docrow"))
     r.classList.toggle("on", r.dataset.id === id);
-  const sec = docEls[id] && docEls[id].sec;
+  const sec = docEls[id!] && docEls[id!].sec;
   if (sec && !opts?.quiet) sec.scrollIntoView({ block: "nearest" });
 }
 
@@ -2725,14 +2725,14 @@ function docEditHead(el: HTMLElement){
   if (el.isContentEditable) return;
   const old = el.textContent;
   // the outline heading mirrors every keystroke, same as the chat titles
-  const mirror = document.querySelector('#docoutline .dochead[data-task="' + CSS.escape(el.dataset.task) + '"]');
+  const mirror = document.querySelector('#docoutline .dochead[data-task="' + CSS.escape(el.dataset.task!) + '"]');
   el.setAttribute("contenteditable", "plaintext-only");
   const end = () => { el.removeAttribute("contenteditable"); el.onkeydown = null; el.onblur = null; el.oninput = null; };
   el.oninput = () => { if (mirror) mirror.textContent = el.textContent; };
   const commit = () => {
     const name = el.textContent.trim();
     end();
-    if (name && name !== old){ el.textContent = name; docRenameTask(el.dataset.task, name); }
+    if (name && name !== old){ el.textContent = name; docRenameTask(el.dataset.task!, name); }
     else { el.textContent = old; if (mirror) mirror.textContent = old; }
   };
   el.onkeydown = e => {
@@ -2924,8 +2924,8 @@ function renderDoc(state: PageState){
   const w = curWs(state);
   const goal = (w && w.goal) || "";
   const gbox = document.getElementById("docgoal")!;
-  if (gbox.firstChild.textContent !== goal){
-    gbox.firstChild.textContent = goal;
+  if (gbox.firstChild!.textContent !== goal){
+    gbox.firstChild!.textContent = goal;
     gbox.title = goal;   // the block holds two lines; hover carries the rest
   }
   gbox.classList.toggle("off", !goal);
@@ -2961,7 +2961,7 @@ async function docCompose(text: string){
   // message, and the title is made from its first words
   const short = !text.includes("\n") && text.length <= 60;
   const title = short ? text : docTitleFrom(text);
-  const r = await fetch("/create?owner=" + encodeURIComponent(activeOwner),
+  const r = await fetch("/create?owner=" + encodeURIComponent(activeOwner!),
                         { method: "POST", body: title }).then(x => x.json()).catch((): null => null);
   if (!r || !r.id) return;
   const list = docTasks.load(activeOwner);
@@ -2987,7 +2987,7 @@ let docMockSeq = 0;
 
 function docMockChat(id: string, title: string, mins: number, st: CardShownState, reply: string): PageBox{
   const t = Math.floor(Date.now() / 1000) - mins * 60;
-  return { id, owner: activeOwner, ws: "w1", title, reply,
+  return { id, owner: activeOwner!, ws: "w1", title, reply,
            ts: t, agentTs: t, state: st,
            done: st === "done", parked: st === "parked",
            pendingTexts: [], pending: 0, replies: 1,
@@ -3003,8 +3003,8 @@ function docMockBuild(): PageState{
   return {
     title: "example board",
     projects: [],
-    pwds: { [activeOwner]: DOCMOCKPWD },
-    workspaces: { [activeOwner]: [{ id: "w1", name: "example", tasks: [],
+    pwds: { [activeOwner!]: DOCMOCKPWD },
+    workspaces: { [activeOwner!]: [{ id: "w1", name: "example", tasks: [],
       goal: "Keep every note in one plain folder." }] },
     boxes: [
       docMockChat("m1", "Outline spacing", 5, "yours",
@@ -3023,7 +3023,7 @@ function docMockBuild(): PageState{
   };
 }
 
-function docMockFind(id: string){ return docMockState.boxes.find(b => b.id === id); }
+function docMockFind(id: string){ return docMockState!.boxes.find(b => b.id === id); }
 function docMockPaint(){ if (docMockState) renderDoc(docMockState); }
 
 // a send lands as your pending message, and the canned answer arrives a moment
@@ -3059,7 +3059,7 @@ function docMockCompose(text: string){
   const short = !text.includes("\n") && text.length <= 60;
   const title = short ? text : docTitleFrom(text);
   const id = "m" + (++docMockSeq);
-  docMockState.boxes.push(docMockChat(id, title, 0, "new", ""));
+  docMockState!.boxes.push(docMockChat(id, title, 0, "new", ""));
   const list = docTasks.load(activeOwner);
   if (list.length){
     list[list.length - 1].boxes.push(id);   // files under the newest heading, same as the live view
@@ -3100,7 +3100,7 @@ if (DOC){
   });
   for (const t of document.querySelectorAll<HTMLElement>("#doctabs button")){
     t.addEventListener("click", () => {
-      if (!setTicketViewOf(activeOwner, t.dataset.page)) return;
+      if (!setTicketViewOf(activeOwner, t.dataset.page!)) return;
       docSel = null;
       paintViewTabs();                   // the list panel's buttons follow the same choice
       if (MOCK) docMockPaint();          // the sandbox repaints itself; the board apply stays out of it
@@ -3159,7 +3159,7 @@ else {
   // the reading at load is the first; a page whose board-line.js did not load
   // keeps the timer for good
   pageLine = typeof BoardLine === "object" ? BoardLine.connect({
-    held: () => lastState ? lastState.rev : null,
+    held: () => lastState ? lastState.rev! : null,
     read: poll,
     failed: () => pollFails > 0,
     up: () => pageTimed(false),

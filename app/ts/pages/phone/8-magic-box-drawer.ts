@@ -21,8 +21,8 @@
 // and comes out once it can. after: the card on show's fetch the cards beside
 // it wait for
 const MAGIC_EDGE = 28;   // the pull's own strip, EDGE in the drawer's gesture
-const PB: PhoneMagicBox = { el: document.getElementById("mbface"), id: null, rev: 0, asked: 0,
-  bodies: new Map(), drawn: false, held: false, after: null };
+const PB = { el: document.getElementById("mbface")!, id: null, rev: 0, asked: 0,
+  bodies: new Map(), drawn: false, held: false, after: null } as PhoneMagicBox;
 // a tap on a picture in the box expands it as the green button does (expand),
 // and the picture zooms in it once it has landed (moving)
 PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
@@ -43,14 +43,14 @@ PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
 // to the reply box put the keys on it and the next space or return shut the
 // box on the board, the cross never seen or touched. control+shift+period
 // puts the box back from the keys
-const PB_CROSS = PB.el.querySelector(".mbclose");
+const PB_CROSS = PB.el.querySelector(".mbclose")!;
 PB_CROSS.tabIndex = -1;
 PB_CROSS.addEventListener("click", () => phoneMagicClose());
 // the green button at the bar's other end expands the box over the dimmed
 // page and puts it back (phoneMagicBig), and like the cross takes a tap and
 // never the keys. a browser that cannot lift the box over the page
 // (the top layer) leaves the button out
-const PB_GROW = PB.el.querySelector<HTMLElement>(".mbgrow");
+const PB_GROW = PB.el.querySelector<HTMLElement>(".mbgrow")!;
 PB_GROW.tabIndex = -1;
 PB_GROW.hidden = typeof PB.el.showPopover !== "function";
 PB_GROW.addEventListener("pointerdown", () => { PB.pressFrom = document.activeElement; }, true);
@@ -65,7 +65,7 @@ PB_GROW.addEventListener("click", e => {
 function phoneMagicCard(){
   if (homeOpen || !lastState || !shownId) return null;
   const b = lastState.boxes.find(x => x.id === shownId);
-  return b && b.owner === activeOwner && !b.done && b.magic && b.magic.open ? b : null;
+  return b && b.owner === activeOwner && !b.done && b.magic && b.magic.open ? b as PhoneMagicCard : null;
 }
 // which face the drawer comes out with: the card list from the left, or the
 // magic box from the right. chosen as it starts out, never while it is out or
@@ -116,7 +116,7 @@ function phoneMagicLoad(id: string, rev: number){
   });
 }
 function phoneMagicDraw(have: MagicFetch){
-  PB.view.draw(have.box, have.seen);
+  PB.view.draw(have.box!, have.seen);
   phoneMagicShows(have.seen);
   PB.drawn = true;
   phoneMagicFit();
@@ -127,7 +127,7 @@ function phoneMagicDraw(have: MagicFetch){
 // card let go meanwhile is let go too
 function phoneMagicFetch(id: string, rev: number){
   const have = PB.bodies.get(id);
-  if (have && (have.asked === rev || have.rev === rev)) return have.wait;
+  if (have && (have.asked === rev || have.rev === rev)) return have.wait!;
   if (have) phoneMagicForget(have);
   const ask: MagicFetch = { asked: rev, rev, box: null, seen: null };
   ask.wait = fetch("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" })
@@ -169,14 +169,14 @@ function phoneMagicShows(seen: MagicPicture | null){
 function phoneMagicAhead(){
   if (!lastState) return;
   const { build, keep } = nearbyCards();
-  const open: (id: string) => PhoneBox | null = id => {
-    const b = lastState.boxes.find(x => x.id === id);
-    return b && b.owner === activeOwner && !b.done && b.magic && b.magic.open ? b : null;
+  const open: (id: string) => PhoneMagicCard | null = id => {
+    const b = lastState!.boxes.find(x => x.id === id);
+    return b && b.owner === activeOwner && !b.done && b.magic && b.magic.open ? b as PhoneMagicCard : null;
   };
   const first = PB.id !== null && PB.bodies.get(PB.id);
   if (first && !first.box){
     if (PB.after !== first.wait){
-      const wait = PB.after = first.wait;
+      const wait = PB.after = first.wait!;
       wait.then(() => { if (PB.after === wait){ PB.after = null; reachCards(); } });
     }
   } else for (const id of build){
@@ -241,7 +241,7 @@ addEventListener("resize", () => phoneMagicFit());
 // its shape reaches. none while the box is put away, with no bar to read
 function phoneMagicFrame(want: MagicWant | null){
   const natural = PB.view.natural;
-  if (!want || !(want.width > 0) || !natural) return null;
+  if (!want || !(want.width! > 0) || !natural) return null;
   const bar = parseFloat(getComputedStyle(PB.view.bar).height);
   if (!(bar > 0)) return null;
   const box = getComputedStyle(PB.el), body = getComputedStyle(PB.view.body), px = (s: CSSStyleDeclaration, name: StyleWords) => parseFloat(s[name]) || 0;
@@ -255,7 +255,7 @@ function phoneMagicFrame(want: MagicWant | null){
 // (listSlack, below). expanded, the drawer under the shade keeps the foot the
 // box had in it, and on the box's way back the foot it lands with
 function phoneMagicFoot(){
-  return PB.view.big || PB.move ? PB.foot : PB.el.offsetHeight;
+  return PB.view.big || PB.move ? PB.foot! : PB.el.offsetHeight;
 }
 // the green button: the box expanded over the dimmed page to the whole
 // screen, whatever it holds. its bar's buttons stay where they stood at 95%
@@ -401,11 +401,11 @@ function phoneMagicMoveStop(){
   if (at) at.part = cardPictureTurn(move);
   if (!move) return at;
   PB.move = null;
-  for (const a of [move, ...PB.moveParts]) a.cancel();
+  for (const a of [move, ...PB.moveParts!]) a.cancel();
   if (!PB.view.big) phoneMagicLand();
   return at;
 }
-function phoneMagicBig(from: Element | null){
+function phoneMagicBig(from: Element | null | undefined){
   if (PB.view.big || !PB.drawn || typeof PB.el.showPopover !== "function") return;
   const was = phoneMagicMoveStop();
   PB.foot = PB.el.offsetHeight;
@@ -443,7 +443,7 @@ function phoneMagicSmall(glide?: boolean){
   if (glide) phoneMagicMove(was);
   if (!PB.move) PB.view.solo(null);
   // the shade fading out takes no tap: the page under it is the owner's again
-  const shade = PB.shade, hide = () => { try { shade.hidePopover(); } catch (e) {} }, time = phoneMagicTime(was ? was.part : 1);
+  const shade = PB.shade!, hide = () => { try { shade.hidePopover(); } catch (e) {} }, time = phoneMagicTime(was ? was.part : 1);
   shade.style.pointerEvents = "none";
   shade.getAnimations().forEach(a => a.cancel());
   shade.animate([{ opacity: 1 }, { opacity: 0 }], { ...time, fill: "forwards" });
@@ -591,7 +591,7 @@ cardPane.addEventListener("animationend", e => { if (e.animationName === "cardnu
 const DRAWER_SWAP_LEFT = .02;   // share of the leaving face's travel left when it is cut
 const DRAWER_SWAP_STEP = 8;     // ms between the keyframes each part is played through
 function drawerSwapFace(box: boolean, swap: number){
-  const listFace = [document.getElementById("tikhead"), document.getElementById("tiklist")];
+  const listFace = [document.getElementById("tikhead")!, document.getElementById("tiklist")!];
   const showFace = () => {
     tickets.classList.toggle("boxface", box);
     tickets.dataset.side = box ? "right" : "left";
@@ -617,7 +617,7 @@ function drawerSwapFace(box: boolean, swap: number){
   // the leaving face: its parts and its way out, read before the face changes
   const goingParts = box ? listFace : [PB.el], comingParts = box ? [PB.el] : listFace;
   const away = menuTravel(tickets) * menuSign(tickets);
-  const shut = listSpring(1, 0, 0, px);
+  const shut = listSpring(1, 0, 0, px)!;
   let cut = shut.ms;
   for (let t = 0; t < shut.ms; t++) if (shut.at(t) <= DRAWER_SWAP_LEFT){ cut = t; break; }
   const lifted = listLift;
@@ -627,7 +627,7 @@ function drawerSwapFace(box: boolean, swap: number){
   // stands at the arriving face's lift from the first frame, so that face
   // comes in at the height it will rest at; the leaving face is let down by
   // as much as the drawer went up, so it leaves from where it stood
-  const to = listDrop, open = listSpring(0, 1, 0, px), toward = menuTravel(tickets) * menuSign(tickets);
+  const to = listDrop, open = listSpring(0, 1, 0, px)!, toward = menuTravel(tickets) * menuSign(tickets);
   const refit = Math.abs(to - from) >= .5 ? listSpring(0, 1, 0, Math.abs(to - from)) : null;
   const ms = Math.max(open.ms, refit ? refit.ms : 0);
   const drop: (t: number) => number = t => refit ? from + (to - from) * refit.at(t) : to;
@@ -702,7 +702,7 @@ function drawerSwapFirstFrame(playing: Animation[]){
     listReach = px > 0 ? px : 0;
     el.style.marginBottom = listReach ? `calc(var(--list-air) * -1 - ${listReach.toFixed(2)}px)` : "";
   };
-  const listAir = () => (-parseFloat(getComputedStyle(document.getElementById("tiklist")).marginBottom) || 0) - listReach;
+  const listAir = () => (-parseFloat(getComputedStyle(document.getElementById("tiklist")!).marginBottom) || 0) - listReach;
   for (const keys of [phoneShortcutActions, menuShortcutActions]){
     keys.cardsDrawer = e => drawerKey(e, false);
     keys.boxDrawer = e => drawerKey(e, true);
@@ -751,7 +751,7 @@ function drawerSwapFirstFrame(playing: Animation[]){
   // that header's top padding under the drawer's top, in the page's own units
   // (--u). the box's top edge stands level with it, so it is raised over the
   // list's first mark by what lies between the two
-  const pillTop = () => parseFloat(getComputedStyle(document.getElementById("tikhead")).paddingTop) || DRAWN_TOP.list;
+  const pillTop = () => parseFloat(getComputedStyle(document.getElementById("tikhead")!).paddingTop) || DRAWN_TOP.list;
   const boxRaise = () => Math.max(0, DRAWN_TOP.list - pillTop());
   let notchProbe: HTMLDivElement | null = null;
   const notchFoot = () => {
@@ -780,7 +780,7 @@ function drawerSwapFirstFrame(playing: Animation[]){
   // nothing, its picture and shadow with it, and the page's own frame in it
   const listFoot = () => {
     const out = tickets.classList.contains("boxface"), tiklist = document.getElementById("tiklist")!;
-    const put = out ? [document.getElementById("tikhead"), tiklist] : [];
+    const put = out ? [document.getElementById("tikhead")!, tiklist] : [];
     const had = put.map(el => el.style.display), reach = tiklist.style.marginBottom;
     const aside = out && !(PB.view.big || PB.move), flow = PB.el.style.position;
     if (out){ put[0].style.display = put[1].style.display = "flex"; }
@@ -798,8 +798,8 @@ function drawerSwapFirstFrame(playing: Animation[]){
     const end = tiklist.getBoundingClientRect().bottom - base;
     let full = 0;
     if (shown.length){
-      const box = pane.getBoundingClientRect(), padB = parseFloat(getComputedStyle(pane).paddingBottom) || 0;
-      full = (pane.scrollHeight > pane.clientHeight + 1 ? box.top + pane.scrollHeight : box.bottom) - padB - base;
+      const box = pane!.getBoundingClientRect(), padB = parseFloat(getComputedStyle(pane!).paddingBottom) || 0;
+      full = (pane!.scrollHeight > pane!.clientHeight + 1 ? box.top + pane!.scrollHeight : box.bottom) - padB - base;
     }
     const foot = shown.length ? Math.min(full, end) : 0;
     if (reach) tiklist.style.marginBottom = reach;
@@ -871,7 +871,7 @@ function drawerSwapFirstFrame(playing: Animation[]){
     if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
     const at = fitRead(now);
     if (at.reach !== undefined && Math.abs(at.reach - listReach) > .01) reachList(at.reach);
-    if (tickets.classList.contains("boxface") && !(Math.abs(at.most - PB.cap) <= .5)){
+    if (tickets.classList.contains("boxface") && !(Math.abs(at.most - PB.cap!) <= .5)){
       phoneMagicFit();
       if (now) fitRead(true);
     }

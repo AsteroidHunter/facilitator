@@ -48,8 +48,8 @@ interface MagicFetch {
   wait?: Promise<MagicFetch | null>;
 }
 
-// the card on screen's magic box in the drawer (PB): its element and view, the card and
-// revision it shows, the last fetch asked, each card's fetch, whether it is drawn, whether
+// the card on screen's magic box in the drawer (PB): its element and view (magicView,
+// made for it on the line after it), the card and revision it shows, the last fetch asked, each card's fetch, whether it is drawn, whether
 // it is held to come out once it can, the fetch the cards beside it wait for, the picture
 // on show, and around its expanding: its move on the way, its foot in the drawer, the
 // focus it goes back to and the one the press came from, the shade and its timer, and
@@ -63,7 +63,7 @@ interface PhoneMagicBox {
   drawn: boolean;
   held: boolean;
   after: Promise<MagicFetch | null> | null;
-  view?: MagicView;
+  view: MagicViewMade;
   seen?: MagicPicture | null;
   move?: Animation | null;
   foot?: number;
@@ -112,32 +112,47 @@ type PhoneBoard = Omit<PhoneState, "live" | "ops" | "epoch" | "delta" | "gone" |
 // more with its outcome unknown, refused or never landed, or landed
 type PhoneOpState = "pending" | "unsure" | "failed" | "applied";
 // one operation the phone has asked the board and not yet heard back on (mintOp, kept in
-// storage under OPS_KEY): its id, a send or a new card, when it was made, its tries,
-// whether it waits to try again, when a reading last asked after it, and where it
-// stands; a send's card, words and whether it opens a done card again, a new card's
-// project; and as it goes, whether it names the card it makes, whether the card list
-// moves on once it lands, why it failed and who said so, when the arrow sent it again,
-// whether the board refused it, and the card list's move it may ask for (captureSentView)
-interface PhoneOp {
+// storage under OPS_KEY): its id, when it was made, its tries, whether it waits to try
+// again, when a reading last asked after it, and where it stands; and as it goes,
+// whether it names the card it makes, whether the card list moves on once it lands,
+// why it failed and who said so, when the arrow sent it again, and whether the board
+// refused it
+interface PhoneOpBase {
   id: string;
-  kind: "send" | "create";
   ts: number;
   tries: number;
   waiting: boolean;
   asked: number;
   state: PhoneOpState;
-  box?: string;
-  text?: string;
-  reopen?: boolean;
-  owner?: string;
   fresh?: boolean;
   advance?: boolean;
   why?: string;
   by?: string;
   since?: number;
   refused?: boolean;
-  followView?: () => boolean;
 }
+// a send (doSend): its card, its words, whether it opens a done card again, and the card
+// list's move it may ask for once it lands (captureSentView). it names no project
+interface PhoneSendOp extends PhoneOpBase {
+  kind: "send";
+  box: string;
+  text: string;
+  reopen?: boolean;
+  followView?: () => boolean;
+  owner?: undefined;
+}
+// a new card (createCard): the project it is made in. it has no card or words of its own
+interface PhoneCreateOp extends PhoneOpBase {
+  kind: "create";
+  owner: string;
+  box?: undefined;
+  text?: undefined;
+}
+type PhoneOp = PhoneSendOp | PhoneCreateOp;
+// the operation of one kind (mintOp), and what mintOp is handed for it: all of it but
+// what mintOp writes itself
+type PhoneOpOf<K extends PhoneOp["kind"]> = Extract<PhoneOp, { kind: K }>;
+type PhoneOpFields<K extends PhoneOp["kind"]> = Omit<PhoneOpOf<K>, "id" | "kind" | "ts" | "tries" | "waiting" | "asked" | "state">;
 
 // a second Enter or arrow press waited for (armPhoneEnterAgain, phoneEnterAgain): the
 // card and the send it follows, which press it was, the list's view it was made in and
@@ -145,7 +160,7 @@ interface PhoneOp {
 // whether it opens the card list, whether it still stands, and its timer
 interface EnterIntent {
   id: string;
-  op: PhoneOp;
+  op: PhoneSendOp;
   source: string;
   view: string;
   deadline: number;
@@ -166,20 +181,31 @@ interface CreateDiagnostic {
 }
 
 // a finger on the project list (projCarry): the row under it and its project, where it
-// came down, and the timer that lifts the row once the press is held; once lifted, the
-// rows and their resting rectangles, the held row's place among them and the place it
-// would land in now
-interface ProjCarry {
+// came down, and the timer that lifts the row once the press is held
+interface ProjCarryBase {
   el: Element;
   ow: string;
   x: number;
   y: number;
-  rects: DOMRect[] | null;
   timer?: number;
+}
+// before the row lifts: no resting rectangles yet, and the rows and the held row's place
+// among them while liftRow reads them
+interface ProjCarryResting extends ProjCarryBase {
+  rects: null;
   rows?: Element[];
   idx?: number;
   slot?: number;
 }
+// once lifted (liftRow): the rows and their resting rectangles, the held row's place
+// among them and the place it would land in now
+interface ProjCarryLifted extends ProjCarryBase {
+  rects: DOMRect[];
+  rows: Element[];
+  idx: number;
+  slot: number;
+}
+type ProjCarry = ProjCarryResting | ProjCarryLifted;
 
 // the home heading's mark and version as kept in this phone (brandAsk, BRAND_KEY): the
 // version, the mark's picture as a data address, and when they were read
@@ -267,6 +293,9 @@ interface GestureTouch {
   taken?: string;
   ended?: number;
 }
+// a touch on the answer, once the touchstart has set the answer's fields on it
+// (watchSwaps): its scroller and when it started
+type GestureScrollTouch = GestureTouch & { scroller: Element; start: number };
 // where a card's answer stands in its scroller (the gesture diagnostics' measure), in
 // whole pixels: its scroll, how far it can scroll, how tall it is seen, and its edge
 interface ScrollerStand {
@@ -323,7 +352,41 @@ interface CardDrag {
   out?: HTMLElement;
   into?: HTMLElement;
 }
+// the swipe once its motion has begun (beginMotion, which the drag's decided says has
+// run): its way, the card coming in and the two cards' boxes are set
+type CardDragMoving = CardDrag & { dir: number; pick: HostBox; out: HTMLElement; into: HTMLElement };
 
 // a property of an element's style that reads as words, a length or a colour (the
 // drawer's px, which reads one off the box's computed style as a number)
 type StyleWords = Extract<{ [K in keyof CSSStyleDeclaration]: CSSStyleDeclaration[K] extends string ? K : never }[keyof CSSStyleDeclaration], string>;
+
+// a card's parts as the phone builds them (makeBox): beside what every page builds, the
+// card's body, the row's twin and its fit, the file input, the composer's handle and the
+// tray with its files, all made with the card. the card's parts by its id (els)
+interface PhoneCardParts extends CardParts {
+  body: HTMLElement;
+  twin: HTMLTextAreaElement;
+  tick: RowTick;
+  clipfile: HTMLInputElement;
+  field: ComposeField;
+  tray: HTMLElement;
+  trayItems: TrayItem[];
+}
+type PhoneCardEls = Record<string, PhoneCardParts>;
+
+// the card on show's id (selectedId): every string, written string & {}, which typescript
+// does not take for one that may be empty, so selectedId && els[selectedId] reads as the
+// card's parts or null. a card's id is never empty
+type PhoneCardId = string & {};
+
+// a card of the phone's reading read for its workspace (phoneEnterViewKey,
+// navigationPool): the phone's reading carries none (_phone_box), so it reads undefined
+// and the phone's view key always ends in ""
+type PhoneAnchor = PhoneBox & { ws?: undefined };
+
+// a card of the phone's reading with a magic box (phoneMagicCard, and the drawer's open)
+type PhoneMagicCard = PhoneBox & { magic: CardMagic };
+
+// a reading as readBoard lays it out, before it takes the reading's own bookkeeping off
+// (the deletes after it): the board as the phone draws it, still holding those fields
+type PhoneBoardRaw = PhoneBoard & Partial<Pick<PhoneState, "live" | "ops" | "epoch" | "delta" | "gone" | "after" | "ids" | "count">>;

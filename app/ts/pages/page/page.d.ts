@@ -39,7 +39,7 @@ interface PageCard {
   toc: HTMLElement;
   sec: string;
   titleEl: HTMLElement;
-  tocTitle: Element | null;
+  tocTitle: Element;
   ctx: HTMLElement;
   arc: HTMLButtonElement;
   x: HTMLButtonElement;
@@ -68,10 +68,11 @@ interface TabDrag {
   slot?: number;
 }
 // the plus tab while it chooses its folder (draft): its screen, the lane it was opened
-// from, and whether the folder picker is open
+// from (activeOwner, null while the server names no lane), and whether the folder picker
+// is open
 interface TabDraft {
   screen: string;
-  from: string;
+  from: string | null;
   picking?: boolean;
 }
 
@@ -147,11 +148,12 @@ interface DocTask {
   boxes: string[];
 }
 // the store of the task headings (docTasks): each lane's key, and its list read and
-// written
+// written. the lane is the page's (activeOwner), which is null while the server names no
+// lane, and then the key names "null", which holds no headings
 interface DocTaskStore {
-  key(lane: string): string;
-  load(lane: string): DocTask[];
-  save(lane: string, list: DocTask[]): void;
+  key(lane: string | null): string;
+  load(lane: string | null): DocTask[];
+  save(lane: string | null, list: DocTask[]): void;
 }
 // a heading as the document draws it (docStructure): its key, its name, the chats filed
 // under it, and those of them on the page on show
