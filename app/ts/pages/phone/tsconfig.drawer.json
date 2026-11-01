@@ -1,9 +1,10 @@
 {
   "extends": "../../tsconfig.pages.json",
   "compilerOptions": {
-    "strictNullChecks": true,
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "noImplicitAny": true,
-    "noImplicitThis": true,
     // its declaration files are checked too, for drawer-page.d.ts: the base skips them
     "skipLibCheck": false,
     "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-phone-drawer.tsbuildinfo"
