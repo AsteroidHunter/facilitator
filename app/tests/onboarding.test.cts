@@ -10,15 +10,15 @@
 // when it refuses, and the identify goes afterwards. The page files are read
 // for what the onboarding and the Profile section say. Nothing here touches
 // port 8877.
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const http = require("node:http");
-const os = require("node:os");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const { startBoard, ROOT } = require("./board-fixture.cts");
-const { noProfile } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const http: typeof import("node:http") = require("node:http");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const { startBoard, ROOT }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
+const { noProfile }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ONBOARDING = fs.readFileSync(path.join(ROOT, "onboarding.html"), "utf8");
 const MAC = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
@@ -27,7 +27,7 @@ const PHONE = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
 // PostHog's capture API, as far as the board's sender needs it: every body kept.
 // held: each answer waits until release(), as a slow PostHog's would
 async function fakePostHog({ held = false } = {}) {
-  const bodies = [], waiting = [];
+  const bodies: { path: string | undefined; body: any }[] = [], waiting: (() => void)[] = [];
   let answered = 0;
   const server = http.createServer((req, res) => {
     let raw = "";
@@ -38,8 +38,8 @@ async function fakePostHog({ held = false } = {}) {
       if (held) waiting.push(answer);
       else answer();
     });
-  });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  }) as OnboardingTestBoundServer;
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   return { bodies, url: `http://127.0.0.1:${server.address().port}/i/v0/e/`, get answered() { return answered; },
            release: () => { held = false; waiting.splice(0).forEach(answer => answer()); },
            close: () => { held = false; waiting.splice(0).forEach(answer => answer()); return new Promise(r => server.close(r)); } };
@@ -47,14 +47,14 @@ async function fakePostHog({ held = false } = {}) {
 
 // a port on this machine that nothing listens on: connections to it are refused
 async function refusingPort() {
-  const server = http.createServer();
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const server = http.createServer() as OnboardingTestBoundServer;
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address();
   await new Promise(resolve => server.close(resolve));
   return port;
 }
 
-async function until(check, what, ms = 5000) {
+async function until(check: () => unknown, what: string, ms = 5000) {
   const end = Date.now() + ms;
   while (!(await check())) {
     assert.ok(Date.now() < end, "timed out waiting for " + what);
@@ -62,10 +62,10 @@ async function until(check, what, ms = 5000) {
   }
 }
 
-const installOf = board => JSON.parse(fs.readFileSync(path.join(board.data, "usage-install.json"), "utf8"));
+const installOf: (board: BoardFixture) => any = board => JSON.parse(fs.readFileSync(path.join(board.data, "usage-install.json"), "utf8"));
 
 // the sender copied beside the board with its endpoint on the fake
-function senderAt(app, url) {
+function senderAt(app: string, url: string) {
   const source = fs.readFileSync(path.join(ROOT, "usage_counts.py"), "utf8");
   const real = 'ENDPOINT = "https://us.i.posthog.com/i/v0/e/"';
   assert.ok(source.includes(real), "the sender's endpoint line moved");
@@ -73,11 +73,11 @@ function senderAt(app, url) {
   fs.copyFileSync(path.join(ROOT, "agent_names.py"), path.join(app, "agent_names.py"));
 }
 
-const json = response => JSON.parse(response.text);
+const json: (response: BoardFixtureResponse) => any = response => JSON.parse(response.text);
 
 // the board's page asking for the onboarding as its frame's document: a
 // navigation, which carries no Origin
-function frameOpen(board) {
+function frameOpen(board: BoardFixture): Promise<OnboardingTestFrameAnswer> {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: "127.0.0.1", port: board.port, method: "GET", path: "/onboarding",
       headers: { Host: `127.0.0.1:${board.port}`, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate",
@@ -115,7 +115,7 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
   assert.equal(page.status, 200);
   assert.equal(page.headers["x-frame-options"], "SAMEORIGIN");
   assert.equal(page.headers["content-security-policy"], "frame-ancestors 'self'");
-  const version = /id="npversion">(v[0-9.]+)</.exec(MAC)[1];
+  const version = /id="npversion">(v[0-9.]+)</.exec(MAC)![1];
   assert.ok(page.text.includes(`<meta name="facilitator-version" content="${version}">`));
   assert.equal((await board.call("GET", "/")).headers["x-frame-options"], "DENY", "the board itself became frameable");
   // the picture on 101: Phone App is the file in assets/, served as WebP, and like the page never through the phone's port
@@ -137,7 +137,7 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
   assert.deepEqual(fs.readdirSync(path.join(made.path, "facilitator-sample-wiki")), ["example-page.md"]);
   const again = json(await board.call("POST", "/onboarding/sample", ""));
   assert.deepEqual(again, { ...made, made: false }, "a second run made another lane");
-  const reading = json(await board.call("GET", "/state"));
+  const reading: BoardState = json(await board.call("GET", "/state"));
   assert.equal(reading.pwds["facilitator-sample"], made.path);
   assert.deepEqual(reading.projects, [{ id: "facilitator-sample", name: "facilitator-sample", dir: made.path, sample: true }]);
   assert.deepEqual(reading.boxes.filter(b => b.owner === "facilitator-sample").map(b => b.title), ["Omni Ticket #1"]);
@@ -195,9 +195,9 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
 test("the profile save answers before PostHog does, slow or refusing, and the identify still goes once", async t => {
   const answers = JSON.stringify({ name: "Ada Lovelace", email: "ada@example.org", emailYes: true,
                                    work: "A research tool for my lab", timeZone: "America/Phoenix" });
-  const boardAt = url => startBoard({ extra: ["onboarding.html"], env: { FACILITATOR_POSTHOG_ENDPOINT: url },
+  const boardAt: (url: string) => Promise<BoardFixture> = url => startBoard({ extra: ["onboarding.html"], env: { FACILITATOR_POSTHOG_ENDPOINT: url },
                                       prepare: ({ app }) => { noProfile(app); senderAt(app, url); } });
-  const timed = async board => {
+  const timed: (board: BoardFixture) => Promise<{ saved: BoardFixtureResponse; ms: number }> = async board => {
     const start = Date.now();
     const saved = await board.call("POST", "/profile", answers);
     return { saved, ms: Date.now() - start };
@@ -243,13 +243,13 @@ test("a board that already has a profile opens as a board", async t => {
 
 // the onboarding's questions and its send, run in a vm with the page around
 // the send stubbed: what a send does is recorded. No browser.
-const grab = (from, to) => {
+const grab = (from: string, to: string) => {
   const start = ONBOARDING.indexOf(from), end = ONBOARDING.indexOf(to, start);
   assert.ok(start >= 0 && end > start, "the onboarding's source moved: " + from);
   return ONBOARDING.slice(start, end);
 };
 // a value made in a vm, as this realm's own, so a deep compare sees its contents
-const out = value => JSON.parse(JSON.stringify(value));
+const out: (value: unknown) => any = value => JSON.parse(JSON.stringify(value));
 const QUESTION_SOURCE = () => [
   grab("  function said(text){", "  function plain(text)"),
   grab("  const ADDRESS = ", "  // the last card closed"),
@@ -259,7 +259,7 @@ const QUESTION_SOURCE = () => [
 test("the email is checked: an empty Enter and a malformed email keep the question and ask for one", () => {
   const context = vm.createContext({});
   vm.runInContext(QUESTION_SOURCE(), context);
-  const problem = text => vm.runInContext("emailProblem", context)(text);
+  const problem: (text: string) => string = text => vm.runInContext("emailProblem", context)(text);
   const empty = problem(""), bad = problem("ada");
   assert.ok(empty && bad && empty !== bad, "an empty box and a malformed email are not both asked for");
   for (const line of [empty, bad]) {
@@ -273,15 +273,15 @@ test("the email is checked: an empty Enter and a malformed email keep the questi
 });
 
 // the page's own sendFrom(), on the page of one question, with the box holding text
-function sendOn(field, text) {
-  const calls = [];
-  const note = name => (...args) => { calls.push([name, ...args]); };
-  const card = { pages: [{ field }], pending: [], asking: null, askingAt: null,
+function sendOn(field: string, text: string): OnboardingTestSent {
+  const calls: unknown[][] = [];
+  const note: (name: string) => (...args: unknown[]) => void = name => (...args) => { calls.push([name, ...args]); };
+  const card: OnboardingTestQuestionCard = { pages: [{ field }], pending: [], asking: null, askingAt: null,
                  el: { ta: { value: text }, tick() {}, metaNote: {} } };
   const context = vm.createContext({
-    calls, card, hist: null, render: (el, raw) => calls.push(["render", raw]), printReply: note("printReply"),
-    pageRaw: (c, i) => i + ":" + c.asking, showKeys: note("showKeys"), KEYS_IN_MS: 0, armSentMotion: () => null,
-    sentLaunch: (el, sent) => { calls.push(["sent", sent]); return {}; }, caretQueue() {},
+    calls, card, hist: null, render: (el: unknown, raw: string) => calls.push(["render", raw]), printReply: note("printReply"),
+    pageRaw: (c: { asking: string | null }, i: number) => i + ":" + c.asking, showKeys: note("showKeys"), KEYS_IN_MS: 0, armSentMotion: () => null,
+    sentLaunch: (el: unknown, sent: string) => { calls.push(["sent", sent]); return {}; }, caretQueue() {},
     answerOnLanding: note("answerOnLanding"),
   });
   vm.runInContext([QUESTION_SOURCE(),
@@ -317,7 +317,7 @@ test("every question is needed: an empty Enter keeps each question and asks for 
   }
   const bad = sendOn("email", "ada");
   assert.equal(bad.sent, false, "a malformed email was taken");
-  assert.match(bad.card.asking, /does not look like an email/);
+  assert.match(bad.card.asking!, /does not look like an email/);
   // no line says Enter with nothing typed skips, and an empty answer is never kept
   assert.doesNotMatch(ONBOARDING, /SKIP_HINT|to skip|Skipped\.|Cleared your|needed: true/);
   assert.ok(ONBOARDING.includes("parts.push(q.ask, q.note, card.askingAt === i && card.asking);"));
@@ -359,16 +359,16 @@ test("the last page lists the name, the email and the work under what you told u
 // the page's own finish() (the done chord and the cross of the last card both call it) and keepProfile()
 // (the earlier save, when the summary card is passed), run in a vm with the page around them stubbed: the
 // card moves and the saves are recorded. No browser.
-async function finishWith(answers, { run = "finish()", ok = true } = {}) {
-  const calls = [];
-  const note = name => (...args) => { calls.push([name, ...args]); };
+async function finishWith(answers: OnboardingTestAnswers, { run = "finish()", ok = true } = {}): Promise<OnboardingTestFinished> {
+  const calls: any[][] = [];
+  const note: (name: string) => (...args: unknown[]) => void = name => (...args) => { calls.push([name, ...args]); };
   const onboard = { asking: null, askingAt: null, el: { onboard: true }, pages: [{}, {}] };
   const context = vm.createContext({
     calls, onboard, cards: [{}, onboard], profile: { timeZone: null, ...answers },
     show: note("show"), leaveHistory: note("leaveHistory"), nudge: note("nudge"), printReply: note("printReply"),
-    render: (el, raw) => calls.push(["render", raw]), pageRaw: (card, i) => i + ":" + card.asking,
+    render: (el: unknown, raw: string) => calls.push(["render", raw]), pageRaw: (card: { asking: string | null }, i: number) => i + ":" + card.asking,
     unlight: note("unlight"), caretQueue: note("caretQueue"),
-    fetch: async (url, init) => { calls.push(["fetch", url, JSON.parse(init.body)]); return { ok }; },
+    fetch: async (url: string, init: { method: string; body: string }) => { calls.push(["fetch", url, JSON.parse(init.body)]); return { ok }; },
     feedback: { setReady: note("setReady") },
     document: { body: { classList: { add: note("obdone") } }, activeElement: null },
     window: {}, parent: { postMessage: note("postMessage") }, location: { origin: "http://x" },
@@ -381,14 +381,14 @@ async function finishWith(answers, { run = "finish()", ok = true } = {}) {
   ].join("\n"), context);
   await vm.runInContext(run, context);
   return { calls, onboard, finished: vm.runInContext("finished", context),
-           empty: field => vm.runInContext("QUESTIONS", context).find(q => q.field === field).empty };
+           empty: field => vm.runInContext("QUESTIONS", context).find((q: OnboardingTestQuestion) => q.field === field).empty };
 }
 
 test("marking the last card done with an answer missing goes back to the first question unanswered", async () => {
-  const names = calls => calls.map(c => c[0]);
+  const names: (calls: unknown[][]) => unknown[] = calls => calls.map(c => c[0]);
   const all = { name: "Ada", email: "ada@example.org", work: "Research" };
   // the email or the work missing: that question again with its short line, and nothing saved
-  for (const [field, given] of [["email", { name: "Ada" }], ["work", { name: "Ada", email: "ada@example.org" }]]) {
+  for (const [field, given] of [["email", { name: "Ada" }], ["work", { name: "Ada", email: "ada@example.org" }]] as [string, OnboardingTestAnswers][]) {
     const run = await finishWith({ name: null, email: null, work: null, ...given });
     assert.deepEqual(names(run.calls).filter(n => n === "fetch" || n === "postMessage"), [], "saved with no " + field);
     assert.equal(run.finished, false);
@@ -404,7 +404,7 @@ test("marking the last card done with an answer missing goes back to the first q
   assert.equal(noName.onboard.asking, null);
   // everything given: saved, with the email and the yes
   const both = await finishWith(all);
-  const save = both.calls.find(c => c[0] === "fetch");
+  const save = both.calls.find(c => c[0] === "fetch")!;
   assert.equal(save[1], "/profile");
   assert.equal(save[2].email, "ada@example.org");
   assert.equal(save[2].emailYes, true);
@@ -416,7 +416,7 @@ test("marking the last card done with an answer missing goes back to the first q
 
 test("the answers are saved as soon as the summary card is passed, so the bug on the last card has a name and email", async () => {
   const all = { name: "Ada", email: "ada@example.org", work: "Research" };
-  const names = calls => calls.map(c => c[0]);
+  const names: (calls: unknown[][]) => unknown[] = calls => calls.map(c => c[0]);
   // any move from the onboarding card to a card after it keeps the profile, and nothing else does
   assert.ok(ONBOARDING.includes("if (cards[at] === onboard && i > cards.indexOf(onboard)) keepProfile();"));
   // with every answer given: the same body finish saves, the feedback box woken, the board told
@@ -427,7 +427,7 @@ test("the answers are saved as soon as the summary card is passed, so the bug on
   assert.deepEqual(out(early.calls[2].slice(1)), [{ onboarding: "saved" }, "http://x"]);
   assert.equal(early.finished, false, "the early save ended the run");
   const last = await finishWith(all);
-  assert.deepEqual(early.calls[0][2], last.calls.find(c => c[0] === "fetch")[2], "not exactly what finish saves");
+  assert.deepEqual(early.calls[0][2], last.calls.find(c => c[0] === "fetch")![2], "not exactly what finish saves");
   // an answer missing, or a save the board refuses: nothing saved, or the box and the board are not told
   const lacking = await finishWith({ name: "Ada", email: "ada@example.org" }, { run: "keepProfile()" });
   assert.deepEqual(names(lacking.calls), []);
@@ -444,8 +444,8 @@ test("the answers are saved as soon as the summary card is passed, so the bug on
 test("the done chord is kept from the browser on every card, in every field, held and once done", () => {
   const context = vm.createContext({ Date, setInterval, clearInterval, setTimeout, clearTimeout });
   vm.runInContext(fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8"), context, { filename: "card-logic.js" });
-  const listeners = [];
-  context.addEventListener = (type, fn, capture) => listeners.push({ type, fn, capture });
+  const listeners: { type: string; fn: (event: any) => void; capture: boolean }[] = [];
+  context.addEventListener = (type: string, fn: (event: any) => void, capture: boolean) => listeners.push({ type, fn, capture });
   vm.runInContext(grab("  // the done chord, Control + Shift + Backspace or Delete", "  // the keys, read by the board's own table"), context);
   assert.equal(listeners.length, 1);
   const [guard] = listeners;
@@ -453,7 +453,7 @@ test("the done chord is kept from the browser on every card, in every field, hel
   // on the way down, so a field that stops its keys (the feedback sheet) still has it taken
   assert.equal(guard.capture, true);
   // the guard asks nothing of the card, the field or the run, so where the key lands cannot let it through
-  const press = (key, code, more = {}) => {
+  const press = (key: string, code: string, more = {}) => {
     const e = { key, code, ctrlKey: true, shiftKey: true, metaKey: false, altKey: false, repeat: false, isComposing: false,
                 defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...more };
     guard.fn(e);
@@ -482,11 +482,11 @@ test("the done chord is kept from the browser on every card, in every field, hel
 test("Command + Shift + Backspace, Chrome's Delete browsing data on the Mac, is cancelled on every card and marks nothing done", () => {
   const context = vm.createContext({ Date, setInterval, clearInterval, setTimeout, clearTimeout });
   vm.runInContext(fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8"), context, { filename: "card-logic.js" });
-  const handlers = [], calls = [];
-  const note = name => (...args) => { calls.push(name); };
+  const handlers: ((event: any) => void)[] = [], calls: string[] = [];
+  const note: (name: string) => (...args: unknown[]) => void = name => (...args) => { calls.push(name); };
   // the guard is the window's, taken on the way down; the handler is the document's, after it
-  context.addEventListener = (type, fn, capture) => { assert.equal(capture, true); handlers.push(fn); };
-  Object.assign(context, { document: { addEventListener: (type, fn) => handlers.push(fn), activeElement: null },
+  context.addEventListener = (type: string, fn: (event: any) => void, capture: boolean) => { assert.equal(capture, true); handlers.push(fn); };
+  Object.assign(context, { document: { addEventListener: (type: string, fn: (event: any) => void) => handlers.push(fn), activeElement: null },
     go: note("go"), advance: note("advance"), finish: note("finish"), stepHistory: note("stepHistory"),
     caretToTitleEnd: note("caretToTitleEnd") });
   const el = { ta: { focus: note("focus") }, titleEl: {} };
@@ -496,8 +496,8 @@ test("Command + Shift + Backspace, Chrome's Delete browsing data on the Mac, is 
     grab("  // the done chord, Control + Shift + Backspace or Delete", "  // the feedback box, as the board's page has it"), context);
   assert.equal(handlers.length, 2);
   const page = { closest: () => null, blur() {} };
-  const field = { closest: sel => (/textarea/.test(sel) ? field : null), blur() {} };
-  const press = (target, key, code, more) => {
+  const field: OnboardingTestTarget = { closest: sel => (/textarea/.test(sel) ? field : null), blur() {} };
+  const press = (target: OnboardingTestTarget, key: string, code: string, more: object) => {
     calls.length = 0;
     const e = { key, code, target, ctrlKey: false, shiftKey: true, metaKey: false, altKey: false, repeat: false,
                 isComposing: false, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...more };
@@ -543,7 +543,7 @@ test("the board keeps the onboarding up once the frame has saved the profile, un
 });
 
 test("the frame's done ends the run on the home page and opens no project, the sample's least of all", () => {
-  const done = (g, data = { onboarding: "done" }, source = g.frames[0].contentWindow) =>
+  const done = (g: ReturnType<typeof gate>, data: { onboarding: string; project?: string } = { onboarding: "done" }, source: object = g.frames[0].contentWindow) =>
     g.listeners.message({ source, origin: "http://127.0.0.1:1", data });
   const g = gate({ flag: true });
   // an older frame's word naming the sample project is still only a done
@@ -602,8 +602,8 @@ test("the cards say what they were given to say, with the board's own marks, on 
   const context = vm.createContext({});
   vm.runInContext(grab("  const key = name =>", "  // the timings.") +
     "\nObject.assign(this, { CARDS, MARK, HI, BLURB, WELCOME, NEXT });", context);
-  const { CARDS, MARK, HI } = context;
-  const say = id => CARDS.find(c => c.id === id).say;
+  const { CARDS, MARK, HI } = context as Pick<OnboardingTestCardWords, "CARDS" | "MARK" | "HI">;
+  const say: (id: string) => string | undefined = id => CARDS.find(c => c.id === id)!.say;
   // the Welcome card: the lockup is the header, the word in a regular title's font (as it was in the
   // card's words before it moved), then the greeting as plain words, the blurb and the key, all to the left
   assert.equal(HI, "Hi there!");
@@ -647,8 +647,8 @@ test("the cards say what they were given to say, with the board's own marks, on 
   assert.ok(ONBOARDING.includes("el.reply.innerHTML = withMarks(fmt(raw));"));
   // 101: Hotkeys: the words given, the hover tip and the basic keys as a list, a key's names in lower case but for
   // the first word of one that starts a list item. nothing on it lights on its own
-  const hotkeys = CARDS.find(c => c.id === "hotkeys");
-  const nb = s => s.replace(/ /g, "\u00a0");
+  const hotkeys = CARDS.find(c => c.id === "hotkeys")!;
+  const nb: (s: string) => string = s => s.replace(/ /g, "\u00a0");
   assert.equal(hotkeys.say, "The Facilitator \u2665\uFE0E hotkeys!\n\n" +
     "Pro-tip: hover your cursor over the bolded hotkeys\n\n" +
     "Here are some basic hotkeys:\n" +
@@ -665,7 +665,7 @@ test("the cards say what they were given to say, with the board's own marks, on 
     `  - ${MARK.cross} Done: **` + nb("Control + shift + delete") + "**");
   assert.equal(hotkeys.lights, undefined, "101: Hotkeys lights its keys on its own");
   assert.doesNotMatch(ONBOARDING, /spec\.lights|LIGHTS_FROM_MS|HEART_ICON|MARK\.heart/);
-  assert.doesNotMatch(say("hotkeys"), /\u2764|\uFE0F|<3/u, "the heart is the red emoji or a <3");
+  assert.doesNotMatch(say("hotkeys")!, /\u2764|\uFE0F|<3/u, "the heart is the red emoji or a <3");
   // the keyboard at .7 of the hotkey map's, so it clears the ticket list, with the card's foot on the line
   // between its number row and its top letter row, so every letter shows
   assert.match(ONBOARDING, /--kb-scale:\.7; --kb-h:calc\(336px \* var\(--kb-scale\)\);\s*--kb-under:calc\(var\(--kb-h\) \* 96 \/ 336\);/);
@@ -680,16 +680,16 @@ test("the cards say what they were given to say, with the board's own marks, on 
   assert.ok(ONBOARDING.includes('list.add("obticketsprep");\n      requestAnimationFrame(() => requestAnimationFrame(() => {'));
 });
 
-test("101: Phone App holds his words with the photo of the phone app in the board's magic box beside it, and You are all set up, the last card, ends the run in the words it was given", () => {
+test("101: Phone App holds the words it was given with the photo of the phone app in the board's magic box beside it, and You are all set up, the last card, ends the run in the words it was given", () => {
   const context = vm.createContext({});
   vm.runInContext(grab("  const key = name =>", "  // the timings.") +
     "\nObject.assign(this, { CARDS, FINISH, PHONE_APP, NEXT, NEXT_PHONE, MARK });", context);
-  const { CARDS, FINISH, PHONE_APP, NEXT, NEXT_PHONE, MARK } = context;
+  const { CARDS, FINISH, PHONE_APP, NEXT, NEXT_PHONE, MARK } = context as Pick<OnboardingTestCardWords, "CARDS" | "FINISH" | "PHONE_APP" | "NEXT" | "NEXT_PHONE" | "MARK">;
   const ids = CARDS.map(c => c.id);
   assert.deepEqual(out(ids.slice(-3)), ["hotkeys", "phone", "fin"], "101: Phone App and the last card do not follow 101: Hotkeys");
-  // 101: Phone App: his paragraphs and his code block word for word, with no picture among them, and its key to go
+  // 101: Phone App: the paragraphs and the code block word for word, with no picture among them, and its key to go
   // on with the full stop it was given
-  const phone = CARDS.find(c => c.id === "phone");
+  const phone = CARDS.find(c => c.id === "phone")!;
   assert.equal(phone.title, "101: Phone App");
   assert.equal(phone.say, PHONE_APP);
   assert.equal(PHONE_APP,
@@ -733,13 +733,13 @@ test("101: Phone App holds his words with the photo of the phone app in the boar
   assert.ok(ONBOARDING.includes('addEventListener("resize", placeBox);'));
   // its face is the board's own, at full strength in the shadow of a box the board holds (.held), since nothing here
   // can hold it and the faint look of a box beside the card being worked in would wash the photo out
-  const rule = (sheet, start) => { const at = sheet.indexOf(start); assert.ok(at >= 0, start); return sheet.slice(at, sheet.indexOf("}", at) + 1); };
+  const rule = (sheet: string, start: string) => { const at = sheet.indexOf(start); assert.ok(at >= 0, start); return sheet.slice(at, sheet.indexOf("}", at) + 1); };
   assert.equal(rule(ONBOARDING, "  #magicbox .mbbar::after{"), rule(MAC, "  #magicbox .mbbar::after{"));
   assert.ok(ONBOARDING.includes("#magicbox{background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);\n" +
     "    box-shadow:var(--shade-raised); opacity:1}"));
   assert.ok(MAC.includes(":is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);\n"));
   assert.ok(MAC.includes(":is(#magicbox, #pipebox).held{box-shadow:var(--shade-raised); opacity:1}"));
-  const token = (sheet, name) => new RegExp(`${name}:([^;}]+)`).exec(sheet)[1].trim();
+  const token = (sheet: string, name: string) => new RegExp(`${name}:([^;}]+)`).exec(sheet)![1].trim();
   assert.equal(token(ONBOARDING, "--shade-raised"), token(MAC, "--shade-raised"));
   assert.doesNotMatch(ONBOARDING, /--shade-lighter|--shade-unselected/, "the box wears the faint look");
   // the line under its bar is the card bar's own, as the board draws it under its box's bar (v0.2.508)
@@ -753,8 +753,8 @@ test("101: Phone App holds his words with the photo of the phone app in the boar
     '<svg id="mbline" aria-hidden="true"></svg>\n<div id="obstage">'));
   for (const start of ["  #mbline{", "  body.focus #mbline.on{", "  body.focus #mbline.on > g{"])
     assert.equal(rule(ONBOARDING, start), rule(MAC, start));
-  const piece = (source, start, end) => { const at = source.indexOf(start); assert.ok(at >= 0, start); return source.slice(at, source.indexOf(end, at) + end.length); };
-  const unindent = text => text.replace(/^  /gm, "");
+  const piece = (source: string, start: string, end: string) => { const at = source.indexOf(start); assert.ok(at >= 0, start); return source.slice(at, source.indexOf(end, at) + end.length); };
+  const unindent: (text: string) => string = text => text.replace(/^  /gm, "");
   assert.ok(ONBOARDING.includes("\n  " + piece(MAC, "const LINE = {", "};") + "\n"));
   assert.equal(unindent(piece(ONBOARDING, "  function magicMiddle(card, box){", "\n  }\n")), piece(MAC, "function magicMiddle(card, box){", "\n}\n"));
   assert.equal(unindent(piece(ONBOARDING, "  function magicLine(card, box){", "\n  }\n")).replaceAll("BOX.line", "MB.line"),
@@ -773,8 +773,8 @@ test("101: Phone App holds his words with the photo of the phone app in the boar
   assert.doesNotMatch(ONBOARDING, /object-fit/, "the picture is fitted to a box of another shape");
   assert.ok(ONBOARDING.includes("html.replace(/[\\uE001-\\uE005]/g, c => MARKS[c])"));
   assert.equal(NEXT, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0→** to continue!");
-  // the last card, in his paragraphs, three stars centred as a divider, and the done key written the way the cards write a key
-  const fin = CARDS.find(c => c.id === "fin");
+  // the last card, in the paragraphs it was given, three stars centred as a divider, and the done key written the way the cards write a key
+  const fin = CARDS.find(c => c.id === "fin")!;
   assert.equal(fin.title, "You are all set up");
   assert.equal(fin.say,
     "Thank you for trying out the facilitator!\n\n" +
@@ -783,19 +783,19 @@ test("101: Phone App holds his words with the photo of the phone app in the boar
   assert.ok(ONBOARDING.includes("[MARK.stars]: '<span class=\"obstars\" role=\"separator\">* * *</span>',"));
   assert.match(ONBOARDING, /\.reply \.obstars\{display:block; text-align:center;/);
   assert.equal(FINISH, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0backspace** to mark this card done and open your board.");
-  assert.doesNotMatch(fin.say, /\{meta|arrow/i, "the meta note is on the card");
+  assert.doesNotMatch(fin.say!, /\{meta|arrow/i, "the meta note is on the card");
   // only the last card ends the run: the done key, the cross and the jump to the card waiting longest all go to it
   assert.deepEqual(out(CARDS.filter(c => c.closing).map(c => c.id)), ["fin"]);
   assert.ok(ONBOARDING.includes('render(el, [spec.say, spec.closing ? FINISH : spec.next || NEXT].join("\\n\\n"));'));
   assert.ok(ONBOARDING.includes('if (spec.closing) el.x.addEventListener("click", finish);'));
   assert.ok(ONBOARDING.includes("cards.find(c => c.spec.closing)"));
   // the Hotkeys card does not call itself the last card or the way to finish
-  assert.doesNotMatch(CARDS.find(c => c.id === "hotkeys").say, /last card|finish|open your board/i);
+  assert.doesNotMatch(CARDS.find(c => c.id === "hotkeys")!.say!, /last card|finish|open your board/i);
 });
 
 // the board's three top-right buttons on FIN
 test("the last card shows the board's speaker, bug and squid buttons, the speaker and squid dimmed and the bug at full strength", () => {
-  const rule = sel => {
+  const rule: (sel: string) => string = sel => {
     const at = ONBOARDING.indexOf(sel + "{");
     assert.ok(at >= 0, "no rule for " + sel);
     return ONBOARDING.slice(at, ONBOARDING.indexOf("}", at));
@@ -803,15 +803,15 @@ test("the last card shows the board's speaker, bug and squid buttons, the speake
   // no arrow is left
   assert.doesNotMatch(ONBOARDING, /obarrow|placeArrow|ARROW_ON|BUG_AT/);
   // the three buttons are the board's own markup, in the board's order
-  const bar = ONBOARDING.match(/<div id="obbar">[\s\S]*?<\/div>/)[0];
+  const bar = ONBOARDING.match(/<div id="obbar">[\s\S]*?<\/div>/)![0];
   assert.deepEqual([...bar.matchAll(/<button id="(\w+)"/g)].map(m => m[1]), ["obchime", "obbug", "obset"]);
-  const glyph = (html, id) => html.match(new RegExp('<button id="' + id + '"[\\s\\S]*?</button>'))[0].replace(/^<button[^>]*>/, "");
+  const glyph = (html: string, id: string) => html.match(new RegExp('<button id="' + id + '"[\\s\\S]*?</button>'))![0].replace(/^<button[^>]*>/, "");
   assert.equal(glyph(bar, "obchime"), glyph(MAC, "chimebtn"), "the speaker is not the board's");
   assert.equal(glyph(bar, "obbug"), glyph(MAC, "feedbackbtn"), "the bug is not the board's");
   assert.equal(glyph(bar, "obset"), glyph(MAC, "setbtn"), "the squid is not the board's");
   assert.equal([...bar.matchAll(/class="qn-glass"/g)].length, 3, "not all three in the board's glass");
   // greyed and not pressable: the speaker and the squid are disabled and dimmed, the bug is neither
-  const button = id => bar.match(new RegExp('<button id="' + id + '"[^>]*>'))[0];
+  const button: (id: string) => string = id => bar.match(new RegExp('<button id="' + id + '"[^>]*>'))![0];
   assert.match(button("obchime"), /\bdisabled\b/);
   assert.match(button("obset"), /\bdisabled\b/);
   assert.doesNotMatch(button("obbug"), /\bdisabled\b|aria-disabled/);
@@ -827,7 +827,7 @@ test("the last card shows the board's speaker, bug and squid buttons, the speake
   assert.match(rule("#obbar button"), /width:32px; height:32px;[^}]*border-radius:50%/);
   assert.equal(rule("#obbar #obbug, #obbar #obset"), "#obbar #obbug, #obbar #obset{margin-left:3px");
   // the board's bar glass: the same shadow stack
-  const stack = css => css.slice(css.indexOf("box-shadow:")).split("}")[0].replace(/\s+/g, " ").trim();
+  const stack: (css: string) => string = css => css.slice(css.indexOf("box-shadow:")).split("}")[0].replace(/\s+/g, " ").trim();
   const boardGlass = MAC.slice(MAC.indexOf("body.focus :is(.bar .qn-glass, #projmenu, #homeglass)"));
   assert.equal(stack(rule("#obbar .qn-glass")), stack(boardGlass));
   // shown on FIN only (the last card), gently, and kept through its done so the corner is never empty while the board opens
@@ -842,7 +842,7 @@ test("the last card shows the board's speaker, bug and squid buttons, the speake
   assert.ok(ONBOARDING.includes('const feedbackSheet = feedbackOverlay(document.body, document.getElementById("fbbox").closest(".fbrow"), {});'));
   assert.ok(ONBOARDING.includes('document.getElementById("obbug").addEventListener("click", () => feedbackSheet.open());'));
   assert.ok(ONBOARDING.includes('send: text => fetch("/feedback", { method: "POST", body: JSON.stringify({ message: text }) })'));
-  const row = html => html.match(/<div class="setrow fbrow">[\s\S]*?<small id="fbnote"[^>]*><\/small>/)[0].replace(/\s+/g, " ");
+  const row: (html: string) => string = html => html.match(/<div class="setrow fbrow">[\s\S]*?<small id="fbnote"[^>]*><\/small>/)![0].replace(/\s+/g, " ");
   assert.equal(row(ONBOARDING), row(MAC), "the feedback row is not the board's");
   assert.ok(ONBOARDING.includes('document.getElementById("obbug").addEventListener("mousedown", e => e.preventDefault());'));
   assert.match(button("obbug"), /tabindex="-1"/);
@@ -873,16 +873,16 @@ test("the way to change an answer is said once, on the last page, under the answ
 });
 
 // the page's own moves between cards, run in a vm with the page around them stubbed
-function moves({ at = 1, answers = {}, pending = [] } = {}) {
-  const calls = [];
-  const note = name => (...args) => { calls.push([name, ...args]); };
+function moves({ at = 1, answers = {}, pending = [] }: { at?: number; answers?: OnboardingTestAnswers; pending?: unknown[] } = {}) {
+  const calls: unknown[][] = [];
+  const note: (name: string) => (...args: unknown[]) => void = name => (...args) => { calls.push([name, ...args]); };
   const onboard = { spec: { id: "onboard" }, asking: null, askingAt: null, el: { onboard: true }, pending, pages: [{}, {}] };
   const cards = [{ spec: { id: "welcome" } }, onboard, { spec: { id: "cards" } }, { spec: { id: "tickets" } }, { spec: { id: "hotkeys" } },
                  { spec: { id: "phone" } }, { spec: { id: "fin" } }];
   const context = vm.createContext({
     calls, onboard, cards, profile: { name: null, email: null, work: null, ...answers },
     show: note("show"), leaveHistory: note("leaveHistory"), printReply: note("printReply"),
-    render: (el, raw) => calls.push(["render", raw]), pageRaw: (card, i) => i + ":" + card.asking,
+    render: (el: unknown, raw: string) => calls.push(["render", raw]), pageRaw: (card: { asking: string | null }, i: number) => i + ":" + card.asking,
   });
   vm.runInContext([
     QUESTION_SOURCE(),
@@ -901,8 +901,8 @@ test("the cards after the onboarding card open only once every question is answe
   welcome.go(1);
   assert.deepEqual(out(welcome.calls), [["show", 1]]);
   // a step on, or a click on a later card's ticket, with a question unanswered: the card stays, and asks for that answer
-  for (const [field, answers] of [["name", {}], ["email", { name: "Ada" }], ["work", { name: "Ada", email: "ada@example.org" }]]) {
-    for (const move of [m => m.go(1), m => m.select("cards"), m => m.select("hotkeys")]) {
+  for (const [field, answers] of [["name", {}], ["email", { name: "Ada" }], ["work", { name: "Ada", email: "ada@example.org" }]] satisfies [string, OnboardingTestAnswers][]) {
+    for (const move of [m => m.go(1), m => m.select("cards"), m => m.select("hotkeys")] satisfies ((m: ReturnType<typeof moves>) => unknown)[]) {
       const m = moves({ answers });
       move(m);
       assert.ok(!m.calls.some(c => c[0] === "show"), "moved on without the " + field);
@@ -934,14 +934,14 @@ test("the cards after the onboarding card open only once every question is answe
 test("a key's name on a card reads as the keys the keyboard lights", () => {
   const context = vm.createContext({});
   vm.runInContext(grab("  const KEY_NAMES = ", "  let hovered = [];") + "\nthis.keysFor = chip => JSON.stringify(chipKeys(chip));", context);
-  const keysOf = chip => JSON.parse(context.keysFor(chip));
-  const b = text => ({ nodeName: "B", nodeType: 1, textContent: text, previousSibling: null });
-  const after = (chord, words, text) => {
+  const keysOf: (chip: OnboardingTestChipNode) => string[] = chip => JSON.parse(context.keysFor(chip));
+  const b: (text: string) => OnboardingTestChipNode = text => ({ nodeName: "B", nodeType: 1, textContent: text, previousSibling: null });
+  const after = (chord: string, words: string, text: string) => {
     const lead = b(chord), between = { nodeType: 3, data: words, previousSibling: lead }, chip = b(text);
     chip.previousSibling = between;
     return chip;
   };
-  const nb = s => s.replace(/ /g, " ");
+  const nb: (s: string) => string = s => s.replace(/ /g, " ");
   assert.deepEqual(keysOf(b(nb("Command + T"))), ["cmd", "t"]);
   assert.deepEqual(keysOf(b(nb("Control + Shift + Backspace"))), ["ctrl", "shift", "delete"]);
   assert.deepEqual(keysOf(b(nb("Control + Shift + Enter"))), ["ctrl", "shift", "return"]);
@@ -951,7 +951,7 @@ test("a key's name on a card reads as the keys the keyboard lights", () => {
   assert.deepEqual(keysOf(after(nb("Control + Shift + ↑"), " and ", "↓")), ["ctrl", "shift", "down"]);
   assert.deepEqual(keysOf(after(nb("Control + Shift + ↑"), " step ", "↓")), ["down"]);
   // a run of lone keys after a chord, joined by commas and an "and", each lights with the chord
-  const run = (chord, ...rest) => {
+  const run = (chord: string, ...rest: string[]) => {
     let at = b(chord);
     for (let i = 0; i < rest.length; i += 2) {
       const between = { nodeType: 3, data: rest[i], previousSibling: at }, chip = b(rest[i + 1]);
@@ -994,11 +994,11 @@ test("the board lays the onboarding over itself while the server says so, and ta
 
 // the board's own gate code, run in a vm with the window, the document and the
 // board's moves to its home page replaced by small fakes and the clock handed in
-function gate({ flag = false, homeOpen = false, LOCKED = null } = {}) {
-  const frames = [], timers = [], listeners = {}, moves = [];
+function gate({ flag = false, homeOpen = false, LOCKED = null }: { flag?: boolean; homeOpen?: boolean; LOCKED?: string | null } = {}) {
+  const frames: OnboardingTestFrame[] = [], timers: OnboardingTestTimer[] = [], listeners: Record<string, (event: any) => void> = {}, moves: string[] = [];
   let now = 1000;
   const frameOf = () => {
-    const self = { id: "", title: "", src: "", classList: { add: c => { self.gone = c === "gone"; } }, events: {},
+    const self: OnboardingTestFrame = { id: "", title: "", src: "", classList: { add: c => { self.gone = c === "gone"; } }, events: {},
       removed: false, contentWindow: { focus() {} }, contentDocument: null,
       addEventListener(type, fn) { this.events[type] = fn; }, remove() { this.removed = true; } };
     return self;
@@ -1016,13 +1016,13 @@ function gate({ flag = false, homeOpen = false, LOCKED = null } = {}) {
     setTab: id => moves.push(id), reopenTab: id => moves.push("reopen " + id),
     // the way out under the startup globe (first-run-intro.test.cjs), here at once
     leaveOnboarding: open => open(),
-  });
+  } satisfies OnboardingTestGateWindow);
   const block = MAC.slice(MAC.indexOf("const onboard = {"), MAC.indexOf("\nfunction showOwnerRefusal"));
   vm.runInContext(block, context);
   return {
     frames, moves, listeners, document,
-    watch: (state, asked = now) => vm.runInContext("onboardingWatch", context)({ ...state, fetchedAt: asked }),
-    pass(ms) { now += ms; for (const t of timers) if (!t.cleared && !t.ran && t.at <= now) { t.ran = true; t.fn(); } },
+    watch: (state: Partial<BoardState>, asked = now) => vm.runInContext("onboardingWatch", context)({ ...state, fetchedAt: asked }),
+    pass(ms: number) { now += ms; for (const t of timers) if (!t.cleared && !t.ran && t.at <= now) { t.ran = true; t.fn(); } },
     get now() { return now; },
   };
 }

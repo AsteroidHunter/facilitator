@@ -6,42 +6,42 @@
 // keys) is lifted out of the page and driven through a small DOM. last, the
 // log and the transcript are read back to prove no note's words reached either.
 // every card and every note below is invented
-const assert = require("node:assert/strict");
-const { after, before, describe, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { copyFile, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const fs = require("node:fs");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const vm = require("node:vm");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, describe, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const fs: typeof import("node:fs") = require("node:fs");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const TOKENS = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 // words typed into notes below, every one of which must stay out of the log
-const WORDS = [];
-const words = text => { WORDS.push(text); return text; };
+const WORDS: string[] = [];
+const words: (text: string) => string = text => { WORDS.push(text); return text; };
 
 // Hidden for v0: no page shows the quick note and the server answers 404 on its routes. The suite
 // is kept whole, and skipped as a suite so its fixtures never start.
 describe("the quick note", { skip: "feature hidden for v0" }, () => {
-  let child, fixtureDir, logs, origin;
-  let cardA, cardB;   // two cards made the way the board makes them
+  let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>, fixtureDir: string, logs: string, origin: string;
+  let cardA: string, cardB: string;   // two cards made the way the board makes them
 
   const wait = (ms = 25) => new Promise(resolve => setTimeout(resolve, ms));
-  async function api(route, init){
+  async function api(route: string, init?: RequestInit){
     const response = await fetch(origin + route, init);
     return { status: response.status, body: await response.json() };
   }
-  const post = (route, body) => api(route, { method: "POST", body });
-  const board = async () => (await fetch(origin + "/state")).json();
-  const listed = async () => (await api("/quicknotes")).body.notes;
-  const noteOnBoard = async id => (await listed()).find(n => n.id === id);
+  const post = (route: string, body?: string) => api(route, { method: "POST", body });
+  const board: () => Promise<BoardState> = async () => (await fetch(origin + "/state")).json();
+  const listed: () => Promise<QuickNote[]> = async () => (await api("/quicknotes")).body.notes;
+  const noteOnBoard: (id: string) => Promise<QuickNote | undefined> = async id => (await listed()).find(n => n.id === id);
   const persisted = async () => JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
-  const figure = id => id.replace(/^m/, "");
+  const figure: (id: string) => string = id => id.replace(/^m/, "");
 
   async function startServer(){
     child = spawn("python3", [path.join(fixtureDir, "server.py")], {
@@ -124,7 +124,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
   test("saving new words moves updated; the same words again save nothing", async () => {
     const before = await noteOnBoard("qn1");
     const rev = (await board()).rev;
-    const same = await post("/quicknote/save?id=qn1", before.text);
+    const same = await post("/quicknote/save?id=qn1", before!.text);
     assert.equal(same.status, 200);
     assert.equal((await board()).rev, rev, "saving the same words moved the board's revision");
     await wait(20);
@@ -132,26 +132,26 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     const saved = await post("/quicknote/save?id=qn1", text);
     assert.equal(saved.status, 200);
     assert.equal(saved.body.note.text, text);
-    assert.ok(saved.body.note.updated > before.updated, "updated did not move");
-    assert.equal(saved.body.note.created, before.created, "created moved on a save");
+    assert.ok(saved.body.note.updated > before!.updated, "updated did not move");
+    assert.equal(saved.body.note.created, before!.created, "created moved on a save");
     assert.ok(saved.body.rev > rev);
     for (const route of ["/quicknote/save?id=qn999", "/quicknote/save?id=", "/quicknote/save"]){
       const refused = await post(route, "stray words");
       assert.equal(refused.status, 400, `${route} was accepted`);
       assert.deepEqual(refused.body, { error: "unknown note" });
     }
-    assert.equal((await noteOnBoard("qn1")).text, text, "a refused save changed the note");
+    assert.equal((await noteOnBoard("qn1"))!.text, text, "a refused save changed the note");
   });
 
   test("a note attaches to a card, detaches, and an unknown card or note changes nothing", async () => {
     const attached = await post(`/quicknote/attach?id=qn1&card=${cardA}`);
     assert.equal(attached.status, 200);
     assert.equal(attached.body.note.card, cardA);
-    assert.equal((await board()).quicknotes.find(n => n.id === "qn1").card, cardA);
+    assert.equal((await board()).quicknotes!.find(n => n.id === "qn1")!.card, cardA);
     const unknownCard = await post("/quicknote/attach?id=qn1&card=m99999");
     assert.equal(unknownCard.status, 400);
     assert.deepEqual(unknownCard.body, { error: "unknown card" });
-    assert.equal((await noteOnBoard("qn1")).card, cardA, "a refused attach moved the note");
+    assert.equal((await noteOnBoard("qn1"))!.card, cardA, "a refused attach moved the note");
     const unknownNote = await post(`/quicknote/attach?id=qn999&card=${cardA}`);
     assert.equal(unknownNote.status, 400);
     assert.deepEqual(unknownNote.body, { error: "unknown note" });
@@ -160,7 +160,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     const detached = await post("/quicknote/attach?id=qn1");
     assert.equal(detached.status, 200);
     assert.equal(detached.body.note.card, null);
-    assert.equal((await noteOnBoard("qn1")).card, null);
+    assert.equal((await noteOnBoard("qn1"))!.card, null);
     const blank = await post(`/quicknote/attach?id=qn1&card=${cardA}`);
     assert.equal(blank.body.note.card, cardA);
     assert.equal((await post("/quicknote/attach?id=qn1&card=")).body.note.card, null, "a blank card did not detach");
@@ -199,7 +199,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     assert.equal(note.card, empty);
     const closed = await post(`/close?box=${empty}`);
     assert.equal(closed.body.action, "deleted", "the empty card was not removed");
-    assert.equal((await noteOnBoard(note.id)).card, null, "the note still names a card the board no longer has");
+    assert.equal((await noteOnBoard(note.id))!.card, null, "the note still names a card the board no longer has");
     assert.equal((await post(`/quicknote/del?id=${note.id}`)).status, 200);
   });
 
@@ -209,7 +209,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     await stopServer();
     await startServer();
     assert.deepEqual(await listed(), before, "the notes changed across the restart");
-    assert.deepEqual((await board()).quicknotes.map(n => [n.id, n.card]), before.map(n => [n.id, n.card]));
+    assert.deepEqual((await board()).quicknotes!.map(n => [n.id, n.card]), before.map(n => [n.id, n.card]));
     const next = (await post("/quicknote/new", words("after the restart"))).body.note;
     const highest = Math.max(...before.map(n => Number(n.id.slice(2))));
     assert.ok(Number(next.id.slice(2)) > highest, "the counter went back after the restart");
@@ -218,15 +218,15 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
 
   // ---- the session, as a page runs it ----------------------------------------------
 
-  function storage(map = new Map()){
-    return { map, getItem: k => (map.has(k) ? map.get(k) : null),
+  function storage(map: Map<string, string> = new Map()): QuickNotesStorage{
+    return { map, getItem: k => (map.has(k) ? map.get(k)! : null),
              setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k) };
   }
   // card-logic.js in a realm of its own, the way a page loads it. its fetch is
   // the board's, unless a test cuts the line
-  function logicRealm(extra = {}){
+  function logicRealm(extra: Partial<QuickNotesLogicSandbox> = {}){
     const line = { down: false };
-    const sandbox = {
+    const sandbox: QuickNotesLogicSandbox = {
       console, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame: fn => setTimeout(fn, 0),
       localStorage: storage(), navigator: {}, location: {},
       document: { createElement: () => ({}), getElementById: () => null, querySelector: () => null,
@@ -239,16 +239,16 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     vm.runInContext(LOGIC, sandbox, { filename: "card-logic.js" });
     return { ctx: sandbox, line };
   }
-  async function newSession(realm, store){
+  async function newSession(realm: ReturnType<typeof logicRealm>, store?: QuickNotesStorage){
     const boxes = (await board()).boxes;
-    return realm.ctx.quickNoteSession({
+    return realm.ctx.quickNoteSession!({
       fetch: realm.ctx.fetch, storage: store || realm.ctx.localStorage, boxes: () => boxes,
       schedule: (fn, ms) => setTimeout(fn, ms), cancel: id => clearTimeout(id),
     });
   }
   // a note a test made is taken away again through the route, since the note
   // itself no longer carries a way to delete one
-  async function drop(id){
+  async function drop(id: string | null){
     if (id) assert.equal((await post(`/quicknote/del?id=${id}`)).status, 200);
   }
 
@@ -267,7 +267,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     await wait(900);   // the save waits for a 600ms pause; nothing flushes it here
     await s.flush();
     assert.match(String(s.id), /^qn\d+$/, "the pause did not make the note");
-    assert.equal((await noteOnBoard(s.id)).text, text);
+    assert.equal((await noteOnBoard(s.id))!.text, text);
     assert.equal(s.status, "saved");
     assert.equal(realm.ctx.localStorage.getItem("quicknote.current"), s.id);
     assert.equal((await listed()).length, count + 1, "typing made more than one note");
@@ -280,25 +280,25 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     await s.open();
     s.input(words("check the rope c" + figure(cardA)));
     await s.flush();
-    assert.equal((await noteOnBoard(s.id)).card, cardA);
+    assert.equal((await noteOnBoard(s.id))!.card, cardA);
     assert.equal(s.card, cardA);
     // a figure no card carries moves nothing
     s.input(words("check the rope card99999"));
     await s.flush();
-    assert.equal((await noteOnBoard(s.id)).card, cardA);
+    assert.equal((await noteOnBoard(s.id))!.card, cardA);
     assert.equal(s.status, "saved", "a figure no card carries was taken for a failure");
     // naming the other card moves it there
     s.input(words("check the roof card " + figure(cardB)));
     await s.flush();
-    assert.equal((await noteOnBoard(s.id)).card, cardB);
+    assert.equal((await noteOnBoard(s.id))!.card, cardB);
     // and deleting the reference that attached it lets it go
     s.input(words("check the roof"));
     await s.flush();
-    assert.equal((await noteOnBoard(s.id)).card, null);
+    assert.equal((await noteOnBoard(s.id))!.card, null);
     // a figure inside a word is never a reference
     s.input(words("check the roofc" + figure(cardA) + " and abc" + figure(cardB)));
     await s.flush();
-    assert.equal((await noteOnBoard(s.id)).card, null, "a figure inside a word attached the note");
+    assert.equal((await noteOnBoard(s.id))!.card, null, "a figure inside a word attached the note");
     await drop(s.id);
   });
 
@@ -314,10 +314,10 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     assert.equal(s.card, cardB);
     s.input(words("roof tiles, and the gutter"));
     await s.flush();
-    assert.equal((await noteOnBoard(s.id)).card, cardB, "words that never named a card let the note go");
+    assert.equal((await noteOnBoard(s.id))!.card, cardB, "words that never named a card let the note go");
     s.input(words("roof tiles, and the gutter, c" + figure(cardA)));
     await s.flush();
-    assert.equal((await noteOnBoard(s.id)).card, cardA);
+    assert.equal((await noteOnBoard(s.id))!.card, cardA);
     await drop(s.id);
   });
 
@@ -367,17 +367,17 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     await s.flush();
     const newer = s.id;
     assert.notEqual(newer, older);
-    assert.deepEqual(Array.from(s.notes, n => n.id).slice(0, 1), [older], "the list was not read fresh");
+    assert.deepEqual(Array.from<QuickNote, string>(s.notes, n => n.id).slice(0, 1), [older], "the list was not read fresh");
     await s.step(1);
     assert.equal(s.id, older, "one older than the newest is not the note before it");
     assert.equal(s.text, "the step's older note");
     await s.step(-1);
     assert.equal(s.id, newer);
     // past the oldest nothing moves
-    let last = null;
+    let last: string | null = null;
     for (let i = 0; i < 40 && last !== s.id; i++){ last = s.id; await s.step(1); }
     assert.equal(s.id, last, "stepping past the oldest note moved");
-    assert.equal(last, Array.from(s.notes, n => n.id).at(-1), "the walk did not end on the oldest note");
+    assert.equal(last, Array.from<QuickNote, string>(s.notes, n => n.id).at(-1), "the walk did not end on the oldest note");
     // a note emptied and stepped away from goes, like one emptied and put away
     await s.openNote(newer);
     s.input("");
@@ -393,7 +393,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     assert.equal(s.status, "failed");
     realm.line.down = false;
     await s.flush();
-    assert.equal((await noteOnBoard(older)).text, "the step's older note, and more");
+    assert.equal((await noteOnBoard(older))!.text, "the step's older note, and more");
     await drop(older);
   });
 
@@ -424,7 +424,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     realm.line.down = false;
     await s.open();
     assert.equal(s.status, "saved");
-    assert.equal((await noteOnBoard(s.id)).text, text);
+    assert.equal((await noteOnBoard(s.id))!.text, text);
     await drop(s.id);
   });
 
@@ -433,13 +433,13 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
   // a small DOM: elements with classes, children, attributes and listeners, events
   // that bubble to the document and then the window and can be stopped on the way
   function smallDom(){
-    const doc = { listeners: {}, activeElement: null };
-    const win = { listeners: {} };
-    const fire = (target, type, props = {}) => {
+    const doc = { listeners: {}, activeElement: null } as QuickNotesSmallDocument;
+    const win: { listeners: QuickNotesListeners } = { listeners: {} };
+    const fire = (target: QuickNotesSmallNode, type: string, props = {}) => {
       const ev = { type, target, defaultPrevented: false, stopped: false,
                    preventDefault(){ this.defaultPrevented = true; },
                    stopPropagation(){ this.stopped = true; }, ...props };
-      for (let node = target; node && !ev.stopped; node = node.parentNode)
+      for (let node: QuickNotesSmallNode | null = target; node && !ev.stopped; node = node.parentNode)
         for (const fn of (node.listeners && node.listeners[type]) || []) fn.call(node, ev);
       for (const holder of [doc, win]){
         if (ev.stopped) break;
@@ -448,7 +448,23 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
       return ev;
     };
     class Node {
-      constructor(tag){
+      declare tagName: string;
+      declare children: QuickNotesSmallNode[];
+      declare parentNode: QuickNotesSmallNode | null;
+      declare listeners: QuickNotesListeners;
+      declare attributes: Record<string, string>;
+      declare dataset: Record<string, string>;
+      declare style: Record<string, string>;
+      declare hidden: boolean;
+      declare value: string;
+      declare own: string;
+      declare classes: Set<string>;
+      declare rect: QuickNotesSmallRect;
+      declare glides: { frames: any[]; timing: unknown }[] | undefined;
+      declare selectionStart: number | undefined;
+      declare selectionEnd: number | undefined;
+      declare placeholder: string | undefined;
+      constructor(tag: string){
         this.tagName = String(tag).toUpperCase();
         this.children = []; this.parentNode = null; this.listeners = {}; this.attributes = {};
         this.dataset = {}; this.style = {}; this.hidden = false; this.value = ""; this.own = "";
@@ -456,7 +472,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
       }
       get className(){ return [...this.classes].join(" "); }
       set className(v){ this.classes = new Set(String(v).split(/\s+/).filter(Boolean)); }
-      get classList(){
+      get classList(): QuickNotesSmallClassList{
         const set = this.classes;
         return { add: (...c) => c.forEach(x => set.add(x)), remove: (...c) => c.forEach(x => set.delete(x)),
                  contains: c => set.has(c),
@@ -465,27 +481,27 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
       }
       get textContent(){ return this.own + this.children.map(c => c.textContent).join(""); }
       set textContent(v){ for (const c of this.children) c.parentNode = null; this.children = []; this.own = v == null ? "" : String(v); }
-      appendChild(child){
+      appendChild(child: QuickNotesSmallNode){
         if (child.parentNode) child.parentNode.children = child.parentNode.children.filter(c => c !== child);
         child.parentNode = this; this.children.push(child); return child;
       }
-      append(...nodes){ for (const n of nodes) this.appendChild(n); }
-      insertBefore(child, ref){
+      append(...nodes: QuickNotesSmallNode[]){ for (const n of nodes) this.appendChild(n); }
+      insertBefore(child: QuickNotesSmallNode, ref: QuickNotesSmallNode){
         this.appendChild(child);
         this.children.pop();
         const at = this.children.indexOf(ref);
         if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
         return child;
       }
-      contains(node){ for (let n = node; n; n = n.parentNode) if (n === this) return true; return false; }
-      get isConnected(){ let n = this; while (n.parentNode) n = n.parentNode; return n === doc.body; }
-      setAttribute(k, v){ this.attributes[k] = String(v); }
-      getAttribute(k){ return k in this.attributes ? this.attributes[k] : null; }
-      addEventListener(type, fn){ (this.listeners[type] = this.listeners[type] || []).push(fn); }
+      contains(node: QuickNotesSmallNode | null){ for (let n = node; n; n = n.parentNode) if (n === this) return true; return false; }
+      get isConnected(){ let n: QuickNotesSmallNode = this; while (n.parentNode) n = n.parentNode; return n === doc.body; }
+      setAttribute(k: string, v: unknown){ this.attributes[k] = String(v); }
+      getAttribute(k: string){ return k in this.attributes ? this.attributes[k] : null; }
+      addEventListener(type: string, fn: (event: any) => void){ (this.listeners[type] = this.listeners[type] || []).push(fn); }
       getBoundingClientRect(){ return this.rect; }
       // a glide that has already landed: what it was asked for is kept to read
-      animate(frames, timing){ this.glides = (this.glides || []).concat([{ frames, timing }]); return { finished: Promise.resolve() }; }
-      setSelectionRange(a, b){ this.selectionStart = a; this.selectionEnd = b; }
+      animate(frames: any[], timing: unknown){ this.glides = (this.glides || []).concat([{ frames, timing }]); return { finished: Promise.resolve() }; }
+      setSelectionRange(a: number, b: number){ this.selectionStart = a; this.selectionEnd = b; }
       focus(){ if (doc.activeElement === this) return; doc.activeElement = this; fire(this, "focusin"); }
       blur(){ if (doc.activeElement === this) doc.activeElement = doc.body; }
     }
@@ -499,7 +515,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     doc.querySelectorAll = () => [];
     return { doc, win, fire, Node };
   }
-  function between(source, start, end){
+  function between(source: string, start: string, end: string){
     const from = source.indexOf(start);
     assert.ok(from >= 0, "index.html no longer holds: " + start);
     const to = source.indexOf(end, from);
@@ -531,16 +547,16 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     realm.ctx.page.lastState = await board();
     return { dom, page: realm.ctx.page, line: realm.line };
   }
-  const move = (dom, x, y, more = {}) => dom.fire(dom.doc.body, "pointermove",
+  const move = (dom: ReturnType<typeof smallDom>, x: number, y: number, more = {}) => dom.fire(dom.doc.body, "pointermove",
     { pointerType: "mouse", buttons: 0, clientX: x, clientY: y, ...more });
-  const veilOf = page => page.quickNote.root;
-  const cardOf = page => veilOf(page).children[0];
-  const textareaOf = page => cardOf(page).children.find(n => n.tagName === "TEXTAREA");
-  const chord = (dom, target, key) => dom.fire(target, "keydown",
+  const veilOf: (page: any) => QuickNotesSmallNode = page => page.quickNote.root;
+  const cardOf: (page: any) => QuickNotesSmallNode = page => veilOf(page).children[0];
+  const textareaOf: (page: any) => QuickNotesSmallNode = page => cardOf(page).children.find(n => n.tagName === "TEXTAREA")!;
+  const chord = (dom: ReturnType<typeof smallDom>, target: QuickNotesSmallNode, key: string) => dom.fire(target, "keydown",
     { key, ctrlKey: true, shiftKey: true, metaKey: false, altKey: false, repeat: false,
       isComposing: false, defaultPrevented: false });
   // every node under one, the one included
-  const everyNode = node => [node, ...node.children.flatMap(everyNode)];
+  const everyNode: (node: QuickNotesSmallNode) => QuickNotesSmallNode[] = node => [node, ...node.children.flatMap(everyNode)];
 
   test("the page's corner: the bottom right corner wakes the peek, and nothing else does", async () => {
     const { dom, page } = await quickNotePage();
@@ -595,7 +611,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     assert.equal(page.qnPeek.classList.contains("out"), false, "the peek stayed out over the open note");
     assert.equal((card.glides || []).length, 1, "the note did not glide in from the peek");
     // from the peek's centre (1456, 912) to the card's (720, 450), at a third of its size
-    assert.match(card.glides[0].frames[0].transform, /^translate\(736px, 462px\) scale\(0\.333/);
+    assert.match(card.glides![0].frames[0].transform, /^translate\(736px, 462px\) scale\(0\.333/);
     await page.quickNote.session.flush();
     await wait(20);
     assert.ok(page.caretPlaced >= 1, "the board's caret was not placed again once the note came to rest");
@@ -607,7 +623,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     await page.quickNote.session.flush();
     const id = page.quickNote.session.id;
     assert.ok(id, "typing in the page's overlay made no note");
-    assert.equal((await noteOnBoard(id)).card, cardA);
+    assert.equal((await noteOnBoard(id))!.card, cardA);
     // and says nothing about it: the card is still only its text area
     assert.deepEqual(card.children, [ta], "attaching put something on the note");
     assert.equal(card.textContent, "");
@@ -657,11 +673,11 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     const topbar = dom.doc.createElement("div");
     const [hist, sun, arc, x] = ["div", "button", "button", "button"].map(t => dom.doc.createElement(t));
     topbar.append(hist, sun, arc, x);
-    const el = { topbar, sun };
+    const el: { topbar: QuickNotesSmallNode; sun: QuickNotesSmallNode; qnchip?: QuickNotesSmallNode } = { topbar, sun };
     page.syncQuickNoteChip(el, []);
     assert.equal(el.qnchip, undefined, "a card with no note was given a chip");
     page.syncQuickNoteChip(el, [made]);
-    const chip = el.qnchip;
+    const chip = el.qnchip!;
     assert.equal(chip.textContent, "note");
     assert.equal(chip.hidden, false);
     assert.deepEqual(topbar.children.map(n => n === chip ? "chip" : n === sun ? "sun" : n === arc ? "moon" : n === x ? "cross" : "history"),
@@ -754,7 +770,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     assert.equal(card.classList.contains("failed"), false, "the rim stayed red once the words were saved");
     assert.equal(page.qnPeek.classList.contains("failed"), false);
     const id = page.quickNote.session.id;
-    assert.equal((await noteOnBoard(id)).text, "typed while the page's board was away");
+    assert.equal((await noteOnBoard(id))!.text, "typed while the page's board was away");
     page.quickNote.close();
     await page.quickNote.session.flush();
     await drop(id);
@@ -796,8 +812,8 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
 
   // the note's sheet read the way a browser reads it: comments out, one space,
   // and a declaration ending at its semicolon or at the brace when it is last
-  const cleanCss = css => css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim();
-  const cssValue = (block, name) => {
+  const cleanCss: (css: string) => string = css => css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim();
+  const cssValue = (block: string, name: string) => {
     const m = new RegExp("(?:^|[;{ ])" + name + ":([^;}]+)[;}]").exec(block);
     assert.ok(m, "no " + name + " in the block");
     return m[1].trim();
@@ -806,10 +822,10 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
   // the tuning properties at the values the board ships them at. every white in
   // the lighting is the player's own value times --qn-edge, so it is read at an
   // edge of one, which is the player's own strength, to be set against the player
-  const shipped = glass => {
-    const vars = {};
-    for (const name of glass.match(/--qn-[\w-]+(?=:)/g)) vars[name] = cssValue(glass, name);
-    const resolve = text => text.replace(/var\((--qn-[\w-]+)\)/g, (_, name) => {
+  const shipped: (glass: string) => (text: string) => string = glass => {
+    const vars: Record<string, string> = {};
+    for (const name of glass.match(/--qn-[\w-]+(?=:)/g)!) vars[name] = cssValue(glass, name);
+    const resolve: (text: string) => string = text => text.replace(/var\((--qn-[\w-]+)\)/g, (_, name) => {
       assert.ok(name in vars, `missing glass token ${name}`);
       return resolve(vars[name]);
     });
@@ -847,7 +863,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     assert.equal(resolve(cssValue(glass, "-webkit-backdrop-filter")), "blur(15px) saturate(180%)");
     // the face is glass and not a white card: a white tint that lets about a
     // fifth of what is behind come through
-    const tint = Number(resolve(cssValue(glass, "background-color")).match(/^rgba\(255,255,255,([\d.]+)\)$/)[1]);
+    const tint = Number(resolve(cssValue(glass, "background-color")).match(/^rgba\(255,255,255,([\d.]+)\)$/)![1]);
     assert.ok(tint <= .8, "the face is too white to be glass: " + tint);
     assert.ok(tint >= .5, "the face is too clear for words to sit on: " + tint);
     // the one warning: the rim, and nothing else
@@ -856,7 +872,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
 
   test("the note's words stay dark on light over anything the board shows behind the glass", () => {
     const glass = glassSheet();
-    const tint = Number(shipped(glass)(cssValue(glass, "background-color")).match(/,([\d.]+)\)$/)[1]);
+    const tint = Number(shipped(glass)(cssValue(glass, "background-color")).match(/,([\d.]+)\)$/)![1]);
     const card = cleanCss(between(TOKENS, ".qn-card{", "}"));
     const boost = Number(cssValue(card, "--qn-boost"));
     // the settings page is the same glass and takes the same boost, from the same rule
@@ -866,13 +882,13 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
       "the field is not lifted over the text boost");
     const veilRule = cleanCss(between(TOKENS, ".qn-veil{", "}"));
     const veil = Number(cssValue(veilRule, "--qn-veil").replace("%", "")) / 100;
-    const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-    const ink = hex(/--ink:(#[0-9A-Fa-f]{6})/.exec(TOKENS)[1]);
-    const paper = hex(/--paper:(#[0-9A-Fa-f]{6})/.exec(TOKENS)[1]);
-    const over = (top, a, under) => top.map((c, i) => a * c + (1 - a) * under[i]);
-    const lum = rgb => rgb.map(c => { const s = c / 255; return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4; })
+    const hex: (h: string) => number[] = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    const ink = hex(/--ink:(#[0-9A-Fa-f]{6})/.exec(TOKENS)![1]);
+    const paper = hex(/--paper:(#[0-9A-Fa-f]{6})/.exec(TOKENS)![1]);
+    const over = (top: number[], a: number, under: number[]) => top.map((c, i) => a * c + (1 - a) * under[i]);
+    const lum: (rgb: number[]) => number = rgb => rgb.map(c => { const s = c / 255; return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4; })
                           .reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
-    const contrast = (a, b) => (Math.max(lum(a), lum(b)) + .05) / (Math.min(lum(a), lum(b)) + .05);
+    const contrast = (a: number[], b: number[]) => (Math.max(lum(a), lum(b)) + .05) / (Math.min(lum(a), lum(b)) + .05);
     // the middle of the card, where the words are, carries the face and the boost;
     // the rim carries the face alone
     const middle = 1 - (1 - tint) * (1 - boost);
@@ -910,11 +926,11 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
 
   test("no note's words ever reached the log or the transcript", async () => {
     await stopServer();
-    const files = [];
+    const files: string[] = [];
     for (const name of await readdir(logs)) files.push(path.join(logs, name));
     const transcript = path.join(dataOf(fixtureDir), "transcript.jsonl");
     if (fs.existsSync(transcript)) files.push(transcript);
-    const lines = [];
+    const lines: any[] = [];
     for (const file of files){
       const text = await readFile(file, "utf8");
       for (const typed of WORDS){

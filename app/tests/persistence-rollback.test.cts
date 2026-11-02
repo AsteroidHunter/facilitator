@@ -6,29 +6,29 @@
 // blacked out by a disk the commands are already refusing. Fault injection is
 // by folder permissions only. One fixture server on a free port with its
 // logs outside the folder that fails; the suite never touches port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { homedir, tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { homedir, tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const ACK_GRACE_S = 1.0;   // ACK_GRACE in this fixture
 
-let outer;
-let app;
-let logs;
-let binDir;
-let port;
-let origin;
-let bridgeOrigin;
-let bridgeCookie;
-let child;
+let outer: string;
+let app: string;
+let logs: string;
+let binDir: string;
+let port: number;
+let origin: string;
+let bridgeOrigin: string;
+let bridgeCookie: string | undefined;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
 
-function patch(source, from, to) {
+function patch(source: string, from: string, to: string) {
   const out = source.replace(from, to);
   assert.notEqual(out, source, `fixture patch did not apply: ${from}`);
   return out;
@@ -62,7 +62,7 @@ async function startServer() {
   }
 }
 
-async function api(route, options = {}) {
+async function api<T = any>(route: string, options: RequestInit = {}): Promise<{ status: number; body: T }> {
   const response = await fetch(origin + route, options);
   let body = null;
   try { body = await response.json(); } catch {}
@@ -71,23 +71,23 @@ async function api(route, options = {}) {
 
 // a phone's subscription is kept with the sign-in it was made under, and a push
 // is only sent to one that still has it, so it goes in through the phone's port
-async function post(route, body) {
+async function post(route: string, body?: string) {
   if (route.startsWith("/push/subscribe")) {
     const response = await fetch(bridgeOrigin + route, {
       method: "POST", body,
-      headers: { Origin: bridgeOrigin, Cookie: bridgeCookie },
+      headers: { Origin: bridgeOrigin, Cookie: bridgeCookie! },
     });
     return { status: response.status, body: await response.json() };
   }
   return api(route, { method: "POST", body });
 }
 
-async function state() {
+async function state(): Promise<BoardState> {
   return (await api("/state")).body;
 }
 
 async function events() {
-  const out = [];
+  const out: any[] = [];
   for (const name of (await readdir(logs)).sort()) {
     for (const line of (await readFile(path.join(logs, name), "utf8")).split("\n")) {
       if (line !== "") out.push(JSON.parse(line));
@@ -104,7 +104,7 @@ async function transcript() {
   }
 }
 
-async function linesUntil(kind, count, ms = 4000) {
+async function linesUntil(kind: string, count: number, ms = 4000) {
   const deadline = Date.now() + ms;
   for (;;) {
     const seen = (await events()).filter(e => e.kind === kind);
@@ -242,12 +242,12 @@ test("a failed save writes no transcript row and no log line for the event: the 
   // notes were removed: refused before anything could be saved, disk or no disk
   assert.equal(note.status, 400);
   assert.equal(close.status, 500);
-  const box0 = (await state()).boxes.find(b => b.id === "0");
+  const box0 = (await state()).boxes.find(b => b.id === "0")!;
   assert.equal(box0.replies, 0, "the failed reply changed the card");
-  assert.equal((await state()).boxes.find(b => b.id === "5").done, false, "the failed close marked the card done");
+  assert.equal((await state()).boxes.find(b => b.id === "5")!.done, false, "the failed close marked the card done");
   const rows = await transcript();
   assert.equal(rows.length, rowsBefore, "a failed save wrote transcript rows: " + JSON.stringify(rows.slice(rowsBefore).map(r => r.kind)));
-  const thread = await api("/thread?box=0&n=20");
+  const thread = await api<ThreadAnswer>("/thread?box=0&n=20");
   assert.deepEqual(thread.body.messages.filter(m => m.kind !== "user"), [], "history shows a reply the board rolled back");
   assert.equal((await events()).filter(e => ["agent", "note", "done"].includes(e.kind)).length, infoBefore,
     "the log says an event happened that the board rolled back");
@@ -256,7 +256,7 @@ test("a failed save writes no transcript row and no log line for the event: the 
   assert.equal((await post("/close?box=5")).status, 200);
   const landed = await transcript();
   assert.deepEqual(landed.slice(rowsBefore).map(r => [r.kind, r.box]), [["agent", "0"], ["done", "5"]]);
-  assert.deepEqual((await api("/thread?box=0&n=20")).body.messages.filter(m => m.kind === "agent").map(m => m.text),
+  assert.deepEqual((await api<ThreadAnswer>("/thread?box=0&n=20")).body.messages.filter(m => m.kind === "agent").map(m => m.text),
     ["a reply once the disk is back"]);
   assert.equal((await events()).filter(e => e.kind === "agent").length, infoBefore + 1);
   assert.equal((await post("/done?box=5&v=0")).status, 200);
@@ -299,14 +299,14 @@ test("a reader survives a failing disk: a clock whose save fails answers the res
   }
   for (const read of [...reads, ...phoneReads]) assert.equal(read.status, 200, "a reading was refused because the sweep's save failed");
   // the bounce could not be saved, so the restored board still shows the claim held
-  assert.equal(reads.at(-1).body.busy.facilitator, "0", "the restored board lost the claim the disk could not release");
+  assert.equal(reads.at(-1)!.body.busy.facilitator, "0", "the restored board lost the claim the disk could not release");
   assert.ok((await events()).filter(e => e.kind === "savefail").length >= 1, "the failed sweep wrote no savefail line");
   assert.equal((await transcript()).length, rowsBefore, "the failed bounce wrote its transcript row anyway");
   // once the disk is back the very next reading lands the bounce, once
-  const landed = await api("/state");
+  const landed = await api<BoardState>("/state");
   assert.equal(landed.status, 200);
   assert.equal(landed.body.busy.facilitator, null, "the bounce did not land once the disk was back");
-  assert.equal(landed.body.boxes.find(b => b.id === "0").queuePos, 1);
+  assert.equal(landed.body.boxes.find(b => b.id === "0")!.queuePos, 1);
   const rows = await transcript();
   assert.deepEqual(rows.slice(rowsBefore).map(r => r.kind), ["unacked"]);
   assert.equal((await post(`/ack?owner=facilitator&token=${claim.body.ack}`)).status, 409, "the bounced claim's token was still good");
@@ -335,7 +335,7 @@ test("a folder that cannot be flushed after the rename keeps the commit, replays
   const syncBefore = (await events()).filter(e => e.kind === "syncfail").length;
   const saveBefore = (await events()).filter(e => e.kind === "savefail").length;
   await chmod(dataOf(app), 0o311);   // the folder can be written and searched but not opened for a flush
-  let sent, retry, disk;
+  let sent, retry, disk: { ops: Record<string, unknown>; boxes: { id: string; pending: { text: string }[] }[] };
   try {
     sent = await post("/send?box=0&op=send-unsyncable-01", "words under an unflushable folder");
     retry = await post("/send?box=0&op=send-unsyncable-01", "words under an unflushable folder");
@@ -346,7 +346,7 @@ test("a folder that cannot be flushed after the rename keeps the commit, replays
   assert.equal(sent.status, 200, "a save whose folder flush failed was refused, though the file was installed");
   assert.equal(retry.body.replayed, true);
   assert.ok(disk.ops["send-unsyncable-01"], "the installed file lacks the receipt");
-  assert.deepEqual(disk.boxes.find(b => b.id === "0").pending.map(m => m.text), ["words under an unflushable folder"]);
+  assert.deepEqual(disk.boxes.find(b => b.id === "0")!.pending.map(m => m.text), ["words under an unflushable folder"]);
   const sync = (await events()).filter(e => e.kind === "syncfail");
   assert.equal(sync.length, syncBefore + 1, "the folder flush that failed was passed over silently");
   assert.equal(sync.at(-1).level, "error");
@@ -358,7 +358,7 @@ test("a folder that cannot be flushed after the rename keeps the commit, replays
 
 test("an unexpected exception before save restores the board and drops its queued event before another request", async () => {
   const before = await state();
-  const boxBefore = before.boxes.find(b => b.id === "0");
+  const boxBefore = before.boxes.find(b => b.id === "0")!;
   const rowsBefore = (await transcript()).length;
   const titleLinesBefore = (await events()).filter(e => e.kind === "title").length;
   const crashesBefore = (await events()).filter(e => e.kind === "crash").length;
@@ -369,7 +369,7 @@ test("an unexpected exception before save restores the board and drops its queue
 
   const restored = await state();
   assert.equal(restored.rev, before.rev, "the failed request consumed a revision");
-  assert.equal(restored.boxes.find(b => b.id === "0").title, boxBefore.title,
+  assert.equal(restored.boxes.find(b => b.id === "0")!.title, boxBefore.title,
     "the title mutation escaped the failed request");
   assert.equal((await transcript()).length, rowsBefore, "the failed request wrote a transcript row");
   assert.equal((await events()).filter(e => e.kind === "title").length, titleLinesBefore,
@@ -382,7 +382,7 @@ test("an unexpected exception before save restores the board and drops its queue
   assert.equal(sent.status, 200);
   const after = await state();
   assert.equal(after.rev, before.rev + 1);
-  assert.equal(after.boxes.find(b => b.id === "0").title, boxBefore.title,
+  assert.equal(after.boxes.find(b => b.id === "0")!.title, boxBefore.title,
     "the next save committed the abandoned title");
   const added = (await transcript()).slice(rowsBefore);
   assert.deepEqual(added.map(row => [row.kind, row.text]), [["user", "the next ordinary send"]],
@@ -406,7 +406,7 @@ test("working flag-down and its sweep share one save and one event commit", asyn
     "flag-down reached a second save after its state had already committed");
   const after = await state();
   assert.equal(after.rev, before.rev + 1, "one working request committed more than one revision");
-  const box = after.boxes.find(b => b.id === "0");
+  const box = after.boxes.find(b => b.id === "0")!;
   assert.equal(box.bg, false);
   assert.notEqual(box.state, "working");
   assert.deepEqual((await transcript()).slice(rowsBefore).map(row => row.kind), ["workdone"],
@@ -418,7 +418,7 @@ test("a push thread that cannot start after the rename does not turn the committ
     endpoint: "https://push.example.test/postcommit", keys: { p256dh: "a", auth: "b" },
   }))).status, 200);
   const before = await state();
-  const repliesBefore = before.boxes.find(b => b.id === "5").replies;
+  const repliesBefore = before.boxes.find(b => b.id === "5")!.replies;
   const rowsBefore = (await transcript()).length;
   const failuresBefore = (await events()).filter(e => e.kind === "pushfail").length;
   const sentinel = path.join(app, ".fixture-push-start-fails");
@@ -433,7 +433,7 @@ test("a push thread that cannot start after the rename does not turn the committ
     "a post-rename push scheduling failure made an installed reply look refused");
   const after = await state();
   assert.equal(after.rev, before.rev + 1);
-  assert.equal(after.boxes.find(b => b.id === "5").replies, repliesBefore + 1);
+  assert.equal(after.boxes.find(b => b.id === "5")!.replies, repliesBefore + 1);
   assert.deepEqual((await transcript()).slice(rowsBefore).map(row => [row.kind, row.text]),
     [["agent", "a reply whose push thread cannot start"]]);
   const failures = (await events()).filter(e => e.kind === "pushfail");

@@ -1,11 +1,11 @@
 // Extract the real route into an isolated Python process. subprocess.run is a
 // recording fake: no application, browser or server is launched by the route.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { execFileSync } = require('node:child_process');
-const path = require('node:path');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const { execFileSync }: typeof import("node:child_process") = require('node:child_process');
+const path: typeof import("node:path") = require('node:path');
 const root = process.env.PAGE_GUARD_SOURCE_ROOT || path.join(__dirname, '..');
-function routeTest(checks) {
+function routeTest(checks: string) {
   execFileSync('python3', ['-c', `
 import ast, re, sys, types
 from pathlib import Path
@@ -61,7 +61,7 @@ for error in [OSError(), TimeoutExpired()]:
 `);
 });
 test('the opener is a capped POST route and the phone bridge refuses it', () => {
-  const fs = require('node:fs');
+  const fs: typeof import("node:fs") = require('node:fs');
   assert.match(fs.readFileSync(path.join(root, 'server.py'), 'utf8'), /Route\("\/open-in-browser", _endpoint\(_post_open_in_browser, "text", 8192\), methods=\["POST"\]\)/);
   assert.match(fs.readFileSync(path.join(root, 'bridge_gate.py'), 'utf8'), /LOCAL_ONLY = frozenset\(\{[^}]*"\/open-in-browser"/);
 });

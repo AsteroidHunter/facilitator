@@ -3,25 +3,25 @@
 // account alone, whatever the account's umask. A board that earlier left such
 // files readable by other accounts is tightened when it starts, and nothing
 // that is not the board's own is touched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync } = require("node:child_process");
-const fs = require("node:fs");
-const { mkdtemp, rm } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { ROOT, startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs") = require("node:fs");
+const { mkdtemp, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { ROOT, startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
-const day = back => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
+const day: (back: number) => string = back => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
 const claudeLine = JSON.stringify({
   type: "assistant", timestamp: day(1) + "T10:00:00Z",
   message: { id: "msg_private", role: "assistant", content: [{ type: "text", text: "invented words" }],
              usage: { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 5 } },
 });
 
-const boards = [];
-let home, umask, scratch;
+const boards: BoardFixture[] = [];
+let home: string, umask: number, scratch: string;
 
 // the account's umask is pinned loose for these tests: that is the case a file
 // made with a plain open() is readable by others in
@@ -47,7 +47,7 @@ async function board() {
 }
 
 // the board does everything that writes a file of its own
-async function exercise(b) {
+async function exercise(b: BoardFixture) {
   assert.equal((await b.call("POST", "/send?box=0", "a first message")).status, 200);
   assert.equal((await b.call("GET", "/push/key")).status, 200);
   assert.equal((await b.call("POST", "/settings", JSON.stringify({ bgcolor: "#336699" }))).status, 200);
@@ -57,9 +57,9 @@ async function exercise(b) {
     await new Promise(resolve => setTimeout(resolve, 25));
 }
 
-const mode = file => fs.lstatSync(file).mode & 0o777;
-const logsOf = (b, pattern) => fs.readdirSync(b.logs).filter(name => pattern.test(name)).map(name => path.join(b.logs, name));
-const octal = file => `${path.basename(file)} is ${mode(file).toString(8)}`;
+const mode: (file: string) => number = file => fs.lstatSync(file).mode & 0o777;
+const logsOf = (b: BoardFixture, pattern: RegExp) => fs.readdirSync(b.logs).filter(name => pattern.test(name)).map(name => path.join(b.logs, name));
+const octal: (file: string) => string = file => `${path.basename(file)} is ${mode(file).toString(8)}`;
 
 test("every file a fresh board writes is readable by its owner alone", async () => {
   const b = await board();
@@ -128,7 +128,7 @@ test("the plan limits file claude-statusline.py keeps is readable by its owner a
   fs.mkdirSync(path.join(folder, "data"));
   fs.copyFileSync(path.join(ROOT, "claude-statusline.py"), path.join(folder, "app", "claude-statusline.py"));
   const limits = path.join(folder, "data", "claude-limits.json");
-  const send = used => execFileSync(PYTHON, [path.join(folder, "app", "claude-statusline.py")], {
+  const send: (used: number) => Buffer = used => execFileSync(PYTHON, [path.join(folder, "app", "claude-statusline.py")], {
     input: JSON.stringify({ rate_limits: { five_hour: { used_percentage: used, resets_at: 1700000000 } } }),
   });
   send(12);

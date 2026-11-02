@@ -8,13 +8,13 @@
 // /thread and the history. the reader's own messages carry none of it. the
 // board is the fixture copy on a free port, with a phone password so the
 // phone's door can be signed in to; every card and message is invented
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync } = require("node:child_process");
-const { readFile, writeFile } = require("node:fs/promises");
-const { request } = require("node:http");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const { readFile, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { request }: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "sender-fixture-pass-7";
@@ -27,7 +27,7 @@ const SEED = { title: "sender board", items: [
   { id: "10", bucket: "now", title: "Card typed on at the Mac and the phone", owner: "orchard" },
 ] };
 
-let board;
+let board: BoardFixture & { phoneCookie?: string };
 // a seeded card's first answer is recorded as unknown (the answered batches'
 // upgrade), so card 7 is answered once first. the reader speaks to it, which
 // also makes it a voice card that is never held for typing
@@ -52,22 +52,22 @@ before(async () => {
 after(async () => { if (board) await board.stop(); });
 
 // an agent's request: no browser headers, as curl and the scripts send
-async function post(route, body = "") {
+async function post(route: string, body = "") {
   const response = await fetch(board.origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 // the board's own page, with the headers a browser puts on every write
-async function page(route, body = "") {
+async function page(route: string, body = "") {
   const r = await board.call("POST", route, body);
   return { status: r.status, body: JSON.parse(r.text) };
 }
 // the phone, signed in through its own door on the port above the board's
-async function phone(route, body = "") {
+async function phone(route: string, body = "") {
   const bridge = board.port + 1, origin = `http://127.0.0.1:${bridge}`;
-  const call = (method, where, bytes, headers) => new Promise((resolve, reject) => {
+  const call = (method: string, where: string, bytes: string, headers: import("node:http").OutgoingHttpHeaders): Promise<SendByAgentAnswer> => new Promise((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port: bridge, method, path: where,
       headers: { Host: `127.0.0.1:${bridge}`, Origin: origin, ...headers } }, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on("data", c => chunks.push(c));
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString() }));
     });
@@ -77,33 +77,33 @@ async function phone(route, body = "") {
   if (!board.phoneCookie) {
     const login = await call("POST", "/auth/login", JSON.stringify({ password: PASS }), {});
     assert.equal(login.status, 200, login.text);
-    board.phoneCookie = login.headers["set-cookie"][0].split(";")[0];
+    board.phoneCookie = login.headers["set-cookie"]![0].split(";")[0];
   }
   const r = await call("POST", route, body, { Cookie: board.phoneCookie });
   return { status: r.status, body: JSON.parse(r.text) };
 }
-async function get(route) {
+async function get<T = any>(route: string): Promise<{ status: number; body: T }> {
   const response = await fetch(board.origin + route);
   return { status: response.status, body: await response.json() };
 }
-async function stored(box) {
-  const state = JSON.parse(await readFile(path.join(board.data, "state.json"), "utf8"));
-  return state.boxes.find(b => b.id === box);
+async function stored(box: string) {
+  const state: { boxes: SendByAgentStoredCard[] } = JSON.parse(await readFile(path.join(board.data, "state.json"), "utf8"));
+  return state.boxes.find(b => b.id === box)!;
 }
 // the transcript's user rows on a card, the warm-up's left out
-async function rows(box) {
+async function rows(box: string) {
   return (await readFile(path.join(board.data, "transcript.jsonl"), "utf8"))
     .split("\n").filter(Boolean).map(line => JSON.parse(line))
     .filter(row => row.box === box && row.kind === "user" && row.text !== WARM);
 }
-const landed = async (said, route) => {
+const landed = async (said: { status: number | undefined; body: any }, route: string) => {
   assert.equal(said.status, 200, `${route} was refused: ${JSON.stringify(said.body)}`);
   return said.body;
 };
 // sent by an agent, by the board's own page, by the phone
-const sent = async (route, text) => landed(await post(route, text), route);
-const typed = async (route, text) => landed(await page(route, text), route);
-const fromPhone = async (route, text) => landed(await phone(route, text), route);
+const sent = async (route: string, text: string) => landed(await post(route, text), route);
+const typed = async (route: string, text: string) => landed(await page(route, text), route);
+const fromPhone = async (route: string, text: string) => landed(await phone(route, text), route);
 
 const OWN = "an invented message typed on the card";
 const SPOKEN = "an invented message the voice assistant sent";
@@ -138,10 +138,10 @@ test("a send with by=agent is stored with its sender, and every other send is th
 
   // both pages' readings carry the marker beside the words, one to one
   const want = ["agent", null, "agent", null, null, "agent"];
-  const desk = (await get("/state")).body.boxes.find(b => b.id === "7");
+  const desk = (await get<BoardState>("/state")).body.boxes.find(b => b.id === "7")!;
   assert.deepEqual(desk.pendingTexts, pending.map(m => m.text));
   assert.deepEqual(desk.pendingBy, want, "the Mac board's reading does not say which messages an agent sent");
-  const phone = (await get("/m/state")).body.boxes.find(b => b.id === "7");
+  const phone = (await get<PhoneState>("/m/state")).body.boxes!.find(b => b.id === "7")!;
   assert.deepEqual(phone.pendingBy, want, "the phone's reading does not say which messages an agent sent");
 });
 
@@ -169,16 +169,16 @@ test("the lane's agent is told which messages an agent sent, in /wait, /fresh, t
 
   // the answer's batch keeps the sender on the agent's messages and on no other
   assert.equal((await post("/reply?box=7", "an invented first answer")).status, 200);
-  const senders = batch => batch.map(m => [m.by, m.agent]);
-  const live = (await get("/state")).body.boxes.find(b => b.id === "7");
+  const senders: (batch: MessageSender[]) => (string | undefined)[][] = batch => batch.map(m => [m.by, m.agent]);
+  const live = (await get<BoardState>("/state")).body.boxes.find(b => b.id === "7")!;
   const first = [["agent", "voice-assistant"], [undefined, undefined], ["agent", undefined], [undefined, undefined],
     [undefined, undefined], ["agent", "a".repeat(24)], [undefined, undefined], ["agent", "text-assistant"]];
-  assert.deepEqual(senders(live.answered), first, "the batch over the answer lost who sent its messages");
-  assert.deepEqual(senders((await get("/m/state")).body.boxes.find(b => b.id === "7").answered), first);
+  assert.deepEqual(senders(live.answered!), first, "the batch over the answer lost who sent its messages");
+  assert.deepEqual(senders((await get<PhoneState>("/m/state")).body.boxes!.find(b => b.id === "7")!.answered!), first);
   assert.deepEqual(live.pendingBy, []);
 
   // /thread reads the transcript's rows the same way
-  const thread = (await get("/thread?box=7&n=60")).body.messages.filter(m => m.kind === "user" && m.text !== WARM);
+  const thread = (await get<ThreadAnswer>("/thread?box=7&n=60")).body.messages.filter(m => m.kind === "user" && m.text !== WARM);
   assert.deepEqual(senders(thread), first);
 
   // a second answer puts the first in the history, its batch's senders with it
@@ -188,10 +188,10 @@ test("the lane's agent is told which messages an agent sent, in /wait, /fresh, t
   assert.deepEqual(again.message_by, [null], "the reader's spoken words were taken for an agent's");
   assert.equal((await post(`/ack?owner=facilitator&token=${again.ack}`)).status, 200);
   assert.equal((await post("/reply?box=7", "an invented second answer")).status, 200);
-  const history = (await get("/history?box=7")).body;
-  assert.deepEqual(senders(history.replyMeta.at(-1).answered), first, "the history lost who sent the older batch");
-  const now = (await get("/state")).body.boxes.find(b => b.id === "7");
-  assert.deepEqual(senders(now.answered), [[undefined, undefined]]);
+  const history = (await get<HistoryAnswer>("/history?box=7")).body;
+  assert.deepEqual(senders(history.replyMeta.at(-1)!.answered!), first, "the history lost who sent the older batch");
+  const now = (await get<BoardState>("/state")).body.boxes.find(b => b.id === "7")!;
+  assert.deepEqual(senders(now.answered!), [[undefined, undefined]]);
 });
 
 test("an operation id names its sender too: the same send again is answered from its receipt, another sender is refused", async () => {
@@ -235,8 +235,8 @@ test("every send an agent makes is an agent's, by=agent or not, and keeps the na
   ], "an agent's send was stored as the reader's own");
   const written = (await rows("9")).map(({ text, by, agent }) => ({ text, by, agent }));
   assert.deepEqual(written, pending);
-  assert.deepEqual((await get("/state")).body.boxes.find(b => b.id === "9").pendingBy, ["agent", "agent", "agent"]);
-  assert.deepEqual((await get("/m/state")).body.boxes.find(b => b.id === "9").pendingBy, ["agent", "agent", "agent"]);
+  assert.deepEqual((await get<BoardState>("/state")).body.boxes.find(b => b.id === "9")!.pendingBy, ["agent", "agent", "agent"]);
+  assert.deepEqual((await get<PhoneState>("/m/state")).body.boxes!.find(b => b.id === "9")!.pendingBy, ["agent", "agent", "agent"]);
 
   // the lane's agent is told none of them is the reader's
   const handed = (await get("/wait?owner=pastureland&timeout=5&agent=claude")).body;

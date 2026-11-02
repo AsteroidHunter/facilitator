@@ -7,19 +7,19 @@
 // The hand-over is recorded with os.execve stubbed, in a throwaway copy of
 // the checkout; one run on the real /usr/bin/python3 shows it end to end on a
 // pseudo terminal. Board lookups are stubbed, so no real port is asked.
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const { execFile, execFileSync } = require("node:child_process");
-const fs = require("node:fs/promises");
-const os = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const { execFile, execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs/promises") = require("node:fs/promises");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
 
 const exec = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "Handover-pass-2026!";
-const dirs = [];
+const dirs: string[] = [];
 
 after(async () => {
   for (const dir of dirs) await fs.rm(dir, { recursive: true, force: true });
@@ -40,13 +40,13 @@ async function checkout() {
 }
 
 // the checkout's data/, where .venv and the password file are
-const data = dir => path.join(dir, "..", "data");
-const home = dir => path.join(dir, "..", "..", "home");
+const data: (dir: string) => string = dir => path.join(dir, "..", "data");
+const home: (dir: string) => string = dir => path.join(dir, "..", "..", "home");
 
 // data/.venv/bin/python3 as "exec" (an executable file), "plain" (not
 // executable), "dangling" (a link to nothing), "garbage" (executable but not a
 // program)
-async function venvPython(dir, kind) {
+async function venvPython(dir: string, kind: string) {
   const bin = path.join(data(dir), ".venv", "bin");
   await fs.mkdir(bin, { recursive: true });
   const py = path.join(bin, "python3");
@@ -57,7 +57,7 @@ async function venvPython(dir, kind) {
 
 // main() with these words, os.execve recorded instead of run, and
 // cmd_password recorded instead of asking for anything
-async function dispatch(dir, words, { env = {}, prefix = null } = {}) {
+async function dispatch(dir: string, words: string[], { env = {}, prefix = null }: { env?: Record<string, string>; prefix?: string | null } = {}) {
   const code = String.raw`
 import contextlib, importlib.machinery, importlib.util, io, json, os, sys
 loader = importlib.machinery.SourceFileLoader("facilitator_cli", sys.argv[1])
@@ -89,7 +89,7 @@ except SystemExit as stop:
     code = stop.code
 print("RESULT " + json.dumps({"code": code, "execs": EXECS, "passwords": PASSWORDS, "out": out.getvalue()}))
 `;
-  const environment = { ...process.env, HOME: home(dir),
+  const environment: NodeJS.ProcessEnv = { ...process.env, HOME: home(dir),
     FACILITATOR_LOG_DIR: path.join(data(dir), "logs"), ...env };
   for (const name of ["FACILITATOR_APP_ENV", "FACILITATOR_INTERNAL_INSTALL", "CLAUDE_CONFIG_DIR", "ZDOTDIR"]) {
     if (!(name in env)) delete environment[name];
@@ -143,13 +143,13 @@ test("with no working .venv, password set says to run ./install.sh and writes no
       : await dispatch(dir, ["password", "set"]);
     assert.ok(String(res.code).includes("⚠ The app's environment in data/.venv is missing or broken.\n"
       + `  Run ./install.sh in ${path.dirname(dir)} to rebuild it, then try again.`), `${kind}: ${JSON.stringify(res)}`);
-    assert.deepEqual(res.passwords || [], [], kind);
+    assert.deepEqual(res.passwords || [], [], kind as string);
     await assert.rejects(fs.access(path.join(data(dir), "bridge-auth.json")), `${kind}: a password file was written`);
   }
 });
 
 // the real os.execve, against a .venv/bin/python3 the system refuses to run
-async function dispatchReal(dir) {
+async function dispatchReal(dir: string) {
   const done = await exec(PYTHON, [path.join(dir, "facilitator"), "password", "set"], {
     cwd: dir, env: { ...process.env, FACILITATOR_APP_ENV: "" }, timeout: 30000,
   }).then(() => ({ code: 0 }), error => ({ code: error.stderr.trim() }));
@@ -226,11 +226,11 @@ test("on the python3 macOS ships, password set works by running on .venv's pytho
   await fs.mkdir(data(dir));
   await fs.symlink(path.join(ROOT, "..", "data", ".venv"), path.join(data(dir), ".venv"));
   const env = { HOME: home(dir), PATH: "/usr/bin:/bin", TERM: "xterm-256color", LANG: "en_US.UTF-8" };
-  const job = extra => ({ argv: ["/usr/bin/python3", path.join(dir, "facilitator"), "password", "set"], cwd: dir,
+  const job: (extra: Record<string, string>) => PasswordAppEnvJob = extra => ({ argv: ["/usr/bin/python3", path.join(dir, "facilitator"), "password", "set"], cwd: dir,
     env: { ...env, ...extra },
     steps: [["App password (input hidden): ", PASS + "\n"], ["Confirm app password (input hidden): ", PASS + "\n"]] });
-  const typed = async extra => JSON.parse((await exec(PYTHON, ["-c", DRIVER, JSON.stringify(job(extra))], { timeout: 90000 }))
-    .stdout.trim().split("\n").at(-1));
+  const typed: (extra: Record<string, string>) => Promise<PasswordAppEnvDriven> = async extra => JSON.parse((await exec(PYTHON, ["-c", DRIVER, JSON.stringify(job(extra))], { timeout: 90000 }))
+    .stdout.trim().split("\n").at(-1)!);
 
   // the control: kept on Apple's python by the marker, the same run fails
   const stayed = await typed({ FACILITATOR_APP_ENV: "1" });

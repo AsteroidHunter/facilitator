@@ -2,16 +2,16 @@
 // disposable board, locked as a real board is: every call on its own port
 // carries the board's agent key, the helper's and this file's alike. These
 // calls do not exercise either host's skill loader.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { execFile, spawn } = require('node:child_process');
-const http = require('node:http');
-const { once } = require('node:events');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
-const { promisify } = require('node:util');
-const { copyBridgeFiles, dataOf, freePortPair, stubWindow, windowOpens } = require('./fixture-auth.cts');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const { execFile, spawn }: typeof import("node:child_process") = require('node:child_process');
+const http: typeof import("node:http") = require('node:http');
+const { once }: typeof import("node:events") = require('node:events');
+const fs: typeof import("node:fs/promises") = require('node:fs/promises');
+const os: typeof import("node:os") = require('node:os');
+const path: typeof import("node:path") = require('node:path');
+const { promisify }: typeof import("node:util") = require('node:util');
+const { copyBridgeFiles, dataOf, freePortPair, stubWindow, windowOpens }: import("./fixture-auth.cts").Api = require('./fixture-auth.cts');
 
 const exec = promisify(execFile);
 // what a ready inspect answers on the Mac: the lane, its port and runbook, and
@@ -26,7 +26,7 @@ const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, '../data/.
 // The projects and the home sit beside it, outside every lane but their own.
 // lock: false is a board from before the key, which asks nobody for one and
 // whose folder holds no key file
-async function fixture(laneDirs, { lock = true } = {}) {
+async function fixture(laneDirs?: (folders: OnboardingSkillFolders) => OnboardingSkillLane[], { lock = true } = {}) {
   const outer = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'facilitator-onboard-')));
   const clone = path.join(outer, 'board');
   const app = path.join(clone, 'app');
@@ -87,7 +87,7 @@ async function fixture(laneDirs, { lock = true } = {}) {
     stream.on('data', chunk => { log += chunk; });
   }
   const curl = path.join(dataOf(app), 'agent.curl');
-  const keyed = () => {
+  const keyed = (): Record<string, string> => {
     try { return { Authorization: `Bearer ${require('node:fs').readFileSync(path.join(dataOf(app), 'agent.key'), 'utf8').trim()}` }; }
     catch { return {}; }
   };
@@ -107,18 +107,18 @@ async function fixture(laneDirs, { lock = true } = {}) {
   return {
     outer, app, home, project, second, port, origin, helper, env, curl, keyed, lock, windowDir,
     // a GET on the board's own port with its key, as an agent's curl -K makes it
-    async get(route) { return (await fetch(origin + route, { headers: keyed() })).json(); },
-    async run(cwd, ...args) {
+    async get<T = any>(route: string): Promise<T> { return (await fetch(origin + route, { headers: keyed() })).json(); },
+    async run(cwd: string, ...args: string[]) {
       const { stdout } = await exec(PYTHON, [helper, ...args], { cwd, env, timeout: 30000 });
       return JSON.parse(stdout.trim());
     },
     // the helper with text on its standard input, as a heredoc gives it
-    reply(cwd, text, ...args) {
+    reply(cwd: string, text: string, ...args: string[]): Promise<any> {
       return new Promise((resolve, reject) => {
         const child = execFile(PYTHON, [helper, 'wait', '--reply', ...args], { cwd, env, timeout: 30000 },
           (error, stdout, stderr) => (error ? reject(new Error(`${error.message}\n${stderr}`))
             : resolve(JSON.parse(stdout.trim()))));
-        child.stdin.end(text);
+        child.stdin!.end(text);
       });
     },
     async stop() {
@@ -134,17 +134,17 @@ async function fixture(laneDirs, { lock = true } = {}) {
   };
 }
 
-async function post(f, route, body = '') {
+async function post(f: Awaited<ReturnType<typeof fixture>>, route: string, body = '') {
   const response = await fetch(f.origin + route, { method: 'POST', body, headers: f.keyed() });
   return { status: response.status, body: await response.json() };
 }
 
 // one request to the board's own port with exactly these headers
-function raw(f, method, route, headers = {}, body) {
+function raw(f: Awaited<ReturnType<typeof fixture>>, method: string, route: string, headers: Record<string, string> = {}, body?: string): Promise<OnboardingSkillRawAnswer> {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: f.port, method, path: route,
       headers: { Host: `127.0.0.1:${f.port}`, ...headers } }, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on('data', chunk => chunks.push(chunk));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers,
         text: Buffer.concat(chunks).toString('utf8') }));
@@ -157,17 +157,17 @@ function raw(f, method, route, headers = {}, body) {
 // a request from the board's own window, as Chrome sends a script's: on a
 // locked board with the window's cookie, got the way the window gets it: the
 // board opens its window, and the address it gave the stand-in open is opened
-async function fromThePage(f, method, route, body) {
-  const headers = { Origin: f.origin, 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors',
+async function fromThePage(f: Awaited<ReturnType<typeof fixture>>, method: string, route: string, body?: string) {
+  const headers: Record<string, string> = { Origin: f.origin, 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors',
     'Sec-Fetch-Dest': 'empty' };
   if (f.lock) {
     assert.equal((await raw(f, 'POST', '/window/open', f.keyed())).status, 200);
-    const app = windowOpens(f.windowDir).at(-1).find(arg => arg.startsWith('--app='));
+    const app = windowOpens(f.windowDir).at(-1)!.find(arg => arg.startsWith('--app='))!;
     const code = new URL(app.slice('--app='.length)).searchParams.get('launch');
     const opened = await raw(f, 'GET', `/?launch=${code}`,
       { 'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' });
     assert.equal(opened.status, 303, opened.text);
-    headers.Cookie = opened.headers['set-cookie'][0].split(';')[0];
+    headers.Cookie = opened.headers['set-cookie']![0].split(';')[0];
   }
   const r = await raw(f, method, route, headers, body);
   return { status: r.status, body: JSON.parse(r.text) };
@@ -219,7 +219,7 @@ test('inspect names the key file for the runbook curl lines, and a curl without 
     assert.equal(ready.curl, `-K ${f.curl}`);
     assert.equal(ready.base, f.origin);
     assert.equal((await fs.stat(f.curl)).mode & 0o777, 0o600);
-    const curl = async (...words) => (await exec('curl', ['-sS', ...words], { timeout: 30000 })).stdout;
+    const curl = async (...words: string[]) => (await exec('curl', ['-sS', ...words], { timeout: 30000 })).stdout;
     const route = `${ready.base}/fresh?owner=garden`;
     assert.deepEqual(JSON.parse(await curl(...ready.curl.split(' '), route)).messages, []);
     const bare = JSON.parse(await curl(route));
@@ -256,7 +256,7 @@ test('inspect gives the first word of the profile name, and no name for none', a
   const f = await fixture();
   const profile = path.join(dataOf(f.app), 'profile.json');
   const others = { email: 'owner@example.invalid', email_yes: true, work: 'garden notes', time_zone: 'Europe/Madrid' };
-  const inspect = async fields => {
+  const inspect: (fields: Record<string, unknown>) => Promise<any> = async fields => {
     await fs.writeFile(profile, JSON.stringify({ ...others, ...fields }));
     return f.run(f.project, 'inspect');
   };
@@ -309,14 +309,14 @@ test('one wait confirms a claim, fresh messages are answered, and a working repl
     assert.equal((await post(f, '/working?box=m1&v=1')).status, 200);
     assert.equal((await post(f, '/ping?box=m1')).status, 200);
     assert.equal((await post(f, '/reply?box=m1', 'I received both messages. Work is underway.')).status, 200);
-    let state = await f.get('/state');
+    let state = await f.get<BoardState>('/state');
     assert.equal(state.busy.garden, null);
-    assert.equal(state.boxes.find(box => box.id === 'm1').state, 'working');
+    assert.equal(state.boxes.find(box => box.id === 'm1')!.state, 'working');
     assert.equal(JSON.parse(await fs.readFile(path.join(dataOf(f.app), 'state.json'), 'utf8'))
-      .boxes.find(box => box.id === 'm1').state, 'deferred');
+      .boxes.find((box: any) => box.id === 'm1').state, 'deferred');
     assert.equal((await post(f, '/working?box=m1&v=0')).status, 200);
     state = await f.get('/state');
-    assert.equal(state.boxes.find(box => box.id === 'm1').reply, 'I received both messages. Work is underway.');
+    assert.equal(state.boxes.find(box => box.id === 'm1')!.reply, 'I received both messages. Work is underway.');
     assert.equal((await post(f, '/send?box=m2', 'Another card')).status, 200);
     const noClaim = await f.get('/fresh?owner=garden');
     assert.deepEqual(noClaim.messages, []);
@@ -338,7 +338,7 @@ test('one wait confirms a claim, fresh messages are answered, and a working repl
 for (const lock of [true, false]) {
   test(`wait --reply posts only when nothing new came, then listens as wait does (${lock ? 'key file' : 'no key file'})`, async () => {
     const f = await fixture(undefined, { lock });
-    const card = async id => (await f.get('/state')).boxes.find(box => box.id === id);
+    const card: (id: string) => Promise<BoardBox> = async id => (await f.get<BoardState>('/state')).boxes.find(box => box.id === id)!;
     const lane = ['--owner', 'garden', '--agent', 'opus'];
     try {
       const ready = await f.run(f.project, 'inspect');
@@ -379,13 +379,13 @@ for (const lock of [true, false]) {
       // a message typed in the card's widget: nothing posts, and it comes back
       const page = '<!doctype html><p>a widget</p><script>facilitator.ready()</script>';
       assert.equal((await post(f, '/magic?box=m2&kind=html&widget=issues', page)).status, 200);
-      const sent = await fromThePage(f, 'POST', `/magic/send?box=m2&rev=${(await card('m2')).magic.rev}&op=replyop0001`,
+      const sent = await fromThePage(f, 'POST', `/magic/send?box=m2&rev=${(await card('m2')).magic!.rev}&op=replyop0001`,
         JSON.stringify({ text: 'And this one?', about: 't1' }));
       assert.equal(sent.status, 200, JSON.stringify(sent.body));
-      const typed = await f.reply(f.project, 'A reply that covers the follow-up.', 'm2', ...lane);
+      const typed: OnboardingSkillFreshAnswer = await f.reply(f.project, 'A reply that covers the follow-up.', 'm2', ...lane);
       assert.equal(typed.status, 'fresh');
       assert.deepEqual([typed.box, typed.messages], ['m2', []]);
-      assert.deepEqual(typed.widget_messages.map(({ ts, ...m }) => m),
+      assert.deepEqual(typed.widget_messages!.map(({ ts, ...m }) => m),
         [{ from: 'widget', widget: 'issues', about: 't1', text: 'And this one?' }]);
       assert.equal((await card('m2')).replies, before.replies);
 
@@ -473,7 +473,7 @@ sys.argv = ["onboard.py", "wait", "--owner", "garden", "--timeout", "90"]
 mod.main()
 print(json.dumps(calls))`;
   const { stdout } = await exec(PYTHON, ['-c', probe], { timeout: 30000 });
-  const calls = JSON.parse(stdout.trim().split('\n').pop());
+  const calls = JSON.parse(stdout.trim().split('\n').pop()!);
   assert.equal(calls.length, 2, 'each wait is one request');
   assert.equal(calls[0][0], 'GET');
   assert.equal(new URL('http://x' + calls[0][1]).searchParams.get('timeout'), String(LISTEN));
@@ -496,7 +496,7 @@ test('the skill and the RUNBOOK loop state the 7 minute listen and no longer the
   assert.match(skill, /In Codex[^.]*still-running session[^.]*\bwrite_stdin\b/);
   assert.doesNotMatch(skill, /50 seconds|60-second/);
   const runbook = await fs.readFile(path.join(ROOT, 'RUNBOOK.md'), 'utf8');
-  const loops = runbook.match(/curl --max-time \d+ -sS -K "\$KEY" "[^"]*\/wait\?[^"]*"/g);
+  const loops = runbook.match(/curl --max-time \d+ -sS -K "\$KEY" "[^"]*\/wait\?[^"]*"/g)!;
   assert.equal(loops.length, 3);
   for (const line of loops) {
     assert.match(line, /--max-time 430 /);

@@ -3,37 +3,37 @@
 // Tailscale CLI: the live bridge gate,
 // public key, subscription store, VAPID token openssl signs (verified with
 // openssl), and the exact events that send a push. Notes never push.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { createECDH, randomBytes } = require("node:crypto");
-const { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { createECDH, randomBytes }: typeof import("node:crypto") = require("node:crypto");
+const { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 // what a refusing push service says back, longer than the log keeps of it
 const REFUSAL_BODY = "the vapid token was not accepted by this service: " + "x".repeat(400);
 
-let child;
-let outer;
-let fixtureDir;
-let logs;
-let port;
-let origin;
-let bridgeOrigin;
-let bridgeCookie;
-let pushService;      // the stub push service the subscriptions point at
-let pushOrigin;
-const pushes = [];    // every push the stub received: {path, headers, body}
-let binDir;
-let tailscale;
-let tailscaleMode;
-let tailscaleStatus;
-let serveStatus;
-let pythonExecutable;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
+let outer: string;
+let fixtureDir: string;
+let logs: string;
+let port: number;
+let origin: string;
+let bridgeOrigin: string;
+let bridgeCookie: string;
+let pushService: FixtureAuthBoundServer;      // the stub push service the subscriptions point at
+let pushOrigin: string;
+const pushes: PushRoutesPush[] = [];    // every push the stub received: {path, headers, body}
+let binDir: string;
+let tailscale: string;
+let tailscaleMode: string;
+let tailscaleStatus: string;
+let serveStatus: string;
+let pythonExecutable: string;
 let dropBridgeWhenPushed = "";
 
 const CONNECTED = { BackendState: "Running" };
@@ -55,8 +55,8 @@ function servesBoard(targetPort = port + 1, mount = "/") {
   };
 }
 
-async function setTailscale(status = CONNECTED, serve = servesBoard(), mode = "") {
-  const encoded = value => typeof value === "string" ? value : JSON.stringify(value);
+async function setTailscale(status: unknown = CONNECTED, serve: unknown = servesBoard(), mode = "") {
+  const encoded: (value: unknown) => string = value => typeof value === "string" ? value : JSON.stringify(value);
   await writeFile(tailscaleStatus, encoded(status));
   await writeFile(serveStatus, encoded(serve));
   await writeFile(tailscaleMode, mode);
@@ -85,8 +85,8 @@ async function installFakeTailscale() {
 }
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as FixtureAuthBoundServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -95,12 +95,12 @@ async function freePort() {
   return port;
 }
 
-async function api(route, options = {}) {
+async function api<T = any>(route: string, options: RequestInit = {}): Promise<{ status: number; body: T }> {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
 
-async function post(route, body) {
+async function post(route: string, body?: string) {
   if (route.startsWith("/push/subscribe") || route.startsWith("/push/unsubscribe")) {
     const response = await fetch(bridgeOrigin + route, {
       method: "POST", body,
@@ -111,24 +111,24 @@ async function post(route, body) {
   return api(route, { method: "POST", body });
 }
 
-async function create(title) {
+async function create(title: string): Promise<string> {
   const result = await post("/create?owner=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
 
-async function stateFile() {
+async function stateFile(): Promise<PushRoutesSavedState> {
   return JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
 }
 
-function b64url(buffer) {
+function b64url(buffer: Buffer) {
   return Buffer.from(buffer).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function fromB64url(text) {
+function fromB64url(text: string) {
   return Buffer.from(text.replace(/-/g, "+").replace(/_/g, "/"), "base64");
 }
 
-async function pushesAfter(count, ms = 2500) {
+async function pushesAfter(count: number, ms = 2500) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     if (pushes.length >= count) return;
@@ -136,15 +136,15 @@ async function pushesAfter(count, ms = 2500) {
   }
   throw new Error(`expected ${count} pushes, saw ${pushes.length}`);
 }
-async function noPushWithin(ms) {
+async function noPushWithin(ms: number) {
   const before = pushes.length;
   await new Promise(resolve => setTimeout(resolve, ms));
   assert.equal(pushes.length, before, "a push went out where none should");
 }
 
 // the raw r||s signature a JWT carries, back to the DER openssl verifies
-function derSignature(raw) {
-  const int = part => {
+function derSignature(raw: Buffer) {
+  const int: (part: Buffer) => Buffer = part => {
     let bytes = Buffer.from(part);
     while (bytes.length > 1 && bytes[0] === 0) bytes = bytes.subarray(1);
     if (bytes[0] & 0x80) bytes = Buffer.concat([Buffer.from([0]), bytes]);
@@ -154,7 +154,7 @@ function derSignature(raw) {
   return Buffer.concat([Buffer.from([0x30, body.length]), body]);
 }
 
-async function verifyVapid(header, expectedKey) {
+async function verifyVapid(header: string, expectedKey: string) {
   const match = /^vapid t=([^,]+), k=([^,\s]+)$/.exec(header);
   assert.ok(match, `not a vapid authorization header: ${header}`);
   const [, token, key] = match;
@@ -168,7 +168,7 @@ async function verifyVapid(header, expectedKey) {
   const raw = fromB64url(signature);
   assert.equal(raw.length, 64);
   const spki = Buffer.concat([Buffer.from("3059301306072a8648ce3d020106082a8648ce3d030107034200", "hex"), fromB64url(key)]);
-  const pem = "-----BEGIN PUBLIC KEY-----\n" + spki.toString("base64").match(/.{1,64}/g).join("\n") + "\n-----END PUBLIC KEY-----\n";
+  const pem = "-----BEGIN PUBLIC KEY-----\n" + spki.toString("base64").match(/.{1,64}/g)!.join("\n") + "\n-----END PUBLIC KEY-----\n";
   const pubPath = path.join(fixtureDir, "pub.pem");
   const sigPath = path.join(fixtureDir, "sig.der");
   const msgPath = path.join(fixtureDir, "signing.txt");
@@ -179,7 +179,7 @@ async function verifyVapid(header, expectedKey) {
   assert.match(verdict, /Verified OK/);
 }
 
-function decryptPush(push) {
+function decryptPush(push: PushRoutesPush) {
   const script = [
     "import base64,json,sys,http_ece",
     "from cryptography.hazmat.primitives.asymmetric import ec",
@@ -245,7 +245,7 @@ async function events() {
 }
 
 // pushes go out on their own thread, so their lines arrive a moment later
-async function pushLines(count, ms = 3000) {
+async function pushLines(count: number, ms = 3000) {
   const deadline = Date.now() + ms;
   for (;;) {
     const lines = (await events()).filter(event => event.kind === "push" || event.kind === "pushfail");
@@ -255,7 +255,7 @@ async function pushLines(count, ms = 3000) {
   }
 }
 
-async function pushSkipsAfter(count, ms = 3000) {
+async function pushSkipsAfter(count: number, ms = 3000) {
   const deadline = Date.now() + ms;
   for (;;) {
     const lines = (await events()).filter(event => event.kind === "pushskip");
@@ -265,7 +265,7 @@ async function pushSkipsAfter(count, ms = 3000) {
   }
 }
 
-async function replyWithoutPush(title, expectedReason, responseWithin = null) {
+async function replyWithoutPush(title: string, expectedReason: string, responseWithin: number | null = null) {
   const beforePushes = pushes.length;
   const beforeSkips = (await events()).filter(event => event.kind === "pushskip").length;
   const id = await create(title);
@@ -323,11 +323,11 @@ before(async () => {
   await setTailscale(CONNECTED, {});
 
   pushService = createServer((req, res) => {
-    const chunks = [];
+    const chunks: Buffer[] = [];
     req.on("data", chunk => { chunks.push(chunk); });
     req.on("end", async () => {
       const body = Buffer.concat(chunks);
-      pushes.push({ path: req.url, headers: req.headers, body });
+      pushes.push({ path: req.url!, headers: req.headers, body });
       if (req.url === dropBridgeWhenPushed) {
         dropBridgeWhenPushed = "";
         await writeFile(serveStatus, "{}");
@@ -335,16 +335,16 @@ before(async () => {
         res.end();
         return;
       }
-      if (req.url.startsWith("/refused")) {
+      if (req.url!.startsWith("/refused")) {
         res.statusCode = 403;
         res.end(REFUSAL_BODY);
         return;
       }
-      res.statusCode = req.url.startsWith("/gone") ? 410 : 201;
+      res.statusCode = req.url!.startsWith("/gone") ? 410 : 201;
       res.end();
     });
-  });
-  await new Promise(resolve => pushService.listen(0, "127.0.0.1", resolve));
+  }) as FixtureAuthBoundServer;
+  await new Promise<void>(resolve => pushService.listen(0, "127.0.0.1", resolve));
   pushOrigin = `http://127.0.0.1:${pushService.address().port}`;
 
   port = await require('./fixture-auth.cts').freePortPair();
@@ -358,7 +358,7 @@ before(async () => {
     body: JSON.stringify({ password: "FixturePush7!" }),
   });
   assert.equal(login.status, 200);
-  bridgeCookie = login.headers.get("set-cookie")?.split(";")[0];
+  bridgeCookie = login.headers.get("set-cookie")?.split(";")[0] as string;
   assert.ok(bridgeCookie, "fixture login did not issue a bridge session");
 });
 
@@ -368,7 +368,7 @@ after(async () => {
   if (outer) await rm(outer, { recursive: true, force: true });
 });
 
-let publicKey;
+let publicKey: string;
 
 test("the public key is a P-256 point made by openssl into a private file beside state.json", async () => {
   const first = await api("/push/key");
@@ -439,7 +439,7 @@ test("an unrelated HTTPS Serve proxy does not open the push gate", async () => {
     ["Only a different path is shared", wrongMount],
     ["The proxy is not HTTPS", plainHTTP],
     ["The proxy targets an address the board does not bind", ipv6Loopback],
-  ]) {
+  ] satisfies [string, unknown][]) {
     await setTailscale(CONNECTED, config);
     await replyWithoutPush(name, "bridge not serving this board");
   }
@@ -449,7 +449,7 @@ test("an unrelated HTTPS Serve proxy does not open the push gate", async () => {
 
 test("missing, disconnected, failed, timed out, and malformed bridge status all fail closed", async () => {
   const subscribed = (await stateFile()).push_subs;
-  const cases = [
+  const cases: [string, unknown, unknown, string, string, number?][] = [
     ["disconnected backend", { BackendState: "Stopped" }, servesBoard(), "", "tailscale disconnected"],
     ["status command failure", CONNECTED, servesBoard(), "status-fail", "tailscale status unavailable"],
     ["status timeout", CONNECTED, servesBoard(), "status-timeout", "tailscale status unavailable", 600],
@@ -506,9 +506,9 @@ test("a plain reply sends one signed, encrypted push containing its card identit
   assert.equal(push.headers["content-encoding"], "aes128gcm");
   assert.deepEqual(decryptPush(push), { box: id, title: "Push on reply" });
   assert.ok(Number(push.headers.ttl) > 0, "no TTL header");
-  await verifyVapid(push.headers.authorization, publicKey);
-  const state = (await api("/state")).body;
-  const card = state.boxes.find(b => b.id === id);
+  await verifyVapid(push.headers.authorization!, publicKey);
+  const state = (await api<BoardState>("/state")).body;
+  const card = state.boxes.find(b => b.id === id)!;
   assert.ok(card.turnTs > 0, "turnTs was not stamped");
   assert.equal(card.ball, "you");
 });
@@ -529,10 +529,10 @@ test("two quick turns carry independent card ids and titles", async () => {
 
 test("a refused note and a refused progress update never push", async () => {
   const noted = await create("A note does not push");
-  const ball = (await api("/state")).body.boxes.find(b => b.id === noted).ball;
+  const ball = (await api<BoardState>("/state")).body.boxes.find(b => b.id === noted)!.ball;
   assert.equal((await post(`/note?box=${noted}`, "still working")).status, 400);
   await noPushWithin(400);
-  assert.equal((await api("/state")).body.boxes.find(b => b.id === noted).ball, ball);
+  assert.equal((await api<BoardState>("/state")).body.boxes.find(b => b.id === noted)!.ball, ball);
   const id = await create("Progress does not push");
   assert.equal((await post(`/send?box=${id}`, "please go on")).status, 200);
   const claim = await api("/wait?owner=facilitator&timeout=2");
@@ -551,13 +551,13 @@ test("a reply under a live working flag waits, and the flag dropping hands the t
   assert.equal((await post(`/working?box=${id}&v=1`)).status, 200);
   assert.equal((await post(`/reply?box=${id}`, "answered mid work")).status, 200);
   await noPushWithin(400);
-  let card = (await api("/state")).body.boxes.find(b => b.id === id);
+  let card = (await api<BoardState>("/state")).body.boxes.find(b => b.id === id)!;
   assert.equal(card.state, "working", "the reply under a flag did not stay green");
   const before = pushes.length;
   assert.equal((await post(`/working?box=${id}&v=0`)).status, 200);
   await pushesAfter(before + 1);
   assert.equal(pushes.length, before + 1);
-  card = (await api("/state")).body.boxes.find(b => b.id === id);
+  card = (await api<BoardState>("/state")).body.boxes.find(b => b.id === id)!;
   assert.equal(card.state, "yours");
   assert.ok(card.turnTs > 0);
 });
@@ -570,11 +570,11 @@ test("a working flag expiring while a reply waits hands the turn over with one p
   const before = pushes.length;
   // past the patched one second the lane may go unheard; reading the board is not the lane's agent
   await new Promise(resolve => setTimeout(resolve, 1100));
-  const card = (await api("/state")).body.boxes.find(b => b.id === id);   // /state sweeps the clock
+  const card = (await api<BoardState>("/state")).body.boxes.find(b => b.id === id)!;   // /state sweeps the clock
   assert.equal(card.state, "yours");
   await pushesAfter(before + 1);
   assert.equal(pushes.length, before + 1);
-  const newest = (await api("/state")).body.boxes.filter(b => b.turnTs > 0).sort((a, b) => b.turnTs - a.turnTs)[0];
+  const newest = (await api<BoardState>("/state")).body.boxes.filter(b => b.turnTs > 0).sort((a, b) => b.turnTs - a.turnTs)[0];
   assert.equal(newest.id, id, "the card that turned last does not carry the newest turnTs");
 });
 
@@ -593,7 +593,7 @@ test("a subscription the push service reports gone is dropped", async () => {
     if (subs.length === 1) break;
     await new Promise(resolve => setTimeout(resolve, 50));
   }
-  assert.deepEqual(subs.map(s => s.endpoint), [pushOrigin + "/ok/one"], "the gone subscription was kept");
+  assert.deepEqual(subs!.map(s => s.endpoint), [pushOrigin + "/ok/one"], "the gone subscription was kept");
 });
 
 // ---- what the log says about a push -------------------------------------------
@@ -647,7 +647,7 @@ test("a push that works is remembered, and the next start line names it", async 
   assert.ok(remembered.ts > Date.now() / 1000 - 600, "the moment recorded is not this run's");
 
   await stopServer();
-  remembered = (await stateFile()).push_last_ok;
+  remembered = (await stateFile()).push_last_ok!;
   await startServer();
   const started = (await events()).filter(event => event.kind === "start").at(-1);
   assert.equal(started.push_host, remembered.host);
@@ -673,7 +673,7 @@ test("a bridge drop between subscriptions stops the batch and keeps earlier resu
     "the fixture no longer has the order this transition test exercises");
   const beforePushes = pushes.length;
   const beforeSkips = (await events()).filter(event => event.kind === "pushskip").length;
-  const beforeOK = beforeState.push_last_ok.ts;
+  const beforeOK = beforeState.push_last_ok!.ts;
   dropBridgeWhenPushed = "/refused/three";
   try {
     const id = await create("Bridge drops during a multi-phone turn");
@@ -692,13 +692,13 @@ test("a bridge drop between subscriptions stops the batch and keeps earlier resu
   let saved;
   while (Date.now() < deadline) {
     saved = await stateFile();
-    if (saved.push_last_ok.ts > beforeOK &&
+    if (saved.push_last_ok!.ts > beforeOK &&
         !saved.push_subs.some(sub => new URL(sub.endpoint).pathname === "/refused/three")) break;
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  assert.ok(saved.push_last_ok.ts > beforeOK, "the success before the bridge drop was forgotten");
-  assert.equal(saved.push_last_ok.host, new URL(pushOrigin).host);
-  assert.deepEqual(saved.push_subs.map(sub => new URL(sub.endpoint).pathname),
+  assert.ok(saved!.push_last_ok!.ts > beforeOK, "the success before the bridge drop was forgotten");
+  assert.equal(saved!.push_last_ok!.host, new URL(pushOrigin).host);
+  assert.deepEqual(saved!.push_subs.map(sub => new URL(sub.endpoint).pathname),
     ["/ok/one", "/nobody/home"], "the gone subscription before the bridge drop was kept");
   await setTailscale(CONNECTED, servesBoard());
 });
@@ -708,11 +708,11 @@ test("a bridge drop between subscriptions stops the batch and keeps earlier resu
 // the endpoint, and every change to the set says how many are held after it.
 // This is what shows, when a switch turns itself off, which link went and when.
 
-const { createHash } = require("node:crypto");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
-const recOf = endpoint => createHash("sha256").update(endpoint).digest("hex").slice(0, 8);
+const { createHash }: typeof import("node:crypto") = require("node:crypto");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const recOf: (endpoint: string) => string = endpoint => createHash("sha256").update(endpoint).digest("hex").slice(0, 8);
 
-async function linesOfKind(kind, count, match = () => true, ms = 3000) {
+async function linesOfKind(kind: string, count: number, match: (line: any) => boolean = () => true, ms = 3000) {
   const deadline = Date.now() + ms;
   for (;;) {
     const lines = (await events()).filter(event => event.kind === kind && match(event));
@@ -814,7 +814,7 @@ test("a subscription whose sign-in has ended is skipped, said so once, and remov
 });
 
 test("the subscription lines carry only their listed fields, and no endpoint, key, cookie or title is in any line", async () => {
-  const listed = {
+  const listed: Record<string, string[]> = {
     pushsub: ["action", "rec", "session", "count"],
     pushunsub: ["rec", "removed", "count"],
     pushgone: ["rec", "status", "count"],

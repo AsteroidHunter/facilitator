@@ -6,31 +6,31 @@
 // desktop and the agents, land exactly as they always did. The fixture's
 // retention and receipt count are patched down so the suite runs in seconds.
 // The suite never touches port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const net = require("node:net");
-const { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const net: typeof import("node:net") = require("node:net");
+const { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const RETENTION_S = 4;      // OP_RETENTION in this fixture
 const EVICT_FLOOR_S = 1.2;  // OP_EVICT_FLOOR in this fixture: a receipt younger than this is never count-evicted
 const KEEP = 5;             // OP_KEEP in this fixture
 
-let outer;
-let app;
-let port;
-let origin;
-let child;
+let outer: string;
+let app: string;
+let port: number;
+let origin: string;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as FixtureAuthBoundServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -39,7 +39,7 @@ async function freePort() {
   return chosen;
 }
 
-function patch(source, from, to) {
+function patch(source: string, from: string, to: string) {
   const out = source.replace(from, to);
   assert.notEqual(out, source, `fixture patch did not apply: ${from}`);
   return out;
@@ -74,21 +74,21 @@ async function stopServer() {
   }
 }
 
-async function api(route, options = {}) {
+async function api<T = any>(route: string, options: RequestInit = {}): Promise<{ status: number; body: T }> {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
 
-async function post(route, body) {
+async function post(route: string, body?: string) {
   return api(route, { method: "POST", body });
 }
 
-async function state() {
+async function state(): Promise<BoardState> {
   return (await api("/state")).body;
 }
 
-async function pendingOn(id) {
-  return (await state()).boxes.find(b => b.id === id).pendingTexts;
+async function pendingOn(id: string) {
+  return (await state()).boxes.find(b => b.id === id)!.pendingTexts;
 }
 
 async function stateFile() {
@@ -299,7 +299,7 @@ test("a failed save never confirms an operation: the retry re-fails and the rece
   assert.equal(landed.body.replayed, undefined, "the recovery was answered from a receipt that never committed");
   assert.deepEqual(await pendingOn("0"), ["words the disk refused"]);
   // and the transcript never recorded a row for the message the board did not keep
-  const rows = (await readFile(path.join(dataOf(app), "transcript.jsonl"), "utf8")).split("\n").filter(Boolean).map(JSON.parse);
+  const rows = (await readFile(path.join(dataOf(app), "transcript.jsonl"), "utf8")).split("\n").filter(Boolean).map(JSON.parse as (text: string) => any);
   assert.equal(rows.filter(r => r.kind === "user" && r.text === "words the disk refused").length, 1,
     "the transcript kept a phantom row for the unsaved message");
   assert.equal((await post("/dismiss?box=0")).status, 200);
@@ -343,7 +343,7 @@ test("the transcript row carries the id, and a row written twice is read once", 
   // the one duplicate the design allows: a crash between the transcript append
   // and the save makes the retry append the row again
   await appendFile(transcriptPath, JSON.stringify({ ...row, ts: row.ts + 1 }) + "\n");
-  const thread = await api("/thread?box=0&n=50");
+  const thread = await api<ThreadAnswer>("/thread?box=0&n=50");
   assert.equal(thread.body.messages.filter(m => m.kind === "user" && m.text === "in the transcript").length, 1,
     "a duplicated transcript row was read twice");
   assert.equal((await post("/dismiss?box=0")).status, 200);
@@ -362,10 +362,10 @@ test("the revision moves with every saved change, and the phone's reading says w
 
   const sent = await post("/send?box=0&op=send-moves-rev-01", "moves the revision");
   assert.ok(sent.body.rev > revA);
-  const changed = await api(`/m/state?since=${revA}`);
+  const changed = await api<OperationIdsPhoneState>(`/m/state?since=${revA}`);
   assert.equal(changed.body.changed, true);
   assert.equal(changed.body.rev, sent.body.rev);
-  const card = changed.body.boxes.find(b => b.id === "0");
+  const card = changed.body.boxes!.find(b => b.id === "0")!;
   assert.deepEqual(card.pendingTexts, ["moves the revision"]);
   assert.deepEqual(card.pendingOps, ["send-moves-rev-01"], "the reading does not say which id a message was sent under");
   assert.equal(card.replyShort, undefined, "the phone's reading carries fields the phone never draws");
@@ -422,7 +422,7 @@ test("the first start with receipts keeps a copy of the old state file beside it
     assert.equal(typeof upgraded.rev, "number");
     assert.deepEqual(upgraded.ops, {});
     assert.equal(upgraded.boxes[0].pending[0].text, "still queued", "the upgrade lost a queued message");
-    const { readdir } = require("node:fs/promises");
+    const { readdir }: typeof import("node:fs/promises") = require("node:fs/promises");
     const kept = (await readdir(dataOf(dir))).filter(name => name.startsWith("state.json.bak-"));
     assert.equal(kept.length, 1, `expected one backup, saw ${kept.join(",")}`);
     assert.deepEqual(JSON.parse(await readFile(path.join(dataOf(dir), kept[0]), "utf8")), legacy, "the backup is not the old file byte for byte");

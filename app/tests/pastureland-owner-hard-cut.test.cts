@@ -2,29 +2,29 @@
 // The lane joins from run.config.json and a saved card, an owner no data names
 // is refused everywhere, and the file navigator mounts only the configured
 // lanes and fences one lane out of another's folders. Invented lane names only.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PROJECT = "orchard";    // a project lane, given by run.config.json and a saved card
 const STRANGER = "almanac";   // a lane no config, card or seed names
 
-let child;
-let fixtureDir;
-let serverDir;
-let markdownFile;
-let origin;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
+let fixtureDir: string;
+let serverDir: string;
+let markdownFile: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as FixtureAuthBoundServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -33,7 +33,7 @@ async function freePort() {
   return port;
 }
 
-async function api(route, options = {}) {
+async function api(route: string, options: RequestInit = {}): Promise<{ status: number; body: PasturelandOwnerAnswer }> {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
@@ -111,9 +111,9 @@ after(async () => {
 test("a configured lane is a full owner and an unnamed lane is refused", async () => {
   let result = await api("/state");
   assert.equal(result.status, 200);
-  assert.equal(result.body.boxes.find(box => box.id === "p1").owner, "facilitator",
+  assert.equal(result.body.boxes!.find(box => box.id === "p1")!.owner, "facilitator",
     "an ownerless seed item did not default to the tool lane");
-  assert.equal(result.body.boxes.find(box => box.id === "c1").owner, PROJECT);
+  assert.equal(result.body.boxes!.find(box => box.id === "c1")!.owner, PROJECT);
 
   for (const field of ["busy", "pwds", "agents", "workspaces", "listening", "listenerGap"]) {
     assert.ok(Object.hasOwn(result.body[field], PROJECT), `${field} lacks the configured lane`);
@@ -121,7 +121,7 @@ test("a configured lane is a full owner and an unnamed lane is refused", async (
     assert.ok(!Object.hasOwn(result.body[field], STRANGER), `${field} exposed an unnamed lane`);
   }
 
-  const rejected = [
+  const rejected: [string, RequestInit][] = [
     ["/worktrees?owner=" + STRANGER, {}],
     ["/unread?owner=" + STRANGER, {}],
     ["/wait?owner=" + STRANGER + "&timeout=0", {}],
@@ -173,18 +173,18 @@ test("a configured lane is a full owner and an unnamed lane is refused", async (
 test("navigator routes mount the configured lane and fence others out", async () => {
   let result = await api("/navfiles?lane=" + PROJECT);
   assert.equal(result.status, 200);
-  assert.deepEqual(result.body.roots.map(root => [root.kind, root.root]), [
+  assert.deepEqual(result.body.roots!.map(root => [root.kind, root.root]), [
     ["internal", PROJECT + "-internal"],
     ["wiki", PROJECT + "-wiki"],
   ]);
-  assert.deepEqual(result.body.roots.map(root => root.exists), [true, true]);
+  assert.deepEqual(result.body.roots!.map(root => root.exists), [true, true]);
   // the listing is of one folder, the lane's internal one by default
   assert.equal(result.body.kind, "internal");
   assert.equal(result.body.exists, true);
-  assert.deepEqual(result.body.entries.map(entry => [entry.name, entry.type]), [["fixture.md", "file"]]);
+  assert.deepEqual(result.body.entries!.map(entry => [entry.name, entry.type]), [["fixture.md", "file"]]);
 
   // facilitator is a real owner but is not a navigator lane, so it has no folders
-  const bare = body => [body.roots, body.entries, body.exists];
+  const bare: (body: PasturelandOwnerAnswer) => unknown[] = body => [body.roots, body.entries, body.exists];
   result = await api("/navfiles?lane=facilitator");
   assert.deepEqual(bare(result.body), [[], [], false], "a lane off the navigator list still has folders");
   const unknown = await api("/navfiles?lane=" + STRANGER);
@@ -223,8 +223,8 @@ test("shipped source and examples carry no built-in project owner", async () => 
   assert.deepEqual(runConfig.lanes, [], "the example config names a lane");
   assert.deepEqual(runConfig.navigator_lanes, [], "the example config names a navigator lane");
 
-  const seed = JSON.parse(await readFile(path.join(ROOT, "seed.example.json"), "utf8"));
-  assert.deepEqual(seed.items, [], "the example seed holds a card");
+  const seed: FixtureBoardSeed = JSON.parse(await readFile(path.join(ROOT, "seed.example.json"), "utf8"));
+  assert.deepEqual<FixtureBoardSeedItem[]>(seed.items, [], "the example seed holds a card");
   assert.ok(seed.items.every(item => item.owner !== "pastureland"));
 
   for (const page of ["index.html", "page.html", "m.html"]) {

@@ -1,18 +1,18 @@
 // Server contract for Omni creation. The fixture runs the shipped server on an
 // ephemeral loopback port with a synthetic HOME, never the live board ports.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON ||
   path.resolve(ROOT, "..", "..", "facilitator", "data", ".venv", "bin", "python3");
-let outer, app, port, origin, child;
+let outer: string, app: string, port: number, origin: string, child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
 
 async function startServer(){
   child = spawn(PYTHON, [path.join(app, "server.py")], {
@@ -39,13 +39,13 @@ async function stopServer(){
   if (child && child.exitCode === null){ child.kill("SIGTERM"); await once(child, "exit"); }
 }
 
-async function api(route, options = {}){
+async function api(route: string, options: RequestInit = {}){
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
-const post = (route, body = "") => api(route, { method: "POST", body });
-const state = async () => (await api("/state")).body;
-const lane = (snapshot, owner) => snapshot.boxes.filter(box => box.owner === owner);
+const post = (route: string, body = "") => api(route, { method: "POST", body });
+const state: () => Promise<BoardState> = async () => (await api("/state")).body;
+const lane = (snapshot: BoardState, owner: string) => snapshot.boxes.filter(box => box.owner === owner);
 const FIRST_REPLY = "To start working on this project, connect an agent to it. The agent runs in your " +
   "terminal and answers every card in this project.\n\n" +
   "To connect:\n\n" +
@@ -104,7 +104,7 @@ test("creation, rename, lane scope, replay and project defaults share one contra
   assert.ok(facilitatorTitles.includes("Omni Ticket #2"));
   assert.ok(facilitatorTitles.includes("Omni Ticket #3"));
   assert.ok(facilitatorTitles.includes("omnibus maintenance"), "partial ordinary word was normalized");
-  const created = snapshot.boxes.find(box => box.id === burst[0].body.id);
+  const created = snapshot.boxes.find(box => box.id === burst[0].body.id)!;
   assert.match(created.id, /^m\d+$/);
   assert.equal(created.bucket, "meta");
   assert.equal(created.state, "new");
@@ -114,7 +114,7 @@ test("creation, rename, lane scope, replay and project defaults share one contra
   assert.ok(parallel.every(answer => answer.status === 200), JSON.stringify(parallel));
   snapshot = await state();
   assert.deepEqual(
-    parallel.map(answer => snapshot.boxes.find(box => box.id === answer.body.id).title).sort(),
+    parallel.map(answer => snapshot.boxes.find(box => box.id === answer.body.id)!.title).sort(),
     ["Omni Ticket #4", "Omni Ticket #5", "Omni Ticket #6"],
     "concurrent creates reused or skipped a lane number");
 
@@ -148,9 +148,9 @@ test("creation, rename, lane scope, replay and project defaults share one contra
   snapshot = await state();
   assert.deepEqual(lane(snapshot, alpha.body.id).map(box => box.title).sort(),
     ["Omni Ticket #1", "Omni Ticket #2"]);
-  assert.equal(snapshot.boxes.find(box => box.id === alphaSecond.body.id).replyFull, "",
+  assert.equal(snapshot.boxes.find(box => box.id === alphaSecond.body.id)!.replyFull, "",
     "a later Omni card took the starting reply");
-  assert.equal(snapshot.boxes.find(box => box.id === burst[0].body.id).replyFull, "",
+  assert.equal(snapshot.boxes.find(box => box.id === burst[0].body.id)!.replyFull, "",
     "an Omni card in an existing lane took the starting reply");
   assert.deepEqual(lane(snapshot, beta.body.id).map(box => box.title), ["Omni Ticket #1"]);
 

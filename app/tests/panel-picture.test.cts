@@ -2,13 +2,13 @@
 // the way an upload is: its type cannot be reinterpreted and it sits in a
 // sandbox, so a picture that carries script (an SVG can) can never run it,
 // however it is opened. The lane folder's fence is untouched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { mkdir, symlink, writeFile } = require("node:fs/promises");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { mkdir, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
-let board, folder;
+let board: BoardFixture, folder: string;
 
 const PICTURES = {
   png: Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.alloc(64, 7)]),
@@ -18,7 +18,7 @@ const PICTURES = {
   webp: Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBPVP8 "), Buffer.alloc(64, 7)]),
   svg: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><script>1</script><rect width="8" height="8"/></svg>'),
 };
-const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
   svg: "image/svg+xml" };
 
 before(async () => {

@@ -1,24 +1,24 @@
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer, request: httpRequest } = require("node:http");
-const { appendFile, copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer, request: httpRequest }: typeof import("node:http") = require("node:http");
+const { appendFile, copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
-let child;
-let fixtureDir;
-let origin;
-let port;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
+let fixtureDir: string;
+let origin: string;
+let port: number;
 let serverOutput = "";
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as FixtureAuthBoundServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -31,13 +31,13 @@ async function freePort() {
 // Node's own fetch can throw an error no test can catch when an answer over
 // 64 KiB is still arriving as the board closes the connection, which the
 // board does after every answer (undici issue 5360).
-function request(where, { method = "GET", body } = {}) {
+function request(where: string, { method = "GET", body }: { method?: string; body?: string } = {}): Promise<ReplyVariantsResponse> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(where, { method }, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on("data", chunk => chunks.push(chunk));
       res.on("error", reject);
-      res.on("end", () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300,
+      res.on("end", () => resolve({ status: res.statusCode, ok: res.statusCode! >= 200 && res.statusCode! < 300,
                                     headers: res.headers, text: Buffer.concat(chunks).toString("utf8") }));
     });
     req.on("error", reject);
@@ -45,7 +45,7 @@ function request(where, { method = "GET", body } = {}) {
   });
 }
 
-async function api(route, options = {}) {
+async function api(route: string, options: { method?: string; body?: string } = {}) {
   const response = await request(origin + route, options);
   const contentType = response.headers["content-type"] || "";
   return {
@@ -84,8 +84,8 @@ async function stopServer() {
   }
 }
 
-function box(board, id = "m1") {
-  return board.boxes.find(item => item.id === id);
+function box(board: BoardState, id = "m1"): BoardBox {
+  return board.boxes.find(item => item.id === id)!;
 }
 
 before(async () => {
@@ -139,7 +139,7 @@ test("reply migration distinguishes explicit state and uses one durable transcri
   assert.equal(box(state.body).replyShort, freshText,
     "fresh explicit seed data was mistaken for a legacy reply");
 
-  let saved = JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
+  let saved: { boxes: any[]; [field: string]: any } = JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
   assert.equal(saved.reply_variants_version, 1);
   assert.equal(saved.transcript_reply_variants_version, 1);
   assert.equal("reply_variants_migrated_at" in saved, false);
@@ -154,7 +154,7 @@ test("reply migration distinguishes explicit state and uses one durable transcri
   ].join("\n") + "\n");
 
   const firstThread = await api("/thread?box=m1&n=30");
-  const before = firstThread.body.messages.slice(0, 5);
+  const before: ThreadMessage[] = firstThread.body.messages.slice(0, 5);
   assert.deepEqual(before.map(message => [message.replyShort, message.replyFull]), [
     ["Future compact", "Future full"],
     ["Equal compact one", "Equal full one"],
@@ -162,7 +162,7 @@ test("reply migration distinguishes explicit state and uses one durable transcri
     ["Missing compact", "Missing full"],
     ["Malformed compact", "Malformed full"],
   ]);
-  const afterBoundary = firstThread.body.messages.slice(-4);
+  const afterBoundary: ThreadMessage[] = firstThread.body.messages.slice(-4);
   assert.ok(afterBoundary.every(message =>
     message.replyShort === message.text && message.replyFull === message.text),
   "a post-boundary row was split by its timestamp");
@@ -268,7 +268,7 @@ test("real server serves the shared card files and both pages load them", async 
   for (const [route, type, mark] of [
     ["/card-tokens.css", /^text\/css/, /\.cardmd\{overflow-wrap:anywhere\}/],
     ["/card-logic.js", /^application\/javascript/, /function cardState\(b\)\{/],
-  ]) {
+  ] satisfies [string, RegExp, RegExp][]) {
     const result = await api(route);
     assert.equal(result.status, 200, route);
     assert.match(result.contentType, type, route);

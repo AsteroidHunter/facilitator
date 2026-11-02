@@ -5,24 +5,24 @@
 // bridge_auth pointed at a temporary auth file, so the real bridge-auth.json
 // is never read or written. The fake getpass echoes each prompt to stdout the
 // way a terminal shows it, so the whole screen can be compared exactly.
-const assert = require('node:assert/strict');
-const { after, test } = require('node:test');
-const { execFile } = require('node:child_process');
-const { access, copyFile, mkdtemp, realpath, rm } = require('node:fs/promises');
-const { tmpdir } = require('node:os');
-const path = require('node:path');
-const { promisify } = require('node:util');
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { after, test }: typeof import("node:test") = require('node:test');
+const { execFile }: typeof import("node:child_process") = require('node:child_process');
+const { access, copyFile, mkdtemp, realpath, rm }: typeof import("node:fs/promises") = require('node:fs/promises');
+const { tmpdir }: typeof import("node:os") = require('node:os');
+const path: typeof import("node:path") = require('node:path');
+const { promisify }: typeof import("node:util") = require('node:util');
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const run = promisify(execFile);
 const ROOT = path.resolve(__dirname, '..');
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || 'python3';
 const PASS = 'ExampleBridge7!';
-const dirs = [];
+const dirs: string[] = [];
 
 after(() => Promise.all(dirs.map(dir => rm(path.dirname(dir), { recursive: true, force: true }))));
 
-async function passwordScreen(answers, { installer = false } = {}) {
+async function passwordScreen(answers: string[], { installer = false } = {}) {
   const dir = await realpath(appFolder('facilitator-password-'));
   dirs.push(dir);
   for (const name of ['facilitator', 'bridge_auth.py']) await copyFile(path.join(ROOT, name), path.join(dir, name));
