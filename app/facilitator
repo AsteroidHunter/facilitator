@@ -231,6 +231,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -2049,6 +2050,7 @@ def relaunch_board_tabs(cfg):
 CHROME_BUNDLE = "com.google.Chrome"
 AE_BUNDLE_TYPE = int.from_bytes(b"bund", "big")   # typeApplicationBundleID
 AE_ANY = int.from_bytes(b"****", "big")           # typeWildCard: every event
+CHROME_ALLOWED_WAIT = 2.0   # seconds macOS gets to answer whether Chrome may be scripted
 
 
 def chrome_allowed():
@@ -2078,17 +2080,28 @@ def chrome_allowed():
     dispose.restype = ctypes.c_int16
     check.argtypes = [ctypes.POINTER(Desc), ctypes.c_uint32, ctypes.c_uint32, ctypes.c_bool]
     check.restype = ctypes.c_int32
-    target = Desc()
-    bundle = CHROME_BUNDLE.encode()
-    try:
-        if create(AE_BUNDLE_TYPE, bundle, len(bundle), ctypes.byref(target)) != 0:
-            return False
+    answer = []
+
+    def ask():
+        target = Desc()
+        bundle = CHROME_BUNDLE.encode()
         try:
-            return check(ctypes.byref(target), AE_ANY, AE_ANY, False) == 0
-        finally:
-            dispose(ctypes.byref(target))
-    except (OSError, ValueError, ctypes.ArgumentError):
-        return False
+            if create(AE_BUNDLE_TYPE, bundle, len(bundle), ctypes.byref(target)) != 0:
+                return
+            try:
+                answer.append(check(ctypes.byref(target), AE_ANY, AE_ANY, False) == 0)
+            finally:
+                dispose(ctypes.byref(target))
+        except (OSError, ValueError, ctypes.ArgumentError):
+            pass
+
+    # macOS can leave this check waiting for good on a Chrome that is still
+    # starting, the one the board's own open has just started; a check that
+    # has not answered in time is not allowed, and its thread is left behind
+    asking = threading.Thread(target=ask, daemon=True)
+    asking.start()
+    asking.join(CHROME_ALLOWED_WAIT)
+    return answer == [True]
 
 
 # the hashes of the window cookies the board keeps (server.py, _lock_up), read
