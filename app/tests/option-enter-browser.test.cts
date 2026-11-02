@@ -6,16 +6,16 @@
 // A synthetic key carries no operating system key binding, so Option+Enter is sent as a raw key
 // event with the edit command the Mac gives that key attached ("insertNewline"). Whether the page
 // cancelled the key is read from preventDefault.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -25,14 +25,14 @@ const DESKTOP = { width: 1440, height: 900 };
 const SEL = "article.box.sel textarea";
 const STANDING = ["0", "t0"];
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: BoardServerProcess;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as LoopbackPortServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -41,12 +41,12 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title) {
+async function create(title: string) {
   const result = await api("/create?owner=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
@@ -64,9 +64,9 @@ async function clearLane() {
 }
 
 // two cards waiting on the reader (the oldest is where a move lands) and the source the reader types in
-async function board(label) {
+async function board(label: string) {
   await clearLane();
-  const ids = {};
+  const ids = {} as OptionEnterIds;
   ids.oldest = await create(`${label} oldest waiting`);
   await api(`/reply?box=${ids.oldest}`, "Oldest reply.");
   ids.newer = await create(`${label} newer waiting`);
@@ -77,8 +77,8 @@ async function board(label) {
 }
 
 // every request that matters is kept, and so is every Enter keydown the page cancelled
-async function open(viewport, route) {
-  const page = await browser.newPage();
+async function open(viewport: import("puppeteer-core").Viewport, route: string) {
+  const page = await browser.newPage() as OptionEnterPage;
   page.problems = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
@@ -98,7 +98,7 @@ async function open(viewport, route) {
     try { localStorage.clear(); } catch (err) {}
     window.__cancelled = [];
     const real = Event.prototype.preventDefault;
-    Event.prototype.preventDefault = function () {
+    Event.prototype.preventDefault = function (this: Event & Partial<KeyboardEvent>) {
       if (this.type === "keydown" && this.key === "Enter") window.__cancelled.push(this.altKey ? "alt" : "plain");
       return real.call(this);
     };
@@ -109,30 +109,30 @@ async function open(viewport, route) {
   return page;
 }
 
-const posted = (page, from, kind) => page.posts.slice(from).filter(p => p.path === kind);
+const posted = (page: OptionEnterPage, from: number, kind: string) => page.posts.slice(from).filter(p => p.path === kind);
 
-async function chord(page, key, ...mods) {
+async function chord(page: import("puppeteer-core").Page, key: import("puppeteer-core").KeyInput, ...mods: import("puppeteer-core").KeyInput[]) {
   for (const mod of mods) await page.keyboard.down(mod);
   await page.keyboard.press(key);
   for (const mod of [...mods].reverse()) await page.keyboard.up(mod);
 }
 
 // Option (1) with Control (2) or Command (4) when asked
-async function optionEnter(page, extra = 0) {
+async function optionEnter(page: OptionEnterPage, extra = 0) {
   const base = { modifiers: 1 + extra, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
   await page.cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base, commands: ["insertNewline"] });
   await page.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
 }
 
-const cancelledByPage = page => page.evaluate(() => window.__cancelled.splice(0).includes("alt"));
+const cancelledByPage: (page: import("puppeteer-core").Page) => Promise<boolean> = page => page.evaluate(() => window.__cancelled.splice(0).includes("alt"));
 
-async function setEditor(page, on) {
+async function setEditor(page: import("puppeteer-core").Page, on: boolean) {
   await page.evaluate(value => ComposeFormat.setEnabled(value), on);
   await page.evaluate(() => ComposeFormat.settled());
   await settle(150);
 }
 
-async function selectCard(page, id) {
+async function selectCard(page: import("puppeteer-core").Page, id: string) {
   // the phone builds a card when it is shown, so the board holding it is enough
   await page.waitForFunction(card => lastState.boxes.some(b => b.id === card), { timeout: 5000 }, id);
   await page.evaluate(card => select(card), id);
@@ -141,7 +141,7 @@ async function selectCard(page, id) {
 }
 
 let made = 0;
-async function rearm(page, ids) {
+async function rearm(page: import("puppeteer-core").Page, ids: OptionEnterIds) {
   ids.source = await create(`another source ${++made}`);
   await api(`/reply?box=${ids.source}`, "Another reply.");
   await page.evaluate(() => poll());
@@ -152,7 +152,7 @@ async function rearm(page, ids) {
   await selectCard(page, ids.source);
 }
 
-async function type(page, words) {
+async function type(page: import("puppeteer-core").Page, words: string) {
   await page.focus(SEL);
   await page.keyboard.type(words);
 }
@@ -404,11 +404,11 @@ test("Mac board small card: Option+Enter sends nothing and is left to the box, t
     await page.waitForFunction(card => miniOrder.includes(card), { timeout: 5000 }, ids.newer);
     await page.evaluate(card => { miniGo(card); renderMiniCards(lastState); }, ids.newer);
     await page.evaluate(() => { settingsStore.setItem("show.facilitator.magic2", "1"); applySavedLayout(); });
-    await page.waitForFunction(() => !document.getElementById("magic2").classList.contains("region-off"));
+    await page.waitForFunction(() => !document.getElementById("magic2")!.classList.contains("region-off"));
     await settle(200);
     const field = "#magic2 .mbox:not(.off) textarea";
-    const held = () => page.evaluate(sel => document.querySelector(sel).value, field);
-    const empty = () => page.evaluate(sel => { document.querySelector(sel).value = ""; }, field);
+    const held = () => page.evaluate(sel => document.querySelector<HTMLTextAreaElement>(sel)!.value, field);
+    const empty = () => page.evaluate(sel => { document.querySelector<HTMLTextAreaElement>(sel)!.value = ""; }, field);
 
     let from = page.posts.length;
     await page.click(field);
@@ -466,8 +466,8 @@ test("Mac board chat thread: Option+Enter sends nothing and is left to the box, 
     });
     const field = "#magic3 textarea";
     await page.waitForSelector(field, { timeout: 5000 });
-    const held = () => page.evaluate(sel => document.querySelector(sel).value, field);
-    const empty = () => page.evaluate(sel => { document.querySelector(sel).value = ""; }, field);
+    const held = () => page.evaluate(sel => document.querySelector<HTMLTextAreaElement>(sel)!.value, field);
+    const empty = () => page.evaluate(sel => { document.querySelector<HTMLTextAreaElement>(sel)!.value = ""; }, field);
 
     let from = page.posts.length;
     await page.click(field);
@@ -533,9 +533,9 @@ for (const editor of ["formatted", "plain"]) {
         await page.evaluate(id => { docEls[id].line.textContent = ""; }, card);
         await page.click(line);
       };
-      const nlText = () => page.evaluate(() => document.getElementById("docnew").textContent);
+      const nlText = () => page.evaluate(() => document.getElementById("docnew")!.textContent);
       const nlEmpty = async () => {
-        await page.evaluate(() => { document.getElementById("docnew").textContent = ""; });
+        await page.evaluate(() => { document.getElementById("docnew")!.textContent = ""; });
         await page.click("#docnew");
       };
 
@@ -563,7 +563,7 @@ for (const editor of ["formatted", "plain"]) {
       await page.keyboard.type("two");
       assert.equal(await lineText(), "one\ntwo");
 
-      for (const [label, mod] of [["by Command", "Meta"], ["by Control", "Control"]]) {
+      for (const [label, mod] of [["by Command", "Meta"], ["by Control", "Control"]] satisfies [string, import("puppeteer-core").KeyInput][]) {
         await lineEmpty();
         await page.keyboard.type(label);
         from = page.posts.length;
@@ -589,7 +589,7 @@ for (const editor of ["formatted", "plain"]) {
       await page.keyboard.type("two");
       assert.equal(await nlText(), "One\ntwo");
 
-      for (const [label, mod] of [[`Name by Enter ${editor}`, null], [`Name by Command ${editor}`, "Meta"], [`Name by Control ${editor}`, "Control"]]) {
+      for (const [label, mod] of [[`Name by Enter ${editor}`, null], [`Name by Command ${editor}`, "Meta"], [`Name by Control ${editor}`, "Control"]] satisfies [string, import("puppeteer-core").KeyInput | null][]) {
         await nlEmpty();
         await page.keyboard.type(label);
         from = page.posts.length;
@@ -620,7 +620,7 @@ test("typed page: Option+Enter in a chat title leaves it open and saves nothing,
       t.focus();
       const range = document.createRange();
       range.selectNodeContents(t);
-      const selection = getSelection();
+      const selection = getSelection()!;
       selection.removeAllRanges();
       selection.addRange(range);
     }, card);

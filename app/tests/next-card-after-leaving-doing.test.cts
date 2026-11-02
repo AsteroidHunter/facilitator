@@ -5,31 +5,31 @@
 // browser against a copy of the board server holding five Doing cards: the Mac
 // board at 1512 by 982 and the phone at 390 by 844. a card that is not the one
 // on screen leaving Doing moves nothing on screen.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "../data/.venv/bin/python3");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // ---- both pages, in a browser -----------------------------------------------------
 const CARDS = ["1.1", "1.2", "1.3", "1.4", "1.5"];
 const WHERE = { top: "1.1", middle: "1.3", last: "1.5" };
-let browser, child, fixture, origin;
+let browser: import("puppeteer-core").Browser, child: import("node:child_process").ChildProcess, fixture: string, origin: string;
 
-const post = (route, body = "") => fetch(origin + route, { method: "POST", body });
+const post = (route: string, body = "") => fetch(origin + route, { method: "POST", body });
 
 // every card back in Doing, then park the ones not named in keep
-async function reset(keep) {
+async function reset(keep?: string[]) {
   for (const id of CARDS) {
     await post(`/dock?box=${id}&v=0`);
     await post(`/park?box=${id}&v=0`);
@@ -80,7 +80,7 @@ after(async () => {
   if (fixture) await rm(path.dirname(fixture), { recursive: true, force: true });
 });
 
-const SURFACES = {
+const SURFACES: Record<string, NextCardLeavingSurface> = {
   "Mac board": {
     viewport: { width: 1512, height: 982, deviceScaleFactor: 1 },
     shown: ".box.sel",
@@ -125,7 +125,7 @@ const SURFACES = {
   },
 };
 
-const MOVES = {
+const MOVES: Record<string, NextCardLeavingMove> = {
   "the moon chip": { how: "chip", chip: "arc", gone: "parked" },
   "the cross": { how: "chip", chip: "x", gone: "done" },
   "the Done chord": { how: "key", key: "Backspace", chord: true, gone: "done" },
@@ -134,23 +134,23 @@ const MOVES = {
   "the \\ key": { how: "key", key: "\\", gone: "parked" },
 };
 
-const look = (p, surface) => p.page.evaluate(sel => ({
+const look = (p: NextCardLeavingOpened, surface: NextCardLeavingSurface) => p.page.evaluate(sel => ({
   shown: document.querySelector(sel)?.id.replace(/^box-/, "") ?? null,
   browsing,
   list: viewPoolFor(lastState, "todo").map(b => b.id),
 }), surface.shown);
 
 // listen to the hop, so a card that is merely there afterwards is told apart from one the hop opened
-async function listen(p) {
+async function listen(p: NextCardLeavingOpened) {
   await p.page.evaluate(() => {
     window.hopped = []; window.emptied = 0;
     const realSelect = select, realDeselect = deselect;
-    select = (id, opts) => { if (opts && opts.hop) window.hopped.push(id); return realSelect(id, opts); };
+    select = (id: string, opts: { hop?: boolean } | undefined) => { if (opts && opts.hop) window.hopped.push(id); return realSelect(id, opts); };
     deselect = () => { window.emptied++; return realDeselect(); };
   });
 }
 
-async function move(p, id, how) {
+async function move(p: NextCardLeavingOpened, id: string, how: NextCardLeavingMove) {
   if (how.chip) {
     const at = await p.page.evaluate((cardId, name) => {
       const r = els[cardId][name].getBoundingClientRect();
@@ -160,12 +160,12 @@ async function move(p, id, how) {
     await p.tap(at.x, at.y);
   } else {
     if (how.chord) { await p.page.keyboard.down("Control"); await p.page.keyboard.down("Shift"); }
-    await p.page.keyboard.press(how.key);
+    await p.page.keyboard.press(how.key!);
     if (how.chord) { await p.page.keyboard.up("Shift"); await p.page.keyboard.up("Control"); }
   }
 }
 
-const neighbour = (list, id) => list[list.indexOf(id) + 1] ?? list[list.indexOf(id) - 1] ?? null;
+const neighbour = (list: string[], id: string) => list[list.indexOf(id) + 1] ?? list[list.indexOf(id) - 1] ?? null;
 
 for (const [name, surface] of Object.entries(SURFACES)) {
   test(`${name}: the card that leaves Doing is replaced by the one below it, or the one above it if it was last`, async () => {
@@ -221,7 +221,7 @@ for (const [name, surface] of Object.entries(SURFACES)) {
   });
 
   test(`${name}: a card that is not on screen leaving Doing moves nothing on screen`, async () => {
-    const OFF = {
+    const OFF: Record<string, NextCardLeavingOutside> = {
       "parked from outside": { gone: "1.1", run: () => post("/park?box=1.1&v=1") },
       "closed from outside": { gone: "1.5", run: () => post("/close?box=1.5") },
       "deferred through the page's own moon handler": { gone: "1.1", inPage: () => toggleFlag("1.1", "park") },
@@ -236,7 +236,7 @@ for (const [name, surface] of Object.entries(SURFACES)) {
           const was = await look(p, surface);
           await listen(p);
           if (off.run) await off.run();
-          else await p.page.evaluate(off.inPage, surface.closeFn);
+          else await p.page.evaluate(off.inPage!, surface.closeFn);
           await pause(1800);
           const now = await look(p, surface);
           assert.ok(!now.list.includes(off.gone), `${what}: ${off.gone} is still in Doing`);

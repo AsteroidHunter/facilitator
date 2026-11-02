@@ -3,25 +3,25 @@
 // as text, and where it stands in a real browser: on the board directly under
 // the token panel, as wide as it, the two under the logo and centred by what
 // they show in the wide part of the home page's frame, with no line between
-// that part and the list's (m1336); on the phone directly under the panel.
+// that part and the list's; on the phone directly under the panel.
 // the numbers it keeps in the browser,
 // its "Last updated" line and the way a bar moves to fresh numbers are held in
 // the small DOM below. the route's answer is replaced in the browser, so one
 // fixture board serves every combination of tools; the route itself is held in
 // limits.test.cjs. every number is invented
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { launch } = require("./resp-harness.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const WIDGETS = read("home-widgets.js");
 // the sheet draws each length in --u, which the board leaves at 1px, so on the board
 // calc(N * var(--u, 1px)) is N px: the tests read the board's lengths as plain px
-const plainPx = css => css.replace(/calc\(([\d.]+) \* var\(--u, 1px\)\)/g, "$1px")
+const plainPx: (css: string) => string = css => css.replace(/calc\(([\d.]+) \* var\(--u, 1px\)\)/g, "$1px")
   .replace(/([\d.]+) \* var\(--u, 1px\)/g, "$1px");
 const SHEET = plainPx(read("home-widgets.css"));
 const BOARD = read("index.html");
@@ -30,7 +30,15 @@ const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => 
 
 // ---- a small DOM ---------------------------------------------------------------------
 class El {
-  constructor(tag, doc) {
+  declare tagName: string;
+  declare ownerDocument: { createElement: (tag: string) => El };
+  declare children: El[];
+  declare className: string;
+  declare style: Record<string, string>;
+  declare attrs: Record<string, string>;
+  declare hidden: boolean;
+  declare _text: string;
+  constructor(tag: string, doc: { createElement: (tag: string) => El }) {
     this.tagName = String(tag).toUpperCase();
     this.ownerDocument = doc;
     this.children = [];
@@ -40,25 +48,25 @@ class El {
     this.hidden = false;
     this._text = "";
   }
-  get textContent() { return this._text + this.children.map(c => c.textContent).join(""); }
-  set textContent(v) { this._text = String(v); this.children = []; }
-  appendChild(c) { this.children.push(c); return c; }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
+  get textContent(): string { return this._text + this.children.map(c => c.textContent).join(""); }
+  set textContent(v: unknown) { this._text = String(v); this.children = []; }
+  appendChild(c: El) { this.children.push(c); return c; }
+  setAttribute(k: string, v: unknown) { this.attrs[k] = String(v); }
 }
-const makeRoot = () => { const doc = { createElement: tag => new El(tag, doc) }; return new El("div", doc); };
-const walk = (el, out = []) => { for (const c of el.children) { out.push(c); walk(c, out); } return out; };
+const makeRoot = () => { const doc: { createElement: (tag: string) => El } = { createElement: tag => new El(tag, doc) }; return new El("div", doc); };
+const walk = (el: El, out: El[] = []) => { for (const c of el.children) { out.push(c); walk(c, out); } return out; };
 const widgets = () => {
-  const ctx = { console };
+  const ctx: Record<string, any> = { console };
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(WIDGETS, ctx);
   return ctx.TokenWidgets;
 };
-const win = used => ({ used, resets: 4102444800 });
+const win: (used: number) => LimitWindow = used => ({ used, resets: 4102444800 });
 const BOTH = { claude: { five_hour: win(23), weekly: win(41) }, codex: { five_hour: win(7), weekly: win(88) } };
 
 // every plain rule of a style sheet or a page's style blocks, comments stripped
-function rulesOf(css) {
+function rulesOf(css: string) {
   return [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({
     selectors: m[1].split(",").map(s => s.trim().replace(/\s+/g, " ")),
     decls: Object.fromEntries(m[2].split(";").map(d => d.trim()).filter(Boolean).map(d => {
@@ -67,9 +75,9 @@ function rulesOf(css) {
     })),
   }));
 }
-const styleBlocks = html => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
-const declsFor = (rules, selector) => {
-  const out = {};
+const styleBlocks: (html: string) => string = html => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
+const declsFor = (rules: ReturnType<typeof rulesOf>, selector: string) => {
+  const out: Record<string, string> = {};
   for (const r of rules) if (r.selectors.includes(selector)) Object.assign(out, r.decls);
   return out;
 };
@@ -77,7 +85,7 @@ const declsFor = (rules, selector) => {
 // ---- what the widget draws ----------------------------------------------------------------
 test("the rows are the tool and window, in a fixed order, each a whole percent, only where the answer has a number", () => {
   const W = widgets();
-  const rows = answer => JSON.parse(JSON.stringify(W.limitRows(answer)));   // out of the sandbox's realm
+  const rows: (answer: unknown) => unknown = answer => JSON.parse(JSON.stringify(W.limitRows(answer)));   // out of the sandbox's realm
   assert.deepEqual(rows(BOTH), [
     { label: "Claude 5-hour", used: 23 }, { label: "Claude weekly", used: 41 },
     { label: "Codex 5-hour", used: 7 }, { label: "Codex weekly", used: 88 },
@@ -127,7 +135,7 @@ test("a row is a name, a bar and a percent, and the box has nothing else in it",
 test("a tool with no number has no rows, and with neither the box is hidden and says nothing", async () => {
   const W = widgets();
   const root = makeRoot();
-  let answer = { codex: { five_hour: win(7), weekly: win(88) } };
+  let answer: Partial<LimitsAnswer> = { codex: { five_hour: win(7), weekly: win(88) } };
   const box = W.limits(root, { load: async () => answer });
   await box.refresh();
   assert.equal(root.textContent, "Usage LimitsCodex 5-hour7%Codex weekly88%");
@@ -144,7 +152,7 @@ test("a tool with no number has no rows, and with neither the box is hidden and 
 test("a reading that cannot be had leaves the last drawing, and one request is out at a time", async () => {
   const W = widgets();
   const root = makeRoot();
-  let fail = false, asked = 0, release;
+  let fail = false, asked = 0, release!: () => void;
   const box = W.limits(root, { load: () => {
     asked++;
     if (fail) return Promise.reject(new Error("down"));
@@ -165,7 +173,7 @@ test("a reading that cannot be had leaves the last drawing, and one request is o
 });
 
 // ---- the numbers kept, the faint line and the bars' change -------------------------------------
-const memory = () => {
+const memory: () => LimitsHomeStore = () => {
   const kept = new Map();
   return { getItem: k => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => { kept.set(k, String(v)); } };
 };
@@ -181,7 +189,7 @@ test("the numbers last received are kept in the browser, and a fresh install sho
   assert.equal(root.hidden, true, "nothing kept, nothing shown");
   assert.equal(store.getItem(W.LIMITS_KEY), null, "and nothing written before an answer");
   await box.refresh();
-  const kept = JSON.parse(store.getItem(W.LIMITS_KEY));
+  const kept = JSON.parse(store.getItem(W.LIMITS_KEY)!);
   assert.deepEqual(Object.keys(kept).sort(), ["answer", "at"]);
   assert.equal(kept.at, T0, "the server's fetch, on this browser's clock");
   assert.deepEqual(Object.keys(kept.answer).sort(), ["claude", "codex"], "the numbers and nothing else");
@@ -278,21 +286,21 @@ test("fresh numbers move the bars and the percents in place: the same rows, noth
 test("while the server renews its reading the box asks again a few times, and stops when it is done", async () => {
   const W = widgets();
   const root = makeRoot();
-  const queue = [];
+  const queue: { fn: () => void; ms: number }[] = [];
   let asked = 0, refreshing = true;
-  const box = W.limits(root, { store: null, later: (fn, ms) => queue.push({ fn, ms }),
+  const box = W.limits(root, { store: null, later: (fn: () => void, ms: number) => queue.push({ fn, ms }),
     load: async () => { asked++; return taken({ refreshing }); } });
   await box.refresh();
   assert.equal(asked, 1);
   assert.equal(queue.length, 1, "one more ask is waiting");
   assert.equal(queue[0].ms, 2000);
-  for (let k = 0; k < 20 && queue.length; k++) { queue.shift().fn(); await settle(); }
+  for (let k = 0; k < 20 && queue.length; k++) { queue.shift()!.fn(); await settle(); }
   assert.equal(asked, 9, "one ask and eight follow-ups, never more");
   // done as soon as the server says so
   asked = 0; refreshing = true;
   await box.refresh();
   refreshing = false;
-  queue.shift().fn();
+  queue.shift()!.fn();
   await settle();
   assert.equal(asked, 2);
   assert.equal(queue.length, 0, "no ask waiting");
@@ -301,7 +309,7 @@ test("while the server renews its reading the box asks again a few times, and st
   await box.refresh();
   await box.refresh();
   assert.equal(queue.length, 2);
-  queue.shift().fn();
+  queue.shift()!.fn();
   await settle();
   assert.equal(asked, 2, "the older chain's ask did not go out");
 });
@@ -337,7 +345,7 @@ test("the bars wear the token chart's colours: the line's colour for the fill, t
   assert.equal(fill.background, undefined);
   assert.equal(bar.background, undefined);
   assert.equal(bar.border, "var(--edge) solid var(--line)", "the board's own edge round the track");
-  assert.equal(rules.find(r => r.selectors.includes(".lm-fill")).decls.transition, "width .7s var(--gentle)",
+  assert.equal(rules.find(r => r.selectors.includes(".lm-fill"))!.decls.transition, "width .7s var(--gentle)",
                "a bar moves to its new width smoothly");
   assert.equal(declsFor(rules, ".lm-pct")["min-width"], "4ch", "the track does not move when the digits change");
   assert.match(SHEET, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.lm-fill\{transition:none\}/);
@@ -414,7 +422,7 @@ test("the phone's rule puts it directly under the token panel", () => {
 });
 
 // ---- where it stands in a browser ------------------------------------------------------------
-let fx;
+let fx: RespHarness;
 before(async () => {
   fx = await launch({ files: ["home-widgets.js", "home-widgets.css", "tokens.py", "limits.py"], onlyBin: true });
 });
@@ -431,14 +439,14 @@ const CASES = {
 
 // the phone's house is the first row of the list the capsule in its row of
 // buttons opens: a tap on the capsule, then on the house
-async function tapPhoneHouse(page) {
+async function tapPhoneHouse(page: import("puppeteer-core").Page) {
   await page.tap("#projbtn");
   await page.waitForFunction(() => document.body.classList.contains("projopen"), { timeout: 3000 });
   await new Promise(r => setTimeout(r, 300));
   await page.tap("#homeico");
 }
 
-async function openHome(page, answer, url = "/") {
+async function openHome(page: import("puppeteer-core").Page, answer: Partial<LimitsAnswer>, url = "/") {
   await page.setRequestInterception(true);
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/limits")
@@ -453,9 +461,9 @@ async function openHome(page, answer, url = "/") {
   await page.waitForSelector("svg.tk-heat", { timeout: 15000 });
   await new Promise(r => setTimeout(r, 400));
 }
-const measure = page => page.evaluate(() => {
-  const R = el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
-  const box = document.getElementById("homelimits");
+const measure: (page: import("puppeteer-core").Page) => Promise<LimitsHomeMeasure> = page => page.evaluate(() => {
+  const R: (el: Element | null) => LimitsHomeRect = el => { const r = el!.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+  const box = document.getElementById("homelimits")!;
   return {
     shown: !box.hidden && getComputedStyle(box).display !== "none",
     token: R(document.querySelector("#home .tk-panel")),
@@ -466,7 +474,7 @@ const measure = page => page.evaluate(() => {
     list: document.getElementById("homelistbox") ? R(document.getElementById("homelistbox")) : null,
     line: document.getElementById("homeline") ? R(document.getElementById("homeline")) : null,
     // the named gap as drawn: the column is scaled, so its own pixels times that scale
-    scale: document.getElementById("homepair") ? R(document.getElementById("homepair")).width / document.getElementById("homepair").offsetWidth : 1,
+    scale: document.getElementById("homepair") ? R(document.getElementById("homepair")).width / document.getElementById("homepair")!.offsetWidth : 1,
     gap: parseFloat(getComputedStyle(box).marginTop) || 0,
     u: Number(getComputedStyle(document.getElementById("homelist") || document.body).getPropertyValue("--home-u")) || null,
     ink: (() => {
@@ -479,36 +487,36 @@ const measure = page => page.evaluate(() => {
       return { left, right, top, bottom };
     })(),
     rows: [...box.querySelectorAll(".lm-row")].map(row => ({
-      name: row.querySelector(".lm-name").textContent, pct: row.querySelector(".lm-pct").textContent,
-      fill: row.querySelector(".lm-fill").style.width })),
+      name: row.querySelector(".lm-name")!.textContent, pct: row.querySelector(".lm-pct")!.textContent,
+      fill: row.querySelector(".lm-fill")!.style.width })),
     text: box.textContent,
   };
 });
 // the column, its part, the list's part and the frame, each against the other.
-// his look at his full-screen window (1512 by 982) is the token box 35% of the
+// the picked look at a full-screen window of 1512 by 982 is the token box 35% of the
 // frame wide and tall at 111%; every other window has that times u, the
-// smaller of its frame's width and height over his frame's
-function checkBoard(m, where, withLimits) {
-  const near = (a, b, label, tol = 1) => assert.ok(Math.abs(a - b) <= tol, `${where}: ${label}: ${a} vs ${b}`);
+// smaller of its frame's width and height over that frame's
+function checkBoard(m: LimitsHomeMeasure, where: string, withLimits: boolean) {
+  const near = (a: number, b: number, label: string, tol = 1) => assert.ok(Math.abs(a - b) <= tol, `${where}: ${label}: ${a} vs ${b}`);
   assert.equal(m.line, null, `${where}: no line between the parts`);
-  const sideCx = (m.side.left + m.side.right) / 2, sideCy = (m.side.top + m.side.bottom) / 2;
-  near((m.ink.left + m.ink.right) / 2, sideCx, "what the column shows, centred across its part", 2);
-  near((m.ink.top + m.ink.bottom) / 2, sideCy, "and down it", 2);
-  near(m.side.left, m.frame.left, "the wide part at the frame's left edge");
-  assert.ok(m.side.right - m.side.left >= (m.frame.right - m.frame.left) / 2 - 1, `${where}: the wide part at least half the frame`);
-  const top = m.token.top, bottom = withLimits ? m.limits.bottom : m.token.bottom;
-  assert.ok(m.token.left >= m.side.left && m.token.right <= m.side.right && top >= m.frame.top && bottom <= m.frame.bottom,
+  const sideCx = (m.side!.left + m.side!.right) / 2, sideCy = (m.side!.top + m.side!.bottom) / 2;
+  near((m.ink!.left + m.ink!.right) / 2, sideCx, "what the column shows, centred across its part", 2);
+  near((m.ink!.top + m.ink!.bottom) / 2, sideCy, "and down it", 2);
+  near(m.side!.left, m.frame!.left, "the wide part at the frame's left edge");
+  assert.ok(m.side!.right - m.side!.left >= (m.frame!.right - m.frame!.left) / 2 - 1, `${where}: the wide part at least half the frame`);
+  const top = m.token.top, bottom = withLimits ? m.limits!.bottom : m.token.bottom;
+  assert.ok(m.token.left >= m.side!.left && m.token.right <= m.side!.right && top >= m.frame!.top && bottom <= m.frame!.bottom,
             `${where}: inside the wide part`);
-  assert.ok(m.list.left > m.token.right, `${where}: clear of the list`);
-  const refW = 1512 - (innerWidthOf(m) - (m.frame.right - m.frame.left));
-  near(m.token.width, 0.35 * refW * 1.11 * m.u, "the token panel's width, his times u", 1.5);
+  assert.ok(m.list!.left > m.token.right, `${where}: clear of the list`);
+  const refW = 1512 - (innerWidthOf(m) - (m.frame!.right - m.frame!.left));
+  near(m.token.width, 0.35 * refW * 1.11 * m.u!, "the token panel's width, the mock's times u", 1.5);
   if (!withLimits) return;
-  near((m.limits.left + m.limits.right) / 2, (m.token.left + m.token.right) / 2, "the limits box on the same line");
-  near(m.limits.width, m.token.width, "as wide as the token panel");
-  near(m.limits.top - m.token.bottom, m.gap * m.scale, "the gap between them is the named gap, as drawn");
+  near((m.limits!.left + m.limits!.right) / 2, (m.token.left + m.token.right) / 2, "the limits box on the same line");
+  near(m.limits!.width, m.token.width, "as wide as the token panel");
+  near(m.limits!.top - m.token.bottom, m.gap * m.scale, "the gap between them is the named gap, as drawn");
   assert.ok(m.gap * m.scale > 8 && m.gap * m.scale < 50, `${where}: about the board's medium gap twice, ${m.gap * m.scale}`);
 }
-const innerWidthOf = m => m.frame.right + m.frame.left;   // the frame is inset alike on both sides
+const innerWidthOf: (m: LimitsHomeMeasure) => number = m => m.frame!.right + m.frame!.left;   // the frame is inset alike on both sides
 
 test("on the board the limits box sits under the token panel as one unit, centred in the wide part, with no line between the parts", async () => {
   for (const view of MAC) for (const [name, answer] of Object.entries(CASES)) {
@@ -522,12 +530,12 @@ test("on the board the limits box sits under the token panel as one unit, centre
       assert.equal(m.rows.length, rows, where);
       if (!rows) assert.equal(m.text, "", `${where}: nothing in its place`);
       checkBoard(m, where, rows > 0);
-      if (rows) assert.ok(m.limits.height < 0.4 * (m.frame.bottom - m.frame.top), `${where}: only as tall as its rows`);
+      if (rows) assert.ok(m.limits!.height < 0.4 * (m.frame!.bottom - m.frame!.top), `${where}: only as tall as its rows`);
     } finally { await context.close(); }
   }
 });
 
-test("on the board the gap between the two boxes is twice the board's medium gap at his look, times u", async () => {
+test("on the board the gap between the two boxes is twice the board's medium gap at the picked look, times u", async () => {
   for (const view of MAC) {
     const { context, page } = await fx.openBoard(null, view);
     try {
@@ -541,8 +549,8 @@ test("on the board the gap between the two boxes is twice the board's medium gap
         probe.remove();
         return h;
       });
-      // his look is the board's gap at 111%, on his window; this one has it times u
-      const gap = m.limits.top - m.token.bottom, want = 2 * medium * 1.11 * m.u;
+      // the picked look is the board's gap at 111%, on that window; this one has it times u
+      const gap = m.limits!.top - m.token.bottom, want = 2 * medium * 1.11 * m.u!;
       assert.ok(medium > 8, `${view.width}x${view.height}: a medium gap of ${medium}`);
       assert.ok(Math.abs(gap - want) <= 0.5, `${view.width}x${view.height}: ${gap} against ${want}`);
     } finally { await context.close(); }
@@ -551,12 +559,12 @@ test("on the board the gap between the two boxes is twice the board's medium gap
 
 test("the title reads Usage Limits in the token heading's face, on the board and on the phone, and the rows stay in their columns", async () => {
   const read = () => {
-    const token = document.querySelector("#home .tk-name"), title = document.querySelector("#homelimits .lm-title");
-    const face = n => { const s = getComputedStyle(n); return [s.fontFamily, s.fontSize, s.fontWeight, s.lineHeight, s.color].join("|"); };
-    const inkTop = n => { const r = document.createRange(); r.selectNodeContents(n); return r.getClientRects()[0].top - n.closest(".tk-panel").getBoundingClientRect().top; };
+    const token = document.querySelector("#home .tk-name")!, title = document.querySelector("#homelimits .lm-title")!;
+    const face: (n: Element) => string = n => { const s = getComputedStyle(n); return [s.fontFamily, s.fontSize, s.fontWeight, s.lineHeight, s.color].join("|"); };
+    const inkTop: (n: Element) => number = n => { const r = document.createRange(); r.selectNodeContents(n); return r.getClientRects()[0].top - n.closest(".tk-panel")!.getBoundingClientRect().top; };
     const lefts = [...document.querySelectorAll("#homelimits .lm-name")].map(n => Math.round(n.getBoundingClientRect().left));
     const bars = [...document.querySelectorAll("#homelimits .lm-bar")].map(n => Math.round(n.getBoundingClientRect().left));
-    const t = title.getBoundingClientRect(), first = document.querySelector("#homelimits .lm-name").getBoundingClientRect();
+    const t = title.getBoundingClientRect(), first = document.querySelector("#homelimits .lm-name")!.getBoundingClientRect();
     return { text: title.textContent, tokenFace: face(token), titleFace: face(title), weight: getComputedStyle(title).fontWeight,
              inkOffset: inkTop(title) - inkTop(token), lefts, bars, above: t.bottom <= first.top, titleLeft: t.left };
   };
@@ -619,12 +627,12 @@ test("the two parts take no clicks of their own, and they are there only on home
   try {
     await openHome(page, BOTH);
     const on = await page.evaluate(() => ["homeside", "homelist", "homepair"].map(id => {
-      const s = getComputedStyle(document.getElementById(id)); return [s.display, s.pointerEvents]; }));
+      const s = getComputedStyle(document.getElementById(id)!); return [s.display, s.pointerEvents]; }));
     assert.deepEqual(on, [["flex", "none"], ["flex", "none"], ["flex", "none"]]);
     // a project chosen from home's own list leaves home for its board
     await page.click("#homerows .homerow .homename", { delay: 10 });
     await page.waitForFunction(() => !document.body.classList.contains("home"));
-    const off = await page.evaluate(() => ["homeside", "homelist", "homepair"].map(id => getComputedStyle(document.getElementById(id)).display));
+    const off = await page.evaluate(() => ["homeside", "homelist", "homepair"].map(id => getComputedStyle(document.getElementById(id)!).display));
     assert.deepEqual(off, ["none", "none", "none"]);
   } finally { await context.close(); }
 });
@@ -634,7 +642,7 @@ test("on the board the bars are the chart's colours in the browser's own paint",
   try {
     await openHome(page, BOTH);
     const painted = await page.evaluate(() => {
-      const bar = document.querySelector("#homelimits .lm-bar"), fill = bar.querySelector(".lm-fill");
+      const bar = document.querySelector("#homelimits .lm-bar")!, fill = bar.querySelector(".lm-fill")!;
       const probe = document.createElement("i");
       probe.style.color = "var(--line)";
       document.body.appendChild(probe);
@@ -671,15 +679,15 @@ test("on the phone the box stands directly under the token panel, as wide as it,
       assert.equal(m.shown, rows > 0, name);
       assert.equal(m.rows.length, rows, name);
       if (!rows) { assert.equal(m.text, "", `${name}: nothing in its place`); continue; }
-      assert.ok(Math.abs(m.limits.left - m.token.left) <= 0.6 && Math.abs(m.limits.right - m.token.right) <= 0.6,
+      assert.ok(Math.abs(m.limits!.left - m.token.left) <= 0.6 && Math.abs(m.limits!.right - m.token.right) <= 0.6,
                 `${name}: as wide as the panel, ${JSON.stringify([m.limits, m.token])}`);
-      assert.ok(m.limits.top >= m.token.bottom && m.limits.top - m.token.bottom <= 12, `${name}: directly under it`);
-      assert.ok(m.limits.bottom <= 812, `${name}: on the screen`);
-      assert.ok(m.limits.left >= 0 && m.limits.right <= 375, name);
+      assert.ok(m.limits!.top >= m.token.bottom && m.limits!.top - m.token.bottom <= 12, `${name}: directly under it`);
+      assert.ok(m.limits!.bottom <= 812, `${name}: on the screen`);
+      assert.ok(m.limits!.left >= 0 && m.limits!.right <= 375, name);
       assert.equal(m.line, null, `${name}: the phone has no centre line`);
       const painted = await page.evaluate(() => {
-        const bar = document.querySelector("#homelimits .lm-bar");
-        return { track: getComputedStyle(bar).backgroundColor, fill: getComputedStyle(bar.querySelector(".lm-fill")).backgroundColor };
+        const bar = document.querySelector("#homelimits .lm-bar")!;
+        return { track: getComputedStyle(bar).backgroundColor, fill: getComputedStyle(bar.querySelector(".lm-fill")!).backgroundColor };
       });
       assert.deepEqual(painted, { track: "rgb(252, 216, 194)", fill: "rgb(224, 89, 43)" }, `${name}: the chart's colours on the phone too`);
     } finally { await context.close(); }

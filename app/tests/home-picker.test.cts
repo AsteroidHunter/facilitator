@@ -1,17 +1,17 @@
 // The home page's frame split a third and two thirds with nothing drawn
-// between the parts (m1336): the list of open projects in the narrow part at
+// between the parts: the list of open projects in the narrow part at
 // the right, the pill's list's rows in a glass box, and the logo over the token box
 // and the limits box centred in the wide part. "+ Open a new folder" at the
 // list's foot does what the new tab's start button does. The new tab keeps its
 // own picker, as it was.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const { launch } = require("./resp-harness.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
 
 const HTML = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const sleep: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms));
 const SIZES = [{ width: 1512, height: 982 }, { width: 1280, height: 800 }, { width: 1920, height: 1080 }];
 const LIMITS = {
   claude: { five_hour: { used: 23, resets: 4102444800 }, weekly: { used: 41, resets: 4102444800 } },
@@ -21,19 +21,19 @@ const MORE = ["atlas-api", "birch-site", "cobalt-docs", "delta-sync", "ember-cli
   "harvest-db", "indigo-lab", "juniper-kit", "kestrel-web", "lumen-app", "meadow-notes", "nimbus-core", "onyx-tools"];
 
 test("the new tab's builder serves the new tab alone, and home's list is painted with the pill's", () => {
-  assert.equal(HTML.match(/function renderHome\(/g).length, 1);
-  assert.equal(HTML.match(/getElementById\("npstart"\)\.addEventListener/g).length, 1);
-  assert.equal(HTML.match(/h\("div", "nprow"/g).length, 1, "one place builds a row");
-  assert.equal(HTML.match(/id="nprows"/g).length, 1, "one set of markup");
+  assert.equal(HTML.match(/function renderHome\(/g)!.length, 1);
+  assert.equal(HTML.match(/getElementById\("npstart"\)\.addEventListener/g)!.length, 1);
+  assert.equal(HTML.match(/h\("div", "nprow"/g)!.length, 1, "one place builds a row");
+  assert.equal(HTML.match(/id="nprows"/g)!.length, 1, "one set of markup");
   assert.doesNotMatch(HTML, /body\.focus\.home #newproj/, "the new tab's picker is not on home");
   assert.match(HTML, /if \(draft && draft\.screen === "home"\) renderHome\(state\);/);
   assert.match(HTML, /renderProjList\(st, owners\);\n  renderHomeList\(st, owners\);/, "both lists from the same projects in one paint");
   assert.doesNotMatch(HTML, /id="homeline"|#homeline/, "no line between the parts");
 });
 
-let fx, ids, projects;
+let fx: RespHarness, ids: string[], projects;
 const state = async () => (await fetch(fx.origin + "/state")).json();
-async function setTabs(closed) {
+async function setTabs(closed: string[]) {
   const st = await state();
   const order = Object.keys(st.pwds).filter(o => o !== "qchat");
   await fx.post("/tabs", JSON.stringify({ order, closed }));
@@ -49,7 +49,7 @@ before(async () => {
 after(async () => { if (fx) await fx.stop(); });
 
 // limits and counts are invented
-async function openPage(view) {
+async function openPage(view: import("puppeteer-core").Viewport) {
   const { context, page } = await fx.openBoard(null, view);
   await page.setRequestInterception(true);
   page.on("request", request => {
@@ -68,7 +68,7 @@ async function openPage(view) {
 // a path typed in its field goes to that folder, and Choose answers it. no
 // folder closes it with the cross instead. the copy's home is its own folder,
 // so the picker lists nothing else
-async function pick(page, folder, opener = "#homenew") {
+async function pick(page: import("puppeteer-core").Page, folder: string | null, opener = "#homenew") {
   await page.click(opener, { delay: 10 });
   await page.waitForFunction(() => globalThis.FolderPicker?.isOpen() && document.querySelector(".fp-panel [data-f=path]"));
   if (folder == null) {
@@ -76,41 +76,41 @@ async function pick(page, folder, opener = "#homenew") {
     await page.waitForFunction(() => !FolderPicker.isOpen());
     return;
   }
-  await page.evaluate(p => { const f = document.querySelector(".fp-panel [data-f=path]"); f.focus(); f.value = p; }, folder);
+  await page.evaluate(p => { const f = document.querySelector<HTMLInputElement>(".fp-panel [data-f=path]")!; f.focus(); f.value = p; }, folder);
   await page.keyboard.press("Enter");
   await page.waitForFunction(name => document.querySelector(".fp-panel .fp-loc .fp-nm")?.textContent === name &&
-    !document.querySelector(".fp-panel .fp-go").disabled, {}, path.basename(folder));
+    !document.querySelector<HTMLButtonElement>(".fp-panel .fp-go")!.disabled, {}, path.basename(folder));
   await page.click(".fp-panel .fp-go", { delay: 10 });
   await page.waitForFunction(() => !FolderPicker.isOpen());
 }
-async function goHome(page) {
+async function goHome(page: import("puppeteer-core").Page) {
   await page.click("#homeico", { delay: 10 });
   await page.waitForFunction(() => document.body.classList.contains("home") && document.querySelectorAll("#homerows .homerow").length);
   await sleep(500);   // the page's fade has finished, and the sizes are fitted
   await page.evaluate(() => document.fonts.ready);   // sizes are read in the page's own faces
 }
-async function goPlus(page) {
+async function goPlus(page: import("puppeteer-core").Page) {
   await page.click(".ptabplus", { delay: 10 });
   await page.waitForFunction(() => document.body.classList.contains("choosing"));
   await sleep(500);
   await page.evaluate(() => document.fonts.ready);
 }
-const measure = page => page.evaluate(() => {
-  const R = el => {
+const measure: (page: import("puppeteer-core").Page) => Promise<HomePickerMeasure> = page => page.evaluate(() => {
+  const R: (el: Element | null) => HomePickerRect | null = el => {
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height,
              cx: (r.left + r.right) / 2, cy: (r.top + r.bottom) / 2 };
   };
-  const q = s => document.querySelector(s);
-  const union = rs => {
+  const q: (s: string) => Element | null = s => document.querySelector(s);
+  const union: (rs: (HomePickerRect | null)[]) => HomePickerRect | null = rs => {
     rs = rs.filter(r => r && r.width > 0 && r.height > 0);
     if (!rs.length) return null;
-    const left = Math.min(...rs.map(r => r.left)), right = Math.max(...rs.map(r => r.right));
-    const top = Math.min(...rs.map(r => r.top)), bottom = Math.max(...rs.map(r => r.bottom));
+    const left = Math.min(...rs.map(r => r!.left)), right = Math.max(...rs.map(r => r!.right));
+    const top = Math.min(...rs.map(r => r!.top)), bottom = Math.max(...rs.map(r => r!.bottom));
     return { left, right, top, bottom, width: right - left, height: bottom - top, cx: (left + right) / 2, cy: (top + bottom) / 2 };
   };
-  const rows = document.getElementById("homerows");
+  const rows = document.getElementById("homerows")!;
   return {
     vw: innerWidth, vh: innerHeight, frame: R(q("#appframe")),
     side: R(q("#homeside")), part: R(q("#homelist")), list: R(q("#homelistbox")), folder: R(q("#homenew")),
@@ -118,45 +118,45 @@ const measure = page => page.evaluate(() => {
     ink: union(["#homemark", "#homebrandcopy", "#homeversion", "#home .tk-head", "#home .tk-stage", "#home .tk-status",
       "#homelimits .lm-title", "#homelimits .lm-rows", "#homelimits .tk-status"].map(s => R(q(s)))),
     names: [...document.querySelectorAll("#homelist .homename")].map(n => ({ text: n.textContent, cut: n.scrollWidth !== n.clientWidth })),
-    rowNames: [...rows.querySelectorAll(".homerow")].map(r => r.querySelector(".homename").textContent),
-    numbers: [...rows.querySelectorAll(".homerow")].map(r => r.querySelector(".homenum").textContent),
-    menuNames: [...document.querySelectorAll("#projlist .projrow")].map(r => r.querySelector(".pname").textContent),
+    rowNames: [...rows.querySelectorAll(".homerow")].map(r => r.querySelector(".homename")!.textContent),
+    numbers: [...rows.querySelectorAll(".homerow")].map(r => r.querySelector(".homenum")!.textContent),
+    menuNames: [...document.querySelectorAll("#projlist .projrow")].map(r => r.querySelector(".pname")!.textContent),
     well: { client: rows.clientHeight, scroll: rows.scrollHeight },
     line: !!document.getElementById("homeline"),
     // the new tab's picker, for the tests of the new tab
     stack: R(q("#nphome")), marked: document.querySelectorAll(".nprow.sel").length,
   };
 });
-const near = (a, b, why, tol = 1) => assert.ok(Math.abs(a - b) <= tol, `${why}: ${a} vs ${b}`);
+const near = (a: number, b: number, why: string, tol = 1) => assert.ok(Math.abs(a - b) <= tol, `${why}: ${a} vs ${b}`);
 // the two parts, the list in the narrow one and the logo and charts centred in the wide one
-function placed(m, why) {
-  near(m.part.right, m.frame.right, `${why}: the list's part at the frame's right edge`);
-  near(m.side.left, m.frame.left, `${why}: the wide part at its left edge`);
-  near(m.side.right, m.part.left, `${why}: the two parts meet`);
-  near(m.part.width, m.frame.width / 3, `${why}: the list's part a third of the frame, whatever the names`);
-  near(m.ink.cx, m.side.cx, `${why}: the logo and charts centred across their part`, 2);
-  near(m.ink.cy, m.side.cy, `${why}: and down it`, 2);
-  assert.ok(m.list.left >= m.part.left - 0.5 && m.list.right <= m.part.right + 0.5, `${why}: the list in its part`);
-  assert.ok(m.list.left > m.ink.right, `${why}: the list clear of the logo and charts`);
-  assert.ok(m.list.top >= m.frame.top && m.list.bottom <= m.frame.bottom, `${why}: inside the frame`);
+function placed(m: HomePickerMeasure, why: string) {
+  near(m.part!.right, m.frame!.right, `${why}: the list's part at the frame's right edge`);
+  near(m.side!.left, m.frame!.left, `${why}: the wide part at its left edge`);
+  near(m.side!.right, m.part!.left, `${why}: the two parts meet`);
+  near(m.part!.width, m.frame!.width / 3, `${why}: the list's part a third of the frame, whatever the names`);
+  near(m.ink!.cx, m.side!.cx, `${why}: the logo and charts centred across their part`, 2);
+  near(m.ink!.cy, m.side!.cy, `${why}: and down it`, 2);
+  assert.ok(m.list!.left >= m.part!.left - 0.5 && m.list!.right <= m.part!.right + 0.5, `${why}: the list in its part`);
+  assert.ok(m.list!.left > m.ink!.right, `${why}: the list clear of the logo and charts`);
+  assert.ok(m.list!.top >= m.frame!.top && m.list!.bottom <= m.frame!.bottom, `${why}: inside the frame`);
   assert.deepEqual(m.names.filter(n => n.cut).map(n => n.text), [], `${why}: no name is cut`);
   assert.equal(m.line, false, `${why}: no line between the parts`);
 }
-const names = page => page.evaluate(() => [...document.querySelectorAll(".nprow")].map(r => r.querySelector(".npname").textContent
+const names: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.evaluate(() => [...document.querySelectorAll(".nprow")].map(r => r.querySelector(".npname")!.textContent
   + (r.classList.contains("shut") ? " (closed)" : "")));
-async function clickRow(page, label) {
+async function clickRow(page: import("puppeteer-core").Page, label: string) {
   const row = await page.evaluateHandle(l => [...document.querySelectorAll(".nprow")]
-    .find(r => r.querySelector(".npname").textContent === l), label);
+    .find(r => r.querySelector(".npname")!.textContent === l)!, label);
   await row.click({ delay: 10 });
 }
-async function clickHomeRow(page, label) {
+async function clickHomeRow(page: import("puppeteer-core").Page, label: string) {
   const row = await page.evaluateHandle(l => [...document.querySelectorAll("#homerows .homerow")]
-    .find(r => r.querySelector(".homename").textContent === l).querySelector(".homename"), label);
+    .find(r => r.querySelector(".homename")!.textContent === l)!.querySelector(".homename")!, label);
   await row.click({ delay: 10 });
 }
-const where = (page, id) => page.evaluate(i => ({ home: document.body.classList.contains("home"), choosing: document.body.classList.contains("choosing"),
+const where = (page: import("puppeteer-core").Page, id: string) => page.evaluate(i => ({ home: document.body.classList.contains("home"), choosing: document.body.classList.contains("choosing"),
   owner: activeOwner, draft: !!draft, saved: localStorage.getItem("activeproj"),
-  closed: tabClosed(i, lastState), note: document.getElementById("projnote").textContent,
+  closed: tabClosed(i, lastState), note: document.getElementById("projnote")!.textContent,
   tabs: [...document.querySelectorAll("#tabbar .ptab")].map(t => t.dataset.owner + (t.classList.contains("on") ? "*" : "")) }), id);
 
 test("home splits its frame at a third with no line: the list at the right, the logo and charts centred at the left, at three sizes and after a resize", async () => {
@@ -212,7 +212,7 @@ test("a click on a name in home's list leaves home and shows that board, as the 
     assert.equal(at.saved, ids[1]);
     assert.equal(at.draft, false);
     await sleep(300);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById("stage")).visibility), "visible");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById("stage")!).visibility), "visible");
   } finally { await context.close(); }
 });
 
@@ -229,13 +229,13 @@ test("+ Open a new folder on home names an open folder, reopens a closed one, ma
     assert.deepEqual(Object.keys((await state()).pwds).sort(), Object.keys(st0.pwds).sort());
     // a folder already behind an open tab: named, not refused, still home, nothing made
     await pick(page, st0.pwds[ids[0]]);
-    await page.waitForFunction(() => document.getElementById("projnote").classList.contains("show"));
+    await page.waitForFunction(() => document.getElementById("projnote")!.classList.contains("show"));
     let at = await where(page, ids[0]);
     assert.equal(at.note, "that folder is already open as orchard");
     assert.equal(at.home, true);
     assert.deepEqual(Object.keys((await state()).pwds).sort(), Object.keys(st0.pwds).sort());
     // a folder whose tab was closed: that tab comes back and its board shows
-    await page.evaluate(() => document.getElementById("projnote").classList.remove("show"));
+    await page.evaluate(() => document.getElementById("projnote")!.classList.remove("show"));
     await pick(page, st0.pwds[ids[2]]);
     await page.waitForFunction(() => !document.body.classList.contains("home"));
     at = await where(page, ids[2]);
@@ -263,8 +263,8 @@ test("the new tab behaves as before: a marked row, an inert open row, a closed r
   try {
     await goPlus(page);
     const m = await measure(page);
-    near(m.stack.cx, m.vw / 2, "new tab across the window");
-    near(m.stack.top - m.frame.top, m.frame.bottom - m.stack.bottom, "new tab centred down the frame", 1.5);
+    near(m.stack!.cx, m.vw / 2, "new tab across the window");
+    near(m.stack!.top - m.frame!.top, m.frame!.bottom - m.stack!.bottom, "new tab centred down the frame", 1.5);
     assert.equal(m.marked, 1, "the project it came from is the marked row");
     // an open project's row is plain information
     await clickRow(page, "harbor-notes");
@@ -274,7 +274,7 @@ test("the new tab behaves as before: a marked row, an inert open row, a closed r
     assert.equal(at.choosing, true);
     // the button names an open folder and stays on the new tab
     await pick(page, st0.pwds[ids[1]], "#npstart");
-    await page.waitForFunction(() => document.getElementById("projnote").classList.contains("show"));
+    await page.waitForFunction(() => document.getElementById("projnote")!.classList.contains("show"));
     at = await where(page, ids[1]);
     assert.equal(at.note, "that folder is already open as harbor-notes");
     assert.equal(at.draft, true);
@@ -295,7 +295,7 @@ test("the plus pressed from home shows the new tab as from a board: its three pi
       if (viaHome) await goHome(page);
       await page.click(".ptabplus", { delay: 10 });
       const rising = await page.evaluate(() => document.getAnimations()
-        .filter(a => a.animationName === "npmelt" && a.currentTime < 150).length);
+        .filter(a => a.animationName === "npmelt" && a.currentTime as number < 150).length);
       assert.equal(rising, 3, viaHome ? "from home" : "from a board");
       const fading = await page.evaluate(() => document.getAnimations().filter(a => a.animationName === "homefade").length);
       assert.equal(fading, 0, "the home fade is not on the new tab");
@@ -312,13 +312,13 @@ test("on home both parts come in at the same moment on one plain fade, with no r
       const seen = await page.evaluate(async () => {
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         const running = document.getAnimations().filter(a => a.animationName);
-        const keys = a => [...new Set(a.effect.getKeyframes().flatMap(k => Object.keys(k)))]
+        const keys: (a: Animation) => string[] = a => [...new Set(a.effect!.getKeyframes().flatMap(k => Object.keys(k)))]
           .filter(k => !["offset", "easing", "composite", "computedOffset"].includes(k));
-        const stage = getComputedStyle(document.getElementById("stage"));
+        const stage = getComputedStyle(document.getElementById("stage")!);
         return {
           fades: running.filter(a => a.animationName === "homefade").map(a => ({
-            id: a.effect.target.id, start: a.startTime, ms: a.effect.getTiming().duration, delay: a.effect.getTiming().delay,
-            ease: a.effect.getKeyframes()[0].easing, props: keys(a) })),
+            id: a.effect!.target!.id, start: a.startTime, ms: a.effect!.getTiming().duration, delay: a.effect!.getTiming().delay,
+            ease: a.effect!.getKeyframes()[0].easing, props: keys(a) })),
           rises: running.filter(a => a.animationName === "npmelt").length,
           stage: { ms: stage.transitionDuration.split(",")[0].trim(), ease: stage.transitionTimingFunction.split(",")[0].trim() },
         };
@@ -338,10 +338,10 @@ test("home's folder row is in the list's own type, and the new tab's start butto
   const { context, page } = await openPage(SIZES[0]);
   try {
     const dress = () => page.evaluate(() => {
-      const b = document.getElementById("npstart"), s = getComputedStyle(b);
+      const b = document.getElementById("npstart")!, s = getComputedStyle(b);
       const probe = document.createElement("i");
       document.body.appendChild(probe);
-      const colour = v => { probe.style.color = v; return getComputedStyle(probe).color; };
+      const colour: (v: string) => string = v => { probe.style.color = v; return getComputedStyle(probe).color; };
       const line = colour("var(--line)"), ink = colour("var(--ink)"), card = colour("var(--card)");
       probe.remove();
       const r = b.getBoundingClientRect();
@@ -351,21 +351,21 @@ test("home's folder row is in the list's own type, and the new tab's start butto
     const rowFill = async () => {
       await page.hover("#nprows .nprow.shut");
       await sleep(100);
-      const fill = await page.evaluate(() => getComputedStyle(document.querySelector("#nprows .nprow.shut")).backgroundColor);
+      const fill = await page.evaluate(() => getComputedStyle(document.querySelector("#nprows .nprow.shut")!).backgroundColor);
       await page.mouse.move(2, 2);
       return fill;
     };
     // home: the folder row is a row of the list, the plus in the numbers' column and face, the words in the names'
     await goHome(page);
     const row = await page.evaluate(() => {
-      const look = el => { const s = getComputedStyle(el); return [s.fontFamily, s.fontSize, s.fontWeight, s.color].join("|"); };
-      const folder = document.getElementById("homenew"), first = document.querySelector("#homerows .homerow");
-      const r = el => el.getBoundingClientRect();
-      return { glass: folder.classList.contains("qn-glass"), plus: folder.querySelector(".homenum").textContent,
-        plusLook: look(folder.querySelector(".homenum")), numLook: look(first.querySelector(".homenum")),
-        nameLook: look(folder.querySelector(".homename")), firstNameLook: look(first.querySelector(".homename")),
-        plusRight: r(folder.querySelector(".homenum")).right, numRight: r(first.querySelector(".homenum")).right,
-        nameLeft: r(folder.querySelector(".homename")).left, firstNameLeft: r(first.querySelector(".homename")).left,
+      const look: (el: Element) => string = el => { const s = getComputedStyle(el); return [s.fontFamily, s.fontSize, s.fontWeight, s.color].join("|"); };
+      const folder = document.getElementById("homenew")!, first = document.querySelector("#homerows .homerow")!;
+      const r: (el: Element) => DOMRect = el => el.getBoundingClientRect();
+      return { glass: folder.classList.contains("qn-glass"), plus: folder.querySelector(".homenum")!.textContent,
+        plusLook: look(folder.querySelector(".homenum")!), numLook: look(first.querySelector(".homenum")!),
+        nameLook: look(folder.querySelector(".homename")!), firstNameLook: look(first.querySelector(".homename")!),
+        plusRight: r(folder.querySelector(".homenum")!).right, numRight: r(first.querySelector(".homenum")!).right,
+        nameLeft: r(folder.querySelector(".homename")!).left, firstNameLeft: r(first.querySelector(".homename")!).left,
         bg: getComputedStyle(folder).backgroundColor, shadow: getComputedStyle(folder).boxShadow };
     });
     assert.equal(row.glass, false, "home: no glass");
@@ -384,7 +384,7 @@ test("home's folder row is in the list's own type, and the new tab's start butto
     });
     await sleep(300);
     const d = await dress();
-    assert.equal(await page.evaluate(() => document.getElementById("npstart").classList.contains("qn-glass")), false, "new tab: no glass");
+    assert.equal(await page.evaluate(() => document.getElementById("npstart")!.classList.contains("qn-glass")), false, "new tab: no glass");
     assert.equal(d.bg, d.card, "new tab: the card's white");
     assert.equal(d.color, d.ink, "new tab: the board's ink");
     assert.equal(d.border, `solid ${d.line}`, "new tab: a thin border in the line colour");
@@ -401,7 +401,7 @@ test("home's folder row is in the list's own type, and the new tab's start butto
     await page.mouse.down();
     await sleep(50);
     assert.equal((await dress()).bg, fill, "new tab: and the same while pressed");
-    assert.equal(await page.evaluate(() => document.getElementById("npstart").classList.contains("pressed")), false, "new tab: no glass press");
+    assert.equal(await page.evaluate(() => document.getElementById("npstart")!.classList.contains("pressed")), false, "new tab: no glass press");
     await page.mouse.move(2, 2);
     await page.mouse.up();
   } finally { await context.close(); }
@@ -440,7 +440,7 @@ test("the house on an unfinished new tab drops it, back on the tab it came from,
 });
 
 const projectCount = async () => Object.keys((await state()).pwds).filter(o => o !== "qchat").length;
-async function growTo(total) {
+async function growTo(total: number) {
   for (let k = await projectCount(); k < total; k++) await fx.makeProject("grow-" + k);
 }
 
@@ -499,21 +499,21 @@ test("a long list scrolls inside home's list between soft ends, the folder row s
       assert.ok(m.well.scroll > m.well.client, `${why}: the list scrolls inside itself`);
       placed(m, why);
       const room = await page.evaluate(() => ["homeglass", "homerows", "homenew"].map(id => {
-        const r = document.getElementById(id).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
+        const r = document.getElementById(id)!.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
       assert.ok(room[1].top >= room[0].top - 0.5 && room[1].bottom <= room[0].bottom + 0.5, `${why}: the rows scroll inside the glass box`);
       assert.ok(room[2].top >= room[0].bottom, `${why}: the folder row stands under the box`);
-      const bands = () => page.evaluate(() => { const s = document.getElementById("homerows").style;
+      const bands = () => page.evaluate(() => { const s = document.getElementById("homerows")!.style;
         return [s.getPropertyValue("--upband"), s.getPropertyValue("--downband")]; });
       const [up, down] = await bands();
       assert.ok(up === "0px" && parseFloat(down) > 0, `${why}: at the top only the foot fades, ${up} ${down}`);
       // the last row can be reached by scrolling the list, not the page, and the folder row does not move
-      await page.evaluate(() => { const b = document.getElementById("homerows"); b.scrollTop = b.scrollHeight; });
+      await page.evaluate(() => { const b = document.getElementById("homerows")!; b.scrollTop = b.scrollHeight; });
       await sleep(300);
       const after = await measure(page);
-      const last = await page.evaluate(() => { const b = document.getElementById("homerows").getBoundingClientRect();
-        const r = [...document.querySelectorAll("#homerows .homerow")].pop().getBoundingClientRect(); return r.bottom <= b.bottom + 1 && r.top >= b.top; });
+      const last = await page.evaluate(() => { const b = document.getElementById("homerows")!.getBoundingClientRect();
+        const r = [...document.querySelectorAll("#homerows .homerow")].pop()!.getBoundingClientRect(); return r.bottom <= b.bottom + 1 && r.top >= b.top; });
       assert.equal(last, true, `${why}: the last row comes into view`);
-      assert.deepEqual([after.folder.left, after.folder.top], [m.folder.left, m.folder.top], `${why}: + Open a new folder stays put`);
+      assert.deepEqual([after.folder!.left, after.folder!.top], [m.folder!.left, m.folder!.top], `${why}: + Open a new folder stays put`);
       const [upEnd, downEnd] = await bands();
       assert.ok(parseFloat(upEnd) > 0 && downEnd === "0px", `${why}: at the end only the head fades, ${upEnd} ${downEnd}`);
     } finally { await context.close(); }

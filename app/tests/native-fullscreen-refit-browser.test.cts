@@ -16,12 +16,12 @@
 // Runs against the shared background Chrome when FACILITATOR_CDP_ENDPOINT is set
 // (background target, no activation); otherwise the harness launches a private
 // headless Chrome. Both avoid taking focus.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
 
 const W = 1512, H_WIN = 744, H_MID = 820, H_FULL = 949;
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const sleep: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms));
 
 // Installed before the app loads: the app subscribes to this controllable
 // (display-mode: fullscreen) MediaQueryList, so window.__fireFs(matches) delivers
@@ -29,9 +29,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // change. All other media queries pass through to the real matchMedia.
 function fsMatchMediaShim() {
   const realMM = window.matchMedia.bind(window);
-  const listeners = new Set();
+  const listeners = new Set<NativeFullscreenRefitListener>();
   let matches = false;
-  const mql = {
+  const mql: NativeFullscreenRefitQuery = {
     media: "(display-mode: fullscreen)",
     get matches() { return matches; },
     onchange: null,
@@ -41,50 +41,50 @@ function fsMatchMediaShim() {
     removeListener: cb => listeners.delete(cb),
     dispatchEvent: () => true,
   };
-  window.__fireFs = m => {
+  window.__fireFs = (m: boolean) => {
     matches = m;
     const ev = { matches, media: mql.media };
     if (typeof mql.onchange === "function") mql.onchange(ev);
     listeners.forEach(cb => { try { cb(ev); } catch (e) {} });
   };
-  window.matchMedia = q => (q === "(display-mode: fullscreen)" ? mql : realMM(q));
+  window.matchMedia = q => (q === "(display-mode: fullscreen)" ? mql as unknown as MediaQueryList : realMM(q));
 }
 
-const scale = page => page.evaluate(() => {
-  const n = getComputedStyle(document.getElementById("stage")).transform
+const scale: (page: import("puppeteer-core").Page) => Promise<number> = page => page.evaluate(() => {
+  const n = getComputedStyle(document.getElementById("stage")!).transform
     .replace(/^matrix\(/, "").split(",").map(parseFloat);
   return +n[0].toFixed(5);
 });
-const transform = page => page.evaluate(() =>
-  getComputedStyle(document.getElementById("stage")).transform);
-const fireFs = (page, m) => page.evaluate(v => window.__fireFs(v), m);
+const transform: (page: import("puppeteer-core").Page) => Promise<string> = page => page.evaluate(() =>
+  getComputedStyle(document.getElementById("stage")!).transform);
+const fireFs = (page: import("puppeteer-core").Page, m: boolean) => page.evaluate(v => window.__fireFs(v), m);
 
 // Whether the settled fit already matches a fresh fit at the current size. A real
 // mis-fit (stuck at an intermediate height) differs by a lot; a ~1e-6 rounding
 // difference does not, so compare scale and translation with a small tolerance.
-const fitsCurrentSize = page => page.evaluate(() => {
-  const parse = t => { const n = t.replace(/^matrix\(/, "").split(",").map(parseFloat); return { s: n[0], tx: n[4], ty: n[5] }; };
-  const before = getComputedStyle(document.getElementById("stage")).transform;
+const fitsCurrentSize: (page: import("puppeteer-core").Page) => Promise<boolean> = page => page.evaluate(() => {
+  const parse: (t: string) => { s: number; tx: number; ty: number } = t => { const n = t.replace(/^matrix\(/, "").split(",").map(parseFloat); return { s: n[0], tx: n[4], ty: n[5] }; };
+  const before = getComputedStyle(document.getElementById("stage")!).transform;
   fitStage();
-  const after = getComputedStyle(document.getElementById("stage")).transform;
+  const after = getComputedStyle(document.getElementById("stage")!).transform;
   const a = parse(before), b = parse(after);
   return Math.abs(a.s - b.s) <= 0.005 && Math.abs(a.tx - b.tx) <= 1 && Math.abs(a.ty - b.ty) <= 1;
 });
 
-async function enterOrdering(page) {
+async function enterOrdering(page: import("puppeteer-core").Page) {
   await page.setViewport({ width: W, height: H_MID }); await sleep(30);   // intermediate, same width
   await fireFs(page, true); await sleep(30);                              // display-mode flip mid-animation
   await page.setViewport({ width: W, height: H_FULL }); await sleep(30);  // final size, same width
   await sleep(450);                                                       // past the quiet window
 }
-async function exitOrdering(page) {
+async function exitOrdering(page: import("puppeteer-core").Page) {
   await page.setViewport({ width: W, height: H_MID }); await sleep(30);
   await fireFs(page, false); await sleep(30);
   await page.setViewport({ width: W, height: H_WIN }); await sleep(30);
   await sleep(450);
 }
 
-let fx;
+let fx: RespHarness;
 before(async () => { fx = await launch(); });
 after(async () => { if (fx) await fx.stop(); });
 

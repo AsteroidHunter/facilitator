@@ -8,33 +8,33 @@
 // keeps the bars Chrome would otherwise hide, so the state before the fix shows
 // real bars and gutters and this test is red on it. Every card, message and
 // answer below is invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const SHOTS = process.env.SCROLLBAR_SHOTS || "";
 const LABEL = process.env.SCROLLBAR_LABEL || "state";
-let browser, child, fixtureDir, origin, cardId;
+let browser: import("puppeteer-core").Browser, child: BoardServerProcess, fixtureDir: string, origin: string, cardId: string;
 
 async function wait(ms = 120){ await new Promise(resolve => setTimeout(resolve, ms)); }
 async function freePort(){
-  const server = createServer();
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  const server = createServer() as LoopbackPortServer;
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const port = server.address().port;
   await new Promise(resolve => server.close(resolve));
   return port;
 }
-async function api(route, body){
+async function api(route: string, body: string){
   const response = await fetch(origin + route, { method:"POST", body });
   assert.equal(response.status, 200, `${route} returned ${response.status}`);
   return response.json();
@@ -98,7 +98,7 @@ after(async () => {
 // scrollbar-width, and whether Chrome would still paint a webkit bar over it
 function scan(){
   const out = [];
-  for (const el of document.querySelectorAll("*")){
+  for (const el of document.querySelectorAll<HTMLElement>("*")){
     if (el.clientWidth === 0 || el.clientHeight === 0) continue;
     const cs = getComputedStyle(el);
     const scrolls = ["auto", "scroll"].includes(cs.overflowY) || ["auto", "scroll"].includes(cs.overflowX);
@@ -129,7 +129,7 @@ function scan(){
   return out;
 }
 
-async function openPage(cfg){
+async function openPage(cfg: NoScrollbarsPage){
   const page = await browser.newPage();
   await page.setViewport(cfg.mobile
     ? { width:cfg.w, height:cfg.h, isMobile:true, hasTouch:true, deviceScaleFactor:2 }
@@ -163,7 +163,7 @@ async function openPage(cfg){
   return page;
 }
 
-async function stillScrolls(page, selector, opts = {}){
+async function stillScrolls(page: import("puppeteer-core").Page, selector: string, opts: { longText?: boolean } = {}){
   return page.evaluate((sel, opts) => {
     const el = document.querySelector(sel);
     if (!el) return { found:false };
@@ -252,7 +252,7 @@ test("the reply, a sent lane, the compose field and the ticket list all still sc
 // flag every scroller as scrolling so a board that still styles a bar paints its
 // thumb for the capture, which is how a scrollbar looks at rest for the reader;
 // where the bar is hidden this class carries no rule and changes nothing
-function revealBars(page){
+function revealBars(page: import("puppeteer-core").Page){
   return page.evaluate(() => {
     for (const el of document.querySelectorAll("*")){
       const cs = getComputedStyle(el);

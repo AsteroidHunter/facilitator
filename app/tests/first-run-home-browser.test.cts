@@ -11,16 +11,16 @@
 //
 // This launches its own headless Chrome. The fixture boards run on free ports and
 // never on 8877 or 8878; no window is opened.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "data", ".venv", "bin", "python3");
@@ -31,11 +31,11 @@ const COPIED = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json
                 "cm-markdown.js", "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js",
                 "card-tokens.css"];
 
-let baseDir, serverSource, browser, seq = 0;
-const running = [];
-const boards = {};
+let baseDir: string, serverSource: string, browser: import("puppeteer-core").Browser, seq = 0;
+const running: BoardServerProcess[] = [];
+const boards: Record<string, FirstRunHomeBoard> = {};
 
-async function startServer({ config, seed }) {
+async function startServer({ config, seed }: { config: string; seed: string }) {
   // a checkout of its own beside the others: code in srv-N/app, its files in srv-N/data
   const dir = path.join(baseDir, "srv-" + (++seq), "app");
   const home = path.join(dir, "home");
@@ -75,9 +75,9 @@ async function startServer({ config, seed }) {
   return { origin, chosen: path.join(home, "chosen-folder") };
 }
 
-async function openBoard(board, viewport = { width: 1512, height: 982 }) {
+async function openBoard(board: FirstRunHomeBoard, viewport = { width: 1512, height: 982 }) {
   const context = await browser.createBrowserContext();
-  const page = await context.newPage();
+  const page = await context.newPage() as FirstRunHomePage;
   page.errors = [];
   page.on("pageerror", error => page.errors.push(error.message));
   await page.setViewport(viewport);
@@ -95,12 +95,12 @@ async function openBoard(board, viewport = { width: 1512, height: 982 }) {
   return { page, context };
 }
 
-function facts(page) {
+function facts(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
-    const visible = el => !!el && el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== "hidden";
+    const visible: (el: Element | null) => boolean = el => !!el && el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== "hidden";
     return {
       home: document.body.classList.contains("home"),
-      tabs: [...document.querySelectorAll("#tabbar .ptab:not(.draft)")].map(t => t.querySelector(".plabel").textContent),
+      tabs: [...document.querySelectorAll("#tabbar .ptab:not(.draft)")].map(t => t.querySelector(".plabel")!.textContent),
       draft: !!document.querySelector("#tabbar .ptab.draft"),
       picker: visible(document.getElementById("npstart")),
       background: getComputedStyle(document.body).backgroundColor,
@@ -215,10 +215,10 @@ test("a folder added on the home page becomes the one project tab and leaves hom
     // folder's path typed in its field, then Choose
     await page.click("#npstart");
     await page.waitForFunction(() => globalThis.FolderPicker?.isOpen() && document.querySelector(".fp-panel [data-f=path]"), { timeout: 15000 });
-    await page.evaluate(p => { const f = document.querySelector(".fp-panel [data-f=path]"); f.focus(); f.value = p; }, boards.fresh.chosen);
+    await page.evaluate(p => { const f = document.querySelector<HTMLInputElement>(".fp-panel [data-f=path]"); f!.focus(); f!.value = p; }, boards.fresh.chosen);
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.querySelector(".fp-panel .fp-loc .fp-nm")?.textContent === "chosen-folder" &&
-      !document.querySelector(".fp-panel .fp-go").disabled, { timeout: 15000 });
+      !document.querySelector<HTMLButtonElement>(".fp-panel .fp-go")!.disabled, { timeout: 15000 });
     await page.click(".fp-panel .fp-go");
     await page.waitForFunction(() => document.querySelectorAll("#tabbar .ptab").length === 1, { timeout: 15000 });
     await new Promise(resolve => setTimeout(resolve, 800));

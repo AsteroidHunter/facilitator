@@ -4,13 +4,13 @@
 // reload; a page's send with no click of the person's is refused; the page
 // still reaches no network; and a page that is not a widget is not heard. Its
 // own headless Chrome on a copy of the board on spare ports.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const SEED = { title: "widget browser fixture", items: [
@@ -30,16 +30,16 @@ const WIDGET = `<!doctype html><textarea id=field></textarea><button id=send>Sen
   send.addEventListener("click", go);
   field.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); } });
 </script>`;
-let board, browser, page, home;
+let board: BoardFixture, browser: import("puppeteer-core").Browser, page: import("puppeteer-core").Page, home: string;
 
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const agent = async (method, route, body) => {
+const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
+const agent = async (method: string, route: string, body?: string) => {
   const r = await fetch(board.origin + route, { method, body });
   return { status: r.status, body: await r.json().catch(() => null) };
 };
 // the page the box shows, in its holder (MagicBox.holderDoc), never the hidden
 // copy the board measures the page in
-async function shown(marker) {
+async function shown(marker: string) {
   for (let i = 0; i < 100; i++) {
     const el = await page.$("#magicbox iframe.mbframe");
     const holder = el && await el.contentFrame();
@@ -49,9 +49,9 @@ async function shown(marker) {
   }
   throw new Error("the box shows no page with " + marker);
 }
-async function open(id) {
+async function open(id: string) {
   await page.evaluate(card => select(card), id);
-  await page.waitForFunction(card => MB.id === card && document.getElementById("magicbox").classList.contains("on"), {}, id);
+  await page.waitForFunction(card => MB.id === card && document.getElementById("magicbox")!.classList.contains("on"), {}, id);
 }
 
 before(async () => {
@@ -78,7 +78,7 @@ test("a click and Enter in the page send; the agent's answer reaches the open pa
   await page.keyboard.type("Is this one still needed?");
   await page.keyboard.press("Enter");
   await frame.waitForFunction(() => document.body.dataset.sent === "yes", { timeout: 10000 });
-  const claim = (await agent("GET", "/wait?owner=facilitator&timeout=12")).body;
+  const claim: MagicWidgetBrowserClaim = (await agent("GET", "/wait?owner=facilitator&timeout=12")).body;
   assert.equal(claim.box, "w1");
   assert.deepEqual(claim.messages, []);
   assert.deepEqual(claim.widget_messages.map(({ ts, ...m }) => m),
@@ -87,9 +87,9 @@ test("a click and Enter in the page send; the agent's answer reaches the open pa
   await frame.evaluate(() => { window.stillHere = true; });
   const answer = await agent("POST", "/magic/answer?box=w1&about=t7", "Yes, still needed.");
   assert.equal(answer.body.released, true);
-  await frame.waitForFunction(() => document.getElementById("thread").textContent.includes("agent: Yes, still needed."), { timeout: 10000 });
+  await frame.waitForFunction(() => document.getElementById("thread")!.textContent.includes("agent: Yes, still needed."), { timeout: 10000 });
   assert.equal(await frame.evaluate(() => window.stillHere), true, "the page was loaded again");
-  const card = (await (await fetch(board.origin + "/state")).json()).boxes.find(b => b.id === "w1");
+  const card = (await (await fetch(board.origin + "/state")).json() as BoardState).boxes.find(b => b.id === "w1")!;
   assert.deepEqual(card.pendingTexts, []);
   assert.equal(card.replies, 0, "the answer landed on the card");
 });
@@ -106,7 +106,7 @@ test("a page's send with no click of the person's is refused, and the page reach
   const at = await page.$eval("#magicbox", e => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
   await page.mouse.move(at.x, at.y);
   const frame = await shown("#out");
-  await frame.waitForFunction(() => document.getElementById("out").textContent !== "waiting", { timeout: 15000 });
+  await frame.waitForFunction(() => document.getElementById("out")!.textContent !== "waiting", { timeout: 15000 });
   assert.deepEqual(await frame.$eval("#out", e => [e.textContent, e.dataset.net]), ["-32001", "blocked"]);
   assert.equal((await agent("GET", "/wait?owner=facilitator&timeout=4")).body.idle, true);
 });
@@ -133,9 +133,9 @@ test("keys typed on the card with the pointer resting on the box let no page sen
   assert.equal((await agent("GET", "/wait?owner=facilitator&timeout=4")).body.idle, true);
   // the timer has stopped; a click on the page's own button sends
   await frame.click("#ok");
-  await frame.waitForFunction(() => document.getElementById("out").dataset.ok, { timeout: 10000 });
+  await frame.waitForFunction(() => document.getElementById("out")!.dataset.ok, { timeout: 10000 });
   assert.equal(await frame.$eval("#out", e => e.dataset.ok), "sent");
-  const claim = (await agent("GET", "/wait?owner=facilitator&timeout=12")).body;
+  const claim: MagicWidgetBrowserClaim = (await agent("GET", "/wait?owner=facilitator&timeout=12")).body;
   assert.deepEqual(claim.widget_messages.map(m => m.text), ["yes"]);
   await agent("POST", `/ack?owner=facilitator&token=${claim.ack}`);
   assert.equal((await agent("POST", "/magic/answer?box=w4&about=t1", "Noted.")).body.released, true);
@@ -148,7 +148,7 @@ test("a page that is not a widget has no way to talk, and what it posts is not h
       params: { text: "from a plain page", about: "x" } }, "*"));
   </script>`);
   await pause(1500);
-  const asked = [];
+  const asked: string[] = [];
   page.on("request", r => { if (/\/magic\/(send|state|widget)/.test(r.url())) asked.push(r.url()); });
   await open("w3");
   const frame = await shown("#go");

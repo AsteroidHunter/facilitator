@@ -2,12 +2,12 @@
 // panel). The fixture serves the reshaped, bounded per-directory listing that
 // /navfiles now answers, plus /navfile and /navimg, from a synthetic tree, so the
 // page's real fileNavList/fileNavDrawList/open paths are exercised end to end.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const { createServer } = require("node:http");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { createServer }: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -19,7 +19,7 @@ const CHROME = process.env.CHROME_PATH ||
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
   "base64");
-const TREE = {
+const TREE: Record<string, any> = {
   "sample-internal": {
     "README.md": { text: "# Read me" },
     guides: {
@@ -41,7 +41,7 @@ const ROOTS_META = [
   { root: "sample-wiki", kind: "wiki", exists: true },
 ];
 
-function walk(root, rel) {
+function walk(root: string, rel: string) {
   let node = TREE[root];
   if (!node) return null;
   if (rel) for (const part of rel.split("/")) {
@@ -51,17 +51,17 @@ function walk(root, rel) {
   }
   return node;
 }
-function nodeType(n) { return (n && (n.text || n.binary || n.image)) ? "file" : "dir"; }
-function fileBytes(n) { return n.image || n.binary || Buffer.from(n.text || "", "utf8"); }
-function listing(kind, rel) {
+function nodeType(n: FileNavigatorRegressionsFile) { return (n && (n.text || n.binary || n.image)) ? "file" : "dir"; }
+function fileBytes(n: FileNavigatorRegressionsFile) { return n.image || n.binary || Buffer.from(n.text || "", "utf8"); }
+function listing(kind: string, rel: string) {
   const rootName = "sample-" + kind;
   const dir = walk(rootName, rel);
-  const out = { roots: ROOTS_META, kind, root: rootName, dir: rel, exists: !!dir, entries: [] };
+  const out: FileNavigatorRegressionsListing = { roots: ROOTS_META, kind, root: rootName, dir: rel, exists: !!dir, entries: [] };
   if (!dir) return out;
   const entries = Object.keys(dir).map(name => {
     const n = dir[name];
     const type = nodeType(n);
-    const e = { name, type, avail: true };
+    const e: FileNavigatorRegressionsEntry = { name, type, avail: true };
     if (type === "file") {
       e.ext = (name.split(".").pop() || "").toLowerCase();
       e.size = fileBytes(n).length;
@@ -69,18 +69,18 @@ function listing(kind, rel) {
     }
     return e;
   });
-  entries.sort((a, b) => (a.type !== "dir") - (b.type !== "dir") ||
+  entries.sort((a, b) => ((a.type !== "dir") as any) - ((b.type !== "dir") as any) ||
     a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   out.entries = entries;
   return out;
 }
 
-let browser, server, origin;
+let browser: import("puppeteer-core").Browser, server: LoopbackPortServer, origin: string;
 
 before(async () => {
   server = createServer(async (req, res) => {
-    const url = new URL(req.url, "http://127.0.0.1");
-    const send = (obj) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(obj)); };
+    const url = new URL(req.url!, "http://127.0.0.1");
+    const send = (obj: unknown) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(obj)); };
     if (url.pathname === "/" || url.pathname === "/index.html") {
       res.setHeader("content-type", "text/html; charset=utf-8");
       res.end(await readFile(path.join(ROOT, "index.html")));
@@ -113,8 +113,8 @@ before(async () => {
       res.statusCode = 404;
       res.end("not found");
     }
-  });
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  }) as LoopbackPortServer;
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   origin = `http://127.0.0.1:${server.address().port}`;
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true,
     args: ["--disable-background-networking", "--no-first-run"] });
@@ -150,7 +150,7 @@ async function navigator(lane = "pastureland", width = 340) {
     fileNavData = null; fileNavSig = "";
     await fileNavList();
     // the stage comes in on a short fade
-    const stage = document.getElementById("stage");
+    const stage = document.getElementById("stage")!;
     while (getComputedStyle(stage).visibility !== "visible")
       await new Promise(resolve => requestAnimationFrame(resolve));
   }, { selectedLane: lane, panelWidth: width });
@@ -158,9 +158,9 @@ async function navigator(lane = "pastureland", width = 340) {
   return page;
 }
 
-async function rows(page) {
+async function rows(page: import("puppeteer-core").Page) {
   return page.$$eval(".fnavrow", all => all.map(row => ({
-    name: row.querySelector(".fnavrowname").textContent,
+    name: row.querySelector(".fnavrowname")!.textContent,
     kind: row.classList.contains("folder") ? "folder" : "file",
     icon: !!row.querySelector(".fnavrowicon svg"),
     selected: row.classList.contains("selected"),
@@ -186,7 +186,7 @@ test("folder and file labels are plain black, not orange or grey", async () => {
       els.map(el => getComputedStyle(el).color));
     // --ink resolves to a near-black; assert none are the old orange/grey
     for (const c of colors) {
-      const [r, g, b] = c.match(/\d+/g).map(Number);
+      const [r, g, b] = c.match(/\d+/g)!.map(Number);
       assert.ok(r < 60 && g < 60 && b < 60, "label should be black, got " + c);
     }
   } finally { await page.close(); }
@@ -198,7 +198,7 @@ test("double click and Enter navigate folders, breadcrumbs, and files", async ()
     await page.$eval(".fnavrow.folder", row =>
       row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
     await page.waitForFunction(() => document.querySelector(".fnavcrumbs") &&
-      document.querySelector(".fnavcrumbs").textContent === "guides");
+      document.querySelector(".fnavcrumbs")!.textContent === "guides");
     assert.deepEqual((await rows(page)).map(row => row.name), ["deep/", "intro.md"]);
     await page.focus(".fnavrow.file");
     await page.keyboard.press("Enter");
@@ -217,12 +217,12 @@ test("an image opens in the preview, not the editor", async () => {
   const page = await navigator();
   try {
     await page.$$eval(".fnavrow.file", (els) => {
-      const img = els.find(e => e.querySelector(".fnavrowname").textContent === "diagram.png");
-      img.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      const img = els.find(e => e.querySelector(".fnavrowname")!.textContent === "diagram.png");
+      img!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     });
     await page.waitForSelector("#magic4.previewing");
     const src = await page.$eval(".fnavimg", el => el.getAttribute("src"));
-    assert.ok(src.startsWith("/navimg?"), "image should be served from /navimg");
+    assert.ok(src!.startsWith("/navimg?"), "image should be served from /navimg");
     assert.equal(await page.$("#magic4 .cm-editor"), null, "no editor for an image");
     await page.click(".fnavback");
     await page.waitForSelector(".fnavrow");
@@ -233,12 +233,12 @@ test("a non-text file shows a not-editable info card", async () => {
   const page = await navigator();
   try {
     await page.$$eval(".fnavrow.file", (els) => {
-      const bin = els.find(e => e.querySelector(".fnavrowname").textContent === "archive.bin");
-      bin.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      const bin = els.find(e => e.querySelector(".fnavrowname")!.textContent === "archive.bin");
+      bin!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     });
     await page.waitForSelector("#magic4.unopenable");
     const why = await page.$eval(".fnavunopenwhy", el => el.textContent);
-    assert.match(why, /not a text file/i);
+    assert.match(why!, /not a text file/i);
     assert.equal(await page.$("#magic4 .cm-editor"), null);
   } finally { await page.close(); }
 });
@@ -248,12 +248,12 @@ test("keeps directory state separate across roots", async () => {
   try {
     await page.$eval(".fnavrow.folder", row =>
       row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
-    await page.waitForFunction(() => document.querySelector(".fnavcrumbs").textContent === "guides");
+    await page.waitForFunction(() => document.querySelector(".fnavcrumbs")!.textContent === "guides");
     await page.click(".fnavtab:nth-child(2)");   // wiki
     await page.waitForFunction(() =>
       [...document.querySelectorAll(".fnavrowname")].some(n => n.textContent === "home.md"));
     assert.deepEqual((await rows(page)).map(row => row.name), ["reference/", "home.md"]);
     await page.click(".fnavtab:first-child");    // back to internal, still in guides
-    await page.waitForFunction(() => document.querySelector(".fnavcrumbs").textContent === "guides");
+    await page.waitForFunction(() => document.querySelector(".fnavcrumbs")!.textContent === "guides");
   } finally { await page.close(); }
 });

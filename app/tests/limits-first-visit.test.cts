@@ -4,12 +4,12 @@
 // reads a claude-limits.json. A first press of the house with no reload, a press
 // again after a project tab, and a load straight onto home each show every row,
 // on the board and on the phone. Every number is invented.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const { launch } = require("./resp-harness.cts");
-const { installCodex, codexReply, windowOf } = require("./limits-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
+const { installCodex, codexReply, windowOf }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;
 const MAC = { width: 1512, height: 982 };
@@ -33,16 +33,16 @@ async function coldBoard() {
   return fx;
 }
 
-const rowsShown = page => page.evaluate(() => {
+const rowsShown: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.evaluate(() => {
   const box = document.getElementById("homelimits");
   if (!box || box.hidden || getComputedStyle(box).display === "none") return [];
   return [...box.querySelectorAll(".lm-row")].map(row =>
-    row.querySelector(".lm-name").textContent + " " + row.querySelector(".lm-pct").textContent);
+    row.querySelector(".lm-name")!.textContent + " " + row.querySelector(".lm-pct")!.textContent);
 });
 
-async function untilRows(page, where) {
+async function untilRows(page: import("puppeteer-core").Page, where: string) {
   const from = Date.now();
-  let rows = [];
+  let rows: string[] = [];
   while (Date.now() - from < 15000) {
     rows = await rowsShown(page);
     if (rows.length === ROWS.length) break;
@@ -53,16 +53,16 @@ async function untilRows(page, where) {
 
 // the phone's house and its projects are rows of the list the capsule in its
 // row of buttons opens: a tap on the capsule, then on the row
-async function viaList(page, row) {
+async function viaList(page: import("puppeteer-core").Page, row: string) {
   await page.tap("#projbtn");
   await page.waitForFunction(() => document.body.classList.contains("projopen"), { timeout: 3000 });
   await new Promise(r => setTimeout(r, 300));
   await page.tap(row);
 }
-const press = (page, touch) => touch ? viaList(page, "#homeico") : page.click("#homeico", { delay: 10 });
-const pressTab = (page, touch) => touch ? viaList(page, "#projlist .projrow") : page.click("#tabbar .ptab", { delay: 10 });
+const press = (page: import("puppeteer-core").Page, touch: boolean) => touch ? viaList(page, "#homeico") : page.click("#homeico", { delay: 10 });
+const pressTab = (page: import("puppeteer-core").Page, touch: boolean) => touch ? viaList(page, "#projlist .projrow") : page.click("#tabbar .ptab", { delay: 10 });
 
-async function openOn(fx, kind) {
+async function openOn(fx: RespHarness, kind: string) {
   const { context, page } = await fx.openBoard(null, MAC);
   if (kind === "phone") {
     await page.setViewport(PHONE);

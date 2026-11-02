@@ -4,17 +4,17 @@
 // keys is not changed. The keys are the board's settings (settings.json): each
 // case starts them empty, and a browser's old keys reach the board through the
 // one-time copy its first load makes.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } = require("node:fs/promises");
-const { existsSync } = require("node:fs");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { existsSync }: typeof import("node:fs") = require("node:fs");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -27,9 +27,9 @@ const HIDDEN_BY_HAND = {
   "size.facilitator.magic4": JSON.stringify({ w: 380.16, h: 403.2 }),
   "hide.pastureland.magic4": "1",
 };
-let fixtureDir, origin, child, browser;
+let fixtureDir: string, origin: string, child: BoardServerProcess, browser: import("puppeteer-core").Browser;
 
-async function mkfile(file, text){
+async function mkfile(file: string, text: string){
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, text);
 }
@@ -45,7 +45,7 @@ async function clearBoardSettings(){
     await new Promise(resolve => setTimeout(resolve, 60));
   }
 }
-async function openBoard(storage){
+async function openBoard(storage?: Record<string, string>){
   await clearBoardSettings();
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
@@ -60,25 +60,25 @@ async function openBoard(storage){
   await ready(page);
   return { context, page };
 }
-async function ready(page){
+async function ready(page: import("puppeteer-core").Page){
   await page.waitForFunction(() => document.body.classList.contains("layout-ready") && lastState);
-  await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")).visibility === "visible");
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
   await page.waitForFunction(() => lastState.navigatorLanes && lastState.navigatorLanes.length === 3);
   await new Promise(resolve => setTimeout(resolve, 500));
 }
-async function reload(page){
+async function reload(page: import("puppeteer-core").Page){
   // every setting the page wrote reaches the board before it goes
   await page.waitForFunction(() => !globalThis.boardSettings || !boardSettings.busy);
   await page.reload({ waitUntil: "domcontentloaded" });
   await ready(page);
 }
-async function selectProject(page, id){
+async function selectProject(page: import("puppeteer-core").Page, id: string){
   await page.waitForSelector(`#tabbar .ptab[data-owner="${id}"]`);
   await page.click(`#tabbar .ptab[data-owner="${id}"]`);
   await page.waitForFunction(owner => activeOwner === owner, {}, id);
   await new Promise(resolve => setTimeout(resolve, 600));
 }
-async function navigator(page){
+async function navigator(page: import("puppeteer-core").Page){
   return page.evaluate(() => {
     const el = document.getElementById("magic4");
     if (!el) return null;
@@ -91,14 +91,14 @@ async function navigator(page){
   });
 }
 // what the page reads for a key: the board's settings, which the board holds too
-async function stored(page, key){
+async function stored(page: import("puppeteer-core").Page, key: string){
   const seen = await page.evaluate(k => settingsStore.getItem(k), key);
   await page.waitForFunction(() => !globalThis.boardSettings || !boardSettings.busy);
   const { values } = await (await fetch(origin + "/settings")).json();
   assert.equal(values[key] ?? null, seen, `the board and the page disagree about ${key}`);
   return seen;
 }
-async function shot(page, name){
+async function shot(page: import("puppeteer-core").Page, name: string){
   await page.screenshot({ path: path.join(SHOTS, name + ".png") });
 }
 
@@ -189,10 +189,10 @@ test("a navigator put away on the board's own tab comes back once, where it was"
     await page.waitForSelector('.rkill[data-region="magic4"]', { visible: true });
     await page.click('.rkill[data-region="magic4"]');
     await new Promise(resolve => setTimeout(resolve, 400));
-    assert.equal((await navigator(page)).off, true);
+    assert.equal((await navigator(page))!.off, true);
     assert.equal(await stored(page, "hide.facilitator.magic4"), "1");
     await reload(page);
-    assert.equal((await navigator(page)).off, true, "stays hidden after a reload");
+    assert.equal((await navigator(page))!.off, true, "stays hidden after a reload");
     assert.equal(await stored(page, "hide.facilitator.magic4"), "1");
     assert.equal(await stored(page, FLAG), "1");
     await shot(page, "hidden-again-after-reload");

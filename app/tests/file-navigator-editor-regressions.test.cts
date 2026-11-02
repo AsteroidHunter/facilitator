@@ -1,9 +1,9 @@
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const { createServer } = require("node:http");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { createServer }: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
 
 const ROOT = process.env.FACILITATOR_TEST_ROOT
   ? path.resolve(process.env.FACILITATOR_TEST_ROOT)
@@ -11,14 +11,14 @@ const ROOT = process.env.FACILITATOR_TEST_ROOT
 const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
-let browser;
-let server;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let server: LoopbackPortServer;
+let origin: string;
 
 before(async () => {
   server = createServer(async (req, res) => {
     try {
-      const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+      const pathname = new URL(req.url!, "http://127.0.0.1").pathname;
       if (pathname === "/" || pathname === "/index.html") {
         res.setHeader("content-type", "text/html; charset=utf-8");
         res.end(await readFile(path.join(ROOT, "index.html")));
@@ -67,8 +67,8 @@ before(async () => {
       res.statusCode = 500;
       res.end(String(error));
     }
-  });
-  await new Promise((resolve, reject) => {
+  }) as LoopbackPortServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -85,7 +85,7 @@ after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
 });
 
-async function mountedEditor(source, height = 520) {
+async function mountedEditor(source: string, height = 520) {
   const page = await browser.newPage();
   // the board shrinks its stage to fit a window smaller than 1440 by 900, and
   // these checks read the marker's own pixels against the screen's, so the
@@ -116,7 +116,7 @@ async function mountedEditor(source, height = 520) {
     host.classList.add("editing");
     await document.fonts.ready;
     // the stage comes in on a short fade, and a box in it takes no focus before it is in
-    const stage = document.getElementById("stage");
+    const stage = document.getElementById("stage")!;
     while (getComputedStyle(stage).visibility !== "visible")
       await new Promise(resolve => requestAnimationFrame(resolve));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -124,11 +124,11 @@ async function mountedEditor(source, height = 520) {
   return page;
 }
 
-async function caretState(page) {
+async function caretState(page: import("puppeteer-core").Page) {
   await page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))));
   return page.evaluate(() => {
-    const rect = value => value && ({
+    const rect: (value: FileNavigatorEditorRectIn | null) => FileNavigatorEditorRect | null = value => value && ({
       left: value.left, top: value.top, right: value.right, bottom: value.bottom,
       width: value.width ?? value.right - value.left,
       height: value.height ?? value.bottom - value.top,
@@ -159,8 +159,8 @@ async function caretState(page) {
         if (visible.length === 1) nextRange = visible[0];
       } catch (error) {}
     }
-    const caret = document.getElementById("fatcaret");
-    const lift = document.getElementById("fatcaretlift");
+    const caret = document.getElementById("fatcaret")!;
+    const lift = document.getElementById("fatcaretlift")!;
     return {
       pos,
       assoc: selection.assoc,
@@ -171,9 +171,9 @@ async function caretState(page) {
       nextRange,
       minus: rect(fileNavView.coordsAtPos(pos, -1)),
       plus: rect(fileNavView.coordsAtPos(pos, 1)),
-      caret: rect(caret.getBoundingClientRect()),
-      lift: rect(lift.getBoundingClientRect()),
-      line: rect(document.querySelector("#magic4 .cm-activeLine").getBoundingClientRect()),
+      caret: rect(caret.getBoundingClientRect())!,
+      lift: rect(lift.getBoundingClientRect())!,
+      line: rect(document.querySelector("#magic4 .cm-activeLine")!.getBoundingClientRect())!,
       on: caret.classList.contains("on"),
       liftOn: lift.classList.contains("on"),
       formatting: Array.from(document.querySelectorAll(
@@ -193,11 +193,11 @@ async function caretState(page) {
   });
 }
 
-async function listLayoutState(page, textStart, markerIndex = 0) {
+async function listLayoutState(page: import("puppeteer-core").Page, textStart: number, markerIndex = 0) {
   await page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))));
   return page.evaluate(({ position, index }) => {
-    const rect = value => value && ({
+    const rect: (value: FileNavigatorEditorRectIn | null) => FileNavigatorEditorRect | null = value => value && ({
       left: value.left, top: value.top, right: value.right, bottom: value.bottom,
       width: value.width ?? value.right - value.left,
       height: value.height ?? value.bottom - value.top,
@@ -221,22 +221,22 @@ async function listLayoutState(page, textStart, markerIndex = 0) {
     } else {
       ink = rawRect;
     }
-    const line = mark.closest(".cm-line").getBoundingClientRect();
+    const line = mark.closest(".cm-line")!.getBoundingClientRect();
     return {
-      marker: rect(marker),
+      marker: rect(marker)!,
       raw: rawRect,
       gapBox: rect(gapBox && gapBox.getBoundingClientRect()),
       ink,
       text: rect(text),
-      gap: text.left - ink.right,
+      gap: text.left - ink!.right,
       sourceGap: rawRect ? text.left - rawRect.right : null,
-      line: rect(line),
+      line: rect(line)!,
       contentHeight: fileNavView.contentHeight,
     };
   }, { position: textStart, index: markerIndex });
 }
 
-async function setCursor(page, pos) {
+async function setCursor(page: import("puppeteer-core").Page, pos: number) {
   await page.evaluate(position => {
     fileNavView.focus();
     fileNavView.dispatch({ selection: { anchor: position } });
@@ -244,7 +244,7 @@ async function setCursor(page, pos) {
   return caretState(page);
 }
 
-async function setCursorAssoc(page, pos, assoc) {
+async function setCursorAssoc(page: import("puppeteer-core").Page, pos: number, assoc: number) {
   await page.evaluate(({ position, association }) => {
     fileNavView.focus();
     const Selection = fileNavView.state.selection.constructor;
@@ -256,7 +256,7 @@ async function setCursorAssoc(page, pos, assoc) {
   return caretState(page);
 }
 
-async function arrowStates(page, start, key, count) {
+async function arrowStates(page: import("puppeteer-core").Page, start: number, key: import("puppeteer-core").KeyInput, count: number) {
   const states = [await setCursor(page, start)];
   for (let i = 0; i < count; i++) {
     await page.keyboard.press(key);
@@ -265,7 +265,7 @@ async function arrowStates(page, start, key, count) {
   return states;
 }
 
-async function focusGeometry(source, needle) {
+async function focusGeometry(source: string, needle: string) {
   const page = await mountedEditor(source);
   try {
     return await page.evaluate(async sought => {
@@ -377,12 +377,12 @@ test("the file editor and the formatted composer share one copy of the editor", 
 test("blocks under a finished drag selection come back as source", async () => {
   const source = "---\ntitle: Drag test\nstatus: draft\n---\n\n# Heading\n\n" +
     "The paragraph under it has words to drag from.\n\nSecond paragraph.\n";
-  const drag = async (page, fromNeedle, toNeedle) => {
+  const drag = async (page: import("puppeteer-core").Page, fromNeedle: string, toNeedle: string) => {
     const points = await page.evaluate(({ fromNeedle, toNeedle }) => {
       const text = fileNavView.state.sliceDoc();
       fileNavView.focus();
       fileNavView.dispatch({ selection: { anchor: text.indexOf("Second") } });
-      const at = needle => {
+      const at: (needle: string) => { x: number; y: number } = needle => {
         const r = fileNavView.coordsAtPos(text.indexOf(needle) + 3, 1);
         return { x: r.left + 1, y: (r.top + r.bottom) / 2 };
       };
@@ -416,7 +416,7 @@ test("blocks under a finished drag selection come back as source", async () => {
       const hash = text.indexOf("# Heading") + 1;
       const space = fileNavView.coordsAtPos(hash, 1), word = fileNavView.coordsAtPos(hash + 1, 1);
       const mark = [...document.querySelectorAll("#magic4 .cm-line")]
-        .find(line => line.textContent.includes("Heading")).querySelector(".cm-formatting-block");
+        .find(line => line.textContent.includes("Heading"))!.querySelector(".cm-formatting-block");
       return { space: word.left - space.left, hash: mark ? mark.getBoundingClientRect().width : 0 };
     });
     assert.ok(heading.hash > 1, "the fixture no longer brings the hash back under the selection");
@@ -491,7 +491,7 @@ test("a click on save leaves the keys in the file", async () => {
     await setCursor(page, 5);
     await page.keyboard.type(" one");
     const save = await page.evaluate(() => {
-      const r = document.querySelector("#magic4 .fnavsave").getBoundingClientRect();
+      const r = document.querySelector("#magic4 .fnavsave")!.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2, dirty: fileNavHost().classList.contains("dirty") };
     });
     assert.equal(save.dirty, true, "typing did not stand the save control up");
@@ -545,11 +545,11 @@ test("block caret uses CodeMirror coordinates at a bullet gap", async () => {
       await new Promise(resolve => setTimeout(resolve, 350));
       const zeroSize = fileNavView.coordsAtPos(1);
       const expected = fileNavView.coordsAtPos(1, -1);
-      const caret = document.getElementById("fatcaret");
+      const caret = document.getElementById("fatcaret")!;
       const drawn = caret.getBoundingClientRect();
       const clip = fileNavView.scrollDOM.getBoundingClientRect();
-      const native = getSelection().rangeCount
-        ? getSelection().getRangeAt(0).getBoundingClientRect()
+      const native = getSelection()!.rangeCount
+        ? getSelection()!.getRangeAt(0).getBoundingClientRect()
         : null;
       return {
         on: caret.classList.contains("on"),
@@ -592,11 +592,11 @@ test("ordered marker traversal draws both sides of its source space", async () =
     assert.deepEqual(forward.slice(1, 4).map(state => [state.before, state.after]), [
       ["1", "."], [".", " "], [" ", "S"],
     ]);
-    assert.equal(forward[3].minus.height, 0,
+    assert.equal(forward[3].minus!.height, 0,
       "the fixture no longer crosses the zero-size marker gap");
-    assert.ok(Math.abs(forward[2].caret.left - forward[2].minus.left) < 1.5,
+    assert.ok(Math.abs(forward[2].caret.left - forward[2].minus!.left) < 1.5,
       "the caret before the source space left the ordered marker");
-    assert.ok(Math.abs(forward[3].caret.left - forward[3].plus.left) < 1.5,
+    assert.ok(Math.abs(forward[3].caret.left - forward[3].plus!.left) < 1.5,
       "the caret after the source space did not reach the item text");
     assert.ok(forward[3].caret.left - forward[2].caret.left > 4,
       "one ArrowRight left both sides of the source space on the same pixel");
@@ -641,7 +641,7 @@ test("bullet and ordered marker gaps traverse in either direction", async () => 
       const forward = await arrowStates(page, fixture.markerEnd, "ArrowRight", 1);
       assert.equal(forward[1].pos, fixture.textStart, `${fixture.name} skipped a source position`);
       assert.ok(forward[1].on, `${fixture.name} hid the custom caret`);
-      assert.ok(Math.abs(forward[1].caret.left - forward[1].plus.left) < 1.5,
+      assert.ok(Math.abs(forward[1].caret.left - forward[1].plus!.left) < 1.5,
         `${fixture.name} did not reach the item text after its source space`);
       assert.ok(forward[1].caret.left - forward[0].caret.left > 4,
         `${fixture.name} left both space boundaries on the same pixel`);
@@ -668,7 +668,7 @@ test("list typing keeps one baseline and production marker air", async () => {
       await page.keyboard.type(character);
       typed.push(await caretState(page));
     }
-    assert.equal(typed.at(-1).source, "- Some");
+    assert.equal(typed.at(-1)!.source, "- Some");
     for (const state of typed) {
       assert.ok(Math.abs(state.line.top - typed[0].line.top) < 0.25,
         `typing ${JSON.stringify(state.source)} moved the list row vertically`);
@@ -681,7 +681,7 @@ test("list typing keeps one baseline and production marker air", async () => {
     }
 
     const right = await arrowStates(page, 0, "ArrowRight", 6);
-    const left = [right.at(-1)];
+    const left = [right.at(-1)!];
     for (let i = 0; i < 6; i++) {
       await page.keyboard.press("ArrowLeft");
       left.push(await caretState(page));
@@ -696,8 +696,8 @@ test("list typing keeps one baseline and production marker air", async () => {
     }
 
     const layout = await listLayoutState(page, 2);
-    assert.ok(Math.abs(layout.gap - 7) < 0.75,
-      `bullet ink left ${layout.gap.toFixed(2)}px before text instead of 7px`);
+    assert.ok(Math.abs(layout!.gap - 7) < 0.75,
+      `bullet ink left ${layout!.gap.toFixed(2)}px before text instead of 7px`);
   } finally {
     await page.close();
   }
@@ -733,7 +733,7 @@ test("list typing keeps one baseline and production marker air", async () => {
     const fixturePage = await mountedEditor(fixture.source);
     try {
       if (fixture.width) await fixturePage.evaluate(width => {
-        document.getElementById("magic4").style.width = width + "px";
+        document.getElementById("magic4")!.style.width = width + "px";
         fileNavView.requestMeasure();
       }, fixture.width);
       const states = await arrowStates(
@@ -782,7 +782,7 @@ test("list syntax stays on the exact body-font baseline", async () => {
         `${fixture.name} position ${state.pos} changed its visual row`);
       }
 
-      const backward = [forward.at(-1)];
+      const backward = [forward.at(-1)!];
       for (let pos = fixture.source.length; pos > lineStart; pos--) {
         await page.keyboard.press("ArrowLeft");
         backward.push(await caretState(page));
@@ -809,11 +809,11 @@ test("list marker source, paint, separator, and clicks share one slot", async ()
       await setCursor(page, 2);
       const layout = await listLayoutState(page, 2);
       assert.ok(layout && layout.raw, `${marker} has no measurable source marker`);
-      assert.ok(Math.abs(layout.raw.right - layout.ink.right) <= 0.75,
-        `${marker} source ends ${Math.abs(layout.raw.right - layout.ink.right).toFixed(2)}px ` +
+      assert.ok(Math.abs(layout.raw.right - layout.ink!.right) <= 0.75,
+        `${marker} source ends ${Math.abs(layout.raw.right - layout.ink!.right).toFixed(2)}px ` +
         "from its painted dot");
-      assert.ok(Math.abs(layout.sourceGap - 7) <= 0.75,
-        `${marker} source leaves ${layout.sourceGap.toFixed(2)}px before text`);
+      assert.ok(Math.abs(layout.sourceGap! - 7) <= 0.75,
+        `${marker} source leaves ${layout.sourceGap!.toFixed(2)}px before text`);
 
       const start = await setCursor(page, 0);
       const end = await setCursor(page, 1);
@@ -828,15 +828,15 @@ test("list marker source, paint, separator, and clicks share one slot", async ()
       assert.equal(clickedStart.pos, 0, `${marker} source-start click missed position 0`);
       assert.ok(Math.abs(clickedStart.caret.left - layout.raw.left) <= 1.5);
 
-      await page.mouse.click((layout.ink.left + layout.ink.right) / 2, y);
+      await page.mouse.click((layout.ink!.left + layout.ink!.right) / 2, y);
       const clickedInk = await caretState(page);
       assert.equal(clickedInk.pos, 1, `${marker} painted marker click missed its source end`);
       assert.ok(Math.abs(clickedInk.caret.left - layout.raw.right) <= 1.5);
 
-      await page.mouse.click(layout.text.left + 0.5, y);
+      await page.mouse.click(layout.text!.left + 0.5, y);
       const clickedText = await caretState(page);
       assert.equal(clickedText.pos, 2, `${marker} separator click missed the text edge`);
-      assert.ok(Math.abs(clickedText.caret.left - layout.text.left) <= 1.5);
+      assert.ok(Math.abs(clickedText.caret.left - layout.text!.left) <= 1.5);
     } finally {
       await page.close();
     }
@@ -847,15 +847,15 @@ test("list marker source, paint, separator, and clicks share one slot", async ()
   try {
     const short = await listLayoutState(mixedPage, mixedSource.indexOf("Short"), 0);
     const long = await listLayoutState(mixedPage, mixedSource.indexOf("Long"), 1);
-    assert.ok(Math.abs(short.marker.width - long.marker.width) <= 0.25,
+    assert.ok(Math.abs(short!.marker.width - long!.marker.width) <= 0.25,
       "ordered siblings stopped sharing their widest marker column");
-    for (const [name, layout] of [["1.", short], ["123.", long]]) {
-      assert.ok(Math.abs(layout.sourceGap - 7) <= 0.75,
-        `${name} leaves ${layout.sourceGap.toFixed(2)}px before text in a shared column`);
-      assert.ok(Math.abs(layout.raw.right - layout.text.left + 7) <= 0.75,
+    for (const [name, layout] of [["1.", short], ["123.", long]] satisfies [string, typeof short][]) {
+      assert.ok(Math.abs(layout!.sourceGap! - 7) <= 0.75,
+        `${name} leaves ${layout!.sourceGap!.toFixed(2)}px before text in a shared column`);
+      assert.ok(Math.abs(layout!.raw!.right - layout!.text!.left + 7) <= 0.75,
         `${name} source is not right-aligned before the separator`);
     }
-    assert.ok(Math.abs(short.raw.right - long.raw.right) <= 0.75,
+    assert.ok(Math.abs(short!.raw!.right - long!.raw!.right) <= 0.75,
       "ordered siblings do not end on one marker edge");
   } finally {
     await mixedPage.close();
@@ -865,8 +865,8 @@ test("list marker source, paint, separator, and clicks share one slot", async ()
   try {
     await setCursor(boldPage, 2);
     const layout = await listLayoutState(boldPage, 2);
-    assert.ok(Math.abs(layout.sourceGap - 8) <= 0.75,
-      `leading bold leaves ${layout.sourceGap.toFixed(2)}px instead of its 7px air + 1px reveal`);
+    assert.ok(Math.abs(layout!.sourceGap! - 8) <= 0.75,
+      `leading bold leaves ${layout!.sourceGap!.toFixed(2)}px instead of its 7px air + 1px reveal`);
   } finally {
     await boldPage.close();
   }
@@ -879,12 +879,12 @@ test("list marker source, paint, separator, and clicks share one slot", async ()
     const textStart = nestedSource.indexOf("Nested");
     await setCursor(nestedPage, textStart);
     const layout = await listLayoutState(nestedPage, textStart, 1);
-    assert.ok(Math.abs(layout.raw.right - layout.ink.right) <= 0.75);
-    assert.ok(Math.abs(layout.sourceGap - 7) <= 0.75);
+    assert.ok(Math.abs(layout!.raw!.right - layout!.ink!.right) <= 0.75);
+    assert.ok(Math.abs(layout!.sourceGap! - 7) <= 0.75);
     const indent = await arrowStates(
       nestedPage, lineStart, "ArrowRight", markerStart - lineStart);
-    assert.equal(indent.at(-1).pos, markerStart);
-    assert.ok(Math.abs(indent.at(-1).caret.left - layout.raw.left) <= 1.5,
+    assert.equal(indent.at(-1)!.pos, markerStart);
+    assert.ok(Math.abs(indent.at(-1)!.caret.left - layout!.raw!.left) <= 1.5,
       "nested indent endpoint does not reach the real marker start");
     for (let index = 1; index < indent.length; index++) {
       assert.ok(indent[index].caret.left > indent[index - 1].caret.left,
@@ -901,13 +901,13 @@ test("RTL list blocks cover only the selected next grapheme", async () => {
     for (const pos of [2, 3, 4, 5]) {
       const state = await setCursorAssoc(plain, pos, 1);
       assert.ok(state.nextRange, `plain RTL position ${pos} has no grapheme range`);
-      assert.ok(Math.abs(state.plus.left - state.nextRange.right) <= 1.5,
+      assert.ok(Math.abs(state.plus!.left - state.nextRange.right) <= 1.5,
         `plain RTL position ${pos} no longer has a right-edge logical start`);
       assert.ok(Math.abs(state.caret.left - state.nextRange.left) <= 1,
         `plain RTL position ${pos} starts outside its next grapheme`);
       assert.ok(Math.abs(state.caret.width - state.nextRange.width) <= 1,
         `plain RTL position ${pos} does not cover exactly one grapheme`);
-      assert.ok(Math.abs(state.caret.right - state.plus.left) <= 1.5,
+      assert.ok(Math.abs(state.caret.right - state.plus!.left) <= 1.5,
         `plain RTL position ${pos} lost its selected insertion edge`);
     }
   } finally {
@@ -929,9 +929,9 @@ test("RTL list blocks cover only the selected next grapheme", async () => {
       assert.ok(Math.abs(content.caret.left - content.nextRange.left) <= 1 &&
         Math.abs(content.caret.width - content.nextRange.width) <= 1,
       `${fixture.name} does not cover the selected RTL grapheme`);
-      assert.ok(Math.abs(content.caret.right - content.plus.left) <= 1.5,
+      assert.ok(Math.abs(content.caret.right - content.plus!.left) <= 1.5,
         `${fixture.name} lost the RTL grapheme's logical start edge`);
-      assert.ok(Math.abs(preceding.caret.left - preceding.minus.left) <= 0.25,
+      assert.ok(Math.abs(preceding.caret.left - preceding.minus!.left) <= 0.25,
         `${fixture.name} lost its distinct preceding affinity site`);
       assert.ok(preceding.caret.width <= 8,
         `${fixture.name} preceding site spans ${preceding.caret.width.toFixed(2)}px across bidi content`);
@@ -966,8 +966,8 @@ test("zero-size list whitespace keeps every editable cursor stop visible", async
       assert.ok(Math.abs(gaps[i].caret.top - gaps[0].caret.top) < 0.5,
         `separator stop ${gaps[i].pos} left its row`);
     }
-    assert.ok(Math.abs(gaps[0].caret.left - gaps[0].minus.left) < 1.5);
-    assert.ok(Math.abs(gaps[3].caret.left - gaps[3].plus.left) < 1.5);
+    assert.ok(Math.abs(gaps[0].caret.left - gaps[0].minus!.left) < 1.5);
+    assert.ok(Math.abs(gaps[3].caret.left - gaps[3].plus!.left) < 1.5);
     assert.equal(gaps[3].source, gapSource);
   } finally {
     await gapPage.close();
@@ -984,9 +984,9 @@ test("zero-size list whitespace keeps every editable cursor stop visible", async
       assert.deepEqual(right.map(state => state.pos),
         Array.from({ length: fixture.indent + 1 }, (_, i) => fixture.lineStart + i));
       const indentBox = await page.evaluate(() => {
-        const r = document.querySelector("#magic4 .md-li-ind").getBoundingClientRect();
+        const r = document.querySelector("#magic4 .md-li-ind")!.getBoundingClientRect();
         const marker = document.querySelectorAll("#magic4 .md-li-mark")[1];
-        const raw = marker.querySelector(".cm-formatting-block").getBoundingClientRect();
+        const raw = marker.querySelector(".cm-formatting-block")!.getBoundingClientRect();
         return { left: r.left, right: r.right, markerStart: raw.left };
       });
       assert.ok(Math.abs(right[0].caret.left - indentBox.left) < 1.5);
@@ -1072,7 +1072,7 @@ test("leading bold list syntax traverses every source position symmetrically", a
         `${fixture.name} left a strong delimiter collapsed inside the hanging indent`);
         assert.equal(state.on, true, `${fixture.name} hid the primary block cursor`);
         assert.equal(state.liftOn, true, `${fixture.name} hid the lifted block cursor`);
-        for (const edge of ["left", "top", "width", "height"])
+        for (const edge of ["left", "top", "width", "height"] as const)
           assert.ok(Math.abs(state.caret[edge] - state.lift[edge]) < 0.1,
             `${fixture.name} cursor layers disagree at ${state.pos}`);
         if (i) {
@@ -1101,7 +1101,7 @@ test("leading bold list syntax traverses every source position symmetrically", a
             `${fixture.name} delimiter interior ${pos} lost a full-height side`);
       }
 
-      const backward = [forward.at(-1)];
+      const backward = [forward.at(-1)!];
       for (let pos = fixture.source.length; pos > lineStart; pos--) {
         await page.keyboard.press("ArrowLeft");
         backward.push(await caretState(page));
@@ -1142,7 +1142,7 @@ test("shared inline delimiter seams have direction-independent block geometry", 
         await page.keyboard.press("ArrowRight");
         forward.push(await caretState(page));
       }
-      const backward = [forward.at(-1)];
+      const backward = [forward.at(-1)!];
       for (let pos = fixture.source.length; pos > 0; pos--) {
         await page.keyboard.press("ArrowLeft");
         backward.push(await caretState(page));
@@ -1154,7 +1154,7 @@ test("shared inline delimiter seams have direction-independent block geometry", 
       }
       for (const pos of new Set(seams)) {
         const right = forward[pos];
-        const left = reverseAt.get(pos);
+        const left = reverseAt.get(pos)!;
         assert.deepEqual(left.caret, right.caret,
           `${fixture.name} changes the block at syntax seam ${pos}`);
         assert.equal(left.source, fixture.source);
@@ -1181,19 +1181,19 @@ test("inline delimiter seams preserve horizontally separate bidi affinity", asyn
       await new Promise(resolve => setTimeout(resolve, 250));
       const before = await setCursorAssoc(page, contentStart, -1);
       const after = await setCursorAssoc(page, contentStart, 1);
-      const overlap = Math.min(before.minus.bottom, before.plus.bottom) -
-        Math.max(before.minus.top, before.plus.top);
-      assert.ok(overlap > Math.min(before.minus.height, before.plus.height) * 0.5,
+      const overlap = Math.min(before.minus!.bottom, before.plus!.bottom) -
+        Math.max(before.minus!.top, before.plus!.top);
+      assert.ok(overlap > Math.min(before.minus!.height, before.plus!.height) * 0.5,
         `${fixture.name} no longer exercises same-row bidi sites`);
-      assert.ok(Math.abs(before.plus.left - before.minus.left) > 2.5,
+      assert.ok(Math.abs(before.plus!.left - before.minus!.left) > 2.5,
         `${fixture.name} no longer exercises horizontally separate bidi sites`);
       assert.equal(before.assoc, -1);
       assert.equal(after.assoc, 1);
-      assert.equal(before.caret.left, before.minus.left,
+      assert.equal(before.caret.left, before.minus!.left,
         `${fixture.name} lost its -1 visual affinity`);
       assert.ok(after.nextRange &&
         Math.abs(after.caret.left - after.nextRange.left) <= 1 &&
-        Math.abs(after.caret.right - after.plus.left) <= 1.5,
+        Math.abs(after.caret.right - after.plus!.left) <= 1.5,
       `${fixture.name} lost its +1 visual affinity`);
       assert.notEqual(before.caret.left, after.caret.right,
         `${fixture.name} bidi sites were incorrectly merged`);
@@ -1211,7 +1211,7 @@ test("split-row delimiter seams retain wrap affinity and in-flow reveal", async 
     await setCursor(page, 0);
     await new Promise(resolve => setTimeout(resolve, 250));
     const fixture = await page.evaluate(async () => {
-      const host = document.getElementById("magic4");
+      const host = document.getElementById("magic4")!;
       host.style.width = "210px";
       fileNavView.requestMeasure();
       const settle = () => new Promise(resolve => setTimeout(resolve, 60));
@@ -1245,12 +1245,12 @@ test("split-row delimiter seams retain wrap affinity and in-flow reveal", async 
     assert.equal(backward.pos, fixture.seam);
     assert.equal(forward.assoc, -1);
     assert.equal(backward.assoc, 1);
-    const rowOverlap = Math.min(forward.minus.bottom, forward.plus.bottom) -
-      Math.max(forward.minus.top, forward.plus.top);
+    const rowOverlap = Math.min(forward.minus!.bottom, forward.plus!.bottom) -
+      Math.max(forward.minus!.top, forward.plus!.top);
     assert.ok(rowOverlap <= 0, "the fixture no longer has two wrapped caret rows");
-    assert.equal(forward.caret.left, forward.minus.left,
+    assert.equal(forward.caret.left, forward.minus!.left,
       "forward traversal lost the delimiter's preceding-row affinity");
-    assert.equal(backward.caret.left, backward.plus.left,
+    assert.equal(backward.caret.left, backward.plus!.left,
       "backward traversal lost the delimiter's following-row affinity");
     assert.notEqual(forward.caret.top, backward.caret.top,
       "a true wrapped boundary was incorrectly collapsed to one row");
@@ -1258,7 +1258,7 @@ test("split-row delimiter seams retain wrap affinity and in-flow reveal", async 
     const reveal = await page.evaluate(async () => {
       const settle = () => new Promise(resolve => setTimeout(resolve, 250));
       const source = fileNavView.state.sliceDoc();
-      const line = () => document.querySelector("#magic4 .cm-activeLine")
+      const line = () => document.querySelector("#magic4 .cm-activeLine")!
         .getBoundingClientRect().height;
       const shown = line();
       const suppress = document.createElement("style");
@@ -1332,7 +1332,7 @@ test("leading bold list delimiters remain ordinary editable source", async () =>
       const boldStart = fixture.source.indexOf("**");
       const firstLetter = boldStart + 2;
       const boldClose = fixture.source.indexOf("**", firstLetter);
-      const operations = [
+      const operations: { pos: number; key: import("puppeteer-core").KeyInput; removed: number }[] = [
         { pos: boldStart, key: "Delete", removed: boldStart },
         { pos: boldStart + 1, key: "Backspace", removed: boldStart },
         { pos: firstLetter, key: "Backspace", removed: firstLetter - 1 },

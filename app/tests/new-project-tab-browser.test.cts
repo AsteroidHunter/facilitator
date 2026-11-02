@@ -7,15 +7,15 @@
 // logo equals the air below the button at three window sizes, with a short
 // project list and a long one, and after the window is resized with the tab
 // still open. The long list scrolls inside its box and never moves the stack.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -23,21 +23,21 @@ const CHROME = process.env.CHROME_PATH ||
 const SIZES = [[1512, 982], [1280, 800], [1920, 1080]];
 const LONG_LIST = 26;
 
-let browser;
-let child;
-let fixtureDir;
-let home;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: BoardServerProcess;
+let fixtureDir: string;
+let home: string;
+let origin: string;
 
 const settle = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function post(route, body) {
+async function post(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   assert.equal(response.status, 200, `${route} answered ${response.status}`);
   return response.json();
 }
 
-async function addProject(name) {
+async function addProject(name: string) {
   const folder = path.join(home, name);
   await mkdir(folder, { recursive: true });
   return (await post("/project?name=" + encodeURIComponent(name), folder)).id;
@@ -109,10 +109,10 @@ after(async () => {
 });
 
 // a desktop board at one window size, with the new tab not yet open
-async function openBoard(width, height) {
+async function openBoard(width: number, height: number) {
   const context = await browser.createBrowserContext();
-  const page = await context.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await context.newPage();
+  const problems: string[] = [];
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
   await page.setViewport({ width, height });
   await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
@@ -123,7 +123,7 @@ async function openBoard(width, height) {
 
 // press the plus and wait until the landing has finished its arrival, which
 // moves its three pieces by a few pixels while it runs
-async function pressPlus(page) {
+async function pressPlus(page: import("puppeteer-core").Page) {
   await page.click(".ptabplus");
   await page.waitForFunction(() =>
     document.body.classList.contains("choosing") &&
@@ -134,16 +134,16 @@ async function pressPlus(page) {
 }
 
 // where the stack stands in the frame, in css pixels
-const landing = page => page.evaluate(() => {
-  const box = selector => {
-    const r = document.querySelector(selector).getBoundingClientRect();
+const landing: (page: import("puppeteer-core").Page) => Promise<NewProjectTabLanding> = page => page.evaluate(() => {
+  const box: (selector: string) => NewProjectTabBox = selector => {
+    const r = document.querySelector(selector)!.getBoundingClientRect();
     return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width };
   };
   const frame = box("#appframe");
   const brand = box("#npbrand");
   const start = box("#npstart");
   const home = box("#nphome");
-  const rows = document.getElementById("nprows");
+  const rows = document.getElementById("nprows")!;
   return {
     above: brand.top - frame.top,
     below: frame.bottom - start.bottom,
@@ -155,7 +155,7 @@ const landing = page => page.evaluate(() => {
   };
 });
 
-function assertCentred(got, say) {
+function assertCentred(got: NewProjectTabLanding, say: string) {
   assert.ok(Math.abs(got.above - got.below) <= 1,
     `${say}: ${got.above.toFixed(2)}px above the logo and ${got.below.toFixed(2)}px below the button`);
   assert.ok(Math.abs(got.centreOff) <= 1, `${say}: the stack is ${got.centreOff.toFixed(2)}px off the middle sideways`);
@@ -165,7 +165,7 @@ function assertCentred(got, say) {
 test("the plus opens a tab labelled New Project, upright and bold", async () => {
   const { page, problems, context } = await openBoard(1512, 982);
   try {
-    const face = sel => page.$eval(sel, el => {
+    const face: (sel: string) => Promise<NewProjectTabFace> = sel => page.$eval(sel, el => {
       const c = getComputedStyle(el);
       return { text: el.textContent, style: c.fontStyle, weight: c.fontWeight, size: c.fontSize, color: c.color, family: c.fontFamily };
     });
@@ -224,8 +224,8 @@ test("only the stack takes the pointer, not the rest of the frame", async () => 
   try {
     await pressPlus(page);
     const hit = await page.evaluate(() => {
-      const frame = document.getElementById("appframe").getBoundingClientRect();
-      const start = document.getElementById("npstart").getBoundingClientRect();
+      const frame = document.getElementById("appframe")!.getBoundingClientRect();
+      const start = document.getElementById("npstart")!.getBoundingClientRect();
       const corner = document.elementFromPoint(frame.left + 24, frame.top + 24);
       const button = document.elementFromPoint((start.left + start.right) / 2, (start.top + start.bottom) / 2);
       return { corner: corner ? corner.id || corner.tagName : null, inLanding: !!corner?.closest("#newproj"), button: button?.id };
@@ -242,7 +242,7 @@ test("a long list scrolls inside its box and the stack stays centred", async () 
     "meadow", "nimbus", "orchard", "pinnacle", "quarry", "riverbend", "saffron", "tundra", "umber", "vesper",
     "willow", "xenon", "yarrow", "zephyr", "alpine", "basalt"].slice(0, LONG_LIST);
   for (const name of names) await addProject(name);
-  const all = (await (await fetch(origin + "/state")).json()).projects.map(p => p.id);
+  const all = (await (await fetch(origin + "/state")).json() as { projects: { id: string }[] }).projects.map(p => p.id);
   assert.equal(all.length, LONG_LIST + 2);
   // the bar keeps its first three tabs; the others are closed, which leaves their rows in the box
   const order = ["facilitator", ...all];
