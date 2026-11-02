@@ -2,17 +2,17 @@
 // fixture server: the tabs, the one card with thin margins, the drawer off the
 // left edge, the shared renderer, the composer, the close cross, the manifest
 // and the service worker. Screenshots land under /tmp/m362-shots.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
-const { saveNotes } = require("./saved-notes.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { saveNotes }: import("./saved-notes.cts").Api = require("./saved-notes.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -24,16 +24,16 @@ const PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
   "base64");
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
-let port;
-const uploaded = [];
+let browser: import("puppeteer-core").Browser;
+let child: PhoneServerTestsChild;
+let fixtureDir: string;
+let origin: string;
+let port: number;
+const uploaded: string[] = [];
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PhoneServerTestsBoundServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -42,25 +42,25 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title) {
+async function create(title: string): Promise<string> {
   const result = await api("/create?owner=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
 
-async function savedBox(id) {
-  const state = await (await fetch(origin + "/state")).json();
-  return state.boxes.find(box => box.id === id);
+async function savedBox(id: string) {
+  const state: BrowserFixtureBoardState = await (await fetch(origin + "/state")).json();
+  return state.boxes.find(box => box.id === id)!;
 }
 
-async function openPhone(route, prepare) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openPhone(route: string, prepare?: (page: BrowserFixturePage) => unknown) {
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;   // the sandbox has no web fonts
@@ -79,7 +79,7 @@ async function settle(ms = 250) {
 }
 
 // layout units are sixty-fourths of a pixel, and the flexible capsule takes up every neighbour's rounding
-function near(actual, expected, what) {
+function near(actual: number, expected: number, what: string) {
   assert.ok(Math.abs(actual - expected) < 0.1, `${what}: ${actual} is not ${expected}`);
 }
 
@@ -115,7 +115,7 @@ async function stopServer() {
 
 // notes a board saved on a card before /note was removed, which the board no
 // longer takes: it is stopped, they are written into its files, and it starts again
-async function savedNotes(id, texts) {
+async function savedNotes(id: string, texts: string[]) {
   await stopServer();
   saveNotes(dataOf(fixtureDir), id, texts);
   await startServer();
@@ -180,16 +180,16 @@ test("the card fills the phone from a thin top margin down to the row of buttons
   try {
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
     const shape = await page.evaluate(() => {
-      const pane = document.getElementById("pane").getBoundingClientRect();
-      const dock = document.getElementById("dock").getBoundingClientRect();
+      const pane = document.getElementById("pane")!.getBoundingClientRect();
+      const dock = document.getElementById("dock")!.getBoundingClientRect();
       return {
         projects: [...document.querySelectorAll("#projlist .projrow")].map(t => t.textContent),
         activeProject: document.querySelector("#projlist .projrow.on")?.dataset.owner,
-        capsule: document.getElementById("projname").textContent,
+        capsule: document.getElementById("projname")!.textContent,
         left: pane.left, top: pane.top,
         right: innerWidth - pane.right, bottom: innerHeight - pane.bottom,
         dock: { left: dock.left, right: innerWidth - dock.right, bottom: innerHeight - dock.bottom, height: dock.height },
-        buttons: [...document.querySelectorAll("#dock .dockbtn")].map(b => {
+        buttons: [...document.querySelectorAll("#dock .dockbtn")].map<[string, number, number, number, boolean]>(b => {
           const r = b.getBoundingClientRect();
           return [b.id, r.width, r.height, parseFloat(getComputedStyle(b).borderTopLeftRadius), b.classList.contains("qn-glass")];
         }),
@@ -221,7 +221,7 @@ test("the card fills the phone from a thin top margin down to the row of buttons
     near(shape.dock.height, 48 * rest, "the row is not 48 tall");
     // four glass buttons: a circle, the long capsule, a short one, a circle
     const capsule = shape.width - 2 * stepX - rest * (32 + 48 + 72 + 48 + 3 * 8);
-    const buttons = [["tikbtn", 48], ["projbtn", null], ["tikadd", 72], ["setbtn", 48]];
+    const buttons: [string, number | null][] = [["tikbtn", 48], ["projbtn", null], ["tikadd", 72], ["setbtn", 48]];
     assert.deepEqual(shape.buttons.map(b => b[0]), buttons.map(b => b[0]));
     shape.buttons.forEach(([id, width, height, radius, glass], i) => {
       near(width, buttons[i][1] === null ? capsule : buttons[i][1] * rest, `${id} width`);
@@ -233,8 +233,8 @@ test("the card fills the phone from a thin top margin down to the row of buttons
     assert.ok(shape.nothingElse, "nothing but the card, the row of buttons and the drawers");
 
     const prose = await page.evaluate(() => {
-      const box = document.querySelector("article.box.sel");
-      const reply = box.querySelector(".reply");
+      const box = document.querySelector("article.box.sel")!;
+      const reply = box.querySelector(".reply")!;
       const pend = box.querySelector(".sentwrap .answmsg");
       return {
         sharedRenderer: typeof window.CardMarkdown?.render === "function",
@@ -251,9 +251,9 @@ test("the card fills the phone from a thin top margin down to the row of buttons
         listItems: reply.querySelectorAll("li").length,
         pendIsCardmd: pend?.classList.contains("cardmd"),
         pendBold: box.querySelector(".sentwrap .answmsg b")?.textContent,
-        title: box.querySelector(".title").textContent,
+        title: box.querySelector(".title")!.textContent,
         replyFont: getComputedStyle(reply).fontSize,
-        titleFamily: getComputedStyle(box.querySelector(".title")).fontFamily,
+        titleFamily: getComputedStyle(box.querySelector(".title")!).fontFamily,
       };
     });
     assert.equal(prose.sharedRenderer, true);
@@ -273,7 +273,7 @@ test("the card fills the phone from a thin top margin down to the row of buttons
 
     // the sent panel stands cut to its preview, and a long one opens on a tap
     const sentPanel = await page.evaluate(() => {
-      const panel = document.querySelector("article.box.sel .sentwrap .answered");
+      const panel = document.querySelector<HTMLElement>("article.box.sel .sentwrap .answered")!;
       const shut = !panel.classList.contains("open");
       const long = panel.classList.contains("more");
       panel.click();
@@ -281,7 +281,7 @@ test("the card fills the phone from a thin top margin down to the row of buttons
     });
     await settle();
     const open = await page.evaluate(() =>
-      document.querySelector("article.box.sel .sentwrap .answered").classList.contains("open"));
+      document.querySelector("article.box.sel .sentwrap .answered")!.classList.contains("open"));
     assert.equal(sentPanel.shut, true, "the sent panel was not cut to its preview");
     assert.equal(open, sentPanel.long, "a long sent panel did not open on a tap, or a short one took one");
     await page.screenshot({ path: path.join(SHOTS, "test-phone-card-sent-open.png") });
@@ -294,7 +294,7 @@ test("the card fills the phone from a thin top margin down to the row of buttons
 test("a warm notification target survives stale state and switches projects when it arrives", async () => {
   const { page, problems } = await openPhone("/m");
   const stale = await (await fetch(origin + "/m/state")).json();
-  let heldRequest = null;
+  let heldRequest = null as import("puppeteer-core").HTTPRequest | null;
   try {
     await page.setRequestInterception(true);
     let armed = true;
@@ -345,13 +345,13 @@ test("a warm notification target survives stale state and switches projects when
 
 test("a full reading requested before create cannot erase the card being named", async () => {
   const { page, problems } = await openPhone("/m");
-  const stale = await (await fetch(origin + "/m/state")).json();
-  const standingTitle = stale.boxes.find(box => box.id === "0").title;
-  const held = [];
-  const stateQueries = [];
+  const stale: BrowserFixtureBoardState = await (await fetch(origin + "/m/state")).json();
+  const standingTitle = stale.boxes.find(box => box.id === "0")!.title;
+  const held: import("puppeteer-core").HTTPRequest[] = [];
+  const stateQueries: (string | null)[] = [];
   let stateRequests = 0;
   let intercepting = false;
-  const onRequest = request => {
+  const onRequest: (request: import("puppeteer-core").HTTPRequest) => void = request => {
     const url = new URL(request.url());
     if (url.pathname === "/m/state") stateQueries.push(url.searchParams.get("since"));
     if (url.pathname === "/m/state" && ++stateRequests <= 2) held.push(request);
@@ -375,10 +375,10 @@ test("a full reading requested before create cannot erase the card being named",
     const created = page.waitForResponse(response => new URL(response.url()).pathname === "/create");
     await page.evaluate(() => createCard());
     const result = await (await created).json();
-    await page.waitForFunction(id => document.querySelector(`#box-${id}.sel .title`)?.isContentEditable,
+    await page.waitForFunction(id => document.querySelector<HTMLElement>(`#box-${id}.sel .title`)?.isContentEditable,
       { timeout: 3000 }, result.id);
     await page.keyboard.type("Naming during delayed reading");
-    await held.shift().respond({ status: 200, contentType: "application/json", body: JSON.stringify(stale) });
+    await held.shift()!.respond({ status: 200, contentType: "application/json", body: JSON.stringify(stale) });
     const freshDeadline = Date.now() + 3000;
     while (held.length < 1 && Date.now() < freshDeadline) await settle(20);
     assert.equal(held.length, 1, "no fresh reading followed the stale one");
@@ -389,14 +389,14 @@ test("a full reading requested before create cannot erase the card being named",
       focused: document.activeElement === els[id]?.titleEl,
       title: els[id]?.titleEl.textContent || "",
       createOps: ops.filter(op => op.kind === "create").length,
-      drawerOpen: document.getElementById("tickets").classList.contains("open"),
+      drawerOpen: document.getElementById("tickets")!.classList.contains("open"),
     }), result.id), {
       present: true, selected: true, editing: true, focused: true,
       title: "Naming during delayed reading", createOps: 0, drawerOpen: false,
     });
     assert.equal(stateQueries[1], String(priorRev), "the create receipt was substituted for the last full-state revision");
 
-    await held.shift().continue();
+    await held.shift()!.continue();
     await page.waitForFunction(({ id, rev }) => createRevFloor === null && lastRev >= rev &&
       lastState?.boxes.some(box => box.id === id) &&
       lastState?.boxes.find(box => box.id === "0")?.title === "Changed while the old reading was held",
@@ -444,7 +444,7 @@ test("phone navigation waits for send confirmation, respects manual moves, and s
     const initial = await page.evaluate(() => {
       clearTimeout(pollTimer); pollTimer = null;
       const sample = lastState.boxes.find(box => box.owner === "facilitator");
-      const card = (id, title, ws, state, ball, agentTs, ts) => ({
+      const card = (id: string, title: string, ws: string, state: string, ball: string, agentTs: number, ts: number) => ({
         ...sample, id, title, ws, state, ball, agentTs, ts,
         done: false, parked: false, writing: false, bg: false, pending: 0,
         pendingTexts: [], pendingStamps: [], replies: 1, reply: title, replyFull: title,
@@ -586,23 +586,23 @@ test("a pull from the left edge brings in the card list with the desktop's three
   const { page, problems } = await openPhone("/m");
   try {
     await page.waitForSelector("article.box.sel", { timeout: 5000 });
-    assert.equal(await page.evaluate(() => document.getElementById("tickets").classList.contains("open")), false);
-    const restTop = await page.evaluate(() => document.getElementById("pane").getBoundingClientRect().top);
+    assert.equal(await page.evaluate(() => document.getElementById("tickets")!.classList.contains("open")), false);
+    const restTop = await page.evaluate(() => document.getElementById("pane")!.getBoundingClientRect().top);
     await page.touchscreen.touchStart(6, 500);
     for (let x = 30; x <= 300; x += 30) await page.touchscreen.touchMove(x, 500);
     await page.touchscreen.touchEnd();
     await settle(800);
     const drawer = await page.evaluate(() => {
-      const rect = document.getElementById("tickets").getBoundingClientRect();
-      const pane = document.getElementById("pane").getBoundingClientRect();
+      const rect = document.getElementById("tickets")!.getBoundingClientRect();
+      const pane = document.getElementById("pane")!.getBoundingClientRect();
       return {
-        open: document.getElementById("tickets").classList.contains("open"),
+        open: document.getElementById("tickets")!.classList.contains("open"),
         left: rect.left, right: rect.right, width: rect.width, paneLeft: pane.left, paneRight: pane.right,
         paneTop: pane.top, boxBottom: rect.bottom, height: innerHeight,
         labels: [...document.querySelectorAll("#tikhead .tvb")].map(b => b.textContent),
         // the sheet draws all three sections; the shown one is the doing pane
         rows: [...document.querySelectorAll('.tikpane[data-view="todo"] .trow')].map(r => ({
-          title: r.querySelector(".ttl").textContent, cls: r.className,
+          title: r.querySelector(".ttl")!.textContent, cls: r.className,
         })),
       };
     });
@@ -620,29 +620,29 @@ test("a pull from the left edge brings in the card list with the desktop's three
     assert.ok(titles.includes("Working on the phone"));
     assert.ok(!titles.includes("Parked on the phone") && !titles.includes("Done on the phone"), "doing shows parked or done cards");
     const workingRow = drawer.rows.find(r => r.title === "Working on the phone");
-    assert.match(workingRow.cls, /\bworking\b/, "a working card is not painted green");
+    assert.match(workingRow!.cls, /\bworking\b/, "a working card is not painted green");
     const colours = await page.evaluate(() => {
-      const bg = sel => getComputedStyle(document.querySelector(sel)).backgroundColor;
+      const bg: (sel: string) => string = sel => getComputedStyle(document.querySelector(sel)!).backgroundColor;
       return { working: bg("#tiklist .trow.working"), yours: bg("#tiklist .trow.yours") };
     });
     assert.equal(colours.working, "rgb(243, 255, 240)", "working green differs from the desktop's #F3FFF0");
     assert.equal(colours.yours, "rgb(255, 251, 235)", "yours yellow differs from the desktop's #FFFBEB");
     await page.screenshot({ path: path.join(SHOTS, "test-phone-drawer.png") });
 
-    await page.evaluate(() => document.getElementById("tv-deferred").click());
+    await page.evaluate(() => document.getElementById("tv-deferred")!.click());
     await settle();
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tikpane[data-view="deferred"] .trow .ttl')].map(t => t.textContent)),
       ["Parked on the phone"]);
-    await page.evaluate(() => document.getElementById("tv-done").click());
+    await page.evaluate(() => document.getElementById("tv-done")!.click());
     await settle();
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tikpane[data-view="done"] .trow .ttl')].map(t => t.textContent)),
       ["Done on the phone"]);
-    await page.evaluate(() => document.querySelector('.tikpane[data-view="done"] .trow').click());
+    await page.evaluate(() => document.querySelector<HTMLElement>('.tikpane[data-view="done"] .trow')!.click());
     await settle(300);
     const picked = await page.evaluate(() => ({
-      open: document.getElementById("tickets").classList.contains("open"),
-      title: document.querySelector("article.box.sel .title").textContent,
-      titleColour: getComputedStyle(document.querySelector("article.box.sel .title")).color,
+      open: document.getElementById("tickets")!.classList.contains("open"),
+      title: document.querySelector("article.box.sel .title")!.textContent,
+      titleColour: getComputedStyle(document.querySelector("article.box.sel .title")!).color,
     }));
     assert.equal(picked.open, true, "picking a card shut the list");
     assert.equal(picked.title, "Done on the phone");
@@ -656,7 +656,7 @@ test("a pull from the left edge brings in the card list with the desktop's three
 });
 
 test("the composer sends through /send, the plus attaches a picture, the cross closes through /close", async () => {
-  // a send moves on to the next card waiting on him, the way the board does, so
+  // a send moves on to the next card waiting on the reader, the way the board does, so
   // the seeded card is put out of the doing view and this card stays on screen
   // for the rest of the test. the move itself has its own test
   await api("/park?box=0&v=1");
@@ -665,29 +665,29 @@ test("the composer sends through /send, the plus attaches a picture, the cross c
   const { page, problems } = await openPhone(`/m?box=${id}`);
   try {
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").classList.contains("show")), false);
+    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .sendbtn")!.classList.contains("show")), false);
     await page.type("article.box.sel textarea", "A message typed on the phone");
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").classList.contains("show")), true,
+    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .sendbtn")!.classList.contains("show")), true,
       "the send square did not appear with the words");
     await page.screenshot({ path: path.join(SHOTS, "test-phone-typing.png") });
     const sent = page.waitForResponse(r => new URL(r.url()).pathname === "/send");
-    await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sendbtn")!.click());
     assert.equal((await sent).status(), 200);
     await settle(300);
     const saved = await savedBox(id);
     assert.equal(saved.pending, 1);
     assert.deepEqual(saved.pendingTexts, ["A message typed on the phone"]);
     const afterSend = await page.evaluate(() => ({
-      field: document.querySelector("article.box.sel textarea").value,
+      field: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
       rows: [...document.querySelectorAll("article.box.sel .sentwrap .answmsg")].map(r => r.textContent),
     }));
     assert.equal(afterSend.field, "");
     assert.deepEqual(afterSend.rows, ["A message typed on the phone"]);
 
-    const clip = await page.$("article.box.sel .clipfile");
-    const accept = await page.evaluate(() => document.querySelector("article.box.sel .clipfile").getAttribute("accept"));
+    const clip = await page.$("article.box.sel .clipfile") as import("puppeteer-core").ElementHandle<HTMLInputElement>;
+    const accept = await page.evaluate(() => document.querySelector("article.box.sel .clipfile")!.getAttribute("accept"));
     for (const ext of [".png", ".gif", ".mp4", ".mp3", ".pdf", ".doc", ".docx"])
-      assert.ok(accept.split(",").includes(ext), `picker is missing ${ext}`);
+      assert.ok(accept!.split(",").includes(ext), `picker is missing ${ext}`);
     const picture = path.join(fixtureDir, "phone-shot.png");
     await writeFile(picture, PIXEL_PNG);
     const upload = page.waitForResponse(r => new URL(r.url()).pathname === "/upload");
@@ -697,7 +697,7 @@ test("the composer sends through /send, the plus attaches a picture, the cross c
     await page.waitForFunction(id => els[id].trayItems[0]?.state === "done", { timeout: 3000 }, id);
     const url = await page.evaluate(id => els[id].trayItems[0].url, id);
     assert.match(url, /^\/uploads\/\d+-phone-shot\.png$/, "the picture did not land in the tray");
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "",
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "",
       "the picture's address was typed into the row");
     uploaded.push(path.basename(url));
     const served = await fetch(origin + url);
@@ -705,7 +705,7 @@ test("the composer sends through /send, the plus attaches a picture, the cross c
     assert.equal(served.headers.get("content-type"), "image/png");
 
     const closed = page.waitForResponse(r => new URL(r.url()).pathname === "/close");
-    await page.evaluate(() => document.querySelector("article.box.sel .xbtn").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .xbtn")!.click());
     assert.equal((await closed).status(), 200);
     const after = await savedBox(id);
     assert.equal(after.done, true, "the cross did not mark the card done");
@@ -731,8 +731,8 @@ test("history arrows ignore progress notes and appear when an older final reply 
     await page.waitForSelector(`#box-${id}.sel`);
     await page.waitForSelector("#loading", { hidden: true, timeout: 10000 });
     const visibility = () => page.evaluate(id => {
-      const box = document.getElementById("box-" + id);
-      const controls = box.querySelector(".histctl");
+      const box = document.getElementById("box-" + id)!;
+      const controls = box.querySelector(".histctl")!;
       const style = getComputedStyle(controls);
       return { marked: box.classList.contains("hashist"), visibility: style.visibility };
     }, id);
@@ -753,13 +753,13 @@ test("history arrows ignore progress notes and appear when an older final reply 
     }, { timeout: 6000 }, id);
     assert.deepEqual(await visibility(), { marked: true, visibility: "visible" },
       "the first genuine older reply did not expose the controls");
-    await page.evaluate(id => document.querySelector(`#box-${id} .histbtn.older`).click(), id);
+    await page.evaluate(id => document.querySelector<HTMLElement>(`#box-${id} .histbtn.older`)!.click(), id);
     await page.waitForFunction(id =>
       document.querySelector(`#box-${id} .reply`)?.textContent.trim() === "First final reply",
       { timeout: 5000 }, id);
     assert.equal(await page.$eval(`#box-${id} .histpos`, el => el.textContent), "1 of 2");
     if (shots) await page.screenshot({ path: path.join(shots, "older-final-reply.png") });
-    await page.evaluate(id => document.querySelector(`#box-${id} .histbtn.newer`).click(), id);
+    await page.evaluate(id => document.querySelector<HTMLElement>(`#box-${id} .histbtn.newer`)!.click(), id);
     await page.waitForFunction(id =>
       document.querySelector(`#box-${id} .reply`)?.textContent.trim() === "Second final reply",
       { timeout: 5000 }, id);
@@ -778,7 +778,7 @@ test("legacy phone history retries a failed read and refreshes for identical fin
       const realFetch = window.fetch;
       window.historyReads = [];
       window.fetch = async (...args) => {
-        const url = new URL(args[0], location.href);
+        const url = new URL(args[0] as string | URL, location.href);
         if (url.pathname === "/history") {
           historyReads.push(url.searchParams.get("box"));
           if (historyReads.length === 1) return new Response("{}", { status: 503 });
@@ -797,8 +797,8 @@ test("legacy phone history retries a failed read and refreshes for identical fin
     assert.equal(await page.evaluate(id => lastState.boxes.find(b => b.id === id).olderReplies, id), undefined);
     await api(`/reply?box=${id}`, "Same final reply");
     await page.waitForSelector(`#box-${id}.hashist`, { timeout: 6000 });
-    await page.evaluate(id => document.querySelector(`#box-${id} .histbtn.older`).click(), id);
-    await page.waitForFunction(id => document.querySelector(`#box-${id} .histpos`).textContent === "1 of 2",
+    await page.evaluate(id => document.querySelector<HTMLElement>(`#box-${id} .histbtn.older`)!.click(), id);
+    await page.waitForFunction(id => document.querySelector(`#box-${id} .histpos`)!.textContent === "1 of 2",
       { timeout: 5000 }, id);
     assert.equal(await page.$eval(`#box-${id} .reply`, el => el.textContent.trim()), "Same final reply");
     const reads = await page.evaluate(() => historyReads.slice());
@@ -822,30 +822,30 @@ test("the defer chip parks, the history steps back, the plus makes a card to nam
     // the tests before this one may have left it on done; this lane is put on
     // doing by name, which is where a park moves the screen on
     await page.evaluate(() => setTicketViewOf(activeOwner, "todo"));
-    await page.evaluate(() => document.querySelector("article.box.sel .histbtn.older").click());
-    await page.waitForFunction(() => document.querySelector("article.box.sel .histpos").textContent === "1 of 2", { timeout: 3000 });
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .histbtn.older")!.click());
+    await page.waitForFunction(() => document.querySelector("article.box.sel .histpos")!.textContent === "1 of 2", { timeout: 3000 });
     const older = await page.evaluate(() => ({
-      text: document.querySelector("article.box.sel .reply").textContent,
-      olderDisabled: document.querySelector("article.box.sel .histbtn.older").disabled,
-      dim: document.querySelector("article.box.sel").classList.contains("histview"),
+      text: document.querySelector("article.box.sel .reply")!.textContent,
+      olderDisabled: document.querySelector<HTMLButtonElement>("article.box.sel .histbtn.older")!.disabled,
+      dim: document.querySelector("article.box.sel")!.classList.contains("histview"),
     }));
     assert.equal(older.text, "First reply.");
     assert.equal(older.olderDisabled, true);
     assert.equal(older.dim, true);
     await page.screenshot({ path: path.join(SHOTS, "test-phone-history.png") });
-    await page.evaluate(() => document.querySelector("article.box.sel .histbtn.newer").click());
-    await page.waitForFunction(() => document.querySelector("article.box.sel .reply").textContent === "Second reply, the live one.", { timeout: 3000 });
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .histbtn.newer")!.click());
+    await page.waitForFunction(() => document.querySelector("article.box.sel .reply")!.textContent === "Second reply, the live one.", { timeout: 3000 });
 
     // the tapped card is painted parked on the tap itself, before the screen
     // moves on, so that is watched for rather than read afterwards
     await page.evaluate(cardId => {
-      const box = document.getElementById("box-" + cardId);
+      const box = document.getElementById("box-" + cardId)!;
       window.__paintedParked = false;
       new MutationObserver(() => { if (box.classList.contains("parked")) window.__paintedParked = true; })
         .observe(box, { attributes: true, attributeFilter: ["class"] });
     }, id);
     const parked = page.waitForResponse(r => new URL(r.url()).pathname === "/park");
-    await page.evaluate(() => document.querySelector("article.box.sel .arcbtn").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .arcbtn")!.click());
     assert.equal(new URL((await parked).url()).searchParams.get("v"), "1");
     // a card parked from doing leaves the screen for the doing card below it
     // (db32309), and the page takes down a card that is in neither order and is
@@ -856,26 +856,26 @@ test("the defer chip parks, the history steps back, the plus makes a card to nam
     assert.equal((await savedBox(id)).parked, true);
     await page.evaluate(cardId => select(cardId), id);
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 3000 });
-    assert.equal(await page.evaluate(cardId => document.getElementById("box-" + cardId).classList.contains("parked"), id), true,
+    assert.equal(await page.evaluate(cardId => document.getElementById("box-" + cardId)!.classList.contains("parked"), id), true,
       "a parked card was not built as parked");
-    assert.equal(await page.evaluate(cardId => getComputedStyle(document.querySelector(`#box-${cardId} .title`)).color, id),
+    assert.equal(await page.evaluate(cardId => getComputedStyle(document.querySelector(`#box-${cardId} .title`)!).color, id),
       "rgb(90, 100, 115)", "a parked card's title is not the desktop's later colour");
     // a deferred card's moon is switched off; the sun is what brings it back
-    assert.equal(await page.evaluate(cardId => document.querySelector(`#box-${cardId} .arcbtn`).getAttribute("aria-disabled"), id), "true");
+    assert.equal(await page.evaluate(cardId => document.querySelector(`#box-${cardId} .arcbtn`)!.getAttribute("aria-disabled"), id), "true");
     const unparked = page.waitForResponse(r => new URL(r.url()).pathname === "/park");
-    await page.evaluate(() => document.querySelector("article.box.sel .sunbtn").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sunbtn")!.click());
     assert.equal(new URL((await unparked).url()).searchParams.get("v"), "0");
 
     // the plus in the row of buttons, with the drawer shut
-    assert.equal(await page.evaluate(() => document.getElementById("tikadd").closest("#dock") !== null), true,
+    assert.equal(await page.evaluate(() => document.getElementById("tikadd")!.closest("#dock") !== null), true,
       "the new card's plus is not in the row of buttons");
     const created = page.waitForResponse(r => new URL(r.url()).pathname === "/create");
     await page.tap("#tikadd");
     const newId = (await (await created).json()).id;
-    await page.waitForFunction(cardId => document.querySelector(`#box-${cardId}.sel .title`)?.isContentEditable, { timeout: 3000 }, newId);
+    await page.waitForFunction(cardId => document.querySelector<HTMLElement>(`#box-${cardId}.sel .title`)?.isContentEditable, { timeout: 3000 }, newId);
     const naming = await page.evaluate(() => ({
-      drawerOpen: document.getElementById("tickets").classList.contains("open"),
-      placeholder: getComputedStyle(document.querySelector("article.box.sel .title"), "::before").content,
+      drawerOpen: document.getElementById("tickets")!.classList.contains("open"),
+      placeholder: getComputedStyle(document.querySelector("article.box.sel .title")!, "::before").content,
     }));
     assert.equal(naming.drawerOpen, false);
     assert.equal(naming.placeholder, '"Card Name"');
@@ -892,7 +892,7 @@ test("the defer chip parks, the history steps back, the plus makes a card to nam
 test("the manifest, icons and service worker are served and the worker registers", async () => {
   const manifest = await fetch(origin + "/m-manifest.json");
   assert.equal(manifest.status, 200);
-  assert.match(manifest.headers.get("content-type"), /manifest\+json/);
+  assert.match(manifest.headers.get("content-type")!, /manifest\+json/);
   const body = await manifest.json();
   assert.equal(body.display, "standalone");
   assert.equal(body.start_url, "/m");
@@ -905,7 +905,7 @@ test("the manifest, icons and service worker are served and the worker registers
   assert.equal((await fetch(origin + "/m-icon-180.png")).status, 200);
   const worker = await fetch(origin + "/m-sw.js");
   assert.equal(worker.status, 200);
-  assert.match(worker.headers.get("content-type"), /javascript/);
+  assert.match(worker.headers.get("content-type")!, /javascript/);
   const source = await readFile(path.join(ROOT, "m.html"), "utf8");
   assert.match(source, /viewport-fit=cover/);
   assert.match(source, /apple-mobile-web-app-capable/);
@@ -923,9 +923,9 @@ test("the manifest, icons and service worker are served and the worker registers
       return { scope: reg.scope, script: reg.active?.scriptURL };
     });
     assert.equal(new URL(registration.scope).pathname, "/m");
-    assert.equal(new URL(registration.script).pathname, "/m-sw.js");
-    assert.equal(await page.evaluate(() => document.querySelector('label[for="notify"] span').textContent), "Notifications");
-    assert.equal(await page.evaluate(() => document.getElementById("notify").getAttribute("role")), "switch");
+    assert.equal(new URL(registration.script!).pathname, "/m-sw.js");
+    assert.equal(await page.evaluate(() => document.querySelector('label[for="notify"] span')!.textContent), "Notifications");
+    assert.equal(await page.evaluate(() => document.getElementById("notify")!.getAttribute("role")), "switch");
     assert.deepEqual(problems, []);
   } finally {
     await page.close();
@@ -952,7 +952,7 @@ test("a replayed receipt after reload settles the durable send without moving ca
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       const op = localSends(sourceId)[0];
       return { id: op.id, text: op.text, advance: op.advance,
-        stored: JSON.parse(localStorage.getItem(OPS_KEY))[0] };
+        stored: JSON.parse(localStorage.getItem(OPS_KEY)!)[0] };
     }, source);
     assert.equal(kept.advance, true, "the second Enter did not request a move before reload");
     assert.equal(kept.stored.advance, undefined, "transient navigation intent reached durable storage");

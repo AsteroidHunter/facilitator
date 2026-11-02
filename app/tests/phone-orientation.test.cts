@@ -5,13 +5,13 @@
 // file. The server sends the file's own orientation unchanged on both routes
 // (the local one rewrites only the name). Whether an iPhone obeys the member is
 // not something a test here can show. Nothing here opens a browser or a server.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => readFileSync(path.join(ROOT, name), "utf8");
 
 test("the phone manifest asks for portrait", () => {
   const manifest = JSON.parse(read("m-manifest.json"));

@@ -2,21 +2,21 @@
 // ticket filtering in a VM. Only DOM painting/editor work is replaced; no
 // browser, server or phone is used. PHONE_HOTKEY_SOURCE supports an old-source
 // run without replacing the working tree's m.html.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const html = readFileSync(process.env.PHONE_HOTKEY_SOURCE || path.join(ROOT, "m.html"), "utf8");
 const logic = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 
-function between(start, end) {
+function between(start: string, end: string) {
   const a = html.indexOf(start), b = html.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, `source block ${start}`);
   return html.slice(a, b);
 }
-function element(classes = []) {
+function element(classes: string[] = []): PhoneProjectHotkeysElement {
   const set = new Set(classes);
   return {
     dataset: {}, listeners: {},
@@ -28,15 +28,15 @@ function element(classes = []) {
     closest() { return null; }, contains() { return false; },
   };
 }
-function fixture({ menu = "tickets", selected = "a1", browsing = false, projectsOpen = false } = {}) {
-  const listeners = [], store = new Map(), read = [], calls = [];
-  const document = { body: element(menu ? ["menuout"] : []), addEventListener() {} };
+function fixture({ menu = "tickets", selected = "a1", browsing = false, projectsOpen = false }: { menu?: string | null; selected?: string; browsing?: boolean; projectsOpen?: boolean } = {}) {
+  const listeners: ((e: PhoneProjectHotkeysKeyEvent) => void)[] = [], store = new Map<string, string>(), read: string[] = [], calls: unknown[] = [];
+  const document: PhoneProjectHotkeysDocument = { body: element(menu ? ["menuout"] : []), addEventListener() {} };
   if (projectsOpen) document.body.classList.add("projopen");
   document.activeElement = document.body;
   const nodes = Object.fromEntries(["pane", "tickets", "settings", "projbtn", "projmenu", "tiksheet", "tv-todo", "tv-docked", "tv-deferred", "tv-done"]
     .map(id => [id, element(id === menu ? ["open"] : [])]));
-  const panes = Object.fromEntries(["todo", "docked", "deferred", "done"].map(view => [view, { rows: [] }]));
-  nodes.tiksheet.querySelector = selector => panes[/data-view="([^"]+)"/.exec(selector)[1]];
+  const panes: Record<string, PhoneProjectHotkeysPane> = Object.fromEntries(["todo", "docked", "deferred", "done"].map(view => [view, { rows: [] }]));
+  nodes.tiksheet.querySelector = selector => panes[/data-view="([^"]+)"/.exec(selector)![1]];
   document.getElementById = id => nodes[id];
   document.querySelectorAll = () => Object.values(panes).flatMap(p => p.rows);
   const boxes = [
@@ -48,7 +48,7 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
   const context = vm.createContext({ macHost: null, Date, setTimeout, clearTimeout, document,
     localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) },
     addEventListener(type, fn) { if (type === "keydown") listeners.push(fn); },
-  });
+  } satisfies PhoneProjectHotkeysContext);
   vm.runInContext(logic, context);
   Object.assign(context, {
     // a browser tab, where Command+0 is left to Safari (phone-home-key covers the installed app)
@@ -75,8 +75,8 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
     // apply's project-switch responsibility: redraw the list. The real
     // renderTickets below chooses every project's rows and remembered view.
     apply(state) { calls.push("apply"); context.renderTickets(state); },
-  });
-  const run = source => vm.runInContext(source, context);
+  } satisfies PhoneProjectHotkeysStandIns);
+  const run: (source: string) => any = source => vm.runInContext(source, context);
   run(between("function menuAvailable(panel){", "function syncMenuAvailability(){"));
   run(between("function setBrowsing(on){", "// ---- the project's capsule"));
   run(between("function projOpen(){", "// the list's own taps."));
@@ -92,12 +92,12 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
     highlighted: Object.values(panes).flatMap(p => p.rows.filter(r => r.classList.contains("on")).map(r => r.dataset.id)),
     read: [...read], storedProject: store.get("activeproj") ?? null, calls: [...calls] });
   return { context, run, snapshot,
-    pill(owner) {
+    pill(owner: string) {
       const row = { dataset: { owner } };
       nodes.projmenu.listeners.click({ target: { closest: () => row } });
     },
-    key(key, extra = {}) {
-      const e = { key, code: `Digit${key}`, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false,
+    key(key: string, extra: Partial<PhoneProjectHotkeysKeyEvent> = {}) {
+      const e: PhoneProjectHotkeysKeyEvent = { key, code: `Digit${key}`, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false,
         target: document.body, defaultPrevented: false, repeat: false, isComposing: false,
         preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...extra };
       for (const listener of listeners) { listener(e); if (e.stopped) break; }
@@ -187,7 +187,7 @@ test("Control+Shift+M is inert and propagates while off in Home, either drawer a
   }
 });
 
-for (const [number, owner, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]]) {
+for (const [number, owner, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]] as [string, string, string | null][]) {
   test(`Command+${number} on phone Home opens ${owner} exactly like its pill row`, () => {
     for (const projectsOpen of [false, true]) {
       for (const embedded of [false, true]) {

@@ -5,16 +5,16 @@
 // never reached the board over a dropping connection, and each left the switch
 // off with "not ready". The phone's own code runs with browser APIs replaced by
 // small fakes. No server or browser is started.
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const { test } = require('node:test');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const { test }: typeof import("node:test") = require('node:test');
+const vm: typeof import("node:vm") = require('node:vm');
 const source = readFileSync(process.env.PHONE_NOTIFY_SOURCE || path.join(__dirname, '..', 'm.html'), 'utf8');
 const CHOICE = 'phoneNotifications', ENDPOINT = 'phoneNotificationEndpoint';
 const ACCEPTED = 'https://push.test/private/accepted';
-const deferred = () => {
-  let resolve, reject;
+const deferred = (): PhoneNotifyKeptOnDeferred => {
+  let resolve!: (value: unknown) => void, reject!: (reason: unknown) => void;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 };
@@ -24,15 +24,15 @@ const settle = async () => { for (let n = 0; n < 20; n++) await new Promise(reso
 // remembered: the endpoint the page saved after the board last accepted it.
 // board: what each /push/subscribe answers. A deferred is waited on, an Error
 // is thrown as a failed fetch, anything else is the response.
-function page({ choice = 'on', permission = 'granted', held = ACCEPTED, remembered = ACCEPTED, board = () => ({ ok: true, status: 200 }) } = {}) {
-  const storage = new Map();
+function page({ choice = 'on', permission = 'granted', held = ACCEPTED, remembered = ACCEPTED, board = () => ({ ok: true, status: 200 }) }: PhoneNotifyKeptOnOptions = {}) {
+  const storage = new Map<string, string>();
   if (choice !== null) storage.set(CHOICE, choice);
   if (remembered) storage.set(ENDPOINT, remembered);
-  const elements = new Map(), documentEvents = {}, windowEvents = {};
-  const switchWrites = [], notes = [], calls = [];
-  let sub = null, count = 0, observer, timers = [], drawer = false;
-  const listen = events => (name, fn) => (events[name] ||= []).push(fn);
-  function element(id) {
+  const elements = new Map<string, PhoneNotifySwitchElement>(), documentEvents: PhoneNotifyKeptOnListeners = {}, windowEvents: PhoneNotifyKeptOnListeners = {};
+  const switchWrites: boolean[] = [], notes: [string, string][] = [], calls: unknown[][] = [];
+  let sub: PhoneNotifySwitchSubscription | null = null, count = 0, observer: () => void, timers: ((() => void) | null)[] = [], drawer = false;
+  const listen: (events: PhoneNotifyKeptOnListeners) => (name: string, fn: (event?: unknown) => void) => number = events => (name, fn) => (events[name] ||= []).push(fn);
+  function element(id: string) {
     if (!elements.has(id)) {
       let checked = false, text = '', hidden = true;
       elements.set(id, { disabled: false, events: {},
@@ -44,9 +44,9 @@ function page({ choice = 'on', permission = 'granted', held = ACCEPTED, remember
         set hidden(value) { hidden = value; if (!value) notes.push([id, 'shown']); },
         addEventListener(name, fn) { this.events[name] = fn; } });
     }
-    return elements.get(id);
+    return elements.get(id)!;
   }
-  const makeSub = endpoint => {
+  const makeSub: (endpoint: string) => PhoneNotifySwitchSubscription = endpoint => {
     const result = { endpoint, toJSON: () => ({ endpoint, keys: { auth: 'secret', p256dh: 'secret-key' } }),
       async unsubscribe() { calls.push(['phone-remove', endpoint]); if (sub === result) sub = null; return true; } };
     return result;
@@ -60,15 +60,15 @@ function page({ choice = 'on', permission = 'granted', held = ACCEPTED, remember
     console, Promise, AbortSignal, Set, macHost: null, swReg: reg, keyBytes: key => key,
     setTimeout: fn => timers.push(fn), clearTimeout: id => { if (id) timers[id - 1] = null; },
     settings: { classList: { contains: () => drawer } },
-    MutationObserver: class { constructor(fn) { observer = fn; } observe() {} },
+    MutationObserver: class { constructor(fn: () => void) { observer = fn; } observe() {} },
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     navigator: { serviceWorker: { ready: Promise.resolve(reg), getRegistration: async () => reg } },
     Notification: { permission, requestPermission: async () => context.Notification.permission },
     PushManager: function() {},
     document: { hidden: false, getElementById: element, addEventListener: listen(documentEvents) },
     addEventListener: listen(windowEvents),
-    fetch: async (url, init = {}) => {
-      calls.push([url, init.body ? JSON.parse(init.body) : null]);
+    fetch: async (url: string, init: RequestInit = {}) => {
+      calls.push([url, init.body ? JSON.parse(init.body as string) : null]);
       if (url === '/push/key') return { ok: true, json: async () => ({ key: 'public-key' }) };
       if (url === '/push/subscribe') {
         const answer = board();
@@ -77,7 +77,7 @@ function page({ choice = 'on', permission = 'granted', held = ACCEPTED, remember
       }
       return { ok: true, status: 200 };
     },
-  });
+  } satisfies PhoneNotifySwitchContext);
   context.window = context;
   const from = source.indexOf('const notifySwitch =');
   const to = source.indexOf('// each time the app starts or comes back', from);
@@ -93,7 +93,7 @@ function page({ choice = 'on', permission = 'granted', held = ACCEPTED, remember
   };
 }
 
-const posted = p => p.calls.filter(c => c[0] === '/push/subscribe');
+const posted: (p: ReturnType<typeof page>) => unknown[][] = p => p.calls.filter(c => c[0] === '/push/subscribe');
 
 test('a start check reads on before the board answers when the phone holds the accepted link', async () => {
   const answer = deferred();
@@ -107,7 +107,7 @@ test('a start check reads on before the board answers when the phone holds the a
 });
 
 test('opening settings never draws the switch off while the board is slow to answer', async () => {
-  let answer = { ok: true, status: 200 };
+  let answer: PhoneNotifyKeptOnAnswer = { ok: true, status: 200 };
   const p = page({ board: () => answer });
   await settle();
   assert.equal(p.element('notify').checked, true);
@@ -125,11 +125,11 @@ test('opening settings never draws the switch off while the board is slow to ans
 });
 
 test('a return check that cannot reach the Mac leaves the switch on and quiet', async () => {
-  let answer = { ok: true, status: 200 };
+  let answer: PhoneNotifyKeptOnAnswer = { ok: true, status: 200 };
   const p = page({ board: () => answer });
   await settle();
   // the three October 7 returns: a dropped connection, an abort, a refusal
-  for (const failure of [new TypeError('Load failed'), new Error('Fetch is aborted'), { ok: false, status: 502 }]) {
+  for (const failure of [new TypeError('Load failed'), new Error('Fetch is aborted'), { ok: false, status: 502 }] as PhoneNotifyKeptOnFailure[]) {
     answer = failure;
     p.switchWrites.length = 0; p.notes.length = 0;
     p.return(); await settle(); p.later();
@@ -138,7 +138,7 @@ test('a return check that cannot reach the Mac leaves the switch on and quiet', 
     assert.equal(p.element('notify').disabled, false);
     assert.deepEqual(p.notes, [], 'no words or buttons appear');
   }
-  assert.equal(p.subscription().endpoint, ACCEPTED, 'the phone link is untouched');
+  assert.equal(p.subscription()!.endpoint, ACCEPTED, 'the phone link is untouched');
   assert.equal(p.calls.some(c => c[0] === 'phone-remove' || c[0] === '/push/unsubscribe' || c[0] === 'subscribe'), false);
   assert.equal(p.storage.get(CHOICE), 'on');
   answer = { ok: true, status: 200 };

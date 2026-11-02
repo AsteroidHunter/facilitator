@@ -5,31 +5,31 @@
 // words kept; the arrow sends it again under the same operation id, so the
 // board can never land it twice; and a send the board has confirmed is never
 // marked as not delivered.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
-const read = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8");
 const PHONE = read("m.html");
 const LOGIC = read("card-logic.js");
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b);
 }
-const block = (source, start) => between(source, start, "\n}\n") + "\n}\n";
-const line = (source, start) => between(source, start, "\n") + "\n";
+const block = (source: string, start: string) => between(source, start, "\n}\n") + "\n}\n";
+const line = (source: string, start: string) => between(source, start, "\n") + "\n";
 const MINUTE = 60 * 1000;
 
-function phone(kept = []) {
+function phone(kept: PhoneSendRetryKeptOp[] = []) {
   let now = 1_800_000_000_000;
   const stored = new Map([["pendops", JSON.stringify(kept)]]);
-  const timers = new Map();
+  const timers = new Map<number, { fn: () => void; ms: number }>();
   let timer = 0;
-  const sent = [], landed = [], drawn = [];
-  let answer = () => { throw new TypeError("Load failed"); };   // the board out of reach
+  const sent: { url: string; body: BodyInit | null | undefined }[] = [], landed: string[] = [], drawn: PhoneSendRetrySentRow[][] = [];
+  let answer: (url: string) => unknown = () => { throw new TypeError("Load failed"); };   // the board out of reach
   const ctx = vm.createContext({
     Date: { now: () => now },
     localStorage: { getItem: k => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v) },
@@ -43,7 +43,7 @@ function phone(kept = []) {
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {}, drawerNote() {},
     lastRev: null, poll() {},
     els: { 1: { sentItems: [] } },
-  });
+  } satisfies PhoneSendRetrySandbox) as PhoneSendRetryContext;
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") +
     line(LOGIC, "const OP_CERTAIN_MS") + line(LOGIC, "const OP_TRY_MS") + block(LOGIC, "function newOpId("), ctx);
   vm.runInContext(block(PHONE, "function sentOf(") + block(PHONE, "function opBadge(") +
@@ -56,9 +56,9 @@ function phone(kept = []) {
   const ops = () => vm.runInContext("ops", ctx);
   return {
     ctx, sent, landed, drawn, ops, timers,
-    stored: () => JSON.parse(stored.get("pendops") || "[]"),
-    answerWith(fn) { answer = fn; },
-    tick(ms) { now += ms; },
+    stored: (): PhoneSendRetryKeptOp[] => JSON.parse(stored.get("pendops") || "[]"),
+    answerWith(fn: (url: string) => unknown) { answer = fn; },
+    tick(ms: number) { now += ms; },
     now: () => now,
     // the loop working one card's sends, to its end or to its next sleep
     async settle() {
@@ -72,7 +72,7 @@ function phone(kept = []) {
   };
 }
 const ok = () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
-const opOf = url => new URLSearchParams(url.split("?")[1]).get("op");
+const opOf: (url: string) => string | null = url => new URLSearchParams(url.split("?")[1]).get("op");
 
 test("the phone tries a send on its own for 15 minutes, not half a day", () => {
   assert.match(PHONE, /const OP_GIVE_UP_MS = 15 \* 60 \* 1000;/);

@@ -4,18 +4,18 @@
 // subscription" as a line of its own. The page's own check is lifted out of
 // m.html and run against a small fake browser; reportNotice is card-report.js's
 // side, run the way the incident history tests run it.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const { plain, startPage } = require("./push-record-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const { plain, startPage }: import("./push-record-fixture.cts").Api = require("./push-record-fixture.cts");
 
-const check = (reg, perm, sub, source = "start") => ({ kind: "notifycheck", source, perm, reg, sub });
-const lost = (reg, source = "start") => ({ kind: "notifylost", source, reg });
+const check = (reg: boolean, perm: string, sub: string, source = "start") => ({ kind: "notifycheck", source, perm, reg, sub });
+const lost = (reg: boolean, source = "start") => ({ kind: "notifylost", source, reg });
 
 test("every permission and subscription state is recorded at start, and only granted-without-one is lost", async () => {
-  const states = [
+  const states: [PushRecordPageOptions, object[]][] = [
     [{ permission: "granted", subscription: "yes" }, [check(true, "granted", "yes")]],
     [{ permission: "granted", subscription: "no" }, [check(true, "granted", "no"), lost(true)]],
     [{ permission: "granted", worker: "none" }, [check(false, "granted", "no"), lost(false)]],
@@ -91,7 +91,7 @@ test("the record carries words and flags only: no address, no key, no text", asy
   for (const word of ["push.example.test", "very-secret-address", "SECRET", "endpoint", "p256dh", "http"]) {
     assert.ok(!written.includes(word), `${word} reached the record`);
   }
-  const allowed = { notifycheck: ["kind", "source", "perm", "reg", "sub"], notifylost: ["kind", "source", "reg"] };
+  const allowed: Record<string, string[]> = { notifycheck: ["kind", "source", "perm", "reg", "sub"], notifylost: ["kind", "source", "reg"] };
   for (const report of page.reports) assert.deepEqual(Object.keys(report), allowed[report.kind], report.kind);
 });
 
@@ -106,9 +106,9 @@ test("the check changes nothing the page shows and asks for nothing", async () =
 
 function reporter() {
   const source = readFileSync(path.join(__dirname, "..", "card-report.js"), "utf8");
-  const sent = [];
-  const windowEvents = {};
-  const board = { answer: { ok: true, status: 200 } };
+  const sent: PhoneNotifyCheckRequest[] = [];
+  const windowEvents: Record<string, ((event: object) => void)[]> = {};
+  const board: { answer: { ok: boolean; status: number } | "throw" } = { answer: { ok: true, status: 200 } };
   const context = vm.createContext({
     Blob, AbortController, URL, Promise, console,
     document: { hidden: false, addEventListener() {}, body: { classList: { contains: () => false } } },
@@ -116,10 +116,10 @@ function reporter() {
     location: { href: "https://board.test/m" },
     performance: { now: () => 0 }, Date: { now: () => 1800000000000 },
     setTimeout() { return 0; }, clearTimeout() {}, setInterval() {}, requestAnimationFrame() { return 0; },
-    addEventListener: (name, fn) => (windowEvents[name] ||= []).push(fn),
-    fetch: async (url, init = {}) => {
+    addEventListener: (name: string, fn: (event: object) => void) => (windowEvents[name] ||= []).push(fn),
+    fetch: async (url: string, init: RequestInit = {}) => {
       if (url !== "/clientlog") return { ok: true };
-      sent.push({ ...plain(init), body: JSON.parse(init.body) });
+      sent.push({ ...plain(init), body: JSON.parse(init.body as string) });
       if (board.answer === "throw") throw new TypeError("Load failed");
       return board.answer;
     },
@@ -160,15 +160,15 @@ test("a notice the board did not take is held and goes out with the next, and is
   r.board.answer = { ok: true, status: 200 };
   r.context.reportNotice({ kind: "notifylost", source: "return", reg: true });
   await r.settle();
-  assert.deepEqual(r.sent.at(-1).body.reports.map(x => x.kind + ":" + x.source),
+  assert.deepEqual(r.sent.at(-1)!.body.reports.map(x => x.kind + ":" + x.source),
     ["notifylost:start", "notifycheck:return", "notifylost:return"]);
   r.context.reportNotice({ kind: "notifylost", source: "return", reg: false });
   await r.settle();
-  assert.equal(r.sent.at(-1).body.reports.length, 1, "taken notices were sent again");
+  assert.equal(r.sent.at(-1)!.body.reports.length, 1, "taken notices were sent again");
 
   // the failed requests above were not turned into a "fetch" report of the page's own
-  const beacons = [];
-  r.context.navigator.sendBeacon = (url, blob) => { beacons.push(blob); return true; };
+  const beacons: Blob[] = [];
+  r.context.navigator.sendBeacon = (url: string, blob: Blob) => { beacons.push(blob); return true; };
   r.windowEvents.pagehide.forEach(fn => fn({}));
   assert.deepEqual(beacons, [], "a notice that failed to send was reported as a failed request");
 });
@@ -182,7 +182,7 @@ test("a board that refuses the shape of a notice is not sent it again", async ()
   r.board.answer = { ok: true, status: 200 };
   r.context.reportNotice({ kind: "notifylost", source: "return", reg: true });
   await r.settle();
-  assert.deepEqual(r.sent.at(-1).body.reports.map(x => x.source), ["return"]);
+  assert.deepEqual(r.sent.at(-1)!.body.reports.map(x => x.source), ["return"]);
 });
 
 test("a notice held when the phone comes back online is sent without waiting for the next one", async () => {
@@ -194,7 +194,7 @@ test("a notice held when the phone comes back online is sent without waiting for
   r.board.answer = { ok: true, status: 200 };
   r.windowEvents.online.forEach(fn => fn({}));
   await r.settle();
-  assert.deepEqual(r.sent.at(-1).body.reports, [{ kind: "notifylost", source: "start", reg: true }]);
+  assert.deepEqual(r.sent.at(-1)!.body.reports, [{ kind: "notifylost", source: "start", reg: true }]);
 });
 
 test("a notice made while another is out goes in the next request once the board has answered", async () => {
@@ -220,5 +220,5 @@ test("a board that does not answer is not asked again at once for the notice tha
   r.board.answer = { ok: true, status: 200 };
   r.windowEvents.online.forEach(fn => fn({}));
   await r.settle();
-  assert.deepEqual(r.sent.at(-1).body.reports.map(x => x.kind), ["notifycheck", "notifylost"]);
+  assert.deepEqual(r.sent.at(-1)!.body.reports.map(x => x.kind), ["notifycheck", "notifylost"]);
 });

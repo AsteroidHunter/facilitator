@@ -9,24 +9,24 @@
 // the spinner hung outside the text. Both copies of the screen are held to
 // this: the worker's own (m-sw.js) and m.html's. Everything runs in node:vm on
 // a fake clock against fake pages; no browser and no server.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const { readFile } = require("node:fs/promises");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const WORDS = "Is the Facilitator server down?";
-const read = name => readFile(path.join(ROOT, name), "utf8");
+const read: (name: string) => Promise<string> = name => readFile(path.join(ROOT, name), "utf8");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 // ---- a clock the test moves by hand ------------------------------------------------------
 
-function fakeClock(start = 1_000_000) {
+function fakeClock(start = 1_000_000): PhoneServerDownRetryClock {
   let now = start, seq = 0;
-  const timers = new Map();
-  const armed = [];
-  const clock = {
+  const timers = new Map<number, PhoneServerDownRetryTimer>();
+  const armed: number[] = [];
+  const clock: PhoneServerDownRetryClock = {
     get now() { return now; },
     armed,
     pending: () => timers.size,
@@ -56,11 +56,11 @@ function fakeClock(start = 1_000_000) {
       await flush();
     },
   };
-  clock.Date = class extends Date { static now() { return now; } };
+  clock.Date = class extends Date { static override now() { return now; } };
   return clock;
 }
 
-const timerGlobals = clock => ({
+const timerGlobals: (clock: PhoneServerDownRetryClock) => PhoneServerDownRetryTimerGlobals = clock => ({
   setTimeout: (...args) => clock.setTimeout(...args),
   clearTimeout: id => clock.clearTimeout(id),
   Date: clock.Date,
@@ -68,15 +68,15 @@ const timerGlobals = clock => ({
 
 // ---- the two copies ------------------------------------------------------------------------
 
-async function loadWorker(clock, fetchImpl) {
-  const handlers = {};
+async function loadWorker(clock: PhoneServerDownRetryClock, fetchImpl: PhoneServerDownWorkerFetch): Promise<PhoneServerDownRetryWorker> {
+  const handlers: PhoneServerDownWorkerHandlers = {};
   const context = {
     URL, AbortSignal, AbortController, Promise, Response, Headers, ...timerGlobals(clock),
     fetch: fetchImpl,
     caches: { keys: async () => [], open: async () => ({ addAll: async () => {} }), match: async () => undefined },
     self: {
       location: { origin: "https://board.test" },
-      addEventListener: (type, fn) => { handlers[type] = fn; },
+      addEventListener: (type: string, fn: PhoneServerDownWorkerHandler) => { handlers[type] = fn; },
       skipWaiting() {}, registration: {}, clients: { claim: async () => {} },
     },
   };
@@ -85,17 +85,17 @@ async function loadWorker(clock, fetchImpl) {
 }
 
 // the worker's answer to a page open, with whether and when it has settled
-function openApp(handlers, clock, url = "https://board.test/m?box=1.1") {
-  let answered;
+function openApp(handlers: PhoneServerDownWorkerHandlers, clock: PhoneServerDownRetryClock, url = "https://board.test/m?box=1.1") {
+  let answered: Promise<Response> | undefined;
   handlers.fetch({ request: { url, mode: "navigate", method: "GET" }, respondWith: promise => { answered = promise; } });
   assert.ok(answered, "the worker left the page open alone");
-  const seen = { settled: false, at: null, value: undefined };
+  const seen: PhoneServerDownRetrySeen = { settled: false, at: null, value: undefined };
   answered.then(value => { seen.settled = true; seen.at = clock.now; seen.value = value; });
   return seen;
 }
 
 // the text of one top-level function, from its first line to the brace that closes it
-function functionText(source, head, file) {
+function functionText(source: string, head: string, file: string) {
   const start = source.indexOf(head);
   assert.notEqual(start, -1, `${file} has no ${head}`);
   const end = source.indexOf("\n}\n", start);
@@ -109,11 +109,11 @@ async function downPageText() {
   const seen = openApp(handlers, clock);
   await clock.advance(0);
   assert.equal(seen.settled, true);
-  return seen.value.text();
+  return seen.value!.text();
 }
 
 // each copy of the count, made on the clock given
-const COPIES = [
+const COPIES: PhoneServerDownRetryCopy[] = [
   ["m-sw.js", async clock => (await loadWorker(clock, async () => { throw new TypeError("no"); })).context.downRetry],
   ["m.html", async clock => vm.runInNewContext(
     functionText(await read("m.html"), "function downRetry(line, ask){", "m.html") + "\n;downRetry",
@@ -121,8 +121,8 @@ const COPIES = [
 ];
 
 // the count's line: its class list and its "in N seconds" words
-function fakeLine(words = " in 3 seconds") {
-  const classes = new Set();
+function fakeLine(words = " in 3 seconds"): PhoneServerDownRetryLine {
+  const classes = new Set<string>();
   const inWords = { textContent: words };
   return {
     classes, inWords,
@@ -135,7 +135,7 @@ function fakeLine(words = " in 3 seconds") {
 
 test("a page open with no answer at all for 8 seconds gets the server-down screen", async () => {
   const clock = fakeClock();
-  const asked = [];
+  const asked: PhoneServerDownWorkerRequest[] = [];
   const { handlers } = await loadWorker(clock, request => { asked.push(request); return new Promise(() => {}); });
   const seen = openApp(handlers, clock);
   const began = clock.now;
@@ -143,10 +143,10 @@ test("a page open with no answer at all for 8 seconds gets the server-down scree
   assert.equal(seen.settled, false, "the screen came before 8 seconds of silence");
   await clock.advance(1);
   assert.equal(seen.settled, true, "the page open is still waiting on a Mac that never answered");
-  assert.equal(seen.at - began, 8000);
-  assert.equal(seen.value.status, 503);
-  assert.equal(seen.value.headers.get("cache-control"), "no-store");
-  const page = await seen.value.text();
+  assert.equal(seen.at! - began, 8000);
+  assert.equal(seen.value!.status, 503);
+  assert.equal(seen.value!.headers.get("cache-control"), "no-store");
+  const page = await seen.value!.text();
   assert.ok(page.includes('<div id="serverdown"') && page.includes(WORDS), "the answer is not the server-down screen");
   assert.ok(page.includes("Retrying"), "the screen has no count under its words");
   assert.equal(page, await downPageText(), "the screen for silence is not the one for a failed request");
@@ -165,7 +165,7 @@ test("an answer that starts before 8 seconds is never cut, however slowly the re
     assert.ok(clock.armed.includes(8000), "no 8 second limit is armed while the answer has not started");
     await clock.advance(at);
     assert.equal(seen.settled, true, `an answer at ${at} ms was held back`);
-    assert.equal(seen.at - began, at, "a working start was made to wait longer than its answer");
+    assert.equal(seen.at! - began, at, "a working start was made to wait longer than its answer");
     assert.equal(seen.value, real, `an answer at ${at} ms did not reach the page as it came`);
     assert.equal(clock.pending(), 0, "the limit was left running after the answer started");
     await clock.advance(120000);
@@ -177,12 +177,12 @@ test("an answer that starts before 8 seconds is never cut, however slowly the re
   const failed = openApp(handlers, clock);
   await clock.advance(300);
   assert.equal(failed.settled, true);
-  assert.equal(failed.value.status, 503);
+  assert.equal(failed.value!.status, 503);
   const gateway = fakeClock();
   const behind = await loadWorker(gateway, () => new Promise(resolve => gateway.setTimeout(resolve, 7000, { status: 502, ok: false })));
   const proxied = openApp(behind.handlers, gateway);
   await gateway.advance(7000);
-  assert.equal(proxied.value.status, 503, "a 502 inside the limit is not the screen");
+  assert.equal(proxied.value!.status, 503, "a 502 inside the limit is not the screen");
 });
 
 // ---- the count -----------------------------------------------------------------------------
@@ -199,7 +199,7 @@ test("the count runs 3, 2, 1 a second apart, fades just before zero, and tries a
     const clock = fakeClock();
     const downRetry = await load(clock);
     const line = fakeLine("");
-    const asks = [];
+    const asks: PhoneServerDownRetryAsk[] = [];
     const retry = downRetry(line, () => new Promise(resolve => asks.push({ at: clock.now, resolve })));
     const t0 = clock.now;
     const state = () => [clock.now - t0, line.inWords.textContent, line.classes.has("trying"), asks.length];
@@ -250,7 +250,7 @@ test("now() tries at once, a stopped count stays stopped, and a stale try cannot
     const clock = fakeClock();
     const downRetry = await load(clock);
     const line = fakeLine();
-    const asks = [];
+    const asks: PhoneServerDownRetryAsk[] = [];
     const retry = downRetry(line, () => new Promise(resolve => asks.push({ at: clock.now, resolve })));
     const t0 = clock.now;
     retry.now();
@@ -294,11 +294,11 @@ test("now() tries at once, a stopped count stays stopped, and a stale try cannot
 // ---- the screen's rules and markup -----------------------------------------------------------
 
 // the rules of the screen as one list: selector, the at-rule it sits in, its declarations
-function rulesOf(css) {
+function rulesOf(css: string) {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const rules = [];
+  const rules: PhoneServerDownRetryRule[] = [];
   let at = 0;
-  const walk = within => {
+  const walk: (within: string | null) => void = within => {
     while (at < text.length) {
       const open = text.indexOf("{", at), close = text.indexOf("}", at);
       if (close !== -1 && (open === -1 || close < open)) { at = close + 1; return; }
@@ -307,7 +307,7 @@ function rulesOf(css) {
       at = open + 1;
       if (selector.startsWith("@")) { walk(selector); continue; }
       const end = text.indexOf("}", at);
-      const decls = new Map();
+      const decls = new Map<string, string>();
       for (const part of text.slice(at, end).split(";")) {
         const colon = part.indexOf(":");
         if (colon > 0) decls.set(part.slice(0, colon).trim(), part.slice(colon + 1).trim());
@@ -323,7 +323,7 @@ function rulesOf(css) {
 async function screens() {
   const html = await read("m.html");
   const page = await downPageText();
-  const pick = (source, pattern, what) => { const found = source.match(pattern); assert.ok(found, `no ${what}`); return found[0]; };
+  const pick = (source: string, pattern: RegExp, what: string) => { const found = source.match(pattern); assert.ok(found, `no ${what}`); return found[0]; };
   const RULES = / {2}#serverdown\{[\s\S]*?#serverdown \.in, #serverdown \.spin\{transition:none\}\n {2}\}\n/;
   const MARKUP = /<div id="serverdown"[\s\S]*?<\/div><\/div>/;
   return [
@@ -343,7 +343,7 @@ test("the R of Retrying and the I of Is share one left edge: one box, no indent,
       `${name}: the R is not the first letter of its line`);
 
     const rules = rulesOf(css);
-    const rule = (selector, within = null) => {
+    const rule = (selector: string, within: string | null = null) => {
       const found = rules.find(r => r.selector === selector && r.within === within);
       assert.ok(found, `${name}: no rule for ${selector}`);
       return found.decls;
@@ -352,7 +352,7 @@ test("the R of Retrying and the I of Is share one left edge: one box, no indent,
     const marks = rule("#serverdown svg, #serverdown .spin");
     assert.equal(box.get("text-align"), "left", `${name}: the lines do not start at the box's left edge`);
     assert.equal(line.get("margin"), "0");
-    for (const [what, decls] of [["the box", box], ["a line", line], ["the count", count]]) {
+    for (const [what, decls] of [["the box", box], ["a line", line], ["the count", count]] as const) {
       for (const property of ["text-indent", "padding", "padding-left", "padding-inline-start", "margin-left", "margin-inline-start", "left", "right", "inset", "transform"]) {
         if (what === "the box" && property === "padding-left") continue;   // the margin the marks hang in
         assert.equal(decls.has(property), false, `${name}: ${what} sets ${property}, which moves its first letter`);
@@ -375,15 +375,15 @@ test("the R of Retrying and the I of Is share one left edge: one box, no indent,
 
 test("just before zero the count fades and the card spinner fades in, held still for reduced motion", async () => {
   const worker = functionText(await read("m-sw.js"), "function downRetry(line, ask){", "m-sw.js");
-  const fade = Number(worker.match(/FADE_MS = (\d+)/)[1]);
-  const turn = Number(worker.match(/TURN_MS = (\d+)/)[1]);
-  const gap = Number(worker.match(/GAP_S = (\d+)/)[1]);
+  const fade = Number(worker.match(/FADE_MS = (\d+)/)![1]);
+  const turn = Number(worker.match(/TURN_MS = (\d+)/)![1]);
+  const gap = Number(worker.match(/GAP_S = (\d+)/)![1]);
   const logic = await read("card-logic.js");
-  const firstFrame = JSON.parse(logic.match(/const SPIN_FRAMES = (\[[^\]]*\])/)[1])[0];
+  const firstFrame = JSON.parse(logic.match(/const SPIN_FRAMES = (\[[^\]]*\])/)![1])[0];
   const home = await read("home-widgets.css");
   for (const [name, css, markup] of await screens()) {
     const rules = rulesOf(css);
-    const rule = (selector, within = null) => {
+    const rule = (selector: string, within: string | null = null) => {
       const found = rules.find(r => r.selector === selector && r.within === within);
       assert.ok(found, `${name}: no rule for ${selector} ${within || ""}`);
       return found.decls;
@@ -397,9 +397,9 @@ test("just before zero the count fades and the card spinner fades in, held still
     // the board's spinner: its first frame, in the mono face, turning in four steps
     const glyph = rule("#serverdown .spin::before");
     assert.equal(glyph.get("content"), JSON.stringify(firstFrame), `${name}: the mark is not the card spinner's`);
-    assert.match(glyph.get("font"), /^600 1em\/1em var\(--mono\)$/);
+    assert.match(glyph.get("font")!, /^600 1em\/1em var\(--mono\)$/);
     assert.equal(glyph.get("animation"), "downturn .8s steps(4) infinite");
-    assert.equal(Math.round(parseFloat(glyph.get("animation").split(" ")[1]) * 1000), turn, `${name}: a whole turn is not TURN_MS`);
+    assert.equal(Math.round(parseFloat(glyph.get("animation")!.split(" ")[1]) * 1000), turn, `${name}: a whole turn is not TURN_MS`);
     assert.equal(rule("to", "@keyframes downturn").get("transform"), "rotate(180deg)");
     assert.match(home, /\.tk-refresh\.on::before\{animation:tk-refresh-turn \.8s steps\(4\) infinite\}/, "Home's marker turns differently now");
     assert.match(home, /@keyframes tk-refresh-turn\{to\{transform:rotate\(180deg\)\}\}/);
@@ -414,7 +414,7 @@ test("just before zero the count fades and the card spinner fades in, held still
     const line = fakeLine("");
     const clock = fakeClock();
     (await COPIES[0][1](clock))(line, async () => false).start();
-    assert.equal(markup.match(/<span class="in">([^<]*)<\/span>/)[1], line.inWords.textContent);
+    assert.equal(markup.match(/<span class="in">([^<]*)<\/span>/)![1], line.inWords.textContent);
     assert.equal(line.inWords.textContent, ` in ${gap} seconds`);
   }
 });
@@ -422,12 +422,12 @@ test("just before zero the count fades and the card spinner fades in, held still
 // ---- recovery --------------------------------------------------------------------------------
 
 // the worker's screen with its own script running, on the clock given
-async function runDownPage(clock, fetchImpl) {
-  const script = (await downPageText()).match(/<script>([\s\S]*?)<\/script>/)[1];
+async function runDownPage(clock: PhoneServerDownRetryClock, fetchImpl: PhoneServerDownRetryPageFetch) {
+  const script = (await downPageText()).match(/<script>([\s\S]*?)<\/script>/)![1];
   const line = fakeLine();
-  const on = {}, onDocument = {};
+  const on: PhoneServerDownRetryListeners = {}, onDocument: PhoneServerDownRetryListeners = {};
   const page = { reloads: 0, line, on, onDocument };
-  const context = {
+  const context: PhoneServerDownRetryPageContext = {
     ...timerGlobals(clock), Promise, AbortController, DOMException,
     navigator: { standalone: false }, screen: { height: 812 },
     location: { href: "https://board.test/m?box=1.1", reload: () => { page.reloads++; } },
@@ -438,9 +438,9 @@ async function runDownPage(clock, fetchImpl) {
       head: { appendChild() {} },
       createElement: () => ({ addEventListener() {} }),
       querySelector: selector => (selector === "#serverdown .retry" ? line : null),
-      addEventListener: (type, fn) => { onDocument[type] = fn; },
+      addEventListener: (type: string, fn: (event?: unknown) => void) => { onDocument[type] = fn; },
     },
-    addEventListener: (type, fn) => { on[type] = fn; },
+    addEventListener: (type: string, fn: (event?: unknown) => void) => { on[type] = fn; },
   };
   vm.runInNewContext(script, context, { filename: "down screen" });
   return page;
@@ -448,7 +448,7 @@ async function runDownPage(clock, fetchImpl) {
 
 test("the worker's screen tries the app page itself and reloads into the app only when it comes back", async () => {
   const clock = fakeClock();
-  const tries = [];
+  const tries: PhoneServerDownRetryTry[] = [];
   const page = await runDownPage(clock, (url, init) => new Promise((resolve, reject) => {
     tries.push({ url, init, at: clock.now, resolve, reject });
     init.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
@@ -469,7 +469,7 @@ test("the worker's screen tries the app page itself and reloads into the app onl
   for (const status of [502, 503, 504, 500, 404]) {
     await clock.advance(3000);
     const now = tries.at(-1);
-    now.resolve({ ok: false, status });
+    now!.resolve({ ok: false, status });
     await clock.advance(800);
     assert.equal(page.reloads, 0, `a ${status} reloaded the screen into a broken page`);
   }
@@ -477,9 +477,9 @@ test("the worker's screen tries the app page itself and reloads into the app onl
   await clock.advance(3000);
   const silent = tries.at(-1);
   await clock.advance(7999);
-  assert.equal(silent.init.signal.aborted, false, "the try was let go before 8 seconds");
+  assert.equal(silent!.init.signal.aborted, false, "the try was let go before 8 seconds");
   await clock.advance(1);
-  assert.equal(silent.init.signal.aborted, true, "a try the Mac never answers was waited on for ever");
+  assert.equal(silent!.init.signal.aborted, true, "a try the Mac never answers was waited on for ever");
   await clock.advance(0);
   assert.equal(page.line.inWords.textContent, " in 3 seconds", "the count did not start again after a silent try");
   assert.equal(page.reloads, 0);
@@ -489,24 +489,24 @@ test("the worker's screen tries the app page itself and reloads into the app onl
   await clock.advance(1000);
   page.onDocument.visibilitychange();
   assert.equal(tries.length, before + 1, "coming back on screen did not try at once");
-  tries.at(-1).reject(new TypeError("Failed to fetch"));
+  tries.at(-1)!.reject(new TypeError("Failed to fetch"));
   await clock.advance(1000);
   page.on.online();
   assert.equal(tries.length, before + 2, "coming back online did not try at once");
 
   // the Mac answers with the page: the screen reloads into the app, still saying Retrying
-  tries.at(-1).resolve({ ok: true, status: 200 });
+  tries.at(-1)!.resolve({ ok: true, status: 200 });
   await clock.advance(0);
   assert.equal(page.reloads, 1, "an answered try did not open the app");
   assert.equal(page.line.classes.has("trying"), true);
-  assert.equal(tries.at(-1).init.signal.aborted, true, "the page's words were waited for instead of reloading");
+  assert.equal(tries.at(-1)!.init.signal.aborted, true, "the page's words were waited for instead of reloading");
   const after = tries.length;
   await clock.advance(60000);
   assert.equal(tries.length, after, "the screen went on trying after the app was opened");
 });
 
 // m.html's own: the link rules, the count and the reading schedule taken out of the page and run
-async function runPageLink(clock) {
+async function runPageLink(clock: PhoneServerDownRetryClock) {
   const html = await read("m.html");
   const from = html.indexOf("let opening = true, openedAt = Date.now();");
   assert.notEqual(from, -1, "m.html has no opening rule");
@@ -519,15 +519,15 @@ async function runPageLink(clock) {
     functionText(html, "function resume(){", "m.html"),
     "__page.link = { linkOpened, linkDown, linkUp, schedulePoll, resume, get openedAt(){ return openedAt; }, get pollTimer(){ return pollTimer; } };",
   ].join("\n");
-  const classes = new Set();
+  const classes = new Set<string>();
   const line = fakeLine();
-  const page = { line, polls: [], reloads: 0, kept: new Map(), down: () => classes.has("down") };
+  const page: PhoneServerDownRetryLinkPage = { line, polls: [], reloads: 0, kept: new Map(), down: () => classes.has("down") };
   page.poll = () => new Promise(resolve => page.polls.push({ at: clock.now, resolve }));
-  const context = {
+  const context: PhoneServerDownRetryLinkContext = {
     ...timerGlobals(clock), Promise, __page: page,
     location: { reload: () => { page.reloads++; } },
     sessionStorage: {
-      getItem: key => (page.kept.has(key) ? page.kept.get(key) : null),
+      getItem: key => (page.kept.has(key) ? page.kept.get(key)! : null),
       setItem: (key, value) => { page.kept.set(key, String(value)); },
       removeItem: key => { page.kept.delete(key); },
     },
@@ -538,7 +538,7 @@ async function runPageLink(clock) {
     },
   };
   vm.runInNewContext(source, context, { filename: "m.html link" });
-  return page;
+  return page as Required<PhoneServerDownRetryLinkPage>;
 }
 
 test("m.html: the white screen's count runs the readings, and an answered one opens the app", async () => {

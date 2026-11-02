@@ -4,32 +4,32 @@
 // a notifyresult line once the card is drawn or two seconds later. The lines are
 // read from the client file the fixture server writes, so what is checked is
 // what the board really took. Nothing here starts the real board.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 
-let browser;
-let child;
-let outer;
+let browser: import("puppeteer-core").Browser;
+let child: PhoneServerTestsChild;
+let outer: string;
 let fixtureDir;
-let logs;
-let origin;
+let logs: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PhoneServerTestsBoundServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -38,7 +38,7 @@ async function freePort() {
   return port;
 }
 
-async function create(title) {
+async function create(title: string) {
   const response = await fetch(origin + "/create?owner=facilitator", { method: "POST", body: title });
   assert.equal(response.status, 200);
   return (await response.json()).id;
@@ -55,10 +55,10 @@ async function reports() {
   return out;
 }
 
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // the lines of one kind that match, waited for until the board has one
-async function linesOf(kind, match, within = 6000) {
+async function linesOf(kind: string, match: (line: Record<string, unknown>) => boolean, within = 6000) {
   const deadline = Date.now() + within;
   for (;;) {
     const found = (await reports()).filter(line => line.kind === kind && match(line));
@@ -69,15 +69,15 @@ async function linesOf(kind, match, within = 6000) {
 }
 
 // the one line of a kind that carries a tap id, and no more than one
-async function lineOf(kind, tap, within = 6000) {
+async function lineOf(kind: string, tap: string, within = 6000) {
   const found = await linesOf(kind, line => line.tap === tap, within);
   assert.equal(found.length, 1, `${kind} ${tap} was written ${found.length} times`);
   return found[0];
 }
 
-async function openPhone(route) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openPhone(route: string) {
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;   // the sandbox has no web fonts
@@ -95,8 +95,8 @@ async function readyPhone(route = "/m") {
   return opened;
 }
 
-const tapFrom = (page, box, tap) => page.evaluate((id, word) => {
-  const data = { box: id };
+const tapFrom = (page: BrowserFixturePage, box: string, tap: string) => page.evaluate((id, word) => {
+  const data: { box: string; tap?: string } = { box: id };
   if (word !== undefined) data.tap = word;
   navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data }));
 }, box, tap);
@@ -173,7 +173,7 @@ test("a card that reaches a warm page is told of twice, as arrived and as shown,
     await tapFrom(page, id, "cafe0001");
     const arrived = await lineOf("notifyarrive", "cafe0001");
     const result = await lineOf("notifyresult", "cafe0001");
-    const kept = line => ({ ...line, ts: undefined, window: undefined, client: undefined });
+    const kept: (line: Record<string, unknown>) => Record<string, unknown> = line => ({ ...line, ts: undefined, window: undefined, client: undefined });
     assert.deepEqual(kept(arrived), {
       ts: undefined, level: "info", kind: "notifyarrive", box: id, page: "phone", client: undefined, window: undefined,
       tap: "cafe0001", via: "message", reading: "yes", found: "yes", visible: visible ? "yes" : "no",
@@ -196,7 +196,7 @@ test("what stands over the card is named: the card list, the settings, the proje
   const id = await create("Covered tap card");
   const { page, problems } = await readyPhone();
   try {
-    const covers = [
+    const covers: [string, string, () => void][] = [
       ["cards", "cafe0010", () => tickets.classList.add("open")],
       ["settings", "cafe0011", () => settings.classList.add("open")],
       ["projects", "cafe0012", () => document.body.classList.add("projopen")],

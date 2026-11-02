@@ -7,20 +7,20 @@
 // downRetry count are taken out of the page and run in node:vm, on a clock this
 // test moves by hand, against a document and a network written down. No browser
 // opens and port 8877 is never touched.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const STARTS = "// THE PAGE DOES NOT START WITHOUT ITS CODE";
 const ENDS = "// Only the Mac's own same-origin frame can enable the host adapter.";
 
-function fakeClock() {
+function fakeClock(): PhonePageGuardClock {
   let now = 1_000_000, seq = 0;
-  const timers = new Map();
+  const timers = new Map<number, PhonePageGuardTimer>();
   return {
     get now() { return now; },
     setTimeout(fn, ms = 0, ...args) {
@@ -49,7 +49,7 @@ function fakeClock() {
   };
 }
 
-function functionText(source, head) {
+function functionText(source: string, head: string) {
   const start = source.indexOf(head);
   assert.notEqual(start, -1, `m.html has no ${head}`);
   const end = source.indexOf("\n}\n", start);
@@ -58,8 +58,8 @@ function functionText(source, head) {
 }
 
 // the count's line: its class list and its "in N seconds" words
-function fakeLine() {
-  const classes = new Set();
+function fakeLine(): PhonePageGuardLine {
+  const classes = new Set<string>();
   const inWords = { textContent: " in 3 seconds" };
   return {
     classes, inWords,
@@ -73,25 +73,25 @@ const ALL = { CardMarkdown: {}, settingsPage() {}, ComposeFormat: {} };
 // the page's first lines, run as the browser runs them, with the shared files
 // that "loaded" given. The guard is followed by the declaration the real page
 // makes much further down (drewBoard), so it is read before it exists, as there.
-async function startPage({ loaded = ALL, hidden = false } = {}) {
+async function startPage({ loaded = ALL, hidden = false }: { loaded?: Record<string, unknown>; hidden?: boolean } = {}) {
   const html = await readFile(path.join(ROOT, "m.html"), "utf8");
   const from = html.indexOf(STARTS);
   const to = html.indexOf(ENDS);
   assert.ok(from > 0 && to > from, "m.html's guard is not where it was");
   const clock = fakeClock();
-  const classes = new Set();
+  const classes = new Set<string>();
   const line = fakeLine();
-  const listeners = { window: {}, document: {} };
-  const page = {
+  const listeners: { window: PhonePageGuardListeners; document: PhonePageGuardListeners } = { window: {}, document: {} };
+  const page: PhonePageGuardPage = {
     clock, classes, line, listeners, tries: [], reloads: 0, error: null,
     down: () => classes.has("down"),
     fire: (type, event) => listeners.window[type](event),
   };
-  const context = {
+  const context: PhonePageGuardContext = {
     Promise, Error, RegExp, ...loaded,
-    setTimeout: (...args) => clock.setTimeout(...args),
+    setTimeout: (...args: Parameters<typeof clock.setTimeout>) => clock.setTimeout(...args),
     clearTimeout: id => clock.clearTimeout(id),
-    Date: class extends Date { static now() { return clock.now; } },
+    Date: class extends Date { static override now() { return clock.now; } },
     document: {
       hidden,
       body: { classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) } },
@@ -142,7 +142,7 @@ test("a shared file that did not run: the script stops, the screen comes up and 
 
 test("the screen reloads only when the lost file comes through whole, and tries again until then", async () => {
   const page = await startPage({ loaded: { CardMarkdown: {}, ComposeFormat: {} } });
-  const next = async () => { await page.clock.advance(3000); return page.tries.at(-1); };
+  const next = async (): Promise<PhonePageGuardTry> => { await page.clock.advance(3000); return page.tries.at(-1)!; };
 
   // the line is down
   (await next()).reject(new TypeError("Failed to fetch"));
@@ -227,7 +227,7 @@ test("once a board has been drawn, an error changes nothing; one that came earli
   page.fire("error", { message: "Uncaught TypeError: early" });
   assert.equal(page.down(), true);
   // the first board arrives after all
-  vm.runInContext("drewBoard = true; pageMended();", page.context);
+  vm.runInContext("drewBoard = true; pageMended();", page.context!);
   assert.equal(page.down(), false, "the screen stayed over a board that was drawn");
   await page.clock.advance(60_000);
   assert.equal(page.tries.length, 0, "the count went on after the board was drawn");
@@ -236,17 +236,17 @@ test("once a board has been drawn, an error changes nothing; one that came earli
   assert.equal(page.down(), false, "an error after the first board brought the screen back");
   // and a mend with nothing to mend does nothing
   const quiet = await startPage();
-  vm.runInContext("pageMended();", quiet.context);
+  vm.runInContext("pageMended();", quiet.context!);
   assert.equal(quiet.down(), false);
 });
 
 test("a page put away tries nothing, and coming back tries at once", async () => {
   const page = await startPage({ loaded: { CardMarkdown: {}, ComposeFormat: {} } });
-  page.context.document.hidden = true;
+  page.context!.document.hidden = true;
   await page.clock.advance(3000);
   assert.equal(page.tries.length, 0, "a hidden page made a try");
   await page.clock.advance(800);
-  page.context.document.hidden = false;
+  page.context!.document.hidden = false;
   page.listeners.document.visibilitychange();
   assert.equal(page.tries.length, 1, "coming back to the screen did not try at once");
 });

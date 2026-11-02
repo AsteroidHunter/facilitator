@@ -8,16 +8,16 @@
 // with the open card and the unsent words exactly as they were. Driven headless
 // at an iPhone size against its own fixture server, which is stopped and started
 // again on the same port.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -25,14 +25,14 @@ const CHROME = process.env.CHROME_PATH ||
 const PHONE = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const WORDS = "Is the Facilitator server down?";
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
-let port;
+let browser: PhoneServerDownBrowser;
+let child: PhoneServerTestsChild;
+let fixtureDir: string;
+let origin: string;
+let port: number;
 let output = "";
 
-const settle = ms => new Promise(resolve => setTimeout(resolve, ms));
+const settle: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function startServer() {
   child = spawn(process.env.FACILITATOR_TEST_PYTHON || "python3", [path.join(fixtureDir, "server.py")], {
@@ -63,13 +63,13 @@ async function stopServer() {
 // a page whose /m/state reads can be aborted, answered with a status, delayed
 // or left hanging, a set number of times, on the test's say. mode is how the
 // reads are treated from the first one on
-async function openPhone(route, { mode = "pass", status = 0, ms = 0 } = {}) {
+async function openPhone(route: string, { mode = "pass", status = 0, ms = 0 } = {}) {
   // a context of its own: the retry store and the open card live in local storage,
   // and pages that share it would steer one another
   const context = await (browser.createBrowserContext || browser.createIncognitoBrowserContext).call(browser);
-  const page = await context.newPage();
+  const page: BrowserFixturePage = await context.newPage();
   page.once("close", () => { context.close().catch(() => {}); });
-  const problems = [];
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com|Failed to load resource/.test(message.text())) return;
@@ -105,12 +105,12 @@ async function openPhone(route, { mode = "pass", status = 0, ms = 0 } = {}) {
   return { page, reads, problems };
 }
 
-const isDown = page => page.evaluate(() => document.body.classList.contains("down"));
-const downLog = page => page.evaluate(() => window.__down);
-const boardDrawn = page => page.waitForFunction(
+const isDown: (page: import("puppeteer-core").Page) => Promise<boolean> = page => page.evaluate(() => document.body.classList.contains("down"));
+const downLog: (page: import("puppeteer-core").Page) => Promise<boolean[]> = page => page.evaluate(() => window.__down);
+const boardDrawn: (page: import("puppeteer-core").Page) => Promise<unknown> = page => page.waitForFunction(
   () => lastState !== null && document.querySelector("article.box.sel"), { timeout: 10000 });
 
-async function waitDown(page, want, timeout) {
+async function waitDown(page: import("puppeteer-core").Page, want: boolean, timeout: number) {
   const started = Date.now();
   await page.waitForFunction(w => document.body.classList.contains("down") === w,
     { polling: 50, timeout }, want);
@@ -118,14 +118,14 @@ async function waitDown(page, want, timeout) {
 }
 
 // the app put away and brought back: the page is hidden, then visible again
-async function leaveAndReturn(page) {
+async function leaveAndReturn(page: import("puppeteer-core").Page) {
   await page.evaluate(() => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await settle(200);
   await page.evaluate(() => {
-    delete document.hidden;
+    delete (document as any).hidden;
     document.dispatchEvent(new Event("visibilitychange"));
   });
 }
@@ -183,7 +183,7 @@ test("the rule: only a reading asked after the opening decides, and the screen g
     await boardDrawn(page);
     const steps = await page.evaluate(() => {
       const down = () => document.body.classList.contains("down");
-      const out = {};
+      const out: Record<string, boolean | { down: boolean; opening: boolean }> = {};
       linkOpened();
       out.beforeEarlierFailure = down();
       linkDown(openedAt - 1000, null);
@@ -330,8 +330,8 @@ test("opening: the first reading decides, an app in use is never covered", async
       await settle(20000);
       assert.deepEqual(await downLog(page), [], "the screen came up over typing");
       const kept = await page.evaluate(() => ({
-        draft: document.querySelector("article.box.sel textarea").value,
-        sel: document.querySelector("article.box.sel").id,
+        draft: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
+        sel: document.querySelector("article.box.sel")!.id,
       }));
       assert.equal(kept.draft, "words from before and words typed at two seconds");
       assert.equal(kept.sel, "box-1.1");
@@ -358,8 +358,8 @@ test("opening: the first reading decides, an app in use is never covered", async
       await page.type("article.box.sel textarea", typed, { delay: 300 });
       assert.deepEqual(await downLog(page), [], "the screen covered an app in use");
       const kept = await page.evaluate(() => ({
-        draft: document.querySelector("article.box.sel textarea").value,
-        sel: document.querySelector("article.box.sel").id,
+        draft: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
+        sel: document.querySelector("article.box.sel")!.id,
         bar: document.getElementById("offline"),
         said: document.body.innerText,
       }));
@@ -476,7 +476,7 @@ test("opening: the first reading decides, an app in use is never covered", async
       await settle(200);
       reads.mode = "status"; reads.status = 401;
       await page.evaluate(() => {
-        delete document.hidden;
+        delete (document as any).hidden;
         document.dispatchEvent(new Event("visibilitychange"));
       });
       await page.waitForFunction(() => !window.__before, { polling: 100, timeout: 10000 });
@@ -508,7 +508,7 @@ test("opening: the first reading decides, an app in use is never covered", async
   // included, and turns the rest away, so a crowd of pages opening together
   // loses scripts the page cannot start without
   const waiting = Object.entries(cases);
-  const failures = [];
+  const failures: string[] = [];
   await Promise.all(Array.from({ length: 5 }, async () => {
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       const [name, run] = next;
@@ -522,7 +522,7 @@ test("the server stops and starts again: an app in use is never covered, an open
   const { page, problems } = await openPhone("/m?box=1.1");
   await boardDrawn(page);
   await page.type("article.box.sel textarea", "sent while the board was gone");
-  const open = await page.evaluate(() => ({ selectedId, sel: document.querySelector("article.box.sel").id }));
+  const open = await page.evaluate(() => ({ selectedId, sel: document.querySelector("article.box.sel")!.id }));
   assert.equal(open.selectedId, "1.1");
   assert.equal(await isDown(page), false, "board up: no white screen");
 
@@ -533,7 +533,7 @@ test("the server stops and starts again: an app in use is never covered, an open
   await page.type("article.box.sel textarea", "a draft still being written");
   await settle(12000);
   assert.deepEqual(await downLog(page), [], "the screen covered an app in use");
-  assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "a draft still being written");
+  assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "a draft still being written");
 
   // the app is put away and brought back with the board still gone: now it is an opening
   await leaveAndReturn(page);
@@ -541,31 +541,31 @@ test("the server stops and starts again: an app in use is never covered, an open
   assert.ok(took <= 4000, `the screen came up ${took} ms after the app came back`);
 
   const shown = await page.evaluate(() => {
-    const screen = document.getElementById("serverdown");
-    const line = screen.querySelector("p");
-    const icon = line.querySelector("svg");
+    const screen = document.getElementById("serverdown")!;
+    const line = screen.querySelector("p")!;
+    const icon = line.querySelector("svg")!;
     const style = getComputedStyle(line);
     const probe = document.createElement("span");
     probe.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
     line.appendChild(probe);
     const baseline = probe.getBoundingClientRect().bottom;
     probe.remove();
-    const canvas = document.createElement("canvas").getContext("2d");
+    const canvas = document.createElement("canvas").getContext("2d")!;
     canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     const capHeight = canvas.measureText("H").actualBoundingBoxAscent;
     const box = icon.getBoundingClientRect();
     // the line as it is seen: the words with the face hanging at their left
-    const lineBox = screen.querySelector(".say").getBoundingClientRect();
-    const firstLeft = node => {
+    const lineBox = screen.querySelector(".say")!.getBoundingClientRect();
+    const firstLeft: (node: Element) => [string, number] = node => {
       const range = document.createRange();
-      const text = [...node.childNodes].find(child => child.nodeType === Node.TEXT_NODE);
+      const text = [...node.childNodes].find(child => child.nodeType === Node.TEXT_NODE)!;
       range.setStart(text, 0);
       range.setEnd(text, 1);
       return [range.toString(), range.getBoundingClientRect().left];
     };
-    const retry = screen.querySelector(".retry");
-    const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
-    const corner = document.elementFromPoint(4, 4);
+    const retry = screen.querySelector(".retry")!;
+    const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2)!;
+    const corner = document.elementFromPoint(4, 4)!;
     return {
       words: line.textContent,
       fontSize: parseFloat(style.fontSize),
@@ -616,9 +616,9 @@ test("the server stops and starts again: an app in use is never covered, an open
 
   const back = await page.evaluate(() => ({
     selectedId,
-    sel: document.querySelector("article.box.sel").id,
-    draft: document.querySelector("article.box.sel textarea").value,
-    rows: document.querySelector("article.box.sel").textContent,
+    sel: document.querySelector("article.box.sel")!.id,
+    draft: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
+    rows: document.querySelector("article.box.sel")!.textContent,
   }));
   assert.equal(back.selectedId, "1.1", "the app is where it was");
   assert.equal(back.sel, "box-1.1");
@@ -629,7 +629,7 @@ test("the server stops and starts again: an app in use is never covered, an open
   const deadline = Date.now() + 40000;
   let landed = 0;
   while (Date.now() < deadline) {
-    const state = await (await fetch(origin + "/state")).json();
+    const state: BrowserFixtureBoardState = await (await fetch(origin + "/state")).json();
     landed = JSON.stringify(state.boxes.find(box => box.id === "1.1")).split("sent while the board was gone").length - 1;
     if (landed) break;
     await settle(500);

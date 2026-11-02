@@ -7,23 +7,23 @@
 // (375 by 812, device scale 3, touch) on an invented board of five projects,
 // driven by taps and held presses. Nothing reads the real board, and port 8877
 // is never touched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const { mkdtemp, rm } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { boardState, startBoard } = require("./phone-board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const { mkdtemp, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { boardState, startBoard }: import("./phone-board-fixture.cts").Api = require("./phone-board-fixture.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const IPHONE_13_MINI = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const PAGE_FILES = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css",
   "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "index.html", "page.html"];
-const settle = ms => new Promise(r => setTimeout(r, ms));
+const settle: (ms: number) => Promise<unknown> = ms => new Promise(r => setTimeout(r, ms));
 
-let outer, board, browser;
+let outer: string, board: PhoneBoardFixtureServer, browser: import("puppeteer-core").Browser;
 
 before(async () => {
   outer = await mkdtemp(path.join(tmpdir(), "facilitator-phone-row-"));
@@ -39,7 +39,7 @@ before(async () => {
 });
 
 after(async () => {
-  const within = (work, ms, what) => Promise.race([work, settle(ms).then(() => { throw new Error(what + " did not finish"); })]);
+  const within = (work: Promise<unknown>, ms: number, what: string) => Promise.race([work, settle(ms).then(() => { throw new Error(what + " did not finish"); })]);
   if (browser) await within(browser.close(), 15000, "closing the browser");
   if (board) await within(board.stop(), 15000, "stopping the fixture server");
   if (outer) await rm(outer, { recursive: true, force: true });
@@ -49,10 +49,10 @@ after(async () => {
 // storage, home left open or a project chosen, never opens the next
 async function openPhone(){
   const context = await browser.createBrowserContext();
-  const page = await context.newPage();
+  const page: BrowserFixturePage = await context.newPage();
   const close = page.close.bind(page);
   page.close = async () => { await close(); await context.close(); };
-  const problems = [];
+  const problems: string[] = [];
   page.on("pageerror", e => problems.push("pageerror: " + e.message));
   page.on("console", m => {
     if (m.type() !== "error") return;
@@ -67,18 +67,18 @@ async function openPhone(){
   await settle(300);
   return { page, problems };
 }
-const middle = (page, sel) => page.$eval(sel, el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
-const state = page => page.evaluate(() => ({
+const middle = (page: import("puppeteer-core").Page, sel: string) => page.$eval(sel, el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+const state: (page: import("puppeteer-core").Page) => Promise<PhoneRowBrowserState> = page => page.evaluate(() => ({
   open: document.body.classList.contains("projopen"),
-  owner: activeOwner, home: homeOpen, name: document.getElementById("projname").textContent,
-  drawer: drawerOpen(), settings: document.getElementById("settings").classList.contains("open"),
+  owner: activeOwner, home: homeOpen, name: document.getElementById("projname")!.textContent,
+  drawer: drawerOpen(), settings: document.getElementById("settings")!.classList.contains("open"),
 }));
 // the capsule's drawn width and whether it wears its press
-const capsule = page => page.$eval("#projbtn", b => ({ width: b.getBoundingClientRect().width,
+const capsule: (page: import("puppeteer-core").Page) => Promise<PhoneRowBrowserCapsule> = page => page.$eval("#projbtn", b => ({ width: b.getBoundingClientRect().width,
   pressed: b.classList.contains("pressed"), classes: b.className }));
 // the shade under the list as drawn: its weight, whether it shows, and its colour
-const shade = page => page.evaluate(() => {
-  const cs = getComputedStyle(document.getElementById("projshade"));
+const shade: (page: import("puppeteer-core").Page) => Promise<PhoneRowBrowserShade> = page => page.evaluate(() => {
+  const cs = getComputedStyle(document.getElementById("projshade")!);
   return { opacity: Number(cs.opacity), visible: cs.visibility === "visible", colour: cs.backgroundColor };
 });
 
@@ -97,7 +97,7 @@ test("the row's shape: two circles at the ends, the long capsule, the short plus
     const sink = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sink")));
     assert.ok(sink > 0 && sink < 0.05, `the page's rest step is not a small share (${sink})`);
     const rest = 1 - sink, stepX = IPHONE_13_MINI.width * sink / 2, stepY = IPHONE_13_MINI.height * sink / 2;
-    const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 0.1, `${what}: ${actual} is not ${expected}`);
+    const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) < 0.1, `${what}: ${actual} is not ${expected}`);
     for (const b of shape){
       near(b.height, 48 * rest, `${b.id} is not the bar's 48px at rest`);
       near(IPHONE_13_MINI.height - b.bottom, stepY + 10 * rest, `${b.id} is not 10px off the bottom edge at rest`);
@@ -120,23 +120,23 @@ test("the settings circle holds the logo's own squid png, cut to the squid, 30 u
   try {
     const button = await page.$eval("#setbtn", el => ({
       tag: el.tagName, type: el.getAttribute("type"), title: el.title, label: el.getAttribute("aria-label"),
-      classes: el.className, marks: el.querySelectorAll("svg").length, hidden: el.querySelector(".squidmark").getAttribute("aria-hidden"),
+      classes: el.className, marks: el.querySelectorAll("svg").length, hidden: el.querySelector(".squidmark")!.getAttribute("aria-hidden"),
       images: el.querySelectorAll("img").length,
     }));
     assert.deepEqual(button, { tag: "BUTTON", type: "button", title: "Settings", label: "Settings",
       classes: "dockbtn round qn-glass", marks: 0, hidden: "true", images: 1 });
-    await page.waitForFunction(() => document.querySelector("#setbtn img").complete);
+    await page.waitForFunction(() => document.querySelector<HTMLImageElement>("#setbtn img")!.complete);
     const mark = await page.evaluate(() => {
-      const img = document.querySelector("#setbtn img"), box = document.querySelector("#setbtn .squidmark").getBoundingClientRect();
+      const img = document.querySelector<HTMLImageElement>("#setbtn img")!, box = document.querySelector("#setbtn .squidmark")!.getBoundingClientRect();
       return { src: img.getAttribute("src"), natural: [img.naturalWidth, img.naturalHeight], w: box.width, h: box.height };
     });
-    assert.match(mark.src, /^data:image\/png;base64,/, "the mark is not embedded");
+    assert.match(mark.src!, /^data:image\/png;base64,/, "the mark is not embedded");
     assert.deepEqual(mark.natural, [123, 120], "the embedded logo png did not load");
     assert.ok(mark.h > 28 && mark.h <= 30, "the squid is not 30 units tall at the row's rest size: " + mark.h);
     assert.ok(Math.abs(mark.w / mark.h - 2103 / 2046) < 0.02, "the cut is not the squid's own proportions");
     // drawn at the row's rest size, and still inside its circle
     const fit = await page.evaluate(() => {
-      const b = document.getElementById("setbtn").getBoundingClientRect(), s = document.querySelector("#setbtn .squidmark").getBoundingClientRect();
+      const b = document.getElementById("setbtn")!.getBoundingClientRect(), s = document.querySelector("#setbtn .squidmark")!.getBoundingClientRect();
       return { inside: s.left > b.left && s.right < b.right && s.top > b.top && s.bottom < b.bottom,
         dx: (s.left + s.right) / 2 - (b.left + b.right) / 2, dy: (s.top + s.bottom) / 2 - (b.top + b.bottom) / 2 };
     });
@@ -152,7 +152,7 @@ test("the glass's top rim is one line on every button and on the list: the grey 
     await page.tap("#projbtn");
     await settle(400);
     const shadows = await page.evaluate(() => ["tikbtn", "projbtn", "tikadd", "setbtn", "projmenu"].map(id =>
-      [id, getComputedStyle(document.getElementById(id)).boxShadow]));
+      [id, getComputedStyle(document.getElementById(id)!).boxShadow]));
     for (const [id, shadow] of shadows){
       // the ring, one pixel all round, is drawn
       assert.match(shadow, /rgb\(199, 199, 204\) 0px 0px 0px 1px inset/, `${id} has lost the grey ring`);
@@ -187,9 +187,9 @@ test("the ticket opens the card list, the gear the settings, and the plus makes 
     const created = page.waitForResponse(r => new URL(r.url()).pathname === "/create");
     await page.tap("#tikadd");
     const made = (await (await created).json()).id;
-    await page.waitForFunction(id => document.querySelector(`#box-${id}.sel .title`)?.isContentEditable, { timeout: 5000 }, made);
+    await page.waitForFunction(id => document.querySelector<HTMLElement>(`#box-${id}.sel .title`)?.isContentEditable, { timeout: 5000 }, made);
     // naming it is typing: the row is out of sight while the title takes the words
-    assert.equal(await page.evaluate(() => document.getElementById("dock").classList.contains("away")), true,
+    assert.equal(await page.evaluate(() => document.getElementById("dock")!.classList.contains("away")), true,
       "the row of buttons stayed in sight while the new card's title was being named");
     await page.keyboard.type("Named from the row");
     await page.keyboard.press("Enter");
@@ -197,11 +197,11 @@ test("the ticket opens the card list, the gear the settings, and the plus makes 
     await settle(300);
     // the caret goes on from the title into the card's composer, still typing,
     // so the row stays out of sight until nothing is being typed in
-    assert.equal(await page.evaluate(() => typingFocus() && document.getElementById("dock").classList.contains("away")), true,
+    assert.equal(await page.evaluate(() => typingFocus() && document.getElementById("dock")!.classList.contains("away")), true,
       "the row of buttons came back while the new card was still being typed in");
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await settle(500);
-    assert.equal(await page.evaluate(() => document.getElementById("dock").classList.contains("away")), false,
+    assert.equal(await page.evaluate(() => document.getElementById("dock")!.classList.contains("away")), false,
       "the row of buttons did not come back once nothing was being typed");
     assert.deepEqual(problems, []);
   } finally { await page.close(); }
@@ -214,10 +214,10 @@ test("a tap on the capsule opens the list over the row, a tap on a project switc
     await page.tap("#projbtn");
     await settle(400);
     const open = await page.evaluate(() => {
-      const menu = document.getElementById("projmenu").getBoundingClientRect();
-      const dock = document.getElementById("dock").getBoundingClientRect();
-      return { open: document.body.classList.contains("projopen"), expanded: document.getElementById("projbtn").getAttribute("aria-expanded"),
-        first: document.querySelector("#projmenu .projrow").id, bottom: menu.bottom, dockTop: dock.top,
+      const menu = document.getElementById("projmenu")!.getBoundingClientRect();
+      const dock = document.getElementById("dock")!.getBoundingClientRect();
+      return { open: document.body.classList.contains("projopen"), expanded: document.getElementById("projbtn")!.getAttribute("aria-expanded"),
+        first: document.querySelector("#projmenu .projrow")!.id, bottom: menu.bottom, dockTop: dock.top,
         rows: [...document.querySelectorAll("#projlist .projrow")].map(r => r.dataset.owner) };
     });
     assert.equal(open.open, true);
@@ -252,14 +252,14 @@ test("opening the list dims the page a little, and the dim fades away however th
     assert.equal(rest.visible, false);
     // the drawers' shade, lighter: the same warm ink at a smaller weight
     const scrim = await page.$eval("#scrim", s => getComputedStyle(s).backgroundColor);
-    const ink = c => /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(c).slice(1).map(Number);
+    const ink: (c: string) => number[] = c => /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(c)!.slice(1).map(Number);
     const [sr, sg, sb, sa] = ink(scrim), [r, g, b, a] = ink(rest.colour);
     assert.deepEqual([r, g, b], [sr, sg, sb], "the list's shade is not the drawers' colour");
     assert.ok(a > 0 && a < sa, `the list's shade (${a}) is not lighter than the drawers' (${sa})`);
     // its fade out runs however it is shut, so the shut state carries a timing
     assert.notEqual(await page.$eval("#projshade", s => getComputedStyle(s).transitionDuration), "0s, 0s");
 
-    const dimmed = async how => {
+    const dimmed: (how: string) => Promise<void> = async how => {
       await page.tap("#projbtn");
       await settle(400);
       const on = await shade(page);
@@ -267,7 +267,7 @@ test("opening the list dims the page a little, and the dim fades away however th
       assert.equal(on.visible, true);
       assert.equal((await state(page)).open, true);
     };
-    const back = async how => {
+    const back: (how: string) => Promise<void> = async how => {
       await settle(400);
       assert.equal((await state(page)).open, false, `the list stayed open after ${how}`);
       assert.deepEqual(await shade(page), rest, `the page stayed dimmed after ${how}`);
@@ -364,7 +364,7 @@ test("a press ends wherever its finger lifts, and a page put away with a finger 
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
-      delete document.visibilityState;
+      delete (document as any).visibilityState;
     });
     const dropped = await capsule(page);
     assert.equal(dropped.pressed, false, "the press outlived the page being put away");
@@ -377,7 +377,7 @@ test("a press ends wherever its finger lifts, and a page put away with a finger 
       await page.evaluate(() => {
         Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
         document.dispatchEvent(new Event("visibilitychange"));
-        delete document.visibilityState;
+        delete (document as any).visibilityState;
       });
       assert.equal(await page.$eval("#" + id, b => b.classList.contains("pressed")), false, `${id} kept its press`);
     }
@@ -388,7 +388,7 @@ test("a press ends wherever its finger lifts, and a page put away with a finger 
 test("a finger on the composer fades the row before the focus comes, and a touch that brings no focus lets it back", async () => {
   const { page, problems } = await openPhone();
   try {
-    const row = () => page.evaluate(() => ({ away: document.getElementById("dock").classList.contains("away"),
+    const row = () => page.evaluate(() => ({ away: document.getElementById("dock")!.classList.contains("away"),
       typing: typingFocus() }));
     const at = await page.$eval("article.box.sel .compose", c => { const r = c.getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; });
     // the finger is down and nothing is focused yet: the fade has begun
@@ -404,8 +404,8 @@ test("a finger on the composer fades the row before the focus comes, and a touch
     // the answer that shows above the composer: a long answer's own middle can lie under the composer.
     const reading = await page.$eval("article.box.sel .reply", reply => {
       const r = reply.getBoundingClientRect();
-      const card = reply.closest("article.box").getBoundingClientRect();
-      const compose = reply.closest("article.box").querySelector(".compose").getBoundingClientRect();
+      const card = reply.closest("article.box")!.getBoundingClientRect();
+      const compose = reply.closest("article.box")!.querySelector(".compose")!.getBoundingClientRect();
       const top = Math.max(r.top, card.top), bottom = Math.min(r.bottom, compose.top);
       return { x: r.left + r.width / 2, y: (top + bottom) / 2 };
     });
@@ -439,10 +439,10 @@ test("a finger sliding along the capsule opens nothing, and the capsule alone re
     // list's shade, which would shut the list again) and the phone's
     // long-press selection and callout, is refused on the capsule alone
     const touch = await page.evaluate(() => {
-      const refused = el => !el.dispatchEvent(new TouchEvent("touchstart", { cancelable: true, bubbles: true,
+      const refused: (el: EventTarget) => boolean = el => !el.dispatchEvent(new TouchEvent("touchstart", { cancelable: true, bubbles: true,
         touches: [new Touch({ identifier: 7, target: el, clientX: 10, clientY: 10 })] }));
-      return { onCapsule: refused(projBtn), onTicket: refused(document.getElementById("tikbtn")),
-        onCard: refused(document.querySelector("article.box.sel .reply")), select: getComputedStyle(projBtn).userSelect };
+      return { onCapsule: refused(projBtn), onTicket: refused(document.getElementById("tikbtn")!),
+        onCard: refused(document.querySelector("article.box.sel .reply")!), select: getComputedStyle(projBtn).userSelect };
     });
     assert.equal(touch.onCapsule, true, "the capsule left the touch's default to the phone");
     assert.equal(touch.onTicket, false, "a touch on the ticket had its default taken");

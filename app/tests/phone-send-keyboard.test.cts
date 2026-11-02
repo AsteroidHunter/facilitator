@@ -7,21 +7,21 @@
 // drawer's touch listeners with event coordinates, and the second press's move
 // with the shared card logic.
 // No browser, layout, server or live board is involved.
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const { test } = require('node:test');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const { test }: typeof import("node:test") = require('node:test');
+const vm: typeof import("node:vm") = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const html = readFileSync(path.join(ROOT, 'm.html'), 'utf8');
 const logic = readFileSync(path.join(ROOT, 'card-logic.js'), 'utf8');
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b);
 }
-const block = (source, start) => between(source, start, '\n}\n') + '\n}\n';
+const block = (source: string, start: string) => between(source, start, '\n}\n') + '\n}\n';
 const DRAWER = between(html, '{\n  const EDGE = 28;    // how far in from an edge a pull may begin', "\n// the list's fades, the board's own:");
 const POLICY = between(html, 'function menuAvailable(panel){', '\nfunction syncMenuAvailability(){');
 const CLICK = between(html, '// a tap on the card with the list out', '// the two circles at the ends');
@@ -29,19 +29,19 @@ const CLICK = between(html, '// a tap on the card with the list out', '// the tw
 // the owner's phone is 375 wide, as is the simulator's iPhone 13 mini; there
 // the square spans 326 to 354 and the strip begins at 347
 const WIDTH = 375, ROW_Y = 290;
-const row = { closest: s => s === '.bottombar' ? row : null };
-const square = { closest: s => s === '.bottombar' ? row : null, parent: row };
+const row: PhoneSendKeyboardTarget = { closest: s => s === '.bottombar' ? row : null };
+const square: PhoneSendKeyboardTarget = { closest: s => s === '.bottombar' ? row : null, parent: row };
 const card = { closest: () => null };
 
 // box: the card on screen has a magic box, so the drawer stands on the right for
 // it (as the page's touch listener sets it before this gesture's own)
-function drawer({ open = null, box = false } = {}) {
-  const listeners = new Map(), pageListeners = new Map(), events = [], runs = [];
-  const tickets = { dataset: { side: box ? 'right' : 'left' } }, settings = { dataset: { side: 'right' } };
-  const page = { addEventListener: (type, fn) => pageListeners.set(type, fn) };
+function drawer({ open = null, box = false }: { open?: string | null; box?: boolean } = {}) {
+  const listeners = new Map<string, (e: object) => void>(), pageListeners = new Map<string, (e: object) => void>(), events: (string | number)[] = [], runs: { side: string; at: number }[] = [];
+  const tickets: PhoneSendKeyboardPanel = { dataset: { side: box ? 'right' : 'left' } }, settings: PhoneSendKeyboardPanel = { dataset: { side: 'right' } };
+  const page = { addEventListener: (type: string, fn: (e: object) => void) => pageListeners.set(type, fn) };
   const cardPane = { getBoundingClientRect: () => ({ left: 10, right: WIDTH - 10, top: 60, bottom: 312 }) };
-  const travel = p => p === tickets ? 300 : 320;
-  let shown = open === 'left' ? tickets : open === 'right' ? settings : null;
+  const travel: (p: PhoneSendKeyboardPanel) => number = p => p === tickets ? 300 : 320;
+  let shown: PhoneSendKeyboardPanel | null = open === 'left' ? tickets : open === 'right' ? settings : null;
   const context = vm.createContext({
     tickets, settings, page, cardPane, innerWidth: WIDTH, homeOpen: false,
     performance: { now: () => 0 },
@@ -59,18 +59,18 @@ function drawer({ open = null, box = false } = {}) {
     closeProjects() {}, tracePhone() {}, stopList() {},
     paintMenu: (p, at) => events.push(Math.round(at * travel(p))),
     runMenu: (p, at) => { runs.push({ side: p.dataset.side, at }); shown = at ? p : null; },
-  });
+  } satisfies PhoneSendKeyboardContext);
   vm.runInContext(POLICY + '\n' + CLICK + '\n' + DRAWER, context);
   let t = 1000;
   // one touch step, 16 ms after the last, as the page receives it
-  const touch = (kind, x, y, target, gap = 16) => {
+  const touch = (kind: string, x: number, y: number, target: object, gap = 16) => {
     t += gap;
     const point = { clientX: x, clientY: y };
-    listeners.get('touch' + kind)({ type: 'touch' + kind, timeStamp: t, target,
+    listeners.get('touch' + kind)!({ type: 'touch' + kind, timeStamp: t, target,
       touches: kind === 'end' ? [] : [point], changedTouches: [point] });
   };
   // a press that slides `dx` in steps no larger than 4 px and lifts
-  const slide = (x, y, dx, target) => {
+  const slide = (x: number, y: number, dx: number, target: object) => {
     touch('start', x, y, target);
     const steps = Math.max(1, Math.ceil(Math.abs(dx) / 4));
     for (let i = 1; i <= steps; i++) touch('move', x + dx * i / steps, y, target);
@@ -176,21 +176,21 @@ test('with the list out, a swipe that starts on the typing row still shuts it', 
 
 // ---- the second press's move carries the caret ------------------------------------------
 
-function advance({ typing, waiting = true }) {
-  const card = (id, extra) => ({ id, owner: 'one', ws: 'work', state: 'yours', ball: 'you', done: false, ...extra });
+function advance({ typing, waiting = true }: { typing: boolean; waiting?: boolean }) {
+  const card = (id: string, extra: object) => ({ id, owner: 'one', ws: 'work', state: 'yours', ball: 'you', done: false, ...extra });
   const boxes = [card('sent', { agentTs: 5, ball: 'agent' }), card('newer', { agentTs: 30 }), card('older', { agentTs: 10 }),
                  card('working', { agentTs: 1, writing: true })];
   if (!waiting) for (const b of boxes) if (b.id !== 'sent') b.ball = 'agent';
-  const body = { id: 'body' }, document = { body, activeElement: body }, els = {};
+  const body = { id: 'body' }, document: { body: object; activeElement: object } = { body, activeElement: body }, els: Record<string, PhoneSendKeyboardCardEls> = {};
   for (const b of boxes) {
-    const ta = { id: b.id, value: 'words in ' + b.id, sel: null,
+    const ta: PhoneSendKeyboardRow = { id: b.id, value: 'words in ' + b.id, sel: null,
       setSelectionRange(from, to) { this.sel = [from, to]; }, focus() { document.activeElement = this; } };
     els[b.id] = { ta, field: { focused: () => document.activeElement === ta } };
   }
   if (typing) document.activeElement = els.sent.ta;
   const ctx = vm.createContext({ document, els, lastState: { boxes }, selectedId: 'sent', arrivedCard: null,
     navigationPool: state => state.boxes,
-    select(id) { ctx.selectedId = id; } });
+    select(id) { ctx.selectedId = id; } } satisfies PhoneSendKeyboardAdvanceContext);
   vm.runInContext(block(logic, 'function waitingSince(b)') + block(logic, 'function jumpNextYellow(') +
     block(html, 'function focusBoxAtEnd(') + block(html, 'function phoneAdvance('), ctx);
   ctx.phoneAdvance('sent');

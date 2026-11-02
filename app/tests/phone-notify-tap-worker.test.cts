@@ -4,16 +4,16 @@
 // phone-notification-worker; here it is only that the line is true, carries the
 // same tap id the page is given, holds nothing but fixed words, ids and numbers,
 // and can never get in the way of the tap.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { plain, fakeIndexedDB, loadWorker } = require("./push-record-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { plain, fakeIndexedDB, loadWorker }: import("./push-record-fixture.cts").Api = require("./push-record-fixture.cts");
 
 const TAP = /^[0-9a-f]{8}$/;
 const DEAD = [0xde, 0xad, 0xbe, 0xef];
-const answered = status => ({ ok: status >= 200 && status < 300, status, json: async () => ({}) });
-const lines = harness => harness.logged().flatMap(batch => batch.reports).filter(line => line.kind === "notifytap");
+const answered: (status: number) => { ok: boolean; status: number; json(): Promise<object> } = status => ({ ok: status >= 200 && status < 300, status, json: async () => ({}) });
+const lines: (harness: PushRecordWorker) => PhoneNotifyTapLine[] = harness => harness.logged().flatMap(batch => batch.reports).filter(line => line.kind === "notifytap");
 
-function appWindow(posted, over = {}) {
+function appWindow(posted: unknown[], over: Partial<PhoneNotifyTapWindow> = {}): PhoneNotifyTapWindow {
   return {
     url: "https://board.test/m", visibilityState: "hidden", focused: false,
     focus: async () => {},
@@ -24,7 +24,7 @@ function appWindow(posted, over = {}) {
 
 test("a tap on a warm app is one line: routed by message, focused, with the tap id the page is given", async () => {
   const harness = await loadWorker({ random: DEAD });
-  const posted = [];
+  const posted: unknown[] = [];
   harness.windows.all = async () => [appWindow(posted)];
   await harness.click("m101", { data: { box: "m101", shown: harness.clock.now - 90_000 } });
 
@@ -40,7 +40,7 @@ test("a tap on a warm app is one line: routed by message, focused, with the tap 
 
 test("a focus that is refused is said so, and the message is still the route", async () => {
   const harness = await loadWorker({ random: DEAD });
-  const posted = [];
+  const posted: unknown[] = [];
   harness.windows.all = async () => [appWindow(posted, { focus: async () => { throw new Error("no"); } })];
   await harness.click("m101");
   assert.equal(posted.length, 1);
@@ -49,7 +49,7 @@ test("a focus that is refused is said so, and the message is still the route", a
 });
 
 test("with no window the address is opened, carrying the same tap id the line has", async () => {
-  for (const [opens, word] of [[async () => ({}), "client"], [async () => null, "null"], [async () => {}, "null"]]) {
+  for (const [opens, word] of [[async () => ({}), "client"], [async () => null, "null"], [async () => {}, "null"]] as [(target: string) => Promise<unknown>, string][]) {
     const harness = await loadWorker({ random: DEAD });
     harness.windows.open = async target => { harness.clock.now += 250; return opens(target); };
     await harness.click("m101");
@@ -79,7 +79,7 @@ test("a warm window that cannot be posted to falls back to the address, with the
 
 test("windows that are not the phone page are not counted, and are not used", async () => {
   const harness = await loadWorker({ random: DEAD });
-  const posted = [];
+  const posted: unknown[] = [];
   const other = appWindow(posted, { url: "https://board.test/m/other" });
   harness.windows.all = async () => [other, appWindow(posted, { url: "https://board.test/" }),
     appWindow(posted), appWindow(posted, { url: "https://board.test/m?box=m5" })];
@@ -156,7 +156,7 @@ test("a held line goes out with the pushes held before it, oldest first, in one 
   harness.board.log = async () => answered(200);
   assert.equal(harness.idb.rows().length, 1);
   await harness.click("m101");
-  const batches = harness.logged();
+  const batches: PhoneNotifyTapBatch[] = harness.logged();
   assert.equal(batches.length, 1);
   assert.deepEqual(batches[0].reports.map(report => report.kind), ["pushreceived", "notifytapready", "notifytapready", "notifytap"]);
   assert.equal(batches[0].reports[0].outcome, "shown");
@@ -184,7 +184,7 @@ test("a board that does not answer keeps the line, and the next flush sends it o
 test("a store that fails costs the tap nothing", async () => {
   for (const options of [{ idb: Object.assign(fakeIndexedDB(), { fail: true }) }, { noIndexedDB: true }]) {
     const harness = await loadWorker({ random: DEAD, ...options });
-    const posted = [];
+    const posted: unknown[] = [];
     harness.windows.all = async () => [appWindow(posted)];
     await harness.click("m101");
     assert.deepEqual(posted, [{ box: "m101", tap: "deadbeef" }]);
@@ -202,9 +202,9 @@ test("a push is shown with the time it was shown, and its box and tag as before"
   }]);
 });
 
-const early = harness => harness.logged().flatMap(batch => batch.reports).filter(line => line.kind === "notifytapready");
+const early: (harness: PushRecordWorker) => PhoneNotifyTapReadyLine[] = harness => harness.logged().flatMap(batch => batch.reports).filter(line => line.kind === "notifytapready");
 const tick = () => new Promise(resolve => setImmediate(resolve));
-async function until(check) {
+async function until(check: () => unknown) {
   for (let n = 0; n < 100; n++) {
     if (check()) return;
     await tick();
@@ -214,7 +214,7 @@ async function until(check) {
 
 test("early records start before lookup and focus, and persist while focus never resolves", async () => {
   const harness = await loadWorker({ random: DEAD, net: { log: async () => answered(503) } });
-  const posted = [];
+  const posted: unknown[] = [];
   let focusing = false;
   const client = appWindow(posted, {
     visibilityState: "hidden", focused: false,
@@ -269,9 +269,9 @@ test("ready starts before openWindow and persists even when opening never resolv
 test("a stalled upload or store cannot hold up posting or opening", async () => {
   for (const storageStalls of [false, true]) {
     for (const warm of [false, true]) {
-      const idb = storageStalls ? { open: () => ({}) } : fakeIndexedDB();
+      const idb = storageStalls ? { open: () => ({}) } as unknown as PushRecordFakeIndexedDB : fakeIndexedDB();
       const harness = await loadWorker({ random: DEAD, idb, net: { log: () => new Promise(() => {}) } });
-      const posted = [];
+      const posted: unknown[] = [];
       if (warm) harness.windows.all = async () => [appWindow(posted)];
       void harness.click("m1");
       await until(() => warm ? posted.length === 1 : harness.windows.opened.length === 1);

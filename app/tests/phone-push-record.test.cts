@@ -2,16 +2,16 @@
 // and why, with how long display took, in the worker's own database,
 // and sent to the client log when the board can be reached. The worker runs
 // against a fake IndexedDB and a fake board; nothing here starts a server.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { OK, plain, fakeIndexedDB, loadWorker } = require("./push-record-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { OK, plain, fakeIndexedDB, loadWorker }: import("./push-record-fixture.cts").Api = require("./push-record-fixture.cts");
 
 const WORKER = "facilitator-m-13";
-const answered = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
-const reports = harness => harness.logged().flatMap(batch => batch.reports);
+const answered = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const reports: (harness: PushRecordWorker) => PhonePushRecordReport[] = harness => harness.logged().flatMap(batch => batch.reports);
 
 test("a shown push is kept with its display time, then sent once and let go", async () => {
-  let harness;
+  let harness: PushRecordWorker;
   harness = await loadWorker({ shouldShow: () => { harness.clock.now += 40; } });
   await harness.push({ box: "m101", title: "First card" });
   assert.equal(harness.shown[0].title, "First card");
@@ -26,7 +26,7 @@ test("a shown push is kept with its display time, then sent once and let go", as
 
 test("a sign-in check that would time out never delays a received push", async () => {
   const harness = await loadWorker();
-  harness.board.auth = init => new Promise((_, reject) => init.signal.addEventListener("abort", () => {
+  harness.board.auth = init => new Promise((_, reject) => init.signal!.addEventListener("abort", () => {
     harness.clock.now += 6000;
     reject(Object.assign(new Error("gave up"), { name: "TimeoutError" }));
   }));
@@ -131,8 +131,8 @@ test("the page opening asks the worker to send what it holds, and there is nothi
   assert.deepEqual(harness.idb.rows(), []);
 
   // the message that was there before still answers
-  const replies = [];
-  await harness.dispatch("message", { data: { kind: "diagnostic-worker" }, ports: [{ postMessage: m => replies.push(plain(m)) }] });
+  const replies: unknown[] = [];
+  await harness.dispatch("message", { data: { kind: "diagnostic-worker" }, ports: [{ postMessage: m => replies.push(plain(m)) } satisfies { postMessage(message: unknown): unknown }] });
   assert.deepEqual(replies, [{ kind: "diagnostic-worker", cache: WORKER }]);
 });
 
@@ -175,7 +175,7 @@ test("nothing of the push is kept or sent: no title, no card, no address", async
 });
 
 test("a phone that cannot keep records still tries every notification", async () => {
-  const cases = [
+  const cases: [string, () => Promise<unknown>, undefined, string[]][] = [
     ["a shown push", async () => OK, undefined, ["First card"]],
     ["a signed-out answer", async () => answered(200, { authenticated: false }), undefined, ["First card"]],
     ["a failed check", async () => answered(500, {}), undefined, ["First card"]],

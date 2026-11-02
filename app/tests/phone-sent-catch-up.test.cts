@@ -12,25 +12,25 @@
 // m.html's own code for readings, sends, receipts and the pass over a card,
 // run in a vm with the rest of the drawing stubbed out. No browser, and port
 // 8877 is never touched. Every card and message is invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const vm = require("node:vm");
-const { mkdtemp, readFile, rm } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { boardState, startBoard } = require("./phone-board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const { mkdtemp, readFile, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { boardState, startBoard }: import("./phone-board-fixture.cts").Api = require("./phone-board-fixture.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-let outer, board, html, logic;
+let outer: string, board: PhoneBoardFixtureServer, html: string, logic: string;
 
-function between(source, start, end){
+function between(source: string, start: string, end: string){
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b);
 }
-const block = (source, start) => between(source, start, "\n}\n") + "\n}\n";
-const line = (source, start) => between(source, start, "\n") + "\n";
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const block = (source: string, start: string) => between(source, start, "\n}\n") + "\n}\n";
+const line = (source: string, start: string) => between(source, start, "\n") + "\n";
+const pause: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 before(async () => {
   outer = await mkdtemp(path.join(tmpdir(), "facilitator-sent-catch-up-"));
@@ -38,7 +38,7 @@ before(async () => {
   logic = await readFile(path.join(ROOT, "card-logic.js"), "utf8");
   const state = boardState({ cards: 6, dir: outer });
   // one card to a lane for each case, so each agent's claim is the card sent to
-  const lanes = { m1: "facilitator", m2: "pastureland", m3: "tokens" };
+  const lanes: Record<string, string> = { m1: "facilitator", m2: "pastureland", m3: "tokens" };
   for (const b of state.boxes) b.owner = lanes[b.id] || "wiki";
   board = await startBoard(outer, {
     state,
@@ -53,14 +53,14 @@ after(async () => {
   if (outer) await rm(outer, { recursive: true, force: true });
 });
 
-async function post(route, body = ""){
+async function post(route: string, body = ""){
   const r = await fetch(board.origin + route, { method: "POST", body });
   const answer = await r.json();
   assert.equal(r.status, 200, `${route}: ${JSON.stringify(answer)}`);
   return answer;
 }
 // the lane's agent takes the card and confirms it has the messages: Read
-async function agentReads(owner, box){
+async function agentReads(owner: string, box: string){
   const got = await (await fetch(`${board.origin}/wait?owner=${owner}&timeout=3&agent=catchup`)).json();
   assert.equal(got.box, box, `the agent took another card: ${JSON.stringify(got)}`);
   await post(`/ack?owner=${owner}&token=${got.ack}`);
@@ -71,11 +71,11 @@ async function agentReads(owner, box){
 // drawn from, as [words, the mark it reads]. hold() keeps the next reading
 // from reaching the board until release(), so the board builds it later than
 // the page asked for it
-function page(){
-  const shown = {}, problems = [];
-  let gate = null;
+function page(): PhoneSentCatchUpPage{
+  const shown: Record<string, [string, string][]> = {}, problems: string[] = [];
+  let gate: { held: Promise<unknown>; release?: (value?: unknown) => void } | null = null;
   const flags = { add(){}, remove(){}, toggle(){}, contains: () => false };
-  const stored = new Map();
+  const stored = new Map<string, string>();
   const ctx = vm.createContext({
     console, setTimeout, clearTimeout, TextDecoder, AbortController, AbortSignal, crypto,
     localStorage: { getItem: k => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k) },
@@ -102,7 +102,7 @@ function page(){
       if (url.startsWith("/m/state") && gate) await gate.held;
       return fetch(board.origin + url, opts);
     },
-  });
+  } satisfies PhoneSentCatchUpContext);
   vm.runInContext(
     `let lastState = null, pollFails = 0, wantBox = null, validOwners = new Set(), activeOwner = "facilitator",` +
     ` selectedId = null, hist = null, browsing = false;\nconst els = {}, histCache = {};\n` +
@@ -118,7 +118,7 @@ function page(){
     `globalThis.probe = { poll, mintOp, runOps, els, get ops(){ return ops; }, get lastState(){ return lastState; },` +
     ` settle: async () => { while (pollRun) await pollRun; } };`,
     ctx);
-  const p = ctx.probe;
+  const p: PhoneSentCatchUpProbe = ctx.probe;
   return {
     shown, problems,
     // a card built on the page, as makeBox leaves it before its first pass
@@ -127,18 +127,18 @@ function page(){
                     box: { classList: { toggle(){} } }, meta: { textContent: "", dataset: {} }, cardSpin: {} };
     },
     // in this realm's own objects, so the strict comparisons compare contents
-    held: id => JSON.parse(JSON.stringify(p.lastState.boxes.find(b => b.id === id))),
+    held: id => JSON.parse(JSON.stringify(p.lastState!.boxes.find(b => b.id === id))),
     mintOp: (kind, fields) => p.mintOp(kind, fields),
     runOps: lane => p.runOps(lane),
     ops: () => p.ops,
     hold(){ let release; gate = { held: new Promise(r => { release = r; }) }; gate.release = release; },
-    release(){ const g = gate; gate = null; g.release(); },
+    release(){ const g = gate; gate = null; g!.release!(); },
     poll: () => p.poll(),
     async read(){ await p.poll(); await p.settle(); },
     settle: () => p.settle(),
   };
 }
-const mark = (p, id, text) => (p.shown[id] || []).find(([words]) => words === text)?.[1];
+const mark = (p: PhoneSentCatchUpPage, id: string, text: string) => (p.shown[id] || []).find(([words]) => words === text)?.[1];
 
 test("path A: a send that landed while the phone was away shows Read after the reading that follows the resume", async () => {
   const p = page();

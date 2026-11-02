@@ -1,12 +1,12 @@
 // The phone's project list opens centred on the project pill. No browser or server.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const PHONE = fs.readFileSync(path.join(__dirname, "..", "m.html"), "utf8");
 
-function between(start, end) {
+function between(start: string, end: string) {
   const at = PHONE.indexOf(start);
   assert.ok(at >= 0, `missing ${start}`);
   const to = PHONE.indexOf(end, at + start.length);
@@ -14,9 +14,9 @@ function between(start, end) {
   return PHONE.slice(at, to);
 }
 
-const context = {};
+const context: any = {};
 vm.runInNewContext(between("function projMenuLeft(", "function centreProjMenu"), context);
-const left = (...a) => context.projMenuLeft(...a);
+const left = (...a: number[]) => context.projMenuLeft(...a);
 
 test("the list's centre is the pill's centre when there is room", () => {
   assert.equal(left(187.5, 200, 16, 359), 87.5);

@@ -2,20 +2,20 @@
 // beside the switch: no status words and no button that appears and vanishes.
 // The phone's own code runs with browser APIs replaced by small fakes. No
 // server or browser is started.
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const { test } = require('node:test');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const { test }: typeof import("node:test") = require('node:test');
+const vm: typeof import("node:vm") = require('node:vm');
 const source = readFileSync(process.env.PHONE_NOTIFY_SOURCE || path.join(__dirname, '..', 'm.html'), 'utf8');
 const settle = async () => { for (let n = 0; n < 20; n++) await new Promise(resolve => setImmediate(resolve)); };
 
-function page({ choice, permission = 'granted', existing = false, saveFails = false }) {
-  const storage = new Map(choice ? [['phoneNotifications', choice]] : []);
-  const shown = [], elements = new Map();
-  let sub = null, count = 0, timers = [], release, held = new Promise(resolve => { release = resolve; });
+function page({ choice, permission = 'granted', existing = false, saveFails = false }: { choice?: string; permission?: string; existing?: boolean; saveFails?: boolean }) {
+  const storage = new Map<string, string>(choice ? [['phoneNotifications', choice]] : []);
+  const shown: [string, string][] = [], elements = new Map<string, PhoneNotifySwitchElement>();
+  let sub: PhoneNotifySwitchSubscription | null = null, count = 0, timers: ((() => void) | null)[] = [], release: (value?: unknown) => void, held = new Promise(resolve => { release = resolve; });
   // Every write to the note and every time a button is uncovered is kept.
-  function element(id) {
+  function element(id: string) {
     if (!elements.has(id)) {
       let text = '', hidden = true;
       elements.set(id, { checked: false, disabled: false, events: {},
@@ -25,7 +25,7 @@ function page({ choice, permission = 'granted', existing = false, saveFails = fa
         set hidden(value) { hidden = value; if (!value) shown.push([id, 'shown']); },
         addEventListener(name, fn) { this.events[name] = fn; } });
     }
-    return elements.get(id);
+    return elements.get(id)!;
   }
   const makeSub = () => {
     const endpoint = 'https://push.test/' + ++count;
@@ -52,7 +52,7 @@ function page({ choice, permission = 'granted', existing = false, saveFails = fa
       if (url === '/push/subscribe') { await held; return { ok: !saveFails, status: saveFails ? 503 : 200 }; }
       return { ok: true, status: 200 };
     },
-  });
+  } satisfies PhoneNotifySwitchContext);
   context.window = context;
   const from = source.indexOf('const notifySwitch =');
   const to = source.indexOf('// each time the app starts or comes back', from);

@@ -8,26 +8,26 @@
 // m.html's own selectionchange handler is run in a vm over stand-in elements, and
 // its own sheet is read for the rule that writes the other places off. No browser
 // and no board: the real presses are the simulator proof in the job's report.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const html = readFileSync(path.resolve(__dirname, "..", "m.html"), "utf8");
-const between = (from, to) => {
+const between = (from: string, to: string) => {
   const at = html.indexOf(from);
   assert.ok(at >= 0, `m.html has no ${from}`);
   return html.slice(at, html.indexOf(to, at));
 };
 
-function classes(){
-  const set = new Set();
+function classes(): PhoneSelectPlaceClassList{
+  const set = new Set<string>();
   return { add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c),
     toggle: (c, on) => (on ? set.add(c) : set.delete(c)), list: () => [...set] };
 }
 // a place and a text node inside it
-function place(name){
+function place(name: string){
   const el = { name, nodeType: 1, isConnected: true, classList: classes(), closest: () => el };
   const text = { nodeType: 3, parentElement: el };
   return { el, text };
@@ -36,7 +36,7 @@ function place(name){
 function page(){
   const title = place("title"), reply = place("replyview"), sent = place("sentwrap");
   const chrome = { nodeType: 1, closest: () => null };
-  let now = null, handler = null;
+  let now: PhoneSelectPlaceRange | null = null, handler: (() => void) | null = null;
   const moved = () => { throw new Error("the handler moved the selection"); };
   const sel = {
     get rangeCount(){ return now ? 1 : 0; },
@@ -45,13 +45,13 @@ function page(){
     setBaseAndExtent: moved, addRange: moved, removeAllRanges: moved, collapse: moved, extend: moved,
   };
   const body = { classList: classes() };
-  const document = { body, addEventListener(type, fn){ if (type === "selectionchange") handler = fn; } };
+  const document = { body, addEventListener(type: string, fn: () => void){ if (type === "selectionchange") handler = fn; } };
   vm.runInContext(between("const SELECT_PLACES", "\n// ---- the sent panel"),
     vm.createContext({ document, getSelection: () => sel }));
   assert.equal(typeof handler, "function", "no selectionchange handler");
-  const pick = (start, end, collapsed = false) => {
+  const pick = (start: object | null, end?: object, collapsed = false) => {
     now = start ? { startContainer: start, endContainer: end || start, collapsed } : null;
-    handler();
+    handler!();
   };
   const off = () => [title, reply, sent].filter(p => !p.el.classList.contains("selplace")).map(p => p.el.name);
   return { title, reply, sent, chrome, body, pick, off };

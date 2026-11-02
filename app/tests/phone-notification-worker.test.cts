@@ -1,18 +1,18 @@
-const assert = require("node:assert/strict");
-const { readFile } = require("node:fs/promises");
-const { test } = require("node:test");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { test }: typeof import("node:test") = require("node:test");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const SOURCE = process.env.PHONE_WORKER_SOURCE || path.resolve(__dirname, "..", "m-sw.js");
 
-async function worker({ clients = [], uncontrolled = [], authenticated = true, authOffline = false } = {}) {
-  const handlers = {};
-  const shown = [];
-  const opened = [];
+async function worker({ clients = [], uncontrolled = [], authenticated = true, authOffline = false }: { clients?: PhoneNotificationWorkerClient[]; uncontrolled?: PhoneNotificationWorkerClient[]; authenticated?: boolean; authOffline?: boolean } = {}) {
+  const handlers: Record<string, (event: PhoneNotificationWorkerEvent) => void> = {};
+  const shown: { title: string; options: NotificationOptions }[] = [];
+  const opened: string[] = [];
   const context = {
     URL, AbortSignal, Promise,
-    fetch: async (request) => {
+    fetch: async (request: string) => {
       assert.equal(request, "/auth/check", "push read board state instead of session status");
       if (authOffline) throw new Error("offline");
       return { ok: true, json: async () => ({ authenticated }) };
@@ -20,18 +20,18 @@ async function worker({ clients = [], uncontrolled = [], authenticated = true, a
     caches: { keys: async () => [], open: async () => ({ addAll: async () => {} }) },
     self: {
       location: { origin: "https://board.test" },
-      addEventListener: (type, fn) => { handlers[type] = fn; },
+      addEventListener: (type: string, fn: (event: PhoneNotificationWorkerEvent) => void) => { handlers[type] = fn; },
       skipWaiting() {},
-      registration: { showNotification: async (title, options) => { shown.push({ title, options }); } },
+      registration: { showNotification: async (title: string, options: NotificationOptions) => { shown.push({ title, options }); } },
       clients: {
         claim: async () => {},
         matchAll: async options => options.includeUncontrolled ? clients.concat(uncontrolled) : clients,
         openWindow: async target => { opened.push(target); },
-      },
+      } satisfies PhoneNotificationWorkerClients,
     },
   };
   vm.runInNewContext(await readFile(SOURCE, "utf8"), context, { filename: "m-sw.js" });
-  const dispatch = async (type, event) => {
+  const dispatch = async (type: string, event: object) => {
     let work;
     handlers[type]({ ...event, waitUntil: promise => { work = promise; } });
     await work;
@@ -76,8 +76,8 @@ test("a delivered title is shown even after sign-out or while offline", async ()
 });
 
 test("a warm app receives its target even when focus rejects", async () => {
-  const messages = [];
-  const client = {
+  const messages: unknown[] = [];
+  const client: PhoneNotificationWorkerClient = {
     url: "https://board.test/m",
     focus: async () => { throw new Error("focus rejected"); },
     postMessage: message => messages.push(message),
@@ -110,7 +110,7 @@ test("a cold app opens the exact target and a failed warm delivery falls back to
 });
 
 test("an uncontrolled loading page cannot silently consume the notification target", async () => {
-  const lost = [];
+  const lost: unknown[] = [];
   const harness = await worker({ uncontrolled: [{
     url: "https://board.test/m",
     focus: async () => {},

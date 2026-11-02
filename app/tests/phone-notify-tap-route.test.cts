@@ -4,29 +4,29 @@
 // listed or a value not allowed refuses the whole batch, so no title, key or
 // address can be written down by sending one. One fixture server on a free port;
 // the suite never touches port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { loadWorker } = require("./push-record-fixture.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { loadWorker }: import("./push-record-fixture.cts").Api = require("./push-record-fixture.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const WINDOW = "0123456789abcdef";
 
-let child;
-let outer;
+let child: PhoneServerTestsChild;
+let outer: string;
 let fixtureDir;
-let logs;
-let origin;
+let logs: string;
+let origin: string;
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as PhoneServerTestsBoundServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -54,7 +54,7 @@ async function reportsSince() {
   return fresh;
 }
 
-async function send(batch) {
+async function send(batch: object | string) {
   const response = await fetch(origin + "/clientlog", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -63,7 +63,7 @@ async function send(batch) {
   return { status: response.status, body: await response.json() };
 }
 
-const phone = list => ({ page: "phone", client: "phone", window: WINDOW, reports: list });
+const phone: (list: object[]) => { page: string; client: string; window: string; reports: object[] } = list => ({ page: "phone", client: "phone", window: WINDOW, reports: list });
 const tapReport = (over = {}) => ({ kind: "notifytap", box: "m101", tap: "deadbeef", windows: 1, route: "message",
   focus: "ok", ms: 12, age: 90, ...over });
 const openReport = (over = {}) => tapReport({ windows: 0, route: "open", focus: "none", opened: "client", ...over });
@@ -71,7 +71,7 @@ const arriveReport = (over = {}) => ({ kind: "notifyarrive", tap: "deadbeef", bo
   reading: "yes", found: "yes", visible: "yes", menu: "none", home: "no", hist: "no", ...over });
 const resultReport = (over = {}) => ({ kind: "notifyresult", tap: "deadbeef", box: "m101", shown: "yes",
   covered: "none", pending: "no", ...over });
-const without = (report, ...names) => { const kept = { ...report }; for (const name of names) delete kept[name]; return kept; };
+const without = (report: Record<string, unknown>, ...names: string[]) => { const kept = { ...report }; for (const name of names) delete kept[name]; return kept; };
 
 before(async () => {
   outer = await mkdtemp(path.join(tmpdir(), "facilitator-notifytap-"));
@@ -132,7 +132,7 @@ test("the three kinds are stored as the fixed fields they are, the card id as th
   const fresh = await reportsSince();
   assert.deepEqual(fresh.map(line => line.kind),
     ["notifytap", "notifytap", "notifyarrive", "notifyarrive", "notifyresult", "notifyresult"]);
-  const allowed = {
+  const allowed: Record<string, string[]> = {
     notifytap: ["box", "tap", "windows", "route", "focus", "opened", "ms", "age"],
     notifyarrive: ["tap", "box", "via", "reading", "found", "visible", "menu", "home", "hist"],
     notifyresult: ["tap", "box", "shown", "covered", "pending"],
@@ -142,7 +142,7 @@ test("the three kinds are stored as the fixed fields they are, the card id as th
     for (const name of Object.keys(line)) assert.ok(names.has(name), `a ${line.kind} line carries ${name}`);
     assert.deepEqual([line.page, line.client, line.window, line.level], ["phone", "phone", WINDOW, "info"]);
   }
-  const stripped = line => ({ ...line, ts: undefined });
+  const stripped: (line: Record<string, unknown>) => Record<string, unknown> = line => ({ ...line, ts: undefined });
   assert.deepEqual(stripped(fresh[0]), {
     ts: undefined, level: "info", kind: "notifytap", box: "m101", page: "phone", client: "phone", window: WINDOW,
     tap: "deadbeef", windows: 1, route: "message", focus: "ok", ms: 12, age: 90,
@@ -233,16 +233,16 @@ test("a report with anything else in it is refused whole, and nothing is stored"
 test("what the worker really sends for a tap is what the route takes, line for line", async () => {
   await reportsSince();
   const harness = await loadWorker({ random: [0xca, 0xfe, 0xf0, 0x0d] });
-  const answers = [];
+  const answers: { status: number; body: any }[] = [];
   harness.board.log = async body => {
     const answer = await send({ client: "phone", window: WINDOW, ...body });
     answers.push(answer);
     return { ok: answer.status === 200, status: answer.status };
   };
-  const posted = [];
+  const posted: unknown[] = [];
   harness.windows.all = async () => [{
     url: "https://board.test/m", visibilityState: "hidden", focused: false, focus: async () => {}, postMessage: message => posted.push(message),
-  }];
+  } satisfies PhoneNotifyTapWindow];
   await harness.click("m12", { title: "Private card title", data: { box: "m12", shown: harness.clock.now - 7000 } });
   harness.windows.all = async () => [];
   harness.windows.open = async () => ({});
@@ -264,8 +264,8 @@ test("what the worker really sends for a tap is what the route takes, line for l
 test("taps have a cap of ten a minute for each kind, and what it drops is counted", async () => {
   await reportsSince();
   const all = await reports();
-  const kept = kind => all.filter(line => line.kind === kind).length;
-  const room = kind => 10 - kept(kind);
+  const kept: (kind: string) => number = kind => all.filter(line => line.kind === kind).length;
+  const room: (kind: string) => number = kind => 10 - kept(kind);
 
   const taps = room("notifytap");
   assert.ok(taps >= 1, "earlier tests used the whole minute");

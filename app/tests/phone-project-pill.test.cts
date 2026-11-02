@@ -1,12 +1,12 @@
 // Source and handler checks for the phone project pill. No browser or server.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const PHONE = fs.readFileSync(path.join(__dirname, "..", "m.html"), "utf8");
 
-function between(start, end) {
+function between(start: string, end: string) {
   const at = PHONE.indexOf(start);
   assert.ok(at >= 0, `missing ${start}`);
   const to = PHONE.indexOf(end, at + start.length);
@@ -28,8 +28,8 @@ test("the project name uses the arrow's space and keeps centered ellipsis layout
 });
 
 function picker() {
-  const handlers = {}, attributes = {}, classes = new Set();
-  const context = {
+  const handlers: Record<string, (e: object) => void> = {}, attributes: Record<string, string> = {}, classes = new Set<string>();
+  const context: PhoneProjectPillPickerContext = {
     projBtn: {
       addEventListener(type, fn) { handlers[type] = fn; },
       setAttribute(name, value) { attributes[name] = value; },
@@ -54,7 +54,7 @@ function picker() {
     between("function projOpen(){", "// a project chosen in the list") +
     between("const PROJ_SLIP =", "// ---- carrying a project"), context);
   return {
-    fire: (type, values = {}) => handlers[type]({ button: 0, pointerId: 1, clientX: 20, clientY: 20, ...values }),
+    fire: (type: string, values: object = {}) => handlers[type]({ button: 0, pointerId: 1, clientX: 20, clientY: 20, ...values }),
     open: () => classes.has("projopen"),
     attributes,
   };
@@ -132,8 +132,8 @@ test("the row holds four glass buttons in the owner's order, a name-only project
 });
 
 test("while Home is up the capsule reads Home with the board's house before the word, sized to its text", () => {
-  const house = /<button id="homeico"[^>]*>(<svg[\s\S]*?<\/svg>)/.exec(PHONE)[1];
-  const capsule = /<button id="projbtn"[^>]*>(<svg id="projico"[\s\S]*?<\/svg>)<span id="projname">/.exec(PHONE)[1];
+  const house = /<button id="homeico"[^>]*>(<svg[\s\S]*?<\/svg>)/.exec(PHONE)![1];
+  const capsule = /<button id="projbtn"[^>]*>(<svg id="projico"[\s\S]*?<\/svg>)<span id="projname">/.exec(PHONE)![1];
   assert.equal(capsule.replace(' id="projico"', ""), house, "not the Home row's house");
   assert.match(capsule, /stroke="currentColor"/);
   // drawn only on Home, 15 units like the 15 unit text, 6 units from the word, no new colour
@@ -163,16 +163,16 @@ test("the list ends with \"Open a new folder\", after its own line, with the mon
   assert.doesNotMatch(PHONE, /\/pickdir/);
 });
 
-function newFolder(over = {}) {
-  const calls = [], fetches = [], opened = [], listeners = {};
-  const el = id => ({ id, addEventListener(type, fn) { (listeners[id + ":" + type] ||= []).push(fn); }, focus() {} });
-  const ids = { projshade: el("projshade"), tikbtn: el("tikbtn"), setbtn: el("setbtn") };
-  const state = over.state || {
+function newFolder(over: PhoneProjectPillNewFolderOptions = {}) {
+  const calls: string[] = [], fetches: { url: string; method: string; body?: string }[] = [], opened: any[] = [], listeners: Record<string, ((e: object) => void)[]> = {};
+  const el: (id: string) => PhoneProjectPillElement = id => ({ id, addEventListener(type, fn) { (listeners[id + ":" + type] ||= []).push(fn); }, focus() {} });
+  const ids: Record<string, PhoneProjectPillElement> = { projshade: el("projshade"), tikbtn: el("tikbtn"), setbtn: el("setbtn") };
+  const state: PhoneProjectPillState = over.state || {
     boxes: [{ id: "a1", owner: "orchard" }, { id: "l1", owner: "ledger" }],
     projects: [], pwds: { orchard: "/home/robin/orchard", ledger: "/home/robin/ledger" },
     tabs: { order: ["orchard", "ledger"], closed: ["ledger"] },
   };
-  const context = {
+  const context: PhoneProjectPillNewFolderContext = {
     Date, JSON, Promise, Math, setTimeout, clearTimeout, encodeURIComponent,
     console, lastState: state, homeOpen: true, activeOwner: "orchard", projCarried: false,
     house: el("homeico"), projBtn: el("projbtn"),
@@ -188,7 +188,7 @@ function newFolder(over = {}) {
     paneFadeTake: () => null,
     fetch: async (url, init) => {
       fetches.push({ url, method: init?.method || "GET", body: init?.body });
-      if (url === "/tabs") return { json: async () => ({ tabs: JSON.parse(init.body) }) };
+      if (url === "/tabs") return { json: async () => ({ tabs: JSON.parse(init!.body!) }) };
       if (url.startsWith("/project?")) return over.refused
         ? { ok: false, json: async () => ({ error: over.refused }) }
         : { ok: true, json: async () => ({ ok: true, id: over.made }) };
@@ -232,10 +232,10 @@ test("an open project's folder is named in the drop, a closed one is reopened, a
   let f = newFolder();
   f.tap(); await settle();
   assert.equal(await f.opened[0].choose({ path: "/home/robin/orchard", name: "orchard" }), "that folder is already open as orchard");
-  assert.deepEqual(f.fetches, [], "nothing made");
+  assert.deepEqual<typeof f.fetches>(f.fetches, [], "nothing made");
   assert.equal(await f.opened[0].choose({ path: "/home/robin/ledger", name: "ledger" }), null);
   assert.deepEqual(f.fetches.map(x => x.url), ["/tabs"]);
-  assert.deepEqual(JSON.parse(f.fetches[0].body), { order: ["orchard", "ledger"], closed: [] });
+  assert.deepEqual(JSON.parse(f.fetches[0].body!), { order: ["orchard", "ledger"], closed: [] });
   assert.deepEqual(f.calls.slice(-2), ["home false", "tab ledger"]);
   f = newFolder({ refused: "body must be a folder under home" });
   f.tap(); await settle();
