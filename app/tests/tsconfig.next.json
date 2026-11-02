@@ -1,9 +1,0 @@
-{
-  "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "strict": true,
-    "useUnknownInCatchVariables": false,
-    "noImplicitOverride": true,
-    "tsBuildInfoFile": "../../tools/typescript/.tsbuildinfo/app-tests.next.tsbuildinfo"
-  }
-}

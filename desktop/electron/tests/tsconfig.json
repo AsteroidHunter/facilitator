@@ -8,10 +8,10 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
     "types": ["node"],
-    "strict": false,
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "noImplicitAny": true,
-    "noImplicitThis": true,
-    "strictNullChecks": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-tests.tsbuildinfo"
   },
   "include": ["unit/*.cts", "../ts/*.ts", "../ts/pure/*.ts", "../ts/types/app.d.ts", "../ts/types/main.d.ts",
