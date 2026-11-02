@@ -12,18 +12,18 @@
 // which is where the two languages' patterns could read a character
 // differently. The board's answer is the one expected each time. No board and
 // no browser is started; Python runs expletives.py as a child process.
-const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
-const { readFileSync, writeFileSync, mkdtempSync, rmSync } = require("node:fs");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { test, after } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const { readFileSync, writeFileSync, mkdtempSync, rmSync }: typeof import("node:fs") = require("node:fs");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { test, after }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const APP = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const noop = () => {};
-const sandbox = {
+const sandbox: Record<string, any> = {
   document: { createElement: () => ({ style: {}, classList: { add: noop, remove: noop }, appendChild: noop }),
     getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener: noop },
   setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
@@ -40,7 +40,7 @@ after(() => rmSync(work, { recursive: true, force: true }));
 // the board's answers for a list of texts: how WordList.mask gives each
 // (mask), how /send keeps each as a message's body, stripped and then masked
 // (send), or each only stripped (strip)
-function board(texts, how = "mask") {
+function board(texts: string[], how = "mask"): string[] {
   const input = path.join(work, "in.json"), output = path.join(work, "out.json");
   writeFileSync(input, JSON.stringify(texts));
   execFileSync(PYTHON, ["-B", "-c", `
@@ -57,7 +57,7 @@ const RULES = JSON.parse(execFileSync(PYTHON, ["-B", "-c", "import json, expleti
 const words = page.curseWords(RULES);
 
 // where the two differ, the first place they do, to read
-function firstDifference(texts, want, got) {
+function firstDifference(texts: string[], want: string[], got: string[]) {
   for (let i = 0; i < texts.length; i++)
     if (want[i] !== got[i]) return { text: texts[i], board: want[i], page: got[i] };
   return null;
@@ -158,13 +158,13 @@ test("every character reads the same on both sides: as a letter beside a word, a
   const unassigned = new Set(JSON.parse(execFileSync(PYTHON, ["-B", "-c",
     "import json, sys, unicodedata; json.dump([c for c in range(0x110000) if unicodedata.category(chr(c)) == 'Cn'], sys.stdout)"],
     { cwd: APP, encoding: "utf8", maxBuffer: 1 << 26 })));
-  const chars = [];
+  const chars: string[] = [];
   for (let cp = 0; cp < 0x110000; cp++) {
     if ((cp >= 0xd800 && cp <= 0xdfff) || unassigned.has(cp)) continue;
     const c = String.fromCodePoint(cp);
     if (!/\p{Cn}/u.test(c)) chars.push(c);
   }
-  const shapes = [
+  const shapes: ((c: string) => string)[] = [
     c => "ass" + c, c => c + "ass", c => "fuc" + c, c => "sh" + c + "t", c => "a" + c + c, c => "http://a" + c + "fuck",
   ];
   for (const shape of shapes) {
@@ -174,7 +174,7 @@ test("every character reads the same on both sides: as a letter beside a word, a
     if (want === got) continue;
     const a = want.split("\n"), b = got.split("\n");
     const at = a.findIndex((line, i) => line !== b[i]);
-    assert.fail(`the page and the board part on ${JSON.stringify(shape("X"))} with U+${chars[at].codePointAt(0).toString(16)}: ` +
+    assert.fail(`the page and the board part on ${JSON.stringify(shape("X"))} with U+${chars[at].codePointAt(0)!.toString(16)}: ` +
       `board ${JSON.stringify(a[at])}, page ${JSON.stringify(b[at])}`);
   }
 });

@@ -4,11 +4,11 @@
 // Each run is on a throwaway home and copy of the checkout with fake commands
 // on PATH (see installer-sandbox.cjs), and the questions are answered through a
 // pseudo terminal, so nothing real is looked up, installed or downloaded.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const { sandbox, root } = require("./installer-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const { sandbox, root }: import("./installer-sandbox.cts").Api = require("./installer-sandbox.cts");
 
 const URLS = {
   claude: "https://code.claude.com/docs/en/overview",
@@ -21,24 +21,24 @@ const PASSWORD = "Sandbox-pass-2026!";
 const PHONE = "Would you like to use the phone client? (y / n) ";
 const BOTH = "Is Tailscale installed on both your devices? (y / n) ";
 const ANSWER = "answer: ";
-const PASSWORDS = [["App password (input hidden): ", PASSWORD + "\n"], ["Confirm app password (input hidden): ", PASSWORD + "\n"]];
+const PASSWORDS: InstallerSandboxStep[] = [["App password (input hidden): ", PASSWORD + "\n"], ["Confirm app password (input hidden): ", PASSWORD + "\n"]];
 // the sandbox has no Chrome Local State, so graphics acceleration is on (Chrome's default)
 const CHROME_ON = "5. Chrome graphics\n──────────────────\n\n✓ Chrome graphics acceleration is on.\n\n";
 const CLOSING = "✦ Facilitator is ready!\n\nNext steps:\n\n1. Open a new terminal window\n2. Start the board: facilitator run\n"
   + "3. Complete the quick onboarding to start using the Facilitator!";
 
-async function using(options, body) {
+async function using(options: InstallerSandboxOptions, body: (f: InstallerSandbox) => Promise<void>) {
   const f = await sandbox(options);
   try { await body(f); } finally { await f.clean(); }
 }
 
 const NOTHING_MADE = ["repo/.venv", "repo/run.config.json", "repo/seed.json", "home/.local", "home/.claude", "home/.agents", "home/.zshrc"];
-async function assertNothingChanged(f) {
+async function assertNothingChanged(f: InstallerSandbox) {
   for (const name of NOTHING_MADE) assert.equal(await f.has(path.join(f.dir, name)), false, `${name} was made`);
   assert.deepEqual(await fs.readdir(f.home), [], "the home folder was touched");
 }
 
-function assertSections(text, titles) {
+function assertSections(text: string, titles: string[]) {
   const lines = text.split("\n");
   let last = -1;
   for (const title of titles) {
@@ -70,7 +70,7 @@ test("with neither Claude Code nor Codex it prints both links, stops, and change
 
 test("one of the two is enough, and each one found is named", async () => {
   for (const [agents, found, absent] of [[["claude"], "Claude Code", "Codex"], [["codex"], "Codex", "Claude Code"],
-    [["claude", "codex"], "Claude Code found.\n✓ Codex", ""]]) {
+    [["claude", "codex"], "Claude Code found.\n✓ Codex", ""]] as [("claude" | "codex")[], string, string][]) {
     await using({ agents }, async f => {
       const { code, text } = await f.piped();
       assert.equal(code, 0, text);
@@ -146,7 +146,7 @@ test("a full run with no phone client makes the private environment and the comm
     assert.equal(JSON.parse(await fs.readFile(path.join(f.home, ".claude", "settings.json"), "utf8")).statusLine.command,
       `python3 ${path.join(f.app, "claude-statusline.py")}`, "the status line entry is added");
     const calls = await f.calls();
-    const at = line => calls.indexOf(line);
+    const at: (line: string) => number = line => calls.indexOf(line);
     assert.ok(at("uv python install --no-bin 3.14") >= 0, calls.join(" | "));
     assert.ok(at("uv python install --no-bin 3.14") < at("uv venv --clear --managed-python --python 3.14 .venv"),
       "the app's Python 3.14 comes from uv even with a good python3 here: " + calls.join(" | "));
@@ -179,7 +179,7 @@ test("phone client yes, Tailscale on both, HTTPS on: the question texts and the 
 
 test("Tailscale not installed, install now: the link, the App Store, a key, then HTTPS off and how to switch it on", async () => {
   await using({}, async f => {
-    const steps = [[PHONE, "xq \ny"], [BOTH, "n"], [ANSWER, "y"], ["Once installed, press any key.", "x"], [ANSWER, "n"], ...PASSWORDS];
+    const steps: InstallerSandboxStep[] = [[PHONE, "xq \ny"], [BOTH, "n"], [ANSWER, "y"], ["Once installed, press any key.", "x"], [ANSWER, "n"], ...PASSWORDS];
     const { code, text, unsent } = await f.terminal(steps);
     assert.equal(code, 0, text);
     assert.deepEqual(unsent, []);
@@ -244,8 +244,8 @@ test("stopping at a question leaves the command alone, and running again finishe
 // of its own and nothing after it, never a Python traceback, and status 130.
 // `after` is the last thing printed before the keypress.
 const EXITING = "Exiting facilitator installer.";
-const literal = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function assertPlainExit(stopped, after) {
+const literal: (text: string) => string = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function assertPlainExit(stopped: InstallerSandboxTerminalRun, after: string) {
   assert.equal(stopped.code, 130, stopped.text);
   // the terminal's own ^C may sit after the line or on a line of its own, but no blank line comes before the sentence
   assert.match(stopped.text, new RegExp(`${literal(after)}(\\n\\^C|\\^C)?\\n${literal(EXITING)}\\n$`), stopped.text.slice(-300));
@@ -291,7 +291,7 @@ test("Ctrl+C at each of the shell's own questions exits with the same sentence",
     [[[PHONE, "y"], [BOTH, "n"], [ANSWER, "\x03"]], ANSWER],
     [[[PHONE, "y"], [BOTH, "n"], [ANSWER, "y"], [PRESS, "\x03"]], PRESS],
     [[[PHONE, "y"], [BOTH, "y"], [ANSWER, "\x03"]], ANSWER],
-  ]) {
+  ] as [InstallerSandboxStep[], string][]) {
     await using({}, async f => {
       const stopped = await f.terminal(steps);
       assertPlainExit(stopped, after);
@@ -332,7 +332,7 @@ test("a second run on an installed copy keeps the password and the config and ma
 });
 
 test("with no Python it can use, uv is fetched and then a Python, and the environment is still private", async () => {
-  for (const python of ["missing", "old"]) {
+  for (const python of ["missing", "old"] as const) {
     await using({ python, uv: "curl" }, async f => {
       const { code, text } = await f.piped();
       assert.equal(code, 0, `${python}: ${text}`);
@@ -346,7 +346,7 @@ test("with no Python it can use, uv is fetched and then a Python, and the enviro
         "a line between the uv lines and the two ready lines was printed:\n" + text);
       assert.doesNotMatch(text, /Installed Python 3\.14\.0 \(fake uv\)/, "uv's own line was printed");
       const calls = (await f.calls()).filter(line => !line.startsWith("python3"));
-      const at = name => calls.findIndex(line => line.startsWith(name));
+      const at: (name: string) => number = name => calls.findIndex(line => line.startsWith(name));
       assert.ok(at("uv installer ran") >= 0, calls.join(" | "));
       assert.ok(at("uv installer ran") < at("uv python install --no-bin 3.14"), calls.join(" | "));
       assert.ok(at("uv python install --no-bin 3.14") < at("uv python find --managed-python 3.14"), calls.join(" | "));
@@ -389,7 +389,7 @@ const PROBE_SHA256 = require("node:crypto").createHash("sha256").update("x").dig
 
 // both ways uv gets installed: by install.sh when no python3 can run the
 // setup, and by the command when one can
-for (const python of ["missing", "system"]) {
+for (const python of ["missing", "system"] as const) {
   test(`with no uv, uv's own installer runs, told to leave the shell profile alone, and Homebrew is never asked (${python} python3)`, async () => {
     await using({ python, uv: "curl", brew: true }, async f => {
       const { code, text } = await f.piped();
@@ -466,7 +466,7 @@ test("a uv older than 0.9.0 cannot install Python 3.14, so the run stops in one 
   const LINE = "⚠ uv 0.8.19 is too old to install Python 3.14: upgrade it to 0.9.0 or newer "
     + "(uv self update), then run ./install.sh again.\n";
   // the command's own check, and the installer's when it needs uv for a Python first
-  for (const python of ["system", "missing"]) {
+  for (const python of ["system", "missing"] as const) {
     await using({ python, uvVersion: "0.8.19" }, async f => {
       const { code, text } = await f.piped();
       assert.equal(code, 1, `${python}: ${text}`);

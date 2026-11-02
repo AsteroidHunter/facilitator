@@ -3,11 +3,11 @@
 // bridge_auth.py can leave behind; the notes folders a lane whose folder is
 // this checkout keeps inside it; and the board's files where a checkout from
 // before data/ still has them at its top
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { execFileSync } = require("node:child_process");
-const fs = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const ignored = fs.readFileSync(path.join(ROOT, "..", ".gitignore"), "utf8").split("\n");

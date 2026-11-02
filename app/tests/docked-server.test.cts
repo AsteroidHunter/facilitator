@@ -1,38 +1,38 @@
 // Real HTTP and durable state, on a copied server and adjacent free loopback ports.
 // FACILITATOR_TEST_SERVER_SOURCE permits checking these assertions against an
 // isolated baseline without changing the shared checkout or the live board.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-let child, fixtureDir, origin, output = "";
+const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
+let child: ServerCopyChild, fixtureDir: string, origin: string, output = "";
 
-async function api(route, body) {
+async function api<T = any>(route: string, body?: string): Promise<ServerCopyAnswer<T>> {
   const response = await fetch(origin + route, body === undefined ? {} : { method: "POST", body });
   const raw = await response.text();
   let answer;
   try { answer = JSON.parse(raw); } catch { answer = raw; }
   return { status: response.status, body: answer };
 }
-async function post(route, body = "") {
+async function post(route: string, body = "") {
   const answer = await api(route, body);
   assert.equal(answer.status, 200, `${route}: ${JSON.stringify(answer.body)}`);
   return answer.body;
 }
-const make = async title => (await post("/create?owner=facilitator", title)).id;
-const desk = async id => (await api("/state")).body.boxes.find(b => b.id === id);
-const phone = async id => (await api("/m/state?since=")).body.boxes.find(b => b.id === id);
-const saved = async id => JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8")).boxes.find(b => b.id === id);
-const flags = card => [card.docked, card.parked, card.done];
-const stamps = card => [card.dockedTs, card.parkedTs, card.doneTs];
+const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const desk: (id: string) => Promise<BoardBox> = async id => (await api<BoardState>("/state")).body.boxes.find(b => b.id === id)!;
+const phone: (id: string) => Promise<PhoneBox> = async id => (await api<PhoneState>("/m/state?since=")).body.boxes!.find(b => b.id === id)!;
+const saved: (id: string) => Promise<any> = async id => JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8")).boxes.find((b: any) => b.id === id);
+const flags: (card: BoardBox | PhoneBox) => boolean[] = card => [card.docked, card.parked, card.done];
+const stamps: (card: BoardBox | PhoneBox) => number[] = card => [card.dockedTs, card.parkedTs, card.doneTs];
 
 before(async () => {
   fixtureDir = appFolder("facilitator-docked-server-");
@@ -96,7 +96,7 @@ test("dock and undock retain, remove and replace their time and write transcript
   await pause(15);
   const again = await post(`/dock?box=${id}`);
   assert.ok(again.dockedTs > first.dockedTs);
-  const rows = (await readFile(path.join(dataOf(fixtureDir), "transcript.jsonl"), "utf8")).trim().split("\n").map(JSON.parse);
+  const rows = (await readFile(path.join(dataOf(fixtureDir), "transcript.jsonl"), "utf8")).trim().split("\n").map(JSON.parse as (text: string) => any);
   assert.deepEqual(rows.filter(r => r.box === id && ["dock", "undock"].includes(r.kind)).map(r => r.kind),
     ["dock", "dock", "undock", "dock"]);
 });
@@ -151,18 +151,18 @@ test("docking, Deferred, Done, close and owner messages clear the other section 
 
 test("phone lean readings include docking and the owner message's return to Doing", async () => {
   const id = await make("Lean docking");
-  const held = (await api("/m/state?since=")).body;
+  const held = (await api<PhoneState>("/m/state?since=")).body;
   await post(`/dock?box=${id}&v=1`);
-  const lean = (await api(`/m/state?since=${held.rev}&delta=${held.epoch}`)).body;
+  const lean = (await api<PhoneState>(`/m/state?since=${held.rev}&delta=${held.epoch}`)).body;
   assert.equal(lean.delta, held.rev);
-  const card = lean.boxes.find(b => b.id === id);
+  const card = lean.boxes!.find(b => b.id === id)!;
   assert.deepEqual(flags(card), [true, false, false]);
   assert.ok(card.dockedTs > 0);
   assert.equal(card.dockedTs, (await desk(id)).dockedTs);
   await post(`/send?box=${id}`, "Back to Doing.");
-  const next = (await api(`/m/state?since=${lean.rev}&delta=${lean.epoch}`)).body;
+  const next = (await api<PhoneState>(`/m/state?since=${lean.rev}&delta=${lean.epoch}`)).body;
   assert.equal(next.delta, lean.rev);
-  const moved = next.boxes.find(b => b.id === id);
+  const moved = next.boxes!.find(b => b.id === id)!;
   assert.deepEqual(flags(moved), [false, false, false]);
   assert.equal(moved.dockedTs, 0);
 });

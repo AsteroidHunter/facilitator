@@ -23,7 +23,7 @@ version and will not be in the native Mac app; these tests go with it.
   marks     the constant is three days, and the code and the docs say what
             the timer is and that it is temporary
 
-The real stop, on a real board of its own, is idle-stop.test.cjs.
+The real stop, on a real board of its own, is idle-stop.test.cts.
 
     python3 -m unittest tests/test_idle_stop.py
 """

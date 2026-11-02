@@ -1,22 +1,22 @@
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
-let child;
-let fixtureDir;
-let origin;
+let child: ServerCopyChild;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as ServerCopyBoundHttpServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -25,26 +25,26 @@ async function freePort() {
   return port;
 }
 
-async function api(route, options = {}) {
+async function api(route: string, options = {}) {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
 
-async function board() {
+async function board(): Promise<BoardState> {
   const result = await api("/state");
   assert.equal(result.status, 200);
   return result.body;
 }
 
-async function create(title) {
+async function create(title: string) {
   const result = await api("/create?owner=facilitator", { method: "POST", body: title });
   assert.equal(result.status, 200);
   return result.body.id;
 }
 
-async function transcriptFor(id) {
+async function transcriptFor(id: string) {
   const raw = await readFile(path.join(dataOf(fixtureDir), "transcript.jsonl"), "utf8");
-  return raw.trim().split("\n").filter(Boolean).map(JSON.parse).filter(event => event.box === id);
+  return raw.trim().split("\n").filter(Boolean).map(JSON.parse as (text: string) => any).filter(event => event.box === id);
 }
 
 before(async () => {
@@ -113,7 +113,7 @@ test("close deletes only a truly empty meta card and marks every other card done
 
   result = await api("/close?box=static-empty", { method: "POST" });
   assert.deepEqual(result, { status: 200, body: { ok: true, action: "done" } });
-  const fixed = (await board()).boxes.find(box => box.id === "static-empty");
+  const fixed = (await board()).boxes.find(box => box.id === "static-empty")!;
   assert.equal(fixed.done, true, "an empty non-meta card was removed instead of completed");
   assert.deepEqual((await transcriptFor("static-empty")).map(event => event.kind), ["done"]);
 });
@@ -138,9 +138,9 @@ test("legacy delete converts every form of nonempty meta card to done", async ()
 
   const state = await board();
   const protectedCards = [
-    state.boxes.find(box => box.id === "reply-only"),
-    state.boxes.find(box => box.id === repliesOnly),
-    state.boxes.find(box => box.id === pendingOnly),
+    state.boxes.find(box => box.id === "reply-only")!,
+    state.boxes.find(box => box.id === repliesOnly)!,
+    state.boxes.find(box => box.id === pendingOnly)!,
   ];
   assert.ok(protectedCards.every(box => box?.done && !box.parked),
     "a nonempty legacy delete did not retain the card as done");
@@ -169,7 +169,7 @@ test("close classifies a reply that arrived after card creation from current ser
   result = await api(`/close?box=${id}`, { method: "POST" });
   assert.deepEqual(result, { status: 200, body: { ok: true, action: "done" } });
 
-  const saved = (await board()).boxes.find(box => box.id === id);
+  const saved = (await board()).boxes.find(box => box.id === id)!;
   assert.equal(saved.done, true);
   assert.equal(saved.reply, "The reply arrived later");
   assert.deepEqual((await transcriptFor(id)).map(event => event.kind),

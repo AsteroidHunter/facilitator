@@ -7,26 +7,26 @@
 // worked, were removed and are refused. read through a real fixture server on
 // a free port; the suite never touches port 8877. every card and message below
 // is invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
-const { saveNotes } = require("./saved-notes.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { saveNotes }: import("./saved-notes.cts").Api = require("./saved-notes.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const ACK_GRACE_S = 1.5;   // ACK_GRACE in this fixture
 
-let outer;
-let app;
-let port;
-let origin;
-let child;
+let outer: string;
+let app: string;
+let port: number;
+let origin: string;
+let child: ServerCopyChild;
 
-function patch(source, from, to) {
+function patch(source: string, from: string, to: string) {
   const out = source.replace(from, to);
   assert.notEqual(out, source, `fixture patch did not apply: ${from}`);
   return out;
@@ -61,29 +61,29 @@ async function stopServer() {
   }
 }
 
-async function api(route, options = {}) {
+async function api<T = any>(route: string, options = {}): Promise<ServerCopyAnswer<T>> {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
-async function post(route, body = "") {
+async function post(route: string, body = "") {
   const answer = await api(route, { method: "POST", body });
   assert.equal(answer.status, 200, `${route}: ${JSON.stringify(answer.body)}`);
   return answer.body;
 }
 // the card as the desktop reads it and as the phone reads it
-async function card(id) {
-  return (await api("/state")).body.boxes.find(b => b.id === id);
+async function card(id: string) {
+  return (await api<BoardState>("/state")).body.boxes.find(b => b.id === id)!;
 }
-async function phoneCard(id) {
-  return (await api("/m/state")).body.boxes.find(b => b.id === id);
+async function phoneCard(id: string) {
+  return (await api<PhoneState>("/m/state")).body.boxes!.find(b => b.id === id)!;
 }
 // what the sent panel is drawn from: the queued words beside where each stands,
 // and what a saved note has already taken toward the answer
-async function marks(id) {
+async function marks(id: string) {
   const b = await card(id);
   return { texts: b.pendingTexts, states: b.pendingStates, noted: b.notedTexts };
 }
-async function claim(agent) {
+async function claim(agent: string) {
   const got = await api(`/wait?owner=facilitator&timeout=3&agent=${agent}`);
   assert.ok(got.body.box, `no claim: ${JSON.stringify(got.body)}`);
   return got.body;
@@ -200,7 +200,7 @@ test("a refused note leaves its claim's messages delivered; a saved note's are r
   await post("/reply?box=m2", "Invented completed answer.");
   const after = await card("m2");
   assert.deepEqual(after.notedTexts, [], "the reply left the note's messages standing");
-  assert.deepEqual(after.answered.map(m => m.text), ["Invented message a note covers.", "Invented message after the note."]);
+  assert.deepEqual(after.answered!.map(m => m.text), ["Invented message a note covers.", "Invented message after the note."]);
 });
 
 test("a hand-off nobody confirms comes back sent, and the next confirmed claim delivers it", async () => {
@@ -226,16 +226,16 @@ test("a hand-off nobody confirms comes back sent, and the next confirmed claim d
 
 test("the phone's reading carries the same marks, and a receipt moves its revision", async () => {
   await post("/send?box=m1", "Invented message the phone watches.");
-  const before = (await api("/m/state")).body;
-  const one = before.boxes.find(b => b.id === "m1");
+  const before = (await api<PhoneState>("/m/state")).body;
+  const one = before.boxes!.find(b => b.id === "m1")!;
   assert.deepEqual(one.pendingStates, ["sent"]);
   assert.deepEqual(one.notedTexts, []);
   const got = await claim("phone");
   await post(`/ack?owner=facilitator&token=${got.ack}`);
   // the phone reads by revision, so a receipt it could not see would never be drawn
-  const later = (await api(`/m/state?since=${before.rev}`)).body;
+  const later = (await api<PhoneState>(`/m/state?since=${before.rev}`)).body;
   assert.equal(later.changed, true, "the receipt did not move the revision the phone reads by");
-  assert.deepEqual(later.boxes.find(b => b.id === "m1").pendingStates, ["delivered"]);
+  assert.deepEqual(later.boxes!.find(b => b.id === "m1")!.pendingStates, ["delivered"]);
   assert.deepEqual((await phoneCard("m1")).pendingStates, (await card("m1")).pendingStates,
     "the phone and the desktop disagree about a message");
   await post("/reply?box=m1", "Invented answer the phone sees.");

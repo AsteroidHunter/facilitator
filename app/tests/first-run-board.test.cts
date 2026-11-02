@@ -2,25 +2,25 @@
 // puts back. Server side only: the owner set is built from data (run.config.json
 // lanes, saved cards, stored projects), no lane or standing card is named in
 // code, and a fresh start seeds only what seed.json says.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
-let baseDir;
-let serverSource;
+let baseDir: string;
+let serverSource: string;
 let seq = 0;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as ServerCopyBoundHttpServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -29,7 +29,7 @@ async function freePort() {
   return port;
 }
 
-async function api(origin, route, options = {}) {
+async function api<T = any>(origin: string, route: string, options = {}): Promise<ServerCopyAnswer<T>> {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
@@ -38,7 +38,7 @@ async function api(origin, route, options = {}) {
 // files the case gives it: the code in srv-N/app and its files in srv-N/data.
 // Every lane directory below points inside that same scratch directory, so no
 // case ever reaches out of it.
-async function startServer({ config, seed, state } = {}) {
+async function startServer({ config, seed, state }: FirstRunBoardServerOptions = {}) {
   const dir = path.join(baseDir, "srv-" + (++seq), "app");
   await mkdir(dir, { recursive: true });
   const port = await require('./fixture-auth.cts').freePortPair();
@@ -99,7 +99,7 @@ after(async () => {
   if (baseDir) await rm(baseDir, { recursive: true, force: true });
 });
 
-const OWNER_MAPS = ["pwds", "busy", "workspaces", "pages", "listening", "listenerGap", "agents"];
+const OWNER_MAPS = ["pwds", "busy", "workspaces", "pages", "listening", "listenerGap", "agents"] as const;
 
 test("saved cards keep lane owners that no config or project names", async () => {
   const invented = ["orchard", "almanac", "beacon"];
@@ -122,7 +122,7 @@ test("saved cards keep lane owners that no config or project names", async () =>
   };
   const server = await startServer({ state });
   try {
-    const st = await api(server.origin, "/state");
+    const st = await api<BoardState>(server.origin, "/state");
     assert.equal(st.status, 200);
     for (const ow of invented)
       for (const field of OWNER_MAPS)
@@ -141,7 +141,7 @@ test("saved cards keep lane owners that no config or project names", async () =>
     assert.equal(delivery.status, 200);
     assert.equal(delivery.body.box, "m11", "the queued card did not route on its own lane");
 
-    const owners = new Set((await api(server.origin, "/state")).body.boxes.map(b => b.owner));
+    const owners = new Set((await api<BoardState>(server.origin, "/state")).body.boxes.map(b => b.owner));
     for (const ow of invented) assert.ok(owners.has(ow), `a saved card lost its owner ${ow}`);
   } finally {
     await server.stop();
@@ -161,7 +161,7 @@ test("a saved paused flag from an older board is dropped on start", async () => 
   };
   const server = await startServer({ state });
   try {
-    const st = await api(server.origin, "/state");
+    const st = await api<BoardState>(server.origin, "/state");
     assert.equal(st.status, 200);
     assert.ok(!Object.hasOwn(st.body, "paused"), "/state still carries a paused flag");
     const wait = await api(server.origin, "/wait?owner=facilitator&timeout=1&agent=test");
@@ -189,7 +189,7 @@ test("a saved end flag from an older board is dropped on start", async () => {
   };
   const server = await startServer({ state });
   try {
-    const st = await api(server.origin, "/state");
+    const st = await api<BoardState>(server.origin, "/state");
     assert.equal(st.status, 200);
     assert.ok(!Object.hasOwn(st.body, "end"), "/state still carries an end flag");
     const wait = await api(server.origin, "/wait?owner=facilitator&timeout=1&agent=test");
@@ -214,7 +214,7 @@ test("a fresh start shows only facilitator and any config lane", async () => {
   };
   const server = await startServer({ config, seed });
   try {
-    const st = await api(server.origin, "/state");
+    const st = await api<BoardState>(server.origin, "/state");
     assert.equal(st.status, 200);
     assert.deepEqual(Object.keys(st.body.pwds).sort(), ["example", "facilitator"],
       "a fresh board exposed a lane the seed and config did not name");

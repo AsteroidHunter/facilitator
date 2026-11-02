@@ -13,19 +13,19 @@
 // the words of a probe file while it exists, which is a card and a field
 // reading two ways at one revision with no save between, as the clock alone
 // can do it. No browser, and port 8877 is never touched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const v8 = require("node:v8");
-const vm = require("node:vm");
-const { mkdtemp, readFile, rm, writeFile, unlink } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { boardState, startBoard } = require("./phone-board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const v8: typeof import("node:v8") = require("node:v8");
+const vm: typeof import("node:vm") = require("node:vm");
+const { mkdtemp, readFile, rm, writeFile, unlink }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { boardState, startBoard }: import("./phone-board-fixture.cts").Api = require("./phone-board-fixture.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const KEPT = 4;
 
-let outer, board, html;
+let outer: string, board: PhoneBoardFixtureServer, html: string;
 
 before(async () => {
   outer = await mkdtemp(path.join(tmpdir(), "facilitator-desk-lean-"));
@@ -53,12 +53,12 @@ after(async () => {
   if (outer) await rm(outer, { recursive: true, force: true });
 });
 
-async function call(route, body){
+async function call(route: string, body?: string){
   const r = await fetch(board.origin + route, body === undefined ? {} : { method: "POST", body });
   const text = await r.text();
   return { status: r.status, bytes: Buffer.byteLength(text), body: JSON.parse(text) };
 }
-async function post(route, body = ""){
+async function post(route: string, body = ""){
   const r = await call(route, body);
   assert.equal(r.status, 200, `${route}: ${JSON.stringify(r.body)}`);
   return r.body;
@@ -69,18 +69,18 @@ async function post(route, body = ""){
 function page(){
   const block = html.slice(html.indexOf("// ---- the board's reading, lean"), html.indexOf("// ---- the board's reading ends"));
   assert.ok(block.length > 1000, "the reading block was not found in index.html");
-  const asked = [], answers = [], problems = [];
-  let next = null;
+  const asked: string[] = [], answers: DeskLeanReadsAnswer[] = [], problems: string[] = [];
+  let next: (() => unknown) | null = null;
   const ctx = vm.createContext({
-    reportProblem(kind, e){ problems.push(e.message); },
+    reportProblem(kind: string, e: Error){ problems.push(e.message); },
     // no scheduler.yield here, so the page yields by a posted message
     MessageChannel,
-    async fetch(url){
+    async fetch(url: string){
       asked.push(url);
       if (next){ const fn = next; next = null; const body = fn(); return { json: async () => body }; }
       const r = await fetch(board.origin + url);
       const text = await r.text();
-      const body = JSON.parse(text);
+      const body: Partial<BoardDelta> = JSON.parse(text);
       answers.push({ url, bytes: Buffer.byteLength(text), lean: body.delta != null,
                      cards: (body.boxes || []).map(b => b.id), set: Object.keys(body.set || {}),
                      keys: body.keys, gone: body.gone, after: body.after, ids: Array.isArray(body.ids) });
@@ -88,10 +88,10 @@ function page(){
     },
   });
   vm.runInContext(block + "\nglobalThis.probe = { readState, get held(){ return deskHeld; } };", ctx);
-  let handed = null;
+  let handed: DeskLeanReadsReading | null = null;
   return {
     asked, answers, problems, probe: ctx.probe,
-    serve(fn){ next = fn; },
+    serve(fn: () => unknown){ next = fn; },
     // a reading, which must share no object with the reading held or with the
     // reading handed on before it: the draw writes into what it is handed
     async read(){
@@ -111,7 +111,7 @@ function page(){
 }
 
 // every object and array in a reading
-function objects(v, out = new Set()){
+function objects(v: any, out = new Set()){
   if (v !== null && typeof v === "object" && !out.has(v)){
     out.add(v);
     for (const k of Object.keys(v)) objects(v[k], out);
@@ -120,21 +120,21 @@ function objects(v, out = new Set()){
 }
 
 // a reading as text with the board's clock taken out, and the clock beside it
-function split(reading){
+function split(reading: object){
   const o = JSON.parse(JSON.stringify(reading));
-  const clock = { now: o.now, listenerGap: o.listenerGap };
+  const clock: Pick<BoardState, "now" | "listenerGap"> = { now: o.now, listenerGap: o.listenerGap };
   delete o.now; delete o.listenerGap;
   return { text: JSON.stringify(o), clock };
 }
 
 // the page's reading against a plain /state taken right after it
-async function sameAsWhole(got, label){
+async function sameAsWhole(got: DeskLeanReadsReading, label: string){
   const whole = await call("/state");
   assert.equal(whole.status, 200);
   assert.equal("epoch" in whole.body, false, "plain /state carries the lean reading's epoch");
   const a = split(got), b = split(whole.body);
   if (a.text !== b.text){
-    const x = JSON.parse(a.text), y = JSON.parse(b.text);
+    const x = JSON.parse(a.text), y: { [field: string]: unknown; boxes?: DeskLeanReadsBox[] } = JSON.parse(b.text);
     const keys = [...new Set([...Object.keys(x), ...Object.keys(y)])]
       .filter(k => JSON.stringify(x[k]) !== JSON.stringify(y[k]));
     const cards = (y.boxes || []).filter((c, i) => JSON.stringify(c) !== JSON.stringify((x.boxes || [])[i])).map(c => c.id);
@@ -180,20 +180,20 @@ test("plain /state is as it was, and since= is the same reading with epoch", asy
 
 test("every kind of change, read lean, gives the reading /state gives", async () => {
   const p = page();
-  let got = await p.read();
-  assert.equal(p.answers.at(-1).lean, false, "the first reading was not whole");
+  let got: DeskLeanReadsReading = await p.read();
+  assert.equal(p.answers.at(-1)!.lean, false, "the first reading was not whole");
   await sameAsWhole(got, "first reading");
-  const step = async (label, change, expect = () => {}) => {
+  const step: (label: string, change: () => Promise<unknown>, expect?: (answer: DeskLeanReadsAnswer) => void) => Promise<DeskLeanReadsAnswer> = async (label, change, expect = () => {}) => {
     await change();
     got = await p.read();
-    const answer = p.answers.at(-1);
+    const answer = p.answers.at(-1)!;
     assert.equal(answer.lean, true, `${label}: not a lean reading`);
     await sameAsWhole(got, label);
     expect(answer);
     return answer;
   };
-  const sizes = [];
-  const measured = async (label, change, expect) => sizes.push([label, (await step(label, change, expect)).bytes]);
+  const sizes: [string, number][] = [];
+  const measured: (label: string, change: () => Promise<unknown>, expect: (answer: DeskLeanReadsAnswer) => void) => Promise<number> = async (label, change, expect) => sizes.push([label, (await step(label, change, expect)).bytes]);
   await measured("nothing changed", async () => {}, a => assert.deepEqual(a.cards, []));
 
   // an agent listening, and then gone again: the presence fields, no save
@@ -206,10 +206,10 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
   await measured("the agent gone", async () => {}, a => assert.ok(a.set.includes("listening")));
   assert.equal(got.listening.facilitator, false);
 
-  let made;
+  let made!: { id: string };
   await measured("a new card", async () => { made = await post("/create?owner=facilitator", ""); }, a => {
     assert.deepEqual(a.cards, [made.id]);
-    assert.equal(typeof a.after[made.id], "string", "the new card came without its place");
+    assert.equal(typeof a.after![made.id], "string", "the new card came without its place");
   });
   await measured("a message sent", () => post(`/send?box=${made.id}`, "A message to the new card"), a => {
     assert.deepEqual(a.cards, [made.id]);
@@ -220,7 +220,7 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
   await measured("a reply", () => post(`/reply?box=${made.id}`, "An answer, in a few words.\n\nAnd a second paragraph."), a => {
     assert.ok(a.cards.includes(made.id));
   });
-  assert.equal(got.boxes.find(b => b.id === made.id).replyFull, "An answer, in a few words.\n\nAnd a second paragraph.");
+  assert.equal(got.boxes.find(b => b.id === made.id)!.replyFull, "An answer, in a few words.\n\nAnd a second paragraph.");
   await measured("a title", () => post(`/title?box=${made.id}`, "Renamed for the desk test"), a => assert.deepEqual(a.cards, [made.id]));
   const open = got.boxes.filter(b => !b.done && !b.parked && b.id !== made.id && b.owner === "facilitator").map(b => b.id);
   await measured("a card done", () => post(`/done?box=${open[0]}&v=1`), a => assert.deepEqual(a.cards, [open[0]]));
@@ -228,11 +228,11 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
   await measured("a magic box filled and opened", () => post(`/magic?box=${made.id}&kind=text`, "What the box shows."), a => {
     assert.deepEqual(a.cards, [made.id]);
   });
-  assert.equal(got.boxes.find(b => b.id === made.id).magic.open, true);
+  assert.equal(got.boxes.find(b => b.id === made.id)!.magic!.open, true);
   await measured("the magic box closed", () => post(`/magic/close?box=${made.id}`), a => assert.deepEqual(a.cards, [made.id]));
-  assert.equal(got.boxes.find(b => b.id === made.id).magic.open, false);
+  assert.equal(got.boxes.find(b => b.id === made.id)!.magic!.open, false);
   await measured("the magic box opened again", () => post(`/magic/reopen?box=${made.id}`), a => assert.deepEqual(a.cards, [made.id]));
-  assert.equal(got.boxes.find(b => b.id === made.id).magic.open, true);
+  assert.equal(got.boxes.find(b => b.id === made.id)!.magic!.open, true);
   const settingsWas = got.settingsRev;
   await measured("a setting changed", () => post("/settings", JSON.stringify({ bgcolor: "#102030" })), a => {
     assert.deepEqual(a.cards, []);
@@ -245,11 +245,11 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
   assert.equal("onboarding" in got, false);
   await measured("the profile gone (the onboarding needed)", () => unlink(profile), a => {
     assert.ok(a.set.includes("onboarding"));
-    assert.equal(a.keys.at(-1), "onboarding");
+    assert.equal(a.keys!.at(-1), "onboarding");
   });
   assert.equal(got.onboarding, true);
   await measured("the profile kept again", () => writeFile(profile, kept), a => {
-    assert.equal(a.keys.includes("onboarding"), false);
+    assert.equal(a.keys!.includes("onboarding"), false);
   });
   assert.equal("onboarding" in got, false);
   await measured("a card to the Bin", () => post(`/bin?box=${open[2]}`), a => assert.deepEqual(a.gone, [open[2]]));
@@ -257,7 +257,7 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
   await measured("the card restored", () => post(`/bin/restore?box=${open[2]}`), a => assert.ok(a.cards.includes(open[2])));
   assert.equal(got.boxes.some(b => b.id === open[2]), true);
   await measured("a job working on a card", () => post(`/working?box=${open[3]}&v=1`), a => assert.ok(a.cards.includes(open[3])));
-  assert.equal(got.boxes.find(b => b.id === open[3]).bg, true);
+  assert.equal(got.boxes.find(b => b.id === open[3])!.bg, true);
   await measured("the job stopped", () => post(`/working?box=${open[3]}&v=0`), a => assert.ok(a.cards.includes(open[3])));
   await measured("a reply read", () => post("/seen", JSON.stringify({ [made.id]: 1 })), () => {});
   await measured("the empty card closed away", async () => {
@@ -271,14 +271,14 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
   await measured("a card and a field changed with no save", () => writeFile(path.join(board.dir, "probe.txt"), "one"), a => {
     assert.deepEqual(a.cards, ["m1"]);
     assert.ok(a.set.includes("probe"));
-    assert.equal(a.keys[a.keys.indexOf("settingsRev") + 1], "probe", "the new field came without its place");
+    assert.equal(a.keys![a.keys!.indexOf("settingsRev") + 1], "probe", "the new field came without its place");
   });
   assert.equal(got.rev, rev, "the probe moved the revision");
   await measured("and changed back", () => unlink(path.join(board.dir, "probe.txt")), a => {
     assert.deepEqual(a.cards, ["m1"]);
-    assert.equal(a.keys.includes("probe"), false);
+    assert.equal(a.keys!.includes("probe"), false);
   });
-  assert.equal(got.boxes.find(b => b.id === "m1").probe, undefined);
+  assert.equal(got.boxes.find(b => b.id === "m1")!.probe, undefined);
 
   assert.deepEqual(p.problems, []);
   assert.ok(p.asked.slice(1).every(s => /^\/state\?since=\d+&delta=[0-9a-f]+$/.test(s)),
@@ -290,22 +290,22 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
 
 test("the page is handed a copy: nothing written into it reaches the reading held", async () => {
   const p = page();
-  const first = await p.read();
-  const target = first.boxes.find(b => b.owner === "facilitator" && !b.done);
+  const first: DeskLeanReadsReading = await p.read();
+  const target = first.boxes.find(b => b.owner === "facilitator" && !b.done)!;
   await post(`/magic?box=${target.id}&kind=text`, "A box to write into.");
-  const a = await p.read();
+  const a: DeskLeanReadsReading = await p.read();
   await sameAsWhole(a, "before the writes");
   // what the draw does to its reading, and worse
-  const card = a.boxes.find(b => b.id === target.id);
-  card.magic.open = false;              // magicClose
+  const card = a.boxes.find(b => b.id === target.id)!;
+  card.magic!.open = false;              // magicClose
   card.title = "written by the page";   // holdFlags
   card.answered?.push({ text: "x", ts: 0 });
   card.pendingTexts.push("not sent");
   a.tabs.order.reverse();
   a.boxes = a.boxes.filter(b => b.id !== target.id);   // binHide
   a.fetchedAt = 1;
-  const b = await p.read();
-  assert.equal(p.answers.at(-1).lean, true);
+  const b: DeskLeanReadsReading = await p.read();
+  assert.equal(p.answers.at(-1)!.lean, true);
   await sameAsWhole(b, "after the page wrote into its copy");
   assert.notEqual(a, b);
   assert.notEqual(a.boxes[0], b.boxes[0]);
@@ -313,7 +313,7 @@ test("the page is handed a copy: nothing written into it reaches the reading hel
   // makes is: a copy built a key at a time is a dictionary, and the whole draw,
   // which reads cards everywhere, ran half again as slow on one
   v8.setFlagsFromString("--allow-natives-syntax");
-  const fast = new Function("o", "return %HasFastProperties(o)");
+  const fast = new Function("o", "return %HasFastProperties(o)") as (o: unknown) => boolean;
   v8.setFlagsFromString("--no-allow-natives-syntax");
   assert.equal(fast(JSON.parse(JSON.stringify(b.boxes[0]))), true, "the check itself does not see a parsed card as fast");
   assert.ok(b.boxes.every(fast), "a card handed on is a dictionary object");
@@ -322,7 +322,7 @@ test("the page is handed a copy: nothing written into it reaches the reading hel
 
 test("the reading is handed on a task later, by scheduler.yield where the browser has it", async () => {
   const block = html.slice(html.indexOf("// ---- the board's reading, lean"), html.indexOf("// ---- the board's reading ends"));
-  const fetchBoard = async url => { const r = await fetch(board.origin + url); const text = await r.text(); return { json: async () => JSON.parse(text) }; };
+  const fetchBoard: DeskLeanReadsFetch = async url => { const r = await fetch(board.origin + url); const text = await r.text(); return { json: async () => JSON.parse(text) }; };
   // without scheduler.yield: one posted message a reading
   let posted = 0;
   class Counted extends MessageChannel { constructor(){ super(); posted++; } }
@@ -346,7 +346,7 @@ test("the reading is handed on a task later, by scheduler.yield where the browse
 
 test("a timed reading of a board standing still is DESK_SAME, and any change is a whole copy", async () => {
   const block = html.slice(html.indexOf("// ---- the board's reading, lean"), html.indexOf("// ---- the board's reading ends"));
-  const fetchBoard = async url => { const r = await fetch(board.origin + url); const text = await r.text(); return { json: async () => JSON.parse(text) }; };
+  const fetchBoard: DeskLeanReadsFetch = async url => { const r = await fetch(board.origin + url); const text = await r.text(); return { json: async () => JSON.parse(text) }; };
   const ctx = vm.createContext({ MessageChannel, fetch: fetchBoard });
   vm.runInContext(block + "\nglobalThis.probe = { readState, DESK_SAME, get held(){ return deskHeld; } };", ctx);
   const { probe } = ctx;
@@ -387,7 +387,7 @@ test("a field the board sends again as the page holds it is no change, and one i
   const held = p.probe.held;
   // an agent's liveness that moved without the revision is sent on every
   // reading after; sent again as it stands, the board is standing still
-  const answer = agents => ({ delta: held.rev, epoch: held.epoch, rev: held.rev, count: held.order.length, boxes: [],
+  const answer: (agents: Record<string, LaneAgent>) => BoardDelta = agents => ({ delta: held.rev, epoch: held.epoch, rev: held.rev, count: held.order.length, boxes: [],
     set: { now: held.reading.now + 1, listenerGap: held.reading.listenerGap, agents } });
   p.serve(() => answer(JSON.parse(JSON.stringify(held.reading.agents))));
   assert.equal((await p.probe.readState(true)).same, true, "a field sent again unchanged was taken for a change");
@@ -400,7 +400,7 @@ test("a field the board sends again as the page holds it is no change, and one i
 
 test("a reading copied in slices with a pause between them is the same reading, sharing nothing", async () => {
   const block = html.slice(html.indexOf("// ---- the board's reading, lean"), html.indexOf("// ---- the board's reading ends"));
-  const fetchBoard = async url => { const r = await fetch(board.origin + url); const text = await r.text(); return { json: async () => JSON.parse(text) }; };
+  const fetchBoard: DeskLeanReadsFetch = async url => { const r = await fetch(board.origin + url); const text = await r.text(); return { json: async () => JSON.parse(text) }; };
   // a clock that moves a ms each time it is read, so the copy runs out of its
   // slice every few cards and pauses many times
   let tick = 0, pauses = 0;
@@ -439,13 +439,13 @@ test("a lean answer that does not fit is never used: the whole board is read at 
                keys: [...Object.keys(held.reading), "unheard"], boxes: [] }),
     held => ({ delta: held.rev, epoch: held.epoch, rev: held.rev + 1, count: held.order.length, set: { rev: held.rev + 1 },
                keys: Object.keys(held.reading).filter(k => k !== "boxes"), boxes: [] }),
-  ]){
+  ] as ((held: any) => object)[]){
     const held = p.probe.held;
     p.serve(() => bad(held));
     const before = p.asked.length;
     const got = await p.read();
     assert.deepEqual(p.asked.slice(before + 1), ["/state?since="], "the whole board was not asked for");
-    assert.equal(p.answers.at(-1).lean, false);
+    assert.equal(p.answers.at(-1)!.lean, false);
     await sameAsWhole(got, "after a bad answer");
     assert.notEqual(got.boxes.length, 0);
   }
@@ -459,7 +459,7 @@ test("a lean answer that does not fit is never used: the whole board is read at 
   assert.equal(p.probe.held, held);
   await post("/title?box=m21", "Changed after a busy answer");
   await sameAsWhole(await p.read(), "after a busy answer");
-  assert.equal(p.answers.at(-1).lean, true, "a busy answer cost the held reading");
+  assert.equal(p.answers.at(-1)!.lean, true, "a busy answer cost the held reading");
 });
 
 test("two readings asked at once both build on the reading held", async () => {
@@ -483,11 +483,11 @@ test("a reading the board no longer remembers is answered whole and built on aga
     await call("/state?since=");
   }
   const got = await p.read();
-  assert.equal(p.answers.at(-1).lean, false, "a reading past DESK_KEPT was still built on");
-  assert.ok(p.asked.at(-1).includes(`since=${held.rev}&delta=`));
+  assert.equal(p.answers.at(-1)!.lean, false, "a reading past DESK_KEPT was still built on");
+  assert.ok(p.asked.at(-1)!.includes(`since=${held.rev}&delta=`));
   await sameAsWhole(got, "after the board forgot");
   await post("/title?box=m40", "And once more");
   await sameAsWhole(await p.read(), "built on again");
-  assert.equal(p.answers.at(-1).lean, true);
+  assert.equal(p.answers.at(-1)!.lean, true);
   assert.deepEqual(p.problems, []);
 });

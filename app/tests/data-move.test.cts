@@ -5,15 +5,15 @@
 // top. Everything happens in throwaway folders with a fake uv and a fake
 // tailscale; osascript and open are stand-ins that answer nothing, so no
 // real Chrome is asked or opened. No real port, board or data is touched.
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const { execFile, execFileSync, spawn } = require("node:child_process");
-const crypto = require("node:crypto");
-const fs = require("node:fs");
-const fsp = require("node:fs/promises");
-const net = require("node:net");
-const os = require("node:os");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const { execFile, execFileSync, spawn }: typeof import("node:child_process") = require("node:child_process");
+const crypto: typeof import("node:crypto") = require("node:crypto");
+const fs: typeof import("node:fs") = require("node:fs");
+const fsp: typeof import("node:fs/promises") = require("node:fs/promises");
+const net: typeof import("node:net") = require("node:net");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");        // app/ of this checkout
 const REPO = path.resolve(ROOT, "..");              // this checkout
@@ -24,12 +24,12 @@ const OLD_LAYOUT = "fd2a4aa4";
 const OWN_VENV = path.join(REPO, "data", ".venv", "bin", "python3");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || (fs.existsSync(OWN_VENV) ? OWN_VENV
   : execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim());
-const dirs = [];
-const started = new Set();   // server pids this file started
+const dirs: string[] = [];
+const started = new Set<number>();   // server pids this file started
 
 // A server left running by a test that failed part way is found through the
 // locks in its world and stopped, only when ps shows it running from there
-function serversOf(base) {
+function serversOf(base: string) {
   const pids = new Set(started);
   for (const lock of [path.join(base, "user", "facilitator", "data", "server.lock"),
                       path.join(base, "user", "facilitator", "server.lock")]) {
@@ -54,7 +54,7 @@ after(async () => {
   for (const dir of dirs) await fsp.rm(dir, { recursive: true, force: true });
 });
 
-function run(file, args, { cwd, env, timeout = 120000 }) {
+function run(file: string, args: string[], { cwd, env, timeout = 120000 }: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number }): Promise<DataMoveRun> {
   return new Promise(resolve => {
     execFile(file, args, { cwd, env, timeout, maxBuffer: 1 << 24 }, (error, stdout, stderr) => {
       resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr });
@@ -64,11 +64,11 @@ function run(file, args, { cwd, env, timeout = 120000 }) {
 
 async function freePair() {
   for (let i = 0; i < 50; i++) {
-    const a = net.createServer();
-    await new Promise(resolve => a.listen(0, "127.0.0.1", resolve));
+    const a = net.createServer() as ServerCopyBoundNetServer;
+    await new Promise<void>(resolve => a.listen(0, "127.0.0.1", resolve));
     const port = a.address().port;
     const b = net.createServer();
-    const ok = await new Promise(resolve => {
+    const ok = await new Promise<boolean>(resolve => {
       b.once("error", () => resolve(false));
       b.listen(port + 1, "127.0.0.1", () => resolve(true));
     });
@@ -79,15 +79,15 @@ async function freePair() {
   throw new Error("no free pair of ports");
 }
 
-const sha = file => fs.lstatSync(file).isSymbolicLink()
+const sha: (file: string) => string = file => fs.lstatSync(file).isSymbolicLink()
   ? "link:" + fs.readlinkSync(file)
   : crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
 // every file under dir, by path relative to it, with its checksum
-function tree(dir) {
-  const out = {};
+function tree(dir: string) {
+  const out: Record<string, string> = {};
   if (!fs.existsSync(dir)) return out;
-  const walk = sub => {
+  const walk: (sub: string) => void = sub => {
     for (const entry of fs.readdirSync(path.join(dir, sub), { withFileTypes: true })) {
       const rel = path.join(sub, entry.name);
       if (entry.isDirectory()) walk(rel);
@@ -98,9 +98,9 @@ function tree(dir) {
   return out;
 }
 
-const sectionTitles = text => text.split("\n").filter(line => /^\d\. \S/.test(line));
+const sectionTitles: (text: string) => string[] = text => text.split("\n").filter(line => /^\d\. \S/.test(line));
 
-function script(file, text) {
+function script(file: string, text: string) {
   fs.writeFileSync(file, text);
   fs.chmodSync(file, 0o755);
 }
@@ -134,14 +134,14 @@ const ODD = ["1790062555829502000-Screenshot 2026-09-22 at 12.02.33 AM.png",
   "1789113390654-café résumé (final) [v2].pdf", ".hidden-upload.png", "notes 📌.png"];
 const CARDS = ["m1", "m2", "m3", "m4", "m5", "m7", "m9"];
 
-function oldFile(name) {
+function oldFile(name: string) {
   return execFileSync("git", ["-C", REPO, "show", `${OLD_LAYOUT}:${name}`], { maxBuffer: 1 << 26 });
 }
 
 // The world: origin (bare), dev (pushes), and user/facilitator, the checkout
 // under test, with facilitator-internal/ beside it. fresh: the user's clone
 // is made after the new layout is pushed, as a new install would be.
-async function makeWorld({ fresh = false } = {}) {
+async function makeWorld({ fresh = false } = {}): Promise<DataMoveWorld> {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-data-move-")));
   dirs.push(base);
   const w = {
@@ -149,7 +149,7 @@ async function makeWorld({ fresh = false } = {}) {
     parent: path.join(base, "user"), user: path.join(base, "user", "facilitator"),
     beside: path.join(base, "user", "facilitator-internal"), bin: path.join(base, "bin"),
     home: path.join(base, "home"), opened: path.join(base, "opened.log"),
-  };
+  } as DataMoveWorld;
   fs.mkdirSync(w.bin);
   fs.mkdirSync(w.home);
   fs.mkdirSync(w.parent);
@@ -164,7 +164,7 @@ async function makeWorld({ fresh = false } = {}) {
     HOME: w.home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
     GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" };
-  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env: w.env, encoding: "utf8" }).trim();
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: w.env, encoding: "utf8" }).trim();
   w.git = git;
 
   git(base, "init", "--bare", "-b", "main", w.origin);
@@ -223,8 +223,8 @@ async function makeWorld({ fresh = false } = {}) {
 // the board's files as an older install left them: at the checkout's top, with
 // attachments and logs in facilitator-internal beside it, a .venv of the fake
 // uv's kind, and someone's own notes in that folder too
-function fillOldBoard(w) {
-  const top = (name, text) => fs.writeFileSync(path.join(w.user, name), text);
+function fillOldBoard(w: DataMoveWorld) {
+  const top = (name: string, text: string) => fs.writeFileSync(path.join(w.user, name), text);
   const state = { title: "older board", boxes: CARDS.map((id, n) => ({ id, bucket: "meta", title: `Card ${n}`,
     owner: "facilitator", reply: `reply ${id}`, pending: [], done: n % 2 === 0, replies: 1 })),
     bin: [], inbox: [], busy: {}, claimed: {}, busy_ts: {}, ack: {}, next_mid: 1, next_bid: 10, rev: 3, ops: {} };
@@ -264,15 +264,15 @@ function fillOldBoard(w) {
 // the boards this file starts, by port: the new layout's board is locked as a
 // real one is, so a call to it carries the agent key it made in data/; the old
 // layout's board has none and asks for none
-const worlds = [];
-function keyed(port) {
-  const w = worlds.find(one => one.port === port);
+const worlds: DataMoveWorld[] = [];
+function keyed(port: number): Record<string, string> {
+  const w = worlds.find(one => one.port === port)!;
   try { return { Authorization: `Bearer ${fs.readFileSync(path.join(w.data, "agent.key"), "utf8").trim()}` }; }
   catch { return {}; }
 }
-const boardFetch = (port, route) => fetch(`http://127.0.0.1:${port}${route}`, { headers: keyed(port) });
+const boardFetch = (port: number, route: string) => fetch(`http://127.0.0.1:${port}${route}`, { headers: keyed(port) });
 
-async function waitBoard(port, ms = 15000) {
+async function waitBoard(port: number, ms = 15000) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     try {
@@ -284,24 +284,24 @@ async function waitBoard(port, ms = 15000) {
   throw new Error(`nothing answered on ${port}`);
 }
 
-async function boardDown(port) {
+async function boardDown(port: number) {
   try { await fetch(`http://127.0.0.1:${port}/state`); return false; } catch { return true; }
 }
 
 // the older board itself, run from the checkout's top on the same Python the
 // commands run on, as `facilitator run` would have started it
-async function startOldBoard(w) {
+async function startOldBoard(w: DataMoveWorld) {
   const child = spawn(PYTHON, [path.join(w.user, "server.py")], { cwd: w.user, env: w.env, stdio: "ignore", detached: true });
-  started.add(child.pid);
+  started.add(child.pid!);
   const st = await waitBoard(w.port);
   assert.equal(st.pwd, w.user, "the old board names another folder");
-  return child.pid;
+  return child.pid!;
 }
 
-const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const alive: (pid: number) => boolean = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 // the new board's pid, read from its lock, remembered for the clean-up
-function newBoardPid(w) {
+function newBoardPid(w: DataMoveWorld) {
   try {
     const pid = JSON.parse(fs.readFileSync(path.join(w.data, "server.lock"), "utf8")).pid;
     if (pid) started.add(pid);
@@ -310,8 +310,8 @@ function newBoardPid(w) {
 }
 
 // the board's files in their old places, by checksum, and the logs' text
-function oldSnapshot(w) {
-  const top = {};
+function oldSnapshot(w: DataMoveWorld) {
+  const top: Record<string, string> = {};
   for (const name of fs.readdirSync(w.user))
     if (!["app", "data", ".git", ".gitignore", "facilitator", "server.py", "bridge_auth.py", "bridge_gate.py",
           "m-gate.html", "index.html", "requirements.txt", "updates", ".venv", "server.lock", "__pycache__",
@@ -321,7 +321,7 @@ function oldSnapshot(w) {
       else top[name] = sha(p);
     }
   const logs = path.join(w.beside, "logs");
-  const logText = {};
+  const logText: Record<string, Buffer> = {};
   if (fs.existsSync(logs)) for (const name of fs.readdirSync(logs)) logText[name] = fs.readFileSync(path.join(logs, name));
   return { top, uploads: tree(path.join(w.beside, "uploads")), logText };
 }
@@ -331,9 +331,9 @@ function oldSnapshot(w) {
 // snapshot before the update saw them.
 const LIVE = new Set(["state.json", "transcript.jsonl", "settings.json", "tokens-cache.json", "claude-limits.json",
   "usage-counts.json", "usage-install.json", "run.config.json", ".facilitator-updates.json"]);
-const live = to => LIVE.has(to) || to.startsWith("logs/");
+const live: (to: string) => boolean = to => LIVE.has(to) || to.startsWith("logs/");
 
-const ids = st => st.boxes.map(box => box.id).sort();
+const ids: (st: { boxes: { id: string }[] }) => string[] = st => st.boxes.map(box => box.id).sort();
 
 test("a fresh install has nothing to move: no board files step, and its board starts on data/", async () => {
   const w = await makeWorld({ fresh: true });
@@ -348,13 +348,13 @@ test("a fresh install has nothing to move: no board files step, and its board st
   assert.ok(fs.existsSync(path.join(w.data, ".venv", "pyvenv.cfg")), "the .venv was not made in data/");
   // its board starts with nothing in the way and keeps everything in data/
   const child = spawn(PYTHON, [path.join(w.user, "app", "server.py")], { cwd: w.user, env: w.env, stdio: "ignore", detached: true });
-  started.add(child.pid);
+  started.add(child.pid!);
   const st = await waitBoard(w.port);
   assert.equal(st.pwd, w.user);
   assert.ok(fs.existsSync(path.join(w.data, "state.json")));
   assert.deepEqual(fs.readdirSync(w.user).filter(n => !n.startsWith(".")).sort(), ["app", "data", "facilitator"]);
   assert.equal(fs.existsSync(w.beside), false, "a folder appeared beside the clone");
-  process.kill(child.pid, "SIGTERM");
+  process.kill(child.pid!, "SIGTERM");
 });
 
 test("an older checkout with its board running moves every file into data/ through its own update", async () => {
@@ -396,11 +396,11 @@ test("an older checkout with its board running moves every file into data/ throu
 
   // every file is in data/ with the bytes it had; the old in-repo uploads/
   // became uploads-old, so the two pictures of one name are both kept
-  const moved = JSON.parse(fs.readFileSync(path.join(w.data, ".moved"), "utf8"));
+  const moved: DataMoveRecord = JSON.parse(fs.readFileSync(path.join(w.data, ".moved"), "utf8"));
   assert.ok(moved.finished, "the finish did not record itself");
   assert.deepEqual(moved.kept, []);
   const byTo = Object.fromEntries(moved.items.map(item => [item.to, item]));
-  const expected = {};
+  const expected: Record<string, string | null> = {};
   for (const [rel, s] of Object.entries(snap.top))
     expected[rel.startsWith("uploads/") ? rel.replace(/^uploads\//, "uploads-old/") : rel] = s;
   for (const [rel, s] of Object.entries(snap.uploads)) expected[`uploads/${rel}`] = s;
@@ -649,7 +649,7 @@ test("a pull by hand with no update leaves the new command and server refusing, 
 // board does not show keeps every old copy; a file changed after it was copied
 // is kept; the folder beside is kept when another copy of the board uses it;
 // and nothing is removed through a link
-function pyHere(w, code) {
+function pyHere(w: DataMoveWorld, code: string) {
   return execFileSync(PYTHON, ["-c", code], { cwd: path.join(w.user, "app"), env: w.env, encoding: "utf8" });
 }
 
@@ -678,7 +678,7 @@ with contextlib.redirect_stdout(buf):
     cli.finish_move({"finish": True, "running_before": True})
 print(json.dumps(buf.getvalue()))
 `);
-  const said = JSON.parse(out.trim().split("\n").at(-1));
+  const said = JSON.parse(out.trim().split("\n").at(-1)!);
   assert.match(said, /Kept the old copies: 5 of the 7 cards the old state\.json held are not on the board \(for example m3\)\./);
   assert.match(said, /removed by the next facilitator update once the board shows your cards/);
   assert.ok(fs.existsSync(path.join(w.user, "state.json")), "an old copy was removed");
@@ -690,7 +690,7 @@ test("the finish keeps a file changed after it was copied, and removes the rest"
   const w = await movedWorld();
   fs.appendFileSync(path.join(w.beside, "logs", "server-20261001.log"), '{"kind":"late line"}\n');
   const out = pyHere(w, "import data_folder, pathlib, json\nprint(json.dumps(data_folder.finish(pathlib.Path('..').resolve())))");
-  const [removed, kept] = JSON.parse(out.trim().split("\n").at(-1));
+  const [removed, kept] = JSON.parse(out.trim().split("\n").at(-1)!);
   assert.ok(removed > 10);
   assert.deepEqual(kept, [[path.join(w.beside, "logs", "server-20261001.log"), "it changed after it was copied"]]);
   assert.ok(fs.existsSync(path.join(w.beside, "logs", "server-20261001.log")));
@@ -704,7 +704,7 @@ test("the finish keeps the folder beside while another copy of the board there s
   fs.mkdirSync(other);
   for (const name of ["server.py", "facilitator", "state.json"]) fs.writeFileSync(path.join(other, name), "{}");
   const out = pyHere(w, "import data_folder, pathlib, json\nprint(json.dumps(data_folder.finish(pathlib.Path('..').resolve())))");
-  const [, kept] = JSON.parse(out.trim().split("\n").at(-1));
+  const [, kept]: [number, [string, string][]] = JSON.parse(out.trim().split("\n").at(-1)!);
   assert.ok(kept.length > 0 && kept.every(([where, why]) => where.startsWith(w.beside) && /facilitator-second/.test(why)), JSON.stringify(kept));
   assert.ok(fs.existsSync(path.join(w.beside, "uploads", ODD[0])), "the shared attachments were removed");
   assert.equal(fs.existsSync(path.join(w.user, "state.json")), false, "the checkout's own old copies stayed");

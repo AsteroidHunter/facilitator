@@ -5,14 +5,14 @@
 // that has not signed in get nothing, make nothing, and leave no folder name
 // in the log. One copied board on a free pair of ports, with HOME set to a
 // made-up folder, so no real folder is listed or made; 8877 is never touched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync } = require("node:child_process");
-const crypto = require("node:crypto");
-const fs = require("node:fs");
-const { request } = require("node:http");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const crypto: typeof import("node:crypto") = require("node:crypto");
+const fs: typeof import("node:fs") = require("node:fs");
+const { request }: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "Tp" + crypto.randomBytes(8).toString("hex") + "9!";
@@ -21,12 +21,12 @@ const COOKIE = "__Host-facilitator_session";
 const HOME_NAME = "quill-home-7731";
 const INSIDE = "lantern-notes";
 const REFUSED = { error: "request from another site refused" };
-let board, home, own, phone, signedIn;
+let board: BoardFixture, home: string, own: string, phone: string, signedIn: string;
 
-function call(port, method, route, headers = {}, body) {
-  return new Promise((resolve, reject) => {
+function call(port: number, method: string, route: string, headers = {}, body?: string) {
+  return new Promise<BoardRequestAnswer>((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port, method, path: route, headers }, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on("data", chunk => chunks.push(chunk));
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
         text: Buffer.concat(chunks).toString("utf8") }));
@@ -36,18 +36,18 @@ function call(port, method, route, headers = {}, body) {
   });
 }
 // the board's own port, as Chrome sends for the board's own page unless told otherwise
-const local = (method, route, headers = {}) => call(board.port, method, route,
+const local = (method: string, route: string, headers = {}) => call(board.port, method, route,
   { Host: `127.0.0.1:${board.port}`, Origin: own, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors",
     "Sec-Fetch-Dest": "empty", ...headers });
 // the phone's door, signed in unless the cookie is taken out
-const door = (method, route, headers = {}) => call(board.port + 1, method, route,
+const door = (method: string, route: string, headers = {}) => call(board.port + 1, method, route,
   { Host: `127.0.0.1:${board.port + 1}`, Cookie: signedIn, ...headers });
-const mkdir = name => "/mkdir?" + new URLSearchParams({ path: home, name });
+const mkdir: (name: string) => string = name => "/mkdir?" + new URLSearchParams({ path: home, name });
 const dirs = (p = "~") => "/dirs?" + new URLSearchParams({ path: p });
 const folders = () => fs.readdirSync(home).sort();
 
 before(async () => {
-  const env = {};
+  const env: Record<string, string> = {};
   board = await startBoard({
     env,
     prepare: ({ app, outer }) => {
@@ -62,7 +62,7 @@ before(async () => {
   const login = await call(board.port + 1, "POST", "/auth/login",
     { Host: `127.0.0.1:${board.port + 1}`, Origin: phone, "Content-Type": "application/json" }, JSON.stringify({ password: PASS }));
   assert.equal(login.status, 200, login.text);
-  signedIn = [].concat(login.headers["set-cookie"])[0].split(";")[0];
+  signedIn = ([] as string[]).concat(login.headers["set-cookie"]!)[0].split(";")[0];
   assert.ok(signedIn.startsWith(COOKIE + "="));
 });
 
@@ -74,7 +74,7 @@ test("the board's own page lists and makes folders in home, and so may a caller 
   assert.equal(JSON.parse(machines.text).machines[0].top, home);
   const listed = await local("GET", dirs());
   assert.equal(listed.status, 200, listed.text);
-  assert.deepEqual(JSON.parse(listed.text).dirs.map(d => d.name), [INSIDE]);
+  assert.deepEqual(JSON.parse(listed.text).dirs.map((d: any) => d.name), [INSIDE]);
   const madeHere = await local("POST", mkdir("from-the-page"));
   assert.equal(madeHere.status, 200, madeHere.text);
   // curl and the agents: no Origin, no fetch metadata
@@ -85,7 +85,7 @@ test("the board's own page lists and makes folders in home, and so may a caller 
 
 test("a page on another website can neither list nor make folders, whatever it sends", async () => {
   const before = folders();
-  const senders = [
+  const senders: [string, Record<string, string | undefined>][] = [
     ["a fetch with CORS", { Origin: "http://evil.example", "Sec-Fetch-Site": "cross-site" }],
     ["a request that skips the CORS check", { Origin: "http://evil.example", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors" }],
     ["a picture or a script tag", { Origin: undefined, "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image" }],
@@ -100,7 +100,7 @@ test("a page on another website can neither list nor make folders, whatever it s
     const headers = Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined));
     const strip = Object.keys(extra).filter(k => extra[k] === undefined);
     for (const [method, route] of [["GET", "/machines"], ["GET", dirs()], ["GET", dirs("/")], ["POST", mkdir("from-another-site")]]) {
-      const base = { Host: `127.0.0.1:${board.port}`, Origin: own, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" };
+      const base: Record<string, string> = { Host: `127.0.0.1:${board.port}`, Origin: own, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" };
       for (const k of strip) delete base[k];
       const answer = await call(board.port, method, route, { ...base, ...headers });
       assert.equal(answer.status, 403, `${name}: ${method} ${route}`);
@@ -129,7 +129,7 @@ test("a name another site pointed at this Mac gets nothing from the picker's rou
 test("through the phone's door: nothing without a sign-in, and a signed-in phone writes only from its own page", async () => {
   const before = folders();
   for (const [method, route, headers] of [["GET", "/machines", {}], ["GET", dirs(), {}],
-    ["POST", mkdir("unsigned"), { Origin: phone }]]) {
+    ["POST", mkdir("unsigned"), { Origin: phone }]] as const) {
     const answer = await door(method, route, { ...headers, Cookie: "" });
     assert.equal(answer.status, 401, `${method} ${route}`);
     assert.deepEqual(JSON.parse(answer.text), { error: "sign in required" });

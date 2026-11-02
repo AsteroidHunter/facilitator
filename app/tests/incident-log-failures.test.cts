@@ -1,10 +1,10 @@
-const assert = require("node:assert/strict");
-const { execFile } = require("node:child_process");
-const { copyFile, mkdtemp, rm } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { test } = require("node:test");
-const { promisify } = require("node:util");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, mkdtemp, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const { promisify }: typeof import("node:util") = require("node:util");
 const run = promisify(execFile);
 
 test("confirmed incident writes report disk failure, retain rate capacity, and use dated rotation", async () => {

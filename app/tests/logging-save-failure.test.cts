@@ -4,27 +4,27 @@
 // socket closed and the composer sat disabled with no way to know why. This is
 // about answering instead. One fixture server on a free port; the suite never
 // touches port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
-let child;
-let outer;
-let fixtureDir;
-let logs;
-let origin;
+let child: ServerCopyChild;
+let outer: string;
+let fixtureDir: string;
+let logs: string;
+let origin: string;
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as ServerCopyBoundHttpServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -100,7 +100,7 @@ test("a save that cannot be written answers 500, says which step failed, and kee
     refused = await Promise.race([
       fetch(origin + "/send?box=0", { method: "POST", body: "a message that cannot be saved" })
         .then(async response => ({ status: response.status, body: await response.json() })),
-      new Promise((resolve, reject) => setTimeout(() => reject(new Error("the request hung")), 3000)),
+      new Promise<never>((resolve, reject) => setTimeout(() => reject(new Error("the request hung")), 3000)),
     ]);
     assert.ok(Date.now() - started < 3000, "the request took longer than a page would wait");
   } finally {
@@ -127,7 +127,7 @@ test("a save that cannot be written answers 500, says which step failed, and kee
   assert.ok(Array.isArray(state.boxes) && state.boxes.length > 0);
   const kept = await fetch(origin + "/send?box=0", { method: "POST", body: "a message that saves" });
   assert.equal(kept.status, 200);
-  const saved = JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
-  assert.ok(saved.boxes.find(box => box.id === "0").pending.length > 0,
+  const saved: { boxes: { id: string; pending: unknown[] }[] } = JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
+  assert.ok(saved.boxes.find(box => box.id === "0")!.pending.length > 0,
     "the board could not write its state once the folder was writable again");
 });

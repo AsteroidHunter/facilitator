@@ -21,28 +21,28 @@
 //   - a restart is a fresh start of the three days
 //
 // The kinds of activity one by one are tests/test_idle_stop.py.
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const fs = require("node:fs");
-const net = require("node:net");
-const path = require("node:path");
-const { execFile, execFileSync } = require("node:child_process");
-const { promisify } = require("node:util");
-const box = require("./board-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const net: typeof import("node:net") = require("node:net");
+const path: typeof import("node:path") = require("node:path");
+const { execFile, execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const { promisify }: typeof import("node:util") = require("node:util");
+const box: import("./board-sandbox.cts").Api = require("./board-sandbox.cts");
 
 const execFileAsync = promisify(execFile);
 const IDLE = 5;   // seconds with no activity before a sandbox board stops itself
 const LINE = "The board stopped itself after three days unused.";
 const PASS = "correct-horse-7!";
-const up = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!"];
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const places = [];
+const up: (port: number) => string[] = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!"];
+const sleep: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
+const places: IdleStopPlace[] = [];
 
 after(async () => {
   for (const place of places) await box.cleanup(place);
 });
 
-async function canBind(port) {
+async function canBind(port: number): Promise<boolean> {
   const probe = net.createServer();
   return new Promise(resolve => {
     probe.once("error", () => resolve(false));
@@ -50,11 +50,11 @@ async function canBind(port) {
   });
 }
 
-const running = pid => {
+const running: (pid: number) => boolean = pid => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
 
-async function waitGone(pid, ms) {
+async function waitGone(pid: number, ms: number) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     if (!running(pid)) return true;
@@ -67,9 +67,9 @@ async function waitGone(pid, ms) {
 // a phone password, and the fake osascript first on PATH. Its data/.venv is
 // the tests' own, linked, so the board runs on it as a real one runs on its
 // own, and the stop the board starts knows the server for this folder's
-async function board(name) {
+async function board(name: string) {
   const port = await box.freePortPair();
-  const place = box.sandbox(name, { config: { port } });
+  const place: IdleStopPlace = box.sandbox(name, { config: { port } });
   places.push(place);
   fs.symlinkSync(path.dirname(path.dirname(box.PYTHON)), path.join(place.data, ".venv"));
   const server = path.join(place.app, "server.py");
@@ -87,7 +87,7 @@ async function board(name) {
 
 // the CLI loaded as a module in the sandbox, with the window stubbed: every
 // page it would open is recorded instead, and a restart finds its tab
-async function cli(place, lines) {
+async function cli(place: IdleStopPlace, lines: string[]) {
   const code = [
     "import importlib.machinery, importlib.util, json, sys",
     `loader = importlib.machinery.SourceFileLoader("facilitator_cli", ${JSON.stringify(path.join(place.app, "facilitator"))})`,
@@ -112,25 +112,25 @@ async function cli(place, lines) {
            windows: at === -1 ? [] : JSON.parse(all[at].slice("WINDOWS ".length)) };
 }
 
-const run = place => cli(place, ["cli.cmd_run(['run'])"]);
-const status = place => cli(place, ["cli.cmd_status()"]);
+const run: (place: IdleStopPlace) => ReturnType<typeof cli> = place => cli(place, ["cli.cmd_run(['run'])"]);
+const status: (place: IdleStopPlace) => ReturnType<typeof cli> = place => cli(place, ["cli.cmd_status()"]);
 
-function serverPid(place) {
+function serverPid(place: IdleStopPlace) {
   return JSON.parse(fs.readFileSync(path.join(place.data, "server.lock"), "utf8")).pid;
 }
 
-function rootTarget(place) {
+function rootTarget(place: IdleStopPlace) {
   const web = box.serveState(place).Web || {};
   const root = web[`${box.HOST}:443`]?.Handlers?.["/"];
   return root ? root.Proxy : null;
 }
 
-const kinds = (place, kind) => box.events(place).filter(event => event.kind === kind);
-const osascriptCalls = place => (fs.existsSync(place.osascript) ? fs.readFileSync(place.osascript, "utf8") : "");
+const kinds: (place: IdleStopPlace, kind: string) => any[] = (place, kind) => box.events(place).filter(event => event.kind === kind);
+const osascriptCalls: (place: IdleStopPlace) => string = place => (fs.existsSync(place.osascript!) ? fs.readFileSync(place.osascript!, "utf8") : "");
 
 // an agent that only listens, as the agents' listen does: the board read
 // with the key, then a /wait that comes back idle, until the board is gone
-async function listenUntilGone(port, place, pid, ms) {
+async function listenUntilGone(port: number, place: IdleStopPlace, pid: number, ms: number) {
   const key = box.keyed(place);
   const deadline = Date.now() + ms;
   let idle = 0;
@@ -148,7 +148,7 @@ async function listenUntilGone(port, place, pid, ms) {
 }
 
 // the board's own window reading it, as the Mac board does, until stopped
-function pageReader(place, port, cookie) {
+function pageReader(place: IdleStopPlace, port: number, cookie: string) {
   let on = true;
   let reads = 0;
   const loop = (async () => {
@@ -165,7 +165,7 @@ function pageReader(place, port, cookie) {
 }
 
 // the server is gone the way facilitator stop ends it, and the board said why
-async function assertStoppedItself(place, port, pid, why) {
+async function assertStoppedItself(place: IdleStopPlace, port: number, pid: number, why: string) {
   assert.equal(running(pid), false, `${why}: the server is still running`);
   assert.equal(await canBind(port), true, `${why}: port ${port} is still held`);
   assert.equal(await canBind(port + 1), true, `${why}: the phone's port is still held`);

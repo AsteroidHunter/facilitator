@@ -8,28 +8,28 @@
 // one the card is showing, and progress notes are not pages of it. The board no
 // longer takes notes, so the notes here are the ones a board saved before then,
 // written into its files while it is down (saved-notes.cjs).
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
-const { saveNotes, saveProgress } = require("./saved-notes.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { saveNotes, saveProgress }: import("./saved-notes.cts").Api = require("./saved-notes.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
-let child;
-let fixtureDir;
-let origin;
-let port;
+let child: ServerCopyChild;
+let fixtureDir: string;
+let origin: string;
+let port: number;
 let serverOutput = "";
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as ServerCopyBoundHttpServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -38,12 +38,12 @@ async function freePort() {
   return picked;
 }
 
-async function get(route) {
+async function get<T = any>(route: string): Promise<ServerCopyAnswer<T>> {
   const response = await fetch(origin + route);
   return { status: response.status, body: await response.json() };
 }
 
-async function post(route, body) {
+async function post(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
@@ -79,7 +79,7 @@ async function stopServer() {
 
 // notes a board saved on a card before /note was removed, in the order it
 // wrote them: the board is stopped, they are written, and it starts again
-async function savedNotes(id, texts) {
+async function savedNotes(id: string, texts: string[]) {
   await stopServer();
   saveNotes(dataOf(fixtureDir), id, texts);
   await startServer();
@@ -93,7 +93,7 @@ function transcriptPath() {
   return path.join(dataOf(fixtureDir), "transcript.jsonl");
 }
 
-async function readState() {
+async function readState(): Promise<HistoryCountSavedState> {
   return JSON.parse(await readFile(statePath(), "utf8"));
 }
 
@@ -101,16 +101,16 @@ async function readTranscript() {
   return (await readFile(transcriptPath(), "utf8")).trim().split("\n").map(line => JSON.parse(line));
 }
 
-async function boardBox(id) {
-  const state = await get("/state");
+async function boardBox(id: string) {
+  const state = await get<BoardState>("/state");
   const found = state.body.boxes.find(box => box.id === id);
   assert.ok(found, `the board has no card ${id}`);
   return found;
 }
 
 // what the card's own history stepper walks: the list the board hands out
-async function walkable(id) {
-  const answer = await get(`/history?box=${id}`);
+async function walkable(id: string) {
+  const answer = await get<HistoryAnswer>(`/history?box=${id}`);
   assert.equal(answer.status, 200, `the board refused the history of ${id}`);
   return answer.body.replies;
 }
@@ -120,17 +120,17 @@ async function walkable(id) {
 // final reply of that card, without the one the card is showing, which the
 // card's own saved reply_kind says outright. Only sound where the whole
 // conversation fits in one thread window
-async function walkableFromTranscript(id) {
-  const thread = await get(`/thread?box=${id}&n=1000`);
+async function walkableFromTranscript(id: string) {
+  const thread = await get<ThreadAnswer>(`/thread?box=${id}&n=1000`);
   const saved = await readState();
-  const card = saved.boxes.find(box => box.id === id);
+  const card = saved.boxes.find(box => box.id === id)!;
   const replies = thread.body.messages.filter(m => m.kind === "agent").map(m => m.replyFull ?? m.text);
   if (card.reply_kind === "agent" && replies.length) replies.pop();
   return replies;
 }
 
 // older is the number of pages expected, or the exact pages themselves
-async function agreed(id, older, what) {
+async function agreed(id: string, older: number | string[], what: string) {
   const count = Array.isArray(older) ? older.length : older;
   const card = await boardBox(id);
   const list = await walkable(id);
@@ -288,7 +288,7 @@ test("a long note run and a repeated answer are counted the way they are walked"
   await savedNotes(repeated, [words]);
 
   // the shape itself: a window of this card's last 200 rows holds no answer
-  const window200 = await get(`/thread?box=${buried}&n=200`);
+  const window200 = await get<ThreadAnswer>(`/thread?box=${buried}&n=200`);
   assert.equal(window200.body.messages.filter(m => m.kind === "agent").length, 0,
     "the fixture did not push the answer out of the plain thread window");
   assert.equal(window200.body.messages.length, 200);
@@ -313,8 +313,8 @@ test("a long note run and a repeated answer are counted the way they are walked"
   await agreed(buried, ["The answer under the long run."], "a long run of notes, counted at startup");
   await agreed(repeated, [words], "a repeated answer, counted at startup");
   const counted = (await readState()).boxes;
-  assert.deepEqual(counted.find(box => box.id === buried).reply_kind, "note");
-  assert.deepEqual(counted.find(box => box.id === repeated).reply_kind, "note",
+  assert.deepEqual(counted.find(box => box.id === buried)!.reply_kind, "note");
+  assert.deepEqual(counted.find(box => box.id === repeated)!.reply_kind, "note",
     "a note repeating its answer was counted as the answer itself");
 });
 
@@ -330,7 +330,7 @@ test("the count and the list stop at the same cap", async () => {
   assert.equal(list[list.length - 1], "Answer number 201.",
     "the newest page behind the card is not the answer before the live one");
   assert.equal(list[0], "Answer number 2.", "the cap did not keep the newest pages");
-  assert.equal((await readState()).boxes.find(box => box.id === deep).full_replies, 202,
+  assert.equal((await readState()).boxes.find(box => box.id === deep)!.full_replies, 202,
     "the card stopped counting its own replies at the cap");
 
   const missing = await get("/history?box=nosuchcard");
@@ -398,5 +398,5 @@ test("a progress update saved before /progress was removed stands over its answe
   await writeFile(statePath(), JSON.stringify(saved, null, 1));
   await startServer();
   await agreed(card, ["The answer under the progress."], "a saved progress update, counted at startup");
-  assert.equal((await readState()).boxes.find(box => box.id === card).reply_kind, "progress");
+  assert.equal((await readState()).boxes.find(box => box.id === card)!.reply_kind, "progress");
 });

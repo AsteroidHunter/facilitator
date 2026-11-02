@@ -2,15 +2,15 @@
 // matching stop was all the log remembered about a restart, which is why one
 // could not be explained afterwards. Each case runs its own fixture server on
 // its own free port; the suite never touches port 8877.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -21,8 +21,8 @@ function today() {
 }
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as ServerCopyBoundHttpServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -33,7 +33,7 @@ async function freePort() {
 
 // a fixture folder with the patched server and a two card seed in it, plus its
 // own log folder, so one case can never read another's lines
-async function fixture(name) {
+async function fixture(name: string) {
   const dir = await mkdtemp(path.join(tmpdir(), `facilitator-${name}-`));
   const app = path.join(dir, "app");
   await mkdir(app);
@@ -52,7 +52,7 @@ async function fixture(name) {
   return { dir, app, logs: path.join(dir, "logs") };
 }
 
-function launch(place, port) {
+function launch(place: LoggingTestsPlace, port: number) {
   const run = {
     child: spawn("python3", [path.join(place.app, "server.py")], {
       cwd: place.app,
@@ -68,7 +68,7 @@ function launch(place, port) {
   return run;
 }
 
-async function waitReady(run, origin) {
+async function waitReady(run: LoggingTestsRun, origin: string) {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
     if (run.child.exitCode !== null) throw new Error(`fixture server exited:\n${run.output}`);
@@ -80,7 +80,7 @@ async function waitReady(run, origin) {
   throw new Error(`fixture server did not start:\n${run.output}`);
 }
 
-async function events(place) {
+async function events(place: LoggingTestsPlace) {
   const out = [];
   for (const name of (await readdir(place.logs)).sort()) {
     for (const line of (await readFile(path.join(place.logs, name), "utf8")).split("\n")) {
@@ -90,7 +90,7 @@ async function events(place) {
   return out;
 }
 
-async function eventsUntil(place, kind, ms = 5000) {
+async function eventsUntil(place: LoggingTestsPlace, kind: string, ms = 5000) {
   const deadline = Date.now() + ms;
   for (;;) {
     const seen = await events(place);
@@ -128,7 +128,7 @@ test("a start writes one start line with the port it bound and the level in forc
 });
 
 test("a stopping signal is named in one stop line, and the process leaves cleanly", async () => {
-  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     const place = await fixture("stop");
     const port = await freePort();
     const run = launch(place, port);

@@ -9,13 +9,13 @@
 // word list that cannot be read refuses the message rather than keep the words.
 // The board is the fixture copy on a free port with a phone password; every
 // card and message is invented. No browser is started.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync } = require("node:child_process");
-const { readFile, readdir, rename, writeFile } = require("node:fs/promises");
-const { request } = require("node:http");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const { readFile, readdir, rename, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { request }: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "curse-fixture-pass-7";
@@ -41,7 +41,7 @@ const WIDGET_KEPT = "the widget is [expletive]";
 const RAW = /fuck|fuuuck|shit|\bass\b|\bhell\b/i;
 const WARM = "an invented first message with nothing to replace";
 
-let board;
+let board: CurseWordsRoutesBoard;
 before(async () => {
   board = await startBoard({ seed: SEED, extra: ["expletives.py", "expletives.txt", "card_search.py"],
     prepare: async ({ app }) => {
@@ -62,21 +62,21 @@ before(async () => {
 });
 after(async () => { if (board) await board.stop(); });
 
-const parse = r => { try { return { status: r.status, body: JSON.parse(r.text) }; } catch { return { status: r.status, body: r.text }; } };
+const parse: (r: { status: number | undefined; text: string }) => { status: number | undefined; body: any } = r => { try { return { status: r.status, body: JSON.parse(r.text) }; } catch { return { status: r.status, body: r.text }; } };
 // the board's own page, with the headers a browser puts on every write
-const page = async (route, body = "", method = "POST") => parse(await board.call(method, route, body));
+const page = async (route: string, body = "", method = "POST") => parse(await board.call(method, route, body));
 // an agent: no browser headers, as curl and the scripts send
-async function agent(route, body, method = body === undefined ? "GET" : "POST") {
+async function agent<T = any>(route: string, body?: string, method = body === undefined ? "GET" : "POST"): Promise<{ status: number; body: T; raw: Response }> {
   const r = await fetch(board.origin + route, { method, body });
   return { status: r.status, body: await r.json().catch(() => null), raw: r };
 }
 // the phone, signed in through its own door on the port above the board's
-async function phone(route, body = "", method = "POST") {
+async function phone<T = any>(route: string, body = "", method = "POST"): Promise<{ status: number | undefined; body: T }> {
   const bridge = board.port + 1, origin = `http://127.0.0.1:${bridge}`;
-  const call = (verb, where, bytes, headers) => new Promise((resolve, reject) => {
+  const call = (verb: string, where: string, bytes: string | undefined, headers: Record<string, string>) => new Promise<BoardRequestAnswer>((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port: bridge, method: verb, path: where,
       headers: { Host: `127.0.0.1:${bridge}`, Origin: origin, ...headers } }, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on("data", c => chunks.push(c));
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString() }));
     });
@@ -86,22 +86,22 @@ async function phone(route, body = "", method = "POST") {
   if (!board.phoneCookie) {
     const login = await call("POST", "/auth/login", JSON.stringify({ password: PASS }), {});
     assert.equal(login.status, 200, login.text);
-    board.phoneCookie = login.headers["set-cookie"][0].split(";")[0];
+    board.phoneCookie = login.headers["set-cookie"]![0].split(";")[0];
   }
   return parse(await call(method, route, method === "GET" ? undefined : body, { Cookie: board.phoneCookie }));
 }
-const ok = (said, what) => { assert.equal(said.status, 200, `${what}: ${JSON.stringify(said.body)}`); return said.body; };
-async function stored(box) {
-  const state = JSON.parse(await readFile(path.join(board.data, "state.json"), "utf8"));
+const ok: <T>(said: { status: number | undefined; body: T }, what: string) => T = (said, what) => { assert.equal(said.status, 200, `${what}: ${JSON.stringify(said.body)}`); return said.body; };
+async function stored(box: string) {
+  const state: CurseWordsRoutesSaved = JSON.parse(await readFile(path.join(board.data, "state.json"), "utf8"));
   return state.boxes.find(b => b.id === box);
 }
-const rows = async (box, kind = "user") => (await readFile(path.join(board.data, "transcript.jsonl"), "utf8"))
+const rows = async (box: string, kind = "user") => (await readFile(path.join(board.data, "transcript.jsonl"), "utf8"))
   .split("\n").filter(Boolean).map(line => JSON.parse(line))
   .filter(row => row.box === box && row.kind === kind && row.text !== WARM);
-const live = async (box, reading = "/state") => (await agent(reading)).body.boxes.find(b => b.id === box);
+const live = async (box: string, reading = "/state") => (await agent<BoardState>(reading)).body.boxes.find(b => b.id === box);
 // every file the board keeps under data/, read as bytes, for the raw words
-async function everyFile(folder = board.data) {
-  const out = [];
+async function everyFile(folder = board.data): Promise<[string, string][]> {
+  const out: [string, string][] = [];
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     const where = path.join(folder, entry.name);
     if (entry.isDirectory()) out.push(...await everyFile(where));
@@ -109,9 +109,9 @@ async function everyFile(folder = board.data) {
   }
   return out;
 }
-const clean = (answer, what) => assert.doesNotMatch(JSON.stringify(answer), RAW, `${what} holds a raw curse word`);
-async function claim(owner) {
-  const handed = ok(await agent(`/wait?owner=${owner}&timeout=5&agent=claude`), "/wait");
+const clean = (answer: unknown, what: string) => assert.doesNotMatch(JSON.stringify(answer), RAW, `${what} holds a raw curse word`);
+async function claim(owner: string) {
+  const handed = ok(await agent<WidgetTestsClaim>(`/wait?owner=${owner}&timeout=5&agent=claude`), "/wait");
   ok(await agent(`/ack?owner=${owner}&token=${handed.ack}`, ""), "/ack");
   return handed;
 }
@@ -121,7 +121,7 @@ test("with the switch off, as on every board until it is turned on, the reader's
   assert.equal(settings.values.expletives, undefined, "the switch is on before anyone turned it on");
   ok(await page("/send?box=8", TYPED), "the page's send");
   ok(await phone("/send?box=8&op=phoneoff0001", PHONED), "the phone's send");
-  assert.deepEqual((await stored("8")).pending.map(m => m.text), [TYPED, PHONED]);
+  assert.deepEqual((await stored("8"))!.pending.map(m => m.text), [TYPED, PHONED]);
   assert.deepEqual((await rows("8")).map(r => r.text), [TYPED, PHONED]);
 });
 
@@ -142,15 +142,15 @@ test("with the switch on, the reader's messages are saved masked and every readi
   const want = [TYPED_KEPT, PHONED_KEPT, SPOKEN_KEPT];
 
   // the saved message and its transcript row
-  assert.deepEqual((await stored("7")).pending.map(m => m.text), want);
+  assert.deepEqual((await stored("7"))!.pending.map(m => m.text), want);
   assert.deepEqual((await rows("7")).map(r => r.text), want);
   // both pages' readings
-  assert.deepEqual((await live("7")).pendingTexts, want, "the Mac board's reading");
+  assert.deepEqual((await live("7"))!.pendingTexts, want, "the Mac board's reading");
   // and the id each went under, so the page that sent it keeps the bubble it
   // drew from the typed words when the saved ones differ (sentGroups)
-  assert.deepEqual((await live("7")).pendingOps, ["pagesend0001", "phonesend0001", null],
+  assert.deepEqual((await live("7"))!.pendingOps, ["pagesend0001", "phonesend0001", null],
     "the Mac board's reading does not say which send each message is");
-  const phoneCard = ok(await phone("/m/state", "", "GET"), "/m/state").boxes.find(b => b.id === "7");
+  const phoneCard = ok(await phone<PhoneState>("/m/state", "", "GET"), "/m/state").boxes!.find(b => b.id === "7");
   clean(phoneCard, "the phone's reading");
   assert.match(JSON.stringify(phoneCard), /un\[expletive\]believable/);
 
@@ -165,7 +165,7 @@ test("with the switch on, the reader's messages are saved masked and every readi
   assert.deepEqual(fresh.messages, [LATER_KEPT]);
   ok(await agent("/reply?box=7", "an invented answer"), "/reply");
   // /thread, and once a second answer lands, the history
-  const thread = ok(await agent("/thread?box=7&n=60"), "/thread");
+  const thread = ok(await agent<ThreadAnswer>("/thread?box=7&n=60"), "/thread");
   assert.deepEqual(thread.messages.filter(m => m.kind === "user" && m.text !== WARM).map(m => m.text), [...want, LATER_KEPT]);
   clean(thread, "/thread");
   ok(await page("/send?box=7", "one more, damn it"), "a second send");
@@ -190,12 +190,12 @@ test("a retried send is answered from its receipt, whatever the switch says now"
 
 test("a widget's message is saved masked, in its record and on its way to the agent", async () => {
   ok(await agent("/magic?box=10&kind=html&widget=issues", "<!doctype html><p>a widget</p>"), "the widget");
-  const rev = (await live("10")).magic.rev;
+  const rev = (await live("10"))!.magic!.rev;
   ok(await page(`/magic/send?box=10&rev=${rev}&op=widgetsend001`, JSON.stringify({ text: WIDGET, about: "" })), "the widget's send");
-  const record = ok(await agent("/magic/widget?box=10"), "/magic/widget");
+  const record = ok(await agent<WidgetTestsRecord>("/magic/widget?box=10"), "/magic/widget");
   assert.deepEqual(record.thread.map(m => m.text), [WIDGET_KEPT]);
   const handed = await claim("meadow");
-  assert.deepEqual(handed.widget_messages.map(m => m.text), [WIDGET_KEPT]);
+  assert.deepEqual(handed.widget_messages!.map(m => m.text), [WIDGET_KEPT]);
   assert.deepEqual((await rows("10", "widget")).map(r => r.text), [WIDGET_KEPT]);
 });
 
@@ -203,7 +203,7 @@ test("an agent's own message is kept as it came, with the switch on", async () =
   const words = "an agent quoting the reader: what the fuck";
   ok(await agent("/send?box=9", words), "the agent's send");
   ok(await page("/send?box=9&by=agent&agent=voice-assistant", "an assistant's shit, as it said it"), "a page's send for an agent");
-  assert.deepEqual((await stored("9")).pending.map(m => [m.text, m.by]),
+  assert.deepEqual((await stored("9"))!.pending.map(m => [m.text, m.by]),
     [[words, "agent"], ["an assistant's shit, as it said it", "agent"]]);
 });
 
@@ -217,7 +217,7 @@ test("nothing the board keeps holds the reader's raw words, the search index inc
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   // card 8's words were sent with the switch off and card 9's by an agent
-  const mine = answer => answer.results.filter(r => r.card === "7" || r.card === "10");
+  const mine: (answer: CurseWordsRoutesSearch) => { card: string }[] = answer => answer.results.filter(r => r.card === "7" || r.card === "10");
   const found = mine(ok(await agent("/search?q=broken"), "/search"));
   assert.ok(found.length >= 1, "the search found nothing");
   assert.match(JSON.stringify(found), /\[expletive\] broken/);
@@ -240,7 +240,7 @@ test("nothing the board keeps holds the reader's raw words, the search index inc
 test("with the switch off again the words are kept as sent", async () => {
   ok(await page("/settings", JSON.stringify({ expletives: null })), "the flip off");
   ok(await page("/send?box=8", "off again, shit"), "the page's send");
-  assert.equal((await stored("8")).pending.at(-1).text, "off again, shit");
+  assert.equal((await stored("8"))!.pending.at(-1)!.text, "off again, shit");
   ok(await page("/settings", JSON.stringify({ expletives: "1" })), "the flip on");
 });
 
@@ -268,13 +268,13 @@ test("a word list that cannot be read refuses the message and keeps nothing", as
   try {
     // and the pages are told there is no list to work anything out with
     assert.deepEqual(ok(await page("/expletives", "", "GET"), "/expletives"), { on: true, rules: null });
-    const before = (await stored("8")).pending.length;
+    const before = (await stored("8"))!.pending.length;
     const refused = await page("/send?box=8&op=pagesend0099", "this shit must not be kept");
     assert.equal(refused.status, 503);
     assert.match(refused.body.error, /curse word list could not be read/);
-    assert.equal((await stored("8")).pending.length, before, "a message was kept");
+    assert.equal((await stored("8"))!.pending.length, before, "a message was kept");
     assert.equal((await rows("8")).filter(r => /must not be kept/.test(r.text)).length, 0);
-    const rev = (await live("10")).magic.rev;
+    const rev = (await live("10"))!.magic!.rev;
     assert.equal((await page(`/magic/send?box=10&rev=${rev}`, JSON.stringify({ text: "widget shit", about: "" }))).status, 503);
     // an agent's message does not go through the list
     ok(await agent("/send?box=9", "an agent's words go on"), "the agent's send");
@@ -282,5 +282,5 @@ test("a word list that cannot be read refuses the message and keeps nothing", as
     await rename(list + ".away", list);
   }
   ok(await page("/send?box=8&op=pagesend0099", "this shit must not be kept"), "the same send once the list is back");
-  assert.equal((await stored("8")).pending.at(-1).text, "this [expletive] must not be kept");
+  assert.equal((await stored("8"))!.pending.at(-1)!.text, "this [expletive] must not be kept");
 });

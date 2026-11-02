@@ -5,24 +5,24 @@
 // server in a temporary folder, so it runs in a second and binds no socket; the
 // keep-out proof runs a real fixture server on a free port. The suite never
 // touches port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFile, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } = require("node:fs/promises");
-const { homedir, tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFile, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { homedir, tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const MAX_BYTES = 5 * 1024 * 1024;
 
-let outer;        // the fixture's wrapper: the sibling internal folder lands here
-let appDir;       // the copy of the server, one level in, exactly as the real one sits
-let port;
+let outer: string;        // the fixture's wrapper: the sibling internal folder lands here
+let appDir: string;       // the copy of the server, one level in, exactly as the real one sits
+let port: number;
 
 function today() {
   const now = new Date();
@@ -31,8 +31,8 @@ function today() {
 }
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as ServerCopyBoundHttpServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -43,8 +43,8 @@ async function freePort() {
 
 // one run of python against the patched server module: it imports the file and
 // calls into the logger, and never starts a server
-async function probe(code, env = {}) {
-  const clean = { ...process.env, FACILITATOR_TEST_PORT: String(port) };
+async function probe(code: string, env = {}) {
+  const clean: NodeJS.ProcessEnv = { ...process.env, FACILITATOR_TEST_PORT: String(port) };
   delete clean.FACILITATOR_LOG_LEVEL;
   delete clean.FACILITATOR_LOG_DIR;
   return execFileAsync("python3", ["-c", code], {
@@ -59,7 +59,7 @@ async function probe(code, env = {}) {
 // cannot hand a child a terminal, so the run makes its own: python forks behind
 // one, the child does the work with its output going into it, and the parent
 // reads what came out and passes it on down its own plain pipe.
-async function ttyProbe(code, env = {}) {
+async function ttyProbe(code: string, env = {}) {
   const { stdout } = await probe([
     "import os, pty, sys",
     "pid, fd = pty.fork()",
@@ -81,18 +81,18 @@ async function ttyProbe(code, env = {}) {
   return stdout.replace(/\r/g, "");   // a terminal ends its lines with both
 }
 
-async function freshLogDir(name) {
+async function freshLogDir(name: string) {
   const dir = path.join(outer, name);
   await rm(dir, { recursive: true, force: true });
   return dir;
 }
 
-async function linesIn(dir, file = `server-${today()}.log`) {
+async function linesIn(dir: string, file = `server-${today()}.log`) {
   const text = await readFile(path.join(dir, file), "utf8");
   return text.split("\n").filter(line => line !== "");
 }
 
-async function eventsIn(dir, file) {
+async function eventsIn(dir: string, file?: string) {
   return (await linesIn(dir, file)).map(line => JSON.parse(line));
 }
 
@@ -372,7 +372,7 @@ test("a roll leaves thirty files and deletes the rest, oldest first", async () =
 const SAID = "quokka-vestibule-1198";
 const ANSWERED = "marzipan-hydrofoil-4471";
 
-async function startBoard(dir, logs, extra = {}) {
+async function startBoard(dir: string, logs: string, extra = {}) {
   const chosen = await freePort();
   const child = spawn("python3", [path.join(dir, "server.py")], {
     cwd: dir,
@@ -396,7 +396,7 @@ async function startBoard(dir, logs, extra = {}) {
   throw new Error(`fixture server did not start:\n${output}`);
 }
 
-async function stopBoard(board) {
+async function stopBoard(board: LoggingCoreBoard | undefined) {
   if (board && board.child.exitCode === null) {
     board.child.kill("SIGTERM");
     await once(board.child, "exit");
@@ -415,10 +415,10 @@ test("no message text and no path ever reaches a log line; the transcript keeps 
     items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
   }));
 
-  let board;
+  let board: LoggingCoreBoard | undefined;
   try {
     board = await startBoard(app, logs);
-    const post = (route, body) => fetch(board.origin + route, { method: "POST", body })
+    const post = (route: string, body?: string) => fetch(board!.origin + route, { method: "POST", body })
       .then(async response => ({ status: response.status, body: await response.json() }));
     const transcriptPath = path.join(dataOf(app), "transcript.jsonl");
     const before = (await readFile(transcriptPath, "utf8")).split("\n").filter(Boolean).length;
@@ -486,7 +486,7 @@ test("no message text and no path ever reaches a log line; the transcript keeps 
 // INFO the polls alone would be 22 MB a day of nothing going wrong. Switched
 // on, they are what says which request was slow and where a hand-off went.
 
-async function boardFolder(name, level) {
+async function boardFolder(name: string, level?: string) {
   const wrapper = path.join(outer, name);
   const app = path.join(wrapper, "app");
   const logs = path.join(wrapper, "logs");
@@ -506,7 +506,7 @@ async function boardFolder(name, level) {
   return { app, logs, level };
 }
 
-async function boardEvents(logs) {
+async function boardEvents(logs: string) {
   const out = [];
   for (const name of (await readdir(logs)).sort()) {
     for (const line of (await readFile(path.join(logs, name), "utf8")).split("\n")) {
@@ -518,7 +518,7 @@ async function boardEvents(logs) {
 
 test("at the default level a hundred polls write no request line at all", async () => {
   const place = await boardFolder("quiet");
-  let board;
+  let board: LoggingCoreBoard | undefined;
   try {
     board = await startBoard(place.app, place.logs);
     for (let n = 0; n < 100; n++) await (await fetch(board.origin + "/state")).json();
@@ -532,7 +532,7 @@ test("at the default level a hundred polls write no request line at all", async 
 
 test("with debug on, every request writes one line with its status and its milliseconds", async () => {
   const place = await boardFolder("loud");
-  let board;
+  let board: LoggingCoreBoard | undefined;
   try {
     board = await startBoard(place.app, place.logs, { FACILITATOR_LOG_LEVEL: "debug" });
     const before = (await boardEvents(place.logs)).filter(e => e.kind === "request").length;
@@ -560,10 +560,10 @@ test("with debug on, every request writes one line with its status and its milli
 
 test("a claim, its ack and a hand-off nobody confirmed each write one line, and no token", async () => {
   const place = await boardFolder("handoff");
-  let board;
+  let board: LoggingCoreBoard | undefined;
   try {
     board = await startBoard(place.app, place.logs, { FACILITATOR_LOG_LEVEL: "debug" });
-    const post = (route, body) => fetch(board.origin + route, { method: "POST", body })
+    const post = (route: string, body?: string) => fetch(board!.origin + route, { method: "POST", body })
       .then(async response => ({ status: response.status, body: await response.json() }));
 
     assert.equal((await post("/send?box=0", "please answer this")).status, 200);
