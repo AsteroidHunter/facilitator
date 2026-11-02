@@ -4,10 +4,10 @@
 // sandbox with mocked window globals and fake timers, so the event ordering and
 // the freeze rule are checked without any browser. This guards the real source:
 // if the settle is reverted or the freeze bypass is dropped, these fail.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const HTML = fs.readFileSync(path.join(process.env.MAC_PHONE_SOURCE_ROOT || path.join(__dirname, ".."), "index.html"), "utf8");
 
@@ -62,7 +62,7 @@ function buildMachine() {
     ctl.hasHandlers = () => !!capturedResize && !!capturedChange;
   `;
   const factory = new Function("ctl", preamble + "\n" + extractSettleSource() + "\n" + tail);
-  const ctl = {};
+  const ctl = {} as NativeFullscreenControl;
   factory(ctl);
   return ctl;
 }

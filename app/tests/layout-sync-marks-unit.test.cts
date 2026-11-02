@@ -9,21 +9,21 @@
 //     are written.
 //   - a board that already has layoutsync.1 and no visibility marks still runs
 //     both passes as before.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { create } = require("../board-settings.js");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { create }: BoardSettingsModule = require("../board-settings.js");
 
 const HTML = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 
-function line(start) {
+function line(start: string) {
   const at = HTML.indexOf("\n" + start);
   assert.ok(at >= 0, "found: " + start);
   return HTML.slice(at + 1, HTML.indexOf("\n", at + 1));
 }
-function fnSource(signature) {
+function fnSource(signature: string) {
   const start = HTML.indexOf(signature);
   assert.ok(start >= 0, "function not found: " + signature);
   let depth = 0, i = HTML.indexOf("{", start);
@@ -47,31 +47,31 @@ const SOURCE = [
 ].join("\n");
 
 function storage() {
-  const data = new Map();
+  const data = new Map<string, string>();
   return {
     getItem: k => (data.has(k) ? data.get(k) : null),
     setItem: (k, v) => { data.set(k, String(v)); },
     removeItem: k => { data.delete(k); },
     key: i => [...data.keys()][i] ?? null,
     get length() { return data.size; },
-  };
+  } as Storage;
 }
 
 // one page load over the board's values; nothing is sent until the test says
-function load(values) {
-  const calls = [];
+function load(values: Record<string, string>) {
+  const calls: Record<string, string>[] = [];
   const local = storage();
   const store = create({ seed: { rev: 1, values: { ...values } }, local,
-    fetch: async (url, init = {}) => { calls.push(JSON.parse(init.body)); return { ok: true, json: async () => ({}) }; },
+    fetch: async (url, init = {}) => { calls.push(JSON.parse(init.body as string)); return { ok: true, json: async () => ({}) } as Response; },
     now: () => 1000, later: () => {} });
-  const sandbox = { settingsStore: store, localStorage: local, document: { querySelectorAll: () => [] } };
+  const sandbox: import("node:vm").Context = { settingsStore: store, localStorage: local, document: { querySelectorAll: () => [] } };
   vm.createContext(sandbox);
   vm.runInContext("let dragEnabled = true, validActiveOwnerIds = new Set();\n" + SOURCE, sandbox);
   return { sandbox, store, calls };
 }
-function settings(store) {
-  const out = {};
-  for (let i = 0; i < store.length; i++) out[store.key(i)] = store.getItem(store.key(i));
+function settings(store: BoardSettingsStore) {
+  const out: Record<string, string | null> = {};
+  for (let i = 0; i < store.length; i++) out[store.key(i)!] = store.getItem(store.key(i)!);
   return out;
 }
 

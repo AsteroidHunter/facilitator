@@ -6,15 +6,15 @@
 // Wiki switch, an old folder listing after navigation, a click on a stale row
 // while a newer listing is pending, a delayed text open arriving after a newer
 // open, and a stale image error firing after the view moved on. No browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const HTML = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 
 // a named function's source by brace matching, so a nested block cannot cut it
-function grab(name) {
+function grab(name: string) {
   const re = new RegExp("(?:async\\s+)?function\\s+" + name + "\\s*\\(");
   const start = HTML.search(re);
   assert.ok(start >= 0, "function not found: " + name);
@@ -104,12 +104,12 @@ function build() {
     ctl.state = () => ({ fileNavGen, fileNavData, fileNavOpen, fileNavShown });
   `;
   const factory = new Function("ctl", preamble + "\n" + REAL + "\n" + tail);
-  const ctl = {};
+  const ctl = {} as FileNavRaceControl;
   factory(ctl);
   return ctl;
 }
 
-function listing(kind, root, dir, entries) {
+function listing(kind: string, root: string, dir: string, entries: object[]) {
   return { roots: [{ root: "i", kind: "internal", exists: true },
                     { root: "w", kind: "wiki", exists: true }],
            kind, root, dir, exists: true, entries: entries || [] };

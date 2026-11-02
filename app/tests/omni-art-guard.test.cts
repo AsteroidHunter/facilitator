@@ -3,22 +3,22 @@
 // Run under node with DOM stubs, no browser: the stub document keeps the
 // listeners watchPictures puts on it so an error, a load and a wake can be sent
 // by hand, and the timers are held so the retries can be fired one by one.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const vm: typeof import("node:vm") = require("node:vm");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const noop = () => {};
 
 function build(){
-  const timers = [];
-  const heard = { document: {}, window: {} };
-  const listen = side => (type, fn) => { (heard[side][type] = heard[side][type] || []).push(fn); };
-  const el = tag => {
+  const timers: { fn: () => void; ms: number }[] = [];
+  const heard: Record<string, Record<string, Function[]>> = { document: {}, window: {} };
+  const listen: (side: string) => (type: string, fn: Function) => void = side => (type, fn) => { (heard[side][type] = heard[side][type] || []).push(fn); };
+  const el: (tag?: string) => OmniArtNode = tag => {
     const node = { tagName: String(tag || "div").toUpperCase(), style: {}, className: "", children: [],
-      textContent: "", dataset: {}, parentNode: null, attributes: {}, isConnected: true, inWords: false };
+      textContent: "", dataset: {}, parentNode: null, attributes: {}, isConnected: true, inWords: false } as unknown as OmniArtNode;
     const names = () => node.className.split(/\s+/).filter(Boolean);
     node.classList = {
       add: (...added) => { node.className = [...new Set([...names(), ...added])].join(" "); },
@@ -34,7 +34,7 @@ function build(){
     node.appendChild = child => { child.parentNode = node; node.children.push(child); return child; };
     node.insertBefore = (child, before) => {
       child.parentNode = node;
-      const index = node.children.indexOf(before);
+      const index = node.children.indexOf(before as OmniArtNode);
       if (index < 0) node.children.push(child); else node.children.splice(index, 0, child);
       return child;
     };
@@ -59,27 +59,27 @@ function build(){
     node.querySelectorAll = () => [];
     return node;
   };
-  const sandbox = {
+  const sandbox: import("node:vm").Context = {
     document: { createElement: el, getElementById: () => null, querySelector: () => null,
       querySelectorAll: () => [], addEventListener: listen("document"), hidden: false, body: el() },
     setInterval: noop, clearInterval: noop, clearTimeout: noop,
-    setTimeout: (fn, ms) => { timers.push({ fn, ms }); },
+    setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); },
     requestAnimationFrame: noop, console, localStorage: { getItem: () => null, setItem: noop },
     navigator: {}, location: {}, addEventListener: listen("window"),
   };
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8"), sandbox);
-  const send = (side, type, event = {}) => { for (const fn of heard[side][type] || []) fn(event); };
+  const send = (side: string, type: string, event = {}) => { for (const fn of heard[side][type] || []) fn(event); };
   // the elements of a page: a ticket row's art, an Omni card's art, a picture in a reply
-  const art = title => {
+  const art: (title: string) => OmniArtNode = title => {
     const row = el("div"), inner = el("div");
     sandbox.appendOmniRowArt(row, inner, { title });
     return inner.children[0];
   };
-  const reply = src => { const image = el("img"); image.className = "shot"; image.inWords = true; image.src = src; return image; };
-  const fail = image => send("document", "error", { target: image });
-  const arrive = image => send("document", "load", { target: image });
+  const reply: (src: string) => OmniArtNode = src => { const image = el("img"); image.className = "shot"; image.inWords = true; image.src = src; return image; };
+  const fail: (image: OmniArtNode) => void = image => send("document", "error", { target: image });
+  const arrive: (image: OmniArtNode) => void = image => send("document", "load", { target: image });
   const wake = () => send("document", "visibilitychange");
   return { sandbox, el, timers, send, art, reply, fail, arrive, wake };
 }
@@ -118,7 +118,7 @@ test("a picture in a reply stays where it is in the words, and is asked for agai
   ctx.fail(image);
   assert.equal(image.style.display, undefined, "never moved out of the text");
   assert.deepEqual(ctx.timers.map(timer => timer.ms), [3000]);
-  ctx.timers.shift().fn();
+  ctx.timers.shift()!.fn();
   assert.equal(image.sets, once + 1, "asked for again");
   assert.equal(image.src, "/uploads/1-a.png", "the same address");
   ctx.arrive(image);
@@ -128,7 +128,7 @@ test("a picture in a reply stays where it is in the words, and is asked for agai
 test("a picture is asked for three times, later each time, and then left", () => {
   const ctx = watched();
   const image = ctx.reply("/uploads/1-a.png");
-  const waits = [];
+  const waits: number[] = [];
   for (let n = 0; n < 5; n++){
     ctx.fail(image);
     const next = ctx.timers.shift();
@@ -143,7 +143,7 @@ test("a picture is asked for three times, later each time, and then left", () =>
 test("a load gives the picture its asks back", () => {
   const ctx = watched();
   const image = ctx.reply("/uploads/1-a.png");
-  ctx.fail(image); ctx.timers.shift().fn(); ctx.arrive(image);
+  ctx.fail(image); ctx.timers.shift()!.fn(); ctx.arrive(image);
   ctx.fail(image);
   assert.deepEqual(ctx.timers.map(timer => timer.ms), [3000]);
 });
@@ -176,7 +176,7 @@ test("the app coming back, or the phone coming online, asks again at once, even 
 test("a picture that has loaded is not asked for when the app comes back", () => {
   const ctx = watched();
   const image = ctx.reply("/uploads/1-a.png");
-  ctx.fail(image); ctx.timers.shift().fn(); ctx.arrive(image);
+  ctx.fail(image); ctx.timers.shift()!.fn(); ctx.arrive(image);
   const before = image.sets;
   ctx.wake();
   assert.equal(image.sets, before);
@@ -198,14 +198,14 @@ test("a picture whose row or reply has gone, or that shows its own file by srcse
   ctx.fail(gone);
   gone.remove();
   const goneSets = gone.sets;
-  ctx.timers.shift().fn();
+  ctx.timers.shift()!.fn();
   ctx.wake();
   assert.equal(gone.sets, goneSets);
   const worn = ctx.reply("/uploads/2-b.png");
   worn.setAttribute("srcset", "blob:x 1x");
   const wornSets = worn.sets;
   ctx.fail(worn);
-  ctx.timers.shift().fn();
+  ctx.timers.shift()!.fn();
   assert.equal(worn.sets, wornSets);
 });
 

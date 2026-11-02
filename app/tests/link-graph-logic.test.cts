@@ -5,25 +5,25 @@
 // replay step shows, the colours by lane and by section, the dots' sizes, the
 // timeline's rows and span, the axis's marks, the find box and the times as
 // the sheet writes them.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const context = vm.createContext({});
 vm.runInContext(readFileSync(path.join(ROOT, "graph.js"), "utf8"), context, { filename: "graph.js" });
-const L = context.LinkGraph.logic;
-const ids = set => [...set].sort();
+const L: LinkGraphLogicTest = context.LinkGraph.logic;
+const ids: (set: Iterable<string>) => string[] = set => [...set].sort();
 // what the file builds is built in its own context, with its own Array, so it
 // is compared as plain data
-const plain = v => JSON.parse(JSON.stringify(v));
-const same = (actual, expected, message) => assert.deepEqual(plain(actual), plain(expected), message);
+const plain: (v: unknown) => any = v => JSON.parse(JSON.stringify(v));
+const same = (actual: unknown, expected: unknown, message?: string) => assert.deepEqual(plain(actual), plain(expected), message);
 
 const DAY = 86400;
 const T0 = Date.UTC(2026, 8, 14, 15, 0) / 1000;   // Mon Sep 14 2026, 15:00 UTC
-const card = (id, owner, section, made, changed, extra = {}) =>
+const card = (id: string, owner: string, section: string, made: number | null, changed: number | null, extra = {}) =>
   ({ id, title: "Card " + id, owner, section, made, changed, branch: null, status: null, ...extra });
 // a plan made on day 0, its phase one on day 3 and results on day 9 in another
 // lane, a side idea, and a card in a third lane the board names nowhere
@@ -62,7 +62,7 @@ test("the model counts each card's links both ways and keeps each link once, old
   same(M.nodes.map(n => n.id), ["m1", "m2", "m3", "m4", "m5"]);
   same(M.edges.map(e => [e.from, e.to, e.step]),
     [["m2", "m1", 1], ["m4", "m1", 2], ["m3", "m2", 3], ["m1", "m2", 4], ["m5", "m3", 5]]);
-  const n = id => M.byId.get(id);
+  const n: (id: string) => GraphNode = id => M.byId.get(id)!;
   same([n("m1").out, n("m1").in, n("m1").degree], [1, 2, 3]);
   same([n("m2").out, n("m2").in, n("m2").degree], [1, 2, 3]);
   same([n("m5").out, n("m5").in], [1, 0]);
@@ -76,7 +76,7 @@ test("the model counts each card's links both ways and keeps each link once, old
 });
 
 test("a link with no good time is drawn at the later of its cards' made times, or nowhere", () => {
-  const broken = M.edges.find(e => e.from === "m5");
+  const broken = M.edges.find(e => e.from === "m5")!;
   assert.equal(broken.ts, null);
   assert.equal(broken.at, T0 + 9 * DAY, "m3's made time, since m5 has none");
   const bare = L.model({ cards: [card("a", "x", "doing", null, null), card("b", "x", "doing", null, null)],
@@ -91,9 +91,9 @@ test("a link with no good time is drawn at the later of its cards' made times, o
 test("the lanes follow the board's tab order, then the lanes it does not name, each with its own colour", () => {
   same(M.lanes.map(l => [l.id, l.name]), [["parasail", "Parasail"], ["facilitator", "facilitator"], ["zebra", "zebra"]]);
   same(M.lanes.map(l => l.colour), L.LANE_COLOURS.slice(0, 3));
-  assert.equal(L.colourOf(M.byId.get("m3"), "lane", M), L.LANE_COLOURS[0]);
-  assert.equal(L.colourOf(M.byId.get("m2"), "section", M), L.SECTION_COLOURS.doing);
-  assert.equal(L.colourOf(M.byId.get("m1"), "section", M), L.SECTION_COLOURS.done);
+  assert.equal(L.colourOf(M.byId.get("m3")!, "lane", M), L.LANE_COLOURS[0]);
+  assert.equal(L.colourOf(M.byId.get("m2")!, "section", M), L.SECTION_COLOURS.doing);
+  assert.equal(L.colourOf(M.byId.get("m1")!, "section", M), L.SECTION_COLOURS.done);
 });
 
 test("lanes past the palette's end still get colours of their own, and none is purple", () => {
@@ -127,7 +127,7 @@ test("a replay step shows that many links in order, and the cards they touch", (
   const two = L.upTo(M.edges, 2);
   same(two.edges.map(e => e.step), [1, 2]);
   same(ids(two.ids), ["m1", "m2", "m4"]);
-  assert.equal(two.last.step, 2);
+  assert.equal(two.last!.step, 2);
   assert.equal(L.upTo(M.edges, 99).edges.length, 5, "past the end is all of them");
   assert.equal(L.upTo(M.edges, -3).edges.length, 0);
 });
@@ -162,7 +162,7 @@ test("the timeline's rows run oldest made first and its span covers every card a
 
 test("the axis's marks are at least the gap apart and fall on hours, days, Mondays and months", () => {
   const cases = [[T0, T0 + DAY, 1200, "h"], [T0, T0 + 10 * DAY, 1000, "d"], [T0, T0 + 70 * DAY, 1000, "w"],
-    [T0, T0 + 400 * DAY, 900, "m"], [T0, T0 + 3000 * DAY, 600, "y"]];
+    [T0, T0 + 400 * DAY, 900, "m"], [T0, T0 + 3000 * DAY, 600, "y"]] satisfies [number, number, number, string][];
   for (const [a, b, px, unit] of cases){
     const out = L.ticks(a, b, px);
     assert.equal(out.unit, unit, `${(b - a) / DAY} days over ${px}px`);
@@ -185,7 +185,7 @@ test("the axis's marks are at least the gap apart and fall on hours, days, Monda
 });
 
 test("the find box wants every word somewhere in the title, the number or the lane", () => {
-  const n = { id: "m584", title: "Backlinks between cards", owner: "facilitator" };
+  const n = { id: "m584", title: "Backlinks between cards", owner: "facilitator" } as GraphNode;
   assert.equal(L.matches(n, ""), true);
   assert.equal(L.matches(n, "   "), true);
   assert.equal(L.matches(n, "backlinks"), true);

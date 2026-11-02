@@ -2,17 +2,17 @@
 // was on screen. Run the real setTab of the board and of the phone, with the
 // real pickInRow, in a VM; painting is stubbed, no browser. BOARD_RETURN_SOURCE
 // and PHONE_RETURN_SOURCE point a run at an older copy of index.html or m.html.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const logic = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const board = readFileSync(process.env.BOARD_RETURN_SOURCE || path.join(ROOT, "index.html"), "utf8");
 const phone = readFileSync(process.env.PHONE_RETURN_SOURCE || path.join(ROOT, "m.html"), "utf8");
 
-function between(html, start, end) {
+function between(html: string, start: string, end: string) {
   const a = html.indexOf(start), b = html.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, `source block ${start}`);
   return html.slice(a, b);
@@ -25,23 +25,23 @@ const boxes = [
   { id: "b1", owner: "beta" }, { id: "b2", owner: "beta" }, { id: "q", owner: "alpha" },
 ].map(b => ({ replies: 0, ...b }));
 
-function fixture(kind, { selected, lastSel = {}, home = true, owner = "alpha" } = {}) {
-  const store = new Map(), calls = [];
+function fixture(kind: string, { selected, lastSel = {}, home = true, owner = "alpha" }: { selected?: string | null; lastSel?: Record<string, string>; home?: boolean; owner?: string } = {}) {
+  const store = new Map<string, string>(), calls: string[][] = [];
   const context = vm.createContext({
     Date, setTimeout, clearTimeout,
     selectedId: selected, activeOwner: owner, homeOpen: home, lastSel: { ...lastSel },
     lastState: { boxes, projects: [], tabs: { order: ["alpha", "beta"], closed: [] } },
-    localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) },
-    browse(id) { context.selectedId = id; calls.push(["browse", id]); },
+    localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) } satisfies Pick<Storage, "getItem" | "setItem">,
+    browse(id: string) { context.selectedId = id; calls.push(["browse", id]); },
     deselect() { context.selectedId = null; calls.push(["deselect"]); },
     apply() {},
-  });
+  }) as HomeReturnCardContext;
   vm.runInContext(logic, context);
   if (kind === "board") {
     Object.assign(context, {
       LOCKED: null, ownerReady: true, draft: false, projLeft: "",
       validActiveOwnerIds: new Set(["alpha", "beta"]),
-      setHome(on) { context.homeOpen = on; },
+      setHome(on: boolean) { context.homeOpen = on; },
       endDraft() {}, applySavedLayout() {}, panelPoll() {}, chatPoll() {}, fileNavPoll() {},
       boardFadeTake() { return null; }, boardFadeLand() {},
     });

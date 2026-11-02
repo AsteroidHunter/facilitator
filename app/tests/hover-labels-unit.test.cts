@@ -3,17 +3,17 @@
 // outline its pointer is cut from, and the labels themselves, page by page.
 // Browser-free: the pure parts of the file are run as they are, and the pages
 // and sheets are read as text.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
-const L = require(path.join(ROOT, "hover-labels.js"));
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const L: HoverLabelsApi = require(path.join(ROOT, "hover-labels.js"));
 
 const VIEW = { left: 0, top: 0, right: 1512, bottom: 982 };
-const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height } as DOMRectReadOnly);
 
 test("a label is its name, then its key in brackets when it has one", () => {
   assert.deepEqual(L.parse("Home (Cmd + 0)"), { name: "Home", key: "Cmd + 0" });
@@ -123,14 +123,14 @@ test("no control on the Mac pages keeps a browser tooltip, and each keeps its ar
   for (const file of ["card-logic.js", "card-markdown.js", "home-widgets.js"])
     assert.doesNotMatch(read(file), /\.title = "|\stitle="/, `${file} still sets a tooltip`);
   // the folder picker's only titles are the machines' names, which carry text the picker cuts short
-  assert.deepEqual(read("folder-picker.js").match(/\stitle="/g).length, 2);
+  assert.deepEqual(read("folder-picker.js").match(/\stitle="/g)!.length, 2);
   // the phone has no pointer to rest and never loads them
   assert.ok(!read("m.html").includes("hover-labels.js"));
 });
 
 test("the label's look is the glass the mock chose, the same on every page, in Berkeley Mono or the board's mono", () => {
   const sheet = read("card-tokens.css"), page = read("page.html");
-  const block = css => css.slice(css.indexOf(".hl-tip{"), css.indexOf(".hl-tip svg{"));
+  const block: (css: string) => string = css => css.slice(css.indexOf(".hl-tip{"), css.indexOf(".hl-tip svg{"));
   const rules = block(sheet).replace(/\s+/g, " ");
   assert.equal(block(page).replace(/\s+/g, " "), rules, "page.html's copy of the look is not card-tokens.css's");
   assert.match(rules, /font:400 11\.5px\/15px "Berkeley Mono", "TX-02", "IBM Plex Mono", monospace/);

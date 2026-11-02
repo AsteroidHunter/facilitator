@@ -1,35 +1,35 @@
 // Departure selection without a browser; integration is in next-card-after-leaving-doing.test.cjs.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 
 // ---- the rule, on its own ---------------------------------------------------------
-function logicWith(state, selected) {
-  const calls = [];
-  const sandbox = {
+function logicWith(state: object | null, selected: string | null) {
+  const calls: { select?: string; hop?: boolean; deselect?: boolean }[] = [];
+  const sandbox: NextCardSandbox = {
     console, Date, setTimeout, clearTimeout, setInterval, clearInterval,
     document: { createElement: () => ({}), body: {} },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     AbortSignal: { timeout: () => undefined },
-    CardMarkdown: { render: text => String(text || "") },
+    CardMarkdown: { render: text => String(text || "") } satisfies Pick<CardMarkdownApi, "render">,
     fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }),
     els: {}, lastState: state, selectedId: selected, activeOwner: "lane", lastSel: {},
-    select: (id, opts) => calls.push({ select: id, hop: !!(opts && opts.hop) }),
+    select: (id: string, opts?: { hop?: boolean }) => calls.push({ select: id, hop: !!(opts && opts.hop) }),
     deselect: () => calls.push({ deselect: true }),
   };
   vm.createContext(sandbox);
   vm.runInContext(require("node:fs").readFileSync(path.join(ROOT, "card-logic.js"), "utf8"), sandbox, { filename: "card-logic.js" });
   return { sandbox, calls };
 }
-const card = (id, extra) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+const card = (id: string, extra?: object) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
   replies: 1, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, ...extra });
 
 test("the card below takes the screen, else the card above, else nothing", () => {
   const { sandbox } = logicWith(null, null);
-  const next = (id, order) => sandbox.doingNeighbour(id, order);
+  const next = (id: string, order: string[]) => sandbox.doingNeighbour(id, order);
   const list = ["a", "b", "c", "d", "e"];
   assert.equal(next("a", list), "b", "the top card");
   assert.equal(next("c", list), "d", "a middle card");
@@ -40,7 +40,7 @@ test("the card below takes the screen, else the card above, else nothing", () =>
 
 test("the standing boxes are never landed on, and a card outside the list opens the top of it", () => {
   const { sandbox } = logicWith(null, null);
-  const next = (id, order) => sandbox.doingNeighbour(id, order);
+  const next = (id: string, order: string[]) => sandbox.doingNeighbour(id, order);
   assert.equal(next("a", ["a", "0", "c"]), "c", "the box below is passed over");
   assert.equal(next("c", ["a", "0", "c"]), "a", "the box above is passed over");
   assert.equal(next("a", ["a", "0", "t0"]), null, "a list of standing boxes alone");
@@ -75,7 +75,7 @@ test("the waiting group runs oldest turn first and the other groups keep their o
     card("newer", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 60 }),
   ] };
   const { sandbox, calls } = logicWith(state, null);
-  const order = [...sandbox.poolOf(state).map(b => b.id)];
+  const order = [...sandbox.poolOf!(state).map(b => b.id)];
   assert.deepEqual(order, ["newer", "fresh", "early", "tie-a", "tie-b", "ts-only", "late", "bare", "q2", "q1", "w2", "w1", "d2", "d1"]);
   // the jump after a send reads the same measure, so it lands on the top of the group
   const list = sandbox.viewPoolFor(state, "todo");
@@ -91,29 +91,29 @@ test("the hop lands from the list taken at the tap, whatever the page has repain
   const order = sandbox.doingOrder(state);
   assert.deepEqual(order, ["a", "b", "c", "d"]);
   // the card has already been painted out of Doing by the time the hop runs
-  state.boxes.find(b => b.id === "b").parked = true;
-  state.boxes.find(b => b.id === "b").state = "parked";
+  state.boxes.find(b => b.id === "b")!.parked = true;
+  state.boxes.find(b => b.id === "b")!.state = "parked";
   sandbox.selectNextCard("b", order);
   assert.deepEqual(calls, [{ select: "c", hop: true }]);
   // the card below left Doing while the close was on its way: the next one down takes it
   calls.length = 0;
   sandbox.selectedId = "b";
-  state.boxes.find(b => b.id === "c").done = true;
-  state.boxes.find(b => b.id === "c").state = "done";
+  state.boxes.find(b => b.id === "c")!.done = true;
+  state.boxes.find(b => b.id === "c")!.state = "done";
   sandbox.selectNextCard("b", order);
   assert.deepEqual(calls, [{ select: "d", hop: true }]);
   // nothing below is left: the card above
   calls.length = 0;
   sandbox.selectedId = "b";
-  state.boxes.find(b => b.id === "d").parked = true;
-  state.boxes.find(b => b.id === "d").state = "parked";
+  state.boxes.find(b => b.id === "d")!.parked = true;
+  state.boxes.find(b => b.id === "d")!.state = "parked";
   sandbox.selectNextCard("b", order);
   assert.deepEqual(calls, [{ select: "a", hop: true }]);
   // Doing is empty: the next section opens, skipping the moved card
   calls.length = 0;
   sandbox.selectedId = "b";
-  state.boxes.find(b => b.id === "a").done = true;
-  state.boxes.find(b => b.id === "a").state = "done";
+  state.boxes.find(b => b.id === "a")!.done = true;
+  state.boxes.find(b => b.id === "a")!.state = "done";
   sandbox.selectNextCard("b", order);
   assert.deepEqual(calls, [{ select: "d", hop: true }]);
   assert.equal(sandbox.curView(), "deferred");

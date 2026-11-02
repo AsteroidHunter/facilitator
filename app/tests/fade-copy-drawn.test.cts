@@ -6,16 +6,16 @@
 // The phone copies one card with no cards left out, which is the old whole
 // copy. The real stillCopy and boardFadeTake run in a VM over a small
 // stand-in DOM; no browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const html = readFileSync(path.join(root, "index.html"), "utf8");
 const phone = readFileSync(path.join(root, "m.html"), "utf8");
 const logic = readFileSync(path.join(root, "card-logic.js"), "utf8");
-function slice(text, start, end) {
+function slice(text: string, start: string, end: string) {
   const a = text.indexOf(start), b = text.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return text.slice(a, b);
@@ -25,22 +25,24 @@ function slice(text, start, end) {
 // elements and text nodes with children, attributes, classes, a deep or bare
 // copy, a query for every element under one in page order, and scroll
 // positions whose every read is counted per element
-const counts = { clones: new Map(), scrollReads: new Map() };
-function bump(map, node) { map.set(node, (map.get(node) || 0) + 1); }
+const counts = { clones: new Map<Node, number>(), scrollReads: new Map<Node, number>() };
+function bump(map: Map<Node, number>, node: Node) { map.set(node, (map.get(node) || 0) + 1); }
 class Node {
+  declare parentNode: Node | null;
+  declare childNodes: any[];
   constructor() { this.parentNode = null; this.childNodes = []; }
   get firstChild() { return this.childNodes[0] || null; }
   get nextSibling() {
     const p = this.parentNode;
     return p ? p.childNodes[p.childNodes.indexOf(this) + 1] || null : null;
   }
-  appendChild(child) {
+  appendChild(child: Node) {
     if (child.parentNode) child.parentNode.childNodes.splice(child.parentNode.childNodes.indexOf(child), 1);
     child.parentNode = this;
     this.childNodes.push(child);
     return child;
   }
-  replaceWith(other) {
+  replaceWith(other: Node) {
     const p = this.parentNode;
     if (!p) return;
     p.childNodes[p.childNodes.indexOf(this)] = other;
@@ -49,11 +51,23 @@ class Node {
   }
 }
 class Text extends Node {
-  constructor(text) { super(); this.nodeType = 3; this.textContent = text; }
+  declare nodeType: number;
+  declare textContent: string;
+  constructor(text: string) { super(); this.nodeType = 3; this.textContent = text; }
   cloneNode() { return new Text(this.textContent); }
 }
 class Element extends Node {
-  constructor(tag, attrs = {}) {
+  declare nodeType: number;
+  declare tagName: string;
+  declare attrs: Record<string, string>;
+  declare style: { cssText: string };
+  declare value: string;
+  declare checked: boolean;
+  declare inert: boolean;
+  declare _top: number;
+  declare _left: number;
+  declare classList: { contains(c: string): boolean; add(c: string): void };
+  constructor(tag: string, attrs: Record<string, string> = {}) {
     super();
     this.nodeType = 1;
     this.tagName = tag.toUpperCase();
@@ -70,40 +84,40 @@ class Element extends Node {
     };
   }
   get className() { return this.attrs.class || ""; }
-  set className(v) { this.attrs.class = v; }
+  set className(v: string) { this.attrs.class = v; }
   get id() { return this.attrs.id || ""; }
   get scrollTop() { bump(counts.scrollReads, this); return this._top; }
-  set scrollTop(v) { this._top = v; }
+  set scrollTop(v: number) { this._top = v; }
   get scrollLeft() { bump(counts.scrollReads, this); return this._left; }
-  set scrollLeft(v) { this._left = v; }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
-  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
-  removeAttribute(k) { delete this.attrs[k]; }
-  cloneNode(deep) {
+  set scrollLeft(v: number) { this._left = v; }
+  setAttribute(k: string, v: unknown) { this.attrs[k] = String(v); }
+  getAttribute(k: string) { return k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k: string) { delete this.attrs[k]; }
+  cloneNode(deep: boolean) {
     bump(counts.clones, this);
     const b = new Element(this.tagName, this.attrs);
     b.style.cssText = this.style.cssText;
     if (deep) for (const c of this.childNodes) b.appendChild(c.cloneNode(true));
     return b;
   }
-  querySelectorAll(sel) {
+  querySelectorAll(sel: string) {
     assert.equal(sel, "*");
-    const out = [];
-    const walk = n => { for (const c of n.childNodes) if (c.nodeType === 1) { out.push(c); walk(c); } };
+    const out: Element[] = [];
+    const walk: (n: Node) => void = n => { for (const c of n.childNodes) if (c.nodeType === 1) { out.push(c); walk(c); } };
     walk(this);
     return out;
   }
 }
-function el(tag, attrs, ...kids) {
+function el(tag: string, attrs?: Record<string, string>, ...kids: (string | Node)[]) {
   const e = new Element(tag, attrs || {});
   for (const k of kids) e.appendChild(typeof k === "string" ? new Text(k) : k);
   return e;
 }
-function all(node) { return [node, ...node.querySelectorAll("*")]; }
-function ids(node) { return all(node).map(e => e.id).filter(Boolean); }
+function all(node: Element) { return [node, ...node.querySelectorAll("*")]; }
+function ids(node: Element) { return all(node).map(e => e.id).filter(Boolean); }
 
-function loadStillCopy() {
-  const context = vm.createContext({ document: { createElement: tag => new Element(tag) } });
+function loadStillCopy(): (el: Element, opts?: { leave?: Element[]; noIds?: boolean }) => { copy: Element; settle(): void } {
+  const context = vm.createContext({ document: { createElement: tag => new Element(tag) } satisfies { createElement(tag: string): Element } });
   vm.runInContext(slice(logic, "function stillCopy(", "\n// ---- the page turn"), context);
   return context.stillCopy;
 }
@@ -112,11 +126,11 @@ function loadStillCopy() {
 // cards of every project in #sections, one of them on show (.sel) with a
 // scrolled answer and words typed in its box
 function board() {
-  const card = (id, sel) => el("article", { id: "box-" + id, class: "box" + (sel ? " sel" : "") },
+  const card = (id: string, sel?: boolean) => el("article", { id: "box-" + id, class: "box" + (sel ? " sel" : "") },
     el("div", { class: "topbar" }, "title " + id),
     el("div", { class: "replyview", id: "rv-" + id }, el("div", { class: "reply" }, "answer " + id)),
     el("textarea", { class: "ta" }));
-  const cards = { a1: card("a1"), a2: card("a2"), b1: card("b1", true), b2: card("b2"), c1: card("c1") };
+  const cards: Record<string, Element> = { a1: card("a1"), a2: card("a2"), b1: card("b1", true), b2: card("b2"), c1: card("c1") };
   const stage = el("div", { id: "stage" },
     el("div", { id: "leftcol" }, el("div", { id: "clockbox" }, "12:00")),
     el("div", { id: "tickets" }, el("div", { id: "tiklist" }, el("div", { class: "trow" }, "row"))),
@@ -202,19 +216,19 @@ test("an element outside the copied one, or a hidden card the page no longer hol
 
 test("the board hands stillCopy every card but the one on show", () => {
   const take = slice(html, "function boardFadeTake(){", "\n// the new project is drawn");
-  const box = sel => ({ classList: { contains: c => c === "sel" && sel } });
+  const box: (sel: boolean) => { classList: { contains(c: string): boolean } } = sel => ({ classList: { contains: c => c === "sel" && sel } });
   const els = { a1: { box: box(false) }, b1: { box: box(true) }, b2: { box: box(false) } };
-  const calls = [];
+  const calls: [object, { leave: object[] }][] = [];
   const stage = { id: "stage" };
   const context = vm.createContext({
     FOCUS: true, homeOpen: false, draft: false, activeOwner: "beta", els,
     matchMedia: () => ({ matches: false }),
     document: {
       hidden: false,
-      body: { classList: { contains: c => c === "layout-ready" } },
+      body: { classList: { contains: c => c === "layout-ready" } satisfies Pick<DOMTokenList, "contains"> },
       getElementById: id => (id === "stage" ? stage : null),
-    },
-    stillCopy: (el, opts) => { calls.push([el, opts]); return { copy: { classList: { add() {} } }, settle() {} }; },
+    } satisfies { hidden: boolean; body: object; getElementById(id: string): object | null },
+    stillCopy: (el: object, opts: { leave: object[] }) => { calls.push([el, opts]); return { copy: { classList: { add() {} } }, settle() {} }; },
   });
   vm.runInContext(take, context);
   const fade = context.boardFadeTake();

@@ -4,23 +4,23 @@
 // change of source writes one info line with the reason. The Codex here is a
 // small fake on a PATH of its own, so no real codex is started, and HOME points
 // into the fixture, so no real log is read. Every number is invented.
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { installCodex, codexReply, windowOf, logLine, py, serve } = require("./limits-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { installCodex, codexReply, windowOf, logLine, py, serve }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;      // the year 2100
 const DAY = 86400;
-const lit = value => `json.loads(${JSON.stringify(JSON.stringify(value))})`;
-const folders = [];
+const lit: (value: unknown) => string = value => `json.loads(${JSON.stringify(JSON.stringify(value))})`;
+const folders: string[] = [];
 const scratch = () => {
   const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-limits-live-")));
   folders.push(d);
   return d;
 };
-const boards = [];
+const boards: Awaited<ReturnType<typeof serve>>[] = [];
 
 after(async () => {
   for (const b of boards) await b.remove();
@@ -28,7 +28,7 @@ after(async () => {
 });
 
 // the weekly window alone, as Codex has been sending it
-const weekly = used => codexReply({ five: null, week: windowOf(used, 10080, FUTURE) });
+const weekly: (used: number) => ReturnType<typeof codexReply> = used => codexReply({ five: null, week: windowOf(used, 10080, FUTURE) });
 // the newest log record: 55% from two days before the clock below
 const NOW = 1791482486;
 const OLD = NOW - 2 * DAY;
@@ -37,7 +37,7 @@ const record = { at: OLD, primary: { used_percent: 55, window_minutes: 10080, re
 // a run of asks on a fake clock: each step sets a mode of the fake codex ("" for
 // none installed), moves the clock past the five minutes, asks, waits for any
 // renewal, and reports what the page would be told and what was noted
-function run(dir, steps, { logged = record } = {}) {
+function run(dir: string, steps: string[], { logged = record } = {}): LimitsKeepsLiveRun {
   return py(`import json, limits, os
 bin = ${lit(path.join(dir, "bin"))}
 clock = [float(${NOW})]
@@ -168,10 +168,10 @@ test("the board writes one info line for each switch, with no path, number or na
   fs.mkdirSync(sessions, { recursive: true });
   fs.writeFileSync(path.join(sessions, "rollout-c.jsonl"),
     logLine("2026-10-06T18:01:26.791Z", "codex", [55, 10080, FUTURE], null) + "\n");
-  b.codex.setReply(weekly(0));
+  b.codex!.setReply(weekly(0));
   await b.start();
   const sources = () => b.logLines().map(l => JSON.parse(l)).filter(l => l.kind === "limitsource");
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
   const settled = async () => {
     let a = await b.limits();
     for (let k = 0; k < 40 && a.refreshing; k++) { await wait(150); a = await b.limits(); }
@@ -185,12 +185,12 @@ test("the board writes one info line for each switch, with no path, number or na
   await wait(1200);
   await settled();                                   // codex still failing: a log that stands
   assert.equal(sources().length, 1);
-  b.codex.setMode("ok");
+  b.codex!.setMode("ok");
   await wait(1200);
   const live = await settled();
   assert.equal(live.codex.weekly.used, 0);
   assert.ok(live.now - live.fetched < 60);
-  b.codex.setMode("error");
+  b.codex!.setMode("error");
   await wait(1200);
   const kept = await settled();
   await wait(1200);

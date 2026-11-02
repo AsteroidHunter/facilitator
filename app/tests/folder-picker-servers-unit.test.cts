@@ -4,13 +4,13 @@
 // names that machine; a new folder is made there; the listings kept for this
 // Mac are not used for the server's columns; an offline server is not asked;
 // and a server that cannot be listed leaves the picker where it was.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const path = require("node:path");
-const FP = require(path.join(path.resolve(__dirname, ".."), "folder-picker.js"));
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const path: typeof import("node:path") = require("node:path");
+const FP: FolderPickerTestApi = require(path.join(path.resolve(__dirname, ".."), "folder-picker.js"));
 
 const MAC = "/Users/robin", LAB = "/home/robin";
-const TREES = {
+const TREES: Record<string, Record<string, string[]>> = {
   this: { [MAC]: ["notes"], [MAC + "/notes"]: [] },
   lab: { [LAB]: ["jobs", "notes"], [LAB + "/jobs"]: ["nightly"], [LAB + "/jobs/nightly"]: [], [LAB + "/notes"]: [] },
 };
@@ -24,8 +24,8 @@ const MACHINES = [
 ];
 
 function server({ labDown = false } = {}){
-  const asked = [];
-  const listing = (machine, p) => {
+  const asked: string[] = [];
+  const listing = (machine: string, p: string) => {
     const top = machine === "lab" ? LAB : MAC;
     const rel = p === top ? [] : p.slice(top.length + 1).split("/");
     const trail = [{ name: "robin", path: top }];
@@ -34,7 +34,7 @@ function server({ labDown = false } = {}){
       top, parent: p === top ? null : p.slice(0, p.lastIndexOf("/")), trail, more: 0, unreadable: false,
       dirs: TREES[machine][p].slice().sort().map(n => ({ name: n, path: p + "/" + n, modified: 0, items: TREES[machine][p + "/" + n].length })) };
   };
-  async function ask(url, init){
+  async function ask(url: string, init?: RequestInit){
     asked.push((init && init.method === "POST" ? "POST " : "") + url);
     const u = new URL(url, "http://board");
     const machine = u.searchParams.get("machine") || "this";
@@ -46,7 +46,7 @@ function server({ labDown = false } = {}){
       return { ok: true, status: 200, json: listing(machine, p) };
     }
     if (u.pathname === "/mkdir"){
-      const p = u.searchParams.get("path"), n = u.searchParams.get("name");
+      const p = u.searchParams.get("path")!, n = u.searchParams.get("name")!;
       TREES[machine][p].push(n); TREES[machine][p + "/" + n] = [];
       return { ok: true, status: 200, json: { ok: true, name: n, path: p + "/" + n } };
     }
@@ -54,14 +54,14 @@ function server({ labDown = false } = {}){
   }
   return { ask, asked };
 }
-const store = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
-async function picker(opts = {}, over = {}){
+const store = (): FolderPickerTestStore => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
+async function picker(opts: FolderPickerOptions = {}, over: { labDown?: boolean } = {}){
   const s = server(over);
   const p = new FP.Picker(opts, { ask: s.ask, store: store(), now: () => 0 });
   await p.start();
   return { p, s };
 }
-const names = p => p.rows().map(r => r.name);
+const names: (p: FolderPickerTestPicker) => string[] = p => p.rows().map(r => r.name);
 
 test("a server under Machines opens at its home, listed there", async () => {
   const { p, s } = await picker();
@@ -69,7 +69,7 @@ test("a server under Machines opens at its home, listed there", async () => {
   await p.choosePlace("lab");
   assert.equal(p.machineId, "lab");
   assert.equal(p.place, "lab");
-  assert.equal(p.at.path, LAB);
+  assert.equal(p.at!.path, LAB);
   assert.deepEqual(names(p), ["jobs", "notes"]);
   assert.equal(s.asked.at(-1), "/dirs?path=%2Fhome%2Frobin&machine=lab");
   await p.go(LAB + "/jobs");
@@ -77,7 +77,7 @@ test("a server under Machines opens at its home, listed there", async () => {
   // and back to this Mac
   await p.choosePlace("this");
   assert.equal(p.machineId, "this");
-  assert.equal(p.at.path, MAC);
+  assert.equal(p.at!.path, MAC);
   assert.equal(s.asked.at(-1), "/dirs?path=%2FUsers%2Frobin");
 });
 
@@ -124,6 +124,6 @@ test("a server that cannot be listed leaves the picker on this Mac and says why"
   await p.go(MAC + "/notes");
   assert.equal(await p.choosePlace("lab"), false);
   assert.equal(p.machineId, "this");
-  assert.equal(p.at.path, MAC + "/notes");
+  assert.equal(p.at!.path, MAC + "/notes");
   assert.equal(p.note, "Lab is not connected");
 });

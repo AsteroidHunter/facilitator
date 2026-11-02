@@ -4,21 +4,21 @@
 // number is invented. The Codex here is a small fake on a PATH of its own, so
 // no real codex is started, and HOME points into the fixture, so no real log is
 // read.
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { ROOT, installCodex, codexReply, windowOf, logLine, py, serve } = require("./limits-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { ROOT, installCodex, codexReply, windowOf, logLine, py, serve }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;      // the year 2100
 const PAST = 1000000000;        // the year 2001
-const lit = value => `json.loads(${JSON.stringify(JSON.stringify(value))})`;
+const lit: (value: unknown) => string = value => `json.loads(${JSON.stringify(JSON.stringify(value))})`;
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-limits-unit-")));
-const folders = [];
+const folders: string[] = [];
 const scratch = () => { const d = tmp(); folders.push(d); return d; };
-const boards = [];
-const board = async options => { const b = await serve(options); boards.push(b); return b; };
+const boards: Awaited<ReturnType<typeof serve>>[] = [];
+const board: (options?: Parameters<typeof serve>[0]) => ReturnType<typeof serve> = async options => { const b = await serve(options); boards.push(b); return b; };
 
 after(async () => {
   for (const b of boards) await b.remove();
@@ -97,7 +97,7 @@ print(json.dumps([limits.settle(w, 1000.0) for w in ${lit(windows)}]))`);
 
 test("the status line's file gives the two windows it holds and nothing it does not", () => {
   const dir = scratch();
-  const file = name => path.join(dir, name);
+  const file: (name: string) => string = name => path.join(dir, name);
   fs.writeFileSync(file("both.json"), JSON.stringify({
     five_hour: { used_percentage: 23.5, resets_at: 111 }, seven_day: { used_percentage: 41, resets_at: 222 },
     model: { id: "m" }, session_id: "abc" }));
@@ -145,7 +145,7 @@ def run(c):
     box = limits.Limits(f, logged, path=${lit(bare)}, clock=lambda: 1000.0)
     return {"shown": box.read(), "source": box.source}
 print(json.dumps([run(c) for c in ${lit(cases)}]))`);
-  const win = (used, resets = FUTURE) => ({ used, resets });
+  const win = (used: number, resets = FUTURE) => ({ used, resets });
   assert.deepEqual(got, [
     { shown: {}, source: "none" },
     { shown: { claude: { five_hour: win(12), weekly: win(34) } }, source: "none" },
@@ -185,7 +185,7 @@ for t in (1000, 1100, 1299, 1300, 1301, 1599, 1600):
     seen.append(box.read())
     box.idle()
 print(json.dumps(seen))`);
-  const ok = run();
+  const ok: { codex: { five_hour: { used: number } } }[] = run();
   assert.equal(codex.starts(), 3, "at 1000, 1300 and 1600 seconds");
   assert.ok(ok.every(r => r.codex.five_hour.used === 32));
   codex.reset();
@@ -200,7 +200,7 @@ test("a reading kept is answered at once, and a stale one is renewed behind the 
   const bin = path.join(dir, "bin");
   const codex = installCodex(bin);
   const later = codexReply({ five: windowOf(50, 300, FUTURE), week: windowOf(80, 10080, FUTURE) });
-  const got = py(`import json, limits
+  const got: { label: string; five: number | null; fetched: number; now: number; refreshing: boolean }[] = py(`import json, limits
 clock = [1000.0]
 box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: None, path=${lit(bin)}, clock=lambda: clock[0])
 log = []
@@ -243,7 +243,7 @@ test("a renewal that is slow leaves every request answered at once", () => {
   const dir = scratch();
   const bin = path.join(dir, "bin");
   const codex = installCodex(bin);
-  const got = py(`import json, limits, time
+  const got: { seconds: number[]; flags: boolean[]; after: boolean } = py(`import json, limits, time
 clock = [1000.0]
 box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: None, path=${lit(bin)}, clock=lambda: clock[0])
 box.read()
@@ -318,7 +318,7 @@ test("the status line's file is kept out of git", () => {
 });
 
 // ---- GET /limits ------------------------------------------------------------------------
-const numbers = (value, where = "answer") => {
+const numbers = (value: any, where = "answer") => {
   if (value === null) return;
   if (typeof value === "number") { assert.ok(Number.isFinite(value), where); return; }
   assert.equal(typeof value, "object", `${where} holds only numbers`);
@@ -327,7 +327,7 @@ const numbers = (value, where = "answer") => {
 
 // the rows alone: the answer also says when the reading was taken, by the server's
 // clock, and whether it is being renewed, which the tests of those keys read whole
-const rows = async b => {
+const rows: (b: Awaited<ReturnType<typeof serve>>) => Promise<object> = async b => {
   const { fetched, now, refreshing, ...rest } = await b.limits();
   return rest;
 };
@@ -351,11 +351,11 @@ test("Codex's rows come from the app server, once in five minutes, and carry onl
   const b = await (await board({ codex: {} })).start();
   const first = await rows(b);
   assert.deepEqual(first, { codex: { five_hour: { used: 32, resets: FUTURE }, weekly: { used: 61, resets: FUTURE } } });
-  b.codex.setReply(codexReply({ five: windowOf(50, 300, FUTURE), week: windowOf(80, 10080, FUTURE) }));
+  b.codex!.setReply(codexReply({ five: windowOf(50, 300, FUTURE), week: windowOf(80, 10080, FUTURE) }));
   assert.deepEqual(await rows(b), first, "the next requests are answered from the reading kept");
   assert.deepEqual(await rows(b), first);
-  assert.equal(b.codex.starts(), 1);
-  assert.deepEqual(b.codex.calls(), ["initialize", "initialized", "account/rateLimits/read"]);
+  assert.equal(b.codex!.starts(), 1);
+  assert.deepEqual(b.codex!.calls(), ["initialize", "initialized", "account/rateLimits/read"]);
   numbers(first);
   assert.deepEqual(Object.keys(first), ["codex"]);
   assert.deepEqual(Object.keys(first.codex).sort(), ["five_hour", "weekly"]);
@@ -395,8 +395,8 @@ test("a stale reading is answered at once by the board, and renewed behind the a
   const b = await (await board({ codex: {}, every: 1 })).start();
   const first = await b.limits();
   assert.equal(first.codex.five_hour.used, 32);
-  b.codex.setReply(codexReply({ five: windowOf(50, 300, FUTURE), week: windowOf(80, 10080, FUTURE) }));
-  b.codex.setDelay(1.5);
+  b.codex!.setReply(codexReply({ five: windowOf(50, 300, FUTURE), week: windowOf(80, 10080, FUTURE) }));
+  b.codex!.setDelay(1.5);
   await new Promise(resolve => setTimeout(resolve, 1200));
   const asked = Date.now();
   const stale = await b.limits();
@@ -412,7 +412,7 @@ test("a stale reading is answered at once by the board, and renewed behind the a
   assert.equal(fresh.refreshing, false);
   assert.equal(fresh.codex.five_hour.used, 50);
   assert.ok(fresh.fetched > first.fetched, "the fetch time moved with the renewal");
-  assert.equal(b.codex.starts(), 2);
+  assert.equal(b.codex!.starts(), 2);
 });
 
 test("with no codex command, the newest limits in its session logs answer, never a model's", async () => {
@@ -453,7 +453,7 @@ test("a codex that cannot answer leaves the session logs to do it, and the route
     logLine("2026-09-21T10:00:00Z", "codex", [44, 10080, FUTURE], null) + "\n");
   await b.start();
   assert.deepEqual(await rows(b), { codex: { weekly: { used: 44, resets: FUTURE } } });
-  assert.equal(b.codex.starts(), 1);
+  assert.equal(b.codex!.starts(), 1);
 });
 
 test("the route logs the source and the number of tools, and no path, number or name", async () => {

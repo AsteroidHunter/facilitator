@@ -1,21 +1,21 @@
 // Run the desktop's real shortcut listener, project choice (a row of the pill's
 // list or a faint name), ordering and setTab in a VM. Painting, card selection
 // and Home rendering are stubbed; no browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const html = readFileSync(process.env.BOARD_HOTKEY_SOURCE || path.join(root, "index.html"), "utf8");
 const logic = readFileSync(path.join(root, "card-logic.js"), "utf8");
-function between(start, end) {
+function between(start: string, end: string) {
   const a = html.indexOf(start), b = html.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return html.slice(a, b);
 }
-function fixture(overrides = {}) {
-  const listeners = [], calls = [], store = new Map();
+function fixture(overrides: HomeHotkeysOverrides = {}) {
+  const listeners: Function[] = [], calls: string[] = [], store = new Map<string, string>();
   const context = vm.createContext({
     Date, setTimeout, clearTimeout,
     FOCUS: true, homeOpen: true, pageWarn: null, pageMenu: null, setOpen: false,
@@ -25,11 +25,11 @@ function fixture(overrides = {}) {
     lastState: { boxes: [{ id: "a1", owner: "alpha" }, { id: "b1", owner: "beta" },
       { id: "b2", owner: "beta", parked: true }, { id: "h1", owner: "hidden" }],
       projects: [{ id: "empty" }], tabs: { order: ["alpha", "hidden", "beta", "empty"], closed: ["hidden"] } },
-    localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) },
-    addEventListener(type, fn) { if (type === "keydown") listeners.push(fn); },
+    localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) } satisfies Pick<Storage, "getItem" | "setItem">,
+    addEventListener(type: string, fn: Function) { if (type === "keydown") listeners.push(fn); },
     listenResponseScroll() {},
-    setHome(on) { context.homeOpen = on; },
-    browse(id) { context.selectedId = id; context.browsing = true; },
+    setHome(on: boolean) { context.homeOpen = on; },
+    browse(id: string) { context.selectedId = id; context.browsing = true; },
     deselect() { context.selectedId = null; context.browsing = false; },
     unselectShown() { context.browsing = true; calls.push("unselect"); },
     endDraft() { context.draft = false; calls.push("end-draft"); },
@@ -39,7 +39,7 @@ function fixture(overrides = {}) {
     apply() { calls.push("apply"); }, closeProjMenu() {},
     ...overrides,
   });
-  const run = source => vm.runInContext(source, context);
+  const run: (source: string) => any = source => vm.runInContext(source, context);
   run(logic);
   run(between("function setTab(owner){", "// clear the selection entirely:"));
   run(between("function tabClosed(ow, st){", "// ---- the one-time carry-over"));
@@ -51,8 +51,8 @@ function fixture(overrides = {}) {
     snapshot: () => ({ home: context.homeOpen, owner: context.activeOwner, selected: context.selectedId,
       browsing: context.browsing, stored: store.get("activeproj"), calls: [...calls] }),
     // a click on the project's row in the pill's list, or on its faint name
-    click(owner) { context.chooseProject(owner); },
-    key(key, extra = {}) {
+    click(owner: string) { context.chooseProject(owner); },
+    key(key: string, extra = {}) {
       const e = { key, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false,
         target: { closest: () => null }, defaultPrevented: false,
         preventDefault() { this.defaultPrevented = true; }, ...extra };
@@ -62,7 +62,7 @@ function fixture(overrides = {}) {
   };
 }
 
-for (const [number, owner, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]]) {
+for (const [number, owner, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]] satisfies [string, string, string | null][]) {
   test(`Command+${number} on Mac Home opens ${owner} exactly like its tab`, () => {
     const key = fixture(), click = fixture();
     click.click(owner);
@@ -128,7 +128,7 @@ test("Mac Home respects a locked project and closes an unfinished draft through 
 
 // Command + 0 is the house's click, matched by the physical key
 function homeFixture(overrides = {}) {
-  const clicks = [];
+  const clicks: string[] = [];
   const f = fixture({ homeOpen: false, document: { getElementById: id => ({ click() { clicks.push(id); } }) }, ...overrides });
   return { f, clicks };
 }

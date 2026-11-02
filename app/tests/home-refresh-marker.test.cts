@@ -1,61 +1,73 @@
 // Node-only regression: execute each page's Home setup with the real widgets,
 // then evaluate their small footer flex contract. This is not pixel layout or
 // a browser renderer. HOME_SOURCE_ROOT also allows checks against old source.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const fs: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const vm: typeof import("node:vm") = require('node:vm');
 const ROOT = process.env.HOME_SOURCE_ROOT || path.resolve(__dirname, '..');
-const read = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
 const CSS = read('home-widgets.css'), SOURCE = read('home-widgets.js');
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const tokenAnswer = { days: [] };
-const limitAnswer = count => {
-  const answer = {};
+const limitAnswer: (count: number) => HomeRefreshLimits = count => {
+  const answer: HomeRefreshLimits = {};
   for (const [tool, key] of [['claude', 'five_hour'], ['claude', 'weekly'], ['codex', 'weekly'], ['codex', 'five_hour']].slice(0, count))
     (answer[tool] ||= {})[key] = { used: 12, resets: 4102444800 };
   return answer;
 };
 
 class Element {
-  constructor(tag, doc) {
+  declare tagName: string;
+  declare ownerDocument: unknown;
+  declare children: Element[];
+  declare attrs: Record<string, string>;
+  declare dataset: Record<string, string>;
+  declare style: Record<string, string>;
+  declare className: string;
+  declare hidden: boolean;
+  declare clientWidth: number;
+  declare clientHeight: number;
+  declare _text: string;
+  declare parentElement?: Element;
+  constructor(tag: string, doc: unknown) {
     Object.assign(this, { tagName: tag, ownerDocument: doc, children: [], attrs: {}, dataset: {}, style: {},
       className: '', hidden: false, clientWidth: 330, clientHeight: 190, _text: '' });
   }
-  set textContent(value) { this._text = String(value); this.children = []; }
-  get textContent() { return this._text + this.children.map(child => child.textContent).join(''); }
-  appendChild(child) { this.children.push(child); child.parentElement = this; return child; }
-  setAttribute(key, value) { this.attrs[key] = String(value); }
-  getAttribute(key) { return this.attrs[key] ?? null; }
+  set textContent(value: unknown) { this._text = String(value); this.children = []; }
+  get textContent(): string { return this._text + this.children.map(child => child.textContent).join(''); }
+  appendChild(child: Element) { this.children.push(child); child.parentElement = this; return child; }
+  setAttribute(key: string, value: unknown) { this.attrs[key] = String(value); }
+  getAttribute(key: string) { return this.attrs[key] ?? null; }
   addEventListener() {}
-  get classList() {
+  get classList(): { contains(name: string): boolean; toggle(name: string, on: boolean): void } {
     return { contains: name => this.className.split(/\s+/).includes(name), toggle: (name, on) => {
       const names = new Set(this.className.split(/\s+/).filter(Boolean));
       if (on) names.add(name); else names.delete(name);
       this.className = [...names].join(' ');
     } };
   }
-  querySelectorAll(selector) {
-    const matches = node => selector.slice(1).split('.').every(name => node.classList.contains(name));
+  querySelectorAll(selector: string): Element[] {
+    const matches: (node: Element) => boolean = node => selector.slice(1).split('.').every(name => node.classList.contains(name));
     return this.children.flatMap(child => [...(matches(child) ? [child] : []), ...child.querySelectorAll(selector)]);
   }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  querySelector(selector: string) { return this.querySelectorAll(selector)[0] || null; }
 }
 
-function page(name, cached = true, count = 3) {
+function page(name: string, cached = true, count = 3) {
   const html = read(name), phone = name === 'm.html';
   let now = 1000000;
-  const saved = new Map(cached ? [
+  const saved = new Map<string, string>(cached ? [
     ['home.tokens', JSON.stringify({ at: now, answer: tokenAnswer })],
     ['home.limits', JSON.stringify({ at: now, answer: limitAnswer(count) })],
   ] : []);
-  const doc = { hidden: false, addEventListener() {}, createElement: tag => new Element(tag, doc) };
+  const doc: { hidden: boolean; addEventListener(): void; createElement(tag: string): Element; getElementById?: (id: string) => Element; body?: Element } = { hidden: false, addEventListener() {}, createElement: tag => new Element(tag, doc) };
   const nodes = Object.fromEntries(['homeico', 'homeplot', 'homelimits', 'stage'].map(id => [id, doc.createElement('div')]));
   doc.getElementById = id => nodes[id]; doc.body = doc.createElement('body');
-  const requests = [];
-  const ctx = { document: doc, console, settingsStore: {}, homeOpen: false, addEventListener() {},
-    Date: class extends Date { static now() { return now; } },
+  const requests: { url: string; reject: (reason?: unknown) => void; resolve: (answer: unknown) => void }[] = [];
+  const ctx: HomeRefreshSandbox = { document: doc, console, settingsStore: {}, homeOpen: false, addEventListener() {},
+    Date: class extends Date { static override now() { return now; } },
     localStorage: { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) },
     fetch: url => new Promise((resolve, reject) => requests.push({ url, reject,
       resolve: answer => resolve({ ok: true, json: async () => answer }) })),
@@ -69,13 +81,13 @@ function page(name, cached = true, count = 3) {
   const end = html.indexOf(phone ? '// the heading\'s mark and version' : 'function setHome(on){', start);
   assert.ok(start > 0 && end > start, 'execute the actual Home setup from this page');
   vm.runInContext(html.slice(start, end), ctx);
-  const run = source => vm.runInContext(source, ctx);
+  const run: (source: string) => any = source => vm.runInContext(source, ctx);
   assert.equal(run('homeMake()'), true);
-  return { html, nodes, requests, run, advance: seconds => { now += seconds * 1000; run('homeTick()'); } };
+  return { html, nodes, requests, run, advance: seconds => { now += seconds * 1000; run('homeTick()'); } } satisfies { advance(seconds: number): void; [name: string]: unknown };
 }
 
-function declarations(selector, css = CSS) {
-  const result = {};
+function declarations(selector: string, css = CSS) {
+  const result: Record<string, string> = {};
   for (const rule of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!rule[1].split(',').map(s => s.trim()).includes(selector)) continue;
     for (const entry of rule[2].split(';')) {
@@ -85,7 +97,7 @@ function declarations(selector, css = CSS) {
   }
   return result;
 }
-function length(value, unit) {
+function length(value: string | undefined, unit: number) {
   if (!value || value === '0') return 0;
   const pixels = value.match(/^([\d.]+)px$/);
   if (pixels) return Number(pixels[1]);
@@ -93,7 +105,7 @@ function length(value, unit) {
   assert.ok(scaled, `known length contract: ${value}`);
   return Number(scaled[1]) * unit;
 }
-function noHorizontalInset(style) {
+function noHorizontalInset(style: Record<string, string>) {
   for (const prop of ['margin-left', 'margin-right', 'margin-inline-start', 'padding-left', 'padding-right',
     'padding-inline-start', 'border-left-width', 'left', 'inset-inline-start', 'text-indent'])
     assert.equal(length(style[prop], 1), 0, `${prop} must not indent the timestamp`);
@@ -103,18 +115,18 @@ function noHorizontalInset(style) {
 
 // Evaluate only the declared left-to-right flex row. Text width is an arbitrary
 // supplied width: the timestamp's start must be unchanged for every width.
-function footerFlow(host, unit, textWidth = 170 * unit) {
-  const footer = host.querySelector('.tk-status'), spinner = host.querySelector('.tk-refresh');
-  const note = host.querySelector('.tk-updated') || host.querySelector('.lm-updated');
+function footerFlow(host: Element, unit: number, textWidth = 170 * unit) {
+  const footer = host.querySelector('.tk-status')!, spinner = host.querySelector('.tk-refresh')!;
+  const note = host.querySelector('.tk-updated') || host.querySelector('.lm-updated')!;
   const row = declarations('.tk-status'), mark = declarations('.tk-refresh');
   assert.equal(row.display, 'flex');
   assert.ok(!row['flex-direction'] || row['flex-direction'] === 'row');
   assert.ok(!row['justify-content'] || ['start', 'flex-start', 'normal'].includes(row['justify-content']));
   noHorizontalInset(row); noHorizontalInset(declarations('.' + note.className));
-  assert.equal(footer.parentElement.classList.contains('tk-panel'), true);
+  assert.equal(footer.parentElement!.classList.contains('tk-panel'), true);
   const panel = declarations('.tk-panel');
   assert.equal(panel.display, 'flex'); assert.equal(panel['flex-direction'], 'column');
-  const reference = host.querySelector('.lm-title') || host.querySelector('.tk-head');
+  const reference = host.querySelector('.lm-title') || host.querySelector('.tk-head')!;
   assert.strictEqual(reference.parentElement, footer.parentElement, 'title and footer share the panel text edge');
   noHorizontalInset(declarations('.' + reference.className));
   const gap = length(row.gap, unit);
@@ -123,7 +135,7 @@ function footerFlow(host, unit, textWidth = 170 * unit) {
   const noteVisible = note.textContent !== '' || declarations('.' + note.className + ':empty').display !== 'none';
   const flow = footer.children.filter(child => child === spinner ? markerVisible : noteVisible);
   let width = 0;
-  const left = new Map();
+  const left = new Map<Element, number>();
   for (const child of flow) {
     if (left.size) width += gap;
     left.set(child, width);
@@ -170,13 +182,13 @@ for (const name of ['index.html', 'm.html']) {
     assert.match(p.html, /<script src="\/home-widgets\.js"><\/script>/);
     const inlineCSS = [...p.html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join('\n');
     assert.doesNotMatch(inlineCSS, /\.(?:tk-status|tk-refresh|tk-updated|lm-updated|lm-rows)\b/, 'page CSS does not override the shared footer contract');
-    const check = busy => {
+    const check: (busy: boolean) => void = busy => {
       for (const host of [p.nodes.homeplot, p.nodes.homelimits]) for (const unit of [0.72, 1, 1.3]) {
         const f = footerFlow(host, unit);
         assert.match(f.note.textContent, /^Last updated: (now|123 days ago)$/);
         assert.equal(f.left.get(f.note), 0, 'timestamp starts at the same content edge as the panel title');
         assert.equal(f.spinner.hidden, !busy);
-        assert.equal(f.footer.parentElement.getAttribute('aria-busy'), String(busy));
+        assert.equal(f.footer.parentElement!.getAttribute('aria-busy'), String(busy));
         if (busy) {
           assert.equal(f.left.get(f.spinner), f.textWidth + f.gap, 'marker follows the timestamp on its line');
           assert.equal(f.spinner.getAttribute('data-f'), '|');

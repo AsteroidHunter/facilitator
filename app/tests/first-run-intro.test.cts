@@ -12,11 +12,11 @@
 // frame goes and home opens under it, and after 0.8 s it fades into home over
 // 0.6 s on --gentle. The sound kept for the Mac (assets/startup-sound.wav) is
 // read back against the page's own notes.
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const MAC = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
@@ -32,17 +32,17 @@ const SECTION = (() => {
 })();
 
 const GENTLE = "cubic-bezier(.42, .06, .38, 1)";
-const flat = s => s.replace(/\s+/g, "");
+const flat: (s: string) => string = s => s.replace(/\s+/g, "");
 
-function element(name){
-  const classes = new Set();
-  const e = { name, style: {}, anims: [], removed: 0, isConnected: true,
+function element(name: string){
+  const classes = new Set<string>();
+  const e: FirstRunElement = { name, style: {}, anims: [], removed: 0, isConnected: true,
     classList: { add: (...c) => c.forEach(x => classes.add(x)), remove: (...c) => c.forEach(x => classes.delete(x)),
                  contains: c => classes.has(c) },
     get classes(){ return [...classes].sort(); },
     animate(keyframes, options){
-      let done;
-      const a = { keyframes, options, startTime: null, cancelled: false,
+      let done: (value: FirstRunAnimation) => void;
+      const a: FirstRunAnimation = { keyframes, options, startTime: null, cancelled: false,
         finished: new Promise(r => { done = r; }), finish(){ done(a); }, cancel(){ a.cancelled = true; } };
       e.anims.push(a);
       return a;
@@ -53,10 +53,10 @@ function element(name){
   return e;
 }
 
-function param(value){
-  const p = { value, events: [] };
+function param(value: number){
+  const p: FirstRunParam = { value, events: [] };
   for (const m of ["setValueAtTime", "linearRampToValueAtTime", "exponentialRampToValueAtTime"])
-    p[m] = (v, t) => p.events.push([m, v, t]);
+    p[m] = (v: number, t: number) => p.events.push([m, v, t]);
   return p;
 }
 
@@ -64,9 +64,9 @@ function param(value){
 // sound: the startup sound still to come; audio: the state a new Web Audio
 // context comes up in; paint: the first paint's time, or null when the
 // browser has not said yet; obstage: the frame got the onboarding
-function page({ onboarding = true, sound = true, audio = "suspended", paint = 380, obstage = true } = {}){
+function page({ onboarding = true, sound = true, audio = "suspended", paint = 380, obstage = true }: { onboarding?: boolean; sound?: boolean; audio?: string; paint?: number | null; obstage?: boolean } = {}){
   let now = 0;
-  const timers = [], frames = [], fetches = [], contexts = [], loads = [], prepended = [], observers = [];
+  const timers: { fn: () => void; at: number; ran?: boolean }[] = [], frames: ((time: number) => void)[] = [], fetches: { url: string; body: string; at: number }[] = [], contexts: Context[] = [], loads: (() => void)[] = [], prepended: FirstRunElement[] = [], observers: FirstRunPaintWatch[] = [];
   const curtain = element("loading"), scene = element("scene"), frame = element("onboard");
   curtain.querySelector = sel => sel === ".scene" ? scene : null;
   frame.addEventListener = (type, fn) => { if (type === "load") loads.push(fn); };
@@ -74,11 +74,16 @@ function page({ onboarding = true, sound = true, audio = "suspended", paint = 38
   frame.contentWindow = { requestAnimationFrame: fn => frames.push(fn) };
   const paints = paint == null ? [] : [{ name: "first-paint", startTime: paint }];
   class Context {
+    declare state: string;
+    declare currentTime: number;
+    declare closed: number;
+    declare nodes: any[];
+    declare destination: { destination: boolean };
     constructor(){ this.state = audio; this.currentTime = 0.5; this.closed = 0; this.nodes = []; this.destination = { destination: true }; contexts.push(this); }
     close(){ this.closed++; this.state = "closed"; return Promise.resolve(); }
-    createGain(){ const n = { kind: "gain", gain: param(1), connect: d => { n.to = d; } }; this.nodes.push(n); return n; }
+    createGain(){ const n: FirstRunGainNode = { kind: "gain", gain: param(1), connect: d => { n.to = d; } }; this.nodes.push(n); return n; }
     createOscillator(){
-      const n = { kind: "osc", type: null, frequency: param(440), connect: d => { n.to = d; },
+      const n: FirstRunOscillator = { kind: "osc", type: null, frequency: param(440), connect: d => { n.to = d; },
                   start: t => { n.started = t; }, stop: t => { n.stopped = t; } };
       this.nodes.push(n);
       return n;
@@ -89,15 +94,15 @@ function page({ onboarding = true, sound = true, audio = "suspended", paint = 38
                 body: { prepend: e => { prepended.push(e); e.isConnected = true; } } },
     ComposeFormat: { settled: () => Promise.resolve() },
     requestAnimationFrame: fn => frames.push(fn),
-    setTimeout: (fn, ms) => { timers.push({ fn, at: now + Math.max(0, ms || 0) }); return timers.length; },
+    setTimeout: (fn: () => void, ms?: number) => { timers.push({ fn, at: now + Math.max(0, ms || 0) }); return timers.length; },
     performance: { now: () => now, getEntriesByName: n => paints.filter(p => p.name === n), getEntriesByType: () => paints },
-    PerformanceObserver: class { constructor(fn){ observers.push(fn); } observe(){} disconnect(){} },
-    fetch: (url, init) => { fetches.push({ url, body: init.body, at: now }); return Promise.resolve({ ok: true }); },
+    PerformanceObserver: class { constructor(fn: FirstRunPaintWatch){ observers.push(fn); } observe(){} disconnect(){} },
+    fetch: (url: string, init: { body: string }) => { fetches.push({ url, body: init.body, at: now }); return Promise.resolve({ ok: true }); },
     window: { AudioContext: Context },
     onboard: { frame: onboarding ? frame : null },
     BOARD_ONBOARDING: onboarding || undefined,
     BOARD_STARTUP_SOUND: sound || undefined,
-  });
+  } satisfies FirstRunGlobals);
   vm.runInContext(SECTION, context);
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); };
   return {
@@ -108,7 +113,7 @@ function page({ onboarding = true, sound = true, audio = "suspended", paint = 38
     // the browser draws a frame: what waited on one runs
     draw(){ for (const fn of frames.splice(0)) fn(now); },
     // the clock moves to ms, and what was due by then runs, in order
-    async until(ms){
+    async until(ms: number){
       for (;;){
         const due = timers.filter(t => !t.ran && t.at <= ms).sort((a, b) => a.at - b.at)[0];
         if (!due) break;
@@ -120,7 +125,7 @@ function page({ onboarding = true, sound = true, audio = "suspended", paint = 38
       now = ms;
     },
     // the frame's page loads, its fonts come in and it draws
-    async load(at){
+    async load(at: number){
       now = at;
       for (const fn of loads.splice(0)) fn();
       await settle();
@@ -128,7 +133,7 @@ function page({ onboarding = true, sound = true, audio = "suspended", paint = 38
       await settle();
     },
     settle,
-  };
+  } satisfies FirstRunPage;
 }
 
 test("the numbers are the settled ones: 0.7 s of globe, two 0.8 s fades half over each other, out in 0.18, 0.8 and 0.6 s", () => {
@@ -137,7 +142,7 @@ test("the numbers are the settled ones: 0.7 s of globe, two 0.8 s fades half ove
                    [700, 800, 0.5, 180, 800, 600]);
   // the fades' curve is the board's own --gentle
   assert.equal(h.run("GENTLE"), GENTLE);
-  assert.equal(flat(GENTLE), flat(TOKENS.match(/--gentle:([^;]+);/)[1]));
+  assert.equal(flat(GENTLE), flat(TOKENS.match(/--gentle:([^;]+);/)![1]));
   // from the first paint: the globe fades from 0.7 to 1.5 s and the card from 1.1 to 1.9 s
   assert.deepEqual(h.run("introTimes(0, 300)"), { cross: 700, globe: [700, 1500], card: [1100, 1900] });
   // a card not drawn by then holds the globe until it is
@@ -206,7 +211,7 @@ test("the startup sound plays on the Mac as the cross fade begins when the brows
   assert.equal(h.contexts.length, 1, "the page did not ask the browser early");
   await h.load(300);
   await h.until(1079);
-  assert.deepEqual(h.fetches, [], "the sound started before the cross fade");
+  assert.deepEqual<typeof h.fetches>(h.fetches, [], "the sound started before the cross fade");
   await h.until(1080);
   assert.deepEqual(h.fetches.map(f => [f.url, f.body, f.at]), [["/startup-sound", "mac", 1080]]);
   // the held context is closed, never resumed, and the page schedules no note of its own
@@ -240,7 +245,7 @@ test("the page plays the sound itself when the browser lets it, the startup tune
     assert.equal(o.to, gains[i]);
     assert.equal(gains[i].to, out);
     // a 0.09 s rise to 0.075, an exponential fall to silence at 1.9 s, and 20 ms more to nothing
-    const ev = gains[i].gain.events;
+    const ev: [string, number, number][] = gains[i].gain.events;
     assert.deepEqual(ev.map(e => e.slice(0, 2)), [["setValueAtTime", 0], ["linearRampToValueAtTime", 0.075],
       ["exponentialRampToValueAtTime", 0.0001], ["linearRampToValueAtTime", 0]]);
     [0, 0.09, 1.9, 1.92].forEach((d, k) => assert.ok(Math.abs(ev[k][2] - (start + d)) < 1e-9));
@@ -291,7 +296,7 @@ test("the way out: the globe comes over the last card, the frame goes and home o
   await h.load(300);
   h.curtain.anims[0].finish();
   await h.settle();
-  const opened = [];
+  const opened: number[] = [];
   h.context.open = () => opened.push(h.now);
   h.curtain.style = { opacity: "0", pointerEvents: "none" };
   h.curtain.classList.add("down");
@@ -301,7 +306,7 @@ test("the way out: the globe comes over the last card, the frame goes and home o
   assert.deepEqual(h.curtain.style, {});
   assert.deepEqual(h.curtain.classes, ["over"]);
   assert.deepEqual(h.frame.classes, ["under"]);
-  const a = h.curtain.anims.at(-1);
+  const a = h.curtain.anims.at(-1)!;
   assert.deepEqual(JSON.parse(JSON.stringify(a.keyframes)), [{ opacity: 0, easing: "ease" }, { opacity: 1, offset: 180 / 1580 },
     { opacity: 1, offset: 980 / 1580, easing: GENTLE }, { opacity: 0 }]);
   assert.deepEqual(JSON.parse(JSON.stringify(a.options)), { duration: 1580, fill: "forwards" });
@@ -352,11 +357,11 @@ test("the Mac's copy of the sound is the page's notes rendered: mono 44.1 kHz, 2
   assert.equal(buf.toString("ascii", 36, 40), "data");
   const rate = 44100, n = buf.readUInt32LE(40) / 2;
   assert.equal(n, Math.ceil((2.13 + 0.01) * rate), "not the whole sound to its last stop");
-  const sample = i => buf.readInt16LE(44 + i * 2) / 32767;
-  const env = tau => tau < 0 ? 0 : tau < 0.09 ? 0.075 * tau / 0.09 : tau < 1.9 ? 0.075 * Math.pow(0.0001 / 0.075, (tau - 0.09) / 1.81)
+  const sample: (i: number) => number = i => buf.readInt16LE(44 + i * 2) / 32767;
+  const env: (tau: number) => number = tau => tau < 0 ? 0 : tau < 0.09 ? 0.075 * tau / 0.09 : tau < 1.9 ? 0.075 * Math.pow(0.0001 / 0.075, (tau - 0.09) / 1.81)
     : tau < 1.92 ? 0.0001 * (1 - (tau - 1.9) / 0.02) : 0;
-  const notes = [[523.25, 0], [659.26, 0.07], [783.99, 0.14], [987.77, 0.21]], fitted = [];
-  const others = (t, upto) => fitted.slice(0, upto).reduce((v, p) => v + 0.6 * p.level * env(t - p.s) * Math.sin(2 * Math.PI * p.f * (t - p.s) + p.phase), 0);
+  const notes = [[523.25, 0], [659.26, 0.07], [783.99, 0.14], [987.77, 0.21]], fitted: { f: number; s: number; level: number; phase: number }[] = [];
+  const others = (t: number, upto: number) => fitted.slice(0, upto).reduce((v, p) => v + 0.6 * p.level * env(t - p.s) * Math.sin(2 * Math.PI * p.f * (t - p.s) + p.phase), 0);
   for (const [f, s] of notes){
     let aa = 0, bb = 0, ab = 0, ra = 0, rb = 0;
     for (let i = Math.round(s * rate) + 1; i < Math.round((s + 0.065) * rate); i++){

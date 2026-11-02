@@ -8,15 +8,15 @@
 // (the box the picture panel and chat also share), or if a configured reader
 // stops showing by default or stops honouring an explicit hide, these fail.
 // Every lane name here is invented, never a configured project name.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const HTML = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 
 // pull a run of bytes between two stable anchors, failing loudly if either moves
-function between(startAnchor, endMark) {
+function between(startAnchor: string, endMark: string) {
   const start = HTML.indexOf(startAnchor);
   assert.ok(start >= 0, "anchor not found: " + startAnchor);
   const end = HTML.indexOf(endMark, start);
@@ -25,7 +25,7 @@ function between(startAnchor, endMark) {
 }
 
 // a function body by brace matching, so a nested block cannot cut it short
-function fnSource(signature) {
+function fnSource(signature: string) {
   const start = HTML.indexOf(signature);
   assert.ok(start >= 0, "function not found: " + signature);
   let depth = 0, i = HTML.indexOf("{", start);
@@ -65,7 +65,7 @@ function build() {
   `;
   const factory = new Function("ctl",
     preamble + "\n" + MOUNT_SRC + "\n" + HIDDEN_SET + "\n" + REGION_HIDDEN + "\n" + tail);
-  const ctl = {};
+  const ctl = {} as FileNavMountsControl;
   factory(ctl);
   return ctl;
 }
@@ -191,9 +191,9 @@ test("the configured-reader default does not depend on a show key (fresh storage
 // place, so a box the poll itself puts on the page must have the layout applied
 // before the panel is built into it, or a tab that put its reader away sees it
 // back at its starting place
-async function pollCalls(boxMoved) {
+async function pollCalls(boxMoved: boolean) {
   const POLL = fnSource("async function fileNavPoll()");
-  const calls = [];
+  const calls: string[] = [];
   const run = new Function("calls", "boxMoved", `
     let ownerReady = true, activeOwner = ${JSON.stringify(C)}, fileNavHome = null, fileNavFor = null;
     const FILENAV_MOUNTS = { ${JSON.stringify(C)}: { box: ${JSON.stringify(READER_BOX)}, stub: "magic box 4" } };

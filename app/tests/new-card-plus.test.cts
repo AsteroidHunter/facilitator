@@ -8,21 +8,21 @@
 // in --sub (#75695a) at 42%, and the list is as tall as its section needs, up to
 // the height it had. The plus takes the names' press.
 // No browser, no board, no network.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { macPage, between } = require("./hotkey-pages.cts");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { macPage, between }: import("./hotkey-pages.cts").Api = require("./hotkey-pages.cts");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const MAC = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 const PHONE = fs.readFileSync(path.join(__dirname, "..", "m.html"), "utf8");
 const TOKENS = fs.readFileSync(path.join(__dirname, "..", "card-tokens.css"), "utf8");
-const rule = (text, head) => between(text, head, "}").slice(head.length).replace(/\s+/g, " ").trim();
+const rule = (text: string, head: string) => between(text, head, "}").slice(head.length).replace(/\s+/g, " ").trim();
 
 // the Mac page with the plus wired as the page wires it
 function board() {
-  const f = macPage();
+  const f = macPage() as NewCardPlusBoard;
   const plus = f.doc.make("button", f.doc.byId("tickets"), { id: "tiknew" });
   vm.runInContext(between(MAC, "const PLUS_ICON = ", "\n").replace(/^const/, "var"), f.ctx);
   vm.runInContext(between(MAC, "const tikNew = ", "\n\n"), f.ctx, { filename: "index.html" });
@@ -52,7 +52,7 @@ test("a click and Command + T make the same card in the same project", () => {
 });
 
 test("where Command + T makes nothing, the plus makes nothing", () => {
-  const held = {
+  const held: Record<string, (f: NewCardPlusBoard) => void> = {
     "a new tab choosing its folder": f => { f.ctx.draft = { screen: "home", from: "one" }; },
     "the project not ready": f => { f.ctx.ownerReady = false; },
   };
@@ -73,7 +73,7 @@ test("the plus is the board's plus on no glass, tuned: .9 of 24px, 1.6px lines, 
   assert.match(own, /border:1px solid transparent;/);
   assert.doesNotMatch(own, /backdrop-filter|box-shadow|transform|opacity|qn-/, "no glass, and the button keeps the dip at full strength");
   assert.match(own, /color:var\(--sub\);/);
-  assert.equal(TOKENS.match(/--sub:(#[0-9a-f]{6});/i)[1].toLowerCase(), "#75695a", "--sub is the picked colour");
+  assert.equal(TOKENS.match(/--sub:(#[0-9a-f]{6});/i)![1].toLowerCase(), "#75695a", "--sub is the picked colour");
   assert.equal(rule(MAC, "  body.focus #tiknew:hover{"), "color:var(--ink)");
   // the 24px of before (16px, 1.5 times over) stays the size variable; the pick is .9 of it
   assert.match(own, /^--plus-was:16px; --plus-size:calc\(var\(--plus-was\) \* 1\.5\);/);
@@ -104,18 +104,18 @@ test("the plus dips with the section names' own rules", () => {
 test("the names' press script presses the plus, held at least 80ms", () => {
   const from = MAC.indexOf("const PRESS_MIN = 80;");
   const code = MAC.slice(from, MAC.indexOf("\n  }\n", from) + 5);
-  const listeners = {}, classes = new Set();
-  const plus = { classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
+  const listeners: Record<string, Function[]> = {}, classes = new Set<string>();
+  const plus: NewCardPlusFakeButton = { classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); } };
-  const fire = (type, e = {}) => (listeners[type] || []).forEach(fn => fn(e));
-  const timers = new Map(); let now = 0, id = 0;
+  const fire = (type: string, e = {}) => (listeners[type] || []).forEach(fn => fn(e));
+  const timers = new Map<number, { fn: () => void; at: number }>(); let now = 0, id = 0;
   const context = vm.createContext({
-    document: { querySelectorAll: sel => sel.split(",").map(s => s.trim()).includes("#tiknew") ? [plus] : [] },
+    document: { querySelectorAll: sel => sel.split(",").map(s => s.trim()).includes("#tiknew") ? [plus] : [] } satisfies { querySelectorAll(sel: string): object[] },
     performance: { now: () => now },
-    setTimeout(fn, ms) { timers.set(++id, { fn, at: now + ms }); return id; }, clearTimeout: k => timers.delete(k),
-  });
+    setTimeout(fn: () => void, ms: number) { timers.set(++id, { fn, at: now + ms }); return id; }, clearTimeout: k => timers.delete(k),
+  } satisfies { clearTimeout(k: number): void; [name: string]: unknown });
   vm.runInContext(code, context);
-  const tick = ms => { now += ms; for (const [k, t] of [...timers]) if (t.at <= now) { timers.delete(k); t.fn(); } };
+  const tick: (ms: number) => void = ms => { now += ms; for (const [k, t] of [...timers]) if (t.at <= now) { timers.delete(k); t.fn(); } };
   fire("pointerdown"); assert.ok(classes.has("pressed"));
   fire("pointerup"); tick(30); assert.ok(classes.has("pressed"), "a quick click still shows the dip");
   tick(50); assert.ok(!classes.has("pressed"));
@@ -135,7 +135,7 @@ test("the plus stands on the list's real foot, with no line there, as far under 
   assert.match(foot, /height:0;/);
   assert.match(foot, /margin:calc\(\(var\(--line-gap\) \+ 1px\) \* -1\) var\(--tik-inset-r\) 0 var\(--tik-inset-l\)$/);
   assert.doesNotMatch(MAC, /#tikfoot::(before|after)/, "the thin line is not drawn");
-  // 20261017, m1306: the top of the ink is 1.27 of a ticket gap (--tik-gap, the
+  // 20261017: the top of the ink is 1.27 of a ticket gap (--tik-gap, the
   // rows' own), 8px, under the list's visible foot, and the list's foot is 9px
   // under the last ticket. the list reaches --list-air past the seat, so the
   // margin adds that, then takes off the 6px of the box's border and top padding
@@ -171,14 +171,14 @@ test("the list is as tall as its section needs, up to the height it had", () => 
   assert.match(rule(MAC, "  .tikpane{"), /gap:var\(--tik-gap\);/);
   // the script: the section's padding plus its rows and the gaps between them, up to whole pixels
   const code = between(MAC, "function fitTicketList(){", '\nif (window.ResizeObserver && document.getElementById("tickets"))');
-  const fit = (n, { rowH = 61.2, gapPx = 5.6, pad = [14.4, 30.4] } = {}) => {
-    const style = {}, pane = { kind: "pane", children: Array.from({ length: n }, () => ({ kind: "row" })) };
+  const fit = (n: number, { rowH = 61.2, gapPx = 5.6, pad = [14.4, 30.4] } = {}) => {
+    const style: Record<string, string> = {}, pane = { kind: "pane", children: Array.from({ length: n }, () => ({ kind: "row" })) };
     const ctx = vm.createContext({
       curView: () => "todo",
       document: { getElementById: () => ({ style: { getPropertyValue: k => style[k] || "", setProperty: (k, v) => { style[k] = v; } },
-        querySelector: sel => sel === '.tikpane[data-view="todo"]' ? pane : null }) },
+        querySelector: sel => sel === '.tikpane[data-view="todo"]' ? pane : null } satisfies NewCardPlusFitElement) },
       getComputedStyle: el => el.kind === "pane" ? { paddingTop: pad[0] + "px", paddingBottom: pad[1] + "px", rowGap: gapPx + "px" } : { height: rowH + "px" },
-    });
+    } satisfies { getComputedStyle(el: { kind: string }): object; [name: string]: unknown });
     vm.runInContext(code + "\nfitTicketList();", ctx);
     return style["--tik-fit"];
   };

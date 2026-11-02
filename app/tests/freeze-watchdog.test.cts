@@ -1,26 +1,26 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 // the freeze watchdog in card-report.js, on the board page, with two clocks
 // the test moves by hand: the page's own (performance.now) and the wall clock
 // (Date.now), which keeps going while a Mac sleeps and the page's own does not
 const source = readFileSync(path.join(__dirname, "..", "card-report.js"), "utf8");
-function fixture() {
+function fixture(): FreezeWatchdogFixture {
   let mono = 0, wall = 1800000000000;
-  const intervals = [], windowEvents = {}, documentEvents = {}, beacons = [];
-  const listen = store => (name, fn) => (store[name] ||= []).push(fn);
-  const fire = (store, name, value = {}) => { for (const fn of store[name] || []) fn(value); };
+  const intervals: { fn: () => void; ms: number }[] = [], windowEvents: Record<string, Function[]> = {}, documentEvents: Record<string, Function[]> = {}, beacons: Blob[] = [];
+  const listen: (store: Record<string, Function[]>) => (name: string, fn: Function) => number = store => (name, fn) => (store[name] ||= []).push(fn);
+  const fire = (store: Record<string, Function[]>, name: string, value = {}) => { for (const fn of store[name] || []) fn(value); };
   const document = { hidden: false, addEventListener: listen(documentEvents) };
   const context = vm.createContext({
     Blob, URL, console, document,
-    navigator: { onLine: true, sendBeacon: (url, body) => { beacons.push(body); return true; } },
+    navigator: { onLine: true, sendBeacon: (url: string, body: Blob) => { beacons.push(body); return true; } },
     location: { href: "https://fixture.invalid/" },
     performance: { now: () => mono }, Date: { now: () => wall },
     setTimeout: () => 0, clearTimeout() {},
-    setInterval(fn, ms) { intervals.push({ fn, ms }); },
+    setInterval(fn: () => void, ms: number) { intervals.push({ fn, ms }); },
     addEventListener: listen(windowEvents),
     fetch: async () => ({ ok: true }),
   });

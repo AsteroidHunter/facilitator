@@ -1,49 +1,49 @@
 // Run both pages' actual Home lifecycle without a browser. The widget tests
 // exercise real cached rendering; here deferred requests expose page ordering.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = process.env.HOME_SOURCE_ROOT || path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 
 function eventTarget() {
-  const handlers = {};
+  const handlers: Record<string, Function[]> = {};
   return {
-    addEventListener(name, fn) { (handlers[name] ||= []).push(fn); },
-    fire(name) { for (const fn of handlers[name] || []) fn({ persisted: true }); },
+    addEventListener(name: string, fn: Function) { (handlers[name] ||= []).push(fn); },
+    fire(name: string) { for (const fn of handlers[name] || []) fn({ persisted: true }); },
     classList: { toggle() {}, add() {} }, setAttribute() {}, contains() { return false; },
     style: {}, textContent: "",
   };
 }
-function page(name) {
+function page(name: string) {
   const source = read(name), phone = name === "m.html";
   const start = source.indexOf('const HOME_KEY = "homeopen";');
   const end = source.indexOf(phone ? "// the heading's mark and version" : "function setHome(on){", start);
   assert.ok(start > 0 && end > start);
   const nodes = Object.fromEntries(["homeico", "homeplot", "homelimits", "stage"].map(id => [id, eventTarget()]));
-  const document = eventTarget(), window = eventTarget();
-  Object.assign(document, { hidden: false, getElementById: id => nodes[id], body: eventTarget() });
+  const document: any = eventTarget(), window: any = eventTarget();
+  Object.assign<any, { hidden: boolean; getElementById: (id: string) => object; body: object }>(document, { hidden: false, getElementById: id => nodes[id], body: eventTarget() });
   const counts = { panel: 0, limits: 0, tokenLoads: 0, limitLoads: 0, tokenTicks: 0, limitTicks: 0, pauses: 0 };
-  const timers = new Map();
+  const timers = new Map<number, { fn: () => void; ms: number }>();
   let timer = 0;
   const TokenWidgets = {
-    panel(root) {
+    panel(root: HTMLElement) {
       counts.panel++; root.textContent = "Cached tokens";
       return { refresh() { counts.tokenLoads++; return new Promise(() => {}); }, tick() { counts.tokenTicks++; } };
     },
-    limits(root) {
+    limits(root: HTMLElement) {
       counts.limits++; root.textContent = "Cached limits";
       return { refresh() { counts.limitLoads++; return new Promise(() => {}); }, tick() { counts.limitTicks++; }, pause() { counts.pauses++; } };
     },
   };
   window.TokenWidgets = TokenWidgets;
   const ctx = vm.createContext({ window, document, TokenWidgets, settingsStore: {}, homeOpen: true,
-    setInterval(fn, ms) { timers.set(++timer, { fn, ms }); return timer; }, clearInterval(id) { timers.delete(id); },
+    setInterval(fn: () => void, ms: number) { timers.set(++timer, { fn, ms }); return timer; }, clearInterval(id: number) { timers.delete(id); },
   });
   vm.runInContext(source.slice(start, end), ctx);
-  const run = expression => vm.runInContext(expression, ctx);
+  const run: (expression: string) => any = expression => vm.runInContext(expression, ctx);
   run("homeOpen = true");
   return { source, nodes, document, window, counts, timers, run };
 }
@@ -103,9 +103,9 @@ for (const name of ["index.html", "m.html"]) {
 
 test("phone: version has reserved space and the visible brand gap exceeds the panel gap", () => {
   const html = read("m.html");
-  const brand = html.match(/#homebrand\{([^}]+)\}/)[1];
-  const gap = Number(html.match(/#home #homelimits\{margin-top:calc\((\d+) \* var\(--u\)\)\}/)[1]);
-  const margin = Number(brand.match(/margin:calc\(-4 \* var\(--u\)\) 0 calc\((\d+) \* var\(--u\)\)/)[1]);
+  const brand = html.match(/#homebrand\{([^}]+)\}/)![1];
+  const gap = Number(html.match(/#home #homelimits\{margin-top:calc\((\d+) \* var\(--u\)\)\}/)![1]);
+  const margin = Number(brand.match(/margin:calc\(-4 \* var\(--u\)\) 0 calc\((\d+) \* var\(--u\)\)/)![1]);
   const reserve = Number(brand.match(/padding-bottom:calc\((\d+) \* var\(--u\)\)/)?.[1] || 0);
   const versionHeight = 10 * 1.1; // existing 10u/1.1 version line
   assert.ok(reserve >= versionHeight, "reserve the full version line inside the centered cluster");

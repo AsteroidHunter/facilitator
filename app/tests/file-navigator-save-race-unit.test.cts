@@ -7,14 +7,14 @@
 // even across a B to C to B roundtrip where the lane name comes back the same
 // but the editor is a fresh incarnation. The request itself must still carry its
 // own lane. Every lane name here is invented.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const HTML = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 
-function fnSource(signature) {
+function fnSource(signature: string) {
   const start = HTML.indexOf(signature);
   assert.ok(start >= 0, "function not found: " + signature);
   let depth = 0, i = HTML.indexOf("{", start);
@@ -29,7 +29,7 @@ const FILENAV_SAVE = fnSource("async function fileNavSave()");
 
 // one invented editor incarnation: a fresh view and open-file object every time,
 // exactly as fileNavTearDown/fileNavMount make them in the page
-function editor(lane, rel, text, mtime) {
+function editor(lane: string, rel: string, text: string, mtime: string) {
   return {
     view: { state: { sliceDoc: () => text } },
     open: { lane, root: lane + "-internal", rel, mtime },
@@ -63,7 +63,7 @@ function build() {
     ctl.resolveJsonNull = () => { __jsonD.r(null); };
   `;
   const factory = new Function("ctl", preamble + "\n" + FILENAV_SAVE + "\n" + tail);
-  const ctl = {};
+  const ctl = {} as FileNavSaveControl;
   factory(ctl);
   return ctl;
 }
@@ -86,7 +86,7 @@ test("happy path: the live editor's own save updates its mtime, baseline and rec
   const s = m.state();
   assert.equal(b.open.mtime, "2", "the saved file's stamp should advance");
   assert.equal(s.fileNavClean, "hello", "the clean baseline should become the saved text");
-  assert.deepEqual(s.notes.at(-1), { host: s.notes.at(-1).host, text: "saved", bad: false });
+  assert.deepEqual(s.notes.at(-1), { host: s.notes.at(-1)!.host, text: "saved", bad: false });
   assert.match(s.fetchCalls[0].url, /lane=meridian/);
   assert.equal(s.fetchCalls[0].opts.body, "hello");
 });
@@ -177,7 +177,7 @@ test("a live 409 still warns the editor that is actually open, without moving it
   m.resolveJsonNull();
   await done;
   const s = m.state();
-  assert.deepEqual(s.notes.at(-1), { host: s.notes.at(-1).host, text: "changed on disk, so this was not saved", bad: true });
+  assert.deepEqual(s.notes.at(-1), { host: s.notes.at(-1)!.host, text: "changed on disk, so this was not saved", bad: true });
   assert.equal(b.open.mtime, "1", "a refused save must not advance the stamp");
   assert.equal(s.fileNavClean, "text of B", "a refused save must not move the baseline");
 });
@@ -193,7 +193,7 @@ test("a live error is reported on the open editor and leaves its state intact", 
   m.resolveJson({ ok: false, error: "disk full" });
   await done;
   const s = m.state();
-  assert.deepEqual(s.notes.at(-1), { host: s.notes.at(-1).host, text: "disk full", bad: true });
+  assert.deepEqual(s.notes.at(-1), { host: s.notes.at(-1)!.host, text: "disk full", bad: true });
   assert.equal(b.open.mtime, "1");
   assert.equal(s.fileNavClean, "text of B");
 });

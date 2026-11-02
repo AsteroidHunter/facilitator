@@ -3,35 +3,35 @@
 // section names' pressed shade; the sheets and the real press script are read
 // as text and run in a vm. This is geometry and rules, not rendering. (The
 // glass carried off the house, this file's other half, went with the lens.)
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const root = path.join(__dirname, "..");
-const source = name => readFileSync(path.join(root, name), "utf8");
+const source: (name: string) => string = name => readFileSync(path.join(root, name), "utf8");
 const css = source("card-tokens.css"), phone = source("m.html"), html = source("index.html");
 
 // ---- (2) the ticket list's arrows ------------------------------------------------
-const stripped = text => text.replace(/\/\*[\s\S]*?\*\//g, "");
+const stripped: (text: string) => string = text => text.replace(/\/\*[\s\S]*?\*\//g, "");
 // only the style sheets of a page, so a script's strings cannot read as rules
-const sheetOf = text => text.includes("<style") ? [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n") : text;
+const sheetOf: (text: string) => string = text => text.includes("<style") ? [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n") : text;
 // a selector list split at its commas, but not those inside :is( ... )
-const selectorsOf = list => { const out = []; let depth = 0, cur = "";
+const selectorsOf: (list: string) => string[] = list => { const out = []; let depth = 0, cur = "";
   for (const c of list) { if (c === "(") depth++; if (c === ")") depth--; if (c === "," && !depth) { out.push(cur.trim()); cur = ""; } else cur += c; }
   out.push(cur.trim()); return out; };
 // every rule whose selector list names the selector, each as its declarations
-function decls(text, selector) {
+function decls(text: string, selector: string) {
   const rules = [...stripped(sheetOf(text)).matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => selectorsOf(m[1]).includes(selector));
   return rules.map(m => Object.fromEntries(m[2].split(/;(?![^(]*\))/).filter(s => s.includes(":")).map(s => {
     const at = s.indexOf(":"); return [s.slice(0, at).trim(), s.slice(at + 1).trim().replace(/\s+/g, " ")];
   })));
 }
-const one = (text, selector) => { const r = decls(text, selector); assert.equal(r.length >= 1, true, selector); return Object.assign({}, ...r); };
-const first = (text, selector) => { const r = decls(text, selector); assert.equal(r.length >= 1, true, selector); return r[0]; };
+const one = (text: string, selector: string) => { const r = decls(text, selector); assert.equal(r.length >= 1, true, selector); return Object.assign({}, ...r); };
+const first = (text: string, selector: string) => { const r = decls(text, selector); assert.equal(r.length >= 1, true, selector); return r[0]; };
 
-for (const [page, text, u] of [["index.html", html, 1], ["m.html", phone, null]]) {
+for (const [page, text, u] of [["index.html", html, 1], ["m.html", phone, null]] satisfies [string, string, number | null][]) {
   test(`${page}: the arrows' press area is a square of --bar-sq, the size every control on the top row stands in`, () => {
     const arrow = one(css, "#tikhead .tik-page");
     assert.equal(arrow.width, "var(--bar-sq)"); assert.equal(arrow.height, "var(--bar-sq)");
@@ -77,7 +77,7 @@ for (const [page, text, u] of [["index.html", html, 1], ["m.html", phone, null]]
     assert.equal(tri.margin, "calc(var(--bar-mark) / -2) 0 0 calc(var(--bar-mark) / -2)");
     assert.equal(tri["border-radius"], "0");
     // the material is .qn-glass's, written out for the pseudo-element
-    const glass = decls(css, ".qn-glass").find(r => r["box-shadow"]);
+    const glass = decls(css, ".qn-glass").find(r => r["box-shadow"])!;
     for (const key of ["background-color", "background-image", "backdrop-filter", "-webkit-backdrop-filter", "box-shadow"])
       assert.equal(tri[key], glass[key], key);
     // the focus cue the button had (the triangle turns to ink) is the triangle's now
@@ -94,23 +94,23 @@ for (const [page, text] of [["index.html", html], ["m.html", phone]]) {
     const from = text.indexOf("const PRESS_MIN = 80;");
     assert.ok(from > 0);
     const code = text.slice(from, text.indexOf("\n  }\n", from) + 5);
-    const make = () => {
-      const listeners = {}, classes = new Set();
+    const make = (): HomeDragFakeElement => {
+      const listeners: Record<string, Function[]> = {}, classes = new Set<string>();
       return { listeners, classes, classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
         addEventListener(type, fn) { (listeners[type] ||= []).push(fn); }, fire(type, e = {}) { (listeners[type] || []).forEach(fn => fn(e)); } };
     };
     const names = [make(), make()], arrows = [make(), make()];
-    const timers = new Map(); let now = 0, id = 0;
+    const timers = new Map<number, { fn: () => void; at: number }>(); let now = 0, id = 0;
     const context = vm.createContext({
-      document: { querySelectorAll(sel) {
+      document: { querySelectorAll(sel: string) {
         const parts = sel.split(",").map(s => s.trim());
         return [...(parts.includes("#tikhead .tvb") ? names : []), ...(parts.includes("#tikhead .tik-page") ? arrows : [])];
       } },
       performance: { now: () => now },
-      setTimeout(fn, ms) { timers.set(++id, { fn, at: now + ms }); return id; }, clearTimeout: k => timers.delete(k),
-    });
+      setTimeout(fn: () => void, ms: number) { timers.set(++id, { fn, at: now + ms }); return id; }, clearTimeout: k => timers.delete(k),
+    } satisfies { clearTimeout(k: number): void; [name: string]: unknown });
     vm.runInContext(code, context);
-    const tick = ms => { now += ms; for (const [k, t] of [...timers]) if (t.at <= now) { timers.delete(k); t.fn(); } };
+    const tick: (ms: number) => void = ms => { now += ms; for (const [k, t] of [...timers]) if (t.at <= now) { timers.delete(k); t.fn(); } };
     for (const arrow of arrows) {
       arrow.fire("pointerdown"); assert.equal(arrow.classes.has("pressed"), true);
       arrow.fire("pointerup"); tick(30); assert.equal(arrow.classes.has("pressed"), true, "a quick click still shows the dip");

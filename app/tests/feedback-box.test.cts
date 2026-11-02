@@ -5,11 +5,11 @@
 // is feedbackBox in card-logic.js, run in a vm with small fake elements and a
 // fake clock; each page's own block is run the same way, with the profile and
 // the board replaced by fakes. No browser and no server.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
@@ -18,7 +18,7 @@ const PHONE = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const TOKENS = readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 const settle = async () => { for (let n = 0; n < 20; n++) await new Promise(resolve => setImmediate(resolve)); };
 
-function between(source, from, to) {
+function between(source: string, from: string, to: string) {
   const start = source.indexOf(from);
   const end = source.indexOf(to, start + from.length);
   assert.ok(start >= 0 && end > start, `${from} ... ${to} is not in the source`);
@@ -32,11 +32,11 @@ const FEEDBACK = between(LOGIC, "// ---- the feedback box", "// ---- a card's ma
 // a clock the box's timer runs on, moved by hand
 function clock() {
   let now = 0, next = 1;
-  const timers = new Map();
+  const timers = new Map<number, { at: number; fn: () => void }>();
   return {
-    setTimeout(fn, ms) { const id = next++; timers.set(id, { at: now + ms, fn }); return id; },
-    clearTimeout(id) { timers.delete(id); },
-    tick(ms) {
+    setTimeout(fn: () => void, ms: number) { const id = next++; timers.set(id, { at: now + ms, fn }); return id; },
+    clearTimeout(id: number) { timers.delete(id); },
+    tick(ms: number) {
       const end = now + ms;
       for (;;) {
         const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
@@ -51,8 +51,8 @@ function clock() {
   };
 }
 
-function fakeElement(extra = {}) {
-  const classes = new Set(), listeners = {};
+function fakeElement(extra: Partial<FeedbackBoxFakeElement> = {}): FeedbackBoxFakeElement {
+  const classes = new Set<string>(), listeners: Record<string, Function> = {};
   return {
     value: "", disabled: false, readOnly: false, dataset: {}, textContent: "", attrs: {}, props: {}, listeners,
     style: { setProperty(k, v) { this.props = { ...this.props, [k]: v }; }, props: {} },
@@ -64,9 +64,9 @@ function fakeElement(extra = {}) {
   };
 }
 
-function box({ ready = true, send, enter, wait, moved } = {}) {
+function box({ ready = true, send, enter, wait, moved }: Partial<FeedbackBoxTestOptions> = {}) {
   const time = clock();
-  const sent = [];
+  const sent: string[] = [];
   const els = { box: fakeElement(), ta: fakeElement(), send: fakeElement(), note: fakeElement() };
   const context = vm.createContext({ setTimeout: time.setTimeout, clearTimeout: time.clearTimeout, Promise });
   vm.runInContext(FEEDBACK, context);
@@ -77,9 +77,9 @@ function box({ ready = true, send, enter, wait, moved } = {}) {
   });
   return {
     els, api, time, sent,
-    type(text) { els.ta.value = text; els.ta.listeners.input(); },
+    type(text: string) { els.ta.value = text; els.ta.listeners.input(); },
     press() { els.send.listeners.click(); },
-    key(e) {
+    key(e: { key?: string; shiftKey?: boolean; repeat?: boolean }) {
       const event = { key: "Enter", shiftKey: false, repeat: false, prevented: false, preventDefault() { this.prevented = true; }, ...e };
       els.ta.listeners.keydown(event);
       return event;
@@ -275,7 +275,7 @@ test("it is not the accent: the ring, the cross and the arrow wear the page's in
 
 // ---- where it stands on each page -----------------------------------------------
 
-function improvements(source, from, to) {
+function improvements(source: string, from: string, to: string) {
   const setsrc = between(source, from, to);
   const start = setsrc.indexOf('<div data-section="improvements"');
   assert.ok(start >= 0, "no Improvements section");
@@ -314,19 +314,19 @@ test("the box is a tall one, with room under its words for the arrow", () => {
 
 // ---- the Mac page's wiring ---------------------------------------------------------
 
-function macPage({ profile }) {
-  const elements = new Map(), calls = [], gate = [], built = {}, caret = { queued: 0 };
-  const element = id => {
+function macPage({ profile }: { profile: FeedbackBoxProfile }) {
+  const elements = new Map<string, FeedbackBoxFakeElement>(), calls: [string, string, unknown][] = [], gate: boolean[] = [], built = {} as FeedbackBoxPageBuilt, caret = { queued: 0 };
+  const element: (id: string) => FeedbackBoxFakeElement = id => {
     if (!elements.has(id)) elements.set(id, fakeElement({ id, checked: false, closest: () => element("fbrow") }));
-    return elements.get(id);
+    return elements.get(id)!;
   };
   let overlay = null;
-  const sheet = { opened: 0, closed: 0, seated: 0, focused: 0, hooks: null, row: null };
+  const sheet: FeedbackBoxMacSheet = { opened: 0, closed: 0, seated: 0, focused: 0, hooks: null, row: null };
   const context = vm.createContext({
     document: { getElementById: element, body: { classList: { add() {}, remove() {} } } },
     settingsStore: { getItem: () => null, setItem() {}, removeItem() {} },
-    settingsOverlay: (host, source, opts) => { overlay = opts; return { open: () => opts.onOpen() }; },
-    feedbackOverlay: (host, row, opts) => {
+    settingsOverlay: (host: unknown, source: unknown, opts: FeedbackBoxSheetHooks) => { overlay = opts; return { open: () => opts.onOpen() }; },
+    feedbackOverlay: (host: unknown, row: unknown, opts: FeedbackBoxSheetHooks) => {
       sheet.row = row; sheet.hooks = opts;
       return { open: () => { sheet.opened++; opts.onOpen(); }, close: () => { sheet.closed++; opts.onClose(); },
                seat: () => { sheet.seated++; }, focus: () => { sheet.focused++; } };
@@ -338,8 +338,8 @@ function macPage({ profile }) {
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},
     // the board's block caret hands its queue over later (index.html), so the page must look it up when it is told
     queueFatCaret: () => { caret.queued++; },
-    feedbackBox: (els, opts) => { Object.assign(built, { els, opts }); return { setReady: ready => gate.push(ready) }; },
-    fetch: async (url, init = {}) => {
+    feedbackBox: (els: FeedbackBoxPageBuilt["els"], opts: FeedbackBoxTestOptions): { setReady(ready: boolean): void } => { Object.assign(built, { els, opts }); return { setReady: ready => gate.push(ready) }; },
+    fetch: async (url: string, init: { method?: string; body?: string } = {}) => {
       calls.push([url, init.method || "GET", init.body ? JSON.parse(init.body) : null]);
       if (url === "/profile") return { ok: true, json: async () => ({ ...profile }) };
       if (url === "/feedback") return { ok: true };
@@ -382,7 +382,7 @@ test("the Mac sends through POST /feedback and answers whether it went; Enter se
   const { opts } = page.built;
   assert.equal(await opts.send("Hello there"), true);
   assert.deepEqual(page.calls.at(-1), ["/feedback", "POST", { message: "Hello there" }]);
-  const key = e => opts.enter({ key: "Enter", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, ...e });
+  const key: (e: Partial<KeyboardEvent>) => boolean = e => opts.enter({ key: "Enter", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, ...e });
   assert.equal(key({}), true);
   assert.equal(key({ shiftKey: true }), false);
   assert.equal(key({ altKey: true }), false);
@@ -396,18 +396,18 @@ test("the Mac page has the block caret measure again when the box is emptied", (
   const page = macPage({ profile: { name: "Ada", email: "ada@example.org" } });
   assert.equal(typeof page.built.opts.moved, "function", "the Mac page does not hear that the box was emptied");
   assert.equal(page.caret.queued, 0);
-  page.built.opts.moved();
+  page.built.opts.moved!();
   assert.equal(page.caret.queued, 1, "it did not reach the block caret's queue");
   assert.match(MAC, /let queueFatCaret = \(\) => \{\};/);
 });
 
 // ---- the phone's wiring --------------------------------------------------------------
 
-function phonePage({ profile, keyboard = false, refuse = false }) {
-  const elements = new Map(), calls = [], gate = [], built = {};
-  const element = id => {
+function phonePage({ profile, keyboard = false, refuse = false }: { profile: FeedbackBoxProfile; keyboard?: boolean; refuse?: boolean }) {
+  const elements = new Map<string, FeedbackBoxFakeElement>(), calls: [string, string, unknown][] = [], gate: boolean[] = [], built = {} as FeedbackBoxPageBuilt;
+  const element: (id: string) => FeedbackBoxFakeElement = id => {
     if (!elements.has(id)) elements.set(id, fakeElement({ id }));
-    return elements.get(id);
+    return elements.get(id)!;
   };
   const item = fakeElement();
   const context = vm.createContext({
@@ -415,9 +415,9 @@ function phonePage({ profile, keyboard = false, refuse = false }) {
       getElementById: element,
       querySelector: sel => (sel === '#setpage .sp-item[data-section="improvements"]' ? item : null),
       body: { classList: { contains: c => c === "kb" && keyboard } },
-    },
-    feedbackBox: (els, opts) => { Object.assign(built, { els, opts }); return { setReady: ready => gate.push(ready) }; },
-    fetch: async (url, init = {}) => {
+    } satisfies FeedbackBoxPhoneDocument,
+    feedbackBox: (els: FeedbackBoxPageBuilt["els"], opts: FeedbackBoxTestOptions): { setReady(ready: boolean): void } => { Object.assign(built, { els, opts }); return { setReady: ready => gate.push(ready) }; },
+    fetch: async (url: string, init: { method?: string; body?: string } = {}) => {
       calls.push([url, init.method || "GET", init.body ? JSON.parse(init.body) : null]);
       if (url === "/profile") return { ok: true, json: async () => ({ ...profile }) };
       if (url === "/feedback") return { ok: !refuse };
@@ -449,7 +449,7 @@ test("the phone sends through the phone link's POST /feedback, and a refusal is 
 });
 
 test("on the phone Enter sends only while the on-screen keyboard is down, as a card's typing box does", () => {
-  const key = (page, e) => page.built.opts.enter({ key: "Enter", shiftKey: false, altKey: false, ctrlKey: false,
+  const key = (page: ReturnType<typeof phonePage>, e: Partial<KeyboardEvent>) => page.built.opts.enter({ key: "Enter", shiftKey: false, altKey: false, ctrlKey: false,
                                                    metaKey: false, isComposing: false, ...e });
   const down = phonePage({ profile: {} }), up = phonePage({ profile: {}, keyboard: true });
   assert.equal(key(down, {}), true);
@@ -513,9 +513,9 @@ test("the phone has no bug pill and no sheet: its feedback box stays in Settings
 
 // a small tree of fake elements, enough for the sheet to move its row about
 function sheetDom() {
-  const timers = [], active = { el: null }, docListeners = {};
-  const make = (tag, cls = "", text = "") => {
-    const n = {
+  const timers: { fn: (() => void) | null; ms: number }[] = [], active: { el: FeedbackSheetNode | null } = { el: null }, docListeners: Record<string, Function> = {};
+  const make = (tag: string, cls = "", text = "") => {
+    const n: FeedbackSheetNode = {
       tag, text, parent: null, kids: [], attrs: {}, listeners: {}, tabIndex: -1, focused: 0,
       cls: new Set(String(cls).split(" ").filter(Boolean)),
       isConnected: true,
@@ -523,8 +523,8 @@ function sheetDom() {
       setAttribute(k, v) { n.attrs[k] = v; },
       addEventListener(type, fn) { (n.listeners[type] ||= []).push(fn); },
       appendChild(k) { if (k.parent) k.parent.kids.splice(k.parent.kids.indexOf(k), 1); k.parent = n; n.kids.push(k); return k; },
-      before(k) { if (k.parent) k.parent.kids.splice(k.parent.kids.indexOf(k), 1); k.parent = n.parent; n.parent.kids.splice(n.parent.kids.indexOf(n), 0, k); },
-      after(k) { if (k.parent) k.parent.kids.splice(k.parent.kids.indexOf(k), 1); k.parent = n.parent; n.parent.kids.splice(n.parent.kids.indexOf(n) + 1, 0, k); },
+      before(k) { if (k.parent) k.parent.kids.splice(k.parent.kids.indexOf(k), 1); k.parent = n.parent; n.parent!.kids.splice(n.parent!.kids.indexOf(n), 0, k); },
+      after(k) { if (k.parent) k.parent.kids.splice(k.parent.kids.indexOf(k), 1); k.parent = n.parent; n.parent!.kids.splice(n.parent!.kids.indexOf(n) + 1, 0, k); },
       contains(k) { for (let p = k; p; p = p.parent) if (p === n) return true; return false; },
       focus() { n.focused++; active.el = n; },
       blur() { if (active.el === n) active.el = null; },
@@ -533,7 +533,7 @@ function sheetDom() {
     Object.defineProperty(n, "parentNode", { get: () => n.parent });
     return n;
   };
-  const fire = (n, type, event) => { for (const fn of n.listeners[type] || []) fn(event); };
+  const fire = (n: FeedbackSheetNode, type: string, event: unknown) => { for (const fn of n.listeners[type] || []) fn(event); };
   return { make, timers, active, docListeners, fire };
 }
 
@@ -544,13 +544,13 @@ function feedbackSheet({ disabled = false } = {}) {
   ta.disabled = disabled;
   row.querySelector = sel => (sel === ".setlabel span" ? title : sel === "textarea" ? ta : null);
   settingsBox.appendChild(row);
-  const opened = [], closed = [];
+  const opened: number[] = [], closed: number[] = [];
   const context = vm.createContext({
-    h: (tag, cls, text) => d.make(tag, cls, text),
-    document: { createComment: () => d.make("#comment"), addEventListener: (t, fn) => { d.docListeners[t] = fn; } },
-    setTimeout: (fn, ms) => { d.timers.push({ fn, ms }); return d.timers.length; },
+    h: (tag: string, cls?: string, text?: string) => d.make(tag, cls, text),
+    document: { createComment: () => d.make("#comment"), addEventListener: (t: string, fn: Function) => { d.docListeners[t] = fn; } },
+    setTimeout: (fn: () => void, ms: number) => { d.timers.push({ fn, ms }); return d.timers.length; },
     clearTimeout: id => { if (d.timers[id - 1]) d.timers[id - 1].fn = null; },
-  });
+  } satisfies { clearTimeout(id: number): void; [name: string]: unknown });
   Object.defineProperty(context.document, "activeElement", { get: () => d.active.el });
   vm.runInContext(KEYS, context);   // the sheet's Escape asks imeKey
   vm.runInContext(FEEDBACK, context);
@@ -619,7 +619,7 @@ test("a press on the veil outside the sheet puts it away; a press inside, or a d
 
 test("Escape puts the sheet away, and no key goes on to the board", () => {
   const f = feedbackSheet();
-  const key = k => ({ key: k, stopped: 0, prevented: 0, stopPropagation() { this.stopped++; }, preventDefault() { this.prevented++; } });
+  const key: (k: string) => FeedbackSheetKey = k => ({ key: k, stopped: 0, prevented: 0, stopPropagation() { this.stopped++; }, preventDefault() { this.prevented++; } });
   f.sheet.open();
   const other = key("a");
   f.d.fire(f.veil, "keydown", other);
@@ -701,7 +701,7 @@ test("the Mac wiring: the pill opens the sheet, the sheet holds the board's keys
   assert.deepEqual(page.gate, [true], "opening the sheet did not wake the box from the profile");
   assert.equal(page.sheet.focused, 1, "the woken box was not given the focus");
   assert.equal(pill.attrs["aria-expanded"], "true");
-  page.sheet.hooks.onClose();
+  page.sheet.hooks!.onClose();
   assert.equal(pill.attrs["aria-expanded"], "false");
   page.open();
   assert.equal(page.sheet.closed, 1, "opening Settings left the sheet open");
@@ -729,9 +729,9 @@ test("the sheet's rules: 4:3 and narrower than the settings page, in the middle 
   assert.doesNotMatch(rules, /--accent|purple|violet/i);
 });
 
-test("the sheet's width is Akash's pick, 40.9% of the window, and everything in it is tied to that width, not to pixels", () => {
+test("the sheet's width is the picked 40.9% of the window, and everything in it is tied to that width, not to pixels", () => {
   const rules = TOKENS.slice(TOKENS.indexOf("the feedback sheet (feedbackOverlay"), TOKENS.indexOf("The link menu uses"));
-  const sheetRule = /\.fb-sheet\{([^}]*)\}/.exec(rules)[1];
+  const sheetRule = /\.fb-sheet\{([^}]*)\}/.exec(rules)![1];
   assert.match(sheetRule, /(?:^|[\s;])width:40\.9%/);
   // the sheet is a size container, so its children's cqw are shares of its own width
   assert.match(sheetRule, /container-type:\s*inline-size/);

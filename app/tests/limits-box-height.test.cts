@@ -2,57 +2,65 @@
 // its heading, the bars it has and its timestamp line, with a small gap under
 // the heading and no spare room above the bars. The height is worked out from
 // the sheet and the nodes the widget draws (limits-box-model.cjs).
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { CSS, declarations, boxHeight } = require("./limits-box-model.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { CSS, declarations, boxHeight }: import("./limits-box-model.cts").Api = require("./limits-box-model.cts");
 const ROOT = process.env.HOME_SOURCE_ROOT || path.resolve(__dirname, "..");
 const SOURCE = fs.readFileSync(path.join(ROOT, "home-widgets.js"), "utf8");
 
 class Element {
-  constructor(tag, doc) {
+  declare tagName: string;
+  declare ownerDocument: unknown;
+  declare children: Element[];
+  declare attrs: Record<string, string>;
+  declare style: Record<string, string>;
+  declare className: string;
+  declare hidden: boolean;
+  declare _text: string;
+  constructor(tag: string, doc: unknown) {
     this.tagName = tag.toUpperCase(); this.ownerDocument = doc; this.children = []; this.attrs = {};
     this.style = {}; this.className = ""; this.hidden = false; this._text = "";
   }
-  set textContent(value) { this._text = String(value); this.children = []; }
-  get textContent() { return this._text + this.children.map(c => c.textContent).join(""); }
-  appendChild(child) { this.children.push(child); return child; }
-  setAttribute(name, value) { this.attrs[name] = String(value); }
-  getAttribute(name) { return this.attrs[name] ?? null; }
-  get classList() { return { toggle() {}, add() {}, remove() {}, contains: n => this.className.split(/\s+/).includes(n) }; }
+  set textContent(value: unknown) { this._text = String(value); this.children = []; }
+  get textContent(): string { return this._text + this.children.map(c => c.textContent).join(""); }
+  appendChild(child: Element) { this.children.push(child); return child; }
+  setAttribute(name: string, value: unknown) { this.attrs[name] = String(value); }
+  getAttribute(name: string) { return this.attrs[name] ?? null; }
+  get classList(): { toggle(): void; add(): void; remove(): void; contains(n: string): boolean } { return { toggle() {}, add() {}, remove() {}, contains: n => this.className.split(/\s+/).includes(n) }; }
   addEventListener() {}
   removeEventListener() {}
 }
-function widgets(store) {
-  const doc = { createElement: tag => new Element(tag, doc), addEventListener() {}, removeEventListener() {} };
-  const ctx = { document: doc, console, setTimeout, clearTimeout, localStorage: store };
+function widgets(store: LimitsBoxHeightStorage) {
+  const doc: { createElement(tag: string): Element; addEventListener(): void; removeEventListener(): void } = { createElement: tag => new Element(tag, doc), addEventListener() {}, removeEventListener() {} };
+  const ctx: import("node:vm").Context = { document: doc, console, setTimeout, clearTimeout, localStorage: store };
   ctx.window = ctx;
   vm.runInNewContext(SOURCE, ctx);
   return { W: ctx.TokenWidgets, root: () => new Element("div", doc) };
 }
-function storage(seed = {}) {
+function storage(seed: Record<string, string> = {}): LimitsBoxHeightStorage {
   const values = new Map(Object.entries(seed));
   return { values, getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
 }
 const FAR = 4102444800;
-const win = used => ({ used, resets: FAR });
+const win: (used: number) => LimitsBoxHeightWindow = used => ({ used, resets: FAR });
 // an answer with the first n of the four possible bars
-const WINDOWS = [["claude", "five_hour"], ["claude", "weekly"], ["codex", "five_hour"], ["codex", "weekly"]];
-function answer(n) {
-  const out = { fetched: 1000, now: 1000 };
+const WINDOWS: ["claude" | "codex", string][] = [["claude", "five_hour"], ["claude", "weekly"], ["codex", "five_hour"], ["codex", "weekly"]];
+function answer(n: number) {
+  const out: LimitsBoxHeightAnswer = { fetched: 1000, now: 1000 };
   WINDOWS.slice(0, n).forEach(([tool, span], i) => { (out[tool] ||= {})[span] = win(10 + i); });
   return out;
 }
 // the owner's case: Claude 5-hour and weekly, Codex weekly only
 const THREE = { claude: { five_hour: win(30), weekly: win(48) }, codex: { weekly: win(12) }, fetched: 1000, now: 1000 };
-const kept = a => storage({ "home.limits": JSON.stringify({ at: 900000, answer: a }) });
+const kept: (a: object) => LimitsBoxHeightStorage = a => storage({ "home.limits": JSON.stringify({ at: 900000, answer: a }) });
 const never = () => new Promise(() => {});
-const pending = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
-const barsOf = host => host.children[0].children.find(c => c.className === "lm-rows").children.filter(c => c.className === "lm-row").length;
-const height = (host, mac = true, unit = 1) => boxHeight(host.children[0], { mac, unit });
-const draw = async (a, opts = {}) => {
+const pending = () => { let resolve!: (value: unknown) => void, reject!: (reason?: unknown) => void; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+const barsOf: (host: Element) => number = host => host.children[0].children.find(c => c.className === "lm-rows")!.children.filter(c => c.className === "lm-row").length;
+const height = (host: Element, mac = true, unit = 1) => boxHeight(host.children[0], { mac, unit });
+const draw = async (a: object, opts = {}) => {
   const { W, root } = widgets(storage());
   const host = root(), box = W.limits(host, { now: () => 1000000, load: async () => a, ...opts });
   await box.refresh();
@@ -137,7 +145,7 @@ test("first paint with the owner's three bars is the finished height, and a relo
 
 test("the box changes height only when the number of bars changes", async () => {
   const { W, root } = widgets(kept(THREE));
-  const host = root(); let reply = THREE;
+  const host = root(); let reply: LimitsBoxHeightAnswer = THREE;
   const box = W.limits(host, { now: () => 1000000, load: async () => reply });
   const opened = height(host);
   reply = { ...THREE, claude: { five_hour: win(77), weekly: win(5) } };
@@ -156,7 +164,7 @@ test("the box changes height only when the number of bars changes", async () => 
 test("before any answer was ever kept, a loading or failure message is never taller than one bar's box", async () => {
   const one = height(await draw(answer(1)));
   const { W, root } = widgets(storage());
-  const host = root(); let fail = false, reply = {};
+  const host = root(); let fail = false, reply: object = {};
   const box = W.limits(host, { now: () => 1000000, load: () => (fail ? Promise.reject(new Error("offline")) : Promise.resolve(reply)) });
   assert.match(host.textContent, /Reading usage limits/);
   assert.ok(height(host) <= one + 1e-9, "the loading message");
