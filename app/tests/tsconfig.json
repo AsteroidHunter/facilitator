@@ -14,7 +14,9 @@
       "codemirror-live-markdown": ["../../tools/typescript/node_modules/codemirror-live-markdown"]
     },
     "strict": false,
-    "noImplicitAny": false,
+    "noImplicitAny": true,
+    "noImplicitThis": true,
+    "strictNullChecks": true,
     "tsBuildInfoFile": "../../tools/typescript/.tsbuildinfo/app-tests.tsbuildinfo"
   },
   "include": ["*.cts", "*.mts", "types/*.d.ts", "../ts/types/data.d.ts", "../ts/types/reports.d.ts",

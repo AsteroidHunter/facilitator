@@ -11,6 +11,7 @@
     "strict": false,
     "noImplicitAny": true,
     "noImplicitThis": true,
+    "strictNullChecks": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-tests.tsbuildinfo"
   },
   "include": ["unit/*.cts", "../ts/*.ts", "../ts/pure/*.ts", "../ts/types/app.d.ts", "../ts/types/main.d.ts",
