@@ -1,0 +1,278 @@
+// the app under the board's lock (the plan's step 4.7). every fixture holds the lock, as
+// a person's board does: the board answers an agent that carries its key and a window
+// that carries its cookie, and no one else. the app's window gets its cookie from the
+// board guard before it first loads the board (ts/window-pass.ts). here: the board
+// loads and becomes usable with no refusal, the live line is up, a picture in a card's
+// box and the narrow view draw, the terminal opens in the project's folder, "Quit
+// Facilitator?" asks while an agent listens (its read of /state carries the key), a
+// board the guard moved to the next pair is let in there, and a cookie the board no
+// longer keeps (its list of windows emptied while it runs, then the board started
+// again) is got again, without the lock's page being drawn
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const http: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts");
+const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.cts");
+const { cli }: import("./helpers/board_cli.cts").Api = require("./helpers/board_cli.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
+
+const owner = h.ownerProfileWatch();
+const found: Record<string, any> = {};
+after(() => {
+  fs.writeFileSync(path.join(h.evidenceDir("lock"), "results.json"), JSON.stringify(found, null, 2) + "\n");
+  owner.check();
+});
+
+const STOP_WAIT_MS = 10000;
+const pairFree = (port: number) => h.listenerPids(port).length === 0 && h.listenerPids(port + 1).length === 0;
+const lanesOf = (info?) => path.join(info.fixture, "lanes");
+const windowLines = (info?, since = 0) => h.logLines(info).slice(since).filter(l => l.kind === "window");
+
+// the board's own read with and without what its lock asks for
+async function lockFacts(info?) {
+  const without = await fetch(info.origin + "/state", { signal: AbortSignal.timeout(5000) });
+  const withKey = await fetch(info.origin + "/state", { headers: h.keyHeaders(info), signal: AbortSignal.timeout(5000) });
+  return { without: without.status, withKey: withKey.status };
+}
+
+async function quitApp(app?) {
+  const proc = app.process();
+  await h.within(app.evaluate(({ app: a }) => { a.quit(); }), 5000, "app.quit").catch(() => {});
+  if (proc.exitCode !== null || proc.signalCode !== null) return { code: proc.exitCode, signal: proc.signalCode };
+  return h.orNull(new Promise<any>(resolve => proc.once("exit", (code, signal) => resolve({ code, signal }))), 20000);
+}
+
+test("under the lock the board loads and becomes usable, its live line is up, a box picture and the narrow view draw",
+  { timeout: 240000 }, async () => {
+    const info = makeFixture();
+    let app;
+    const out: any = (found.loads = {});
+    try {
+      const began = Date.now();
+      app = await h.launchApp(info);
+      const board = await h.boardPage(app, info.origin, 60000);
+      await h.usable(info, "launch", began, 60000);
+      out.lock = await lockFacts(info);
+      assert.deepEqual(out.lock, { without: 401, withKey: 200 }, "the fixture's board is not locked");
+
+      // the window got its pass and was let in at the first load: nothing was refused
+      const lines = windowLines(info);
+      out.window = lines.filter(l => l.event === "pass" || l.event === "locked");
+      assert.deepEqual(out.window.map(l => [l.event, l.made]), [["pass", true]]);
+      assert.equal(await board.evaluate(() => document.body.classList.contains("layout-ready")), true);
+      assert.ok(!(await board.evaluate(() => document.body.innerText)).includes("facilitator run"), "the lock's page");
+      assert.equal((await h.statusView(app)).state, "none");
+
+      // the live line: the page's fallback poll is not running
+      out.deskTicker = await h.waitFor(() => board.evaluate(() => deskTicker), t => t === 0, 20000);
+
+      // a picture in a card's box
+      const made = await h.api(info, "POST", "/create?owner=facilitator", "Lock picture card");
+      const put = await fetch(info.origin + `/magic?box=${encodeURIComponent(made.id)}&kind=image&title=picture`,
+                              { method: "POST", body: boardCards.picture(320, 200), headers: h.keyHeaders(info),
+                                signal: AbortSignal.timeout(30000) });
+      assert.equal(put.status, 200);
+      await h.waitFor(() => board.evaluate(id => typeof els !== "undefined" && !!els[id], made.id), ok => ok, 15000);
+      await board.evaluate(id => select(id), made.id);
+      out.picture = await h.waitFor(() => board.evaluate(() => {
+        const img = MB.el.classList.contains("on") ? MB.view.body.querySelector(".mbimg") : null;
+        return img ? { drawn: (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0 } : null;
+      }), v => !!v && v.drawn, 20000);
+      await h.capture(app, path.join(h.evidenceDir("lock"), "box-picture.png"));
+
+      // the narrow view: the phone's document in a frame, where the display is tall enough
+      const displays = await h.within(app.evaluate(({ screen }) => screen.getAllDisplays().map(d => d.workArea)), 5000);
+      const facts = await h.windowFacts(app);
+      const frame = [facts.size[0] - facts.content[0], facts.size[1] - facts.content[1]];
+      const tallest = Math.max(...displays.map(a => a.height - frame[1]));
+      const needs = facts.min[0] * 1.32;
+      out.narrow = { tallest, needs };
+      if (tallest > needs) {
+        const area = displays.find(a => a.height - frame[1] === tallest);
+        await h.within(app.evaluate((electron, a) => {
+          globalThis.facilitatorTest.boardWindow().setBounds({ x: a.x, y: a.y, width: 1000, height: a.height });
+        }, area), 5000);
+        const phone = await h.waitFor(() => board.frames().find(f => /\/m\?mac=1/.test(f.url())) || null, f => !!f, 15000);
+        await h.waitFor(() => phone.evaluate(() => document.readyState), s => s === "complete", 15000);
+        out.narrow.status = await phone.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).responseStatus);
+        out.narrow.text = (await phone.evaluate(() => document.body.innerText)).slice(0, 80);
+        assert.equal(out.narrow.status, 200, "the narrow view's frame was refused");
+        assert.ok(!out.narrow.text.includes("facilitator run"), "the lock's page in the narrow view");
+        await h.capture(app, path.join(h.evidenceDir("lock"), "narrow-view.png"));
+      } else {
+        // this display is too short for the window to open the narrow view by itself: the
+        // same document, the phone's in a frame at a phone's width, is opened by hand
+        out.narrow.result = "the display is too short for the narrow view: the phone document was opened in a frame by hand";
+        await board.evaluate(() => {
+          const f = document.createElement("iframe");
+          f.id = "lock-test-phone";
+          f.src = "/m?mac=1";
+          f.style.cssText = "position:fixed;top:40px;right:20px;width:390px;height:760px;border:1px solid #888;z-index:99999;background:#fff";
+          document.body.appendChild(f);
+        });
+        const phone = await h.waitFor(() => board.frames().find(f => /\/m\?mac=1/.test(f.url())) || null, f => !!f, 15000);
+        await h.waitFor(() => phone.evaluate(() => document.readyState), s => s === "complete", 15000);
+        await h.sleep(1500);
+        out.narrow.status = await phone.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).responseStatus);
+        out.narrow.text = (await phone.evaluate(() => document.body.innerText)).slice(0, 80);
+        out.narrow.drawn = await phone.evaluate(() => document.body.getBoundingClientRect().height > 100);
+        assert.equal(out.narrow.status, 200, "the phone document was refused");
+        assert.ok(!out.narrow.text.includes("facilitator run"), "the lock's page in the frame");
+        assert.equal(out.narrow.drawn, true);
+        await h.capture(app, path.join(h.evidenceDir("lock"), "narrow-view.png"));
+      }
+      assert.deepEqual(windowLines(info).filter(l => l.event === "locked"), [], "a refusal was met");
+    } finally {
+      await h.closeApp(app, info);
+      h.copyEvidence(info, "lock-loads");
+      removeFixture(info);
+    }
+  });
+
+test("under the lock the terminal opens in the project's folder", { timeout: 240000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out: any = (found.terminal = {});
+  try {
+    fs.writeFileSync(path.join(info.env.HOME, ".zshrc"), "");
+    const began = Date.now();
+    app = await h.launchApp(info);
+    await h.boardPage(app, info.origin, 60000);
+    await h.usable(info, "launch", began, 60000);
+    assert.equal((await lockFacts(info)).without, 401);
+    await hooked.evaluate(info, `setTab("alpha"), true`);
+    await h.waitFor(() => hooked.evaluate(info, "activeOwner"), v => v === "alpha", 10000);
+    await hooked.command(info, { do: "terminal", op: "command", name: "toggle" });
+    const st = await h.waitFor(() => hooked.command(info, { do: "terminal", op: "state" }),
+                               s => s.visible && !s.moving && s.sessions.length === 1, 20000);
+    out.sessions = st.sessions;
+    assert.equal(st.sessions[0].folder, path.join(lanesOf(info), "alpha"),
+                 "the folder came from the board's /state, which the lock answers with the key");
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "lock-terminal");
+    removeFixture(info);
+  }
+});
+
+test("under the lock Quit asks \"Quit Facilitator?\" while an agent listens", { timeout: 240000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const stop = new AbortController();
+  const out: any = (found.quit = {});
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    await h.boardPage(app, info.origin, 60000);
+    await h.usable(info, "launch", began, 60000);
+    const server = h.listenerPids(info.port)[0];
+    fetch(`${info.origin}/wait?owner=facilitator&timeout=120&agent=lock`, { headers: h.keyHeaders(info), signal: stop.signal })
+      .catch(() => null);
+    await h.waitFor(() => h.api(info, "GET", "/state"), s => !!(s.listening && s.listening.facilitator), 15000);
+
+    const since = h.logLines(info).length;
+    await hooked.command(info, { do: "quit-question", answer: "cancel" });
+    await h.within(app.evaluate(({ app: a }) => { a.quit(); }), 5000, "app.quit").catch(() => {});
+    const kept = await h.waitForLog(info, l => l.kind === "quit" && l.stage === "kept", 15000, since);
+    const asked = h.logLines(info).slice(since).find(l => l.kind === "quit" && l.stage === "agents");
+    out.cancel = { kept, asked, listener: h.listenerPids(info.port) };
+    assert.equal(kept.why, "agents");
+    assert.deepEqual([asked.lanes, asked.answer], [1, "cancel"], "the question did not see the agent");
+    assert.deepEqual(out.cancel.listener, [server], "the board was touched");
+
+    await hooked.command(info, { do: "quit-question", answer: "quit" });
+    const exit = await quitApp(app);
+    app = null;
+    await h.waitFor(() => pairFree(info.port), ok => ok, STOP_WAIT_MS + 5000, 50);
+    assert.ok(exit, "the app did not exit");
+  } finally {
+    stop.abort();
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "lock-quit");
+    removeFixture(info);
+  }
+});
+
+test("a board the guard moved to the next pair is let in there", { timeout: 180000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const foreign = http.createServer((req, res) => { res.writeHead(404); res.end("not a board"); });
+  const out: any = (found.moved = {});
+  try {
+    await new Promise<void>((resolve, reject) => { foreign.once("error", reject); foreign.listen(info.port, "127.0.0.1", resolve); });
+    const began = Date.now();
+    app = await h.launchApp(info, { omit: ["FACILITATOR_APP_PORT"] });
+    const line = await h.waitForLog(info, l => l.kind === "moved" && l.src === "guard", 30000);
+    const origin = `http://127.0.0.1:${line.to}`;
+    const board = await h.boardPage(app, origin, 60000);
+    await h.usable(info, "launch", began, 60000);
+    const facts = await fetch(origin + "/state", { signal: AbortSignal.timeout(5000) });
+    out.moved = { from: line.from, to: line.to, url: board.url(), withoutKey: facts.status,
+                  window: windowLines(info).filter(l => l.event === "pass" || l.event === "locked") };
+    assert.notEqual(line.to, info.port);
+    assert.equal(facts.status, 401, "the moved board is not locked");
+    assert.deepEqual(out.moved.window.map(l => [l.event, l.made]), [["pass", true]]);
+    assert.equal(await board.evaluate(() => document.body.classList.contains("layout-ready")), true);
+    assert.ok(!(await board.evaluate(() => document.body.innerText)).includes("facilitator run"), "the lock's page");
+    const exit = await quitApp(app);
+    app = null;
+    await h.waitFor(() => pairFree(line.to), ok => ok, STOP_WAIT_MS + 5000, 50);
+    assert.ok(exit, "the app did not exit");
+  } finally {
+    await h.closeApp(app, info);
+    await new Promise<void>(resolve => foreign.close(() => resolve()));
+    h.copyEvidence(info, "lock-moved");
+    removeFixture(info);
+  }
+});
+
+test("a cookie the board no longer keeps is got again, and the lock's page is never drawn", { timeout: 240000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out: any = (found.lost = {});
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    await h.usable(info, "launch", began, 60000);
+    await board.evaluate(() => { (window as any).__before = 1; });
+    const keys = path.join(info.board, "data", "window-keys.json");
+    out.keysBefore = JSON.parse(fs.readFileSync(keys, "utf8")).keys.length;
+    assert.ok(out.keysBefore >= 1, "the app's pass is in the list");
+
+    // the list emptied while the board runs, then the board started again: it reads the
+    // empty list at its start and no longer knows the app's cookie
+    fs.writeFileSync(keys, JSON.stringify({ keys: [] }, null, 1) + "\n", { mode: 0o600 });
+    const since = h.logLines(info).length;
+    const first = h.listenerPids(info.port)[0];
+    const restarted = await cli(info, "restart").done;
+    assert.equal(restarted.status, 0, restarted.err);
+    await h.waitFor(() => h.listenerPids(info.port), p => p.length === 1 && p[0] !== first, 40000);
+
+    // the page's next read is refused, it opens itself, the app cancels that open
+    // before it draws, gets a new pass and loads the board again
+    const refused = await h.waitForLog(info, l => l.kind === "window" && l.event === "locked", 60000, since);
+    const again = await h.waitForLog(info, l => l.kind === "window" && l.event === "pass" && l.made === true, 60000, since);
+    const page = await h.waitFor(() => app.windows().find(p => p.url().startsWith(info.origin + "/")) || null, p => !!p, 30000);
+    await h.waitFor(() => page.evaluate(() => (window as any).__before === undefined && document.body.classList.contains("layout-ready")),
+                    ok => ok, 60000);
+    const text = await page.evaluate(() => document.body.innerText);
+    out.recovered = { refused, again, keysAfter: JSON.parse(fs.readFileSync(keys, "utf8")).keys.length,
+                      failed: windowLines(info, since).filter(l => l.event === "load-failed") };
+    assert.ok(!text.includes("facilitator run"), "the lock's page was drawn");
+    const view = await h.waitFor(() => h.statusView(app), v => v.state === "none", 15000).catch(async () => h.statusView(app));
+    out.view = view;
+    assert.equal(view.state, "none", "the status view shows: " + JSON.stringify(view));
+    assert.deepEqual(out.recovered.failed, [], "the refused open counted as a failed load");
+    assert.equal(out.recovered.keysAfter, 1, "the new pass is the app's only one");
+    assert.equal((await lockFacts(info)).without, 401);
+    await h.capture(app, path.join(h.evidenceDir("lock"), "recovered.png"));
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "lock-lost");
+    removeFixture(info);
+  }
+});

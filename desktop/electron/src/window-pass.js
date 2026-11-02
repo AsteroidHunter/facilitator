@@ -27,11 +27,13 @@ function hashOf(value) {
   return createHash("sha256").update(value, "latin1").digest("hex");
 }
 
-// whether a response is the board's lock turning a page open away: a 401 for the
-// board's own page in a window's main frame
+// whether a response is the board's lock turning the window away: a 401 from the
+// board's own address. "main" for the page itself in a window's main frame, which the
+// app cancels before it draws; "other" for anything else the page asks for (a read of
+// the board's state, its service worker's script)
 function lockRefusal(details, origin) {
-  return !!origin && details.resourceType === "mainFrame" && details.statusCode === 401 &&
-         details.url.startsWith(origin + "/");
+  if (!origin || details.statusCode !== 401 || !details.url.startsWith(origin + "/")) return null;
+  return details.resourceType === "mainFrame" ? "main" : "other";
 }
 
 class WindowPass {

@@ -226,17 +226,20 @@ function run() {
     load(origin + "/");
   }
 
-  // the board's lock turned the window's page open away (a 401 for the board's page,
-  // caught before it draws, so the lock's own page is never seen). the first time since
-  // the board last loaded, a new pass is got, the board's reading of its list of
-  // windows is waited out and the page is opened again; the second time it is the
-  // status view's error, with Try again
-  function onLockRefused() {
-    lockCancelled = true;
-    log({ kind: "window", event: "locked", retries: lockRetries });
+  // the board's lock turned the window away: a 401 for the board's page (main: caught
+  // before it draws, so the lock's own page is never seen), or for something the page
+  // asks for after it has loaded, as when the board no longer keeps the window's
+  // cookie, which the page's service worker lets a reload get past without a request
+  // for the page. the first time since the board last loaded, a new pass is got, the
+  // board's reading of its list of windows is waited out and the page is opened
+  // again; a refused page open the second time is the status view's error, with Try
+  // again
+  function onLockRefused(main) {
+    if (main) lockCancelled = true;
     if (lockEntering) return;
+    if (main || lockRetries === 0) log({ kind: "window", event: "locked", main, retries: lockRetries });
     if (lockRetries >= 1) {
-      status.show("error", "The board page did not load.", () => {
+      if (main) status.show("error", "The board page did not load.", () => {
         lockRetries = 0;
         loadBoard().catch(() => {});
       });
@@ -657,11 +660,13 @@ function run() {
     windowPass = new WindowPass({ cookies: session.defaultSession.cookies, ask: line => !!guard && guard.say(line), log });
     if (origin) {
       session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-        if (lockRefusal(details, origin)) {
+        const refusal = lockRefusal(details, origin);
+        if (refusal === "main") {
           callback({ cancel: true });
-          onLockRefused();
+          onLockRefused(true);
         } else {
           callback({});
+          if (refusal) onLockRefused(false);
         }
       });
     }

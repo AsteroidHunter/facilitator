@@ -17,6 +17,7 @@ declare var GRID: any;
 declare var keysHeard: any;
 declare var lastState: any;
 declare var MB: any;
+declare var deskTicker: number;
 declare var ownerReady: any;
 declare var PIPE: any;
 declare var pipeHeld: any;

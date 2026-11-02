@@ -111,15 +111,15 @@ test("a jar that cannot be written leaves the board to load and says so", async 
   assert.equal(log[0].level, "error");
 });
 
-test("the lock's refusal is a 401 for the board's page in a main frame, and nothing else", () => {
+test("the lock's refusal is a 401 from the board's own address: main for the page, other for what it asks for", () => {
   const ok = { url: O1 + "/", resourceType: "mainFrame", statusCode: 401 };
-  assert.equal(lockRefusal(ok, O1), true);
-  assert.equal(lockRefusal({ ...ok, url: O1 + "/page?x=1" }, O1), true);
-  assert.equal(lockRefusal({ ...ok, resourceType: "xhr" }, O1), false, "the page's own fetch");
-  assert.equal(lockRefusal({ ...ok, resourceType: "subFrame" }, O1), false);
-  assert.equal(lockRefusal({ ...ok, statusCode: 200 }, O1), false);
-  assert.equal(lockRefusal({ ...ok, statusCode: 404 }, O1), false);
-  assert.equal(lockRefusal({ ...ok, url: O2 + "/" }, O1), false, "another board");
-  assert.equal(lockRefusal({ ...ok, url: "http://127.0.0.1:38167.evil.test/" }, O1), false);
-  assert.equal(lockRefusal(ok, null), false);
+  assert.equal(lockRefusal(ok, O1), "main");
+  assert.equal(lockRefusal({ ...ok, url: O1 + "/page?x=1" }, O1), "main");
+  assert.equal(lockRefusal({ ...ok, resourceType: "xhr", url: O1 + "/state?since=2" }, O1), "other", "the page's own read");
+  assert.equal(lockRefusal({ ...ok, resourceType: "subFrame" }, O1), "other");
+  assert.equal(lockRefusal({ ...ok, statusCode: 200 }, O1), null);
+  assert.equal(lockRefusal({ ...ok, statusCode: 404 }, O1), null);
+  assert.equal(lockRefusal({ ...ok, url: O2 + "/" }, O1), null, "another board");
+  assert.equal(lockRefusal({ ...ok, url: "http://127.0.0.1:38167.evil.test/" }, O1), null);
+  assert.equal(lockRefusal(ok, null), null);
 });
