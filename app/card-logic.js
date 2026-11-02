@@ -10387,16 +10387,17 @@ function cardSearch({ ask, lane = null, later = setTimeout, cancel = clearTimeou
 // the update (POST /update): the veil frosts over with the glass's own blur, and
 // in the middle stand the board's spinner and the stage the update has reached,
 // with a progress bar under them, read from GET /update every UPDATE_ASK_MS:
-// Downloading update, Setting up, Restarting. the page reloads once the update
+// Downloading update, Setting up, Updating the app, Restarting. the page reloads once the update
 // is done on a board that kept running, or once a board of another run (another
 // epoch) answers: never on an answer from the board that started the update,
 // which can still answer once while it stops. a refusal or a failure puts the
 // update's own one-line message in the pop-up's place, with Close, and changes
-// nothing. another window whose readings say an update is running shows the
-// same progress and reloads the same way
-const UPDATE_WORDS = { downloading: "Downloading update", "setting-up": "Setting up", restarting: "Restarting" };
+// nothing; a message that names the command to try again shows it under the
+// line, on a line of its own, as code. another window whose readings say an
+// update is running shows the same progress and reloads the same way
+const UPDATE_WORDS = { downloading: "Downloading update", "setting-up": "Setting up", "updating-app": "Updating the app", restarting: "Restarting" };
 // how far along the bar each stage stands; the last stretch fills as the page reloads
-const UPDATE_FILL = { downloading: .3, "setting-up": .62, restarting: .88 };
+const UPDATE_FILL = { downloading: .3, "setting-up": .62, "updating-app": .75, restarting: .88 };
 const UPDATE_ASK_MS = 400;
 const UPDATE_QUIET_MS = 90000;   // nothing answering for this long: the board did not come back
 const UPDATE_FILLED_MS = 350;    // the bar's last stretch, shown before the reload
@@ -10406,7 +10407,7 @@ const UPDATE_LOST = "The board did not come back after the update. Start it with
 // of the board that started the update (null while it is not known yet, in a
 // window that learned of the update from a reading), answer is null when
 // nothing answered, quietMs how long nothing has. the answer is one of:
-// {do: "reload"}, {do: "fail", message}, {do: "stage", stage, epoch} (epoch: the
+// {do: "reload"}, {do: "fail", message, command?}, {do: "stage", stage, epoch} (epoch: the
 // run to wait on from now), or {do: "wait", stage} while the board is down
 function updateNext(epoch, answer, quietMs){
   if (!answer || typeof answer !== "object" || typeof answer.epoch !== "string"){
@@ -10423,7 +10424,10 @@ function updateNext(epoch, answer, quietMs){
   }
   if (answer.epoch !== epoch) return { do: "reload" };
   if (answer.state === "done") return { do: "reload" };
-  if (answer.state === "failed") return { do: "fail", message: answer.message || "The update did not finish." };
+  if (answer.state === "failed"){
+    const message = answer.message || "The update did not finish.";
+    return answer.message && answer.command ? { do: "fail", message, command: answer.command } : { do: "fail", message };
+  }
   if (answer.state !== "running") return { do: "fail", message: "The update did not start." };
   return { do: "stage", stage: UPDATE_WORDS[answer.stage] ? answer.stage : "downloading", epoch };
 }
@@ -10449,13 +10453,15 @@ function updateView(host, opts){
   const title = h("div", "up-title");
   title.id = "uptitle";
   const line = h("p", "up-line");
+  const code = h("pre", "up-code");   // the command to try again, when the message names one
+  code.hidden = true;
   const row = h("div", "up-row");
   const later = h("button", "up-later", "Remind me later");
   later.type = "button";
   const yes = h("button", "qn-glass up-yes", "Yes");
   yes.type = "button";
   row.append(later, yes);
-  box.append(title, line, row);
+  box.append(title, line, code, row);
   const work = h("div", "up-work");
   work.setAttribute("role", "status");
   work.setAttribute("aria-live", "polite");
@@ -10497,17 +10503,20 @@ function updateView(host, opts){
     offer = update.offer;
     title.textContent = "Update Facilitator?";
     line.textContent = update.offer + " is ready. You have " + (update.version || "an older version") + ".";
+    code.hidden = true;
     later.hidden = false;
     yes.textContent = "Yes";
     show();
   }
-  function tell(message){
+  function tell(message, command){
     mode = "told";
     clearTimeout(timer);
     clearInterval(spinner);
     if (offer) putAway.add(offer);
     title.textContent = "The update stopped";
     line.textContent = message;
+    code.textContent = command || "";
+    code.hidden = !command;
     later.hidden = true;
     yes.textContent = "Close";
     veil.classList.remove("frost");
@@ -10547,7 +10556,7 @@ function updateView(host, opts){
       setTimeout(() => opts.reload(), UPDATE_FILLED_MS);
       return;
     }
-    if (next.do === "fail"){ tell(next.message); return; }
+    if (next.do === "fail"){ tell(next.message, next.command); return; }
     if (next.epoch) epoch = next.epoch;
     stage(next.stage);
     timer = setTimeout(() => tick(mine), UPDATE_ASK_MS);

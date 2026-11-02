@@ -1312,7 +1312,9 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    glass's own blur and saturation over the whole board, under a light white,
    and the box gives its place to the spinner and the stage's words, centred,
    with the progress bar under them. the spinner is the cards' own (| / - \ in
-   the board's mono, in the ink), at the words' size */
+   the board's mono, in the ink), at the words' size. a message that names the
+   command to try again has it under the line in .up-code, set apart as the
+   cards' code block is, on a line of its own */
 .sp-veil.up-veil{display:grid; place-items:center; z-index:100}
 .sp-veil.up-veil.open.frost{background-color:color-mix(in srgb, #fff 42%, transparent);
   backdrop-filter:blur(15px) saturate(180%); -webkit-backdrop-filter:blur(15px) saturate(180%);
@@ -1333,6 +1335,10 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .up-title, .up-line, .up-row{position:relative}
 .up-title{font:625 17px/1.25 var(--inter); color:var(--ink)}
 .up-line{margin:6px 0 0; font:14px/1.45 var(--sans); color:var(--sub); overflow-wrap:anywhere}
+.up-code{position:relative; margin:10px 0 0; padding:10px 12px; border-radius:8px; background:#EFF1F4;
+  font:13px/1.5 var(--mono); color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere;
+  user-select:text; -webkit-user-select:text}
+.up-code[hidden]{display:none}
 .up-row{display:flex; justify-content:flex-end; gap:8px; margin-top:20px}
 .up-row button{box-sizing:border-box; height:32px; margin:0; padding:0 14px; border-radius:16px;
   font:400 14px/17px var(--sans); cursor:pointer; -webkit-user-select:none; user-select:none}

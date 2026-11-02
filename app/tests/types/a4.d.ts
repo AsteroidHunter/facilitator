@@ -96,6 +96,7 @@ interface UpdateViewHarness {
   work: UpdateViewFakeElement;
   title: UpdateViewFakeElement;
   line: UpdateViewFakeElement;
+  code: UpdateViewFakeElement;
   later: UpdateViewFakeElement;
   yes: UpdateViewFakeElement;
   words: UpdateViewFakeElement;

@@ -1130,7 +1130,10 @@ def bring_in_new_copy(app, port, dry, always=False):
     without stopping the board and opening the new one in the background, which
     takes the board over; with always, the app is opened again even when nothing
     changed. Returns the app as it is afterwards, or exits with a sentence when
-    the app could not be brought back; the board keeps running either way."""
+    the app could not be brought back; the board keeps running either way. In an
+    update a rebuild that fails is only noted (app_rebuild_failed) and the old
+    copy is returned: the update says it after the board's restart."""
+    global app_rebuild_failed
     changed, packages = app_change(app)
     if changed is None:
         if always:
@@ -1162,9 +1165,14 @@ def bring_in_new_copy(app, port, dry, always=False):
         print("app: " + said)
         return app
     if changed:
+        stage("updating-app")
         print("app: Facilitator's code changed since it was built; building the new copy.")
         failed = build_new_copy(packages) or app_install_step("stage", folder)
         if failed:
+            if updating:
+                # the update says it in its own words, after the board's restart
+                app_rebuild_failed = list(failed)
+                return app
             print(problem("Facilitator was not rebuilt, so the copy you have was left as it is.", *failed))
             if always:
                 sys.exit(1)
@@ -2009,6 +2017,19 @@ app_looked_at = False
 # set once the running app restarted the board, whose window then loads it again
 # by itself, so the update's last lines do not ask for a reload
 reloaded_in_app = False
+# set while an update's steps run (cmd_update_steps). The rebuild of the app that
+# fails then is not printed where it failed: the line the board's pop-up shows is
+# the update's first ⚠ line, and a failed restart of the board has to come first
+# when it follows, so the update says it itself, once the board is dealt with
+updating = False
+# the lines that say why, once an update's rebuild of the app failed, and whether
+# the update's output has said so yet
+app_rebuild_failed = None
+app_rebuild_said = False
+# the update's lines about the app, each followed by the command that tries again;
+# the board's pop-up shows the line and the command, and nothing under them
+APP_NOT_REBUILT = "The board updated, but the app could not be rebuilt. To try again, run:"
+BOARD_AND_APP_NOT_DONE = "The board did not restart, and the app could not be rebuilt. To try both again, run:"
 
 
 def cmd_restart(args):
@@ -2032,6 +2053,8 @@ def cmd_restart(args):
     if app["installed"]:
         app_looked_at = True
         app = bring_in_new_copy(app, int(port), dry)
+    # after the app's rebuild, which names its own stage, if one happened
+    stage("restarting")
     if app["running"]:
         restart_through_app(app, int(port), dry)
         return
@@ -4622,7 +4645,8 @@ def restart_board(pulled, stopped=False, why="rebuild .venv", needed=True):
     """Safe restart, only when something was pulled that needs one (needed:
     the board's own code changed, or steps ran) and the board is running, or a
     start when the move or the .venv rebuild stopped it; False if it was
-    refused."""
+    refused, with one line when the app could not be rebuilt either."""
+    global app_rebuild_said
     if stopped:
         print(f"The board was stopped to {why}. Starting it again.\n")
     elif not pulled:
@@ -4638,10 +4662,15 @@ def restart_board(pulled, stopped=False, why="rebuild .venv", needed=True):
             print("Start it with: facilitator run")
             return True
         print("The board is running. Restarting it onto the new code.\n")
-    stage("restarting")
     try:
         cmd_restart(["restart"])
     except SystemExit as stop:
+        if app_rebuild_failed is not None:
+            # one line for both, which the pop-up shows in place of the rebuild's
+            app_rebuild_said = True
+            print(problem(BOARD_AND_APP_NOT_DONE, "facilitator restart", str(stop.code), *app_rebuild_failed,
+                          blank=True), file=sys.stderr)
+            return False
         print(problem("The board was not restarted.", str(stop.code),
                       "Restart it yourself with: facilitator restart", blank=True),
               file=sys.stderr)
@@ -4651,6 +4680,7 @@ def restart_board(pulled, stopped=False, why="rebuild .venv", needed=True):
 
 def cmd_update_steps(args):
     """Run by the pulled code: sync the .venv, run pending steps, restart if due, report the versions."""
+    global updating, app_rebuild_failed, app_rebuild_said
     words = args[1:]
     pulled = "--pulled" in words
     old_version = words[words.index("--from-version") + 1] if "--from-version" in words[:-1] else None
@@ -4659,6 +4689,7 @@ def cmd_update_steps(args):
     from_commit = words[words.index("--from-commit") + 1] if "--from-commit" in words[:-1] else None
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
+    updating, app_rebuild_failed, app_rebuild_said = True, None, False
 
     number = 2
     try:
@@ -4717,18 +4748,25 @@ def bring_in_app_after_pull(pulled):
     its code is looked at even when no restart was due or the board is down
     (a restart looks at it itself, and then it has been looked at already).
     False when the app could not be brought in, with the sentence that says
-    why on standard error; the pull and the board's own steps stand either way."""
-    if not pulled or app_looked_at:
+    why on standard error; the pull and the board's own steps stand either way.
+    A rebuild that failed, here or in the restart, is said last, with the
+    command that tries again, unless the restart's refusal has said it."""
+    global app_rebuild_said
+    if pulled and not app_looked_at:
+        app = desktop_app()
+        if app["installed"]:
+            try:
+                bring_in_new_copy(app, board_port(), False)
+            except SystemExit as stop:
+                print(stop.code if isinstance(stop.code, str) else "", file=sys.stderr)
+                return False
+    if app_rebuild_failed is None:
         return True
-    app = desktop_app()
-    if not app["installed"]:
-        return True
-    try:
-        bring_in_new_copy(app, board_port(), False)
-    except SystemExit as stop:
-        print(stop.code if isinstance(stop.code, str) else "", file=sys.stderr)
-        return False
-    return True
+    if not app_rebuild_said:
+        app_rebuild_said = True
+        print(problem(APP_NOT_REBUILT, "facilitator app restart", *app_rebuild_failed, blank=True),
+              file=sys.stderr)
+    return False
 
 
 def installer_step(step, *args, **kwargs):

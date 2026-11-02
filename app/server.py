@@ -628,11 +628,12 @@ Endpoints:
   GET  /update              -> {epoch, version, state}: this run's epoch, the
                                version the board shows now, and the update
                                this server started: idle (none), running with
-                               stage (downloading, setting-up or restarting,
-                               the last its output named), done, or failed
-                               with message, the update's own one-line
-                               reason. Answered only to a page on this Mac,
-                               like /spotify/session
+                               stage (downloading, setting-up, updating-app or
+                               restarting, the last its output named), done, or
+                               failed with message, the update's own one-line
+                               reason, and command when that line ends in the
+                               command to try again. Answered only to a page
+                               on this Mac, like /spotify/session
   POST /update              -> start `facilitator update` as a process of its
                                own (see the update below). Answers {ok, epoch};
                                a 409 with epoch while one runs. Local only and
@@ -10756,9 +10757,10 @@ def _post_startup_sound(q: Query, text: str):
 # of its own, so a restart it makes does not take it down, with its output
 # going to update-output.txt beside state.json and never to a pipe back here.
 # Started this way, the update writes the stage it has reached on lines of
-# their own (@stage downloading, setting-up, restarting), restarts the board
-# only when the board's own code changed, and opens one window only when no
-# open tab could be reached and no window key is kept. GET /update
+# their own (@stage downloading, setting-up, updating-app, restarting),
+# restarts the board only when the board's own code changed, and opens one
+# window only when no open tab could be reached and no window key is kept.
+# GET /update
 # reads those lines, and how the update ended when it ends under this server: a
 # page-only update ends with this server still running, and the page reloads;
 # one that restarts the board ends this server, and the page reloads once a
@@ -10780,7 +10782,10 @@ UPDATE_RETRY = 60 * 60           # the wait after a look that failed, doubled ea
 UPDATE_TICK = 60                 # seconds between the thread's glances at the clock
 UPDATE_TIMEOUT = 20
 UPDATE_READ_MAX = 4 * 1024 * 1024   # bytes read looking for the label before giving up
-UPDATE_STAGES = ("downloading", "setting-up", "restarting")
+UPDATE_STAGES = ("downloading", "setting-up", "updating-app", "restarting")
+# a refusal's command to try again: a line of two spaces and a facilitator command,
+# right under a first line that ends in a colon
+UPDATE_COMMAND = re.compile(r"^  (facilitator(?: [a-z][a-z-]*)*)\s*$")
 VERSION_LABEL = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 _update_lock = threading.Lock()
 _update_kept: dict | None = None   # update-check.json as last written
@@ -11085,28 +11090,35 @@ def _update_progress() -> dict:
     """GET /update's answer: this run's epoch, the version shown now, and the
     update this server started, read from its output: the last stage it
     named, and the first line of a refusal (the ⚠ line every one of the
-    command's refusals starts with) once it has ended otherwise than well."""
+    command's refusals starts with) once it has ended otherwise than well.
+    When that line ends in a colon and the line under it is a facilitator
+    command, two spaces in, the command comes with it, for the page to show on
+    a line of its own."""
     out = {"epoch": PHONE_EPOCH, "version": _board_version()}
     proc = _update_proc
     if proc is None:
         return {**out, "state": "idle"}
     code = proc.poll()
-    stage, message = UPDATE_STAGES[0], None
+    stage, message, command = UPDATE_STAGES[0], None, None
     try:
         with open(UPDATE_OUTPUT, "rb") as f:
             text = f.read(UPDATE_READ_MAX).decode("utf-8", "replace")
     except OSError:
         text = ""
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for at, line in enumerate(lines):
         if line.startswith("@stage ") and line[7:].strip() in UPDATE_STAGES:
             stage = line[7:].strip()
         elif message is None and line.startswith("⚠ "):
             message = line[2:].strip()
+            under = UPDATE_COMMAND.match(lines[at + 1]) if message.endswith(":") and at + 1 < len(lines) else None
+            command = under.group(1) if under else None
     if code is None:
         return {**out, "state": "running", "stage": stage}
     if code == 0:
         return {**out, "state": "done", "stage": stage}
-    return {**out, "state": "failed", "stage": stage, "message": message or "The update did not finish."}
+    failed = {**out, "state": "failed", "stage": stage, "message": message or "The update did not finish."}
+    return {**failed, "command": command} if command else failed
 
 
 def _get_update(q: Query, _):

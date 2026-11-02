@@ -965,13 +965,15 @@ interface SearchPiece {
   mark: boolean;
 }
 // what GET /update answers (_update_progress): the run's epoch, the version shown, and the
-// update this run started: where it stands, its stage, and a refusal's first line
+// update this run started: where it stands, its stage, a refusal's first line and, when
+// that line ends in the command to try again, the command
 interface UpdateAnswer {
   epoch: string;
   version: string;
   state: string;
   stage?: string;
   message?: string;
+  command?: string;
 }
 // what POST /update answers (_post_update): started, the run that started it, or why not
 interface UpdateStart {
@@ -981,7 +983,7 @@ interface UpdateStart {
 }
 // what the update's progress view does with one answer (updateNext): reload the page, say
 // the update failed, show a stage on the run to wait on, or wait while nothing answers
-type UpdateStep = { do: "reload" } | { do: "fail"; message: string } | { do: "stage"; stage: string; epoch: string } | { do: "wait"; stage: string; epoch?: undefined };
+type UpdateStep = { do: "reload" } | { do: "fail"; message: string; command?: string } | { do: "stage"; stage: string; epoch: string } | { do: "wait"; stage: string; epoch?: undefined };
 // what the update's pop-up is made with (updateView's opts): one answer to GET /update,
 // the start, the later, and the reload
 interface UpdateViewOptions {

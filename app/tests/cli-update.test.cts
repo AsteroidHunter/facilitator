@@ -677,10 +677,12 @@ calls = []
 cli.ensure_uv = lambda quiet=False: "/fake/uv"
 cli.ensure_env = lambda uv, quiet=False: False
 cli.board_running = lambda port: True
-def fake_restart(args):
-    calls.append("restart")
-    print("Board restarted.")
-cli.cmd_restart = fake_restart
+cli.load_config = lambda: {"port": 9, "lanes": []}
+cli.server_process = lambda port: ((4242, "server"), None)
+cli.board_elsewhere = lambda port: None
+cli.stop_server = lambda owner, port: calls.append("restart")
+cli.port_free = lambda port: True
+cli.start_and_confirm = lambda port: (None, None)
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     cli.cmd_update_steps(["_update-steps", "--from-version", "v0.2.1", "--pulled", "--from-commit", ${JSON.stringify(before)}])
@@ -720,7 +722,7 @@ print(json.dumps({"calls": calls, "out": out.getvalue(), "marked": cli.FROM_BOAR
   assert.equal(terminal.out, "Board restarted.\n", "a restart from the terminal still asks for a reload");
   const board = await drive(world, harness(true));
   assert.deepEqual(board.calls, [], "an update the board started opened something");
-  assert.equal(board.out, "Board restarted.\n");
+  assert.equal(board.out, "@stage restarting\nBoard restarted.\n", "the stage line comes from the restart itself");
   assert.equal(board.marked, false, "the board started by the update carries its mark");
   assert.equal(board.env, true);
 });
@@ -1054,4 +1056,174 @@ test("an update with no app installed does not look at the app", async () => {
   const result = await world.update();
   assert.equal(result.code, 0, result.stdout + result.stderr);
   assert.deepEqual(await world.appCalls(), []);
+});
+
+// ---- the update's words when the app could not be rebuilt. The board's pop-up shows
+// the first ⚠ line of update-output.txt, and the command under it on a line of its own.
+// The build is the stand-in npm again, made to fail at the test build.
+
+const APP_NOT_REBUILT = "⚠ The board updated, but the app could not be rebuilt. To try again, run:";
+const BOARD_AND_APP_NOT_DONE = "⚠ The board did not restart, and the app could not be rebuilt. To try both again, run:";
+const APP_NPM_BROKEN = '#!/bin/sh\necho "npm $*" >> "$APP_TEST_LOG"\n'
+  + 'case "$*" in *build:test*) echo "the build broke on purpose" >&2; exit 1;; esac\nexit 0\n';
+
+async function brokenAppWorld() {
+  const world = await appWorld();
+  await writeFile(path.join(world.bin, "npm"), APP_NPM_BROKEN);
+  return world;
+}
+
+// the update as the board starts it: its output, standard error with it, in a file
+async function updateAsTheBoard(world: CliUpdateWorld) {
+  const out = path.join(world.base, "update-output.txt");
+  const result = await run("sh", ["-c", 'exec python3 "$0" update > "$1" 2>&1', world.cli, out],
+    { cwd: world.base, env: { ...world.env, FACILITATOR_UPDATE_FROM_BOARD: "1", PYTHONUNBUFFERED: "1" } });
+  return { code: result.code, lines: (await readFile(out, "utf8")).split("\n") };
+}
+
+// the pulled code's own steps with the board running and a pull that changed its code
+// and the app's: the restart itself is real, its stops and starts are stand-ins
+async function stepsWithBoardRunning(world: CliUpdateWorld, { refuse = false }: { refuse?: boolean } = {}) {
+  const before = await world.head();
+  await world.push({ "desktop/electron/fp.txt": "two\n", "app/server.py": "# the server, changed\n" });
+  await world.mustGit(world.user, "pull", "--ff-only");
+  return drive(world, `
+calls = []
+cli.ensure_uv = lambda quiet=False: "/fake/uv"
+cli.ensure_env = lambda uv, quiet=False: False
+cli.board_running = lambda port: True
+cli.load_config = lambda: {"port": 9, "lanes": []}
+cli.server_process = lambda port: ((4242, "server"), None)
+cli.board_elsewhere = lambda port: None
+cli.stop_server = lambda owner, port: calls.append("stopped the board")
+cli.port_free = lambda port: ${refuse ? "False" : "True"}
+cli.start_and_confirm = lambda port: calls.append("started the board") or (None, None)
+cli.open_desktop_app = lambda bundle, dry, background=False: calls.append("opened the app")
+out, err = io.StringIO(), io.StringIO()
+exit_code = None
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    try:
+        cli.cmd_update_steps(["_update-steps", "--from-version", "v0.2.1", "--pulled", "--from-commit", ${JSON.stringify(before)}])
+    except SystemExit as stop:
+        exit_code = stop.code
+print(json.dumps({"calls": calls, "out": out.getvalue(), "err": err.getvalue(), "exit": exit_code}))`,
+  { FACILITATOR_UPDATE_FROM_BOARD: "1" });
+}
+
+test("an update that rebuilds the app names the app's stage, between Setting up and Restarting", async () => {
+  // no restart due: the app is the last thing the update does
+  const alone = await appWorld();
+  await alone.push({ "desktop/electron/fp.txt": "two\n" });
+  const result = await alone.update({ FACILITATOR_UPDATE_FROM_BOARD: "1" });
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.deepEqual(result.stdout.split("\n").filter(line => line.startsWith("@stage ")),
+    ["@stage downloading", "@stage setting-up", "@stage updating-app"]);
+
+  // the board restarts too: the app is built first, and Restarting follows it
+  const world = await appWorld();
+  const r = await stepsWithBoardRunning(world);
+  assert.equal(r.exit, null, r.err);
+  assert.deepEqual(r.out.split("\n").filter((line: string) => line.startsWith("@stage ")),
+    ["@stage updating-app", "@stage restarting"]);
+  assert.ok(r.out.indexOf("@stage restarting") < r.out.indexOf("Board restarted."));
+  assert.deepEqual(r.calls, ["stopped the board", "started the board", "opened the app"]);
+  assert.deepEqual(await world.appCalls(), [
+    `npm --prefix ${path.join(world.user, "desktop", "electron")} run build:test`,
+    `npm --prefix ${path.join(world.user, "desktop", "electron")} run build:owner -- --checkout ${world.user}`,
+    "build stage",
+    "build switch",
+  ]);
+
+  // an update that leaves the app alone names no stage for it
+  const same = await appWorld();
+  await same.push({ "app/index.html": page("v0.2.2") });
+  const quiet = await same.update({ FACILITATOR_UPDATE_FROM_BOARD: "1" });
+  assert.equal(quiet.code, 0, quiet.stdout + quiet.stderr);
+  assert.doesNotMatch(quiet.stdout, /updating-app/);
+});
+
+test("a rebuild that fails ends the update with the line the pop-up shows and the command to try again", async () => {
+  const world = await brokenAppWorld();
+  await world.push({ "desktop/electron/fp.txt": "two\n" });
+  const result = await world.update();
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  const lines = result.stderr.split("\n");
+  const at = lines.indexOf(APP_NOT_REBUILT);
+  assert.ok(at >= 0, result.stderr);
+  assert.equal(firstRefusal(result.stderr), APP_NOT_REBUILT);
+  assert.equal(lines[at + 1], "  facilitator app restart", "the command is on a line of its own");
+  assert.deepEqual(lines.slice(at + 2).filter(Boolean), ["  Last lines from npm:", "    the build broke on purpose"]);
+  assert.doesNotMatch(result.stdout + result.stderr, /Facilitator was not rebuilt/, "the older line is gone");
+  assert.match(result.stdout, /Facilitator updated\./, "the pull and the rest of the report stand");
+  assert.doesNotMatch(result.stdout, /@stage/);
+  assert.deepEqual((await world.appCalls()).map(call => call.replace(/^npm --prefix \S+ /, "npm ")),
+    ["npm run build:test"], "the build went on after it failed");
+
+  // as the board starts it, the first ⚠ line of its output is that line, the command under it
+  const board = await brokenAppWorld();
+  await board.push({ "desktop/electron/fp.txt": "two\n" });
+  const run1 = await updateAsTheBoard(board);
+  assert.equal(run1.code, 1);
+  const at1 = run1.lines.findIndex(line => line.startsWith("⚠ "));
+  assert.equal(run1.lines[at1], APP_NOT_REBUILT);
+  assert.equal(run1.lines[at1 + 1], "  facilitator app restart");
+  assert.equal(run1.lines.filter(line => line.startsWith("⚠ ")).length, 1);
+  assert.ok(run1.lines.indexOf("@stage updating-app") >= 0 && run1.lines.indexOf("@stage updating-app") < at1);
+});
+
+test("a rebuild that fails beside a board that restarted says the app alone, after the restart", async () => {
+  const world = await brokenAppWorld();
+  const r = await stepsWithBoardRunning(world);
+  assert.equal(r.exit, 1);
+  assert.deepEqual(r.calls, ["stopped the board", "started the board", "opened the app"], "the board was restarted anyway");
+  assert.match(r.out, /Board restarted\./);
+  assert.match(r.out, /Facilitator updated\./);
+  assert.equal(r.err.split("\n").find((line: string) => line.startsWith("⚠ ")), APP_NOT_REBUILT);
+  assert.match(r.err, /^\n⚠ The board updated, but the app could not be rebuilt\. To try again, run:\n  facilitator app restart\n  Last lines from npm:\n    the build broke on purpose\n$/);
+  assert.ok(r.out.indexOf("@stage updating-app") < r.out.indexOf("@stage restarting"));
+});
+
+test("a rebuild that fails beside a board that did not restart says both in one line, and that line is the first", async () => {
+  const world = await brokenAppWorld();
+  const r = await stepsWithBoardRunning(world, { refuse: true });
+  assert.equal(r.exit, 1);
+  assert.deepEqual(r.calls, ["stopped the board"], "nothing was started after the refusal");
+  const refusals = r.err.split("\n").filter((line: string) => line.startsWith("⚠ "));
+  assert.deepEqual(refusals, [BOARD_AND_APP_NOT_DONE], "the board's failed restart is hidden behind the rebuild's line, or the other way");
+  const lines = r.err.split("\n");
+  const at = lines.indexOf(BOARD_AND_APP_NOT_DONE);
+  assert.equal(lines[at + 1], "  facilitator restart", "the command is on a line of its own");
+  assert.match(lines[at + 2], /^  restart: port 9 is still held by something; nothing new was started/, "the reason the board did not restart");
+  assert.deepEqual(lines.slice(at + 3).filter(Boolean), ["  Last lines from npm:", "    the build broke on purpose"]);
+  assert.match(r.out, /Facilitator updated\./);
+});
+
+test("a refused restart with the app rebuilt, and a rebuild that fails outside an update, keep their own lines", async () => {
+  // the board did not restart; the app was fine: the line it always had, with no command line
+  const world = await appWorld();
+  const r = await stepsWithBoardRunning(world, { refuse: true });
+  assert.equal(r.exit, 1);
+  const refusals = r.err.split("\n").filter((line: string) => line.startsWith("⚠ "));
+  assert.deepEqual(refusals, ["⚠ The board was not restarted."]);
+  assert.match(r.err, /\n  Restart it yourself with: facilitator restart\n/);
+  assert.doesNotMatch(r.err, /rebuilt/);
+
+  // facilitator restart, typed, on a rebuild that fails: said where it failed, in the older words
+  const typed = await brokenAppWorld();
+  await typed.push({ "desktop/electron/fp.txt": "two\n" });
+  await typed.mustGit(typed.user, "pull", "--ff-only");
+  const t = await drive(typed, `
+cli.load_config = lambda: {"port": 9, "lanes": []}
+cli.server_process = lambda port: (None, None)
+cli.board_elsewhere = lambda port: None
+cli.port_free = lambda port: True
+cli.start_and_confirm = lambda port: (None, None)
+cli.open_desktop_app = lambda bundle, dry, background=False: None
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    cli.cmd_restart(["restart"])
+print(json.dumps({"out": out.getvalue()}))`);
+  assert.match(t.out, /⚠ Facilitator was not rebuilt, so the copy you have was left as it is\.\n  Last lines from npm:/);
+  assert.doesNotMatch(t.out, /could not be rebuilt/);
+  assert.doesNotMatch(t.out, /@stage/);
 });

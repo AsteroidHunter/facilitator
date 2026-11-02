@@ -984,7 +984,8 @@ test("an update the board started opens the app too, whatever window cookies the
     const started = await restart({ app: true, fromBoard: true });
     assert.equal(started.ok, true, started.stderr);
     assert.deepEqual(opens(started), [["open_desktop_app", "/nest/Facilitator.app", false]]);
-    assert.deepEqual(started.said, ["Board restarted."]);
+    // the restart names its own stage for the update's progress, after the app's step
+    assert.deepEqual(started.said, ["@stage restarting", "Board restarted."]);
     const dry = await restart({ listeners: [], app: true, fromBoard: true }, "['restart', '--dry-run']");
     assert.equal(dry.ok, true, dry.stderr);
     assert.deepEqual(opens(dry), [["open_desktop_app", "/nest/Facilitator.app", true]]);
