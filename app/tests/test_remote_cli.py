@@ -119,7 +119,7 @@ class RemoteCommand(unittest.TestCase):
 
 
 class InstallerOnAServer(unittest.TestCase):
-    """install.sh run on a Linux server stops at its Chrome step and says
+    """install.sh run on a Linux server stops before its first step and says
     that a server needs nothing from it, before anything is changed."""
 
     def test_the_installer_points_a_server_at_pairing(self):

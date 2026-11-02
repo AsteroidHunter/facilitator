@@ -8,7 +8,6 @@ REPO="$CLONE/app"
 
 CLAUDE_URL='https://code.claude.com/docs/en/overview'
 CODEX_URL='https://developers.openai.com/codex/cli'
-CHROME_URL='https://www.google.com/chrome/'
 # uv's own installer, locked to one release and run only when what comes back
 # has exactly this fingerprint; keep both in step with UV_PIN and
 # UV_INSTALL_SHA256 in app/facilitator.
@@ -77,19 +76,6 @@ held() {
   if [ "${#HELD[@]}" -gt 0 ]; then
     HELD=("Last lines from $1:" "${HELD[@]}")
   fi
-}
-
-# Chrome is looked up by asking macOS, never by reading the Applications
-# folder. Spotlight answers first; Launch Services answers when Spotlight does
-# not know, and only a Chrome that Spotlight missed can make it reveal itself
-# in Finder.
-chrome_known() {
-  local found
-  found="$(mdfind "kMDItemCFBundleIdentifier == 'com.google.Chrome'" 2>/dev/null)" || found=''
-  if [ -n "$found" ]; then
-    return 0
-  fi
-  open -Ra 'Google Chrome' >/dev/null 2>&1
 }
 
 # python3 on PATH that is new enough to run the setup, which the Python Apple
@@ -234,6 +220,18 @@ preflight() {
 banner
 about
 
+# the board runs on a Mac. A server where agents run needs nothing from
+# this setup: pairing puts the skill there
+if [ "$(uname -s)" != Darwin ]; then
+  stop_plain 'This setup is for the Mac the board runs on.' \
+    '' \
+    'On a server where your agents run, nothing needs installing here.' \
+    'On your Mac, run: facilitator remote pair --name NAME' \
+    'then run the line it prints here, on this server.' \
+    '' \
+    'Nothing was changed.'
+fi
+
 section '1. Claude Code or Codex'
 agent_found=0
 if command -v claude >/dev/null 2>&1; then
@@ -254,36 +252,13 @@ if [ "$agent_found" -eq 0 ]; then
     'Then run ./install.sh again. Nothing was changed.'
 fi
 
-section '2. Chrome'
-if chrome_known; then
-  ok 'Chrome found.'
-elif [ "$(uname -s)" != Darwin ]; then
-  # the board runs on a Mac. A server where agents run needs nothing from
-  # this setup: pairing puts the skill there
-  stop_plain 'This setup is for the Mac the board runs on.' \
-    '' \
-    'On a server where your agents run, nothing needs installing here.' \
-    'On your Mac, run: facilitator remote pair --name NAME' \
-    'then run the line it prints here, on this server.' \
-    '' \
-    'Nothing was changed.'
-else
-  stop_plain 'Chrome was not found.' \
-    '' \
-    'Facilitator is meant to run as its own Chrome app window, not in a' \
-    'browser tab. Install Chrome:' \
-    "$CHROME_URL" \
-    '' \
-    'Then run ./install.sh again. Nothing was changed.'
-fi
-
 PY=''
 if usable_python3; then
   PY=python3
   preflight
 fi
 
-section '3. Python'
+section '2. Python'
 say 'Setup installs what Facilitator needs when it is missing.'
 printf '\n'
 FRESH=1
@@ -318,6 +293,7 @@ sys.exit(0 if isinstance(bundle, str) and os.path.isdir(bundle) else 1)' "$CLONE
   printf '%s2.%s Complete the quick onboarding to start using the Facilitator!\n\n' "$BOLD" "$RESET"
 else
   printf '%s1.%s Open a new terminal window\n' "$BOLD" "$RESET"
-  printf '%s2.%s Start the board: facilitator run\n' "$BOLD" "$RESET"
-  printf '%s3.%s Complete the quick onboarding to start using the Facilitator!\n\n' "$BOLD" "$RESET"
+  printf '%s2.%s Install the Mac app: facilitator app install\n' "$BOLD" "$RESET"
+  printf '%s3.%s Open the Facilitator app, or run: facilitator run\n' "$BOLD" "$RESET"
+  printf '%s4.%s Complete the quick onboarding to start using the Facilitator!\n\n' "$BOLD" "$RESET"
 fi

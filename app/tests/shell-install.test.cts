@@ -350,7 +350,7 @@ test('./install.sh sets up a fake checkout and exposes the real CLI command', as
     const first = await f.piped();
     assert.equal(first.code, 0, first.text);
     assert.match(first.text, /█████/);
-    const titles = ['1. Claude Code or Codex', '2. Chrome', '3. Python', '4. Mobile app'];
+    const titles = ['1. Claude Code or Codex', '2. Python', '3. Mobile app'];
     const lines = first.text.split('\n');
     for (const title of titles) {
       const at = lines.indexOf(title);
@@ -364,7 +364,7 @@ test('./install.sh sets up a fake checkout and exposes the real CLI command', as
     assert.doesNotMatch(first.text, /facilitator password set/);
     const settings = path.join(f.home, '.claude', 'settings.json');
     assert.equal(JSON.parse(await fs.readFile(settings, 'utf8')).statusLine.type, 'command');
-    assert.match(first.text, /✓ facilitator command and agent skill installed\n✓ Claude limits added to .*settings\.json\.\nOpen a new terminal to use facilitator\.\n\n✦ Facilitator is ready!\n\nNext steps:\n\n1\. Open a new terminal window\n2\. Start the board: facilitator run\n3\. Complete the quick onboarding to start using the Facilitator!\n\n$/);
+    assert.match(first.text, /✓ facilitator command and agent skill installed\n✓ Claude limits added to .*settings\.json\.\nOpen a new terminal to use facilitator\.\n\n✦ Facilitator is ready!\n\nNext steps:\n\n1\. Open a new terminal window\n2\. Install the Mac app: facilitator app install\n3\. Open the Facilitator app, or run: facilitator run\n4\. Complete the quick onboarding to start using the Facilitator!\n\n$/);
     const second = await f.piped();
     assert.equal(second.code, 0, second.text);
     assert.match(second.text, /✓ facilitator command and agent skill installed\n\n✦ Facilitator is ready!/);

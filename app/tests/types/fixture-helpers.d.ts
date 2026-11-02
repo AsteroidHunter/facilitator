@@ -480,12 +480,10 @@ interface LimitsFixtureBoard {
 
 // ---- installer-sandbox.cts ------------------------------------------------------
 
-// what the throwaway machine has, for sandbox: which agents exist, how Chrome is
-// found, which python3, how uv is got, what the fake venv and uv say they are, a fake
+// what the throwaway machine has, for sandbox: which agents exist, which python3, how uv is got, what the fake venv and uv say they are, a fake
 // node and npm, a step that hangs, a step that fails, and a fake Homebrew
 interface InstallerSandboxOptions {
   agents?: ("claude" | "codex")[];
-  chrome?: "spotlight" | "launchservices" | "none";
   python?: "system" | "missing" | "old" | "apple";
   uv?: "present" | "curl" | "curl-tampered" | "curl-fails" | "curl-empty" | "absent";
   venvPython?: string;

@@ -1,5 +1,5 @@
 // ./install.sh from the first check to the closing message: Claude Code or
-// Codex, Chrome, a private Python through uv, the optional phone client
+// Codex, a private Python through uv, the optional phone client
 // (Tailscale, then the app password), the command and skill, then the end.
 // Each run is on a throwaway home and copy of the checkout with fake commands
 // on PATH (see installer-sandbox.cjs), and the questions are answered through a
@@ -13,17 +13,15 @@ const { sandbox, root }: import("./installer-sandbox.cts").Api = require("./inst
 const URLS = {
   claude: "https://code.claude.com/docs/en/overview",
   codex: "https://developers.openai.com/codex/cli",
-  chrome: "https://www.google.com/chrome/",
   tailscale: "https://tailscale.com/download",
 };
-const MDFIND = "mdfind kMDItemCFBundleIdentifier == 'com.google.Chrome'";
 const PASSWORD = "Sandbox-pass-2026!";
 const PHONE = "Would you like to use the phone client? (y / n) ";
 const BOTH = "Is Tailscale installed on both your devices? (y / n) ";
 const ANSWER = "answer: ";
 const PASSWORDS: InstallerSandboxStep[] = [["App password (input hidden): ", PASSWORD + "\n"], ["Confirm app password (input hidden): ", PASSWORD + "\n"]];
-const CLOSING = "✦ Facilitator is ready!\n\nNext steps:\n\n1. Open a new terminal window\n2. Start the board: facilitator run\n"
-  + "3. Complete the quick onboarding to start using the Facilitator!";
+const CLOSING = "✦ Facilitator is ready!\n\nNext steps:\n\n1. Open a new terminal window\n2. Install the Mac app: facilitator app install\n"
+  + "3. Open the Facilitator app, or run: facilitator run\n4. Complete the quick onboarding to start using the Facilitator!";
 
 async function using(options: InstallerSandboxOptions, body: (f: InstallerSandbox) => Promise<void>) {
   const f = await sandbox(options);
@@ -60,7 +58,7 @@ test("with neither Claude Code nor Codex it prints both links, stops, and change
       + `Claude Code: ${URLS.claude}\n`
       + `Codex: ${URLS.codex}\n\n`
       + "Then run ./install.sh again. Nothing was changed.\n"), text);
-    assert.doesNotMatch(text, /2\. Chrome/);
+    assert.doesNotMatch(text, /2\. Python/);
     assert.deepEqual(await f.calls(), [], "nothing was looked up or run");
     await assertNothingChanged(f);
   });
@@ -74,42 +72,18 @@ test("one of the two is enough, and each one found is named", async () => {
       assert.equal(code, 0, text);
       assert.ok(text.includes(`✓ ${found} found.`), `${agents}: ${text}`);
       if (absent) assert.doesNotMatch(text, new RegExp(`${absent} found`), agents.join());
-      assert.match(text, /\n2\. Chrome\n/);
+      assert.match(text, /\n2\. Python\n/);
     });
   }
 });
 
-test("without Chrome it prints the download link, says the board is its own app window, and changes nothing", async () => {
-  await using({ chrome: "none" }, async f => {
-    const { code, text } = await f.terminal([]);
-    assert.equal(code, 1, text);
-    assert.ok(text.includes("✓ Claude Code found.\n\n2. Chrome\n─────────\n\n"
-      + "⚠ Chrome was not found.\n\n"
-      + "Facilitator is meant to run as its own Chrome app window, not in a\n"
-      + "browser tab. Install Chrome:\n"
-      + `${URLS.chrome}\n\n`
-      + "Then run ./install.sh again. Nothing was changed.\n"), text);
-    assert.doesNotMatch(text, /3\. Python/);
-    assert.deepEqual(await f.calls(), [MDFIND, "open -Ra Google Chrome"]);
-    await assertNothingChanged(f);
-  });
-});
-
-test("Chrome is asked of macOS and never found by reading the Applications folder", async () => {
-  await using({ chrome: "spotlight" }, async f => {
+test("the installer asks nothing about Chrome and looks nothing up", async () => {
+  await using({}, async f => {
     const { code, text } = await f.piped();
     assert.equal(code, 0, text);
-    assert.match(text, /\n✓ Chrome found\.\n/);
-    assert.deepEqual((await f.calls()).filter(line => /^(mdfind|open)/.test(line)), [MDFIND], "Spotlight alone was enough");
+    assert.doesNotMatch(text, /Chrome/);
+    assert.deepEqual((await f.calls()).filter(line => /^(mdfind|open)/.test(line)), [], "Chrome was looked up");
   });
-  await using({ chrome: "launchservices" }, async f => {
-    const { code, text } = await f.piped();
-    assert.equal(code, 0, text);
-    assert.match(text, /\n✓ Chrome found\.\n/);
-    assert.deepEqual((await f.calls()).filter(line => /^(mdfind|open)/.test(line)), [MDFIND, "open -Ra Google Chrome"]);
-  });
-  const code = (await fs.readFile(path.join(root, "..", "install.sh"), "utf8")).split("\n").filter(line => !line.trim().startsWith("#")).join("\n");
-  assert.doesNotMatch(code, /Applications|\.app\b|^\s*(ls|find)\s/m, "the installer must not look into the Applications folder");
 });
 
 test("a full run with no phone client makes the private environment and the command, and asks nothing else", async () => {
@@ -117,25 +91,24 @@ test("a full run with no phone client makes the private environment and the comm
     const { code, text, unsent } = await f.terminal([[PHONE, "n"]]);
     assert.equal(code, 0, text);
     assert.deepEqual(unsent, []);
-    assertSections(text, ["1. Claude Code or Codex", "2. Chrome", "3. Python", "4. Mobile app"]);
+    assertSections(text, ["1. Claude Code or Codex", "2. Python", "3. Mobile app"]);
     assert.ok(text.includes("✓ Claude Code found.\n✓ Codex found.\n"), text);
-    assert.ok(text.includes("✓ Chrome found.\n"), text);
-    assert.ok(text.includes("3. Python\n─────────\n\n"
+    assert.ok(text.includes("2. Python\n─────────\n\n"
       + "Setup installs what Facilitator needs when it is missing.\n\n"
       + "✓ uv found.\n"), text);
     assert.doesNotMatch(text, /runs this setup|only the tests need|--dev/, "a line about the setup's Python or about --dev was printed:\n" + text);
-    assert.ok(text.includes("✓ uv found.\n✓ Python 3.14 environment ready.\n✓ Packages installed.\n\n4. Mobile app\n"), text);
+    assert.ok(text.includes("✓ uv found.\n✓ Python 3.14 environment ready.\n✓ Packages installed.\n\n3. Mobile app\n"), text);
     assert.doesNotMatch(text, /Setting up|Installing the packages|Board settings created|Starting board created/,
       "a line between the two ready lines was printed:\n" + text);
     assert.doesNotMatch(text, /fake uv|Board installed|Config lives beside|Environment created|Packages synced|Wrote run\.config/,
       "uv's own lines, a file name or a technical line was printed:\n" + text);
-    assert.ok(text.includes("4. Mobile app\n─────────────\n\n"
+    assert.ok(text.includes("3. Mobile app\n─────────────\n\n"
       + "The phone client puts your board on your phone, over Tailscale and\n"
       + "behind an app password.\n\n"
       + `${PHONE}n\n\n✓ facilitator command and agent skill installed\n`
       + `✓ Claude limits added to ${path.join(f.home, ".claude", "settings.json")}.\nOpen a new terminal to use facilitator.\n\n`
       + `${CLOSING}\n\n`), text);
-    assert.doesNotMatch(text, /Tailscale\n─|4\.1|4\.2|App password/);
+    assert.doesNotMatch(text, /Tailscale\n─|3\.1 Tailscale|3\.2 App password|App password/);
     assert.equal(await f.has(path.join(f.data, ".venv", "bin", "python")), true);
     for (const name of ["run.config.json", "seed.json"]) assert.equal(await f.has(path.join(f.data, name)), true, name);
     assert.equal(await fs.readlink(path.join(f.home, ".local/share/facilitator/bin/facilitator")), path.join(f.repo, "facilitator"));
@@ -158,14 +131,14 @@ test("phone client yes, Tailscale on both, HTTPS on: the question texts and the 
     const { code, text, unsent } = await f.terminal([[PHONE, "Y"], [BOTH, "y"], [ANSWER, "y"], ...PASSWORDS]);
     assert.equal(code, 0, text);
     assert.deepEqual(unsent, []);
-    assertSections(text, ["4. Mobile app", "4.1 Tailscale", "4.2 App password"]);
-    assert.ok(text.includes(`${PHONE}y\n\n4.1 Tailscale\n─────────────\n\n`
+    assertSections(text, ["3. Mobile app", "3.1 Tailscale", "3.2 App password"]);
+    assert.ok(text.includes(`${PHONE}y\n\n3.1 Tailscale\n─────────────\n\n`
       + "Tailscale connects your phone to the board on your Mac privately,\n"
       + "without opening it to the internet. It is free.\n\n"
       + `${BOTH}y\n\n`
       + "Are HTTPS certificates switched on for your Tailscale account?\n\n"
       + "  y - yes!\n  n - no / I do not know\n\n"
-      + `${ANSWER}y\n\n4.2 App password\n────────────────\n\n`
+      + `${ANSWER}y\n\n3.2 App password\n────────────────\n\n`
       + "Choose a strong password to log into your Facilitator phone app.\n"
       + "Use at least 11 characters, with a letter, a number and a symbol.\n\n"), text);
     assert.match(text, /\n✓ App password confirmed\.\n\n✓ facilitator command and agent skill installed\n/);
@@ -195,7 +168,7 @@ test("Tailscale not installed, install now: the link, the App Store, a key, then
       + `${ANSWER}n\n\n`
       + "Turning on HTTPS certificates is a one time step and quite simple:\n\n"
       + "Tailscale -> Network -> DNS -> Enable MagicDNS and allow HTTPS Certificates\n\n"
-      + "4.2 App password\n"), text);
+      + "3.2 App password\n"), text);
     assert.doesNotMatch(text, /\n\n\n/, "two blank lines in a row");
   });
 });
@@ -208,7 +181,7 @@ test("Tailscale not installed, install later: a reminder, no HTTPS question, the
     assert.ok(text.includes(`${ANSWER}n\n\n`
       + "The phone client needs Tailscale on your Mac and your phone, with\n"
       + "HTTPS certificates switched on for your Tailscale account.\n\n"
-      + "4.2 App password\n"), text);
+      + "3.2 App password\n"), text);
     assert.doesNotMatch(text, /Are HTTPS certificates|Get Tailscale|Once installed|Turning on HTTPS/);
     assert.match(text, /✓ App password confirmed\./);
   });
@@ -218,10 +191,10 @@ test("a run with no terminal asks nothing, treats the phone client as no, and sa
   await using({}, async f => {
     const { code, text } = await f.piped();
     assert.equal(code, 0, text);
-    assertSections(text, ["1. Claude Code or Codex", "2. Chrome", "3. Python", "4. Mobile app"]);
-    assert.ok(text.includes("4. Mobile app\n─────────────\n\n⊘ Skipped the phone client: there is no interactive terminal.\n\n"
+    assertSections(text, ["1. Claude Code or Codex", "2. Python", "3. Mobile app"]);
+    assert.ok(text.includes("3. Mobile app\n─────────────\n\n⊘ Skipped the phone client: there is no interactive terminal.\n\n"
       + "✓ facilitator command and agent skill installed\n"), text);
-    assert.doesNotMatch(text, /\(y \/ n\)|4\.1|4\.2|App password|Tailscale/);
+    assert.doesNotMatch(text, /\(y \/ n\)|3\.1 Tailscale|3\.2 App password|App password|Tailscale/);
     assert.ok(text.endsWith(`${CLOSING}\n\n`), text.slice(-200));
   });
 });
@@ -320,7 +293,7 @@ test("a second run on an installed copy keeps the password and the config and ma
     assert.deepEqual(second.unsent, []);
     assert.match(second.text, /✓ Environment found in \.venv \(Python 3\.14\)\.\n/);
     assert.match(second.text, /✓ run\.config\.json found\.\n✓ seed\.json found\./);
-    assert.match(second.text, /4\.2 App password\n────────────────\n\n✓ Existing app password kept\. Use it to sign in on your phone\.\n\n/);
+    assert.match(second.text, /3\.2 App password\n────────────────\n\n✓ Existing app password kept\. Use it to sign in on your phone\.\n\n/);
     assert.doesNotMatch(second.text, /App password \(input hidden\)|Open a new terminal to use facilitator/);
     assert.match(second.text, /\n✓ facilitator command and agent skill installed\n\n✦ Facilitator is ready!/);
     assert.equal(await fs.readFile(path.join(f.data, "run.config.json"), "utf8"), edited, "the config was rewritten");
@@ -334,12 +307,12 @@ test("with no Python it can use, uv is fetched and then a Python, and the enviro
     await using({ python, uv: "curl" }, async f => {
       const { code, text } = await f.piped();
       assert.equal(code, 0, `${python}: ${text}`);
-      assert.ok(text.includes("3. Python\n─────────\n\n"
+      assert.ok(text.includes("2. Python\n─────────\n\n"
         + "Setup installs what Facilitator needs when it is missing.\n\n"
         + "No Python this setup can use was found (it needs 3.9 or newer).\n"
         + "uv will provide one for the private environment.\n"
         + "uv is not installed. Installing it with the astral.sh installer\ninto your home.\n"), `${python}: ${text}`);
-      assert.match(text, /\n✓ uv installed\.\n✓ Python 3\.14 environment ready\.\n✓ Packages installed\.\n\n4\. Mobile app\n/);
+      assert.match(text, /\n✓ uv installed\.\n✓ Python 3\.14 environment ready\.\n✓ Packages installed\.\n\n3\. Mobile app\n/);
       assert.doesNotMatch(text, /Installing Python|Python 3\.14 installed|uv found|Setting up|Installing the packages|Board settings created|Starting board created/,
         "a line between the uv lines and the two ready lines was printed:\n" + text);
       assert.doesNotMatch(text, /Installed Python 3\.14\.0 \(fake uv\)/, "uv's own line was printed");
@@ -505,7 +478,7 @@ test("a file already on the facilitator command's name stops the run in plain li
     await fs.writeFile(bin, "something else\n");
     const { code, text } = await f.piped();
     assert.equal(code, 1, text);
-    assert.ok(text.includes("✓ Chrome found.\n\n"
+    assert.ok(text.includes("✓ Claude Code found.\n\n"
       + `⚠ The facilitator command could not be set up: a file already exists at ${bin}.\n\n`
       + "Move or remove that file, then run ./install.sh again. Nothing was changed.\n"), text);
     assert.doesNotMatch(text, /Leaving it untouched|\n {2}\S/, "an indented line was printed");

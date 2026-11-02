@@ -65,8 +65,8 @@ async function script(file: string, text: string) {
   await fs.chmod(file, 0o755);
 }
 
-// agents: which of claude and codex exist. chrome: "spotlight" (mdfind knows it),
-// "launchservices" (only open -Ra does) or "none". python: "system" (a good
+// agents: which of claude and codex exist. mdfind and open are stand-ins that
+// only write each call down, so nothing real is looked up or opened. python: "system" (a good
 // python3), "missing" (python3 fails), "old" (python3 fails the version
 // check) or "apple" (python3 is the /usr/bin/python3 macOS ships, which has no
 // scrypt).
@@ -85,7 +85,7 @@ async function script(file: string, text: string) {
 // middle of either. fail: "python" makes the fake uv's Python install print
 // a few lines and then exit with an error. brew: true puts a fake Homebrew on
 // PATH that would install uv, so a test can show it is never asked.
-async function sandbox({ agents = ["claude"], chrome = "spotlight", python = "system", uv = "present",
+async function sandbox({ agents = ["claude"], python = "system", uv = "present",
   venvPython = "3.14.0", uvVersion = "0.11.18", node = false, hang = "", fail = "", brew = false }: InstallerSandboxOptions = {}): Promise<InstallerSandbox> {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "facilitator-installer-")));
   const home = path.join(dir, "home");
@@ -119,10 +119,8 @@ fi
   }
 
   for (const name of agents) await script(path.join(tools, name), "#!/bin/sh\nexit 0\n");
-  await script(path.join(tools, "mdfind"), `#!/bin/sh\necho "mdfind $*" >> "${log}"\n`
-    + (chrome === "spotlight" ? 'echo "/Applications/Google Chrome.app"\n' : "exit 0\n"));
-  await script(path.join(tools, "open"), `#!/bin/sh\necho "open $*" >> "${log}"\n`
-    + (chrome === "launchservices" ? "exit 0\n" : "echo 'Unable to find application' >&2\nexit 1\n"));
+  await script(path.join(tools, "mdfind"), `#!/bin/sh\necho "mdfind $*" >> "${log}"\nexit 0\n`);
+  await script(path.join(tools, "open"), `#!/bin/sh\necho "open $*" >> "${log}"\necho 'Unable to find application' >&2\nexit 1\n`);
 
   const real = await pythonPath();
   const wrappers = {

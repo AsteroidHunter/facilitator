@@ -1,6 +1,6 @@
 // `facilitator bridge setup`: the installer's banner, its one line under it and
 // the two paragraphs saying what Facilitator is, then only the installer's
-// "4. Mobile app" step, for someone who said no at install and for someone who
+// "3. Mobile app" step, for someone who said no at install and for someone who
 // already set the phone up. Every run is on a throwaway home and copy of the
 // checkout with fake commands on PATH (see installer-sandbox.cjs); the output
 // is compared with what ./install.sh itself printed in the same sandbox, so
@@ -38,16 +38,16 @@ async function using(options: Parameters<typeof sandbox>[0], body: (f: Awaited<R
 
 const head: (text: string) => string = text => text.split("\n").slice(0, HEAD_LINES).join("\n");
 const about: (text: string) => string[] = text => text.split("\n").slice(BANNER_LINES, HEAD_LINES);
-// the installer's own "4. Mobile app" step, up to the Chrome graphics step after it
+// the installer's own "3. Mobile app" step, up to the command's line after it
 const mobileApp: (text: string) => string = text => {
-  const from = text.indexOf("\n4. Mobile app\n");
+  const from = text.indexOf("\n3. Mobile app\n");
   assert.ok(from >= 0, "no Mobile app step:\n" + text);
-  const to = text.indexOf("\n5. Chrome graphics\n", from);
+  const to = text.indexOf("\n✓ facilitator command and agent skill installed\n", from);
   assert.ok(to > from, "no end to the Mobile app step:\n" + text);
   return text.slice(from, to);
 };
 const nothingElse: (text: string) => void = text => assert.doesNotMatch(text,
-  /Claude Code|Codex|Chrome|3\. Python|uv |Board settings|command and agent skill|Facilitator is ready|Next steps/,
+  /Claude Code|Codex|Chrome|2\. Python|uv |Board settings|command and agent skill|Facilitator is ready|Next steps/,
   "a part of the installer other than the phone step ran:\n" + text);
 
 async function assertOnlyPhoneStep(f: Awaited<ReturnType<typeof sandbox>>, before: number) {
@@ -69,10 +69,10 @@ test("said no at install: the banner, its line and what Facilitator is, then the
     assert.equal(setup.text.split("\n")[BANNER_LINES - 1].trim(), "installer");
     assert.deepEqual(about(install.text), ABOUT, "the installer does not say what Facilitator is under its banner:\n" + install.text);
     assert.deepEqual(about(setup.text), ABOUT, "the setup does not say what Facilitator is under its banner:\n" + setup.text);
-    assert.ok(setup.text.startsWith(head(setup.text) + "\n\n4. Mobile app\n" + "─".repeat(13) + "\n\n"),
+    assert.ok(setup.text.startsWith(head(setup.text) + "\n\n3. Mobile app\n" + "─".repeat(13) + "\n\n"),
       "the Mobile app step does not follow the lines under the banner at once:\n" + setup.text);
-    assert.ok(setup.text.includes(`${PHONE}y\n\n4.1 Tailscale\n─────────────\n\n`), setup.text);
-    assert.ok(setup.text.includes("4.2 App password\n────────────────\n\nChoose a strong password to log into your Facilitator phone app.\n"), setup.text);
+    assert.ok(setup.text.includes(`${PHONE}y\n\n3.1 Tailscale\n─────────────\n\n`), setup.text);
+    assert.ok(setup.text.includes("3.2 App password\n────────────────\n\nChoose a strong password to log into your Facilitator phone app.\n"), setup.text);
     assert.match(setup.text, /\n✓ App password confirmed\.\n$/);
     assert.ok(!setup.text.includes(PASSWORD), "the password was echoed");
     nothingElse(setup.text.slice(head(setup.text).length));
@@ -89,8 +89,8 @@ test("said no again: the question is asked, the answer is taken, and no password
     const setup = await f.commandTerminal(["bridge", "setup"], [[PHONE, "n"]]);
     assert.equal(setup.code, 0, setup.text);
     assert.deepEqual(setup.unsent, []);
-    assert.ok(setup.text.endsWith(`\n4. Mobile app\n─────────────\n\nThe phone client puts your board on your phone, over Tailscale and\nbehind an app password.\n\n${PHONE}n\n`), setup.text);
-    assert.doesNotMatch(setup.text, /4\.1|4\.2|App password confirmed/);
+    assert.ok(setup.text.endsWith(`\n3. Mobile app\n─────────────\n\nThe phone client puts your board on your phone, over Tailscale and\nbehind an app password.\n\n${PHONE}n\n`), setup.text);
+    assert.doesNotMatch(setup.text, /3\.1 Tailscale|3\.2 App password|App password confirmed/);
     assert.equal(await f.has(path.join(f.data, "bridge-auth.json")), false);
     await assertOnlyPhoneStep(f, before);
   });
@@ -109,7 +109,7 @@ test("already set up: the same step, the same words as the installer's second ru
     assert.equal(setup.code, 0, setup.text);
     assert.deepEqual(setup.unsent, []);
     assert.equal(setup.text, head(second.text) + "\n" + mobileApp(second.text), "not the installer's banner and step:\n" + setup.text);
-    assert.match(setup.text, /4\.2 App password\n────────────────\n\n✓ Existing app password kept\. Use it to sign in on your phone\.\n$/);
+    assert.match(setup.text, /3\.2 App password\n────────────────\n\n✓ Existing app password kept\. Use it to sign in on your phone\.\n$/);
     assert.doesNotMatch(setup.text, /App password \(input hidden\)/);
     nothingElse(setup.text.slice(head(setup.text).length));
     assert.equal(await fs.readFile(path.join(f.data, "bridge-auth.json"), "utf8"), saved, "the saved password changed");
@@ -126,7 +126,7 @@ test("the banner is drawn in colour on a terminal exactly as the installer draws
     assert.equal(setup.code, 0, setup.text);
     assert.equal(head(setup.text), head(install.text));
     assert.deepEqual(about(setup.text), ABOUT, "the lines under the banner are not plain text");
-    assert.match(setup.text, /\n\x1b\[1m4\. Mobile app\x1b\[0m\n/);
+    assert.match(setup.text, /\n\x1b\[1m3\. Mobile app\x1b\[0m\n/);
   });
 });
 
@@ -138,8 +138,8 @@ test("with no terminal it asks nothing and says so in the installer's one line, 
     const setup = await f.commandPiped(["bridge", "setup"]);
     assert.equal(setup.code, 0, setup.text);
     assert.equal(setup.text, head(install.text) + "\n" + mobileApp(install.text));
-    assert.equal(mobileApp(install.text), "\n4. Mobile app\n─────────────\n\n⊘ Skipped the phone client: there is no interactive terminal.\n");
-    assert.doesNotMatch(setup.text, /\x1b|\(y \/ n\)|4\.1|4\.2|Tailscale/);
+    assert.equal(mobileApp(install.text), "\n3. Mobile app\n─────────────\n\n⊘ Skipped the phone client: there is no interactive terminal.\n");
+    assert.doesNotMatch(setup.text, /\x1b|\(y \/ n\)|3\.1 Tailscale|3\.2 App password|Tailscale/);
     assert.equal(await f.has(path.join(f.data, "bridge-auth.json")), false);
     await assertOnlyPhoneStep(f, before);
   });
@@ -181,7 +181,7 @@ test("install.sh and the command share one source: the step is not written out t
   assert.match(installer, /^\. "\$REPO\/installer-lib\.sh"$/m);
   assert.match(installer, /^mobile_app$/m);
   assert.match(installer, /^banner\nabout$/m);
-  for (const text of ["Would you like to use the phone client?", "'4. Mobile app'", "Tailscale connects your phone", "BANNER_ROWS=",
+  for (const text of ["Would you like to use the phone client?", "'3. Mobile app'", "Tailscale connects your phone", "BANNER_ROWS=",
     "Facilitator is an opinionated"]) {
     assert.ok(shared.includes(text), `${text} is not in the shared file`);
     assert.ok(!installer.includes(text), `${text} is written out again in install.sh`);

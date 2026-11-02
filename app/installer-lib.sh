@@ -134,7 +134,7 @@ phone_client() {
   ask_key yn 'Would you like to use the phone client? (y / n) ' || return 1
   [ "$REPLY" = y ] || return 0
 
-  section '4.1 Tailscale'
+  section '3.1 Tailscale'
   say 'Tailscale connects your phone to the board on your Mac privately,'
   say 'without opening it to the internet. It is free.'
   printf '\n'
@@ -165,14 +165,14 @@ phone_client() {
     fi
   fi
 
-  section '4.2 App password'
+  section '3.2 App password'
   FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _password-setup || exit 1
 }
 
 # The installer's "Mobile app" step, whole: its title, the phone client
 # questions, and the one line it ends on when there is nobody to ask.
 mobile_app() {
-  section '4. Mobile app'
+  section '3. Mobile app'
   if [ ! -t 0 ]; then
     skipped 'Skipped the phone client: there is no interactive terminal.'
   elif ! phone_client; then
