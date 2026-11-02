@@ -6,6 +6,7 @@
     { "path": "app/ts" },
     { "path": "desktop/electron/ts" },
     { "path": "desktop/electron/tests" },
-    { "path": "desktop/shared/ts" }
+    { "path": "desktop/shared/ts" },
+    { "path": ".github/ts" }
   ]
 }

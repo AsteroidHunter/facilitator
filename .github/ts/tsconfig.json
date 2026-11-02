@@ -1,0 +1,14 @@
+{
+  "extends": "../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "moduleDetection": "force",
+    "verbatimModuleSyntax": true,
+    "types": ["node"],
+    "typeRoots": ["../../tools/typescript/node_modules/@types"],
+    "tsBuildInfoFile": "../../tools/typescript/.tsbuildinfo/github.tsbuildinfo"
+  },
+  "include": ["workflows/*.cts"]
+}

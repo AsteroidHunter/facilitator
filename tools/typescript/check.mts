@@ -16,7 +16,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
 const BIN = path.join(HERE, "node_modules", ".bin");
 // where the sources live; eslint reads the .ts, .cts and .mts files under each
-const LINTED =["tools/typescript", "app/ts", "app/tests", "desktop/electron/ts", "desktop/electron/tests", "desktop/shared/ts"];
+const LINTED =["tools/typescript", "app/ts", "app/tests", "desktop/electron/ts", "desktop/electron/tests", "desktop/shared/ts",
+               ".github/ts"];
 
 type Part = { part: string; ok: boolean; [key: string]: unknown };
 

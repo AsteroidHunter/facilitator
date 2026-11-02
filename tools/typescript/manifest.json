@@ -1,6 +1,10 @@
 {
   "outputs": [
     {
+      "source": ".github/ts/workflows/no-browser-tests.cts",
+      "output": ".github/workflows/no-browser-tests.cjs"
+    },
+    {
       "source": "app/ts/parked/quick-note.ts",
       "output": "app/parked/quick-note.js"
     },
