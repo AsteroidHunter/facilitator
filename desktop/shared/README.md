@@ -301,7 +301,7 @@ without starting a guard.
 
 ## Fixtures
 
-    <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py [--port N] [--app-source]
+    <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py [--port N] [--app-source] [--lock]
     <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py --judging
     <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py --remove <fixture folder>
 
@@ -325,7 +325,9 @@ board). Inside it:
   (`open_app`) and its opening of the Facilitator app (`open_desktop_app`, a line
   `desktop-app=<bundle>`, or `desktop-app-background=<bundle>` for one in the
   background) written there too, and its AppleScript reads of Chrome switched off
-  (the build fails if an anchor moved), and `data/` beside `app/` holding a
+  (the build fails if an anchor moved). The board's own window open and tab send
+  (`OPEN_PROGRAM` and `OSASCRIPT_PROGRAM` in `app/server.py`) run the stand-ins of
+  `window/` instead (the build fails when either line is missing), and `data/` beside `app/` holding a
   synthetic `run.config.json` (two
   lanes, `alpha` and `beta`, whose folders are inside the fixture; `alpha` carries the
   file navigator and `beta` the image panel; `token_logs` inside the fixture;
@@ -338,6 +340,13 @@ board). Inside it:
   fingerprints, as they are on disk, the shared `build/` folder, and links to the
   worktree's `node_modules` and Electron download), so a run can build the app from
   the fixture's checkout as `facilitator restart` does;
+- `window/` (the stand-in `open` and `osascript` the board's own window rule runs, off
+  `PATH`: `open` writes each call's arguments to `opened.jsonl` and fails, saying what
+  `open-fails` holds, when that file is there; `osascript` writes its arguments to
+  `send-argv.jsonl` and the tab it is sent to `sent.jsonl`, and answers what
+  `send-answer` holds, or `SENT`). `--lock` adds `FACILITATOR_TEST_LOCK=1` to
+  `env.json`, so the fixture's board asks for the agent key (`data/agent.key`) as a
+  bearer key; the fixture's helpers carry it;
 - `fakebin/tailscale` (the fake of `app/tests/resp-harness.cts`, which also writes one
   line per call to `tailscale-calls.txt`), `home/` (a fake home;
   `home/projects/picked` is the folder the tour picks in the board's own folder

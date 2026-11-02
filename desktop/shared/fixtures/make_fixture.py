@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a throwaway fixture board for one app run, the judging board, or remove one.
 
-    make_fixture.py [--port N] [--judging] [--app-source]
+    make_fixture.py [--port N] [--judging] [--app-source] [--lock]
                                                  build one and print one JSON line:
                                                  {"fixture", "board", "profile", "env_file", "port"}
     make_fixture.py --remove <fixture folder>    delete one
@@ -21,6 +21,8 @@ A fixture is <system temp>/facilitator-app-fixture-XXXXXXXX/ and holds:
                             seed.json and profile.json, and .venv linked to the
                             worktree's own data/.venv; with --app-source also the
                             app's own source under desktop/ (add_app_source)
+    window/                 the stand-in open and osascript the board's own window rule runs
+                            (app/server.py's OPEN_PROGRAM and OSASCRIPT_PROGRAM) and their logs
     fakebin/tailscale       the fake of app/tests/resp-harness.cjs, which also notes each call
     home/                   a fake home; home/projects/picked is the folder the tour picks
                             in the board's own folder picker
@@ -43,10 +45,12 @@ library only.
 
 import argparse
 import datetime
+import functools
 import json
 import os
 import pwd
 import random
+import re
 import shutil
 import signal
 import socket
@@ -87,7 +91,7 @@ TS_PATCH = 'TAILSCALE_APP = os.environ.get("FACILITATOR_FAKE_TAILSCALE_APP", "/n
 OPEN_ANCHOR = '["/usr/bin/open", "-na", "Google Chrome", "--args",'
 OPEN_PATCH = ('["/bin/sh", "-c", \'printf "%s\\\\n" "$3" >> "$FACILITATOR_APP_OPEN_LOG"\', '
               '"open-in-browser", "--args",')
-APP_ANCHOR = 'command = ["open", "-na", "Google Chrome", "--args", f"--app={launch_url(cfg, url)}"]'
+APP_ANCHOR = 'command = ["open", "-na", "Google Chrome", "--args", f"--app={url}"]'
 APP_PATCH = ('command = ["/bin/sh", "-c", \'printf "%s\\\\n" "$2" >> "$FACILITATOR_APP_OPEN_LOG"\', '
              '"open-app", "--args", f"--app={url}"]')
 ASK_ANCHOR = 'osascript = shutil.which("osascript")'
@@ -97,6 +101,39 @@ ASK_PATCH = 'osascript = None   # a fixture never asks Chrome'
 DESKTOP_ANCHOR = 'command = ["open", "-g", "-a", str(bundle)] if background else ["open", "-a", str(bundle)]'
 DESKTOP_PATCH = ('command = ["/bin/sh", "-c", \'printf "%s\\\\n" "$2" >> "$FACILITATOR_APP_OPEN_LOG"\', '
                  '"open-desktop-app", "-a", ("desktop-app-background=" if background else "desktop-app=") + str(bundle)]')
+# the board opens its own window and sends its tabs on through two programs named in
+# app/server.py by their full paths. Every fixture gets stand-ins for both in
+# <fixture>/window/ (kept off PATH), and the two lines naming the real ones are
+# replaced; a fixture is not made when either line is missing. The stand-in open
+# logs its arguments to opened.jsonl and fails, saying what open-fails holds, when
+# that file is there; the stand-in osascript logs its arguments to send-argv.jsonl,
+# reads the script on its standard input, logs the tab, its place, the page it must
+# still show and the address it is sent to to sent.jsonl, and answers what
+# send-answer holds, or SENT. (The same stand-ins as app/tests/fixture-auth.cts.)
+WINDOW_PROGRAMS = ("OPEN_PROGRAM", "OSASCRIPT_PROGRAM")
+STAND_IN = """#!/usr/bin/env python3
+import json, os, re, sys
+here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(here, {log!r}), "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+{after}
+"""
+OPEN_AFTER = """fails = os.path.join(here, "open-fails")
+if os.path.exists(fails):
+    sys.stderr.write(open(fails).read())
+    sys.exit(1)"""
+SEND_AFTER = """script = sys.stdin.read()
+def value(name):
+    found = re.search(r'^\\s*set ' + name + r' to (\\d+|"(?:[^"\\\\]|\\\\.)*")$', script, re.M)
+    if not found:
+        return None
+    text = found.group(1)
+    return text if text[0] != '"' else re.sub(r'\\\\(.)', r'\\1', text[1:-1])
+with open(os.path.join(here, "sent.jsonl"), "a") as f:
+    f.write(json.dumps([value(n) for n in ("wanted", "place", "expected", "goal")]) + "\\n")
+answer = os.path.join(here, "send-answer")
+print(open(answer).read().strip() if os.path.exists(answer) else "SENT")"""
+
 # with --app-source, the app's own source beside the board's, as a checkout carries
 # it, for a run that builds the app from the fixture's checkout (facilitator restart)
 APP_SOURCE = ("desktop/electron/package.json", "desktop/electron/package-lock.json", "desktop/electron/src/",
@@ -274,8 +311,31 @@ def patch_all(text, anchor, patch, what):
     return patched
 
 
-def build(port=None, app_source=False):
-    """Make one fixture and return its description (the printed JSON)."""
+def stand_in_window(board, window):
+    """The window stand-ins in window/ and app/server.py with its two lines naming
+    the real open and osascript replaced by them. Not made when either line is
+    missing."""
+    server = board / "app" / "server.py"
+    text = server.read_text()
+    window.mkdir()
+    stands = {"OPEN_PROGRAM": ("opened.jsonl", OPEN_AFTER, "open"),
+              "OSASCRIPT_PROGRAM": ("send-argv.jsonl", SEND_AFTER, "osascript")}
+    for name in WINDOW_PROGRAMS:
+        log, after, program = stands[name]
+        line = re.compile(rf'^{name} = "/usr/bin/[a-z]+"$', re.M)
+        if not line.search(text):
+            raise FixtureError(f"app/server.py names no {name} to stand in for; the fixture cannot be made safely")
+        stand = window / program
+        stand.write_text(STAND_IN.format(log=log, after=after))
+        stand.chmod(0o755)
+        text = line.sub(lambda _: f"{name} = {json.dumps(str(stand))}", text, count=1)
+    server.write_text(text)
+
+
+def build(port=None, app_source=False, lock=False):
+    """Make one fixture and return its description (the printed JSON). With lock,
+    its env.json asks the board for the agent key or a window cookie
+    (FACILITATOR_TEST_LOCK=1); without it a fixture's board lets any caller in."""
     venv = WORKTREE / "data" / ".venv"
     if not os.access(venv / "bin" / "python3", os.X_OK):
         raise FixtureError("the worktree has no data/.venv/bin/python3 to link into the fixture")
@@ -285,7 +345,7 @@ def build(port=None, app_source=False):
         raise FixtureError(f"port {port} is not allowed for a fixture")
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix=PREFIX, dir=str(temp_root()))))
     try:
-        info = _fill(root, port, venv)
+        info = _fill(root, port, venv, lock)
         if app_source:
             add_app_source(Path(info["board"]))
         return info
@@ -294,7 +354,7 @@ def build(port=None, app_source=False):
         raise
 
 
-def _fill(root, port, venv):
+def _fill(root, port, venv, lock=False):
     board = root / "board"
     board.mkdir()
     for name in product_files():
@@ -308,6 +368,7 @@ def _fill(root, port, venv):
     server = board / "app" / "server.py"
     text = patch_once(server.read_text(), TS_ANCHOR, TS_PATCH, "app/server.py")
     server.write_text(patch_once(text, OPEN_ANCHOR, OPEN_PATCH, "app/server.py"))
+    stand_in_window(board, root / "window")
     cli = board / "app" / "facilitator"
     text = patch_once(cli.read_text(), TS_ANCHOR, TS_PATCH, "app/facilitator")
     text = patch_once(text, APP_ANCHOR, APP_PATCH, "app/facilitator")
@@ -415,6 +476,8 @@ def _fill(root, port, venv):
         "FACILITATOR_POSTHOG_ENDPOINT": DEAD_POSTHOG,
         "FACILITATOR_UPDATE_SOURCE": DEAD_UPDATE,
     }
+    if lock:
+        env["FACILITATOR_TEST_LOCK"] = "1"
     env_file = root / "env.json"
     env_file.write_text(json.dumps(env, indent=2) + "\n")
     return {"fixture": str(root), "board": str(board), "profile": str(profile),
@@ -438,9 +501,22 @@ def server_env(info):
     return env
 
 
-def board_answers(port, timeout=2.0):
+def key_headers(board):
+    """The fixture's agent key, from data/agent.key (made by a board that has been
+    started), as the Authorization header the board's lock asks for; nothing when
+    there is no key yet."""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/state", timeout=timeout) as got:
+        key = (Path(board) / "data" / "agent.key").read_text().strip()
+    except OSError:
+        return {}
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def board_answers(port, timeout=2.0, board=None):
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/state",
+                                     headers=key_headers(board) if board else {})
+        with urllib.request.urlopen(req, timeout=timeout) as got:
             state = json.load(got)
         return isinstance(state, dict) and isinstance(state.get("boxes"), list)
     except (OSError, ValueError):
@@ -462,7 +538,7 @@ def start_server(info, env=None):
     while time.monotonic() < deadline:
         if child.poll() is not None:
             raise FixtureError(f"the fixture server exited with status {child.returncode}")
-        if board_answers(port, timeout=1.0):
+        if board_answers(port, timeout=1.0, board=board):
             return child
         time.sleep(0.1)
     stop_server(child, port)
@@ -550,42 +626,44 @@ def reply_text(rng, words, image_url=None):
     return "\n".join(parts).strip() + "\n"
 
 
-def _request(port, method, route, body=None, timeout=30.0):
+def _request(port, method, route, body=None, timeout=30.0, board=None):
     data = None if body is None else (body if isinstance(body, bytes) else body.encode())
-    req = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=data, method=method)
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=data, method=method,
+                                 headers=key_headers(board) if board else {})
     with urllib.request.urlopen(req, timeout=timeout) as got:
         raw = got.read()
     return json.loads(raw) if raw else None
 
 
-def fill_judging(port, seed=20260927):
+def fill_judging(port, seed=20260927, board=None):
     """Three lanes, sixty cards, one hundred and twenty replies of 200 to 2,000 words
     and ten uploaded PNG images, all through the server's own routes. The quick notes
     of the first judging board are gone: the board keeps that feature switched off."""
     rng = random.Random(seed)
+    request = functools.partial(_request, board=board)
     urls = []
     for i in range(10):
-        got = _request(port, "POST", f"/upload?name=judging-{i + 1}.png",
+        got = request(port, "POST", f"/upload?name=judging-{i + 1}.png",
                        png_bytes(320, 200, seed + i))
         urls.append(got["url"])
     cards = []
     for lane in ("facilitator",) + LANES:
         for n in range(20):
             title = sentence(rng, 3, 6)[:-1]
-            made = _request(port, "POST", f"/create?owner={lane}", title)
+            made = request(port, "POST", f"/create?owner={lane}", title)
             cards.append((lane, made["id"]))
     image_rounds = set(rng.sample(range(120), 10))
     count = 0
     for round_ in range(2):
         for lane, box in cards:
-            _request(port, "POST", f"/send?box={urllib.parse.quote(box)}", sentence(rng))
-            claim = _request(port, "GET", f"/wait?owner={lane}&timeout=5&agent=judging", timeout=20.0)
+            request(port, "POST", f"/send?box={urllib.parse.quote(box)}", sentence(rng))
+            claim = request(port, "GET", f"/wait?owner={lane}&timeout=5&agent=judging", timeout=20.0)
             if not claim or claim.get("box") != box:
                 raise FixtureError(f"the judging fill expected a claim on {box}, got {claim}")
-            _request(port, "POST", f"/ack?owner={lane}&token={urllib.parse.quote(claim['ack'])}")
-            _request(port, "GET", f"/fresh?owner={lane}")
+            request(port, "POST", f"/ack?owner={lane}&token={urllib.parse.quote(claim['ack'])}")
+            request(port, "GET", f"/fresh?owner={lane}")
             image = urls[len([r for r in image_rounds if r < count])] if count in image_rounds else None
-            _request(port, "POST", f"/reply?box={urllib.parse.quote(box)}",
+            request(port, "POST", f"/reply?box={urllib.parse.quote(box)}",
                      reply_text(rng, rng.randint(200, 2000), image))
             count += 1
     return {"cards": len(cards), "replies": count, "images": len(urls)}
@@ -595,7 +673,7 @@ def build_judging():
     info = build()
     child = start_server(info)
     try:
-        filled = fill_judging(info["port"])
+        filled = fill_judging(info["port"], board=info["board"])
     finally:
         stopped = stop_server(child, info["port"])
     if not stopped:
@@ -626,17 +704,18 @@ def main(argv=None):
     parser.add_argument("--port", type=int)
     parser.add_argument("--judging", action="store_true")
     parser.add_argument("--app-source", action="store_true")
+    parser.add_argument("--lock", action="store_true")
     parser.add_argument("--remove", metavar="FOLDER")
     args = parser.parse_args(argv)
     try:
         if args.remove:
             out = remove(args.remove)
         elif args.judging:
-            if args.port or args.app_source:
-                raise FixtureError("--judging takes neither --port nor --app-source")
+            if args.port or args.app_source or args.lock:
+                raise FixtureError("--judging takes none of --port, --app-source and --lock")
             out = build_judging()
         else:
-            out = build(args.port, args.app_source)
+            out = build(args.port, args.app_source, args.lock)
     except (FixtureError, OSError, subprocess.CalledProcessError, urllib.error.URLError) as error:
         print(json.dumps({"error": str(error)}))
         return 1

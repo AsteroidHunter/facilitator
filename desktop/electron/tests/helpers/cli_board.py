@@ -78,7 +78,7 @@ def main(verb, env_file):
                                  capture_output=True, text=True, check=False)
             opened[-1]["hook"] = (got.stdout or got.stderr).strip()[-300:]
         cli.open_desktop_app = launch
-        cli.chrome_page_urls = lambda: None
+        cli.chrome_tabs = lambda: None
         cli.open_app = lambda cfg, dry: opened.append(dry)
         code = None
         try:
@@ -93,7 +93,7 @@ def main(verb, env_file):
         cli.desktop_app = lambda: {"installed": False, "running": False, "bundle": None, "app_pid": None,
                                    "guard_pid": None}
     if verb in ("restart", "restart-old"):
-        cli.chrome_page_urls = lambda: None
+        cli.chrome_tabs = lambda: None
         cli.open_app = lambda cfg, dry: opened.append(dry)
         cli.cmd_restart(["restart"])
         return {"opened": opened}

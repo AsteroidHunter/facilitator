@@ -83,9 +83,23 @@ def wait_until(check, timeout, step=0.1):
     return check()
 
 
-def get_state(port, timeout=2.0):
+def window_log(info, name):
+    """The lines of one of the fixture's window stand-ins' logs (window/), each the
+    JSON list of a call's arguments; none when the stand-in was never called."""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/state", timeout=timeout) as got:
+        text = (Path(info["fixture"]) / "window" / name).read_text()
+    except OSError:
+        return []
+    return [json.loads(line) for line in text.splitlines() if line]
+
+
+def get_state(port, timeout=2.0, info=None):
+    """The board's /state, carrying the fixture's agent key when info (the fixture)
+    is given and its board has made one."""
+    headers = fixtures.key_headers(info["board"]) if info else {}
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/state", headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as got:
             return json.load(got)
     except (OSError, ValueError):
         return None
@@ -232,8 +246,8 @@ class Case(unittest.TestCase):
             self.assertEqual(guard.junk, [], "something other than event lines reached the guard's output")
 
     # helpers
-    def fixture(self, port=None):
-        info = fixtures.build(port)
+    def fixture(self, port=None, lock=False):
+        info = fixtures.build(port, lock=lock)
         self.infos.append(info)
         return info
 
@@ -526,7 +540,7 @@ class BoardGuardCases(Case):
         run.wait_event("bye", 5)
         self.assertEqual(run.wait_exit(5), 0)
         self.assertNotIn("stopping", run.names())
-        self.assertIsNotNone(get_state(info["port"]), "the attached board stopped answering after quit")
+        self.assertIsNotNone(get_state(info["port"], info=info), "the attached board stopped answering after quit")
         self.assertTrue(pid_alive(pid))
 
     def test_g07_other_board(self):
@@ -576,7 +590,20 @@ class BoardGuardCases(Case):
         self.assertIn("Phone bridge component bridge_gate.py is missing", refused["text"])
 
     def test_g11_cli_restart_while_owned(self):
+        # the board has let a window in (one kept hash), so a restart that cannot
+        # read Chrome's tabs opens nothing
+        self.restart_while_owned(kept=True, opened=[])
+
+    def test_g11b_cli_restart_while_owned_no_window_kept(self):
+        # no window was ever let in: a restart that cannot read Chrome's tabs
+        # opens one app window
+        self.restart_while_owned(kept=False, opened=[False])
+
+    def restart_while_owned(self, kept, opened):
         info = self.fixture()
+        if kept:
+            (Path(info["board"]) / "data" / "window-keys.json").write_text(
+                json.dumps({"keys": [{"hash": "a" * 64, "made": "2026-11-01T00:00:00Z"}]}) + "\n")
         run, pid = self.owned(info)
         cli = self.cli(info)
         before = len(run.names())
@@ -587,7 +614,7 @@ class BoardGuardCases(Case):
             "spec = importlib.util.spec_from_loader(loader.name, loader)",
             "cli = importlib.util.module_from_spec(spec)",
             "loader.exec_module(cli)",
-            "cli.chrome_page_urls = lambda: None",
+            "cli.chrome_tabs = lambda: None",
             "opened = []",
             "cli.open_app = lambda cfg, dry: opened.append(dry)",
             "cli.cmd_restart(['restart'])",
@@ -604,7 +631,7 @@ class BoardGuardCases(Case):
             time.sleep(0.1)
         out, err = restart.communicate(timeout=30)
         self.assertEqual(restart.returncode, 0, err)
-        self.assertEqual(json.loads(out.strip().splitlines()[-1])["opened"], [])
+        self.assertEqual(json.loads(out.strip().splitlines()[-1])["opened"], opened)
         i_lost, _ = run.wait_event("lost", 10, after=before, mode="owned")
         _, ready = run.wait_event("ready", FREE_BEFORE_START + START_WAIT, after=i_lost, mode="attached")
         self.assertTrue(ready["verified"])
@@ -696,7 +723,8 @@ class BoardGuardCases(Case):
         run.send('log {"kind": "window", "event": "shown", "w": 1000, "h": 964}')
         run.send('log {"kind": "usable", "trigger": "launch", "ms": 1234, "epoch_ms": 1790000000000}')
         run.send('log {"kind": "window", "event": "page-gone", "level": "error", "ts": "forged", "src": "forged"}')
-        req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/send?box=0", data=marker.encode(), method="POST")
+        req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/send?box=0", data=marker.encode(), method="POST",
+                                     headers=fixtures.key_headers(info["board"]))
         with urllib.request.urlopen(req, timeout=5) as got:
             self.assertEqual(got.status, 200)
         run.send("quit")
@@ -802,7 +830,7 @@ class BoardGuardCases(Case):
         pid = starting["pid"]
         self.pids.append(pid)
         self.assertTrue(wait_until(flooded.exists, 10), "the 1 MB write to standard error did not finish")
-        self.assertIsNotNone(get_state(info["port"]), "the stand-in stopped answering after the write")
+        self.assertIsNotNone(get_state(info["port"], info=info), "the stand-in stopped answering after the write")
         self.assertTrue(err.exists())
         self.assertEqual(err.stat().st_mode & 0o777, 0o600)
         os.kill(pid, signal.SIGTERM)
@@ -825,7 +853,7 @@ class BoardGuardCases(Case):
         self.assertTrue(pid_alive(pid), "the server went with its guard")
         again.write_text("go")
         self.assertTrue(wait_until(again_done.exists, 10), "the 1 MB written after the guard had gone did not finish")
-        self.assertIsNotNone(get_state(info["port"]), "the server stopped answering once its guard had gone")
+        self.assertIsNotNone(get_state(info["port"], info=info), "the server stopped answering once its guard had gone")
         later = self.guard(info, flags=("--own-board",))
         _, ready = later.wait_event("ready", START_WAIT, mode="adopted")
         self.assertEqual(ready["pid"], pid)
@@ -1000,7 +1028,7 @@ class BoardGuardCases(Case):
         line = wait_until(lambda: next((l for l in self.app_log(info) if l.get("kind") == "bridge"), None), 30)
         self.assertEqual(line and line.get("outcome"), "off", line)
         self.assertEqual(line.get("level"), "error")
-        self.assertIsNotNone(get_state(info["port"]))
+        self.assertIsNotNone(get_state(info["port"], info=info))
         run.send("quit")
         self.expect_graceful_stop(info, run, pid)
 
@@ -1018,16 +1046,28 @@ class BoardGuardCases(Case):
             self.assertEqual(got.status, 200)
         open_log = Path(info["fixture"]) / "open-log.txt"
         self.assertEqual(open_log.read_text().splitlines(), ["https://example.com/fixture-open"])
+        # the board opens its own window: its address, with a launch code only that
+        # window sees, goes to the stand-in open, and nothing else is run
         said = self.run_cli(info, [
             f"cli.open_app({{'port': {info['port']}}}, False)",
-            "print(json.dumps({'pages': cli.chrome_page_urls(), 'windows': cli.chrome_windows()}))",
+            "print(json.dumps({'tabs': cli.chrome_tabs(), 'windows': cli.chrome_windows()}))",
         ])
-        self.assertEqual(said, {"pages": None, "windows": None})
+        self.assertEqual(said, {"tabs": None, "windows": None})
+        opened = window_log(info, "opened.jsonl")
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened[0][:3], ["-na", "Google Chrome", "--args"])
+        self.assertRegex(opened[0][3], rf"^--app=http://127\.0\.0\.1:{info['port']}/\?launch=[A-Za-z0-9_-]+$")
+        self.assertEqual(window_log(info, "send-argv.jsonl"), [])
+        # the command's own fallback, for a board that does not answer, is written
+        # to the open log
+        self.assertTrue(fixtures.stop_server(server, info["port"]))
+        self.run_cli(info, [f"cli.open_app({{'port': {info['port']}}}, False)", "print('{}')"])
         self.assertEqual(open_log.read_text().splitlines()[-1], f"--app={origin}")
         # nor does it open the Facilitator app: that is written to the open log too
         self.run_cli(info, ["cli.open_desktop_app('/nonexistent/Facilitator.app', False)", "print('{}')"])
         self.assertEqual(open_log.read_text().splitlines()[-1], "desktop-app=/nonexistent/Facilitator.app")
-        self.assertTrue(fixtures.stop_server(server, info["port"]))
+        self.run_cli(info, ["cli.open_desktop_app('/nonexistent/Facilitator.app', False, background=True)", "print('{}')"])
+        self.assertEqual(open_log.read_text().splitlines()[-1], "desktop-app-background=/nonexistent/Facilitator.app")
         env = fixtures.server_env(info)
         del env["FACILITATOR_APP_OPEN_LOG"]
         server = fixtures.start_server(info, env)
@@ -1073,7 +1113,7 @@ class BoardGuardCases(Case):
         self.assertEqual(run.wait_exit(5), 0)
         self.assertNotIn("stopping", run.names())
         self.assertTrue(pid_alive(pid))
-        self.assertIsNotNone(get_state(info["port"]), "the attached board stopped answering after quit")
+        self.assertIsNotNone(get_state(info["port"], info=info), "the attached board stopped answering after quit")
 
     def test_g32_app_dies_board_stays(self):
         # the end of input with no quit: the app died. the guard says nothing more,
@@ -1087,7 +1127,7 @@ class BoardGuardCases(Case):
         self.assertEqual(run.names()[before:], [], "the guard spoke after its app was gone")
         self.assertTrue(any(line.get("kind") == "orphaned" for line in self.app_log(info)))
         self.assertTrue(pid_alive(pid))
-        self.assertIsNotNone(get_state(info["port"]))
+        self.assertIsNotNone(get_state(info["port"], info=info))
         record, mode = self.record(info)
         self.assertEqual(record, {"engine": "electron", "bundle": None})
         self.assertEqual(mode, 0o600)
@@ -1149,7 +1189,7 @@ class BoardGuardCases(Case):
         run.wait_event("quit-asked", 5)
         time.sleep(1)
         self.assertTrue(pid_alive(pid))
-        self.assertIsNotNone(get_state(info["port"]))
+        self.assertIsNotNone(get_state(info["port"], info=info))
         self.assertNotIn("stopping", run.names())
         run.send("quit")
         self.expect_graceful_stop(info, run, pid)
@@ -1206,7 +1246,7 @@ class BoardGuardCases(Case):
         _, ready = run.wait_event("ready", START_WAIT, mode="owned")
         self.pids.append(ready["pid"])
         self.assertEqual(ready["url"], f"http://127.0.0.1:{new}/")
-        self.assertIsNotNone(get_state(new))
+        self.assertIsNotNone(get_state(new, info=info))
         self.assertEqual(self.cli(info).listener_pids(new + 1), {ready["pid"]})
         record, _ = self.record(info)
         self.assertEqual(record["port"], new)
@@ -1249,7 +1289,7 @@ class BoardGuardCases(Case):
         run.wait_event("replace-asked", 5)
         time.sleep(1)
         self.assertTrue(pid_alive(pid))
-        self.assertIsNotNone(get_state(info["port"]))
+        self.assertIsNotNone(get_state(info["port"], info=info))
         self.assertNotIn("stopping", run.names())
         self.assertTrue(any(line.get("kind") == "replace-asked" for line in self.app_log(info)))
         run.send("quit")
@@ -1268,7 +1308,7 @@ class BoardGuardCases(Case):
         self.assertEqual(run.names()[before:], ["bye"])
         self.assertTrue(any(line.get("kind") == "detached" and line.get("pid") == pid for line in self.app_log(info)))
         self.assertTrue(pid_alive(pid))
-        self.assertIsNotNone(get_state(info["port"]))
+        self.assertIsNotNone(get_state(info["port"], info=info))
         self.assertEqual(self.cli(info).listener_pids(info["port"] + 1), {pid})
         record, _ = self.record(info)
         self.assertEqual(record, {"engine": "electron", "bundle": None})
@@ -1281,6 +1321,23 @@ class BoardGuardCases(Case):
         plain, pid = self.owned(info)
         plain.send("detach")
         self.expect_graceful_stop(info, plain, pid)
+
+    def test_g42_lock_fixture_asks_for_the_key(self):
+        # a fixture made with the lock option asks for the agent key on its own port:
+        # /state without it is refused, with it the board answers
+        info = self.fixture(lock=True)
+        self.assertEqual(json.loads((Path(info["fixture"]) / "env.json").read_text())["FACILITATOR_TEST_LOCK"], "1")
+        server = fixtures.start_server(info)
+        self.popens.append(server)
+        url = f"http://127.0.0.1:{info['port']}/state"
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(url, timeout=5)
+        self.assertEqual(refused.exception.code, 401)
+        keyed = urllib.request.Request(url, headers=fixtures.key_headers(info["board"]))
+        self.assertTrue(keyed.headers, "the fixture's board made no agent key")
+        with urllib.request.urlopen(keyed, timeout=5) as got:
+            self.assertEqual(got.status, 200)
+        self.assertTrue(fixtures.stop_server(server, info["port"]))
 
     def test_g41_calm_tries_after_a_server_that_stops(self):
         # a server that stops while starting: Try again pressed five times at once

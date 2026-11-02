@@ -147,14 +147,14 @@ function loadCli() {
     // nothing outside the nest is opened or asked: the app, Chrome, the phone link
     "def _never(*a, **k):",
     "    raise AssertionError('Chrome was asked')",
-    "cli.chrome_page_urls = _never",
+    "cli.chrome_tabs = _never",
     "cli.chrome_windows = _never",
     "cli.open_app = _never",
     "cli.close_board_windows = lambda cfg, port: []",
     "cli.bridge_set_up = lambda: False",
     "cli.bridge_note = lambda port: None",
     "OPENED = []",
-    "cli.open_desktop_app = lambda bundle, dry: OPENED.append(str(bundle))",
+    "cli.open_desktop_app = lambda bundle, dry, background=False: OPENED.append(str(bundle))",
     `cli.APP_FOLDER = pathlib.Path(${JSON.stringify(nest)}) / "Applications"`,
     // the stand-in app is /bin/sleep where it lies: a copy of a system binary run
     // from a bundle is refused by Gatekeeper, which says on the Mac's screen that
