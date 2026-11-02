@@ -1,9 +1,9 @@
 """The fixture board's own CLI, for lifecycle cases L2 and L7 (root step 5.1) and a
 stop someone asks for.
 
-`ensure` starts the board as `facilitator run` does (app/tests/cli-launch.test.cjs)
+`ensure` starts the board as `facilitator run` does (app/tests/cli-launch.test.cts)
 and prints the new server's pid; `restart` runs `facilitator restart` and `stop` runs
-`facilitator stop`, each with Chrome stubbed out (app/tests/cli-restart.test.cjs), so
+`facilitator stop`, each with Chrome stubbed out (app/tests/cli-restart.test.cts), so
 neither reads nor closes a window of anyone's, and with the Facilitator app's opening
 stubbed too (the fixture also writes it to its open log). `restart-old` and
 `stop-old` are the same commands as an older CLI runs them, one that knows no app:

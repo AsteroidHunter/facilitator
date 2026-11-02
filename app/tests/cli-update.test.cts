@@ -1,23 +1,23 @@
 // facilitator update, tested against throwaway bare-repo worlds with a fake uv and a stubbed restart.
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const { execFile } = require("node:child_process");
-const { createServer } = require("node:net");
-const { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } = require("node:fs/promises");
-const { existsSync } = require("node:fs");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:net") = require("node:net");
+const { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { existsSync }: typeof import("node:fs") = require("node:fs");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const dirs = [];
+const dirs: string[] = [];
 const RELOAD_LINE = "Reload the board in your browser and reopen the phone app.";
 
 after(async () => {
   for (const dir of dirs) await rm(dir, { recursive: true, force: true });
 });
 
-function run(file, args, { cwd, env }) {
-  return new Promise(resolve => {
+function run(file: string, args: string[], { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }) {
+  return new Promise<CliUpdateResult>(resolve => {
     execFile(file, args, { cwd, env, timeout: 60000 }, (error, stdout, stderr) => {
       resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr });
     });
@@ -25,8 +25,8 @@ function run(file, args, { cwd, env }) {
 }
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as CliTestsBoundNetServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -42,9 +42,9 @@ async function freePort() {
 const REAL_PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 // uv runs in data/, where .venv is made; the requirements come from app/
 const VENV_CALL = "venv --clear --managed-python --python 3.14 .venv";
-const envCalls = world => ["--version", "python install --no-bin 3.14", VENV_CALL,
+const envCalls: (world: CliUpdateWorld) => string[] = world => ["--version", "python install --no-bin 3.14", VENV_CALL,
   `pip sync --require-hashes --python .venv/bin/python ${path.join(world.user, "app", "requirements.txt")}`];
-function fakeUv({ failSync = false, version = "0.11.18" } = {}) {
+function fakeUv({ failSync = false, version = "0.11.18" }: { failSync?: boolean; version?: string } = {}) {
   return [
     "#!/bin/sh",
     'echo "$@" >> "$UV_LOG"',
@@ -66,7 +66,7 @@ function fakeUv({ failSync = false, version = "0.11.18" } = {}) {
 
 // A throwaway signing key made in the world's own folder, never a real one,
 // and its line for a signers file.
-async function makeKey(world, name) {
+async function makeKey(world: CliUpdateWorld, name: string) {
   const file = path.join(world.keys, name);
   const made = await run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", file],
     { cwd: world.base, env: world.env });
@@ -79,7 +79,7 @@ async function makeKey(world, name) {
 // clone that pushes, signing with the maintainer's throwaway key). listed:
 // the keys made and put in the seed's signers file; signers: that file's text
 // instead (null: no file); cli: the command's text instead of this one.
-async function makeWorld({ seedSteps = {}, listed = ["maintainer"], signers, cli } = {}) {
+async function makeWorld({ seedSteps = {}, listed = ["maintainer"], signers, cli }: { seedSteps?: Record<string, string>; listed?: string[]; signers?: string | null; cli?: string } = {}) {
   const base = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-cli-update-")));
   dirs.push(base);
   const world = {
@@ -92,7 +92,7 @@ async function makeWorld({ seedSteps = {}, listed = ["maintainer"], signers, cli
     flag: path.join(base, "flag"),
     uvLog: path.join(base, "uv-calls.txt"),
     keys: path.join(base, "keys"),
-  };
+  } as CliUpdateWorld;
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
   world.env = {
@@ -190,11 +190,11 @@ async function makeWorld({ seedSteps = {}, listed = ["maintainer"], signers, cli
   return world;
 }
 
-function sectionTitles(text) {
+function sectionTitles(text: string) {
   return text.split("\n").filter(line => /^\d\. \S/.test(line));
 }
 
-function assertNoPullOrEnvironmentOutput(text) {
+function assertNoPullOrEnvironmentOutput(text: string) {
   for (const gone of ["2. Pull", "3. Python environment", "pulls only forward", "syncs the .venv",
     "Moved forward", "No new commits upstream", "uv found", "Environment found", "Environment created",
     "Creating the environment", "Syncing packages", "Packages synced", "Setting up the Python 3.14 environment",
@@ -203,10 +203,10 @@ function assertNoPullOrEnvironmentOutput(text) {
   }
 }
 
-const STEP_SH = word => `echo ${word} >> "$UPDATE_TEST_MARKER"\n`;
-const STEP_PY = word => `import os\nwith open(os.environ["UPDATE_TEST_MARKER"], "a") as f:\n    f.write("${word}\\n")\n`;
+const STEP_SH: (word: string) => string = word => `echo ${word} >> "$UPDATE_TEST_MARKER"\n`;
+const STEP_PY: (word: string) => string = word => `import os\nwith open(os.environ["UPDATE_TEST_MARKER"], "a") as f:\n    f.write("${word}\\n")\n`;
 
-async function newVersionAndCli(world, extra = {}) {
+async function newVersionAndCli(world: CliUpdateWorld, extra: Record<string, string> = {}) {
   const cli = await readFile(path.join(world.dev, "app", "facilitator"), "utf8");
   const changed = cli.replace(RELOAD_LINE, `${RELOAD_LINE} (from the pulled code)`);
   assert.notEqual(changed, cli, "the reload line is in the CLI");
@@ -537,7 +537,7 @@ print(json.dumps(results))
 `;
   const result = await run("python3", ["-c", code], { cwd: world.user, env: world.env });
   assert.equal(result.code, 0, result.stdout + result.stderr);
-  const r = JSON.parse(result.stdout.trim().split("\n").at(-1));
+  const r = JSON.parse(result.stdout.trim().split("\n").at(-1)!);
 
   assert.deepEqual(r.pulled_running.calls, ["env", ["restart"]]);
   assert.equal(r.pulled_running.exit, null);
@@ -578,7 +578,7 @@ print(json.dumps(results))
 
 // the command's own functions, loaded from a world's checkout, with the body
 // run after them; its last line printed as JSON is the answer
-async function drive(world, body, extraEnv = {}) {
+async function drive(world: CliUpdateWorld, body: string, extraEnv: Record<string, string> = {}) {
   const code = `
 import contextlib, importlib.machinery, importlib.util, io, json, os, sys, types
 loader = importlib.machinery.SourceFileLoader("facilitator_cli", ${JSON.stringify(world.appCli)})
@@ -589,7 +589,7 @@ ${body}
 `;
   const result = await run("python3", ["-c", code], { cwd: world.user, env: { ...world.env, ...extraEnv } });
   assert.equal(result.code, 0, result.stdout + result.stderr);
-  return JSON.parse(result.stdout.trim().split("\n").at(-1));
+  return JSON.parse(result.stdout.trim().split("\n").at(-1)!);
 }
 
 test("the board's own code is its Python in app/ and its requirements, and nothing else", async () => {
@@ -633,7 +633,7 @@ test("a pull that changed only pages leaves the board running, and one that chan
   assert.ok(pages.stdout.includes(RELOAD_LINE), "the reminder to reload goes");
   assert.doesNotMatch(pages.stdout, /@stage/, "a terminal update printed the board's stage lines");
 
-  for (const changed of [{ "app/server.py": "# the server, changed\n" }, { "app/requirements.txt": "# one more\n" }]) {
+  for (const changed of [{ "app/server.py": "# the server, changed\n" }, { "app/requirements.txt": "# one more\n" }] as Record<string, string>[]) {
     await world.push(changed);
     const code = await world.update();
     assert.equal(code.code, 0, code.stdout + code.stderr);
@@ -658,7 +658,7 @@ test("an update the board started writes its stages in order, and the same with 
   const before = await world.head();
   const after = await world.push({ "app/server.py": "# the server, changed\n" });
   await world.mustGit(world.user, "pull", "--ff-only");
-  const r = await drive(world, `
+  const r: { calls: string[]; out: string } = await drive(world, `
 calls = []
 cli.ensure_uv = lambda quiet=False: "/fake/uv"
 cli.ensure_env = lambda uv, quiet=False: False
@@ -679,7 +679,7 @@ print(json.dumps({"calls": calls, "out": out.getvalue()}))`, { FACILITATOR_UPDAT
 
 test("a restart for an update the board started asks Chrome only with macOS's leave, opens a window only for a board that let none in, and the board it starts is not marked", async () => {
   const world = await makeWorld();
-  const harness = (fromBoard, allowed = true, kept = true) => `
+  const harness = (fromBoard: boolean, allowed = true, kept = true) => `
 calls = []
 cli.FROM_BOARD = ${fromBoard ? "True" : "False"}
 cli.load_config = lambda: {"port": 9, "lanes": []}
@@ -735,13 +735,13 @@ const NO_KEY = "⚠ No release signing key is listed yet in app/update-signers, 
 const WAITS = "⊘ 1 newer commit on main is not signed by Facilitator's maintainer, so it waits for the next signed version.";
 // the last commit before the check: an update from it is done by its own code
 const PRE_CHECK = "31c42d77e0980c8826d95910317ca9ff68b1ee92";
-const page = version => `<html><body><span id="npversion">${version}</span></body></html>\n`;
+const page: (version: string) => string = version => `<html><body><span id="npversion">${version}</span></body></html>\n`;
 // the first refusal line, the one the board shows when an update it started stops
-const firstRefusal = text => text.split("\n").find(line => line.startsWith("⚠ "));
+const firstRefusal: (text: string) => string | undefined = text => text.split("\n").find(line => line.startsWith("⚠ "));
 
 // one update that must refuse with that line and change nothing: the
 // checkout, its files, uv and the steps all as they were just before it
-async function assertRefused(world, line, extraEnv = {}) {
+async function assertRefused(world: CliUpdateWorld, line: string, extraEnv: Record<string, string> = {}) {
   const before = await world.head();
   const uv = await world.uvCalls();
   const marked = await world.markers();
@@ -813,13 +813,13 @@ test("a commit signed by a key not on the list is refused", async () => {
 test("an unsigned commit that adds a key to the list is refused, and the key it adds is not trusted after it", async () => {
   const world = await makeWorld();
   const stranger = await makeKey(world, "stranger");
-  await world.push({ "app/update-signers": `${world.key.line}\n${stranger.line}\n`, "app/index.html": page("v0.2.2") },
+  await world.push({ "app/update-signers": `${world.key!.line}\n${stranger.line}\n`, "app/index.html": page("v0.2.2") },
     "Add a key", { key: null });
   await assertRefused(world, UNSIGNED);
 
   await world.push({ "app/index.html": page("v0.2.3") }, "Signed by the added key", { key: stranger });
   await assertRefused(world, UNSIGNED);
-  assert.equal(await readFile(path.join(world.user, "app", "update-signers"), "utf8"), `${world.key.line}\n`);
+  assert.equal(await readFile(path.join(world.user, "app", "update-signers"), "utf8"), `${world.key!.line}\n`);
 });
 
 test("a signed commit that changes the list is accepted, and the next update uses the new list", async () => {
@@ -842,7 +842,7 @@ test("a signed commit that changes the list is accepted, and the next update use
 
 test("a key taken off the list is refused after that commit, within the same update", async () => {
   const world = await makeWorld({ listed: ["maintainer", "spare"] });
-  const removed = await world.push({ "app/update-signers": `${world.key.line}\n` }, "Take the spare off the list");
+  const removed = await world.push({ "app/update-signers": `${world.key!.line}\n` }, "Take the spare off the list");
   await world.push({ "app/index.html": page("v0.2.2") }, "Signed by the spare", { key: world.keyed.spare });
   const result = await world.update();
   assert.equal(result.code, 0, result.stdout + result.stderr);
@@ -965,7 +965,7 @@ test("an update from a version before the check installs this version unchecked,
   // the version carrying the check, unsigned here: the old code does not look
   const release = await world.push({
     "app/facilitator": await readFile(path.join(ROOT, "facilitator"), "utf8"),
-    "app/update-signers": `${world.key.line}\n`,
+    "app/update-signers": `${world.key!.line}\n`,
     "app/index.html": page("v0.2.2"),
   }, "Signed updates", { key: null });
   const first = await world.update({ FACILITATOR_UPDATE_FROM_BOARD: "1" });

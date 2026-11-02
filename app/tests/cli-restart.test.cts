@@ -14,32 +14,32 @@
 // this test's own python process, which is a read and nothing else. The last
 // is the real thing on an ephemeral port in a nested temporary folder, with
 // the browser stubbed; it cleans up only what it started.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFile } = require("node:child_process");
-const { createServer } = require("node:http");
-const { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } =
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile }: typeof import("node:fs/promises") =
   require("node:fs/promises");
-const { constants } = require("node:fs");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const { constants }: typeof import("node:fs") = require("node:fs");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const DARWIN = process.platform === "darwin";
 
-let nestDir;      // the fixture's parent, so the server's sibling folders land inside it
-let fixtureDir;   // a copy of the CLI, so nothing here touches the real one
-let cliPath;
-let spacedDir;    // a second copy under a folder whose name has a space in it
-let spacedCli;
-let port;         // ephemeral, never 8877
+let nestDir: string;      // the fixture's parent, so the server's sibling folders land inside it
+let fixtureDir: string;   // a copy of the CLI, so nothing here touches the real one
+let cliPath: string;
+let spacedDir: string;    // a second copy under a folder whose name has a space in it
+let spacedCli: string;
+let port: number;         // ephemeral, never 8877
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as CliTestsBoundHttpServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -50,7 +50,7 @@ async function freePort() {
 
 // the CLI is a command with no .py on the end, so it is loaded by name and
 // path rather than imported; from there it is an ordinary module to poke at
-function loadCli(where) {
+function loadCli(where: string) {
   return [
     "import importlib.machinery, importlib.util, json, os, signal, subprocess, sys, time, types",
     `loader = importlib.machinery.SourceFileLoader("facilitator_cli", ${JSON.stringify(where)})`,
@@ -60,7 +60,7 @@ function loadCli(where) {
   ].join("\n");
 }
 
-async function probe(code, { dir = fixtureDir, cli = cliPath, env = {}, timeout = 30000 } = {}) {
+async function probe(code: string, { dir = fixtureDir, cli = cliPath, env = {}, timeout = 30000 }: { dir?: string; cli?: string; env?: Record<string, string>; timeout?: number } = {}) {
   return execFileAsync("python3", ["-c", `${loadCli(cli)}\n${code}`], {
     cwd: dir,
     env: { ...process.env, FACILITATOR_LOG_DIR: path.join(nestDir, "logs"), ...env },
@@ -68,7 +68,7 @@ async function probe(code, { dir = fixtureDir, cli = cliPath, env = {}, timeout 
   });
 }
 
-const lastJson = stdout => JSON.parse(String(stdout).trim().split("\n").at(-1));
+const lastJson: (stdout: unknown) => any = stdout => JSON.parse(String(stdout).trim().split("\n").at(-1)!);
 
 // A model, not a machine. There is a process table (pid -> the identity the
 // kernel would give back: start time, executable, argument vector), a set of
@@ -104,7 +104,7 @@ function harness({
   allowed = true,             // whether macOS lets the command script Chrome without asking
   keyKept = false,            // whether the board keeps any window's cookie
   fromBoard = false,          // an update the board started
-} = {}) {
+}: CliRestartOptions = {}) {
   return [
     "EVENTS = []",
     "CHILD_PID = 5150",
@@ -276,17 +276,17 @@ function harness({
   ].join("\n");
 }
 
-function readEvents(stdout) {
+function readEvents(stdout: string | undefined): CliRestartEvents {
   const lines = String(stdout || "").trim().split("\n");
   const marker = lines.findIndex(line => line.startsWith("EVENTS "));
   assert.notEqual(marker, -1, `no EVENTS line in output:\n${stdout}`);
   return { said: lines.slice(0, marker), ...JSON.parse(lines[marker].slice("EVENTS ".length)) };
 }
 
-const kinds = events => events.map(event => event[0]).filter(kind => kind !== "sleep");
-const signalsIn = events => events.filter(e => e[0] === "kill" && e[2] !== 0);
+const kinds: (events: any[][]) => string[] = events => events.map(event => event[0]).filter(kind => kind !== "sleep");
+const signalsIn: (events: any[][]) => any[][] = events => events.filter(e => e[0] === "kill" && e[2] !== 0);
 
-async function restart(options, args = "['restart']") {
+async function restart(options: CliRestartOptions, args = "['restart']"): Promise<CliRestartRun> {
   const done = await probe([
     harness(options),
     "try:",
@@ -895,7 +895,7 @@ test("the order is stop, wait for the socket, start, confirm the child, then the
     "open_app",
   ], "the lifecycle no longer reads what it is about to act on");
 
-  const launched = run.events.find(e => e[0] === "popen");
+  const launched = run.events.find(e => e[0] === "popen")!;
   assert.match(launched[1][1], /server\.py$/, launched[1].join(" "));
   assert.equal(launched[2], true, "the replacement does not outlive the terminal that started it");
   assert.equal(launched[3], true, "the replacement's output is being caught again");
@@ -906,7 +906,7 @@ test("the order is stop, wait for the socket, start, confirm the child, then the
 
 // one top-level Python function's code, from its def to the line before the next
 // top-level statement, with docstrings and comments taken out
-const pySource = (source, name) => {
+const pySource = (source: string, name: string) => {
   const found = source.match(new RegExp(`^def ${name}\\([\\s\\S]*?\\n(?=\\S)`, "m"));
   assert.ok(found, `${name} is not in the CLI`);
   return found[0].replace(/"""[\s\S]*?"""/g, "").replace(/#[^\n]*/g, "");
@@ -1199,7 +1199,7 @@ test("the matching rule: loopback spellings and cards yes, other ports and sites
 });
 
 // one top-level constant's text, from its name to the line that closes it
-const pyConstant = (source, name) => {
+const pyConstant = (source: string, name: string) => {
   const found = source.match(new RegExp(`^${name} = "\\\\n"\\.join\\(\\[[\\s\\S]*?\\n\\]\\)`, "m"));
   assert.ok(found, `${name} is not in the CLI`);
   return found[0];
@@ -1352,11 +1352,11 @@ test("run is untouched: still server and window, and nothing else", async () => 
 // it started, and the whole fixture, including the folders the server makes
 // beside itself, lives under one temporary folder that goes at the end whether
 // the assertions passed or not.
-const owned = new Set();
-let liveNest;
-let livePort;
+const owned = new Set<number>();
+let liveNest: string;
+let livePort: number;
 
-async function liveProbe(code) {
+async function liveProbe(code: string) {
   return execFileAsync("python3", ["-c", `${loadCli(path.join(liveNest, "board", "facilitator"))}\n${code}`], {
     cwd: path.join(liveNest, "board"),
     env: {
@@ -1379,7 +1379,7 @@ async function livePortFree() {
   }
 }
 
-async function stopOwned(pid) {
+async function stopOwned(pid: number) {
   if (!pid) return;
   try { process.kill(pid, "SIGTERM"); } catch {}
   const deadline = Date.now() + 8000;
@@ -1427,7 +1427,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
         `cli.ensure_server(${livePort}, False)`,
         "print(json.dumps(started))",
       ].join("\n"));
-      const first = JSON.parse(launched.stdout.trim().split("\n").at(-1));
+      const first = JSON.parse(launched.stdout.trim().split("\n").at(-1)!);
       owned.add(first.pid);
       assert.ok(first.pid > 0);
 
@@ -1450,7 +1450,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
         `  'board_state': cli.board_state(${livePort}) is not None,`,
         "}))",
       ].join("\n"));
-      const read = JSON.parse(identity.stdout.trim().split("\n").at(-1));
+      const read = JSON.parse(identity.stdout.trim().split("\n").at(-1)!);
       assert.ok(Array.isArray(read.argv), "the kernel would not give up the server's argument vector");
       assert.equal(read.argv.length, 2, `the server's vector was ${JSON.stringify(read.argv)}`);
       assert.equal(read.argv[1], path.join(board, "server.py"));
@@ -1481,7 +1481,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
         "        pass",
         "    print(json.dumps(out))",
       ].join("\n")).then(done => done, error => error);
-      const seen = JSON.parse(String(restarted.stdout || "").trim().split("\n").at(-1));
+      const seen = JSON.parse(String(restarted.stdout || "").trim().split("\n").at(-1)!);
       if (seen.after) owned.add(seen.after);
       assert.ok(!(restarted instanceof Error), `the restart itself failed: ${restarted.stderr || ""}`);
 
@@ -1498,9 +1498,9 @@ test("a real restart: the old server goes, the port frees, the new one answers w
       try { process.kill(first.pid, 0); } catch { oldStillThere = false; }
       assert.equal(oldStillThere, false, "the old server is still running after the restart");
 
-      const back = await (await fetch(`http://127.0.0.1:${livePort}/state`, { headers: key })).json();
+      const back: { title: string; boxes: { id: string; pendingTexts: string[] }[]; rev: number } = await (await fetch(`http://127.0.0.1:${livePort}/state`, { headers: key })).json();
       assert.equal(back.title, "cli restart fixture");
-      assert.deepEqual(back.boxes.find(b => b.id === "0").pendingTexts, ["kept across the restart"],
+      assert.deepEqual(back.boxes.find(b => b.id === "0")!.pendingTexts, ["kept across the restart"],
         "the restart lost the queued message");
       assert.ok(back.rev > before.rev, "the revision did not carry across the restart");
       const saved = JSON.parse(await readFile(path.join(dataOf(board), "state.json"), "utf8"));
@@ -1538,7 +1538,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
 // cookie kept in the window's jar). Everything else is real: the server and
 // its lock, the restart, the board sending the tab on with a launch code only
 // it and Chrome see, and the cookie. Every pid this touches is one it started.
-const { freePortPair, stubWindow } = require("./fixture-auth.cts");
+const { freePortPair, stubWindow }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 // the window, in Python, beside the CLI: open_page is an address typed into
 // the tab, page_read is the board page's own reading of /state
@@ -1616,7 +1616,7 @@ def owner_pid():
     return owner[0] if owner else None
 `;
 
-async function oldWindowWorld(t) {
+async function oldWindowWorld(t: import("node:test").TestContext) {
   await access(path.join(ROOT, "..", "data", ".venv", "bin", "python3"), constants.X_OK);
   const nest = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-old-window-")));
   const board = path.join(nest, "board");
@@ -1637,8 +1637,8 @@ async function oldWindowWorld(t) {
     items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
   }));
   await symlink(path.join(ROOT, "..", "data", ".venv"), path.join(dataOf(board), ".venv"));
-  const mine = new Set();
-  const run = (code, env = {}) => execFileAsync("python3", ["-c", `${loadCli(path.join(board, "facilitator"))}\n${code}`], {
+  const mine = new Set<number>();
+  const run = (code: string, env: Record<string, string> = {}) => execFileAsync("python3", ["-c", `${loadCli(path.join(board, "facilitator"))}\n${code}`], {
     cwd: board,
     env: { ...process.env, FACILITATOR_TEST_PORT: String(boardPort), FACILITATOR_LOG_DIR: path.join(nest, "logs"),
            WINDOW_DIR: windowDir, ...env },
@@ -1670,7 +1670,7 @@ async function oldWindowWorld(t) {
 
 // one path, start to end: the window before, the path with the lock on, the
 // window after; the last line names the server now on the port
-async function oldWindowThrough(world, step, { allowed = true, fromBoard = false } = {}) {
+async function oldWindowThrough(world: Awaited<ReturnType<typeof oldWindowWorld>>, step: string, { allowed = true, fromBoard = false }: { allowed?: boolean; fromBoard?: boolean } = {}): Promise<CliRestartOldWindowResult> {
   const done = await world.run([
     WINDOW_MODEL,
     `cli.chrome_allowed = lambda: ${allowed ? "True" : "False"}`,
@@ -1693,7 +1693,7 @@ async function oldWindowThrough(world, step, { allowed = true, fromBoard = false
   return { ...result, said: String(done.stdout).split("\n").filter(l => l && !l.startsWith("RESULT ")) };
 }
 
-function assertLetIn(result, how) {
+function assertLetIn(result: CliRestartOldWindowResult, how: string) {
   assert.deepEqual(result.before, { page: { status: 200, url: result.before.page.url, board: true, locked: false },
                                     read: 200, cookie: false }, `${how}: the window before the lock`);
   const kinds = result.seen.map(e => e[0]);

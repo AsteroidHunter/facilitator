@@ -3,26 +3,26 @@
 // a page looping in a bug from filling the disk: a page's own counters die on
 // reload, so only this cap is a cap. One fixture server on a free port; the
 // suite never touches port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 
-let child;
-let outer;
-let fixtureDir;
-let logs;
-let origin;
+let child: ClientErrorServerChild;
+let outer: string;
+let fixtureDir: string;
+let logs: string;
+let origin: string;
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as CliTestsBoundHttpServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -31,7 +31,7 @@ async function freePort() {
   return chosen;
 }
 
-async function linesOf(prefix) {
+async function linesOf(prefix: string) {
   const out = [];
   for (const name of (await readdir(logs)).sort()) {
     if (!name.startsWith(prefix)) continue;
@@ -54,7 +54,7 @@ async function reportsSince() {
   return fresh;
 }
 
-async function send(batch, headers = {}) {
+async function send(batch: string | object, headers: Record<string, string> = {}) {
   const response = await fetch(origin + "/clientlog", {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
@@ -335,7 +335,7 @@ test("a report cannot carry a client or window of its own into the line", async 
   assert.equal(line.window, WINDOW);
 });
 
-function incident() {
+function incident(): ClientErrorIncident {
   return { kind: "incident", v: 1, reason: "manual", marked: 1800000000000,
     box: "m12", lost: 0, suppressed: 0, events: [
       { event: "request", phase: "start", route: "/send", op: "12345678-1234-4234-8234-123456789abc",
@@ -350,7 +350,7 @@ function incident() {
 
 test("incident validation rejects content, unbounded nesting, bad types and unknown versions atomically", async () => {
   const before = (await reports()).length;
-  const mutations = [
+  const mutations: ClientErrorMutation[] = [
     r => { r.message = "private text"; }, r => { r.v = 3; }, r => { r.v = true; },
     r => { r.box = "person@example.invalid"; }, r => { r.marked = "yesterday"; },
     r => { r.reason = { text: "private" }; }, r => { r.events = Array(41).fill(r.events[2]); },
@@ -384,11 +384,11 @@ test("v2 incident metadata is strict and persisted without content", async () =>
     { event:"observer", observer:"undelivered", at:-20, visible:true, online:true, resume:0 });
   assert.deepEqual(await send({ page:"phone", reports:[revised] }),
     { status:200, body:{ ok:true, written:1, dropped:0 } });
-  const [written] = await reportsSince();
+  const [written]: ClientErrorIncident[] = await reportsSince();
   assert.equal(written.v, 2);
   assert.equal(written.build, "phone-diag-test-1");
   assert.ok(written.events.some(e => e.stage === "editor-init" && e.editorReady));
-  for (const mutate of [r => { delete r.build; }, r => { r.build = "private words"; }, r => { r.events[2].sourceText = "private"; }]) {
+  for (const mutate of [r => { delete r.build; }, r => { r.build = "private words"; }, r => { r.events[2].sourceText = "private"; }] as ClientErrorMutation[]) {
     const bad = structuredClone(revised); mutate(bad);
     assert.equal((await send({ page:"phone", reports:[bad] })).status, 400);
   }
@@ -418,7 +418,7 @@ test("v3 accepts bounded prelude and recovery events while rejecting private fie
   assert.deepEqual(written.events, revised.events);
   assert.equal(written.worker, "facilitator-m-5");
   assert.equal(written.window, written.session, "the phone's session is its window id");
-  const changes = [
+  const changes: ClientErrorMutation[] = [
     r => { r.events[0].text = "private message"; },
     r => { r.events[0].x = 42; },
     r => { r.events[0].at = -120001; },
@@ -460,7 +460,7 @@ test("v4 keeps bounded Enter decisions and rejects private or malformed fields",
     { status:200, body:{ ok:true, written:1, dropped:0 } });
   const [written] = await reportsSince();
   assert.deepEqual(written.events, revised.events);
-  const changes = [
+  const changes: ClientErrorMutation[] = [
     r => { r.events[0].text = "private draft"; },
     r => { r.events[0].key = "a typed character"; },
     r => { r.events[0].code = "KeyA"; },
@@ -503,7 +503,7 @@ test("different incident reasons, cards and operation ids share the four-write m
   const reportsToSend = Array.from({ length: 10 }, (_, i) => {
     const r = incident();
     r.reason = i % 2 ? "invariant" : "slow-ui";
-    r.events.at(-1).reason = r.reason;
+    r.events.at(-1)!.reason = r.reason;
     r.box = "m" + (100 + i);
     r.marked += i;
     return r;
@@ -518,7 +518,7 @@ test("different incident reasons, cards and operation ids share the four-write m
 
 test("only the three phone operation routes expose a numeric server duration", async () => {
   const state = await fetch(origin + "/m/state");
-  assert.match(state.headers.get("x-facilitator-duration-ms"), /^\d+$/);
+  assert.match(state.headers.get("x-facilitator-duration-ms")!, /^\d+$/);
   assert.equal((await state.json()).incidentSchema, 7);
   const ordinary = await fetch(origin + "/state");
   assert.equal(ordinary.headers.get("x-facilitator-duration-ms"), null);
@@ -526,7 +526,7 @@ test("only the three phone operation routes expose a numeric server duration", a
   for (const route of ["/create?owner=facilitator", "/send?box=0"]) {
     const response = await fetch(origin + route, { method: "POST", body: "invented timing fixture" });
     assert.equal(response.status, 200);
-    assert.match(response.headers.get("x-facilitator-duration-ms"), /^\d+$/);
+    assert.match(response.headers.get("x-facilitator-duration-ms")!, /^\d+$/);
     await response.arrayBuffer();
   }
 });
@@ -555,7 +555,7 @@ test("v5 response gesture fields pass validation, are bounded, and are refused b
   ];
   assert.deepEqual(await send({ page:"phone", reports:[v5] }),
     { status:200, body:{ ok:true, written:0, dropped:1 } });
-  const changes = [
+  const changes: ClientErrorMutation[] = [
     r => { r.v = 4; },                                   // a v4 receiver has no no-scroll reason
     r => { r.v = 4; r.reason = "manual"; r.events[2].reason = "manual"; },   // nor these fields
     r => { r.events[0].edge = "left"; },
@@ -583,8 +583,8 @@ test("v5 response gesture fields pass validation, are bounded, and are refused b
 // Three kinds, each of fixed words, flags and bounded numbers. A report with a
 // field that is not listed or a value that is not allowed refuses the whole
 // batch, so no address, key or text can be written down by sending one.
-const { loadWorker, startPage } = require("./push-record-fixture.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const { loadWorker, startPage }: import("./push-record-fixture.cts").Api = require("./push-record-fixture.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const shownReport = (over = {}) => ({ kind: "pushreceived", outcome: "shown", ms: 41, status: 200, ago: 3, n: 7,
   worker: "facilitator-m-7", ...over });
@@ -592,7 +592,7 @@ const skippedReport = (over = {}) => ({ kind: "pushreceived", outcome: "skipped"
   status: 0, ago: 3, n: 8, worker: "facilitator-m-7", ...over });
 const checkReport = (over = {}) => ({ kind: "notifycheck", source: "start", perm: "granted", reg: true, sub: "no", ...over });
 const lostReport = (over = {}) => ({ kind: "notifylost", source: "return", reg: true, ...over });
-const phone = list => ({ page: "phone", client: "phone", window: WINDOW, reports: list });
+const phone: (list: unknown[]) => { page: string; client: string; window: string; reports: unknown[] } = list => ({ page: "phone", client: "phone", window: WINDOW, reports: list });
 
 test("notification reports are stored as the fixed fields they are, with the time worked out from how long ago", async () => {
   await reportsSince();
@@ -688,7 +688,7 @@ test("what the worker and the page really send is what the route takes, line for
   // push the phone refused to show is noted as skipped, with why
   let refuse = false;
   const harness = await loadWorker({ shouldShow: () => { if (refuse) throw new Error("the phone refused it"); } });
-  const posted = [];
+  const posted: { status: number; body: any }[] = [];
   // while the board cannot be reached the notes are kept, and they go out
   // together the first time it answers
   let reachable = false;
@@ -714,7 +714,7 @@ test("what the worker and the page really send is what the route takes, line for
   assert.deepEqual(fresh.map(line => line.n), [1, 2, 3, 4]);
   assert.ok(!JSON.stringify(fresh).includes("Private card title"), "a title reached the client file");
 
-  for (const options of [{ subscription: "yes" }, { subscription: "no" }, { worker: "none" }, { permission: "unsupported" }]) {
+  for (const options of [{ subscription: "yes" }, { subscription: "no" }, { worker: "none" }, { permission: "unsupported" }] as PushRecordPageOptions[]) {
     const page = startPage(options);
     await page.settle();
     const answer = await send({ page: "phone", client: "phone", window: WINDOW, reports: page.reports });
@@ -730,8 +730,8 @@ test("what the worker and the page really send is what the route takes, line for
 test("notification reports have their own caps: sixty pushes a minute, ten of the rest", async () => {
   await reportsSince();
   const all = await reports();
-  const kept = kind => all.filter(line => line.kind === kind).length;
-  const room = kind => (kind === "pushreceived" ? 60 : 10) - kept(kind);
+  const kept: (kind: string) => number = kind => all.filter(line => line.kind === kind).length;
+  const room: (kind: string) => number = kind => (kind === "pushreceived" ? 60 : 10) - kept(kind);
   const pushed = room("pushreceived");
   let written = 0, dropped = 0;
   for (let from = 0; from < pushed + 5; from += 20) {

@@ -5,26 +5,26 @@
 // driven through the CLI's own ensure_server, never cmd_run, so no app window
 // is ever opened; the fixture's .venv is the repository's own, linked in. The
 // suite never touches port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFile } = require("node:child_process");
-const { createServer } = require("node:http");
-const { access, copyFile, mkdtemp, readFile, realpath, rm, symlink, writeFile } = require("node:fs/promises");
-const { constants } = require("node:fs");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { access, copyFile, mkdtemp, readFile, realpath, rm, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { constants }: typeof import("node:fs") = require("node:fs");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 
-let fixtureDir;
-let port;
+let fixtureDir: string;
+let port: number;
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as CliTestsBoundHttpServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -43,7 +43,7 @@ function loadCli() {
   ].join("\n");
 }
 
-async function probe(code, extraEnv = {}) {
+async function probe(code: string, extraEnv = {}) {
   return execFileAsync("python3", ["-c", `${loadCli()}\n${code}`], {
     cwd: fixtureDir,
     env: { ...process.env, FACILITATOR_TEST_PORT: String(port),
@@ -77,10 +77,10 @@ async function launch() {
     "print(json.dumps(started))",
   ].join("\n"));
   const lines = stdout.trim().split("\n");
-  return { said: lines.slice(0, -1), ...JSON.parse(lines.at(-1)) };
+  return { said: lines.slice(0, -1), ...JSON.parse(lines.at(-1)!) };
 }
 
-async function stopByPid(pid) {
+async function stopByPid(pid: number) {
   try { process.kill(pid, "SIGTERM"); } catch {}
   const deadline = Date.now() + 8000;
   while (!(await portFree())) {
@@ -161,8 +161,8 @@ test("a launch brings the board up on the port, a stop by pid frees it, and a re
     const second = await launch();
     try {
       assert.deepEqual(second.said, []);
-      const back = await (await fetch(`http://127.0.0.1:${port}/state`)).json();
-      assert.deepEqual(back.boxes.find(b => b.id === "0").pendingTexts, ["kept across the restart"], "the restart lost the queued message");
+      const back: { boxes: { id: string; pendingTexts: string[] }[]; rev: number } = await (await fetch(`http://127.0.0.1:${port}/state`)).json();
+      assert.deepEqual(back.boxes.find(b => b.id === "0")!.pendingTexts, ["kept across the restart"], "the restart lost the queued message");
       assert.ok(back.rev > revBefore, "the revision did not carry across the restart");
       const saved = JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
       assert.equal(saved.rev, back.rev);

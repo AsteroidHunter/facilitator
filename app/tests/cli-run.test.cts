@@ -9,20 +9,20 @@
 //
 // This drives the CLI's own function with a stand-in for Popen rather than
 // starting anything: no server, no window, no port.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFile } = require("node:child_process");
-const { copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 
-let fixtureDir;   // a copy of the CLI, so nothing here touches the real one
-let cliPath;
+let fixtureDir: string;   // a copy of the CLI, so nothing here touches the real one
+let cliPath: string;
 
 // the CLI is a command with no .py on the end, so it is loaded by name and
 // path rather than imported; from there it is an ordinary module to poke at
@@ -36,7 +36,7 @@ function loadCli() {
   ].join("\n");
 }
 
-async function probe(code) {
+async function probe(code: string) {
   return execFileAsync("python3", ["-c", `${loadCli()}\n${code}`], {
     cwd: fixtureDir,
     env: { ...process.env, FACILITATOR_LOG_DIR: path.join(fixtureDir, "logs") },
@@ -79,7 +79,7 @@ test("the launch sends the server's output nowhere and opens no file of its own"
     "                  'to_stdout': subprocess.STDOUT}))",
   ].join("\n"));
 
-  const seen = JSON.parse(stdout.trim().split("\n").at(-1));
+  const seen = JSON.parse(stdout.trim().split("\n").at(-1)!);
   assert.equal(seen.argv.length, 2);
   assert.match(seen.argv[1], /server\.py$/, seen.argv[1]);
   assert.equal(seen.stdout, seen.devnull, "the server's output is still being caught");

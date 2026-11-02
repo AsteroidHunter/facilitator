@@ -9,14 +9,14 @@
 // browser launcher and Popen, so no server starts, no window opens and no port
 // is used. The config-file cases run the real command and end before anything
 // is started.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFile } = require("node:child_process");
-const { chmod, copyFile, mkdtemp, realpath, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { chmod, copyFile, mkdtemp, realpath, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -34,8 +34,8 @@ const LANES = [
   { owner: "example", tmux: "my-project-session", dir: "/tmp/example-lane", instruction: INSTRUCTIONS.example, prompt: "You are the second agent." },
 ];
 
-let fixtureDir;
-let cliPath;
+let fixtureDir: string;
+let cliPath: string;
 
 before(async () => {
   fixtureDir = await realpath(appFolder("facilitator-cli-quiet-"));
@@ -48,7 +48,7 @@ after(async () => {
   if (fixtureDir) await rm(path.dirname(fixtureDir), { recursive: true, force: true });
 });
 
-async function writeConfig(config) {
+async function writeConfig(config: string | Buffer | object) {
   await rm(path.join(dataOf(fixtureDir), "run.config.json"), { recursive: true, force: true });
   await writeFile(path.join(dataOf(fixtureDir), "run.config.json"),
     typeof config === "string" || Buffer.isBuffer(config) ? config : JSON.stringify(config));
@@ -72,10 +72,10 @@ function loadCli() {
 // own window, which leaves the command to open it. `allowed` is macOS's answer
 // to whether this app may control Chrome without asking, false unless a test
 // says, so no run here depends on the Mac's own.
-async function run(args, { config = { port: PORT, lanes: LANES }, board = "uncovered",
-                          open = "ok", booting = false, opens = "ok", allowed = false } = {}) {
+async function run(args: string[], { config = { port: PORT, lanes: LANES }, board = "uncovered",
+                          open = "ok", booting = false, opens = "ok", allowed = false }: CliQuietRunOptions = {}) {
   await writeConfig(config);
-  const states = {
+  const states: Record<string, object> = {
     uncovered: { boxes: [], queued: 0, listening: { facilitator: false, example: false }, busy: {}, listenerGap: { facilitator: 99999, example: 99999 } },
     covered: { boxes: [], queued: 0, listening: { facilitator: true, example: false }, busy: {}, listenerGap: { facilitator: 0, example: 720 } },
     partial: { boxes: [], queued: 0, listening: { facilitator: true, example: false }, busy: {}, listenerGap: { facilitator: 0, example: 99999 } },
@@ -124,12 +124,12 @@ async function run(args, { config = { port: PORT, lanes: LANES }, board = "uncov
   return {
     code, stderr, stdout: String(stdout),
     said: marker === -1 ? lines.filter(Boolean) : lines.slice(0, marker),
-    calls: marker === -1 ? [] : JSON.parse(lines[marker].slice("CALLS ".length)),
+    calls: marker === -1 ? [] : JSON.parse(lines[marker].slice("CALLS ".length)) as any[][],
   };
 }
 
-const opened = calls => calls.filter(c => c[0] === "open");
-const asked = calls => calls.filter(c => c[0] === "board");
+const opened: (calls: any[][]) => any[][] = calls => calls.filter(c => c[0] === "open");
+const asked: (calls: any[][]) => any[][] = calls => calls.filter(c => c[0] === "board");
 
 test("a run with every lane covered says the board is up and nothing else", async () => {
   const done = await run(["run"], { board: "covered", config: { port: PORT, lanes: [LANES[0]] } });
@@ -211,7 +211,7 @@ test("a window that fails to open is one plain line, and is never reported as op
 // front from the app it runs in: AppleScript's activate, no address, no code
 const FORWARD = ["/usr/bin/osascript", "-e",
   'if application "Google Chrome" is running then\n  tell application "Google Chrome" to activate\nend if'];
-const forwarded = calls => calls.filter(c => c[0].endsWith("osascript"));
+const forwarded: (calls: any[][]) => any[][] = calls => calls.filter(c => c[0].endsWith("osascript"));
 
 test("Chrome is brought forward once after the board opens its window, and never after a failure", async () => {
   const lanes = { port: PORT, lanes: [LANES[0]] };
@@ -231,7 +231,7 @@ test("Chrome is brought forward once after the board opens its window, and never
   // always did), and a Mac that would have to ask first: nothing is activated
   for (const [what, args, options] of [["a dry run", ["run", "--dry-run"], {}],
                                        ["an older board", ["run"], { opens: null }],
-                                       ["macOS would ask", ["run"], { allowed: false }]]) {
+                                       ["macOS would ask", ["run"], { allowed: false }]] as [string, string[], CliQuietRunOptions][]) {
     const other = await run(args, { board: "covered", allowed: true, config: lanes, ...options });
     assert.deepEqual(forwarded(other.calls), [], `${what}: Chrome was brought forward`);
   }
@@ -305,7 +305,7 @@ test("a config that cannot be read is one plain line, for run, restart and statu
 });
 
 test("run stops on lanes it cannot use before it starts anything", async () => {
-  const cases = {
+  const cases: Record<string, [object, RegExp]> = {
     "has no lanes": [{ port: PORT }, /^run\.config\.json has no "lanes"/],
     "has a lane that is not an object": [{ port: PORT, lanes: ["facilitator"] }, /^run\.config\.json: lane 1 must be an object, not a string/],
     "has a lane with no owner": [{ port: PORT, lanes: [{ tmux: "x" }] }, /^run\.config\.json: lane 1 has no "owner"/],
@@ -321,7 +321,7 @@ test("run stops on lanes it cannot use before it starts anything", async () => {
 
 test("lanes from older versions still work: their tmux, instruction and prompt are not read", async () => {
   // an agent's session would be reached through tmux, or through Terminal by osascript
-  const reached = calls => calls.filter(c => c[0] === "tmux"
+  const reached: (calls: any[][]) => any[][] = calls => calls.filter(c => c[0] === "tmux"
     || (c[0] === "osascript" && c.some(word => String(word).includes('application "Terminal"'))));
   for (const args of [["run"], ["run", "--attach"], ["run", "--spawn"], ["run", "--force", "--attach"]]) {
     const done = await run(args, { config: { port: PORT, lanes: LANES } });

@@ -13,18 +13,18 @@
 // process table, a listing, a clock and Chrome. The last two are the real thing
 // on an ephemeral pair of ports in a nested temporary folder, with Chrome and
 // the phone link stubbed; they clean up only what they started.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFile } = require("node:child_process");
-const { createServer } = require("node:net");
-const { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } =
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:net") = require("node:net");
+const { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile }: typeof import("node:fs/promises") =
   require("node:fs/promises");
-const { constants } = require("node:fs");
-const { access } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { dataOf } = require("./fixture-auth.cts");
+const { constants }: typeof import("node:fs") = require("node:fs");
+const { access }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -32,20 +32,20 @@ const DARWIN = process.platform === "darwin";
 const TERM = 15;
 const KILL = 9;
 
-let nestDir;      // the fixture's parent, so the server's sibling folders land inside it
-let fixtureDir;   // a copy of the CLI, so nothing here touches the real one
-let cliPath;
-let port;         // ephemeral, never 8877; port + 1 is free as well
+let nestDir: string;      // the fixture's parent, so the server's sibling folders land inside it
+let fixtureDir: string;   // a copy of the CLI, so nothing here touches the real one
+let cliPath: string;
+let port: number;         // ephemeral, never 8877; port + 1 is free as well
 
-function listenOn(number) {
-  const server = createServer();
-  return new Promise((resolve, reject) => {
+function listenOn(number: number) {
+  const server = createServer() as CliTestsBoundNetServer;
+  return new Promise<CliTestsBoundNetServer>((resolve, reject) => {
     server.once("error", reject);
     server.listen(number, "127.0.0.1", () => resolve(server));
   });
 }
 
-async function canBind(number) {
+async function canBind(number: number) {
   try {
     const server = await listenOn(number);
     await new Promise(resolve => server.close(resolve));
@@ -66,7 +66,7 @@ async function freePair() {
   throw new Error("no free pair of ports");
 }
 
-function loadCli(where) {
+function loadCli(where: string) {
   return [
     "import importlib.machinery, importlib.util, json, os, pathlib, signal, subprocess, sys, time, types",
     `loader = importlib.machinery.SourceFileLoader("facilitator_cli", ${JSON.stringify(where)})`,
@@ -76,7 +76,7 @@ function loadCli(where) {
   ].join("\n");
 }
 
-async function probe(code, { dir = fixtureDir, cli = cliPath, env = {}, timeout = 60000 } = {}) {
+async function probe(code: string, { dir = fixtureDir, cli = cliPath, env = {}, timeout = 60000 }: { dir?: string; cli?: string; env?: Record<string, string>; timeout?: number } = {}) {
   return execFileAsync("python3", ["-c", `${loadCli(cli)}\n${code}`], {
     cwd: dir,
     env: { ...process.env, FACILITATOR_LOG_DIR: path.join(nestDir, "logs"), ...env },
@@ -84,7 +84,7 @@ async function probe(code, { dir = fixtureDir, cli = cliPath, env = {}, timeout 
   });
 }
 
-const lastJson = stdout => JSON.parse(String(stdout).trim().split("\n").at(-1));
+const lastJson: (stdout: unknown) => any = stdout => JSON.parse(String(stdout).trim().split("\n").at(-1)!);
 
 const DEFAULTS = {
   listen: { 0: [4242], 1: [4242] },  // port offset -> pids listening there
@@ -120,7 +120,7 @@ const DEFAULTS = {
 // Chrome that is a list. os.kill is the one way anything dies, and every read
 // is recorded, so a test can say not only what happened but what was looked at
 // before it happened.
-function harness(options) {
+function harness(options: CliStopOptions) {
   const opts = JSON.stringify(JSON.stringify({ ...DEFAULTS, port, ...options }));
   return String.raw`
 OPTS = json.loads(__OPTS__)
@@ -339,21 +339,21 @@ def say(extra=None):
 `.replace("__OPTS__", opts);
 }
 
-function readEvents(stdout) {
+function readEvents(stdout: string | undefined): CliStopEvents {
   const lines = String(stdout || "").trim().split("\n");
   const marker = lines.findIndex(line => line.startsWith("EVENTS "));
   assert.notEqual(marker, -1, `no EVENTS line in output:\n${stdout}`);
   return { said: lines.slice(0, marker), ...JSON.parse(lines[marker].slice("EVENTS ".length)) };
 }
 
-const kinds = events => events.map(event => event[0]).filter(kind => kind !== "sleep");
-const signalsIn = events => events.filter(e => e[0] === "kill" && e[2] !== 0);
-const sentTo = events => signalsIn(events).map(e => [e[1], e[2]]);
-const slept = events => events.reduce((sum, e) => sum + (e[0] === "sleep" ? e[1] : 0), 0);
-const askedChrome = events => events.some(e => e[0] === "chrome_windows" || e[0] === "close");
+const kinds: (events: any[][]) => string[] = events => events.map(event => event[0]).filter(kind => kind !== "sleep");
+const signalsIn: (events: any[][]) => any[][] = events => events.filter(e => e[0] === "kill" && e[2] !== 0);
+const sentTo: (events: any[][]) => any[][] = events => signalsIn(events).map(e => [e[1], e[2]]);
+const slept: (events: any[][]) => number = events => events.reduce((sum, e) => sum + (e[0] === "sleep" ? e[1] : 0), 0);
+const askedChrome: (events: any[][]) => boolean = events => events.some(e => e[0] === "chrome_windows" || e[0] === "close");
 
 let sequence = 0;
-async function stop(options = {}, args = ["stop"], { dir = fixtureDir, cli = cliPath, env = {} } = {}) {
+async function stop(options: CliStopOptions = {}, args = ["stop"], { dir = fixtureDir, cli = cliPath, env = {} }: { dir?: string; cli?: string; env?: Record<string, string> } = {}): Promise<CliStopRun> {
   const settings = { ...options };
   if (options.lockOffset !== undefined && options.lockOffset !== null) {
     const lockDir = path.join(nestDir, `lock-${sequence += 1}`);
@@ -371,11 +371,11 @@ async function stop(options = {}, args = ["stop"], { dir = fixtureDir, cli = cli
 }
 
 // the board's own page, as Chrome would report it
-const boardAt = number => `http://127.0.0.1:${number}`;
+const boardAt: (number: number) => string = number => `http://127.0.0.1:${number}`;
 
 // nothing was signalled, nothing was printed to stdout, Chrome was never asked
 // and nothing was started
-function assertUntouched(run, why) {
+function assertUntouched(run: CliStopRun, why: string) {
   assert.equal(run.ok, false, `${why}: the stop went ahead`);
   assert.equal(run.code, 1, why);
   assert.deepEqual(signalsIn(run.events), [], `${why}: something was signalled`);
@@ -387,7 +387,7 @@ function assertUntouched(run, why) {
 
 // a board's own checkout inside the nest: the command in <name>/app and its
 // files in <name>/data, as a clone has them; answers the app folder
-async function checkout(name) {
+async function checkout(name: string) {
   const app = path.join(nestDir, name, "app");
   await mkdir(app, { recursive: true });
   await mkdir(dataOf(app));
@@ -403,8 +403,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "run.config.json"), JSON.stringify({ port, lanes: [] }));
 });
 
-const liveNests = [];
-const owned = new Set();
+const liveNests: string[] = [];
+const owned = new Set<number>();
 
 after(async () => {
   // only pids this file started, and only those still running
@@ -427,7 +427,7 @@ test("stop is a command of its own, in the usage and in the dispatch", async () 
 });
 
 test("stop refuses words it does not know instead of borrowing run's", async () => {
-  const cases = [
+  const cases: [string[], string][] = [
     [["--attach"], "--attach"], [["--spawn"], "--spawn"], [["--kill"], "--kill"],
     [["on"], "on"], [["--forced"], "--forced"],
     [["--dry-run", "--nope"], "--nope"], [["--force", "now"], "now"],
@@ -445,7 +445,7 @@ test("stop refuses words it does not know instead of borrowing run's", async () 
 // --- refusals: what is not plainly this folder's server is never touched ----
 
 test("a server that is not plainly this folder's is refused, with and without --force", async () => {
-  const cases = [
+  const cases: [string, CliStopOptions, RegExp][] = [
     ["a foreign listener", { command: "FOREIGN" },
       /stop: pid 4242 is listening on \d+ and it is not .*server\.py; refusing to signal it/],
     ["two listeners", { listen: { 0: [4242, 909], 1: [4242] } },
@@ -558,7 +558,7 @@ test("a lock that points at nothing of this folder's changes nothing", async () 
     ["a board that names no folder", { listen: { [-20]: [4242], [-19]: [4242] }, lockOffset: -20, statePwd: "NONE" }],
     ["the configured port itself", { listen: {}, lockOffset: 0 }],
     ["a port nothing answers on", { listen: {}, lockOffset: -20 }],
-  ]) {
+  ] as [string, CliStopOptions][]) {
     const run = await stop(options);
     assert.equal(run.ok, true, `${name}: ${run.stderr}`);
     assert.deepEqual(run.said, ["Board was not running."], name);
@@ -599,7 +599,7 @@ test("a stop is one SIGTERM and liveness probes, then both ports read, then the 
 });
 
 test("a stop that succeeds needs the pid gone and both ports free; unreadable is never free", async () => {
-  const cases = [
+  const cases: [string, CliStopOptions, RegExp][] = [
     ["the phone's port cannot be read", { unreadableAfterDeathOffset: 1 },
       /stop: the board on \d+ has stopped, but port \d+, the one above it, could not be read\. Nothing was closed/],
     ["something else takes the phone's port", { phoneTaken: true },
@@ -639,7 +639,7 @@ test("a stop that succeeds needs the pid gone and both ports free; unreadable is
 const RETRY = /\. Nothing was closed\. Try again, or use: facilitator stop --force$/;
 
 test("a stop that times out reports the condition it established, closes nothing and never escalates", async () => {
-  const cases = [
+  const cases: [string, CliStopOptions, RegExp][] = [
     ["the server ignores SIGTERM", { ignoresTerm: true },
       /stop: the server on \d+ had not let go 10s after SIGTERM and is still the same process; it was left alone/],
     ["the number is taken by another listener", { reusedAfterTerm: true },
@@ -705,7 +705,7 @@ test("--force on a server that lets go of the socket but keeps running ends that
 });
 
 test("--force sends no SIGKILL when the process is no longer the one that was asked", async () => {
-  const cases = [
+  const cases: [string, CliStopOptions][] = [
     ["the number was reused by another listener", { reusedAfterTerm: true }],
     ["the number was reused by something off the port", { reusedOffPort: true }],
     ["what is there can no longer be read", { unreadableAfterTerm: true }],
@@ -776,7 +776,7 @@ test("the firm step reads the identity again and leaves a process that went by i
 test("--dry-run signals nothing, closes nothing and says what a stop would do", async () => {
   const board = boardAt(port);
   const head = `stop (dry run): would stop the board on port ${port} (pid 4242)`;
-  const cases = [
+  const cases: [string, CliStopOptions, string[], string[]][] = [
     ["one board window", { chrome: [[1, [board]]] }, [], [`${head} and close 1 window.`]],
     ["no board window", { chrome: [] }, [], [`${head} and close no window.`]],
     ["two board windows", { chrome: [[1, [board]], [2, [`${board}/`]]] }, [], [`${head} and close 2 windows.`]],
@@ -811,7 +811,7 @@ test("--dry-run signals nothing, closes nothing and says what a stop would do", 
 
 test("only windows whose every tab is the board's own page are closed, by id", async () => {
   const board = boardAt(port);
-  const windows = [
+  const windows: [number, string[]][] = [
     [11, [board]],
     [12, [`http://localhost:${port}/?card=3`]],
     [13, [`http://127.0.0.1:${port + 1}/`]],
@@ -916,7 +916,7 @@ test("the stop the board starts after three days unused asks Chrome nothing and 
 
 // --- the two Chrome functions themselves, with osascript faked ----------------
 
-async function chromeCases(cases) {
+async function chromeCases(cases: object[]): Promise<CliStopChromeCases> {
   const { stdout } = await probe([
     `CASES = json.loads(${JSON.stringify(JSON.stringify(cases))})`,
     "out = []",
@@ -995,7 +995,7 @@ test("the close script closes one window, by id, after Chrome is known to run an
     assert.ok(!script.includes(verb), `the close script can ${verb}`);
   }
   assert.equal(script.split("\n").filter(line => /^\s*close\b/.test(line)).length, 1, "more than one close");
-  const at = text => {
+  const at: (text: string) => number = text => {
     const found = script.indexOf(text);
     assert.notEqual(found, -1, `the close script has no ${text}`);
     return found;
@@ -1027,7 +1027,7 @@ test("the tab comparison is exact, in order and case-sensitive", { skip: !DARWIN
     "  return agreed as text",
     "end run",
   ].join("\n");
-  const answer = async rest => (await execFileAsync("osascript", ["-e", small, ...rest], { timeout: 20000 })).stdout.trim();
+  const answer: (rest: string[]) => Promise<string> = async rest => (await execFileAsync("osascript", ["-e", small, ...rest], { timeout: 20000 })).stdout.trim();
   assert.equal(await answer(["77", "http://127.0.0.1:9/", "HTTP://X.example/Path"]), "true");
   assert.equal(await answer(["77", "http://127.0.0.1:9/", "http://x.example/path"]), "false", "case was ignored");
   assert.equal(await answer(["77", "HTTP://X.example/Path", "http://127.0.0.1:9/"]), "false", "order was ignored");
@@ -1086,7 +1086,7 @@ test("no saved file is opened, written or changed, and only the config, the lock
     "transcript.jsonl": '{"line": 1}\n',
   };
   const snapshot = async () => {
-    const seen = {};
+    const seen: Record<string, [string, number, number]> = {};
     for (const name of Object.keys(saved)) {
       const info = await stat(path.join(dataOf(dir), name));
       seen[name] = [await readFile(path.join(dataOf(dir), name), "utf8"), info.mtimeMs, info.size];
@@ -1102,7 +1102,7 @@ test("no saved file is opened, written or changed, and only the config, the lock
   for (const options of [
     { trap: true, chrome: [[1, [boardAt(port)]]] },
     { trap: true, listen: { [-20]: [4242], [-19]: [4242] }, lockOffset: -20 },
-  ]) {
+  ] as CliStopOptions[]) {
     const run = await stop(options, ["stop"], { dir, cli: trapCli });
     assert.equal(run.ok, true, run.stderr);
     const inside = run.touched.filter(([, where]) => String(where).startsWith(nestDir));
@@ -1143,7 +1143,7 @@ test("stop starts nothing, opens nothing and speaks to no tmux or lane", async (
 // a real one is, so the command's own calls to it carry the agent key, and so
 // do this file's.
 
-async function buildLive(ignoreTerm) {
+async function buildLive(ignoreTerm: boolean) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-stop-live-")));
   liveNests.push(root);
   const board = path.join(root, "board", "app");
@@ -1174,7 +1174,7 @@ async function buildLive(ignoreTerm) {
   return live;
 }
 
-function liveProbe(live, code) {
+function liveProbe(live: CliStopLive, code: string) {
   return execFileAsync("python3", ["-c", `${loadCli(path.join(live.board, "facilitator"))}\n${code}`], {
     cwd: live.board,
     env: {
@@ -1187,7 +1187,7 @@ function liveProbe(live, code) {
   });
 }
 
-async function startLive(live) {
+async function startLive(live: CliStopLive) {
   const done = await liveProbe(live, [
     "started = {}",
     "real_popen = cli.subprocess.Popen",
@@ -1210,7 +1210,7 @@ async function startLive(live) {
   return pid;
 }
 
-async function runLiveStop(live, flags) {
+async function runLiveStop(live: CliStopLive, flags: string[]) {
   const done = await liveProbe(live, [
     "asked = []",
     "def windows():",
@@ -1229,11 +1229,11 @@ async function runLiveStop(live, flags) {
   return { ...done, said: lines.slice(0, -1), asked: Number(marker.split(" ")[1]) };
 }
 
-const running = pid => {
+const running: (pid: number) => boolean = pid => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
 
-async function assertGone(live, pid, why) {
+async function assertGone(live: CliStopLive, pid: number, why: string) {
   assert.equal(running(pid), false, `${why}: the server is still running`);
   assert.equal(await canBind(live.port), true, `${why}: port ${live.port} is still held`);
   assert.equal(await canBind(live.port + 1), true, `${why}: the phone's port is still held`);

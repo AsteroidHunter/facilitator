@@ -5,17 +5,17 @@
 // it: the board is locked as a real one is, so every call carries the key. No
 // browser is started and no site is asked for: the web addresses used here
 // are refused before any fetch.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawnSync } = require("node:child_process");
-const { copyFile, mkdir, mkdtemp, rm, writeFile } = require("node:fs/promises");
-const { createServer } = require("node:net");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { ROOT, startBoard } = require("./board-fixture.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, mkdir, mkdtemp, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { createServer }: typeof import("node:net") = require("node:net");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { ROOT, startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
-let board, cli;
+let board: BoardFixture, cli: string;
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.alloc(64, 7)]);
 
 before(async () => {
@@ -27,14 +27,14 @@ before(async () => {
 });
 after(async () => { if (board) await board.stop(); });
 
-function magic(args, input, command = cli, name = "magic") {
+function magic(args: string[], input?: string, command = cli, name = "magic") {
   const run = spawnSync("python3", [command, name, ...args], {
     encoding: "utf8", input, timeout: 60000,
     env: { ...process.env, FACILITATOR_LOG_DIR: path.join(board.outer, "cli-logs") },
   });
   return { code: run.status, out: run.stdout.trim(), err: run.stderr.trim() };
 }
-const body = async id => (await fetch(`${board.origin}/magic/body?box=${id}`, { headers: board.keyed() })).json();
+const body: (id: string) => Promise<any> = async id => (await fetch(`${board.origin}/magic/body?box=${id}`, { headers: board.keyed() })).json();
 
 test("each kind fills the card's magic box from an argument, a file or standard input", async () => {
   // a card never filled has none to show, and says so
@@ -88,14 +88,14 @@ test("--widget makes a page a widget, answer puts the agent's answer in it and w
   assert.equal(run.code, 0, run.err);
   run = magic(["1.1", "widget"]);
   assert.equal(run.code, 0, run.err);
-  const record = JSON.parse(run.out);
+  const record: { thread: { by: string; about: string; text: string; agent?: string }[] } = JSON.parse(run.out);
   assert.deepEqual(record.thread.map(m => [m.by, m.about, m.text, m.agent]),
     [["agent", "t3-sound", "Yes, it plays once.", "opus"], ["agent", "", "about nothing in particular", undefined]]);
   // what the board refuses, and what the command refuses before asking it
   for (const [args, words] of [[["0", "answer", "t1", "no widget here"], /^magic: this card's box is not a widget$/],
     [["1.1", "answer", "t 1", "x"], /^magic: about is one id/], [["1.1", "text", "x", "--widget", "issues"], /only an html page/],
     [["1.1", "answer"], /^magic: answer needs the id/], [["1.1", "widget", "extra"], /^magic: widget takes only the card$/],
-    [["1.1", "text", "x", "--agent", "opus"], /^magic: --agent goes with answer$/]]) {
+    [["1.1", "text", "x", "--agent", "opus"], /^magic: --agent goes with answer$/]] as [string[], RegExp][]) {
     run = magic(args);
     assert.equal(run.code, 1, args.join(" "));
     assert.match(run.err, words, args.join(" "));
@@ -103,7 +103,7 @@ test("--widget makes a page a widget, answer puts the agent's answer in it and w
 });
 
 test("the board's refusals come back in its own words with exit 1", () => {
-  const cases = [
+  const cases: [string[], RegExp][] = [
     [["nope", "text", "x"], /^magic: bad box$/],
     [["0", "url", "http://example.org/"], /^magic: only https addresses can be shown$/],
     [["0", "url", "https://192.168.1.1/"], /home network/],
@@ -148,9 +148,9 @@ test("the side note name is gone: `facilitator sidenote` is no command, and fill
 test("a board that is down is said so, with exit 1", async () => {
   const folder = appFolder("facilitator-magic-down-");
   try {
-    const port = await new Promise(resolve => {
+    const port = await new Promise<number>(resolve => {
       const server = createServer().listen(0, "127.0.0.1", () => {
-        const { port } = server.address();
+        const { port } = server.address() as import("node:net").AddressInfo;
         server.close(() => resolve(port));
       });
     });

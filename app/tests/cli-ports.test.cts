@@ -11,29 +11,29 @@
 // out, "something else" is a plain listener this test owns, and Tailscale is
 // tests/fixtures/fake-tailscale.py, first on PATH. No window is ever opened:
 // the CLI is driven through its own functions with the window stubbed out.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const http = require("node:http");
-const net = require("node:net");
-const path = require("node:path");
-const { execFile, execFileSync } = require("node:child_process");
-const { promisify } = require("node:util");
-const box = require("./board-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const http: typeof import("node:http") = require("node:http");
+const net: typeof import("node:net") = require("node:net");
+const path: typeof import("node:path") = require("node:path");
+const { execFile, execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const { promisify }: typeof import("node:util") = require("node:util");
+const box: import("./board-sandbox.cts").Api = require("./board-sandbox.cts");
 
 const execFileAsync = promisify(execFile);
 const PASS = "correct-horse-7!";
 
-async function canBind(port) {
+async function canBind(port: number) {
   const probe = net.createServer();
-  return new Promise(resolve => {
+  return new Promise<boolean>(resolve => {
     probe.once("error", () => resolve(false));
     probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
   });
 }
 
 // a run of n ports that can all be bound right now
-async function freeBlock(n) {
+async function freeBlock(n: number) {
   for (let attempt = 0; attempt < 200; attempt++) {
     const base = await box.freePortPair();
     if (base + n > 65535) continue;
@@ -45,18 +45,18 @@ async function freeBlock(n) {
 }
 
 // something else serving the web on a port: not a board
-async function webApp(port) {
+async function webApp(port: number) {
   const server = http.createServer((req, res) => res.end("<html>another program</html>"));
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
   return server;
 }
 
-function servingRule(phonePort) {
+function servingRule(phonePort: number) {
   return { TCP: { "443": { HTTPS: true } },
            Web: { [`${box.HOST}:443`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${phonePort}` } } } } };
 }
 
-function rootTarget(place) {
+function rootTarget(place: BoardSandbox) {
   const web = box.serveState(place).Web || {};
   const root = web[`${box.HOST}:443`]?.Handlers?.["/"];
   return root ? root.Proxy : null;
@@ -65,7 +65,7 @@ function rootTarget(place) {
 // the CLI loaded as a module in a sandbox, with the window stubbed: every page
 // it would open is recorded instead, and a restart is told the board is showing
 // in one tab, which it sent on; Chrome itself is never asked
-async function cli(place, lines, extra = {}) {
+async function cli(place: BoardSandbox, lines: string[], extra: Record<string, string> = {}) {
   const code = [
     "import importlib.machinery, importlib.util, json, sys",
     `loader = importlib.machinery.SourceFileLoader("facilitator_cli", ${JSON.stringify(path.join(place.app, "facilitator"))})`,
@@ -94,29 +94,29 @@ async function cli(place, lines, extra = {}) {
 }
 
 // the CLI as the command it is, for the subcommands that open no window
-async function command(place, args, extra = {}) {
+async function command(place: BoardSandbox, args: string[], extra: Record<string, string> = {}) {
   return execFileAsync(box.PYTHON, [path.join(place.app, "facilitator"), ...args],
                        { cwd: place.app, env: box.env(place, extra), timeout: 60000 })
     .then(ok => ({ code: 0, ...ok }), error => ({ code: error.code, stdout: error.stdout || "", stderr: error.stderr || "" }));
 }
 
-function held(place) {
+function held(place: BoardSandbox) {
   return JSON.parse(fs.readFileSync(path.join(place.data, "server.lock"), "utf8"));
 }
 
-function bridgeLog(place) {
+function bridgeLog(place: BoardSandbox) {
   if (!fs.existsSync(place.logs)) return [];
   return fs.readdirSync(place.logs).filter(name => name.startsWith("bridge-"))
-    .flatMap(name => fs.readFileSync(path.join(place.logs, name), "utf8").split("\n").filter(Boolean).map(JSON.parse));
+    .flatMap(name => fs.readFileSync(path.join(place.logs, name), "utf8").split("\n").filter(Boolean).map(JSON.parse as (line: string) => any));
 }
 
-async function stopBoard(place, port) {
+async function stopBoard(place: BoardSandbox, port: number) {
   const pid = held(place).pid;
   process.kill(pid, "SIGTERM");
   await box.waitFree(port);
 }
 
-const up = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!"];
+const up: (port: number) => string[] = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!"];
 
 test("something else on the pair: run moves to the next free pair, writes it, says so once, and stays there", async () => {
   const base = await freeBlock(8);
@@ -256,7 +256,7 @@ test("another program turning the key away is still something else: run moves of
   const base = await freeBlock(6);
   const place = box.sandbox("ports-refused-other", { config: { port: base, app_url: "" } });
   const other = http.createServer((req, res) => { res.statusCode = 401; res.end("{}"); });
-  await new Promise((resolve, reject) => { other.once("error", reject); other.listen(base, "127.0.0.1", resolve); });
+  await new Promise<void>((resolve, reject) => { other.once("error", reject); other.listen(base, "127.0.0.1", resolve); });
   try {
     const status = await command(place, ["status"]);
     assert.equal(status.code, 1);
