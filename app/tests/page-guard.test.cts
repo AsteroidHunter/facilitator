@@ -1,23 +1,23 @@
 // Run the shipped head installer, action tables, link menu and upload handler.
 // Native window creation and clipboard I/O are recorded, never performed.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { Node, dispatch } = require('./page-event-model.cts');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const fs: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const vm: typeof import("node:vm") = require('node:vm');
+const { Node, dispatch }: import("./page-event-model.cts").Api = require('./page-event-model.cts');
 const root = process.env.PAGE_GUARD_SOURCE_ROOT || path.join(__dirname, '..');
-const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const read: (name: string) => string = name => fs.readFileSync(path.join(root, name), 'utf8');
 const source = read('card-logic.js');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' : 'MacIntel' } = {}) {
-  const win = new Node(null, 'window');
-  const doc = new Node(win, 'document');
+function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' : 'MacIntel' }: { phone?: boolean; state?: string; platform?: string } = {}) {
+  const win = new Node(null, 'window') as PageGuardWindow;
+  const doc = new Node(win, 'document') as PageGuardDocument;
   doc.baseURI = 'http://127.0.0.1:32123/m';
-  const opened = [], copied = [], requests = [], downloaded = [], calls = [];
-  function element(tag, parent = null) {
-    const node = new Node(parent, tag);
+  const opened: unknown[][] = [], copied: string[] = [], requests: PageGuardRequest[] = [], downloaded: (string | undefined)[] = [], calls: string[] = [];
+  function element(tag: string, parent: PageGuardElement | null = null) {
+    const node = new Node(parent, tag) as PageGuardElement;
     node.tagName = tag.toUpperCase(); node.children = []; node.attrs = {}; node.style = {};
     node.classList = { add() {}, remove() {}, contains() { return false; } };
     node.setAttribute = (key, value) => { node.attrs[key] = value; };
@@ -27,13 +27,13 @@ function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' :
       get: () => node.attrs[attr], set: value => { node.attrs[attr] = value; },
     });
     node.appendChild = child => { child.parent = node; node.children.push(child); return child; };
-    node.remove = () => { node.parent.children = node.parent.children.filter(n => n !== node); node.parent = null; };
+    node.remove = () => { node.parent!.children = node.parent!.children.filter(n => n !== node); node.parent = null; };
     Object.defineProperty(node, 'isConnected', { get: () => !!node.parent });
     node.focus = () => { doc.activeElement = node; };
     node.contains = child => { for (let n = child; n; n = n.parent) if (n === node) return true; return false; };
     node.getBoundingClientRect = () => ({ left: 20, bottom: 30 });
     node.offsetWidth = 160; node.offsetHeight = 100;
-    node.matches = selector => selector.split(',').some(s => {
+    node.matches = selector => selector!.split(',').some(s => {
       s = s.trim();
       if (s === 'a[href]') return tag === 'a' && node.hasAttribute('href');
       if (s.startsWith('.cardmd ')) return node.cardmd && s.includes(tag + '[src]');
@@ -42,7 +42,7 @@ function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' :
       if (s.startsWith('input')) return tag === 'input';
       return false;
     });
-    node.closest = selector => { for (let n = node; n && n !== doc; n = n.parent) if (n.matches(selector)) return n; return null; };
+    node.closest = selector => { for (let n: PageGuardElement | null = node; n && n !== doc as unknown as PageGuardElement; n = n.parent) if (n.matches(selector)) return n; return null; };
     node.querySelectorAll = () => node.children.filter(n => n.tagName === 'BUTTON' && !n.disabled);
     node.querySelector = selector => selector.startsWith('.cm-content') ? node.children.find(n => n.className === 'cm-content' && n.isContentEditable) : node.querySelectorAll()[0];
     node.click = () => {
@@ -52,7 +52,7 @@ function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' :
     if (parent) parent.children.push(node);
     return node;
   }
-  doc.documentElement = element('html'); doc.documentElement.parent = doc;
+  doc.documentElement = element('html'); doc.documentElement.parent = doc as unknown as PageGuardElement;
   doc.body = element('body', doc.documentElement); doc.activeElement = doc.body;
   doc.createElement = tag => element(tag);
   win.document = doc;
@@ -68,7 +68,7 @@ function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' :
     homeOpen: state === 'home', phoneDeveloperMode: false,
     menuOut: () => state === 'drawer' || state === 'settings' ? 'drawer' : null,
     hideMenu: () => calls.push('close'), drawerOpen: () => state === 'drawer',
-  });
+  }) as PageGuardContext;
   vm.runInContext(source, ctx);
   const html = read(phone ? 'm.html' : 'index.html');
   const installer = html.match(/<script>(installCardPageGuard\(\);)<\/script>/);
@@ -89,7 +89,7 @@ function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' :
     vm.runInContext(html.slice(here, html.indexOf('\n}\n', here) + 3), ctx);
   }
   return { win, doc, ctx, opened, copied, requests, downloaded, calls, element,
-    send: (target, over = {}) => dispatch(target || doc.body, { metaKey: false, ...over }),
+    send: (target: PageGuardElement | null, over: PageGuardEventFields = {}) => dispatch(target || doc.body, { metaKey: false, ...over }),
     menu: () => doc.body.children.find(n => n.className === 'app-link-menu'),
     link(tag = 'a', url = 'https://example.com/path') {
       const node = element(tag, doc.body); node.setAttribute(tag === 'a' ? 'href' : 'src', url);
@@ -103,7 +103,7 @@ for (const surface of ['Mac', 'narrow Mac', 'phone']) {
   for (const state of ['board', 'home', 'settings', 'drawer', 'blank', 'confirmation']) {
     test(`${surface} ${state}: T and Shift+T cancel before every propagation boundary`, () => {
       for (const kind of ['body', 'input', 'textarea', 'title', 'editor', 'note', 'workspace', 'signout']) {
-        for (const stop of [null, 'stopPropagation', 'stopImmediatePropagation']) {
+        for (const stop of [null, 'stopPropagation', 'stopImmediatePropagation'] as const) {
           const f = fixture({ phone, state, platform });
           // Blank/confirmation are inactive board states in the Mac table;
           // phone overlays stop at their field before its underlying table.
@@ -184,16 +184,16 @@ for (const phone of [false, true]) {
 test('copy, Mac external window, phone handoff and attachment download require a menu choice', async () => {
   for (const phone of [false, true]) {
     const f = fixture({ phone, state: 'home' }), link = f.link();
-    f.send(link, { type: 'click' }); f.menu().children[0].click(); await tick();
+    f.send(link, { type: 'click' }); f.menu()!.children[0].click(); await tick();
     assert.deepEqual(f.copied, ['https://example.com/path']); assert.deepEqual(f.opened, []);
-    f.send(link, { type: 'click' }); f.menu().children[1].click(); await tick();
+    f.send(link, { type: 'click' }); f.menu()!.children[1].click(); await tick();
     if (phone) { assert.deepEqual(f.opened, [['https://example.com/path', '_blank', 'noopener,noreferrer']]); assert.equal(f.requests.length, 0); }
     else { assert.equal(f.opened.length, 0); assert.equal(f.requests[0][0], '/open-in-browser'); assert.equal(f.requests[0][1].body, 'https://example.com/path'); }
     const attachment = f.link('a', '/uploads/example.pdf?download=1'); attachment.setAttribute('download', '');
     f.send(attachment, { type: 'click', altKey: true });
     assert.equal(f.downloaded.length, 0);
-    assert.equal(f.menu().children[2].textContent, 'Download');
-    f.menu().children[2].click(); await tick();
+    assert.equal(f.menu()!.children[2].textContent, 'Download');
+    f.menu()!.children[2].click(); await tick();
     assert.deepEqual(f.downloaded, ['http://127.0.0.1:32123/uploads/example.pdf?download=1']);
   }
 });
@@ -203,7 +203,7 @@ test('a download the page makes itself, such as the token chart picture, gets pa
     const f = fixture({ phone, state: 'home' });
     assert.equal(typeof f.win.clickDownload, 'function');
     const own = f.element('a'); own.setAttribute('href', 'blob:http://127.0.0.1:32123/picture'); own.setAttribute('download', 'chart.png');
-    f.win.clickDownload(own);
+    f.win.clickDownload!(own);
     assert.deepEqual(f.downloaded, ['blob:http://127.0.0.1:32123/picture']);
     assert.equal(own.isConnected, false, 'the link is taken away again');
     // the same kind of link set into a card, or clicked after the call, is still asked about
@@ -224,10 +224,10 @@ test('menu keyboard navigation, dismissal, unsafe addresses and external-open fa
   f.send(f.doc.activeElement, { key: 'Escape' }); assert.equal(f.menu(), undefined); assert.equal(f.doc.activeElement, link);
   f.send(link, { type: 'click' }); f.send(f.doc.body, { type: 'pointerdown' }); assert.equal(f.menu(), undefined);
   f.send(f.link('a', 'javascript:alert(1)'), { type: 'click' });
-  assert.equal(f.menu().children[0].disabled, true); assert.equal(f.opened.length, 0);
+  assert.equal(f.menu()!.children[0].disabled, true); assert.equal(f.opened.length, 0);
   f.win.fetch = async () => ({ ok: false, json: async () => ({ error: 'Could not open Chrome. Try Copy link.' }) });
-  f.send(link, { type: 'click' }); f.menu().children[1].click(); await tick();
-  assert.match(f.menu().children.at(-1).textContent, /Could not open Chrome/);
+  f.send(link, { type: 'click' }); f.menu()!.children[1].click(); await tick();
+  assert.match(f.menu()!.children.at(-1)!.textContent!, /Could not open Chrome/);
 });
 
 for (const phone of [false, true]) {
@@ -243,7 +243,7 @@ for (const phone of [false, true]) {
       field.isContentEditable = ['formatted', 'file-editor'].includes(kind);
       for (const type of ['dragover', 'drop'])
         assert.equal(f.send(field, { type, dataTransfer: { types: ['text/plain', 'text/uri-list'] } }).defaultPrevented, false);
-      let picked;
+      let picked!: unknown[];
       f.ctx.wireAttachmentTransfer(field, files => { picked = files; });
       const file = { name: 'picture.png' };
       const e = f.send(field, { type: 'drop', dataTransfer: { types: ['Files'], files: [file] } });

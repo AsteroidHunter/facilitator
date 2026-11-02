@@ -5,28 +5,28 @@
 // title and art change in, the star at the end of the way in, and reduced
 // motion. card-logic.js runs in a sandbox with a small DOM stub and a hand
 // driven animation clock, so no browser is started.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const SRC = path.resolve(__dirname, "..", "card-logic.js");
 const CASES = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "omni-entry-cases.json"), "utf8"));
 // <U+XXXX> is that character and <pad:N> is N spaces, as in the table
-const decode = text => text
+const decode: (text: string) => string = text => text
   .replace(/<U\+([0-9A-F]{4,6})>/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
   .replace(/<pad:(\d+)>/g, (_, n) => " ".repeat(Number(n)));
 const noop = () => {};
 const RECT0 = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
-const rect = (left, top, right, bottom) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+const rect = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
 
 function makeSandbox(){
-  const frames = [], posts = [], timers = [];
+  const frames: ((now: number) => void)[] = [], posts: { url: string; body?: string }[] = [], timers: { fn: () => void; ms: number }[] = [];
   const layout = { frame: rect(0, 0, 600, 800), art: rect(20, 42, 40, 66), rowArt: rect(8, 106, 38, 146) };
-  const el = tag => {
-    const node = { tagName: String(tag || "div").toUpperCase(), className: "", children: [], textContent: "",
-      innerHTML: "", dataset: {}, parentNode: null, attributes: {}, listeners: {}, rect: null, wordsRect: null };
+  const el: (tag?: string) => OmniMotionNode = tag => {
+    const node = { tagName: String(tag || "div").toUpperCase(), className: "", children: [] as OmniMotionNode[], textContent: "",
+      innerHTML: "", dataset: {}, parentNode: null, attributes: {}, listeners: {}, rect: null, wordsRect: null } as OmniMotionNode;
     node.style = { setProperty(name, value){ node.style[name] = String(value); } };
     const names = () => node.className.split(/\s+/).filter(Boolean);
     node.classList = {
@@ -73,12 +73,12 @@ function makeSandbox(){
     };
     return node;
   };
-  const sandbox = {
+  const sandbox: OmniMotionSandbox = {
     document: { createElement: el, getElementById: () => null, querySelector: () => null,
       querySelectorAll: selector => (selector === ".trow" ? sandbox.rows : []),
       addEventListener: noop, body: el(), activeElement: null,
       createRange: () => ({ node: null, selectNodeContents(n){ this.node = n; },
-        getBoundingClientRect(){ return this.node.wordsRect || this.node.getBoundingClientRect(); } }) },
+        getBoundingClientRect(){ return this.node!.wordsRect || this.node!.getBoundingClientRect(); } }) },
     getSelection: () => ({ removeAllRanges: noop, addRange: noop }),
     getComputedStyle: node => ({ borderTopRightRadius: node.radius || "0px" }),
     setInterval: noop, clearInterval: noop, clearTimeout: noop,
@@ -94,7 +94,7 @@ function makeSandbox(){
   vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
   vm.runInContext("keyboardTitle = true", sandbox);   // the desktop's Tab path
   // one frame of the page's animation clock at `now` ms
-  const frame = now => { for (const cb of frames.splice(0)) cb(now); };
+  const frame: (now: number) => void = now => { for (const cb of frames.splice(0)) cb(now); };
   return { sandbox, frames, posts, timers, layout, frame, el };
 }
 
@@ -102,7 +102,7 @@ function makeSandbox(){
 // entry, in lane "facilitator" beside Omni tickets #1 and #2 and a #5 in another
 // lane. the card's frame is a main with a 1px border round the light's box and
 // the board's 7px corner, which is where a glint belongs
-function makeCard(env, title){
+function makeCard(env: ReturnType<typeof makeSandbox> & { main?: OmniMotionNode }, title: string){
   const { sandbox, el } = env;
   const box = el("article"), head = el("div"), titleEl = el("span"), ta = el("div"), arc = el("button");
   const main = env.main = el("main");
@@ -114,7 +114,7 @@ function makeCard(env, title){
   titleEl.textContent = sandbox.omniCardTitle(title);
   titleEl.wordsRect = rect(50, 40, 200, 70);
   const tocTitle = el("span"); tocTitle.textContent = title;
-  const record = { box, titleEl, ta, arc, tocTitle };
+  const record: OmniMotionCard = { box, titleEl, ta, arc, tocTitle };
   sandbox.els.m9 = record;
   sandbox.lastState = { boxes: [
     { id: "m1", owner: "facilitator", title: "Omni Ticket #1" },
@@ -128,7 +128,7 @@ function makeCard(env, title){
 // the card's row in the ticket list, drawn the way both pages draw it from a
 // reading's title: a 300 by 52 row, art first when the title is Omni, then the
 // title's words. `replace` stands in for the list redrawing the row
-function makeRow(env, title, replace){
+function makeRow(env: ReturnType<typeof makeSandbox>, title: string, replace?: OmniMotionNode){
   const { sandbox, el } = env;
   const row = el("div"), inner = el("div"), ttl = el("div");
   row.className = "trow"; inner.className = "trowin"; ttl.className = "ttl";
@@ -142,19 +142,19 @@ function makeRow(env, title, replace){
   if (replace) sandbox.rows.splice(sandbox.rows.indexOf(replace), 1, row); else sandbox.rows.push(row);
   return row;
 }
-const rowTitle = row => row.children[0].children.find(child => child.className === "ttl").textContent;
-const rowArt = row => row.children[0].children.some(child => child.className === "omni-art");
-const rowLight = row => row.children.find(child => child.className === "omni-sweep") || null;
-const hasArt = card => card.titleEl.parentNode.children.some(child => child.className === "omni-card-art");
-const childOf = (card, cls) => card.box.children.find(child => child.className === cls) || null;
-const lightAt = card => Number(childOf(card, "omni-sweep").style["--omni-p"]);
-const glintOf = env => env.sandbox.document.body.children.find(child => child.className === "omni-glint") || null;
-const key = k => ({ key: k, shiftKey: false, preventDefault: noop, stopPropagation: noop });
+const rowTitle: (row: OmniMotionNode) => string = row => row.children[0].children.find(child => child.className === "ttl")!.textContent;
+const rowArt: (row: OmniMotionNode) => boolean = row => row.children[0].children.some(child => child.className === "omni-art");
+const rowLight: (row: OmniMotionNode) => OmniMotionNode | null = row => row.children.find(child => child.className === "omni-sweep") || null;
+const hasArt: (card: OmniMotionCard) => boolean = card => card.titleEl.parentNode!.children.some(child => child.className === "omni-card-art");
+const childOf = (card: OmniMotionCard, cls: string) => card.box.children.find(child => child.className === cls) || null;
+const lightAt: (card: OmniMotionCard) => number = card => Number(childOf(card, "omni-sweep")!.style["--omni-p"]);
+const glintOf: (env: ReturnType<typeof makeSandbox>) => OmniMotionNode | null = env => env.sandbox.document.body.children.find(child => child.className === "omni-glint") || null;
+const key: (k: string) => OmniMotionKey = k => ({ key: k, shiftKey: false, preventDefault: noop, stopPropagation: noop });
 // name a card through the title field and leave it by `how`: Tab, or a blur
-function commit(env, card, typed, how){
+function commit(env: ReturnType<typeof makeSandbox>, card: OmniMotionCard, typed: string, how: string){
   env.sandbox.editTitle("m9", how === "blur" ? { fromClick: true } : undefined);
   card.titleEl.textContent = typed;
-  if (how === "blur") card.titleEl.onblur(); else card.titleEl.onkeydown(key(how));
+  if (how === "blur") card.titleEl.onblur!(); else card.titleEl.onkeydown!(key(how));
 }
 
 test("the card reads Omni Card #N while the stored title and rows keep Omni Ticket #N", () => {
@@ -202,7 +202,7 @@ test("the next number is the lane's highest canonical number plus one", () => {
 
 test("a committed title lights the way in and the way out, and reduced motion lights nothing", () => {
   const { sandbox } = makeSandbox();
-  const plan = (...args) => JSON.parse(JSON.stringify(sandbox.omniRetitle(...args)));
+  const plan = (...args: unknown[]) => JSON.parse(JSON.stringify(sandbox.omniRetitle(...args)));
   assert.deepEqual(plan(false, "", "omni", false), { dir: "in", sweep: true });
   assert.deepEqual(plan(false, "Old name", "ticket OMNI", false), { dir: "in", sweep: true });
   assert.deepEqual(plan(false, "Old name", "Omni Ticket #8", false), { dir: "in", sweep: true });
@@ -266,7 +266,7 @@ test("Tab on a card named ticket omni lights it in, swaps title and art as the l
   sandbox.editTitle("m9");
   card.titleEl.textContent = "ticket omni";
   card.titleEl.wordsRect = rect(20, 40, 110, 70);
-  card.titleEl.onkeydown(key("Tab"));
+  card.titleEl.onkeydown!(key("Tab"));
   assert.equal(sandbox.document.activeElement, card.ta);          // on to the composer
   assert.deepEqual(posts.map(p => p.body), ["ticket omni"]);       // the stored title is the server's to make
   assert.ok(childOf(card, "omni-sweep"), "a Tab into Omni starts the light");
@@ -275,34 +275,34 @@ test("Tab on a card named ticket omni lights it in, swaps title and art as the l
   sandbox.syncOmniCard(card, { title: "Omni Ticket #3" });
   assert.equal(hasArt(card), false);
   const spot = sandbox.omniSweepSpot(env.layout.frame, 65, 55);
-  let swappedAt = null, glintAt = null, before = null, glint = null;
+  let swappedAt: number | null = null, glintAt: number | null = null, before: number | null = null, glint: OmniMotionNode | null = null;
   for (let now = 0; now <= 640 && frames.length; now += 16){
     const was = card.titleEl.textContent;
     env.frame(now);
     if (!glint && glintOf(env)){
       glintAt = now; glint = glintOf(env);
       // the glint fires in the frame the light's centre reaches the top right corner
-      assert.ok(lightAt(card) >= 1 && before < 1, `light at ${lightAt(card)}`);
+      assert.ok(lightAt(card) >= 1 && before! < 1, `light at ${lightAt(card)}`);
       // on the card's own corner, on its edge: the frame's top right, moved in onto the 7px curve,
       // and hung off the body rather than inside the card's clip
       const inset = 7 * (1 - Math.SQRT1_2);
-      assert.equal(glint.style.left, (601 - inset) + "px");
-      assert.equal(glint.style.top, (-1 + inset) + "px");
+      assert.equal(glint!.style.left, (601 - inset) + "px");
+      assert.equal(glint!.style.top, (-1 + inset) + "px");
       assert.equal(childOf(card, "omni-glint"), null);
-      assert.equal(glint.innerHTML, "<i></i><i></i>");   // the diagonals; the long cross is ::before and ::after
+      assert.equal(glint!.innerHTML, "<i></i><i></i>");   // the diagonals; the long cross is ::before and ::after
     }
     if (swappedAt == null && card.titleEl.textContent !== was){
       swappedAt = now;
       // the title, the art and the white face change in the frame the light's centre passes the title
-      assert.ok(lightAt(card) >= spot && before < spot);
+      assert.ok(lightAt(card) >= spot && before! < spot);
       assert.equal(card.titleEl.textContent, "Omni Card #3");
       assert.equal(hasArt(card), true);
       assert.equal(card.box.classList.contains("omni-card"), true);
     } else if (swappedAt == null) assert.equal(hasArt(card), false);
     if (childOf(card, "omni-sweep")) before = lightAt(card);
   }
-  assert.ok(swappedAt > 250 && swappedAt < 350, `swapped at ${swappedAt} ms`);
-  assert.ok(glintAt > 400 && glintAt < 500, `glint at ${glintAt} ms`);
+  assert.ok(swappedAt! > 250 && swappedAt! < 350, `swapped at ${swappedAt} ms`);
+  assert.ok(glintAt! > 400 && glintAt! < 500, `glint at ${glintAt} ms`);
   assert.equal(childOf(card, "omni-sweep"), null);                 // the light is gone after 600 ms
   assert.equal(card.omniSweep, null);
   assert.equal(card.tocTitle.textContent, "Omni Ticket #3");       // the outline keeps the stored name
@@ -311,7 +311,7 @@ test("Tab on a card named ticket omni lights it in, swaps title and art as the l
   const glintMs = vm.runInContext("OMNI_GLINT_MS", sandbox);
   assert.equal(glintMs, 300);
   assert.ok(timers.some(t => t.ms === glintMs + 200));
-  glint.fire("animationend");
+  glint!.fire("animationend");
   assert.equal(glintOf(env), null);
 });
 
@@ -342,23 +342,23 @@ test("blurring an Omni card whose name was changed sweeps it out from the top ri
   assert.equal(hasArt(card), true);
   // the words and the art together are the title area the light is timed to
   const spot = sandbox.omniSweepSpot(env.layout.frame, (20 + 200) / 2, (40 + 70) / 2);
-  let swappedAt = null, before = null, first = null;
+  let swappedAt: number | null = null, before: number | null = null, first: number | null = null;
   for (let now = 0; now <= 640 && frames.length; now += 16){
     env.frame(now);
     if (first == null) first = lightAt(card);
     if (swappedAt == null && !hasArt(card)){
       swappedAt = now;
       // the art and the white face go in the frame the light's centre passes the title
-      assert.ok(lightAt(card) <= spot && before > spot);
+      assert.ok(lightAt(card) <= spot && before! > spot);
       assert.equal(card.box.classList.contains("omni-card"), false);
       assert.equal(card.titleEl.textContent, "Fix login");
     } else if (swappedAt == null) assert.equal(card.box.classList.contains("omni-card"), true);
     if (childOf(card, "omni-sweep")) before = lightAt(card);
     assert.equal(glintOf(env), null, "the way out never glints");
   }
-  assert.ok(first > 1, "the light starts past the top right corner");
-  assert.ok(before < 0, "and leaves past the bottom left");
-  assert.ok(swappedAt > 200 && swappedAt < 350, `swapped at ${swappedAt} ms`);
+  assert.ok(first! > 1, "the light starts past the top right corner");
+  assert.ok(before! < 0, "and leaves past the bottom left");
+  assert.ok(swappedAt! > 200 && swappedAt! < 350, `swapped at ${swappedAt} ms`);
   assert.equal(childOf(card, "omni-sweep"), null);
   assert.equal(card.omniSweep, null);
   assert.equal(hasArt(card), false);
@@ -402,7 +402,7 @@ test("an unchanged name, Escape and a card not laid out never light", () => {
   const { sandbox, frames, posts } = env;
   const card = makeCard(env, "Omni Ticket #3");
   sandbox.editTitle("m9", { fromClick: true });
-  card.titleEl.onblur();                                    // left as it was
+  card.titleEl.onblur!();                                    // left as it was
   commit(env, card, "Something else", "Escape");            // Escape puts the old name back
   assert.equal(card.titleEl.textContent, "Omni Card #3");
   assert.equal(frames.length, 0);
@@ -433,25 +433,25 @@ test("the ticket sweeps in with the card and turns into Omni Ticket #N as the li
   let row = makeRow(env, "…");
   commit(env, card, "ticket omni", "Tab");
   const spot = sandbox.omniRowSpot(row.rect, 90, 126);   // the middle of the row title's words
-  let crossedAt = null, before = null, redrawn = false;
+  let crossedAt: number | null = null, before: number | null = null, redrawn = false;
   for (let now = 0; now <= 640 && frames.length; now += 16){
     env.frame(now);
     if (childOf(card, "omni-sweep")){
       // one light, one clock: the row's light stands where the card's does in every frame
       assert.ok(rowLight(row), `the row has its light at ${now} ms`);
-      assert.equal(rowLight(row).style["--omni-p"], childOf(card, "omni-sweep").style["--omni-p"]);
+      assert.equal(rowLight(row)!.style["--omni-p"], childOf(card, "omni-sweep")!.style["--omni-p"]);
     }
     assert.equal(row.children.some(child => child.className === "omni-glint"), false);
     if (crossedAt == null && rowTitle(row) !== "…"){
       crossedAt = now;
-      assert.ok(Number(rowLight(row).style["--omni-p"]) >= spot && before < spot);
+      assert.ok(Number(rowLight(row)!.style["--omni-p"]) >= spot && before! < spot);
       assert.equal(rowTitle(row), "Omni Ticket #3");   // the row reads the ticket's name, not the card's
       assert.equal(rowArt(row), true);
       assert.equal(row.classList.contains("omni-ticket"), true);
     } else if (crossedAt == null){
       assert.equal(rowArt(row), false);
       assert.equal(row.classList.contains("omni-ticket"), false);
-      before = Number(rowLight(row).style["--omni-p"]);
+      before = Number(rowLight(row)!.style["--omni-p"]);
       // the list redraws the row from the board's new title before the light reaches it:
       // the next frame lays the light back on and keeps the old face until it passes
       if (!redrawn && now >= 96){
@@ -463,7 +463,7 @@ test("the ticket sweeps in with the card and turns into Omni Ticket #N as the li
     }
   }
   assert.ok(redrawn);
-  assert.ok(crossedAt > 150 && crossedAt < 350, `row crossed at ${crossedAt} ms`);
+  assert.ok(crossedAt! > 150 && crossedAt! < 350, `row crossed at ${crossedAt} ms`);
   assert.equal(rowLight(row), null);   // the light leaves with the card's
   assert.equal(rowTitle(row), "Omni Ticket #3");
   assert.equal(env.sandbox.document.body.children.filter(child => child.className === "omni-glint").length, 1,
@@ -478,22 +478,22 @@ test("the ticket sweeps out from the top right and swaps back as the light passe
   commit(env, card, "Fix login", "blur");
   // the words and the art together are the row's title area
   const spot = sandbox.omniRowSpot(row.rect, (8 + 140) / 2, (106 + 146) / 2);
-  let crossedAt = null, before = null, first = null;
+  let crossedAt: number | null = null, before: number | null = null, first: number | null = null;
   for (let now = 0; now <= 640 && frames.length; now += 16){
     env.frame(now);
-    if (first == null) first = Number(rowLight(row).style["--omni-p"]);
+    if (first == null) first = Number(rowLight(row)!.style["--omni-p"]);
     if (crossedAt == null && !rowArt(row)){
       crossedAt = now;
-      assert.ok(Number(rowLight(row).style["--omni-p"]) <= spot && before > spot);
+      assert.ok(Number(rowLight(row)!.style["--omni-p"]) <= spot && before! > spot);
       assert.equal(rowTitle(row), "Fix login");
       assert.equal(row.classList.contains("omni-ticket"), false);
     } else if (crossedAt == null){
       assert.equal(rowTitle(row), "Omni Ticket #3");
-      before = Number(rowLight(row).style["--omni-p"]);
+      before = Number(rowLight(row)!.style["--omni-p"]);
     }
   }
-  assert.ok(first > 1, "the light starts past the row's top right corner");
-  assert.ok(crossedAt > 150 && crossedAt < 400, `row crossed at ${crossedAt} ms`);
+  assert.ok(first! > 1, "the light starts past the row's top right corner");
+  assert.ok(crossedAt! > 150 && crossedAt! < 400, `row crossed at ${crossedAt} ms`);
   assert.equal(rowLight(row), null);
   assert.equal(sandbox.document.body.children.some(child => child.className === "omni-glint"), false);
 });

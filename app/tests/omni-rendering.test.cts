@@ -1,13 +1,13 @@
 // Cross-surface wiring checks for the three shipped HTML renderers. Browser
 // geometry is covered separately when an owned background Chrome window exists;
 // these checks keep every surface on the same left-art/title/right-meta order.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync, statSync } = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync, statSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const source = name => readFileSync(path.join(ROOT, name), "utf8");
+const source: (name: string) => string = name => readFileSync(path.join(ROOT, name), "utf8");
 
 for (const name of ["index.html", "m.html", "page.html"]){
   test(`${name} renders Omni art before the normal title and right metadata`, () => {
@@ -31,7 +31,7 @@ for (const name of ["index.html", "m.html", "page.html"]){
 // the card's own title and the art beside it, on the two pages that load the
 // shared card logic: [page, the title's font size, the open card's selector
 // prefix and its title size where the page has a separate open-card rule]
-for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel", "30px"]], ["m.html", "24px", null]]){
+for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel", "30px"]], ["m.html", "24px", null]] as [string, string, [string, string] | null][]){
   test(`${name} names the card Omni Card, sizes its art to the title and sweeps it`, () => {
     const html = source(name);
     assert.match(html, /const titleEl = h\("span", "title", omniCardTitle\(b\.title\)\)/,
@@ -45,7 +45,7 @@ for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel
     const sized = name === "m.html" ? `calc\\(${plain.replace("px", "")} \\* var\\(--u\\)\\)` : plain;
     const line = name === "m.html" ? `calc\\(1\\.25 \\* ${plain}\\)` : "1\\.25";
     assert.match(html, new RegExp(`\\.title\\{[^}]*font:625 ${sized}/${line}`));
-    const art = /\.omni-card-art\{([^}]*)\}/.exec(html)[1];
+    const art = /\.omni-card-art\{([^}]*)\}/.exec(html)![1];
     assert.match(art, new RegExp(`font-size:${sized}`));
     assert.match(art, /width:auto; height:1em/);
     assert.doesNotMatch(art, /height:(44|66)px/);
@@ -58,10 +58,10 @@ for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel
     // with the card, the warmth multiplied and the glare screened, each on the
     // card's diagonal with a sun riding it, all moved by the script's --omni-p
     const sweepRule = /^\s*\.omni-sweep\{([^}]*)\}/m.exec(html);
-    const sweep = sweepRule[1];
+    const sweep = sweepRule![1];
     assert.match(sweep, /position:absolute; inset:0; pointer-events:none; --omni-p:-1/);
     assert.doesNotMatch(sweep, /z-index|isolation|opacity|transform|filter/);
-    const layer = which => (new RegExp(`^\\s*\\.omni-sweep::${which}\\{([^}]*)\\}`, "m").exec(html) || [])[1] || "";
+    const layer: (which: string) => string = which => (new RegExp(`^\\s*\\.omni-sweep::${which}\\{([^}]*)\\}`, "m").exec(html) || [])[1] || "";
     assert.match(layer("before"), /mix-blend-mode:multiply;[\s\S]*radial-gradient\(circle at var\(--omni-x\) var\(--omni-y\)[\s\S]*linear-gradient\(var\(--omni-dir\)/);
     assert.match(layer("after"), /mix-blend-mode:screen;[\s\S]*radial-gradient\(circle at var\(--omni-x\) var\(--omni-y\)[\s\S]*linear-gradient\(var\(--omni-dir\)/);
     // a card lays the light corner to corner; a row at 45 degrees with a smaller sun
@@ -73,7 +73,7 @@ for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel
       : /\.trow > \.omni-sweep\{--omni-dir:45deg; --omni-sun:56px; --omni-core:18px\}/);
     // less yellow: every colour in the light and the glint's edge is white with
     // at most a trace of warmth, red over blue by no more than 25
-    const block = html.slice(sweepRule.index, html.indexOf("@keyframes omni-glint"));
+    const block = html.slice(sweepRule!.index, html.indexOf("@keyframes omni-glint"));
     for (const [, r, g, b] of [...block.matchAll(/rgba\((\d+),(\d+),(\d+),/g)]){
       assert.ok(Number(r) - Number(b) <= 25 && Math.abs(Number(r) - Number(g)) <= 15, `rgb(${r},${g},${b}) is too warm`);
     }
@@ -88,17 +88,17 @@ for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel
     // the glint: fixed on the screen so the card's clip cannot cut it, a tiny
     // white core, a long thin cross of rays longer than its thin diagonals, and
     // a 300 ms pop, hold and shrink with a small turn
-    const glint = /\.omni-glint\{([^}]*)\}/.exec(html)[1];
+    const glint = /\.omni-glint\{([^}]*)\}/.exec(html)![1];
     assert.match(glint, /position:fixed; width:8px; height:8px; margin:-4px 0 0 -4px;/);
     assert.match(glint, /radial-gradient\(circle, #fff 0, #fff 34%/);
     assert.match(glint, /animation:omni-glint 300ms both/);
-    const dims = which => /width:(\d+)px; height:(\d+)px/
-      .exec(new RegExp(`^\\s*\\.omni-glint${which}\\{([^}]*)\\}`, "m").exec(html)[1]).slice(1).map(Number);
+    const dims: (which: string) => number[] = which => /width:(\d+)px; height:(\d+)px/
+      .exec(new RegExp(`^\\s*\\.omni-glint${which}\\{([^}]*)\\}`, "m").exec(html)![1])!.slice(1).map(Number);
     const [across, thick] = dims("::before"), [thin, tall] = dims("::after"), [diagonal, fine] = dims(" i");
     assert.ok(across === tall && thick === thin && across >= 60 && thick <= 3, "the long cross");
     assert.ok(diagonal < across && fine < thick, "the diagonals are shorter and thinner");
     assert.match(html, /\.omni-glint i:first-child\{transform:rotate\(45deg\)\}\s*\.omni-glint i:last-child\{transform:rotate\(-45deg\)\}/);
-    const keys = /@keyframes omni-glint\{([\s\S]*?)\}\}/.exec(html)[1];
+    const keys = /@keyframes omni-glint\{([\s\S]*?)\}\}/.exec(html)![1];
     assert.match(keys, /^\s*0%\{transform:scale\(0\) rotate\(-?\d+deg\)/);
     assert.match(keys, /30%\{transform:scale\(1\) rotate\(0deg\)/);   // open by 90 of the 300 ms
     assert.match(keys, /55%\{transform:scale\(1\)/);                  // held

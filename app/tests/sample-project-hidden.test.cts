@@ -4,16 +4,16 @@
 // code, the phone's project list (m.html renderTabs) and both pages' check of
 // the project to open (validateActiveOwner in index.html, validateOwners in
 // m.html) run in a VM on small fakes. No browser starts.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const LOGIC = readFileSync(path.join(root, "card-logic.js"), "utf8");
 const MAC = readFileSync(path.join(root, "index.html"), "utf8");
 const PHONE = readFileSync(path.join(root, "m.html"), "utf8");
-function between(page, start, end) {
+function between(page: string, start: string, end: string) {
   const a = page.indexOf(start), b = page.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return page.slice(a, b);
@@ -24,7 +24,7 @@ function between(page, start, end) {
 // the board's saved order
 function board({ mark = true } = {}) {
   const lanes = ["facilitator-sample", "orchard", "quarry", "rookery"];
-  const card = (id, owner, extra = {}) => ({ id, owner, bucket: "must", title: id, ball: "you", replies: 0, ts: 1, agentTs: 0, ...extra });
+  const card = (id: string, owner: string, extra = {}) => ({ id, owner, bucket: "must", title: id, ball: "you", replies: 0, ts: 1, agentTs: 0, ...extra });
   return {
     boxes: [card("s1", "facilitator-sample", { replies: 1, agentTs: 2 }), card("o1", "orchard"), card("c1", "qchat"), card("q1", "quarry")],
     projects: lanes.map(ow => ({ id: ow, name: ow, dir: "/Users/me/" + ow, ...(mark && ow === "facilitator-sample" ? { sample: true } : {}) })),
@@ -33,7 +33,7 @@ function board({ mark = true } = {}) {
   };
 }
 
-function logic(extra = {}) {
+function logic(extra: SampleProjectGlobals = {}): SampleProjectContext {
   const context = vm.createContext({ Date, Math, JSON, Promise, setTimeout, clearTimeout, ...extra });
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   return context;
@@ -56,10 +56,10 @@ test("allRowsOf leaves the marked sample out and every other lane where it stood
 
 // ---- the phone -----------------------------------------------------------------
 function el(id = "") {
-  const classes = new Set();
-  const node = {
+  const classes = new Set<string>();
+  const node: SampleProjectElement = {
     id, children: [], dataset: {}, attributes: {}, _text: "", scrollTop: 0,
-    get classList() { return { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c),
+    get classList(): SampleProjectElement["classList"] { return { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c),
       toggle: (c, on) => { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); } }; },
     get textContent() { return this._text + this.children.map(k => k.textContent).join(""); },
     set textContent(v) { this.children = []; this._text = String(v); },
@@ -71,10 +71,10 @@ function el(id = "") {
   return node;
 }
 
-function phone({ state, activeOwner = "facilitator-sample", store = {} }) {
+function phone({ state, activeOwner = "facilitator-sample", store = {} }: { state: ReturnType<typeof board>; activeOwner?: string; store?: Record<string, string> }) {
   const ids = Object.fromEntries(["projbtn", "projmenu", "projlist", "projname"].map(id => [id, el(id)]));
   const saved = new Map(Object.entries(store));
-  const moves = [];
+  const moves: string[] = [];
   const c = logic({
     document: { getElementById: id => ids[id], body: el("body"), createElement: () => el() },
     localStorage: { getItem: k => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, String(v)), removeItem: k => saved.delete(k) },
@@ -113,9 +113,9 @@ test("the phone's project list and its number keys go without the sample, and th
 });
 
 // ---- the Mac -----------------------------------------------------------------
-function mac({ activeOwner, LOCKED = null }) {
+function mac({ activeOwner, LOCKED = null }: { activeOwner: string; LOCKED?: string | null }) {
   const saved = new Map([["activeproj", activeOwner]]);
-  const refused = [];
+  const refused: string[] = [];
   const c = logic({
     LOCKED, DRAFT: "__draft__", draft: null, activeOwner, ownerReady: true, sampleLeft: false,
     knownOwnerIds: new Set(), validActiveOwnerIds: new Set(),

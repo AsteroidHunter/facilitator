@@ -5,19 +5,19 @@
 // logic both pages load. the Mac board's side of this is in
 // browse-and-read.test.cjs, which has the board's harness; the sheets are read
 // as they state it here. nothing renders a pixel.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const PHONE = read("m.html");
 const DESKTOP = read("index.html");
 const LOGIC = read("card-logic.js");
 
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const from = source.indexOf(start);
   assert.ok(from >= 0, `start marker missing: ${start}`);
   const to = source.indexOf(end, from + start.length);
@@ -25,17 +25,17 @@ function between(source, start, end) {
   return source.slice(from, to);
 }
 // the text of one rule, from its selector to its closing brace
-function rule(source, selector) {
+function rule(source: string, selector: string) {
   const at = source.indexOf(selector + "{");
   assert.ok(at >= 0, `no rule for ${selector}`);
   return source.slice(at, source.indexOf("}", at) + 1);
 }
 
 // ---- a small document ----------------------------------------------------------------
-function classes() {
-  const set = new Set();
+function classes(): RaisedByDefaultClassList {
+  const set = new Set<string>();
   return {
-    toggle(name, on) {
+    toggle(name: string, on?: boolean) {
       const want = on === undefined ? !set.has(name) : !!on;
       if (want) set.add(name); else set.delete(name);
       return want;
@@ -46,9 +46,15 @@ function classes() {
   };
 }
 class Node {
+  declare id: string;
+  declare classList: RaisedByDefaultClassList;
+  declare children: Node[];
+  declare listeners: Record<string, ((e: object) => void)[]>;
+  declare blurred: number;
+  declare doc: RaisedByDefaultDocument<Node>;
   constructor(id = "") { this.id = id; this.classList = classes(); this.children = []; this.listeners = {}; this.blurred = 0; }
-  contains(other) { return other === this || this.children.some(c => c.contains(other)); }
-  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  contains(other: unknown): boolean { return other === this || this.children.some(c => c.contains(other)); }
+  addEventListener(type: string, fn: (e: object) => void) { (this.listeners[type] ||= []).push(fn); }
   blur() { this.blurred += 1; if (this.doc.activeElement === this) this.doc.activeElement = this.doc.body; }
   closest() { return null; }
 }
@@ -56,28 +62,28 @@ class Node {
 // ---- the phone's selection code ------------------------------------------------------
 const CARDS = ["a", "b", "c"];
 function phone() {
-  const doc = { activeElement: null };
-  const nodes = {};
-  const node = id => { const n = new Node(id); n.doc = doc; nodes[id] = n; return n; };
+  const doc = { activeElement: null } as RaisedByDefaultDocument<Node>;
+  const nodes: Record<string, Node> = {};
+  const node: (id: string) => Node = id => { const n = new Node(id); n.doc = doc; nodes[id] = n; return n; };
   doc.body = node("body");
   doc.activeElement = doc.body;
   for (const id of ["pane", "dock", "page"]) node(id);
   doc.getElementById = id => nodes[id] || null;
   doc.querySelectorAll = () => [];
-  const els = {};
+  const els: Record<string, { box: Node; ta: Node }> = {};
   for (const id of CARDS) {
     const box = node("box-" + id), ta = node("ta-" + id);
     box.children.push(ta);
     els[id] = { box, ta };
   }
-  const seen = [];
+  const seen: Record<string, number>[] = [];
   const noop = () => {};
-  const card = (id, owner) => ({ id, owner, bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+  const card = (id: string, owner: string) => ({ id, owner, bucket: "meta", title: "card " + id, ball: "you", state: "yours",
     replies: 1, seen: 0, agentTs: 1, ts: 1, pending: 0, done: false, parked: false });
   const state = { boxes: [card("a", "lane"), card("b", "lane"), card("c", "lane"), card("o1", "other")] };
   els.o1 = { box: node("box-o1"), ta: node("ta-o1") };
   const clock = { now: 0 };
-  const sandbox = {
+  const sandbox: RaisedByDefaultSandbox = {
     console, Date, Promise, Math, setTimeout, clearTimeout,
     document: doc, performance: { now: () => clock.now },
     localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
@@ -85,13 +91,13 @@ function phone() {
     activeOwner: "lane", hist: null, macHost: false, parent: {}, validOwners: new Set(["lane", "other"]),
     tracePhone: noop, endPhoneTrace: noop, ensureCard: id => els[id], cancelAutoNext: noop, histExit: noop,
     // every read mark the page sends is recorded, as the board would receive it
-    fetch: (url, opts) => {
+    fetch: (url: string, opts: { body: string }) => {
       if (url === "/seen") seen.push(JSON.parse(opts.body));
       return Promise.resolve({ ok: true, json: async () => ({}) });
     },
     syncPhoneHistory: noop, wearEditor: noop, openAtHead: noop, seatScroll: noop,
     renderTabs: noop, reachLater: noop, apply: noop,
-    pickInRow: (st, owner) => st.boxes.find(b => b.owner === owner),
+    pickInRow: (st: typeof state, owner: string) => st.boxes.find(b => b.owner === owner),
     menuOut: () => null,
     // less motion asked for, so a project switch is the plain cut and the
     // crossfade's copy (which needs a real page) is never taken
@@ -110,7 +116,7 @@ function phone() {
   vm.runInContext(
     between(PHONE, "let lastPageTap = null;", "// a tap on the card with the list out lands on the page behind it"),
     sandbox, { filename: "m.html" });
-  const get = name => vm.runInContext(name, sandbox);
+  const get: (name: string) => any = name => vm.runInContext(name, sandbox);
   return {
     sandbox, doc, nodes, els, seen, clock, page, get,
     lowered: () => doc.body.classList.contains("lowered"),
@@ -247,8 +253,8 @@ test("a tap on anything but the bare page breaks the pair, and so do a menu, the
 });
 
 test("whatever shows or chooses a card raises it again after a double tap lowered it", () => {
-  const lower = p => { p.tap(p.page, { at: p.clock.now + 1000 }); p.tap(p.page, { at: p.clock.now + 100 }); assert.equal(p.lowered(), true); };
-  const cases = {
+  const lower: (p: ReturnType<typeof loaded>) => void = p => { p.tap(p.page, { at: p.clock.now + 1000 }); p.tap(p.page, { at: p.clock.now + 100 }); assert.equal(p.lowered(), true); };
+  const cases: Record<string, (p: ReturnType<typeof loaded>) => unknown> = {
     "a project switch": p => p.get("setTab")("other"),
     "the same project's tab": p => p.get("setTab")("lane"),
     "the arrows, a swipe or a random card (browse)": p => p.get("browse")("b"),

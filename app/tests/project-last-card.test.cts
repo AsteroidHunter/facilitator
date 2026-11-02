@@ -4,22 +4,22 @@
 // a VM; painting is stubbed, no browser. A card can be on screen without
 // select() having run (the one saved in "selbox" when the page loads, or the
 // pick applySelection makes), so those visits are covered too.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const html = readFileSync(path.join(root, "index.html"), "utf8");
 const logic = readFileSync(path.join(root, "card-logic.js"), "utf8");
-function between(start, end) {
+function between(start: string, end: string) {
   const a = html.indexOf(start), b = html.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return html.slice(a, b);
 }
 function fixture() {
-  const listeners = [], store = new Map();
-  const els = {};
+  const listeners: ((e: object) => void)[] = [], store = new Map<string, string>();
+  const els: Record<string, object> = {};
   for (const id of ["a1", "a2", "a3", "b1", "b2", "c1"])
     els[id] = { box: { classList: { toggle() {}, remove() {} } }, toc: { classList: { toggle() {}, remove() {} } }, tick() {} };
   const context = vm.createContext({
@@ -32,12 +32,12 @@ function fixture() {
       { id: "a1", owner: "alpha" }, { id: "a2", owner: "alpha" }, { id: "a3", owner: "alpha" },
       { id: "b1", owner: "beta" }, { id: "b2", owner: "beta" }, { id: "c1", owner: "gamma" }],
       projects: [], tabs: { order: ["alpha", "beta", "gamma"], closed: [] } },
-    localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)), removeItem: key => store.delete(key) },
+    localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)), removeItem: key => store.delete(key) } as Pick<Storage, "getItem" | "setItem" | "removeItem">,
     document: { querySelectorAll: () => [], querySelector: () => null },
-    addEventListener(type, fn) { if (type === "keydown") listeners.push(fn); },
+    addEventListener(type: string, fn: (e: object) => void) { if (type === "keydown") listeners.push(fn); },
     listenResponseScroll() {},
-    setHome(on) { context.homeOpen = on; },
-    setBrowsing(on) { context.browsing = !!on; },
+    setHome(on: boolean) { context.homeOpen = on; },
+    setBrowsing(on: unknown) { context.browsing = !!on; },
     endDraft() { context.draft = false; },
     cancelAutoNext() {}, cardTabAfresh() {}, histExit() {}, markSeen() {}, renderTabs() {},
     wearShownEditor() {}, openAtHead() {}, syncDesktopHistoryAvailability() {}, updatePwd() {},
@@ -46,7 +46,7 @@ function fixture() {
     boardFadeTake() { return null; }, boardFadeLand() {},
     closeProjMenu() {}, deselect() { context.selectedId = null; context.shownId = null; },
   });
-  const run = source => vm.runInContext(source, context);
+  const run: (source: string) => unknown = source => vm.runInContext(source, context);
   run(logic);
   run(between("function setTab(owner){", "// clear the selection entirely:"));
   run(between("function tabClosed(ow, st){", "// ---- the one-time carry-over"));
@@ -59,12 +59,12 @@ function fixture() {
   return {
     context,
     // the card on screen because the reader chose or browsed it
-    visitBySelect(owner, id) { context.setTab(owner); context.select(id, { browse: true }); },
+    visitBySelect(owner: string, id: string) { context.setTab(owner); context.select(id, { browse: true }); },
     // the card on screen with select() never run for it: the saved selection
     // after a load, or the pick applySelection makes
-    visitUnrecorded(owner, id) { context.setTab(owner); context.selectedId = id; context.shownId = id; },
-    click(owner) { context.chooseProject(owner); },
-    key(number) {
+    visitUnrecorded(owner: string, id: string) { context.setTab(owner); context.selectedId = id; context.shownId = id; },
+    click(owner: string) { context.chooseProject(owner); },
+    key(number: number) {
       const e = { key: String(number), metaKey: true, ctrlKey: false, shiftKey: false, altKey: false,
         target: { closest: () => null }, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
       for (const listener of listeners) listener(e);
@@ -73,8 +73,8 @@ function fixture() {
   };
 }
 
-const visits = { "select()": "visitBySelect", "a card put on screen without select()": "visitUnrecorded" };
-const returns = { "its number": (f, owner) => f.key(1), "a click": (f, owner) => f.click(owner) };
+const visits: Record<string, "visitBySelect" | "visitUnrecorded"> = { "select()": "visitBySelect", "a card put on screen without select()": "visitUnrecorded" };
+const returns = { "its number": (f: ReturnType<typeof fixture>, owner: string) => f.key(1), "a click": (f: ReturnType<typeof fixture>, owner: string) => f.click(owner) };
 for (const [how, visit] of Object.entries(visits)) {
   for (const [back, go] of Object.entries(returns)) {
     test(`project A on card a3 (by ${how}), away to B, back by ${back}, lands on a3`, () => {

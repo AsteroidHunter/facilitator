@@ -3,14 +3,14 @@
 // edit does to the note's attachment. pure functions from card-logic.js, loaded
 // the way a page loads them, with no browser and no board. every card below is
 // invented
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const noop = () => {};
-const sandbox = {
+const sandbox: any = {
   document: { createElement: () => ({}), getElementById: () => null, querySelector: () => null,
               querySelectorAll: () => [], addEventListener: noop, body: {} },
   setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
@@ -20,7 +20,7 @@ const sandbox = {
 sandbox.window = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname, "..", "card-logic.js"), "utf8"), sandbox);
-const { quickNoteRef, quickNoteCard, quickNoteAttachStep, quickNotesByCard, quickNotesNewestFirst } = sandbox;
+const { quickNoteRef, quickNoteCard, quickNoteAttachStep, quickNotesByCard, quickNotesNewestFirst }: QuickNoteRefsLogic = sandbox;
 
 const BOXES = [
   { id: "m12", title: "Rope ladder" },
@@ -57,16 +57,16 @@ test("the first reference in the words is the one that counts", () => {
 });
 
 test("a figure names the card the board numbers that way, and nothing else", () => {
-  assert.equal(quickNoteCard(BOXES, "12").id, "m12");
-  assert.equal(quickNoteCard(BOXES, "128").id, "m128");
-  assert.equal(quickNoteCard(BOXES, "0").id, "0", "a seeded numeric id is its own figure");
+  assert.equal(quickNoteCard(BOXES, "12")!.id, "m12");
+  assert.equal(quickNoteCard(BOXES, "128")!.id, "m128");
+  assert.equal(quickNoteCard(BOXES, "0")!.id, "0", "a seeded numeric id is its own figure");
   assert.equal(quickNoteCard(BOXES, "99"), null, "no card carries 99");
   assert.equal(quickNoteCard(BOXES, "1"), null, "n1 is a standing id with no figure");
   assert.equal(quickNoteCard(BOXES, ""), null);
   assert.equal(quickNoteCard(BOXES, null), null);
   // a seeded 12 and a made m12 both standing: the one made on the board is meant
-  assert.equal(quickNoteCard([{ id: "12", title: "seeded" }, { id: "m12", title: "made" }], "12").id, "m12");
-  assert.equal(quickNoteCard([{ id: "12", title: "seeded" }], "12").id, "12");
+  assert.equal(quickNoteCard([{ id: "12", title: "seeded" }, { id: "m12", title: "made" }], "12")!.id, "m12");
+  assert.equal(quickNoteCard([{ id: "12", title: "seeded" }], "12")!.id, "12");
 });
 
 test("typing a reference attaches, and a reference to a card that does not exist is told apart", () => {

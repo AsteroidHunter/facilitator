@@ -4,31 +4,31 @@
 // Mac, and at once for a server the board no longer knows; its folder shown as
 // the server's name and its path there; and the fade itself, the body's class
 // and one line that never takes the pointer. Uses the shared logic with no browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 
 function page() {
-  const made = [];
-  const classes = new Set();
-  const byId = {};
-  const body = {
+  const made: RemoteFadeElement[] = [];
+  const classes = new Set<string>();
+  const byId: Record<string, RemoteFadeElement> = {};
+  const body: RemoteFadeBody = {
     classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)), contains: n => classes.has(n) },
-    appendChild: el => { byId[el.id] = el; made.push(el); },
+    appendChild: el => { byId[el.id!] = el; made.push(el); },
   };
-  const document = {
+  const document: RemoteFadeDocument = {
     body,
     getElementById: id => byId[id] || null,
     createElement: () => ({ hidden: false, textContent: "", attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }),
   };
-  const sandbox = {
+  const sandbox: any = {
     console, Date, setTimeout, clearTimeout, setInterval, clearInterval, document,
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     AbortSignal: { timeout: () => undefined },
-    CardMarkdown: { render: text => String(text || "") },
+    CardMarkdown: { render: text => String(text || "") } satisfies Pick<CardMarkdownApi, "render">,
     fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }),
   };
   vm.createContext(sandbox);
@@ -36,7 +36,7 @@ function page() {
   return { sandbox, classes, byId, made };
 }
 
-const state = servers => ({
+const state: (servers: Record<string, RemoteFadeServer>) => RemoteFadeState = servers => ({
   pwds: { far: "/home/you/far", near: "/Users/you/near" },
   projects: [{ id: "far", name: "far", dir: "/home/you/far", server: "lab" },
              { id: "near", name: "near", dir: "/Users/you/near" }],

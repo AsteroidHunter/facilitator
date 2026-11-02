@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { readFile } = require("node:fs/promises");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 // A hold starts at 150 CSS pixels a second, so its first 20ms frame moves 3, and
@@ -12,12 +12,12 @@ const ROOT = path.resolve(__dirname, "..");
 // a hand-driven clock and frame queue, so every frame lands at a known time
 function clock() {
   let now = 0, next = 1;
-  const due = new Map();
+  const due = new Map<number, (now: number) => void>();
   return {
     now: () => now,
-    elapse(ms) { now += ms; },
-    requestAnimationFrame(fn) { due.set(next, fn); return next++; },
-    cancelAnimationFrame(id) { due.delete(id); },
+    elapse(ms: number) { now += ms; },
+    requestAnimationFrame(fn: (now: number) => void) { due.set(next, fn); return next++; },
+    cancelAnimationFrame(id: number) { due.delete(id); },
     // n frames, each ms after the one before
     run(n = 1, ms = 20) {
       for (let i = 0; i < n; i++) {
@@ -33,20 +33,20 @@ function clock() {
 
 // the globals are assigned after card-logic.js runs, so a spy is never
 // overwritten by a function of the same name declared there
-async function logic(globals = {}) {
+async function logic(globals: ResponsePageKeysGlobals = {}) {
   const source = await readFile(path.join(ROOT, "card-logic.js"), "utf8");
   const time = clock();
-  const listeners = [];
+  const listeners: ResponsePageKeysListener[] = [];
   let timers = 0;
   const context = vm.createContext({
     Date, performance: { now: time.now },
     requestAnimationFrame: time.requestAnimationFrame, cancelAnimationFrame: time.cancelAnimationFrame,
     setTimeout: () => { timers++; return 0; }, clearTimeout: () => {},
-    addEventListener: (type, fn, capture) => listeners.push({ type, fn, capture: !!capture }),
+    addEventListener: (type: string, fn: (e: object) => void, capture?: boolean) => listeners.push({ type, fn, capture: !!capture }),
   });
   vm.runInContext(source, context, { filename: "card-logic.js" });
   Object.assign(context, globals);
-  const get = name => vm.runInContext(name, context);
+  const get: (name: string) => any = name => vm.runInContext(name, context);
   return {
     time, context, listeners, timers: () => timers,
     resolve: get("cardShortcut"),
@@ -59,20 +59,20 @@ async function logic(globals = {}) {
 // a tiny tree: contains walks parents, closest finds the nearest editor, or the
 // nearest CodeMirror root when asked for .cm-editor. animate records the
 // animation API calls the bounce makes
-function node(parent, opts = {}) {
+function node(parent: ResponsePageKeysNode | null, opts: { editor?: boolean; cm?: boolean } = {}): ResponsePageKeysNode {
   return {
     parent, editor: !!opts.editor, cm: !!opts.cm, isConnected: true, animations: [],
-    animate(frames, options) {
+    animate(frames: ResponsePageKeysRun["frames"], options: ResponsePageKeysRun["options"]) {
       const run = { frames, options, cancelled: false, cancel() { run.cancelled = true; } };
       this.animations.push(run);
       return run;
     },
-    contains(other) {
+    contains(other: ResponsePageKeysNode | null) {
       for (let at = other; at; at = at.parent) if (at === this) return true;
       return false;
     },
-    closest(selector) {
-      for (let at = this; at; at = at.parent)
+    closest(selector: string) {
+      for (let at: ResponsePageKeysNode | null = this; at; at = at.parent)
         if (selector === ".cm-editor" ? at.cm : (at.editor || at.cm)) return at;
       return null;
     },
@@ -80,14 +80,14 @@ function node(parent, opts = {}) {
 }
 
 function world({ clientHeight = 400, scrollHeight = 2000, scrollTop = 1000, composer = "cm" } = {}) {
-  const doc = { visibilityState: "visible" };
+  const doc = { visibilityState: "visible" } as ResponsePageKeysDoc;
   doc.documentElement = node(null);
   doc.body = node(doc.documentElement);
   doc.activeElement = doc.body;
-  const makeCard = () => {
+  const makeCard = (): ResponsePageKeysCard => {
     const box = node(doc.body);
     const title = node(box, { editor: true });
-    const replyview = Object.assign(node(box), { clientHeight, scrollHeight, ownerDocument: doc, writes: [] });
+    const replyview = Object.assign(node(box), { clientHeight, scrollHeight, ownerDocument: doc, writes: [] as number[] }) as ResponsePageKeysScroller;
     let top = scrollTop;
     Object.defineProperty(replyview, "scrollTop", {
       get: () => top,
@@ -100,7 +100,7 @@ function world({ clientHeight = 400, scrollHeight = 2000, scrollTop = 1000, comp
     const pendwrap = node(box);
     const pendRow = node(pendwrap);
     const compose = node(box);
-    let ta, content;
+    let ta: ResponsePageKeysNode, content: ResponsePageKeysNode;
     if (composer === "cm") {
       // the editor stands in for the textarea, which is moved inside it
       const cm = node(compose, { cm: true });
@@ -120,8 +120,8 @@ function world({ clientHeight = 400, scrollHeight = 2000, scrollTop = 1000, comp
   return { doc, a, b, mdnav, search, state, find };
 }
 
-function chord(target, over = {}) {
-  const e = {
+function chord(target: ResponsePageKeysNode | null, over = {}) {
+  const e: ResponsePageKeysChord = {
     key: "S", target, ctrlKey: true, shiftKey: false, metaKey: false, altKey: false,
     isComposing: false, repeat: false, defaultPrevented: false, ...over,
     preventDefault() { e.defaultPrevented = true; },
@@ -131,36 +131,36 @@ function chord(target, over = {}) {
 
 // the shared stop listeners installed as a page installs them, and keys sent
 // the way a browser sends them: window capture first, then the page's own
-function keyboard(l, doc, actions, target) {
+function keyboard(l: Awaited<ReturnType<typeof logic>>, doc: ResponsePageKeysDoc, actions: object, target: ResponsePageKeysNode) {
   doc.addEventListener = (type, fn) => l.listeners.push({ type: "document:" + type, fn });
   l.context.document = doc;
   vm.runInContext("listenResponseScroll()", l.context);
-  const fire = (type, e = {}) => { for (const x of l.listeners) if (x.type === type) x.fn(e); };
+  const fire = (type: string, e = {}) => { for (const x of l.listeners) if (x.type === type) x.fn(e); };
   const press = (over = {}, at = target) => {
     const e = chord(at, over);
     fire("keydown", e);
     l.dispatch(e, actions);
     return e;
   };
-  const release = key => fire("keyup", { key, ctrlKey: key !== "Control", shiftKey: false });
+  const release: (key: string) => void = key => fire("keyup", { key, ctrlKey: key !== "Control", shiftKey: false });
   return { fire, press, release };
 }
 
-async function setup(opts, globals) {
+async function setup(opts?: Parameters<typeof world>[0], globals?: ResponsePageKeysGlobals) {
   const l = await logic(globals);
   const w = world(opts);
   // every page keeps its cards' parts in els, as the page() worlds below do
   l.context.els = { c1: w.a.el, c2: w.b.el };
   w.doc.activeElement = w.a.parts.content;
-  const actions = { responseScroll: e => l.responseScrollKey(e, w.find) };
+  const actions: { responseScroll(e: ResponsePageKeysChord): unknown } = { responseScroll: e => l.responseScrollKey(e, w.find) };
   return { ...l, ...w, view: w.a.el.replyview, ...keyboard(l, w.doc, actions, w.a.parts.content) };
 }
 
-const near = (actual, expected, label) =>
+const near = (actual: number, expected: number, label?: string) =>
   assert.ok(Math.abs(actual - expected) < 1e-6, `${label || ""} ${actual} is not ${expected}`);
 
 // frames of 20ms until the motion has ended (the ease after letting go), and how many it took
-function easeOut(f, most = 100) {
+function easeOut(f: { time: ReturnType<typeof clock> }, most = 100) {
   let frames = 0;
   while (f.time.pending() && frames < most) { f.time.run(1); frames++; }
   assert.equal(f.time.pending(), 0, "the motion never ended");
@@ -169,7 +169,7 @@ function easeOut(f, most = 100) {
 
 // Letting go at speed carries the response on by about that speed times 0.1s
 // (a little less, as the motion is over once it is under 10px/s)
-const assertEased = (glide, speed, label = "") =>
+const assertEased = (glide: number, speed: number, label = "") =>
   assert.ok(glide > speed * 0.1 * 0.9 && glide <= speed * 0.1 + 1e-9, `${label} eased ${glide}px from ${speed}px/s`);
 
 test("control+s with either case is the response scroll chord and nothing looser is", async () => {
@@ -272,7 +272,7 @@ test("letting go eases the speed off without a jolt, never backwards, to a stop 
   const letGo = f.view.scrollTop;
   near(letGo, f.held(3780));
   f.release("S");
-  const steps = [];
+  const steps: number[] = [];
   let last = letGo;
   while (f.time.pending() && steps.length < 100) {
     f.time.run(1);
@@ -288,7 +288,7 @@ test("letting go eases the speed off without a jolt, never backwards, to a stop 
 });
 
 test("adding shift stops the motion at once, letting go of control eases it off, and both forget the tap", async () => {
-  const stops = {
+  const stops: Record<string, { stop: (f: Awaited<ReturnType<typeof setup>>) => unknown; eases: boolean }> = {
     Control: { stop: f => f.release("Control"), eases: true },
     Shift: { stop: f => f.fire("keydown", chord(null, { key: "Shift", shiftKey: true })), eases: false },
   };
@@ -422,8 +422,8 @@ test("a stalled frame moves at most one clamped step", async () => {
 // a response laid out on the page (an element: nodeType 1) has its content moved
 // by the compositor between frames; the worlds above are not elements, as an
 // agent's page in its frame is not, and move by their frames alone
-const glides = f => [f.a.el.answwrap, f.a.el.reply].map(part => part.animations.filter(run => !run.cancelled));
-const glideAt = (run, i) => parseFloat(run.frames[i].translate.split(" ")[1]);
+const glides: (f: Awaited<ReturnType<typeof setup>>) => ResponsePageKeysRun[][] = f => [f.a.el.answwrap, f.a.el.reply].map(part => part.animations.filter(run => !run.cancelled));
+const glideAt = (run: ResponsePageKeysRun, i: number) => parseFloat(run.frames[i].translate.split(" ")[1]);
 
 test("the compositor is handed the curve ahead from the press and from each frame, from nothing", async () => {
   const f = await setup({ scrollHeight: 100000, scrollTop: 0 });
@@ -495,7 +495,7 @@ test("a motion that ends or is let go between frames goes on from where the glid
   const ease = glides(g)[1];
   assert.equal(ease.length, 1);
   assert.equal(ease[0].startTime, 140);
-  const steps = [];
+  const steps: number[] = [];
   let last = letGo;
   while (g.time.pending() && steps.length < 100){
     g.time.run(1);
@@ -537,24 +537,24 @@ test("the motion stops at either end and still takes the chord there", async () 
 });
 
 // ---- the edge bounce ------------------------------------------------------------
-const REDUCED = { matchMedia: query => ({ matches: query === "(prefers-reduced-motion: reduce)" }) };
+const REDUCED: ResponsePageKeysGlobals = { matchMedia: query => ({ matches: query === "(prefers-reduced-motion: reduce)" }) };
 
 // the content's parts (the answered box and the answer) each took exactly the
 // bounces listed, by their outward translate, and nothing wrote the scroll
-function bounces(f) {
+function bounces(f: { a: ResponsePageKeysCard }) {
   const parts = [f.a.el.answwrap, f.a.el.reply];
   const outs = parts.map(part => part.animations.map(run => run.frames[1].translate));
   assert.deepEqual(outs[0], outs[1], "the answered box and the answer moved apart");
   return outs[1];
 }
 
-function assertBounceShape(run) {
+function assertBounceShape(run: ResponsePageKeysRun) {
   assert.equal(run.options.duration, 250);
   assert.equal(run.frames.length, 3, "one out and back, no overshoot");
   assert.equal(run.frames[0].translate, "0 0");
   assert.equal(run.frames[2].translate, "0 0");
   assert.equal(run.frames[1].offset, 0.4);
-  for (const frame of run.frames.slice(0, 2)) assert.match(frame.easing, /^cubic-bezier\(/);
+  for (const frame of run.frames.slice(0, 2)) assert.match(frame.easing!, /^cubic-bezier\(/);
 }
 
 test("a press with nothing to scroll that way bounces once along the pressed direction", async () => {
@@ -573,7 +573,7 @@ test("a press with nothing to scroll that way bounces once along the pressed dir
     assert.equal(e.defaultPrevented, true, name);
     assert.equal(f.time.pending(), 0, `${name}: a motion started`);
     assert.deepEqual(bounces(f), out, name);
-    assertBounceShape(f.a.el.reply.animations.at(-1));
+    assertBounceShape(f.a.el.reply.animations.at(-1)!);
     // a first bounce is replaced by a second rather than left to stack
     if (out.length > 1) assert.equal(f.a.el.reply.animations[0].cancelled, true, name);
     f.time.run(10);
@@ -695,7 +695,7 @@ test("another key or a changed modifier during the hold stops it without taking 
 // and the caret's field keeps focus
 test("the composer being typed in, in either shape, the card's own title, the response and the page itself all take the chord", async () => {
   for (const composer of ["cm", "textarea"]) {
-    for (const where of ["content", "ta", "title", "reply", "body"]) {
+    for (const where of ["content", "ta", "title", "reply", "body"] as const) {
       const f = await setup({ composer });
       const target = where === "body" ? f.doc.body : f.a.parts[where];
       f.doc.activeElement = target;
@@ -728,7 +728,7 @@ test("other fields, the sent and answered boxes and other cards keep the chord",
 });
 
 test("the motion stops when the card, its render, project, focus, page or overlay changes", async () => {
-  const changes = {
+  const changes: Record<string, (f: Awaited<ReturnType<typeof setup>>) => void> = {
     card: f => { f.state.id = "c2"; },
     render: f => { f.state.el = { ...f.a.el }; },
     project: f => { f.state.owner = "p2"; },
@@ -775,7 +775,7 @@ test("a second press on a different card is its own down, not an up on either", 
 });
 
 // the page's own guard and action table, run as written against the helper
-async function page(name, extra) {
+async function page(name: string, extra: (calls: unknown[][]) => ResponsePageKeysGlobals) {
   const text = await readFile(path.join(ROOT, name), "utf8");
   const fn = name === "index.html" ? "boardResponseCard" : "phoneResponseCard";
   const table = name === "index.html" ? "boardShortcutActions" : "phoneShortcutActions";
@@ -785,10 +785,10 @@ async function page(name, extra) {
   assert.ok(start >= 0 && at > start && end > at);
   assert.ok(text.includes("listenResponseScroll();"), `${name} installs the stop listeners`);
   const w = world();
-  const open = new Set();
+  const open = new Set<string>();
   w.doc.body.classList = { contains: value => open.has(value) };
   w.doc.activeElement = w.a.parts.content;
-  const calls = [];
+  const calls: unknown[][] = [];
   const l = await logic({
     document: w.doc, els: { c1: w.a.el, c2: w.b.el }, selectedId: "c1", activeOwner: "p1",
     histStep: (id, dir) => calls.push(["history", id, dir]),
@@ -924,12 +924,12 @@ const SECTIONS = [
   { code: "BracketRight", key: "]", shifted: "}", section: "docked" },
   { code: "Backslash", key: "\\", shifted: "|", section: "deferred" },
 ];
-const sectionChord = ({ code, shifted }, over = {}) => ({ key: shifted, code, ctrlKey: true, shiftKey: true, ...over });
-const sectionAlone = ({ code, key }, over = {}) => ({ key, code, ctrlKey: false, ...over });
+const sectionChord = ({ code, shifted }: { code: string; shifted: string }, over = {}) => ({ key: shifted, code, ctrlKey: true, shiftKey: true, ...over });
+const sectionAlone = ({ code, key }: { code: string; key: string }, over = {}) => ({ key, code, ctrlKey: false, ...over });
 
 // hops records the shared hop to the next doing card (selectNextCard)
-async function sectionPage(name) {
-  const moves = [], requests = [], hops = [];
+async function sectionPage(name: string) {
+  const moves: ResponsePageKeysMove[] = [], requests: [string, string | undefined][] = [], hops: string[] = [];
   const f = await page(name, calls => ({
     FOCUS: true, boardKeysLive: () => true, miniFocused: false, p3Zoom: null,
     lastState: { boxes: [{ id: "c1", bucket: "meta" }, { id: "c2", bucket: "meta" }] },
@@ -948,7 +948,7 @@ async function sectionPage(name) {
 }
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
 // the cross faded, the way the page paints a card already done
-const fadedCross = () => ({ getAttribute: name => (name === "aria-disabled" ? "true" : null) });
+const fadedCross: () => { getAttribute(name: string): string | null } = () => ({ getAttribute: name => (name === "aria-disabled" ? "true" : null) });
 
 for (const name of ["index.html", "m.html"]) {
   test(`${name} control+shift with [, ] and \\ moves the selected card from its composer, its title, the response and the page`, async () => {
@@ -963,7 +963,7 @@ for (const name of ["index.html", "m.html"]) {
         const e = f.press(sectionChord(keys, cancelled), target);
         assert.equal(e.defaultPrevented, true, `${where} ${keys.code}`);
         assert.equal(f.moves.length, before + 1, `${where} ${keys.code} moved nothing`);
-        const move = f.moves.at(-1);
+        const move = f.moves.at(-1)!;
         assert.deepEqual([move.id, move.section], ["c1", keys.section], `${where} ${keys.code}`);
         assert.equal(move.el, f.a.el, "the move was not handed the selected card's own chips");
       }
@@ -992,7 +992,7 @@ for (const name of ["index.html", "m.html"]) {
         assert.equal(f.press(sectionAlone(keys), target).defaultPrevented, false, `${where} ${keys.key}`);
       }
     }
-    assert.deepEqual(f.moves, [], "a key alone moved the card while typing");
+    assert.deepEqual<ResponsePageKeysMove[]>(f.moves, [], "a key alone moved the card while typing");
     for (const target of [f.doc.body, f.a.parts.reply]) {
       for (const keys of SECTIONS) {
         assert.equal(f.press(sectionAlone(keys), target).defaultPrevented, true, keys.key);
@@ -1089,7 +1089,7 @@ test("index.html the small card's section keys move its own card and stop there"
   const end = text.indexOf("\n}", fnAt) + 2;
   assert.ok(start >= 0 && fnAt > start && end > fnAt);
   const w = world();
-  const moves = [], requests = [];
+  const moves: ResponsePageKeysMove[] = [], requests: [string, string | undefined][] = [];
   // the small card names its title el.title
   const small = { ...w.a.el, title: w.a.parts.title };
   const l = await logic({
@@ -1101,7 +1101,7 @@ test("index.html the small card's section keys move its own card and stop there"
   });
   vm.runInContext(text.slice(start, end), l.context);
   const actions = vm.runInContext("miniShortcutActions", l.context);
-  const send = (over, target) => {
+  const send = (over: object, target: ResponsePageKeysNode) => {
     const e = chord(target, over);
     e.stopped = false;
     e.stopPropagation = () => { e.stopped = true; };
@@ -1140,12 +1140,12 @@ async function drawerKeys() {
     Object.assign(node(f.doc.body), { ownerDocument: f.doc, clientHeight: 300,
       scrollHeight: 1500, scrollTop: 600, children: [node(f.doc.body)] })]));
   const state = { view: "todo" };
-  f.doc.querySelector = selector => panes[/data-view="([^"]+)"/.exec(selector)?.[1]] || null;
+  f.doc.querySelector = selector => panes[/data-view="([^"]+)"/.exec(selector)?.[1] as string] || null;
   f.doc.activeElement = f.doc.body;
   // the drawer's face (boxface when it is out for the magic box) and the box
-  const face = new Set(), PB = { id: null, view: { body: null } };
+  const face = new Set<string>(), PB: { id: string | null; view: { body: ResponsePageKeysScroller | null } } = { id: null, view: { body: null } };
   Object.assign(f.context, { homeOpen: false, curView: () => state.view,
-    drawerOpen: () => f.open.has("listout"), tickets: { classList: { contains: v => face.has(v) } }, PB });
+    drawerOpen: () => f.open.has("listout"), tickets: { classList: { contains: v => face.has(v) } satisfies Pick<DOMTokenList, "contains"> }, PB });
   vm.runInContext(text.slice(text.indexOf("function drawerPane(){"), text.indexOf("// Tab walks the menu")), f.context);
   const menu = vm.runInContext("menuShortcutActions", f.context);
   const card = vm.runInContext("phoneShortcutActions", f.context);
@@ -1225,7 +1225,7 @@ test("PWA drawer motion stops when its section, project, focus, visibility or dr
     close: f => f.open.clear(),
     drag: f => f.open.add("menudrag"),
     home: f => { f.context.homeOpen = true; },
-  })) {
+  } satisfies Record<string, (f: Awaited<ReturnType<typeof drawerKeys>>) => unknown>)) {
     const f = await drawerKeys();
     f.press(); f.time.run(1);
     leave(f); f.time.run(5);
@@ -1261,8 +1261,8 @@ test("a short PWA ticket list keeps the shared edge feedback and leaves the card
 
 // the words in a magic box: its body is the scroller and its parts are what
 // bounces. Both pages hand it to the same motion as a stand-in for a card.
-function boxBody(doc, { clientHeight = 300, scrollHeight = 1500, scrollTop = 200 } = {}) {
-  const body = Object.assign(node(doc.body), { ownerDocument: doc, clientHeight, scrollHeight, writes: [] });
+function boxBody(doc: ResponsePageKeysDoc, { clientHeight = 300, scrollHeight = 1500, scrollTop = 200 } = {}) {
+  const body = Object.assign(node(doc.body), { ownerDocument: doc, clientHeight, scrollHeight, writes: [] as number[] }) as ResponsePageKeysScroller;
   let top = scrollTop;
   Object.defineProperty(body, "scrollTop", { get: () => top, set: v => { top = v; body.writes.push(v); } });
   body.children = [node(body)];
@@ -1297,7 +1297,7 @@ test("PWA drawer motion on the box stops when the drawer takes the list's face o
     list: f => f.face.delete("boxface"),
     gone: f => { f.PB.id = null; },
     close: f => f.open.clear(),
-  })) {
+  } satisfies Record<string, (f: Awaited<ReturnType<typeof drawerKeys>>) => unknown>)) {
     const f = await drawerKeys();
     f.face.add("boxface");
     f.PB.id = "c1";
@@ -1325,9 +1325,9 @@ test("PWA drawer box with nothing to scroll bounces its content and leaves the c
 // the desktop board: the magic box is held once clicked into, and then it, not
 // the card's answer, takes the chord
 async function boxPage() {
-  const box = { classList: new Set(["on", "held"]), isConnected: true };
+  const box: ResponsePageKeysBox = { classList: new Set(["on", "held"]), isConnected: true };
   box.classList.contains = v => box.classList.has(v);
-  const MB = { el: box, id: "c1", body: null, view: { pageScroller: () => null } };
+  const MB: ResponsePageKeysMagicBox = { el: box, id: "c1", body: null, view: { pageScroller: () => null } };
   const f = await page("index.html", calls => ({
     FOCUS: true, boardKeysLive: () => true, miniFocused: false, p3Zoom: null,
     nav: dir => calls.push(["nav", dir]), MB,
@@ -1335,7 +1335,7 @@ async function boxPage() {
   MB.body = boxBody(f.doc);
   // a click into the box leaves the page itself focused, not the card's composer
   f.doc.activeElement = f.doc.body;
-  return { ...f, MB, box, words: MB.body, press: (over = {}, at = f.doc.body) => f.press(over, at) };
+  return { ...f, MB, box, words: MB.body!, press: (over = {}, at = f.doc.body) => f.press(over, at) };
 }
 
 test("desktop control+s scrolls the held magic box, and gives the answer back when it is not held", async () => {

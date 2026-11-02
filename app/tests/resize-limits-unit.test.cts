@@ -16,17 +16,17 @@
 //     and has no ceiling.
 //   - only the pulled axes are held to the limits, so a saved size outside
 //     them does not jump on the other axis.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.join(__dirname, "..");
 const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PAGE = fs.readFileSync(path.join(ROOT, "page.html"), "utf8");
 const noop = () => {};
-const sandbox = {
+const sandbox: any = {
   document: { createElement: () => ({ style: {}, classList: {} }), getElementById: () => null,
     querySelector: () => null, querySelectorAll: () => [], addEventListener: noop, body: {} },
   setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
@@ -37,30 +37,30 @@ sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8") +
   "\nthis.RESIZE_LIMITS = RESIZE_LIMITS;", sandbox);
-const { clampResize, RESIZE_LIMITS } = sandbox;
+const { clampResize, RESIZE_LIMITS }: ResizeLimitsLogic = sandbox;
 
 // the board's GRID and onStar, as index.html writes them: the lines that start
 // with them, so a GRID inside a function further up is not taken for it
-function line(source, start){
+function line(source: string, start: string){
   const at = source.indexOf("\n" + start);
   assert.ok(at >= 0, "found: " + start);
   return source.slice(at + 1, source.indexOf("\n", at + 1));
 }
-function snapOf(source){
+function snapOf(source: string){
   return vm.runInNewContext(line(source, "const GRID = ") + "\n" + line(source, "const onStar = ") +
     "\n({ GRID, onStar })");
 }
 const { GRID: G, onStar } = snapOf(HTML);
 const PITCH = 1440 * 0.008;   // the star pitch of the drawing, the old step
-const cells = v => Math.round(v / G * 1000) / 1000;
+const cells: (v: number) => number = v => Math.round(v / G * 1000) / 1000;
 // a box as beginSize records it, from its edges in cells
-function box(leftCells, topCells, wCells, hCells){
+function box(leftCells: number, topCells: number, wCells: number, hCells: number){
   return { left: leftCells * G, top: topCells * G, w: wCells * G, h: hCells * G,
     right: (leftCells + wCells) * G, bottom: (topCells + hCells) * G };
 }
-const run = (s, dir, dx, dy, id) => {
+const run = (s: ResizeLimitsBox, dir: string, dx: number, dy: number, id: string) => {
   const out = clampResize(s, dir, dx, dy, G, RESIZE_LIMITS[id]);
-  const res = { w: cells(out.w), h: cells(out.h) };
+  const res: ResizeLimitsOut = { w: cells(out.w), h: cells(out.h) };
   if (out.left != null) res.left = cells(out.left);
   if (out.top != null) res.top = cells(out.top);
   return res;
@@ -84,15 +84,15 @@ test("a pull of one step moves an edge by 5.76", () => {
   const tall = clampResize(card, "s", 0, G, G, RESIZE_LIMITS.main);
   assert.ok(Math.abs(tall.h - card.h - 5.76) < 1e-9, "south by one step: " + (tall.h - card.h));
   const west = clampResize(card, "w", -G, 0, G, RESIZE_LIMITS.main);
-  assert.ok(Math.abs(card.left - west.left - 5.76) < 1e-9, "west by one step: " + (card.left - west.left));
-  assert.ok(Math.abs(west.left + west.w - card.right) < 1e-9, "the right edge stays pinned");
+  assert.ok(Math.abs(card.left - west.left! - 5.76) < 1e-9, "west by one step: " + (card.left - west.left!));
+  assert.ok(Math.abs(west.left! + west.w - card.right) < 1e-9, "the right edge stays pinned");
   // under half a step snaps back, over half a step takes the next one
   assert.deepEqual(run(card, "e", 0.45 * G, 0, "main"), { w: 92, h: 126 });
   assert.deepEqual(run(card, "e", 0.55 * G, 0, "main"), { w: 93, h: 126 });
 });
 
 test("the star lines are every old line and one halfway between each two", () => {
-  const oldStar = v => Math.round((v - PITCH / 2) / PITCH) * PITCH + PITCH / 2;
+  const oldStar: (v: number) => number = v => Math.round((v - PITCH / 2) / PITCH) * PITCH + PITCH / 2;
   for (let n = 0; n < 125; n++){
     // a place the old board saved, computed the way it computed it
     const old = oldStar(n * PITCH + PITCH / 2 + 0.3);
@@ -106,7 +106,7 @@ test("the star lines are every old line and one halfway between each two", () =>
 
 test("the four boxes each have a smallest and largest width and height", () => {
   assert.deepEqual(Object.keys(RESIZE_LIMITS).sort(), ["clockbox", "magic1", "main", "tickets"]);
-  const regions = /const REGION_SEL = "([^"]+)"/.exec(HTML)[1];
+  const regions = /const REGION_SEL = "([^"]+)"/.exec(HTML)![1];
   for (const [id, lim] of Object.entries(RESIZE_LIMITS)){
     assert.ok(regions.includes(id === "main" ? "main" : "#" + id), id + " is a board region");
     for (const k of ["minW", "maxW", "minH", "maxH"])
@@ -118,7 +118,7 @@ test("the four boxes each have a smallest and largest width and height", () => {
 });
 
 test("the limits are the sizes they were on the old grid", () => {
-  const OLD = {
+  const OLD: Record<string, ResizeLimitsLimit> = {
     main:     { minW: 30, maxW: 70, minH: 40, maxH: 76 },
     tickets:  { minW: 22, maxW: 46, minH: 16, maxH: 63 },
     magic1:   { minW: 16, maxW: 40, minH: 8,  maxH: 24 },
@@ -217,7 +217,7 @@ test("the resize handler goes through the clamp and loading a layout does not", 
 });
 
 test("today's default sizes sit inside the limits", () => {
-  const frac = name => Number(new RegExp("--" + name + ":(?:calc\\(var\\(--cw\\)\\*)?([0-9.]+)").exec(HTML)[1]);
+  const frac: (name: string) => number = name => Number(new RegExp("--" + name + ":(?:calc\\(var\\(--cw\\)\\*)?([0-9.]+)").exec(HTML)![1]);
   const defaults = {
     main: [frac("frame-w") * 1440, frac("frame-h") * 900],
     tickets: [frac("tik-w") * 1440, frac("tik-h") * 900],

@@ -1,5 +1,5 @@
 {
-  "about": "One table of typed titles read by both sides of the Omni entry rule: card-logic.js omniEntry (tests/omni-card-motion.test.cjs) and server.py _omni_entry (tests/test_omni_entry.py), so the page and the board are held to the same answers. <U+XXXX> stands for that character and <pad:N> for N spaces; both tests decode them the same way.",
+  "about": "One table of typed titles read by both sides of the Omni entry rule: card-logic.js omniEntry (tests/omni-card-motion.test.cts) and server.py _omni_entry (tests/test_omni_entry.py), so the page and the board are held to the same answers. <U+XXXX> stands for that character and <pad:N> for N spaces; both tests decode them the same way.",
   "accept": [
     "omni", "Omni", "OMNI", "  omni  ", "omni omni",
     "omni card", "card omni", "Omni Card", "omni card card", "CARD omni",

@@ -20,7 +20,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openPage, heldTaps } from "./fixture.mts";
 
-const parkCalls = board => board.asked("/park").map(e => e.params.v);
+const parkCalls: (board: SnoozeFixtureBoard) => string[] = board => board.asked("/park").map(e => e.params.v);
 
 test("destination keys hold their latest value while an earlier park request travels", async () => {
   const { clock, board, ctx, page } = await openPage();
@@ -35,7 +35,7 @@ test("destination keys hold their latest value while an earlier park request tra
   ctx.setCardDestination("1", "doing");
   assert.equal(page.parked("1"), false, "N did not restore Doing on screen at once");
   await clock.advance(4900);
-  assert.equal(board.box("1").parked, false, "the board kept the earlier Deferred value");
+  assert.equal(board.box("1")!.parked, false, "the board kept the earlier Deferred value");
   assert.deepEqual(parkCalls(board), ["1", "0"], "the two destinations were not ordered");
 });
 
@@ -49,14 +49,14 @@ test("the first snooze is on screen at once, with the request 2.5 seconds out", 
   assert.ok(page.parked("1"), "the card is snoozed on screen in the same turn as the tap");
   assert.ok(page.waiting("1"), "and says the board has not answered yet");
   assert.deepEqual(page.list, ["2"], "and has left the doing list at once");
-  assert.equal(board.box("1").parked, false, "the board has not been told yet, and nothing pretends it has");
+  assert.equal(board.box("1")!.parked, false, "the board has not been told yet, and nothing pretends it has");
 
   await clock.advance(2499);
   assert.ok(page.parked("1"), "still snoozed while the request travels");
-  assert.equal(board.box("1").parked, false);
+  assert.equal(board.box("1")!.parked, false);
 
   await clock.advance(1);
-  assert.equal(board.box("1").parked, true, "the board has it at 2500ms");
+  assert.equal(board.box("1")!.parked, true, "the board has it at 2500ms");
   assert.ok(page.parked("1"));
   assert.equal(page.waiting("1"), false, "and the card stops saying it is unconfirmed");
   assert.deepEqual(parkCalls(board), ["1"]);
@@ -79,14 +79,14 @@ test("a second tap during that delay unsnoozes at once and the board ends unsnoo
   assert.deepEqual(page.list, ["2", "1"], "and the card is back in the doing list");
 
   await clock.advance(2000);   // the first request lands: the board parks the card
-  assert.equal(board.box("1").parked, true);
+  assert.equal(board.box("1")!.parked, true);
   assert.equal(page.parked("1"), false, "what the board is doing about an undone tap is not what the card shows");
 
   await page.pollNow();        // a reading that carries the board's parked card
   assert.equal(page.parked("1"), false, "and a reading of it does not put the snooze back");
 
   await clock.advance(2500);   // the second value goes out when the first answers
-  assert.equal(board.box("1").parked, false, "the board ends where the last tap asked");
+  assert.equal(board.box("1")!.parked, false, "the board ends where the last tap asked");
   assert.equal(page.parked("1"), false);
   assert.deepEqual(parkCalls(board), ["1", "0"], "both values were sent, one at a time");
   assert.equal(heldTaps(ctx).length, 0);
@@ -107,7 +107,7 @@ test("three rapid taps end snoozed, on screen and on the board", async () => {
   assert.deepEqual(page.list, ["2"]);
 
   await clock.advance(5000);
-  assert.equal(board.box("1").parked, true, "the board ends where the last tap asked");
+  assert.equal(board.box("1")!.parked, true, "the board ends where the last tap asked");
   assert.ok(page.parked("1"));
   assert.deepEqual(parkCalls(board), ["1"],
     "one request carried the value the taps settled on; none were sent and undone");
@@ -124,7 +124,7 @@ test("a reading asked for before the board answered may not repaint the card", a
   await clock.advance(100);
   page.tap("1");               // tapped at 100, so the snooze reaches the board at 2600
   await clock.advance(2500);
-  assert.equal(board.box("1").parked, true, "the snooze reached the board 2500ms after the tap");
+  assert.equal(board.box("1")!.parked, true, "the snooze reached the board 2500ms after the tap");
   assert.ok(page.parked("1"));
 
   await clock.advance(400);    // 3000: the older reading lands, after the answer it predates
@@ -144,7 +144,7 @@ test("a snooze the board had and something newer undid follows the board, not th
   page.tap("1");
   await clock.advance(5);
   assert.ok(page.parked("1"));
-  assert.equal(board.box("1").parked, true);
+  assert.equal(board.box("1")!.parked, true);
   assert.equal(heldTaps(ctx).length, 1, "still held, since no reading has carried it back");
 
   board.send("1", "one more thing");   // a message opens the card again on the board
@@ -168,7 +168,7 @@ test("a refused request goes back to the board's word, says so, and the same chi
   assert.deepEqual(page.list, ["2", "1"]);
   assert.match(page.note("1"), /snooze failed \(503\)/);
   assert.match(page.note("1"), /try again/);
-  assert.equal(page.card("1").meta.dataset.flagnote, "1",
+  assert.equal(page.card("1")!.meta.dataset.flagnote, "1",
     "the phone has one note node, and the guard its own pass reads sits on it");
 
   board.send("2", "an unrelated message");   // the next reading is a full one and redraws every card
@@ -177,10 +177,10 @@ test("a refused request goes back to the board's word, says so, and the same chi
 
   page.tap("1");
   assert.equal(page.note("1"), "", "the retry answers the note");
-  assert.equal(page.card("1").meta.dataset.flagnote, undefined, "and takes its guard off the same node");
+  assert.equal(page.card("1")!.meta.dataset.flagnote, undefined, "and takes its guard off the same node");
   assert.ok(page.parked("1"));
   await clock.advance(305);
-  assert.equal(board.box("1").parked, true, "and the same chip carried the same intent through");
+  assert.equal(board.box("1")!.parked, true, "and the same chip carried the same intent through");
   assert.equal(page.note("1"), "");
 });
 
@@ -191,7 +191,7 @@ test("an answer that never came takes nothing back, and a reading that agrees se
 
   page.tap("1");
   await clock.advance(1000);
-  assert.equal(board.box("1").parked, true, "the board had it all along; only the answer was lost");
+  assert.equal(board.box("1")!.parked, true, "the board had it all along; only the answer was lost");
 
   await clock.advance(6999);
   assert.ok(page.parked("1"));
@@ -241,7 +241,7 @@ test("a tap made while a request is out is what goes next, once that one is over
   assert.deepEqual(parkCalls(board), ["1", "0"], "the latest intent is what is sent next");
 
   await clock.advance(5);
-  assert.equal(board.box("1").parked, false);
+  assert.equal(board.box("1")!.parked, false);
   assert.equal(page.parked("1"), false);
   assert.equal(page.note("1"), "", "the latest tap went through, so there is nothing to report");
 });
@@ -260,7 +260,7 @@ test("a snooze the page gave up on cannot undo the unsnooze that replaced it", a
   assert.ok(page.parked("1"));
   await clock.advance(8000);   // the page's own deadline: it stops waiting for an answer
   assert.ok(page.parked("1"), "giving up on an answer takes nothing back");
-  assert.equal(board.box("1").parked, false, "and the board has not been reached yet either");
+  assert.equal(board.box("1")!.parked, false, "and the board has not been reached yet either");
 
   // a fresh reading arrives, and it says unsnoozed, because the snooze is still
   // travelling. The reversal below therefore asks for a value this reading
@@ -272,16 +272,16 @@ test("a snooze the page gave up on cannot undo the unsnooze that replaced it", a
   assert.equal(page.parked("1"), false, "the reversal is immediate, with the first still in flight");
   assert.equal(board.asked("/park").length, 2, "and it is actually sent, not swallowed as unnecessary");
   await clock.advance(500);
-  assert.equal(board.box("1").parked, false, "the unsnooze is in and acknowledged");
+  assert.equal(board.box("1")!.parked, false, "the unsnooze is in and acknowledged");
 
   await clock.advance(4000);   // the abandoned snooze finally arrives, long after
-  const parks = board.asked("/park");
+  const parks = board.asked("/park") as (SnoozeFixtureRequest & { answer: { stale?: string } })[];
   assert.equal(parks.length, 2);
-  assert.ok(parks[0].delivered > parks[1].delivered, "the older request really did arrive last");
+  assert.ok(parks[0].delivered! > parks[1].delivered!, "the older request really did arrive last");
   assert.equal(parks[0].answer.stale, "superseded",
     "and the board refused a place in this page's stream that it had already passed");
-  assert.equal(board.box("1").parked, false, "so the board finishes where the last tap asked");
-  assert.equal(page.note("1"), "", "and nothing is reported: nothing about his last tap failed");
+  assert.equal(board.box("1")!.parked, false, "so the board finishes where the last tap asked");
+  assert.equal(page.note("1"), "", "and nothing is reported: nothing about the last tap failed");
 
   await page.pollNow();
   assert.equal(page.parked("1"), false, "and the reading after it shows the same");
@@ -290,22 +290,22 @@ test("a snooze the page gave up on cannot undo the unsnooze that replaced it", a
 test("one page's place is not erased by another page touching the same card", async () => {
   const { board } = await openPage();
   board.fetchSync("/park?box=1&v=1");   // the card starts snoozed, by a caller that names no order
-  assert.equal(board.box("1").parked, true);
+  assert.equal(board.box("1")!.parked, true);
 
   // page A's newer intent: unsnooze, place 2
   assert.equal(board.fetchSync("/park?box=1&v=0&sid=pagea&seq=2")[1].ok, true);
-  assert.equal(board.box("1").parked, false);
+  assert.equal(board.box("1")!.parked, false);
   // page B's first command in its own stream, also unsnooze: applied, since
   // nothing of B's has been replaced
   assert.equal(board.fetchSync("/park?box=1&v=0&sid=pageb&seq=1")[1].ok, true);
-  assert.equal(board.box("1").parked, false);
+  assert.equal(board.box("1")!.parked, false);
   // page A's abandoned snooze, place 1, arriving last. It is obsolete inside
   // A's own stream, and B having touched the card since does not revive it
   const [status, answer] = board.fetchSync("/park?box=1&v=1&sid=pagea&seq=1");
   assert.equal(status, 200);
   assert.equal(answer.ok, false);
   assert.equal(answer.stale, "superseded");
-  assert.equal(board.box("1").parked, false, "and the card is left unsnoozed");
+  assert.equal(board.box("1")!.parked, false, "and the card is left unsnoozed");
 });
 
 test("a page not yet superseded in its own stream still writes last", async () => {
@@ -313,7 +313,7 @@ test("a page not yet superseded in its own stream still writes last", async () =
   assert.equal(board.fetchSync("/park?box=1&v=0&sid=pagea&seq=2")[1].ok, true);
   const [, answer] = board.fetchSync("/park?box=1&v=1&sid=pageb&seq=1");
   assert.equal(answer.ok, true, "two devices stay last writer wins, exactly as they were");
-  assert.equal(board.box("1").parked, true);
+  assert.equal(board.box("1")!.parked, true);
 });
 
 test("a command that names half an order, or a place that is not a number, is refused", async () => {
@@ -328,7 +328,7 @@ test("a command that names half an order, or a place that is not a number, is re
   assert.deepEqual(board.fetchSync("/park?box=1&v=1&seq=4"), [400, { error: "bad park order" }]);
   assert.deepEqual(board.fetchSync("/park?box=1&v=1&sid=abc&seq=later"), [400, { error: "bad park order" }]);
   assert.equal(board.fetchSync("/park?box=1&v=0")[0], 200, "and a caller that names none is served as before");
-  assert.equal(board.box("1").parked, false);
+  assert.equal(board.box("1")!.parked, false);
 });
 
 // ---- what counts as the board saying yes --------------------------------------
@@ -340,7 +340,7 @@ test("an unreadable answer is not an acknowledgment, and takes nothing back", as
 
   page.tap("1");
   await clock.advance(5);
-  assert.equal(board.box("1").parked, true, "the board did do it");
+  assert.equal(board.box("1")!.parked, true, "the board did do it");
   assert.ok(page.parked("1"), "and nothing is taken back, since it may well have");
   assert.ok(page.waiting("1"), "but an answer that cannot be read is not a yes");
   assert.equal(page.note("1"), "", "and nothing is claimed either way");
@@ -360,7 +360,7 @@ test("an empty answer on an unchanged board ends as not confirmed, never as a sn
   await clock.advance(5);
   assert.ok(page.parked("1"));
   assert.ok(page.waiting("1"), "2xx with an empty object is not an acknowledgment");
-  assert.equal(board.box("1").parked, false);
+  assert.equal(board.box("1")!.parked, false);
 
   for (let i = 0; i < 5; i++){ page.poll(); await clock.advance(2000); }
   assert.ok(page.parked("1"), "and it is not torn down early either");
@@ -385,7 +385,7 @@ test("an explicit no with no reason is a refusal, and the chip asks again at onc
   page.tap("1");
   assert.ok(page.parked("1"), "and the next tap is there immediately");
   await clock.advance(5);
-  assert.equal(board.box("1").parked, true);
+  assert.equal(board.box("1")!.parked, true);
   assert.equal(page.note("1"), "");
 });
 
@@ -398,10 +398,10 @@ test("an older board's plain yes is still a yes", async () => {
   assert.ok(page.parked("1"));
   assert.equal(page.waiting("1"), false, "ok:true is all an older board ever sent, and it is enough");
   assert.equal(page.note("1"), "");
-  assert.equal(board.box("1").parked, true);
+  assert.equal(board.box("1")!.parked, true);
 });
 
-test("an answer naming this page's own newer tap says nothing to him, and the board still rules", async () => {
+test("an answer naming this page's own newer tap says nothing to the reader, and the board still rules", async () => {
   const { clock, board, page } = await openPage();
   board.answers.push({ path: "/park", body: { ok: false, stale: "superseded", parked: true }, apply: false });
 
@@ -425,7 +425,7 @@ test("a tap is immediate while the last answer is still uncertain", async () => 
   await clock.advance(5);
   assert.ok(page.parked("1"));
   assert.ok(page.waiting("1"));
-  assert.equal(board.box("1").parked, true);
+  assert.equal(board.box("1")!.parked, true);
 
   const at = clock.ms;
   page.tap("1");
@@ -433,7 +433,7 @@ test("a tap is immediate while the last answer is still uncertain", async () => 
   assert.equal(page.parked("1"), false, "an uncertain outcome does not hold the chip");
   assert.equal(board.asked("/park").length, 2, "and the reversal is sent, not swallowed");
   await clock.advance(5);
-  assert.equal(board.box("1").parked, false, "and the board follows the latest tap");
+  assert.equal(board.box("1")!.parked, false, "and the board follows the latest tap");
   assert.equal(page.waiting("1"), false, "with a plain yes this time");
   assert.equal(page.note("1"), "");
 });
@@ -456,7 +456,7 @@ test("a reversal after an empty answer is sent, even with a reading agreeing in 
   assert.equal(board.asked("/park").length, 2,
     "and it is sent, though the value it asks for is the one the reading just showed");
   await clock.advance(5);
-  assert.equal(board.box("1").parked, false);
+  assert.equal(board.box("1")!.parked, false);
   assert.equal(page.waiting("1"), false);
   assert.equal(page.note("1"), "");
 });
@@ -483,7 +483,7 @@ test("snoozing the selected Doing card advances while Deferred browsing stays pu
   assert.deepEqual(page.list, ["2", "1"]);
 
   await clock.advance(6000);
-  assert.equal(board.box("1").parked, false);
+  assert.equal(board.box("1")!.parked, false);
   assert.deepEqual(page.list, ["2", "1"], "and the board's answers change nothing that was already right");
   assert.equal(page.selected(), "1");
 });
@@ -494,11 +494,11 @@ test("a message that reaches the board first keeps the card open, and says why",
 
   page.tap("1");
   await clock.advance(500);
-  board.send("1", "one more thing");   // his message arrives while the snooze travels
+  board.send("1", "one more thing");   // the reader's message arrives while the snooze travels
   await clock.advance(2000);
 
-  assert.equal(board.box("1").parked, false, "a card just written to is not buried under a snooze");
-  assert.equal(board.box("1").pending.length, 1, "and the message is still there");
+  assert.equal(board.box("1")!.parked, false, "a card just written to is not buried under a snooze");
+  assert.equal(board.box("1")!.pending.length, 1, "and the message is still there");
   assert.equal(page.parked("1"), false);
   assert.match(page.note("1"), /snooze skipped: a new message arrived/);
 
@@ -515,7 +515,7 @@ test("a message already on the card is no reason to refuse a snooze", async () =
 
   page.tap("2");
   await clock.advance(2505);
-  assert.equal(board.box("2").parked, true, "the basis is the moment of the tap, not the age of the reading");
+  assert.equal(board.box("2")!.parked, true, "the basis is the moment of the tap, not the age of the reading");
 });
 
 test("a card deleted while a snooze travels is simply gone", async () => {
@@ -549,7 +549,7 @@ test("the desktop and its small card get the same immediacy from the same helper
   assert.ok(page.parked("1"), "a poll in the middle of it puts nothing back");
 
   await clock.advance(2500);
-  assert.equal(board.box("1").parked, true);
+  assert.equal(board.box("1")!.parked, true);
   assert.equal(page.waiting("1"), false);
 
   board.delays["/park"] = 0;
@@ -566,7 +566,7 @@ test("the desktop and its small card get the same immediacy from the same helper
 
 test("the desktop note is the card's own note element, and it stays that node", async () => {
   const { clock, board, page } = await openPage("desktop");
-  const el = page.card("1");
+  const el = page.card("1")!;
   // the shape this is about: the note element is a child of a box the card
   // also holds a name for, so writing to the wrong name destroys the other
   assert.equal(el.metaNote.parentNode, el.meta);
@@ -580,12 +580,12 @@ test("the desktop note is the card's own note element, and it stays that node", 
   assert.equal(el.metaNote.dataset.flagnote, "1", "and the guard this page's own pass reads is on it");
   assert.equal(el.meta.dataset.flagnote, undefined, "nothing is written onto the box that holds it");
   assert.equal(el.metaNote.parentNode, el.meta, "and the note element is still inside that box");
-  assert.equal(page.card("1").metaNote, el.metaNote, "the card still holds the node it always held");
+  assert.equal(page.card("1")!.metaNote, el.metaNote, "the card still holds the node it always held");
 
   await page.pollNow();
   assert.match(el.metaNote.textContent, /snooze failed \(503\)/, "a poll leaves the reason where it is");
   assert.equal(el.metaNote.parentNode, el.meta, "and leaves the node attached");
-  assert.equal(page.card("1").metaNote, el.metaNote, "and is still the same node, not a replacement");
+  assert.equal(page.card("1")!.metaNote, el.metaNote, "and is still the same node, not a replacement");
 
   page.tap("1");   // the retry, available at once
   assert.ok(page.parked("1"), "the retry paints immediately");
@@ -593,8 +593,8 @@ test("the desktop note is the card's own note element, and it stays that node", 
   assert.equal(el.metaNote.dataset.flagnote, undefined, "taking its guard off with it");
   assert.equal(el.metaNote.parentNode, el.meta, "with the node still attached to its box");
   await clock.advance(5);
-  assert.equal(board.box("1").parked, true, "and the retry itself goes through");
-  assert.equal(page.card("1").metaNote, el.metaNote);
+  assert.equal(board.box("1")!.parked, true, "and the retry itself goes through");
+  assert.equal(page.card("1")!.metaNote, el.metaNote);
 });
 
 test("a board that names no clock is asked the way it always was", async () => {
@@ -604,8 +604,8 @@ test("a board that names no clock is asked the way it always was", async () => {
 
   page.tap("2");
   await clock.advance(5);
-  const last = board.asked("/park").at(-1);
+  const last = board.asked("/park").at(-1)!;
   assert.equal(last.params.after, undefined, "no basis is sent when no reading has carried the board's clock");
-  assert.equal(board.box("2").parked, true, "and the snooze goes through exactly as before");
+  assert.equal(board.box("2")!.parked, true, "and the snooze goes through exactly as before");
   assert.ok(page.parked("2"));
 });

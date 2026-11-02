@@ -14,34 +14,34 @@
 // up and down treat it as the card's response. The phone page keeps one step
 // and pipes nothing. Run from the pages' own source, no browser: the functions
 // are cut out of index.html as written.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.join(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const HTML = read("index.html");
-function cut(from, to) {
+function cut(from: string, to: string) {
   const a = HTML.indexOf(from), b = HTML.indexOf(to, a);
   assert.ok(a >= 0 && b > a, `${from} ... ${to}`);
   return HTML.slice(a, b);
 }
-const fn = name => cut(`function ${name}(`, "\n}\n") + "\n}\n";
+const fn: (name: string) => string = name => cut(`function ${name}(`, "\n}\n") + "\n}\n";
 const box = () => {
   const scope = vm.createContext({});
   vm.runInContext(read("magic-box.js"), scope);
   return scope.MagicBox;
 };
-const MagicBox = box();
-const close = (a, b, by = 1e-6) => Math.abs(a - b) < by;
+const MagicBox: MagicBoxApi = box();
+const close = (a: number, b: number, by = 1e-6) => Math.abs(a - b) < by;
 
 // ---- where it stands -----------------------------------------------------------
 // the card where a new board puts it, in stage pixels, and the workspace in a
 // window w wide (as the magic box tests have them), with its left edge too
 const CARD = { left: 1440 * 0.32, top: 900 * 0.0576, width: 1440 * 0.36, height: 900 * 0.8512 };
-const fitAt = (w, more = {}) => ({ scale: 1, tx: Math.max(0, (w - 1440) / 2), right: w - 6.5, left: 6.5, clear: 16, ...more });
+const fitAt = (w: number, more = {}) => ({ scale: 1, tx: Math.max(0, (w - 1440) / 2), right: w - 6.5, left: 6.5, clear: 16, ...more });
 
 test("left of the card the box stands as it does on the right, turned over", () => {
   for (const w of [1280, 1440, 1512, 1728, 2200]) {
@@ -75,19 +75,19 @@ test("left of the card the box stands as it does on the right, turned over", () 
 // ---- the response's first lines ---------------------------------------------------
 // a response laid out as rows of words, each row a run of text fragments with its
 // own rectangle, read as the browser's ranges read them
-function laidOut(rows, extra = []) {
-  const texts = [];
+function laidOut(rows: [number, number][][], extra: PipedReplyText[] = []) {
+  const texts: PipedReplyText[] = [];
   rows.forEach(fragments => fragments.forEach(r => texts.push({ data: "words", parentElement: { closest: () => null },
     rects: [{ top: r[0], bottom: r[1], height: r[1] - r[0], width: 50 }] })));
   for (const t of extra) texts.push(t);
   texts.sort((a, b) => (a.rects[0] ? a.rects[0].top : 0) - (b.rects[0] ? b.rects[0].top : 0));
   return { texts, top: rows.length ? rows[0][0][0] : 0 };
 }
-function domFor(context) {
+function domFor(context: PipedReplyPage) {
   context.NodeFilter = { SHOW_TEXT: 4 };
   context.document = {
     createTreeWalker: reply => { let i = -1; return { nextNode: () => reply.texts[++i] || null }; },
-    createRange: () => ({ selectNodeContents(t) { this.t = t; }, getClientRects() { return this.t.rects; } }),
+    createRange: () => ({ selectNodeContents(t) { this.t = t; }, getClientRects() { return this.t!.rects; } }),
   };
   return context;
 }
@@ -113,7 +113,7 @@ test("the foot of the response's first two lines is read off its words as laid o
   const spaced = laidOut([[[100, 123]], [[128, 151]]], [{ data: "\n  ", parentElement: { closest: () => null }, rects: [{ top: 90, bottom: 95, height: 5 }] }]);
   assert.equal(lines.pipeLines(spaced, 2), 151);
   // a code block's copy button is not the response's words
-  const button = { data: "Copy", parentElement: { closest: sel => (sel === "button" ? {} : null) }, rects: [{ top: 60, bottom: 75, height: 15 }] };
+  const button: PipedReplyText = { data: "Copy", parentElement: { closest: sel => (sel === "button" ? {} : null) }, rects: [{ top: 60, bottom: 75, height: 15 }] };
   assert.equal(lines.pipeLines(laidOut([[[100, 123]], [[128, 151]]], [button]), 2), 151);
 });
 
@@ -129,14 +129,14 @@ const FADE = 22, ROWLINE = 25.5, ROWPAD = 7.5;
 function cardAt({ S = 1, top = 52, height = 760, head = 110, answ = 80, count = 12, line = 27.9, glyph = 23,
   first = 252, air = 3.5, bar = 34 } = {}) {
   const m = { scroll: 0, text: "typed words" };
-  const classes = new Set(["sel"]), boxStyle = {};
-  const row = { style: { height: "44px" } };
+  const classes = new Set(["sel"]), boxStyle: Record<string, string> = {};
+  const row = { style: { height: "44px" } } as PipedReplyRow;
   const up = () => classes.has("tallrow");
   const boxH = () => parseFloat(boxStyle["--row-box"]);
   const rendered = () => Math.min(parseFloat(row.style.height) || 44, up() ? boxH() : first);
   const seat = () => (up() ? Math.max(rendered(), boxH()) : rendered());
   const viewTop = top + head, foot = top + height - 22;
-  const scr = v => v * S;
+  const scr: (v: number) => number = v => v * S;
   const reply = { get texts() {
     return Array.from({ length: count }, (_, i) => {
       const at = viewTop + answ + i * line + (line - glyph) / 2 - m.scroll;
@@ -153,7 +153,7 @@ function cardAt({ S = 1, top = 52, height = 760, head = 110, answ = 80, count = 
     scrollTop: { get: () => (scrolled = Math.max(0, Math.min(scrolled, row.scrollHeight - row.clientHeight))), set: v => { scrolled = v; } },
   });
   const view = { get scrollTop() { return m.scroll; }, set scrollTop(v) { m.scroll = v; } };
-  const el = {
+  const el: PipedReplyCardEl = {
     box: { classList: { contains: c => classes.has(c), add: c => classes.add(c), remove: c => classes.delete(c),
       toggle: (c, yes = !classes.has(c)) => (yes ? classes.add(c) : classes.delete(c), yes) },
       style: { setProperty: (k, v) => { boxStyle[k] = v; }, getPropertyValue: k => boxStyle[k] || "" } },
@@ -173,8 +173,8 @@ function cardAt({ S = 1, top = 52, height = 760, head = 110, answ = 80, count = 
 }
 // the steps cut out of the page, on a clock of their own: frame() is one 1/60 s
 // frame of it, running what asked for one
-function stepper(card) {
-  const synced = [], clock = { t: 0 }, asked = new Map();
+function stepper(card: ReturnType<typeof cardAt>) {
+  const synced: number[] = [], clock = { t: 0 }, asked = new Map<number, (t: number) => void>();
   let next = 1;
   const context = vm.createContext(domFor({
     els: { c1: card.el }, shownId: "c1", stageScale: card.S, pipeSync: () => synced.push(1),
@@ -189,7 +189,7 @@ function stepper(card) {
   vm.runInContext(cut("function riseEase(", "\n") + "\n" + ["pipeStep", "pipeOut", "pipeReach", "rowRise", "rowRiseStep", "rowFlat", "rowBox",
     "pipeTall", "pipeLines"].map(fn).join(""), context);
   // the row's tick: set to its words' own height, then the steps
-  const type = words => { card.row.style.height = words + "px"; context.pipeStep("c1"); };
+  const type: (words: number) => void = words => { card.row.style.height = words + "px"; context.pipeStep("c1"); };
   const frame = () => {
     clock.t += 1000 / 60;
     const due = [...asked]; asked.clear();
@@ -212,7 +212,7 @@ test("the row grows to the first step and scrolls there, and its box rises only 
   // over the first step, half way to the second, at the second and past it:
   // held at the first step, scrolling, and nothing out yet
   type(300);
-  const tall = el.rowTall, reach = card.reach;
+  const tall = el.rowTall!, reach = card.reach;
   assert.ok(tall > card.first + 100, `a second step well over the first: ${tall}`);
   assert.ok(reach > tall + 100, `the line under the top bar well over the second step: ${reach} against ${tall}`);
   for (const words of [274, 300, (card.first + tall) / 2 + 2, tall, tall + 100, reach - 1, reach]) {
@@ -224,7 +224,7 @@ test("the row grows to the first step and scrolls there, and its box rises only 
   }
   // that height is where the words' first line, standing up from the row's
   // foot, comes onto the line right under the top bar
-  const firstLine = words => card.rowFoot - words + ROWPAD;
+  const firstLine: (words: number) => number = words => card.rowFoot - words + ROWPAD;
   assert.ok(close(firstLine(reach), card.barFoot + ROWLINE), "at the reach the first line is a line under the bar");
   // reached: out, and the box rises over the magic box's second on its curve
   type(reach + 2);
@@ -233,7 +233,7 @@ test("the row grows to the first step and scrolls there, and its box rises only 
   assert.ok(synced.length > 0, "the card on screen pipes its response");
   assert.equal(card.seat(), card.first, "the box has not jumped");
   const ease = vm.runInContext("riseEase", stepper(cardAt()).context);
-  const seen = [];
+  const seen: number[] = [];
   for (let i = 1; i <= 60; i++) {
     frame();
     seen.push(card.seat());
@@ -284,7 +284,7 @@ test("typing and deleting at either edge never flicks it between piped and not",
     frame(); frame();
   }
   assert.deepEqual(seen, seen.map(() => true), "out at the first line on the line under the top bar, and it stays out");
-  assert.equal(el.rowRise.dir, 1, "its box never turned back");
+  assert.equal(el.rowRise!.dir, 1, "its box never turned back");
   // and at the lower edge, deleting: held at the first step's last line, in a line under it
   for (let i = 0; i < 6; i++) { type(card.first - 4.5); frame(); assert.equal(piped(), true, "a line under the first step's cap still holds it"); }
   type(card.first - ROWLINE - 4.5);
@@ -298,7 +298,7 @@ test("the decision moves nothing it measures: the words keep their height and th
   const card = cardAt();
   const { context, type, frame, el } = stepper(card);
   type(300);
-  const tall = el.rowTall, words = Math.round(card.reach + 40);
+  const tall = el.rowTall!, words = Math.round(card.reach + 40);
   type(words);
   const reads = [], reaches = [];
   for (let i = 0; i < 70; i++) {
@@ -341,18 +341,18 @@ test("deleted back clearly under the first step the box sinks to the words on th
   const card = cardAt();
   const { type, frame, settle, piped, el, pending } = stepper(card);
   type(300); type(2000); settle();
-  const tall = el.rowTall;
+  const tall = el.rowTall!;
   const words = card.first - ROWLINE - 4.5;
   type(words);
   assert.equal(piped(), false);
   assert.equal(card.seat(), tall, "it has not dropped");
-  const seen = [];
+  const seen: number[] = [];
   while (pending()) { frame(); seen.push(card.seat()); }
   assert.ok(seen.length >= 59 && seen.length <= 61, `over the second: ${seen.length} frames`);
   assert.ok(seen.every((v, i) => v <= (i ? seen[i - 1] : tall)), "downward only");
   assert.equal(card.seat(), words, "down to the row's own height");
   assert.equal(card.classes.has("tallrow"), false);
-  assert.ok(Math.abs(seen.at(-2) - words) < 0.5, "and the box comes off at the words' height, with no step at the end");
+  assert.ok(Math.abs(seen.at(-2)! - words) < 0.5, "and the box comes off at the words' height, with no step at the end");
   // sent: the row empties and the box is down in the same breath
   type(300); type(2000); settle();
   card.m.text = "";
@@ -366,9 +366,9 @@ test("deleted back clearly under the first step the box sinks to the words on th
 test("words deleted while it is out take the box down with them, and it goes back in only a whole line under the first step", () => {
   const card = cardAt();
   const { type, frame, settle, piped, el, pending } = stepper(card);
-  const lines = n => n * ROWLINE + 2 * ROWPAD;
+  const lines: (n: number) => number = n => n * ROWLINE + 2 * ROWPAD;
   type(300); type(lines(30)); settle();
-  const tall = el.rowTall;
+  const tall = el.rowTall!;
   assert.ok(piped() && card.seat() === tall, "out, the box at the second step");
   // a run of lines selected and deleted, or cut: down to ten, at once and still out
   type(lines(10));
@@ -391,9 +391,9 @@ test("words deleted while it is out take the box down with them, and it goes bac
     if (!piped()) break;
   }
   for (const s of seen.filter(s => s.out)) assert.equal(s.seat, Math.min(tall, lines(s.n)), `${s.n} lines`);
-  const back = seen.at(-1);
+  const back = seen.at(-1)!;
   assert.ok(back.n === Math.floor((card.first - ROWLINE - 2 * ROWPAD) / ROWLINE), `in at ${back.n} lines, a whole line under the first step`);
-  assert.ok(seen.at(-2).out && lines(seen.at(-2).n) > card.first - ROWLINE, "held out until then");
+  assert.ok(seen.at(-2)!.out && lines(seen.at(-2)!.n) > card.first - ROWLINE, "held out until then");
   // and in, the box sinks the rest of the way to the words on the rise's curve
   const from = card.seat();
   const sink = [];
@@ -407,7 +407,7 @@ test("words deleted while it is out take the box down with them, and it goes bac
   type(lines(4));
   assert.equal(piped(), false);
   assert.equal(card.seat(), lines(10), "the sink starts where the box stood");
-  const down = [];
+  const down: number[] = [];
   while (pending()) { frame(); down.push(card.seat()); }
   assert.ok(down.length >= 59 && down.length <= 61, `over the second: ${down.length} frames`);
   assert.ok(down.every((v, i) => v <= (i ? down[i - 1] : lines(10))), "downward only");
@@ -432,7 +432,7 @@ test("the second step leaves the response's first two lines whole, at every card
             const card = cardAt({ S, height, head, answ, air });
             const { type, settle, el } = stepper(card);
             type(300); type(2000); settle();
-            const tall = el.rowTall;
+            const tall = el.rowTall!;
             const name = JSON.stringify({ S, height, head, answ, air });
             assert.ok(tall >= card.first, name + " never under the first step");
             if (tall > card.first) {
@@ -467,7 +467,7 @@ test("the answer goes to its head at the second step and back where it was when 
   assert.equal(card.m.scroll, 0, "its first two lines in sight");
   settle();
   assert.ok(Math.abs(card.pendTop() - (card.secondFoot + FADE + card.air)) <= 1, "measured as at its head");
-  assert.ok(el.rowTall > card.first);
+  assert.ok(el.rowTall! > card.first);
   type(200);
   assert.equal(card.m.scroll, 340, "cut back, it is read on where it was");
   type(2000);
@@ -480,7 +480,7 @@ test("a card that changes size while piped takes a new second step, and its own 
   const card = cardAt();
   const { context, type, settle, el } = stepper(card);
   type(300); type(2000); settle();
-  const before = el.rowTall, box = card.boxStyle["--row-box"];
+  const before = el.rowTall!, box = card.boxStyle["--row-box"];
   // the window and the layout settings change the card; nothing is typed (words: false)
   context.pipeStep("c1", false);
   assert.equal(el.rowTall, before, "unchanged");
@@ -488,19 +488,19 @@ test("a card that changes size while piped takes a new second step, and its own 
   const taller = cardAt({ height: 860 });
   const t = stepper(taller);
   t.type(300); t.type(2000); t.settle();
-  assert.ok(taller.el.rowTall > before, "a taller card has a taller second step");
+  assert.ok(taller.el.rowTall! > before, "a taller card has a taller second step");
   assert.equal(taller.seat(), taller.el.rowTall, "and its box stands at it");
 });
 
 test("the send square keeps its seat at the second step on a board drawn smaller than its stage", () => {
   // a row 420 tall in its own pixels, on a stage drawn at S: what the page sets
   // the square's margin to, whatever S is, and on the phone (no scale given)
-  const seat = (S, given) => {
+  const seat = (S: number, given: boolean) => {
     const context = vm.createContext({ addEventListener() {}, setTimeout() {}, clearTimeout() {},
       getComputedStyle: () => ({ lineHeight: "25.5px", paddingTop: "7.5px", paddingBottom: "7.5px" }) });
     vm.runInContext(read("card-logic.js"), context, { filename: "card-logic.js" });
     const ta = { scrollHeight: 420, clientHeight: 420, getBoundingClientRect: () => ({ height: 420 * S }) };
-    const square = { offsetHeight: 24, style: {} };
+    const square: { offsetHeight: number; style: Record<string, string> } = { offsetHeight: 24, style: {} };
     if (given) context.seatSquare(ta, square, S); else context.seatSquare(ta, square);
     return parseFloat(square.style.marginBottom);
   };
@@ -543,13 +543,13 @@ test("the brace is a { to a response on the card's right and a } to one on its l
   const most = { height: 684 };
   // the response's first line 34 down from its top, a line of its words 27.9 high, ends 8 short
   const LEAD = 34, APART = 27.9, CLEAR = 8, opts = { round: 14, lead: LEAD, apart: APART, clear: CLEAR };
-  const segs = b => b.segments.map(s => s.map(v => Math.round(v * 100) / 100));
-  const level = g => g[1] === g[3], upright = g => g[0] === g[2];
+  const segs: (b: PipedReplyBrace) => number[][] = b => b.segments.map(s => s.map(v => Math.round(v * 100) / 100));
+  const level: (g: number[]) => boolean = g => g[1] === g[3], upright: (g: number[]) => boolean = g => g[0] === g[2];
   for (const side of ["right", "left"]) {
     const s = side === "left" ? -1 : 1;
     const x = s > 0 ? 973 + 48 : 466 - 48 - 400;
-    const tall = brace.pipeBrace(card, { left: x, top: 90, width: 400, height: 684 }, side, most, opts);
-    const short = brace.pipeBrace(card, { left: x, top: 90, width: 400, height: 300 }, side, most, opts);
+    const tall: PipedReplyBrace = brace.pipeBrace(card, { left: x, top: 90, width: 400, height: 684 }, side, most, opts);
+    const short: PipedReplyBrace = brace.pipeBrace(card, { left: x, top: 90, width: 400, height: 300 }, side, most, opts);
     const edge = s > 0 ? 973 : 466, near = s > 0 ? x : x + 400;
     for (const b of [tall, short]) {
       assert.ok(close(b.spine, (edge + near) / 2), side + ": its spine in the middle of the gap");
@@ -626,8 +626,8 @@ test("the brace is a { to a response on the card's right and a } to one on its l
 // the pipe's words have their first line LEAD under its top, and the tops of
 // that line's tall letters INK under the line's top
 const LEAD = 17.86, INK = 4.68;
-function placer({ box = false, roomRight = true, roomLeft = true, want = 400, card = null, S = 1, sy = 0 } = {}) {
-  const classes = new Set(["on"]), style = {}, body = { scrollTop: 0 };
+function placer({ box = false, roomRight = true, roomLeft = true, want = 400, card = null, S = 1, sy = 0 }: PipedReplyPlacerOptions = {}): PipedReplyPlacer {
+  const classes = new Set(["on"]), style: Record<string, string> = {}, body = { scrollTop: 0 };
   const tickets = { style: { opacity: "" } }, clock = { style: { opacity: "" } };
   const view = { scrollTop: 0 };
   const reply = { style: { opacity: "" }, get first(){
@@ -635,7 +635,7 @@ function placer({ box = false, roomRight = true, roomLeft = true, want = 400, ca
     const top = card.first - view.scrollTop * S;
     return { top, bottom: top + 23.5 * S };
   } };
-  const PIPE = { side: null, rise: { t: 1, raf: 0, then: null }, id: "c1", top: null, body,
+  const PIPE: PipedReplyPipe = { side: null, rise: { t: 1, raf: 0, then: null }, id: "c1", top: null, body,
     el: { classList: { contains: c => classes.has(c) }, style,
       getBoundingClientRect: () => ({ top: sy + (parseFloat(style.top) || 0) * S }) },
     line: { classList: { remove() {}, add() {} } },
@@ -646,7 +646,7 @@ function placer({ box = false, roomRight = true, roomLeft = true, want = 400, ca
   const rect = { ...CARD };
   const fit = fitAt(1512);
   const most = MagicBox.place(rect, fit);
-  const drawn = [];
+  const drawn: PipedReplyLineCall[] = [];
   const context = vm.createContext({
     PIPE, MagicBox: {
       place: (r, f, want, side) => {
@@ -659,8 +659,8 @@ function placer({ box = false, roomRight = true, roomLeft = true, want = 400, ca
     boardMagicShown: () => box, pipeLine: (...args) => drawn.push(args), boxRise: () => {},
     // each line read off the page where the stand-ins above lay it
     pipeLines: node => node.first || null, pipeInk: () => INK, PIPE_STROKE: STROKE,
-    els: { c1: { reply, replyview: view, pendwrap: { getBoundingClientRect: () => ({ top: card.pend }) } } },
-  });
+    els: { c1: { reply, replyview: view, pendwrap: { getBoundingClientRect: () => ({ top: card!.pend }) } } },
+  } satisfies PipedReplyPlacerPage);
   vm.runInContext(cut("const PIPE_MS = ", "\n") + "\n" + cut("function riseEase(", "\n") + "\n" + fn("pipePlace") + fn("pipeLevel") + fn("pipeDim"), context);
   // what stands dimmed: the ticket list and the clock, and the card's own response
   const dims = () => ({ tickets: tickets.style.opacity, clock: clock.style.opacity, reply: reply.style.opacity });
@@ -723,10 +723,10 @@ test("its first line stands level with the card's own first line, and it reaches
     assert.ok(p.top > whole.top + 100, side + ": well under the box's top, where it stood");
     assert.ok(close(p.height, 143), side + ": a short response as tall as its words from there");
     // the brace's top end, the top edge of its top arm, on the tops of that line's tall letters
-    let [, drawnAt, drawnSide, , lead] = at.drawn.at(-1);
+    let [, drawnAt, drawnSide, , lead] = at.drawn.at(-1)!;
     const arm = 330 + INK + STROKE / 2;
     assert.equal(drawnSide, side);
-    assert.ok(close(drawnAt.top + lead, arm), side + ": the brace from the top of the first line's letters");
+    assert.ok(close(drawnAt.top + lead!, arm), side + ": the brace from the top of the first line's letters");
     // a long response down to the box's foot, where its words scroll
     at.PIPE.view.want = () => ({ height: 2000 });
     p = place();
@@ -734,36 +734,36 @@ test("its first line stands level with the card's own first line, and it reaches
     // its words scrolled: it stands where it stood, and so does the brace
     at.PIPE.body.scrollTop = 120;
     p = place();
-    [, drawnAt, , , lead] = at.drawn.at(-1);
-    assert.ok(close(p.top + LEAD, 330) && close(drawnAt.top + lead, arm), side + ": its scroll moves neither");
+    [, drawnAt, , , lead] = at.drawn.at(-1)!;
+    assert.ok(close(p.top + LEAD, 330) && close(drawnAt.top + lead!, arm), side + ": its scroll moves neither");
     at.PIPE.body.scrollTop = 0;
     // the card's answer scrolled, a little and then far past its first line, and back:
     // it stands where it stood, and so does the brace
     for (const scroll of [40, 150, 1200, 0]) {
       at.view.scrollTop = scroll;
       p = place();
-      [, drawnAt, , , lead] = at.drawn.at(-1);
-      assert.ok(close(p.top + LEAD, 330) && close(p.top + p.height, foot) && close(drawnAt.top + lead, arm),
+      [, drawnAt, , , lead] = at.drawn.at(-1)!;
+      assert.ok(close(p.top + LEAD, 330) && close(p.top + p.height, foot) && close(drawnAt.top + lead!, arm),
         side + ": the card's answer scrolled " + scroll + " moves neither");
     }
     // the card's line moved by a longer title or the card's size: it follows, and the
     // answer then scrolled leaves it there
-    at.card.first = 300;
+    at.card!.first = 300;
     p = place();
     assert.ok(close(p.top + LEAD, 300) && close(p.top + p.height, foot), side + ": it follows the card's line");
     at.view.scrollTop = 90;
     assert.ok(close(place().top + LEAD, 300), side + ": and stays there as the answer scrolls");
     at.view.scrollTop = 0;
     // down under the typing box: it stays a line over the typing box
-    at.card.first = 700;
+    at.card!.first = 700;
     assert.ok(close(place().top + LEAD, 600 - 23.5), side + ": held a line over the typing box");
     // sinking back into the card it keeps where it stood, as the answer goes back where it was read
-    at.card.first = 330;
+    at.card!.first = 330;
     place();
     at.PIPE.rise.then = () => {};
     at.view.scrollTop = 200;
     assert.ok(close(place().top + LEAD, 330), side + ": it sinks where it stood");
-    at.card.first = 300;
+    at.card!.first = 300;
     assert.ok(close(place().top + LEAD, 330), side + ": whatever moves the card's line");
     at.PIPE.rise.then = null;
     assert.ok(close(place().top + LEAD, 300));
@@ -780,7 +780,7 @@ test("its first line stands level with the card's own first line, and it reaches
   const none = placer({ want: 143 });
   none.context.pipePlace();
   assert.ok(close(parseFloat(none.style.top), MagicBox.place(CARD, none.fit).top));
-  assert.equal(none.drawn.at(-1)[4], null, "and its brace starts in by the corner");
+  assert.equal(none.drawn.at(-1)![4], null, "and its brace starts in by the corner");
   // gone, it keeps no place for the next
   assert.match(fn("pipeOff"), /PIPE\.top = null;/);
   // the card's answer scrolled is not followed: nothing places it again on that scroll
@@ -790,9 +790,9 @@ test("its first line stands level with the card's own first line, and it reaches
 
 test("the brace's top is the tops of the first line's tall letters, in the type of the response's first words", () => {
   // a font whose ascent is 1.025 of its size and whose tall letters reach 0.78 of it
-  const make = ({ texts, canvas = true, metrics = true }) => {
-    const asked = [];
-    const pen = { font: "", measureText(s) {
+  const make = ({ texts, canvas = true, metrics = true }: { texts: { data: string; parentElement: PipedReplyInkNode }[]; canvas?: boolean; metrics?: boolean }) => {
+    const asked: [string, string][] = [];
+    const pen = { font: "", measureText(s: string) {
       asked.push([this.font, s]);
       const size = parseFloat(this.font.split(" ")[2]);
       return metrics ? { fontBoundingBoxAscent: size * 1.025, actualBoundingBoxAscent: size * 0.78 } : { width: 10 };
@@ -804,11 +804,11 @@ test("the brace's top is the tops of the first line's tall letters, in the type 
         createTreeWalker: () => { let i = -1; return { nextNode: () => texts[++i] || null }; },
         createElement: () => ({ getContext: () => canvas ? pen : null }),
       },
-    });
+    } satisfies PipedReplyInkPage);
     vm.runInContext(fn("pipeInk"), context);
     return { context, asked };
   };
-  const node = (size, weight, button = false) => ({ size, weight, closest: () => button ? {} : null });
+  const node = (size: string, weight?: string, button = false) => ({ size, weight, closest: () => button ? {} : null });
   const words = { size: "18px" };
   // past blank words and a button's, the first of the words: here a heading's type
   const heading = make({ texts: [{ data: " \n ", parentElement: node("18px") }, { data: "Copy", parentElement: node("13px", "400", true) },
@@ -827,29 +827,29 @@ test("the brace's top is the tops of the first line's tall letters, in the type 
 // ---- coming and going ------------------------------------------------------------------
 test("the response comes, rises and sinks by the magic box's own steps and curve, a little quicker than the box", () => {
   // both boxes on one clock, through the steps cut out of the page
-  const clock = { t: 0 }, asked = new Map();
+  const clock = { t: 0 }, asked = new Map<number, (t: number) => void>();
   let next = 1;
-  const fake = () => {
-    const cls = new Set();
+  const fake: () => PipedReplyFakeEl = () => {
+    const cls = new Set<string>();
     return { style: { props: {}, setProperty(k, v) { this.props[k] = v; }, visibility: "" },
       classList: { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c),
         toggle: (c, yes = !cls.has(c)) => (yes ? cls.add(c) : cls.delete(c), yes) } };
   };
-  const box = () => ({ el: fake(), line: { style: {} }, rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null } });
+  const box: () => PipedReplyRiseBox = () => ({ el: fake(), line: { style: {} }, rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null } });
   const PIPE_MS = Number(cut("const PIPE_MS = ", ",").slice("const PIPE_MS = ".length));
   const RISE_MS = Number(cut("const RISE_MS = ", ",").slice("const RISE_MS = ".length));
   assert.ok(PIPE_MS >= 400 && PIPE_MS <= 0.7 * RISE_MS, `quicker than the box, and still a motion: ${PIPE_MS} against ${RISE_MS}`);
   assert.match(HTML, /ground: document\.getElementById\("pipeground"\), id: null, raw: null, ms: PIPE_MS,/);
-  const MB = box(), PIPE = { ...box(), ground: { style: {} }, ms: PIPE_MS };
+  const MB = box(), PIPE: PipedReplyRiseBox & { ground: { style: Record<string, string> }; ms: number } = { ...box(), ground: { style: {} }, ms: PIPE_MS };
   const context = vm.createContext({ MB, PIPE, performance: { now: () => clock.t },
-    requestAnimationFrame: cb => { asked.set(next, cb); return next++; }, cancelAnimationFrame: id => asked.delete(id) });
+    requestAnimationFrame: cb => { asked.set(next, cb); return next++; }, cancelAnimationFrame: id => asked.delete(id) } satisfies PipedReplyFrames);
   vm.runInContext(cut("const RISE_MS = ", "\n") + "\n" + cut("function riseEase(", "\n") + "\n" +
     ["magicRiseSet", "magicRise", "magicRiseStep", "magicRiseStop", "boxCome", "boxRise", "boxBack", "boxSink"].map(fn).join(""), context);
   const ease = vm.runInContext("riseEase", context);
   const frame = () => { clock.t += 1000 / 60; const due = [...asked]; asked.clear(); for (const [, cb] of due) cb(clock.t); };
-  const look = b => [b.el.style.props["--rise"], b.line.style.opacity, b.el.classList.contains("rising")];
-  const at = (ms, i) => ease(Math.min(1, Math.max(0, i * (1000 / 60) / ms)));
-  const on = (b, v) => Math.abs(Number(b.el.style.props["--rise"]) - v) < 2e-4;
+  const look: (b: PipedReplyRiseBox) => unknown[] = b => [b.el.style.props["--rise"], b.line.style.opacity, b.el.classList.contains("rising")];
+  const at = (ms: number, i: number) => ease(Math.min(1, Math.max(0, i * (1000 / 60) / ms)));
+  const on = (b: PipedReplyRiseBox, v: number) => Math.abs(Number(b.el.style.props["--rise"]) - v) < 2e-4;
   // new on the page: flat, then risen, each over its own time on the one curve
   for (const b of [MB, PIPE]) { context.boxCome(b, 0); b.el.classList.add("on"); context.boxRise(b); }
   assert.deepEqual(look(PIPE), ["0.0000", "0.0000", true]);
@@ -871,7 +871,7 @@ test("the response comes, rises and sinks by the magic box's own steps and curve
     frame();
     if (gone.PIPE < 0) assert.ok(on(PIPE, at(PIPE_MS, PIPE_MS / (1000 / 60) - f)), `sinking, frame ${f}`);
   }
-  const frames = ms => Math.ceil(ms / (1000 / 60));
+  const frames: (ms: number) => number = ms => Math.ceil(ms / (1000 / 60));
   assert.ok(Math.abs(gone.PIPE - frames(PIPE_MS)) <= 1 && Math.abs(gone.MB - frames(RISE_MS)) <= 1, `each gone on its own time: ${JSON.stringify(gone)}`);
   // wanted again while it sinks, each rises back from where it is; one not on screen just goes
   for (const b of [MB, PIPE]) { b.rise.t = 1; context.boxSink(b, () => {}); }
@@ -879,7 +879,7 @@ test("the response comes, rises and sinks by the magic box's own steps and curve
   const low = Number(PIPE.el.style.props["--rise"]);
   assert.ok(low > 0.3 && low < 1, "part way down");
   for (const b of [MB, PIPE]) context.boxBack(b);
-  const back = [];
+  const back: number[] = [];
   for (let i = 0; i < 70; i++) { frame(); back.push(Number(PIPE.el.style.props["--rise"])); }
   assert.ok(back[0] >= low && back.every((v, i) => !i || v >= back[i - 1]) && back.at(-1) === 1, "back up from where it was");
   let off = 0;
@@ -899,18 +899,18 @@ test("the response comes, rises and sinks by the magic box's own steps and curve
 });
 
 test("the ticket list and the clock, piped left, and the card's own response go down to a tenth on the pipe's own frames, and back as it sinks", () => {
-  const clock = { t: 0 }, asked = new Map();
+  const clock = { t: 0 }, asked = new Map<number, (t: number) => void>();
   let next = 1;
-  const cls = new Set();
+  const cls = new Set<string>();
   const style = () => ({ opacity: "" });
   const tickets = { style: style() }, clockbox = { style: style() }, reply = { style: style() }, other = { style: style() };
-  const PIPE = { el: { style: { props: {}, setProperty(k, v) { this.props[k] = v; }, visibility: "" },
+  const PIPE: PipedReplyDimPipe = { el: { style: { props: {}, setProperty(k, v) { this.props[k] = v; }, visibility: "" },
       classList: { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c),
         toggle: (c, yes = !cls.has(c)) => (yes ? cls.add(c) : cls.delete(c), yes) } },
     line: { style: {} }, ground: { style: {} }, rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null },
     id: "c1", side: "left", aside: [tickets, clockbox], dimmed: null, dimAt: { reply: "", aside: "" } };
   const context = vm.createContext({ PIPE, MB: PIPE, els: { c1: { reply }, c2: { reply: other } }, performance: { now: () => clock.t },
-    requestAnimationFrame: cb => { asked.set(next, cb); return next++; }, cancelAnimationFrame: id => asked.delete(id) });
+    requestAnimationFrame: cb => { asked.set(next, cb); return next++; }, cancelAnimationFrame: id => asked.delete(id) } satisfies PipedReplyFrames);
   vm.runInContext(cut("const RISE_MS = ", "\n") + "\n" + cut("const PIPE_MS = ", "\n") + "\n" + cut("function riseEase(", "\n") + "\n" +
     ["magicRiseSet", "magicRise", "magicRiseStep", "magicRiseStop", "boxCome", "boxRise", "boxSink", "pipeDim"].map(fn).join(""), context);
   PIPE.ms = vm.runInContext("PIPE_MS", context);
@@ -920,9 +920,9 @@ test("the ticket list and the clock, piped left, and the card's own response go 
   const frame = () => { clock.t += 1000 / 60; const due = [...asked]; asked.clear(); for (const [, cb] of due) cb(clock.t); };
   // --rise is written to four places, as the dims are: the same within that
   const rise = () => Number(PIPE.el.style.props["--rise"]);
-  const want = () => (rise() > 0 ? 1 - 0.9 * rise() : "");
+  const want: () => any = () => (rise() > 0 ? 1 - 0.9 * rise() : "");
   const dims = () => [tickets.style.opacity, clockbox.style.opacity, reply.style.opacity];
-  const inStep = (got, what) => got.forEach(v => assert.ok(want() === "" ? v === "" || Number(v) > 0.9998 : Math.abs(Number(v) - want()) < 2e-4,
+  const inStep = (got: string[], what: string) => got.forEach(v => assert.ok(want() === "" ? v === "" || Number(v) > 0.9998 : Math.abs(Number(v) - want()) < 2e-4,
     what + ": " + got + " against " + want()));
   // coming: flat and nothing dimmed, then each frame of its rise the same share of the way to a tenth
   context.boxCome(PIPE, 0); cls.add("on"); context.boxRise(PIPE);
@@ -932,11 +932,11 @@ test("the ticket list and the clock, piped left, and the card's own response go 
     frame(); frames++;
     inStep(dims(), `frame ${frames}`);
   }
-  assert.ok(Math.abs(frames - PIPE.ms / (1000 / 60)) <= 1, "over the pipe's own time");
+  assert.ok(Math.abs(frames - PIPE.ms! / (1000 / 60)) <= 1, "over the pipe's own time");
   assert.deepEqual(dims(), ["0.1000", "0.1000", "0.1000"], "risen: a tenth");
   // going: back the same way, frame for frame, and nothing left dimmed once it is off
   context.boxSink(PIPE, () => { cls.delete("on"); context.magicRiseSet(1, PIPE); });
-  const seen = [];
+  const seen: number[] = [];
   while (asked.size) { frame(); if (cls.has("on")) { inStep(dims(), "sinking"); seen.push(Number(reply.style.opacity || 1)); } }
   assert.ok(seen.length > 20 && seen.every((v, i) => !i || v >= seen[i - 1]), "coming back up, never down");
   assert.deepEqual(dims(), ["", "", ""], "off: all as they were");
@@ -956,13 +956,13 @@ test("the ticket list and the clock, piped left, and the card's own response go 
 
 // ---- the keys ------------------------------------------------------------------------
 function jumper({ side = "right", held = false, shown = true, boxHeld = false } = {}) {
-  const calls = [];
+  const calls: string[] = [];
   const context = vm.createContext({
     PIPE: { side }, pipeShown: () => shown, pipeHeld: () => held, boardMagicHeld: () => boxHeld,
     pipeEnter: () => calls.push("enter"), pipeBack: () => calls.push("back"),
   });
   vm.runInContext(fn("pipeJump"), context);
-  const press = (dir, repeat = false) => {
+  const press = (dir: number, repeat = false) => {
     const e = { repeat, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
     return { took: context.pipeJump(e, dir), e };
   };
@@ -1000,17 +1000,17 @@ test("control+option toward the response puts the keys in it, and away brings th
 });
 
 test("control+option+up and down treat it as the card's response while it is out", () => {
-  const doc = { activeElement: null };
+  const doc: { activeElement: object | null } = { activeElement: null };
   const title = { id: "title" }, reply = { id: "reply" }, ta = { id: "ta" }, words = { id: "pipe words" };
-  const calls = [];
-  const context = vm.createContext({ document: doc, addEventListener() {}, setTimeout() {}, clearTimeout() {} });
+  const calls: string[] = [];
+  const context: PipedReplyKeysContext = vm.createContext({ document: doc, addEventListener() {}, setTimeout() {}, clearTimeout() {} });
   vm.runInContext(read("card-logic.js"), context, { filename: "card-logic.js" });
   context.els = { c1: { titleEl: { contains: n => n === title, isContentEditable: false }, reply,
     field: { focused: () => doc.activeElement === ta } } };
   context.editTitle = () => calls.push("title");
   context.replyCaret = () => calls.push("card answer");
   const toBox = () => calls.push("box");
-  const place = step => context.cardPlace("c1", step, toBox);
+  const place: (step: number) => unknown = step => context.cardPlace("c1", step, toBox);
   // nothing out: the card's own answer, as always
   assert.equal(vm.runInContext("cardAnswerOff", context), null, "the phone and a card with nothing out");
   doc.activeElement = ta; place(-1);
@@ -1033,23 +1033,23 @@ test("control+option+up and down treat it as the card's response while it is out
 test("control+S and its double tap, typed in the card's box with the response out, scroll the piped words as they scroll the card's", () => {
   // the page's own motion (card-logic.js) on a hand-driven clock, and the page's own choice of what scrolls
   let now = 0, next = 1;
-  const due = new Map();
-  const frames = (n, ms = 20) => {
+  const due = new Map<number, (t: number) => void>();
+  const frames = (n: number, ms = 20) => {
     for (let i = 0; i < n; i++) { now += ms; const fns = [...due.values()]; due.clear(); for (const f of fns) f(now); }
   };
   const settle = () => { for (let i = 0; i < 200 && due.size; i++) frames(1); };
   const context = vm.createContext({ performance: { now: () => now }, requestAnimationFrame: f => (due.set(next, f), next++),
-    cancelAnimationFrame: id => due.delete(id), addEventListener() {}, setTimeout: () => 0, clearTimeout() {} });
+    cancelAnimationFrame: id => due.delete(id), addEventListener() {}, setTimeout: () => 0, clearTimeout() {} } satisfies PipedReplyFrames);
   vm.runInContext(read("card-logic.js"), context);
   // a little tree: contains walks parents; the typing box is a field, as a textarea is
-  const doc = { visibilityState: "visible" };
-  const node = (parent, field = false) => ({ parent, isConnected: true, animations: [],
-    animate(f, o) { const run = { f, o, cancel() {} }; this.animations.push(run); return run; },
-    contains(other) { for (let at = other; at; at = at.parent) if (at === this) return true; return false; },
-    closest(sel) { if (sel === ".cm-editor") return null; for (let at = this; at; at = at.parent) if (at.field) return at; return null; },
+  const doc = { visibilityState: "visible" } as PipedReplyTreeDoc;
+  const node = (parent: PipedReplyNode | null, field = false): PipedReplyNode => ({ parent, isConnected: true, animations: [],
+    animate(f: unknown, o: unknown) { const run = { f, o, cancel() {} }; this.animations.push(run); return run; },
+    contains(other: PipedReplyNode | null) { for (let at = other; at; at = at.parent) if (at === this) return true; return false; },
+    closest(sel: string) { if (sel === ".cm-editor") return null; for (let at: PipedReplyNode | null = this; at; at = at.parent) if (at.field) return at; return null; },
     field });
-  const scroller = (parent, top, whole, client) => {
-    const view = Object.assign(node(parent), { ownerDocument: doc, scrollHeight: whole, clientHeight: client, writes: [] });
+  const scroller = (parent: PipedReplyNode, top: number, whole: number, client: number) => {
+    const view = Object.assign(node(parent), { ownerDocument: doc, scrollHeight: whole, clientHeight: client, writes: [] as number[] }) as PipedReplyScroller;
     let at = top;
     Object.defineProperty(view, "scrollTop", { get: () => at, set: v => { at = v; view.writes.push(v); } });
     view.children = [node(view)];
@@ -1057,7 +1057,7 @@ test("control+S and its double tap, typed in the card's box with the response ou
   };
   doc.body = node(null);
   const box = node(doc.body), replyview = scroller(box, 0, 1600, 573);
-  const card = { box, replyview, reply: replyview.children[0], pendwrap: node(box), answwrap: node(replyview), titleEl: node(box, true) };
+  const card = { box, replyview, reply: replyview.children[0], pendwrap: node(box), answwrap: node(replyview), titleEl: node(box, true) } as PipedReplyTreeCard;
   card.ta = node(card.pendwrap, true);
   const pipe = node(doc.body), body = scroller(pipe, 0, 1623, 511);
   const state = { shown: true, held: false, boxHeld: false };
@@ -1074,7 +1074,7 @@ test("control+S and its double tap, typed in the card's box with the response ou
     return e;
   };
   const release = () => context.responseScrollKeyUp({ key: "s", ctrlKey: true, shiftKey: false, metaKey: false, altKey: false });
-  const held = ms => context.responseHeldPath(ms);
+  const held: (ms: number) => number = ms => context.responseHeldPath(ms);
   doc.activeElement = card.ta;
 
   // held from the typing box: the piped words go down from the first frame at the card's own pace
@@ -1153,7 +1153,7 @@ test("control+S scrolls it while it holds the keys, and command+A picks its word
 // ---- the look --------------------------------------------------------------------------
 test("it is a second magic box on the box's own rules, always whole, its shadow on its top and foot only, with no edge and no bar", () => {
   const style = HTML.slice(0, HTML.indexOf("</style>")).replace(/\/\*[\s\S]*?\*\//g, "");
-  const rule = sel => {
+  const rule: (sel: string) => string = sel => {
     const found = style.match(new RegExp("\\n  " + sel.replace(/[.()*>:]/g, "\\$&") + "\\{([^}]*)\\}"));
     assert.ok(found, "no rule " + sel);
     return found[1];
@@ -1180,16 +1180,16 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
   assert.ok(!own.join("").match(/transform|--shade-unselected/), "no motion or fade of its own");
   // its shadow: the box's own two, each layer pulled in at the sides by half again its blur,
   // so not even the blur's tail reaches past a side, and reaching past the top and the foot as far as the box's
-  const layers = text => text.split(/,\s*(?![^(]*\))/).map(l => {
+  const layers: (text: string) => PipedReplyShadow[] = text => text.split(/,\s*(?![^(]*\))/).map(l => {
     const n = l.trim().match(/^0 (-?[\d.]+)(?:px)? ([\d.]+)px(?: (-?[\d.]+)px)? rgba\(60,45,20,(\.\d+)\)$/);
     assert.ok(n, "a layer " + l);
     return { y: +n[1], blur: +n[2], spread: +(n[3] || 0), a: n[4] };
   });
   const vars = style.match(/\n  body\.focus\{--shade-raised:([^;]*);\s*--shade-lighter:([^;]*);/);
-  const reach = ls => ({ top: Math.max(...ls.map(l => l.blur + l.spread - l.y)), foot: Math.max(...ls.map(l => l.blur + l.spread + l.y)),
+  const reach: (ls: PipedReplyShadow[]) => { top: number; foot: number; side: number } = ls => ({ top: Math.max(...ls.map(l => l.blur + l.spread - l.y)), foot: Math.max(...ls.map(l => l.blur + l.spread + l.y)),
     side: Math.max(...ls.map(l => l.blur + l.spread)) });
-  for (const [mine, box] of [[rule("#pipebox"), vars[2]], [rule("#pipebox.held"), vars[1]]]) {
-    const ls = layers(mine.match(/box-shadow:([^;]*)$/)[1]), theirs = layers(box);
+  for (const [mine, box] of [[rule("#pipebox"), vars![2]], [rule("#pipebox.held"), vars![1]]]) {
+    const ls = layers(mine.match(/box-shadow:([^;]*)$/)![1]), theirs = layers(box);
     assert.equal(ls.length, 4, "a layer for the top and one for the foot, for each of the box's two");
     assert.ok(reach(ls).side <= 0 && ls.every(l => l.blur + l.spread <= -l.blur / 2), "nothing past the sides");
     assert.ok(close(reach(ls).top, reach(theirs).top) && close(reach(ls).foot, reach(theirs).foot), "as far past the top and the foot as the box's");
@@ -1236,7 +1236,7 @@ test("the phone page keeps one step and pipes nothing, and neither does the Mac'
   // the Mac board pipes only for its own card on screen, never in its phone view
   const card = vm.createContext({ FOCUS: true, shownId: "c1", draft: false, phoneWanted: false,
     document: { body: { classList: { contains: () => false } } },
-    els: { c1: { box: { classList: { contains: c => c === "sel" || c === "piped" } }, reply: { textContent: "words" } } } });
+    els: { c1: { box: { classList: { contains: c => c === "sel" || c === "piped" } }, reply: { textContent: "words" } } } } satisfies PipedReplyPipeCard) as PipedReplyPipeCard;
   vm.runInContext(fn("pipeCard"), card);
   assert.ok(card.pipeCard(), "the board's card on screen");
   card.phoneWanted = true;

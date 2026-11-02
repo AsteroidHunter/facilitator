@@ -6,11 +6,11 @@
 // the focus and the selection the way a page does; each page's own action for the
 // key is lifted from index.html and m.html and run the same way.
 // No browser, layout, server or live board is involved.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const logic = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
@@ -20,19 +20,19 @@ const phone = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const boardDocs = readFileSync(path.join(ROOT, "..", "docs", "board.md"), "utf8");
 const tokens = readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b + end.length);
 }
 
-function event(key, modifiers = {}) {
+function event(key: string, modifiers = {}) {
   return { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
     isComposing: false, repeat: false, defaultPrevented: false, ...modifiers };
 }
 
 // a range over the stand-in nodes: a container and an offset at each end
-function range() {
+function range(): ResponseCaretRange {
   return {
     startContainer: null, startOffset: 0, endContainer: null, endOffset: 0,
     selectNodeContents(n) { this.startContainer = this.endContainer = n; this.startOffset = 0; this.endOffset = 1; },
@@ -48,16 +48,16 @@ function range() {
 // one card on a page: a title, a response holding one paragraph of words, a typing
 // box and a button, with the focus and the selection kept as a page keeps them
 function world() {
-  const doc = { active: null, hasFocus: true, listeners: {}, focusOpts: null, log: [] };
-  const sel = {
+  const doc: ResponseCaretDoc = { active: null, hasFocus: true, listeners: {}, focusOpts: null, log: [] };
+  const sel: ResponseCaretSelection = {
     ranges: [],
     get rangeCount() { return this.ranges.length; },
     getRangeAt(i) { return this.ranges[i]; },
     removeAllRanges() { this.ranges = []; },
     addRange(r) { this.ranges = [r]; },
   };
-  const blurOf = n => { if (doc.active === n) { doc.active = null; for (const fn of n.listeners.blur || []) fn(); } };
-  const focusOn = n => {
+  const blurOf: (n: ResponseCaretNode) => void = n => { if (doc.active === n) { doc.active = null; for (const fn of n.listeners.blur || []) fn(); } };
+  const focusOn: (n: ResponseCaretNode) => void = n => {
     const prev = doc.active;
     if (prev === n) return;
     doc.active = n;
@@ -66,7 +66,7 @@ function world() {
     if (prev && prev.onblur) prev.onblur();
   };
   // extra is laid on with its getters kept as getters
-  const node = (name, extra = {}) => Object.defineProperties({
+  const node = (name: string, extra: ResponseCaretExtra = {}): ResponseCaretNode => Object.defineProperties<ResponseCaretNode>({
     name, nodeType: 1, attrs: {}, listeners: {},
     setAttribute(n, v) { this.attrs[n] = String(v); },
     getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; },
@@ -76,7 +76,7 @@ function world() {
     focus(opts) { doc.focusOpts = opts; focusOn(this); },
     blur() { blurOf(this); },
   }, Object.getOwnPropertyDescriptors(extra));
-  const answer = name => {
+  const answer: (name: string) => ResponseCaretNode = name => {
     const words = { nodeType: 3, data: "\n  The answer's first words" };
     return node(name, {
       words, innerHTML: "<p>The answer's first words</p>",
@@ -85,13 +85,13 @@ function world() {
       getBoundingClientRect: () => ({ left: 10, top: 0, bottom: 400 }),
     });
   };
-  const reply = answer("response"), words = reply.words;
+  const reply = answer("response"), words = reply.words!;
   const title = node("title", { textContent: "A named card",
     get isContentEditable() { return this.attrs.contenteditable === "plaintext-only"; } });
   const ta = node("compose", { value: "half typed" });
   const sun = node("sun");
-  const replyview = { scrollTop: 0, getBoundingClientRect: () => ({ top: 100, bottom: 300 }) };
-  const el = { titleEl: title, reply, replyview, ta, sun, field: { focused: () => doc.active === ta } };
+  const replyview: ResponseCaretView = { scrollTop: 0, getBoundingClientRect: () => ({ top: 100, bottom: 300 }) };
+  const el: ResponseCaretCard = { titleEl: title, reply, replyview, ta, sun, field: { focused: () => doc.active === ta } };
   const calls = { editTitle: 0 };
   const context = vm.createContext({
     Date, setTimeout, clearTimeout, setInterval, clearInterval,
@@ -102,18 +102,18 @@ function world() {
       createRange: range,
       createTreeWalker: root => { let done = false; return { nextNode: () => (done ? null : (done = true, root.words)) }; },
       addEventListener: (type, fn) => { (doc.listeners[type] = doc.listeners[type] || []).push(fn); },
-    },
+    } satisfies ResponseCaretPageDocument,
     getSelection: () => sel,
     getComputedStyle: () => ({ paddingLeft: "6", lineHeight: "24", fontSize: "16" }),
     els: { 7: el },
-  });
+  }) as ResponseCaretContext;
   vm.runInContext(logic, context, { filename: "card-logic.js" });
   // the title opened as Tab opens it, without the rest of the rename
   context.editTitle = id => { calls.editTitle++; title.attrs.contenteditable = "plaintext-only"; title.focus(); };
-  const toBox = e => e.ta.focus();
-  const place = step => context.cardPlace("7", step, toBox);
+  const toBox: (e: ResponseCaretCard) => void = e => e.ta.focus();
+  const place: (step: number) => boolean = step => context.cardPlace("7", step, toBox);
   const where = () => (doc.active ? doc.active.name : "nothing");
-  const fire = (n, type, extra = {}) => {
+  const fire = (n: ResponseCaretNode, type: string, extra = {}) => {
     const e = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra };
     for (const fn of n.listeners[type] || []) fn(e);
     return e;
@@ -125,7 +125,7 @@ function world() {
 
 test("Control+Option with up and down is the place key: up -1, down 1", () => {
   const { context } = world();
-  const resolve = e => { const s = context.cardShortcut(e); return s && { action: s.action, value: s.value }; };
+  const resolve: (e: ReturnType<typeof event>) => unknown = e => { const s = context.cardShortcut(e); return s && { action: s.action, value: s.value }; };
   assert.deepEqual(resolve(event("ArrowUp", { ctrlKey: true, altKey: true })), { action: "place", value: -1 });
   assert.deepEqual(resolve(event("ArrowDown", { ctrlKey: true, altKey: true })), { action: "place", value: 1 });
   // a held key's repeats are still the chord, so the page can keep them from the browser
@@ -134,7 +134,7 @@ test("Control+Option with up and down is the place key: up -1, down 1", () => {
 
 test("the place key wants exactly Control and Option: the neighbouring chords keep what they were", () => {
   const { context } = world();
-  const action = e => (context.cardShortcut(e) || {}).action || null;
+  const action: (e: ReturnType<typeof event>) => string | null = e => (context.cardShortcut(e) || {}).action || null;
   for (const key of ["ArrowUp", "ArrowDown"]) {
     // Control+Shift is the older and newer replies, with Option held or not
     assert.equal(action(event(key, { ctrlKey: true, shiftKey: true })), "history");
@@ -181,7 +181,7 @@ test("down goes from the title to the response to the typing box, and stops ther
 });
 
 test("with nothing focused, or a button of the card, up lands in the response and down in the box", () => {
-  for (const start of [null, "sun"]) {
+  for (const start of [null, "sun"] as const) {
     const up = world();
     if (start) up[start].focus();
     up.place(-1);
@@ -227,7 +227,7 @@ test("the caret starts on the answer's first letter when the answer stands at it
 test("in a scrolled answer the caret starts on the first line on show", () => {
   const w = world();
   w.replyview.scrollTop = 240;
-  const seen = [];
+  const seen: [number, number][] = [];
   w.context.document.caretRangeFromPoint = (x, y) => {
     seen.push([x, y]);
     const r = range();
@@ -259,7 +259,7 @@ test("the caret comes back to where it stood, a selection included", () => {
   const other = range();
   w.sel.addRange(other);
   for (const fn of w.doc.listeners.selectionchange) fn();
-  assert.equal(w.el.replyMark.startOffset, 5);
+  assert.equal(w.el.replyMark!.startOffset, 5);
 });
 
 test("a kept place the answer no longer holds (a new answer was drawn) gives way to the first letter", () => {
@@ -338,7 +338,7 @@ test("the section chords and Control+S may come from the response's caret", () =
   w.place(-1);
   assert.equal(w.context.sectionChordSource(w.reply, w.el), true);
   // another editable field still keeps them
-  const field = { closest: sel => (/contenteditable|textarea/.test(sel) ? field : null) };
+  const field: { closest(sel: string): unknown } = { closest: sel => (/contenteditable|textarea/.test(sel) ? field : null) };
   assert.equal(w.context.sectionChordSource(field, w.el), false);
   const doc = { body: {}, documentElement: {} };
   w.el.replyview.ownerDocument = doc;
@@ -347,7 +347,7 @@ test("the section chords and Control+S may come from the response's caret", () =
 
 // ---- each page's key ------------------------------------------------------------------
 
-function pageAction(source, globals) {
+function pageAction(source: string, globals: object) {
   const body = between(source, "  place(e, shortcut){", "\n  },");
   const context = vm.createContext(globals);
   return vm.runInContext("({\n" + body + "\n})", context).place;
@@ -360,8 +360,8 @@ function chordEvent(repeat = false) {
 test("Mac board: the key steps the card on screen, keeps the browser off it, and goes once while held", () => {
   const block = between(mac, "const boardShortcutActions = {", "\n};");
   assert.ok(block.includes("  place(e, shortcut){"), "the board's key is among the board's actions");
-  const calls = [];
-  const globals = { draft: false, card: { id: "7" }, cardPlace: (...a) => calls.push(a) };
+  const calls: ResponseCaretPlaceCall[] = [];
+  const globals: ResponseCaretBoardGlobals = { draft: false, card: { id: "7" }, cardPlace: (...a) => calls.push(a) };
   globals.boardResponseCard = () => globals.card;
   const place = pageAction(block, globals);
   let e = chordEvent();
@@ -370,7 +370,7 @@ test("Mac board: the key steps the card on screen, keeps the browser off it, and
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].slice(0, 2), ["7", -1]);
   // the box takes the caret the way the board's Tab puts it there
-  const focused = [];
+  const focused: string[] = [];
   calls[0][2]({ ta: { focus: () => focused.push("box") } });
   assert.deepEqual(focused, ["box"]);
   e = chordEvent(true);
@@ -391,8 +391,8 @@ test("Mac board: the key steps the card on screen, keeps the browser off it, and
 test("phone: the key steps the card on screen with the page's own caret at the end of the box, never with a menu out", () => {
   const block = between(phone, "const phoneShortcutActions = {", "\n};");
   assert.ok(block.includes("  place(e, shortcut){"), "the phone's key is among the page's actions");
-  const calls = [];
-  const globals = { card: { id: "7" }, cardPlace: (...a) => calls.push(a), focusBoxAtEnd: () => {} };
+  const calls: ResponseCaretPlaceCall[] = [];
+  const globals: ResponseCaretPhoneGlobals = { card: { id: "7" }, cardPlace: (...a) => calls.push(a), focusBoxAtEnd: () => {} };
   globals.phoneResponseCard = () => globals.card;
   const place = pageAction(block, globals);
   let e = chordEvent();
@@ -432,8 +432,8 @@ test("the docs' key list names the place key and the response's caret", () => {
 // ---- the read-only caret in silver ---------------------------------------------------
 
 // a hex colour's three channels
-const channels = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-function token(name) {
+const channels: (hex: string) => number[] = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+function token(name: string) {
   const m = new RegExp(`--${name}:(#[0-9A-Fa-f]{6})`).exec(between(tokens, ":root{", "\n}"));
   assert.ok(m, name);
   return m[1];
@@ -441,7 +441,7 @@ function token(name) {
 
 test("the answer's caret and selection are greys, lighter than the solid ink the typing box draws them in", () => {
   const caret = channels(token("read-caret")), select = channels(token("read-select"));
-  for (const [name, c] of [["read-caret", caret], ["read-select", select]]) {
+  for (const [name, c] of [["read-caret", caret], ["read-select", select]] as [string, number[]][]) {
     assert.ok(c[0] === c[1] && c[1] === c[2], `${name} is not a grey: ${c}`);
     assert.ok(c[0] >= 0x99, `${name} is not a light grey: ${c}`);
   }
@@ -469,26 +469,26 @@ test("Mac board: the block caret takes its silver form in the answer and its own
   assert.match(mac, /\n  #fatcaretlift\.ro\{visibility:hidden\}/);
   // the block's own focus listener, run over stand-ins
   const listener = between(mac, 'document.addEventListener("focusin", e => {\n    const el = trackable(e.target);', "\n  });");
-  const cls = () => {
-    const s = new Set();
+  const cls: () => ResponseCaretClassList = () => {
+    const s = new Set<string>();
     return { add: n => s.add(n), remove: n => s.delete(n), contains: n => s.has(n), toggle: (n, on) => (on ? s.add(n) : s.delete(n)) };
   };
   const bar = { classList: cls() }, lift = { classList: cls() };
-  const field = tag => ({ tagName: tag, classList: cls() });
+  const field: (tag: string) => { tagName: string; classList: ResponseCaretClassList } = tag => ({ tagName: tag, classList: cls() });
   const reply = field("DIV"), ta = field("TEXTAREA"), title = field("SPAN");
   reply.classList.add("reply");
   title.classList.add("title");
-  const heard = [];
+  const heard: ((e: { target: unknown }) => void)[] = [];
   const context = vm.createContext({ cells: [bar, lift], queue: () => {}, trackable: t => t,
-    document: { addEventListener: (type, fn) => heard.push(fn) } });
+    document: { addEventListener: (type, fn) => heard.push(fn) } } satisfies ResponseCaretFocusGlobals);
   vm.runInContext("let cur = null, isField = false;\n" + listener, context);
-  const focus = target => heard[0]({ target });
+  const focus: (target: unknown) => void = target => heard[0]({ target });
   focus(reply);
   assert.equal(bar.classList.contains("ro"), true);
   assert.equal(lift.classList.contains("ro"), true);
   for (const other of [ta, title, null]) {
     focus(other);
-    assert.equal(bar.classList.contains("ro"), false, other && other.tagName);
-    assert.equal(lift.classList.contains("ro"), false, other && other.tagName);
+    assert.equal(bar.classList.contains("ro"), false, other! && other.tagName);
+    assert.equal(lift.classList.contains("ro"), false, other! && other.tagName);
   }
 });

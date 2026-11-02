@@ -1,6 +1,6 @@
 """The server's side of the Omni entry rule, held to the same table the page's
 side is (tests/fixtures/omni-entry-cases.json, also read by
-tests/omni-card-motion.test.cjs), so the two can never read a title two ways.
+tests/omni-card-motion.test.cts), so the two can never read a title two ways.
 
   entry      a typed title asks for an Omni ticket only when its first line,
              cut at 80 characters, is exactly one of the accepted word sets
