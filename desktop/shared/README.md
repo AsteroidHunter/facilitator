@@ -91,7 +91,7 @@ Serve").
 | `hello` | `protocol: 1` | the guard is running |
 | `probing` | | looking at the two ports |
 | `starting` | `pid` | an owned server was spawned |
-| `ready` | `mode` (`owned`, `adopted` or `attached`), `url`, `pid`, `verified` (adopted and attached only), `ms` | the board answers |
+| `ready` | `mode` (`owned`, `adopted` or `attached`), `url`, `pid`, `verified` (adopted and attached only), `ms`, `why` (what began the look: `launch`, `retry`, `lost`, `stopped`, `again`, `other-answered` or `restart`; the app loads the page again at a `restart`) | the board answers |
 | `lost` | `mode` | the board stopped answering, or the owned server ended without being asked |
 | `refused` | `reason`, `text`, `again_in` (`server-exited` only) | nothing usable; `text` is the error page's sentence; `again_in` is the seconds until the guard tries again by itself |
 | `moved` | `from`, `to`, `why` (`elsewhere` only) | with `--may-move`: the board's pair is now `to`, written into the config |

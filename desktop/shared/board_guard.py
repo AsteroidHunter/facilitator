@@ -691,7 +691,8 @@ class Guard:
         self.log("adopt" if adopt else "attach", pid=detail["pid"], verified=detail["verified"],
                  bridge=None if detail["bridge"] else "not-owned")
         self.log("ready", mode=mode, pid=detail["pid"], verified=detail["verified"], ms=ms)
-        self.emit("ready", mode=mode, url=self.url, pid=detail["pid"], verified=detail["verified"], ms=ms)
+        self.emit("ready", mode=mode, url=self.url, pid=detail["pid"], verified=detail["verified"], ms=ms,
+                  why=self.look_why)
         self.after_ready()
 
     def refuse(self, reason, text=None, watch=False):
@@ -875,7 +876,7 @@ class Guard:
                 self.state = "owned"
                 ms = int((time.monotonic() - self.child_began) * 1000)
                 self.log("ready", mode="owned", pid=child.pid, ms=ms)
-                self.emit("ready", mode="owned", url=self.url, pid=child.pid, ms=ms)
+                self.emit("ready", mode="owned", url=self.url, pid=child.pid, ms=ms, why=self.look_why)
                 self.after_ready()
                 return
             if pids and child.pid not in pids:

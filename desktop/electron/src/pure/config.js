@@ -106,6 +106,14 @@ function originFromReady(url) {
   return Number.isInteger(port) && port >= PORT_MIN && port <= PORT_MAX ? originOf(port) : null;
 }
 
+// whether the window loads the board again at a ready: the ready that ends a
+// restart (facilitator restart through the app, the guard's `why` is "restart"), over
+// a page that has loaded and on the same address; a board that moved is loaded at its
+// new address by the move's own rule, and any other ready leaves the page alone
+function reloadsAtReady(event, page) {
+  return event.event === "ready" && event.why === "restart" && page.committed && !page.moved;
+}
+
 // the guard's flags beyond its folder, port and engine: the app owns the board it
 // starts or finds (--own-board); it may move the board to a free pair, as facilitator
 // run does, only when the port came from the board's own config, so a run that
@@ -118,5 +126,5 @@ function guardFlags(env, bundle) {
   return flags;
 }
 
-module.exports = { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady,
+module.exports = { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, reloadsAtReady,
                    guardFlags, NO_FOLDER, NEEDED, DEFAULT_PORT, PORT_MIN, PORT_MAX };

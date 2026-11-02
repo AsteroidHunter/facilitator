@@ -6,7 +6,7 @@ const path: typeof import("node:path") = require("node:path");
 const { test }: typeof import("node:test") = require("node:test");
 const { triggerFor }: import("../../ts/pure/clock").Api = require("../../src/pure/clock");
 const { chooseProfile, bakedCheckoutOf }: import("../../ts/pure/profile").Api = require("../../src/pure/profile");
-const { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, guardFlags,
+const { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, guardFlags, reloadsAtReady,
         NO_FOLDER, NEEDED }: import("../../ts/pure/config").Api = require("../../src/pure/config");
 const { parseCommand }: import("../../ts/pure/commands").Api = require("../../src/pure/commands");
 const { allowed, installPermissions }: import("../../ts/permissions").Api = require("../../src/permissions");
@@ -206,4 +206,14 @@ test("log lines wait for the guard's hello, then go in order", () => {
   log.detach();
   log({ kind: "guard-exit" });
   assert.equal(log.pending(), 1);
+});
+
+test("the window loads the board again only at the ready that ends a restart", () => {
+  const ready = (why?: string) => ({ event: "ready", mode: "owned", url: O + "/", why });
+  assert.equal(reloadsAtReady(ready("restart"), { committed: true, moved: false }), true);
+  assert.equal(reloadsAtReady(ready("restart"), { committed: false, moved: false }), false);   // nothing loaded yet
+  assert.equal(reloadsAtReady(ready("restart"), { committed: true, moved: true }), false);     // the move's own load
+  for (const why of ["launch", "retry", "lost", "stopped", "again", undefined])
+    assert.equal(reloadsAtReady(ready(why), { committed: true, moved: false }), false, String(why));
+  assert.equal(reloadsAtReady({ event: "probing", why: "restart" }, { committed: true, moved: false }), false);
 });

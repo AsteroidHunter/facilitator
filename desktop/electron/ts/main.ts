@@ -45,7 +45,7 @@ if (profile.kind === "refuse") {
 
 function run() {
   const { Menu, session }: typeof import("electron") = require("electron");
-  const { resolveConfig, readRunConfig, firstFullScreen, checkFiles, originOf, originFromReady, guardFlags }: import("./pure/config").Api =
+  const { resolveConfig, readRunConfig, firstFullScreen, checkFiles, originOf, originFromReady, reloadsAtReady, guardFlags }: import("./pure/config").Api =
     require("./pure/config");
   const { buildMenuTemplate }: import("./pure/menu-template").Api = require("./pure/menu-template");
   const { triggerFor }: import("./pure/clock").Api = require("./pure/clock");
@@ -296,8 +296,14 @@ function run() {
       } else if (!boardCommitted || moved) {
         if (status!.state === "error") status!.show("starting", "Starting the board");
         loadBoard(moved ? wasAt : null).catch(() => {});
-      } else if (status!.state !== "none") {
-        status!.hide();
+      } else {
+        if (status!.state !== "none") status!.hide();
+        // a restart through the app: the page was loaded from the board that stopped,
+        // so it loads again, through its own "Leave site?" question for unsaved work
+        if (reloadsAtReady(event, { committed: boardCommitted, moved }) && boardWindow!.alive()) {
+          log({ kind: "window", event: "reload", why: "restart" });
+          load(origin! + "/");
+        }
       }
     } else if (event.event === "moved") {
       log({ kind: "board", event: "moved", from: event.from, to: event.to, why: event.why });

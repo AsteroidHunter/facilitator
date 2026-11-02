@@ -106,6 +106,14 @@ function originFromReady(url: unknown): string | null {
   return Number.isInteger(port) && port >= PORT_MIN && port <= PORT_MAX ? originOf(port) : null;
 }
 
+// whether the window loads the board again at a ready: the ready that ends a
+// restart (facilitator restart through the app, the guard's `why` is "restart"), over
+// a page that has loaded and on the same address; a board that moved is loaded at its
+// new address by the move's own rule, and any other ready leaves the page alone
+function reloadsAtReady(event: GuardEvent, page: { committed: boolean; moved: boolean }): boolean {
+  return event.event === "ready" && event.why === "restart" && page.committed && !page.moved;
+}
+
 // the guard's flags beyond its folder, port and engine: the app owns the board it
 // starts or finds (--own-board); it may move the board to a free pair, as facilitator
 // run does, only when the port came from the board's own config, so a run that
@@ -118,6 +126,6 @@ function guardFlags(env: EnvVars, bundle: string | null): string[] {
   return flags;
 }
 
-module.exports = { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady,
+module.exports = { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, reloadsAtReady,
                    guardFlags, NO_FOLDER, NEEDED, DEFAULT_PORT, PORT_MIN, PORT_MAX } satisfies Api;
-export type Api = { resolveConfig: typeof resolveConfig; readRunConfig: typeof readRunConfig; configuredPort: typeof configuredPort; firstFullScreen: typeof firstFullScreen; checkFiles: typeof checkFiles; originOf: typeof originOf; originFromReady: typeof originFromReady; guardFlags: typeof guardFlags; NO_FOLDER: typeof NO_FOLDER; NEEDED: typeof NEEDED; DEFAULT_PORT: typeof DEFAULT_PORT; PORT_MIN: typeof PORT_MIN; PORT_MAX: typeof PORT_MAX };
+export type Api = { resolveConfig: typeof resolveConfig; readRunConfig: typeof readRunConfig; configuredPort: typeof configuredPort; firstFullScreen: typeof firstFullScreen; checkFiles: typeof checkFiles; originOf: typeof originOf; originFromReady: typeof originFromReady; reloadsAtReady: typeof reloadsAtReady; guardFlags: typeof guardFlags; NO_FOLDER: typeof NO_FOLDER; NEEDED: typeof NEEDED; DEFAULT_PORT: typeof DEFAULT_PORT; PORT_MIN: typeof PORT_MIN; PORT_MAX: typeof PORT_MAX };
