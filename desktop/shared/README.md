@@ -101,6 +101,7 @@ Serve").
 | `stopped` | `ms` | that server is gone and both ports are free |
 | `stop-refused` | `text` | the server still ran after STOP_WAIT and was left alone |
 | `bye` | | the guard is exiting |
+| `pass` | `port`, `value` (none when no pass could be made) | the answer to `pass`: a window cookie's value for the app's window, to be set as `facilitator_window_<port>`, its hash already in `data/window-keys.json` |
 
 `ready` carries `pid` for an attached board too; `verified` says whether its
 listener read back as this board's `server.py`.
@@ -131,6 +132,18 @@ the app (below).
 - `log {...}`: one of the app's own log lines. The app sends `kind` and that kind's
   fields; the guard adds `ts`, `level` (`error` when the object carries
   `"level": "error"`, otherwise `info`) and `src: "shell"`, and writes the line.
+- `pass` or `pass <hash>`: the app window's way through the board's lock. The board's
+  own command (`new_window_pass`) makes a window cookie's value, adds its hash to
+  `data/window-keys.json` as the board adds a window's (under a lock on `data/` that
+  the server holds too, the newest 16 kept), and lets go the entry whose hash is
+  `<hash>`, 64 lowercase hex characters, the SHA-256 of the cookie the app held
+  before; anything else after `pass` lets nothing go. The value goes to the app in
+  one `pass` event, on this pipe alone, never in the log, and no route answers with
+  it. The board reads the file again when a window cookie it does not hold arrives,
+  at most once a second, so the cookie opens a board that started before it was
+  made. A `pass` event with no `value` when the command is not loaded, is too old to
+  have `new_window_pass`, or could not write the file. The guard makes a pass only
+  when asked.
 
 **Refusal reasons**: `incompatible-board`, `port-unreadable`, `port-foreign`,
 `other-board`, `port-ambiguous`, `bridge-port-held`, `server-exited` (the text is the
@@ -265,8 +278,9 @@ the guard's own lines, `shell` for the app's), then that kind's fields. 5 MB per
 and 30 files kept, as the server's own logs. The guard's own kinds are `probe`,
 `start`, `auto-start`, `attach`, `adopt`, `ready`, `lost` (with `stopped` for a stop
 someone asked for), `refused`, `bridge`, `moved`, `restart`, `quit-asked`,
-`replace-asked`, `detached`, `orphaned`, `record`, `quit`, `stopped` and
-`stop-refused`; the app sends `launch`,
+`replace-asked`, `detached`, `orphaned`, `record`, `quit`, `stopped`,
+`stop-refused` and `pass` (with `outcome`: `made`, `unwritten` or `unsupported`);
+the app sends `launch`,
 `config`, `usable`, `window`, `floor`, `fullscreen`, `nav-denied`, `popup`,
 `open-outside`, `download`, `terminal`, `leave`, `board`, `login-item`, `tray`,
 `quit` and `guard-exit`. Never logged: message or title

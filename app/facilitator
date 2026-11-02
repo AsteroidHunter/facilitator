@@ -219,11 +219,13 @@ the checkout only hands over to this one.
 
 import ctypes
 import errno
+import fcntl
 import hashlib
 import http.client
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -2108,19 +2110,82 @@ def chrome_allowed():
 # as the server reads them
 WINDOW_KEYS = DATA / "window-keys.json"
 WINDOW_HASH_SHAPE = re.compile(r"[0-9a-f]{64}")
+WINDOW_KEYS_KEPT = 16   # server.py's: window cookies the board keeps, the oldest let go past these
+WINDOW_KEYS_LOCK_WAIT = 2.0   # server.py's: seconds a writer of the file waits for the other one
+
+
+def read_window_keys():
+    """The entries of data/window-keys.json the board would hold, oldest first,
+    as server.py's _read_window_keys reads them; none for a file that is
+    missing or is not one."""
+    try:
+        raw = json.loads(WINDOW_KEYS.read_text())
+    except (OSError, ValueError):
+        return []
+    keys = raw.get("keys") if isinstance(raw, dict) else None
+    if not isinstance(keys, list):
+        return []
+    return [k for k in keys if isinstance(k, dict) and isinstance(k.get("hash"), str)
+            and WINDOW_HASH_SHAPE.fullmatch(k["hash"])][-WINDOW_KEYS_KEPT:]
 
 
 def window_key_kept():
     """Whether the board keeps any window's cookie. None kept means no window
     was ever let in, so the board refuses every window open on it."""
+    return bool(read_window_keys())
+
+
+def window_keys_locked(write):
+    """write() run while this process alone writes data/window-keys.json: the
+    server and the board guard (through this command) both add to it, so each
+    holds an exclusive lock on the data folder itself while it reads the file
+    and writes it again (server.py, _window_keys_locked). Tried every 10 ms
+    for WINDOW_KEYS_LOCK_WAIT seconds, then an OSError. A reader takes no
+    lock, since each write is a whole file moved into place."""
+    fd = os.open(DATA, os.O_RDONLY)
     try:
-        raw = json.loads(WINDOW_KEYS.read_text())
-    except (OSError, ValueError):
-        return False
-    keys = raw.get("keys") if isinstance(raw, dict) else None
-    return isinstance(keys, list) and any(
-        isinstance(k, dict) and isinstance(k.get("hash"), str) and WINDOW_HASH_SHAPE.fullmatch(k["hash"])
-        for k in keys)
+        deadline = time.monotonic() + WINDOW_KEYS_LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise OSError(errno.EAGAIN, "the window cookies' file is held by another writer") from None
+                time.sleep(0.01)
+        return write()
+    finally:
+        os.close(fd)
+
+
+def new_window_pass(drop=None):
+    """A window cookie's value for the Facilitator app's window, made when its
+    board guard asks for one (board_guard.py, the pass command) and handed to
+    the app on the guard's pipe alone: no route answers with it, no program
+    has it in its arguments, and this command never prints it. Its hash goes
+    into data/window-keys.json as the board adds a window's (server.py,
+    _new_window_key): the file read fresh, the entry whose hash is drop (the
+    cookie the app held before) let go, the new one added, the newest
+    WINDOW_KEYS_KEPT kept, and the file written whole for this account alone.
+    The board reads the file again when a cookie it does not hold arrives
+    (server.py, _windowed). OSError when the file could not be written."""
+    value = secrets.token_urlsafe(32)
+    entry = {"hash": hashlib.sha256(value.encode("latin-1")).hexdigest(), "made": int(time.time())}
+
+    def write():
+        kept = ([k for k in read_window_keys() if k["hash"] != drop] + [entry])[-WINDOW_KEYS_KEPT:]
+        tmp = WINDOW_KEYS.with_name(WINDOW_KEYS.name + ".tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                os.fchmod(fd, 0o600)
+                f.write(json.dumps({"keys": kept}, indent=1) + "\n")
+            os.replace(tmp, WINDOW_KEYS)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+    window_keys_locked(write)
+    return value
 
 
 # --- stop: closing the board's own window ------------------------------------

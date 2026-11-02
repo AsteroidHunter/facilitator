@@ -14,6 +14,7 @@ by the fixture CLI or by the case itself, each by the pid read back for it.
     <worktree>/data/.venv/bin/python3 -m unittest discover desktop/shared/tests
 """
 
+import hashlib
 import http.server
 import importlib.machinery
 import importlib.util
@@ -1361,6 +1362,53 @@ class BoardGuardCases(Case):
         with urllib.request.urlopen(keyed, timeout=5) as got:
             self.assertEqual(got.status, 200)
         self.assertTrue(fixtures.stop_server(server, info["port"]))
+
+    def test_g44_pass_for_the_app_window(self):
+        # the app's way through the board's lock: `pass` has the board's command make a
+        # window cookie's value, its hash added to data/window-keys.json, and the guard
+        # hands it to the app on its output alone, with the port whose cookie name it
+        # goes under; the board, started before the pass, lets that cookie in.
+        # `pass <hash>` lets the app's old cookie go; anything else after pass lets
+        # nothing go. The log says what came of each and never holds a pass or a hash
+        info = self.fixture(lock=True)
+        run, _ = self.owned(info, flags=("--own-board",))
+        keys_file = Path(info["board"]) / "data" / "window-keys.json"
+
+        def held():
+            return [k["hash"] for k in json.loads(keys_file.read_text())["keys"]]
+
+        def digest(value):
+            return hashlib.sha256(value.encode("latin-1")).hexdigest()
+
+        run.send("pass")
+        at, first = run.wait_event("pass", 10)
+        self.assertEqual(first["port"], info["port"])
+        self.assertRegex(first.get("value") or "", r"^[A-Za-z0-9_-]{43}$")
+        self.assertEqual(held(), [digest(first["value"])])
+        self.assertEqual(keys_file.stat().st_mode & 0o777, 0o600)
+        url = f"http://127.0.0.1:{info['port']}/state"
+        for value, status in ((first["value"], 200), ("made-up-" + first["value"][8:], 401)):
+            cookie = {"Cookie": f"facilitator_window_{info['port']}={value}"}
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=cookie), timeout=5) as got:
+                    answered = got.status
+            except urllib.error.HTTPError as refused:
+                answered = refused.code
+            self.assertEqual(answered, status, value == first["value"] and "the pass did not open the board"
+                             or "a made-up cookie opened the board")
+        run.send("pass " + digest(first["value"]))
+        at, second = run.wait_event("pass", 10, after=at + 1)
+        self.assertNotEqual(second["value"], first["value"])
+        self.assertEqual(held(), [digest(second["value"])])
+        run.send("pass not-a-hash")
+        _, third = run.wait_event("pass", 10, after=at + 1)
+        self.assertEqual(held(), [digest(second["value"]), digest(third["value"])])
+        lines = [line for line in self.app_log(info) if line.get("kind") == "pass"]
+        self.assertEqual([line.get("outcome") for line in lines], ["made", "made", "made"])
+        logged = "".join(path.read_text() for path in (Path(info["fixture"]) / "logs").glob("*.log"))
+        for given in (first, second, third):
+            self.assertNotIn(given["value"], logged)
+            self.assertNotIn(digest(given["value"]), logged)
 
     def test_g41_calm_tries_after_a_server_that_stops(self):
         # a server that stops while starting: Try again pressed five times at once

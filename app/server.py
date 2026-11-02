@@ -1250,6 +1250,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import errno
 import fcntl
 import gzip
 import hashlib
@@ -2670,6 +2671,18 @@ def _lane_in_touch(ow: str) -> bool:
 # window on to / so the code leaves the address bar. The board keeps only the
 # cookie's hash, in data/window-keys.json, so that file alone opens nothing.
 #
+# The Facilitator app's window gets its cookie another way, with no code: its
+# board guard has the facilitator command make a cookie's value
+# (new_window_pass), add its hash to that file and hand the value to the app
+# on the guard's own pipe, so it is in no route's answer and in no program's
+# arguments, and the app sets it in its own window. A window cookie the board
+# does not hold has it read the file again, at most once per
+# WINDOW_KEYS_REREAD, so a cookie made after the board started is let in.
+# Both write the file, so each holds a lock on the data folder while it reads
+# the file and writes it again (_window_keys_locked), and neither writes over
+# what the other added. A program of this account that can write the file can
+# let a window in this way; it can read the agent key there too.
+#
 # The limit, which no secret sent over a loopback port can close: while the
 # board is down, during a restart say, a program of another account can take
 # its port and catch what the window or an agent sends it. A cookie also
@@ -2697,6 +2710,8 @@ WINDOW_HASH_SHAPE = re.compile(r"[0-9a-f]{64}")
 WINDOW_COOKIE = f"facilitator_window_{PORT}"
 WINDOW_COOKIE_LIFE = 10 * 365 * 24 * 3600   # seconds, as the phone's sign-in
 WINDOW_KEYS_KEPT = 16       # window cookies the board keeps; a new one past these drops the oldest
+WINDOW_KEYS_REREAD = 1.0    # seconds: a window cookie the board does not hold reads the file again at most once in this long
+WINDOW_KEYS_LOCK_WAIT = 2.0  # seconds a writer of the file waits for the other one (the facilitator command)
 LAUNCH_LIFE = 60.0          # seconds a launch code is good for
 LAUNCHES_HELD = 16          # launch codes waiting at once; a new one past these drops the oldest
 LOCK_REFUSAL = ("this board answers only its own window and agents that carry its key: "
@@ -2733,6 +2748,7 @@ LOCKED_AGAIN = "<script>location.replace(location.href)</script>"
 _board_lock = False
 _agent_key: str | None = None
 _window_keys: list = []          # [{hash, made}], oldest first
+_window_keys_missed = float("-inf")   # the monotonic time a cookie the board did not hold last had it read the file
 _launches: dict = {}             # a launch code's hash -> the monotonic time it stops being good
 
 
@@ -2831,27 +2847,70 @@ def _cookie_values(scope: dict, wanted: str) -> list:
     return found
 
 
-def _windowed(scope: dict) -> bool:
-    """Whether the request carries a window cookie the board gave, its hash
-    compared in constant time with each one kept."""
+def _held_window_cookie(digests: list) -> bool:
+    """Whether any of these hashes is one the board holds, each compared in
+    constant time with each one kept."""
     kept = [entry["hash"] for entry in _window_keys]
-    if not kept:
+    return any(secrets.compare_digest(digest, held) for digest in digests for held in kept)
+
+
+def _windowed(scope: dict) -> bool:
+    """Whether the request carries a window cookie the board holds. One it
+    does not hold, which the Facilitator app's guard may have added to the
+    file since the board read it, has the board read the file again and hold
+    what it holds now, at most once per WINDOW_KEYS_REREAD, so a caller
+    making cookies up costs it one small read in that time. A request with no
+    window cookie, or with one held, never reads it."""
+    global _window_keys, _window_keys_missed
+    digests = [_key_digest(value) for value in _cookie_values(scope, WINDOW_COOKIE)]
+    if not digests:
         return False
-    for value in _cookie_values(scope, WINDOW_COOKIE):
-        digest = _key_digest(value)
-        if any(secrets.compare_digest(digest, held) for held in kept):
-            return True
-    return False
+    if _held_window_cookie(digests):
+        return True
+    now = time.monotonic()
+    if now - _window_keys_missed < WINDOW_KEYS_REREAD:
+        return False
+    _window_keys_missed = now
+    _window_keys = _read_window_keys()
+    return _held_window_cookie(digests)
+
+
+def _window_keys_locked(write):
+    """write() run while this process alone writes data/window-keys.json: the
+    facilitator command writes it too, for the Facilitator app's window
+    (new_window_pass), and holds the same lock, an exclusive one on the data
+    folder itself, while it reads the file and writes it again. Tried every
+    10 ms for WINDOW_KEYS_LOCK_WAIT seconds, then an OSError. Readers take no
+    lock, since each write is a whole file moved into place."""
+    fd = os.open(DATA, os.O_RDONLY)
+    try:
+        deadline = time.monotonic() + WINDOW_KEYS_LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise OSError(errno.EAGAIN, "the window cookies' file is held by another writer") from None
+                time.sleep(0.01)
+        return write()
+    finally:
+        os.close(fd)
 
 
 def _new_window_key() -> str:
-    """A new window cookie's value, its hash kept, the oldest past
-    WINDOW_KEYS_KEPT let go."""
+    """A new window cookie's value, its hash added to what the file holds now
+    (the facilitator command may have added to it since the board read it),
+    the oldest past WINDOW_KEYS_KEPT let go."""
     global _window_keys
     value = secrets.token_urlsafe(32)
-    kept = (_window_keys + [{"hash": _key_digest(value), "made": int(time.time())}])[-WINDOW_KEYS_KEPT:]
-    _write_private(WINDOW_KEYS_PATH, json.dumps({"keys": kept}, indent=1) + "\n")
-    _window_keys = kept
+    entry = {"hash": _key_digest(value), "made": int(time.time())}
+
+    def write() -> list:
+        kept = (_read_window_keys() + [entry])[-WINDOW_KEYS_KEPT:]
+        _write_private(WINDOW_KEYS_PATH, json.dumps({"keys": kept}, indent=1) + "\n")
+        return kept
+    _window_keys = _window_keys_locked(write)
     return value
 
 
@@ -3053,18 +3112,20 @@ def _relaunch_tabs(tabs: list) -> list:
     is. Anything else is not the board's and is left alone (None).
 
     A launch code goes with the board's own page only while the board keeps
-    no window cookie at all (window-keys.json missing or empty): that is the
-    first restart after an update from a version before the lock, whose
-    windows hold no cookie yet, and this lets them in where they are. It is
-    decided once for the whole relaunch, so every tab of that restart, in
-    any Chrome profile, gets a code of its own. Once any window has been let
-    in, a relaunch makes no code: each tab just loads its page again, so one
-    whose Chrome holds the cookie shows the board, and a tab of some other
-    Chrome a caller names gets a reload and nothing it can spend. A code
-    whose send did not end SENT (a tab gone or changed, or Chrome not asked)
-    is cancelled before the next tab, so it lets nothing in."""
+    no window cookie at all (window-keys.json missing or empty, read now, so
+    a cookie the Facilitator app's guard added since the board started
+    counts): that is the first restart after an update from a version before
+    the lock, whose windows hold no cookie yet, and this lets them in where
+    they are. It is decided once for the whole relaunch, so every tab of that
+    restart, in any Chrome profile, gets a code of its own. Once any window
+    has been let in, a relaunch makes no code: each tab just loads its page
+    again, so one whose Chrome holds the cookie shows the board, and a tab
+    of some other Chrome a caller names gets a reload and nothing it can
+    spend. A code whose send did not end SENT (a tab gone or changed, or
+    Chrome not asked) is cancelled before the next tab, so it lets nothing
+    in."""
     app_page = _page_key(_window_config().get("app_url") or "")
-    coded = not _window_keys
+    coded = not _read_window_keys()
     answers = []
     for wid, place, url in tabs:
         own = _own_page(url)

@@ -11,14 +11,18 @@ app/ and everything the board writes in data/ beside it.
 
 Output: one JSON object per line, {"event": <name>, ...fields}, flushed after each
 line: hello, probing, starting, ready, lost, refused, stopping, stopped,
-stop-refused, bye, and with --own-board moved, quit-asked and replace-asked.
+stop-refused, bye, pass, and with --own-board moved, quit-asked and replace-asked.
 Nothing else ever reaches standard output: what the board's own module might print
 goes nowhere.
 
 Input: one command per line. `quit` stops a server this guard started and ends;
 `retry` is the error page's Try again; `detach`, with --own-board, ends the guard
 and leaves the board running for a new copy of the app (without the flag it is
-quit); `log {...}` is one of the app's own log lines. The end of input means quit, and so do SIGINT, SIGTERM and SIGHUP, which is
+quit); `log {...}` is one of the app's own log lines; `pass [<hash>]` asks for the
+app window's way through the board's lock: the board's own command makes a window
+cookie's value and adds its hash to data/window-keys.json, letting go the one whose
+hash the app names (the cookie it held before), and the value goes to the app in a
+pass event, on this pipe alone, never in the log. The end of input means quit, and so do SIGINT, SIGTERM and SIGHUP, which is
 how a crashed or force-quit app still stops the server it owned: its end of the
 pipe closes.
 
@@ -50,6 +54,7 @@ import importlib.util
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import subprocess
@@ -87,6 +92,7 @@ MOVE_TRIES = 3              # moves to a free pair at one launch or Try again, a
 MOVE_REASONS = ("port-foreign", "bridge-port-held", "other-board", "port-ambiguous")
 RECORD = "desktop-app.json" # in the board's data/: where the CLI finds the app
 RECORD_KEPT = ("node", "npm", "sign_identity")   # what the install recorded, kept when the guard rewrites it
+PASS_HASH = re.compile(r"[0-9a-f]{64}")   # the SHA-256 of the window cookie the app held before, in hex
 
 # what the board's facilitator module must offer (root S3)
 NEEDED = ("HERE", "CLONE", "DATA", "CONFIG", "LOG_DIR", "server_python", "listener_pids",
@@ -331,6 +337,8 @@ class Guard:
                     self.inbox.put(("retry", None))
                 elif line == "detach":
                     self.inbox.put(("detach", None))
+                elif line == "pass" or line.startswith("pass "):
+                    self.inbox.put(("pass", line[5:].strip()))
                 elif line.startswith("log "):
                     try:
                         self.engine_log(json.loads(line[4:]))
@@ -339,6 +347,26 @@ class Guard:
         except (OSError, ValueError):
             pass
         self.inbox.put(("quit", "end-of-input"))
+
+    def do_pass(self, held):
+        """The app window's way through the board's lock: a window cookie's value
+        from the board's own command (new_window_pass), its hash added to
+        data/window-keys.json, with the cookie whose hash the app named let go,
+        given to the app in a pass event with the port whose cookie name it goes
+        under. On this pipe alone: the value is never logged, and no route answers
+        with it. No value when the command is not loaded, is too old to make one,
+        or could not write the file. One is made only when the app asks: at its
+        first load, after a move and after the board refused it."""
+        make = getattr(self.cli, "new_window_pass", None) if self.cli is not None else None
+        value = None
+        if make is not None:
+            try:
+                value = make(held if PASS_HASH.fullmatch(held or "") else None)
+            except (Exception, SystemExit):
+                value = None
+        outcome = "made" if value else "unwritten" if make is not None else "unsupported"
+        self.log("pass", level="info" if value else "error", outcome=outcome)
+        self.emit("pass", port=self.port, value=value)
 
     def on_signal(self, signum, frame):
         self.inbox.put(("quit", signal.Signals(signum).name))
@@ -1129,6 +1157,9 @@ class Guard:
                 return 0
             if kind == "retry":
                 self.ask_retry()
+                continue
+            if kind == "pass":
+                self.do_pass(value)
                 continue
             if kind == "restart":
                 self.do_restart()
