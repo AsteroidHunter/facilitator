@@ -3192,13 +3192,20 @@ UNINSTALL_HELP = """usage: facilitator uninstall [--keep-data | --delete-data]
 
 Remove what install made: data/.venv, app/tests/node_modules, generated
 config, owned command and agent-skill links, and the Claude Code status line
-entry install added. Never removes this folder or stops a running server.
+entry install added. It also removes what facilitator app install made: the
+Facilitator app, when it was built from this folder, and on every uninstall
+its build files in desktop/electron (node_modules, .cache and out). Never
+removes this folder or stops a running server. Quit the Facilitator app
+first; uninstall does not run while it is open.
 
 After the banner it asks whether to keep the board's data in data/: cards
 and their history, attachments, settings, profile, run config, magic boxes,
 logs, the phone sign-in, the push key and the backups. Only a no and then a
 yes to "Are you sure?" deletes everything in data/ but the board's own
-Python. Enter, any other answer or no terminal keeps it all.
+Python, and the Facilitator app's stored settings with it, in:
+  ~/Library/Application Support/Facilitator
+They stay while any Facilitator app is still installed, since it still uses
+them. Enter, any other answer or no terminal keeps it all.
 
   --keep-data     keep it all without asking
   --delete-data   answer the first question with no, so only "Are you
@@ -3611,8 +3618,9 @@ def cmd_app(args):
     """The Mac app (C4): opt-in, built here from the checkout's own desktop/electron,
     each step through run_held as the test packages are, installed into
     ~/Applications by the build itself, which refuses while it runs from there.
-    restart puts a new copy in place of the running one with the board left
-    running (bring_in_new_copy)."""
+    install stops before building when the board's own Python is missing, which
+    the app needs to start the board. restart puts a new copy in place of the
+    running one with the board left running (bring_in_new_copy)."""
     if args[1:2] == ["restart"] and all(a == "--dry-run" for a in args[2:]):
         app = desktop_app()
         if not app["installed"]:
@@ -3629,6 +3637,9 @@ def cmd_app(args):
     if not (project / "package.json").is_file():
         sys.exit(problem("This checkout has no desktop/electron to build the app from.",
                          "Run facilitator update, then try again."))
+    if not VENV_PYTHON.exists():
+        sys.exit(problem("The board's own Python (data/.venv) is missing, and the Facilitator app needs it to start the board.",
+                         f"Run ./install.sh in {CLONE} first, then run: facilitator app install"))
     steps = [
         ("Installing the app's packages.", [npm, "--prefix", str(project), "ci", "--ignore-scripts", "--no-audit", "--no-fund"]),
         ("Fetching Electron.", [npm, "--prefix", str(project), "run", "fetch-electron"]),
@@ -3840,7 +3851,8 @@ def remove_desktop_app(app, keep_data=True, delete_profile=False):
     otherwise where it is is said. delete_profile, which is for deleted board
     data, takes the app's stored settings too, unless an app is left in place,
     this checkout's record or not, that may still use them. macOS keeps its own
-    Login Items list, which only the person changes."""
+    Login Items list, which only the person changes: right after the app is
+    removed, the line that says so is printed."""
     bundle = app["bundle"]
     if keep_data and (DESKTOP_APP.exists() or DESKTOP_APP.is_symlink()):
         DESKTOP_APP.unlink()
@@ -3856,12 +3868,12 @@ def remove_desktop_app(app, keep_data=True, delete_profile=False):
     if built_here and not running:
         remove_path(Path(bundle))
         ok(f"Removed the Facilitator app at {bundle}.")
+        print("If Facilitator is still listed in System Settings > General > Login Items, remove it there.")
         if delete_profile:
             remove_app_profile(bundle)
     else:
         skipped(f"Kept the Facilitator app at {bundle}: "
                 + ("it is running." if running else "it was built for another checkout."))
-    print("If Facilitator is still listed in System Settings > General > Login Items, remove it there.")
 
 
 def remove_app_build_files():
@@ -3885,7 +3897,7 @@ def remove_app_profile(bundle):
     if app_left_in_place(bundle):
         return
     if remove_path(APP_PROFILE):
-        ok(f"Removed {APP_PROFILE}.")
+        ok(f"Removed the Facilitator app's stored settings in {APP_PROFILE}.")
 
 
 def cmd_uninstall(args):
@@ -3912,7 +3924,10 @@ def cmd_uninstall(args):
     port = board_port()
     app = desktop_app()
     if app["running"]:
-        sys.exit(problem(f"The board is up on port {port}, run by the Facilitator app.",
+        if board_running(port):
+            sys.exit(problem(f"The board is up on port {port}, run by the Facilitator app.",
+                             "Quit Facilitator first, then run uninstall again."))
+        sys.exit(problem("The Facilitator app is open.",
                          "Quit Facilitator first, then run uninstall again."))
     up = state(port)
     if up is REFUSED:

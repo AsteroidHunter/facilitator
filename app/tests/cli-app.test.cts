@@ -456,9 +456,39 @@ test("a stale record is not believed: dead pids, or a pid whose start time diffe
   assert.equal(lastJson(gone.out).running, false);
 });
 
+test("app install stops before building when the board's own Python is missing, and says what to run", { skip: !DARWIN }, async () => {
+  await mkdir(path.join(clone, "desktop", "electron"), { recursive: true });
+  await writeFile(path.join(clone, "desktop", "electron", "package.json"), "{}");
+  const got = await py(command([
+    "RAN = []",
+    "    cli.find_node_tools = lambda: '/usr/bin/npm-stand-in'",
+    "    cli.run_held = lambda argv, cwd=None: (RAN.append([str(a) for a in argv]),",
+    "                                           subprocess.CompletedProcess(argv, 0, '', None))[1]",
+    "    cli.cmd_app(['app', 'install'])",
+  ].join("\n"), [
+    "print(json.dumps({'ran': RAN, 'record': cli.DESKTOP_APP.exists()}))",
+  ].join("\n")));
+  const lines = String(got.out).trim().split("\n");
+  const facts = JSON.parse(lines.at(-2)!);
+  assert.deepEqual(facts.ran, [], "something was built");
+  assert.equal(facts.record, false, "the app was noted as installed");
+  assert.equal(lastJson(got.out).exit,
+    "\n⚠ The board's own Python (data/.venv) is missing, and the Facilitator app needs it to start the board.\n"
+    + `  Run ./install.sh in ${clone} first, then run: facilitator app install`);
+  assert.doesNotMatch(got.out, /Installing the app's packages/);
+  // data/.venv with no python3 in it is as missing
+  await mkdir(path.join(clone, "data", ".venv", "bin"), { recursive: true });
+  const empty = await py(command("cli.find_node_tools = lambda: '/usr/bin/npm-stand-in'\n    cli.cmd_app(['app', 'install'])"));
+  assert.match(String(lastJson(empty.out).exit), /data\/\.venv\) is missing/);
+  await rm(path.join(clone, "data", ".venv"), { recursive: true, force: true });
+  await rm(path.join(clone, "desktop"), { recursive: true, force: true });
+});
+
 test("app install builds, installs and writes the record that run then honours", { skip: !DARWIN }, async () => {
   await mkdir(path.join(clone, "desktop", "electron"), { recursive: true });
   await writeFile(path.join(clone, "desktop", "electron", "package.json"), "{}");
+  await mkdir(path.join(clone, "data", ".venv", "bin"), { recursive: true });
+  await writeFile(path.join(clone, "data", ".venv", "bin", "python3"), "");
   const got = await py(command([
     "RAN = []",
     "    cli.find_node_tools = lambda: '/usr/bin/npm-stand-in'",
@@ -495,6 +525,7 @@ test("app install builds, installs and writes the record that run then honours",
   const run = await py(command("cli.APP_WAIT = 0.5\n    cli.cmd_run(['run'])"));
   assert.deepEqual(lastJson(run.out).opened, [path.join(apps, "Facilitator.app")]);
   await rm(path.join(clone, "desktop"), { recursive: true, force: true });
+  await rm(path.join(clone, "data", ".venv"), { recursive: true, force: true });
 });
 
 test("the app's rebuild finds the node the install recorded where the board's PATH has none",
@@ -538,6 +569,21 @@ test("the app's rebuild finds the node the install recorded where the board's PA
     await rm(path.join(clone, "desktop"), { recursive: true, force: true });
   });
 
+test("uninstall with the app open and the board stopped says the app is open, not that the board is up", { skip: !DARWIN }, async () => {
+  await appRunning();
+  const up = await py(command("cli.cmd_uninstall(['uninstall'])"));
+  assert.match(lastJson(up.out).exit, /^\s*⚠ The board is up on port \d+, run by the Facilitator app\.\n  Quit Facilitator first, then run uninstall again\.$/,
+    "the refusal for the app open with the board up changed");
+  // the board stops, the app stays open
+  const pids = await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])
+    .then(r => r.stdout.split(/\s+/).filter(Boolean).map(Number), () => []);
+  for (const pid of pids) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+  await until(async () => (await canBind(port)) && (await canBind(port + 1)), 10000, "the board's ports to be free");
+  const down = await py(command("cli.cmd_uninstall(['uninstall'])"));
+  assert.match(lastJson(down.out).exit, /^\s*⚠ The Facilitator app is open\.\n  Quit Facilitator first, then run uninstall again\.$/);
+  assert.doesNotMatch(down.out, /Your board's data|Uninstall finished/, "uninstall went on");
+});
+
 test("uninstall refuses while the app runs, and keeps an app built for another checkout", { skip: !DARWIN }, async () => {
   await appRunning();
   const refused = await py(command("cli.cmd_uninstall(['uninstall'])"));
@@ -548,7 +594,7 @@ test("uninstall refuses while the app runs, and keeps an app built for another c
   const kept = await py("cli.remove_desktop_app(cli.desktop_app())\nprint(json.dumps({'record': cli.DESKTOP_APP.exists()}))");
   assert.equal(lastJson(kept.out).record, false, "the record was kept");
   assert.match(kept.out, /Kept the Facilitator app at .*it was built for another checkout\./);
-  assert.match(kept.out, /System Settings > General > Login Items/);
+  assert.doesNotMatch(kept.out, /Login Items/, "an app that is still installed was said to be listed in Login Items");
   assert.ok((await stat(bundle)).isDirectory(), "the other checkout's app was removed");
   // one built for this checkout, and not running, goes
   const other = path.join(nest, "Here.app");
@@ -557,6 +603,6 @@ test("uninstall refuses while the app runs, and keeps an app built for another c
   await writeFile(path.join(other, "Contents", "Resources", "facilitator-app.json"), JSON.stringify({ checkout: clone }));
   await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle: other }));
   const gone = await py("cli.remove_desktop_app(cli.desktop_app())");
-  assert.match(gone.out, /Removed the Facilitator app at /);
+  assert.match(gone.out, /Removed the Facilitator app at [^\n]*\nIf Facilitator is still listed in System Settings > General > Login Items, remove it there\.\n/);
   await assert.rejects(stat(other));
 });

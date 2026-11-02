@@ -1192,6 +1192,11 @@ test("the app's record alone is no board data: nothing is asked, and the record 
   assert.equal(existsNow(bundle), false, "the app stayed");
 });
 
+// macOS keeps its own Login Items list: the line that says to clear it there is printed only right
+// after the app was removed, never beside an app that is kept
+const LOGIN_ITEMS = "If Facilitator is still listed in System Settings > General > Login Items, remove it there.";
+const LOGIN_ITEMS_AFTER_REMOVAL = new RegExp(`✓ Removed the Facilitator app at [^\\n]*\\.\\n${LOGIN_ITEMS.replace(/[.>]/g, "\\$&")}\\n`);
+
 test("--delete-data takes the app's record with the data step, and the app goes", async () => {
   const dir = await freshClone();
   await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
@@ -1205,6 +1210,8 @@ test("--delete-data takes the app's record with the data step, and the app goes"
   assert.equal(existsNow(path.join(data(dir), "desktop-app.json")), false);
   assert.doesNotMatch(res.out, /Removed the Facilitator app's record/, "the record was removed outside the data step");
   assert.match(res.out, /Removed the Facilitator app at /);
+  assert.match(res.out, LOGIN_ITEMS_AFTER_REMOVAL, res.out);
+  assert.equal(res.out.split(LOGIN_ITEMS).length - 1, 1, "the Login Items line was printed more than once");
   assert.equal(existsNow(bundle), false, "the app stayed");
 });
 
@@ -1290,7 +1297,7 @@ test("--delete-data takes the app's settings with the board's data", async () =>
   assert.equal(res.exit, null, res.out);
   assert.ok(keptNone(res.files), JSON.stringify(res.files));
   assert.equal(existsNow(left.profile), false, "the app's settings stayed with deleted data");
-  assert.match(res.out, /Removed .*Library\/Application Support\/Facilitator\./, res.out);
+  assert.match(res.out, /✓ Removed the Facilitator app's stored settings in .*Library\/Application Support\/Facilitator\./, res.out);
   for (const file of left.built) assert.equal(existsNow(file), false, `${file} stayed`);
   assert.equal(existsNow(bundle), false);
   // and with no app installed at all, deleted data still takes its settings
@@ -1334,6 +1341,7 @@ test("an app built for another checkout is left in place with its settings, even
   assert.equal(res.exit, null, res.out);
   assert.ok(keptNone(res.files), JSON.stringify(res.files));
   assert.match(res.out, /Kept the Facilitator app at .*it was built for another checkout\./);
+  assert.doesNotMatch(res.out, /Login Items/, "the app is still installed, so its Login Items entry still works");
   assert.equal(existsNow(bundle), true);
   assert.equal(existsNow(path.join(left.profile, "app-settings.json")), true, "the settings of an app that was left went");
   for (const file of left.built) assert.equal(existsNow(file), false, `${file} stayed`);
@@ -1409,7 +1417,7 @@ test("--delete-data with no record here and no app in Applications takes the app
   assert.equal(res.exit, null, res.out);
   assert.ok(keptNone(res.files), JSON.stringify(res.files));
   assert.equal(existsNow(left.profile), false, "the app's settings stayed with no app left");
-  assert.match(res.out, /Removed .*Library\/Application Support\/Facilitator\./, res.out);
+  assert.match(res.out, /✓ Removed the Facilitator app's stored settings in .*Library\/Application Support\/Facilitator\./, res.out);
   assert.equal(existsNow(path.join(dir, "home", "Applications", "Other.app")), true, "another app was touched");
 });
 
@@ -1427,5 +1435,7 @@ test("--delete-data takes the app's settings when uninstall removes this checkou
   assert.equal(existsNow(bundle), false, "this checkout's app stayed");
   assert.equal(existsNow(left.profile), false, "the app's settings stayed after its app was removed");
   assert.match(res.out, /Removed the Facilitator app at .*Applications\/Facilitator\.app\./, res.out);
-  assert.match(res.out, /Removed .*Library\/Application Support\/Facilitator\./, res.out);
+  assert.match(res.out, /✓ Removed the Facilitator app's stored settings in .*Library\/Application Support\/Facilitator\./, res.out);
+  // the Login Items line comes right after the app's removal, before the settings are dealt with
+  assert.match(res.out, LOGIN_ITEMS_AFTER_REMOVAL, res.out);
 });

@@ -35,7 +35,7 @@ With the app installed:
 - Yes to the board's own "Update Facilitator?" runs `facilitator update`, whose restart is `facilitator restart`'s: through the app, which first rebuilds and reopens itself when the update brought new app code. No Chrome window opens, and the window reloads onto the new version once the board answers again.
 - `facilitator stop` quits the app, which stops the board, then turns the phone link off. If the app is asking something, it says so; answer it in the app. In the app's own terminal it says to quit the app instead, since that would end the terminal too.
 - `facilitator status` adds "run by the Facilitator app".
-- `facilitator uninstall` asks you to quit the app first, then removes the app too when it was built from that folder.
+- `facilitator uninstall` asks you to quit the app first, then removes the app too when it was built from that folder. The files `facilitator app install` built it from, in `desktop/electron`, go on every uninstall. If you also delete your board's data, the app's stored settings go too, unless a Facilitator app is still installed.
 
 Agents never start the board; when it is down, they tell you to open the app.
 
