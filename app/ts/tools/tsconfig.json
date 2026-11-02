@@ -1,6 +1,8 @@
 {
   "extends": "../../../tools/typescript/tsconfig.base.json",
   "compilerOptions": {
+    "noImplicitAny": true,
+    "noImplicitThis": true,
     // a node script; dom for the functions it hands page.evaluate, which run in the page
     "lib": ["es2025", "dom"],
     "module": "nodenext",
