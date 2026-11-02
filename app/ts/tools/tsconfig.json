@@ -13,5 +13,5 @@
     "paths": { "puppeteer-core": ["../../tests/node_modules/puppeteer-core"] },
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/app-tools.tsbuildinfo"
   },
-  "files": ["probe3.ts"]
+  "files": ["types.d.ts", "probe3.ts"]
 }

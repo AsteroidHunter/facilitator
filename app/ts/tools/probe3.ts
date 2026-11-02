@@ -1,7 +1,7 @@
 // READ-ONLY page health probe + create/delete round-trip (no messages sent)
-const fs = require("fs");
-const path = require("path");
-const puppeteer = require(require.resolve("puppeteer-core", { paths: [__dirname, path.join(__dirname, "tests")] }));
+const fs: typeof import("fs") = require("fs");
+const path: typeof import("path") = require("path");
+const puppeteer: typeof import("puppeteer-core") = require(require.resolve("puppeteer-core", { paths: [__dirname, path.join(__dirname, "tests")] }));
 
 // the board's port is the one run.config.json beside this file names, which
 // `facilitator run` moves when something else holds it; 8877 when it names none
@@ -16,10 +16,10 @@ function boardPort() {
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    headless: "new",
+    headless: "new" as unknown as boolean,
   });
-  const page = await browser.newPage();
-  const errs = [];
+  const page = await browser.newPage() as ProbePage;
+  const errs: string[] = [];
   page.on("pageerror", e => errs.push(e.message));
   await page.goto(`http://127.0.0.1:${boardPort()}`, { waitUntil: "networkidle2", timeout: 15000 });
   await new Promise(r => setTimeout(r, 2600));
