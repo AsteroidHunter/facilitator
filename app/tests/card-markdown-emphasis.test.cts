@@ -12,10 +12,10 @@
 // the right place stays narrow. Two of them are pinned as they are and not as
 // they ought to be: an unbalanced run and an intraword underscore are the
 // renderer's own long-standing laxness, and neither is being changed.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
 
-const { render } = require("../card-markdown.js");
+const { render }: CardMarkdownApi = require("../card-markdown.js");
 
 // what was reported, and its counterpart
 test("bold and italic together are bold and italic", () => {

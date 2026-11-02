@@ -11,19 +11,19 @@
 // on screen, is not claimed here: the sheet and the pages are read as text only
 // for the rules and the wiring the design rests on. every card, reply and
 // message below is invented.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const TOKENS = readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 const DESKTOP = readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = readFileSync(path.join(ROOT, "m.html"), "utf8");
-const markdown = require("../card-markdown.js");
-const { drawn } = require("./sent-flight-drawn.cts");
+const markdown: CardMarkdownApi = require("../card-markdown.js");
+const { drawn }: import("./sent-flight-drawn.cts").Api = require("./sent-flight-drawn.cts");
 
 // ---- the stand-in dom ---------------------------------------------------------
 // just enough of an element for the panel: classes, attributes, children, a
@@ -33,8 +33,8 @@ const { drawn } = require("./sent-flight-drawn.cts");
 // node reports whatever line boxes a test lays it out on (rects), and an
 // element can be given a box of its own (rect), the way a picture has one
 const VOID = new Set(["br", "img", "hr", "input", "source", "wbr"]);
-function textNode(text) {
-  const node = {
+function textNode(text: string) {
+  const node: AnsweredPanelText = {
     nodeType: 3, textContent: text, parentNode: null, rects: [],
     remove() {
       const parent = node.parentNode;
@@ -45,9 +45,9 @@ function textNode(text) {
   };
   return node;
 }
-function inlineStyle() {
-  const props = {};
-  const priorities = {};
+function inlineStyle(): AnsweredPanelStyle {
+  const props: Record<string, string> = {};
+  const priorities: Record<string, string> = {};
   return {
     heights: [],
     // every transform written, in order, the way heights are kept
@@ -80,12 +80,12 @@ function inlineStyle() {
 // line (sheetLine): two lines, or three once the script has
 // set .gap on the panel
 let sheetLine = 0;
-function sheetCut(node) {
+function sheetCut(node: AnsweredPanelElement) {
   const panel = node.parentNode;
   if (!sheetLine || !node.classList.contains("answclip") || !panel || !panel.classList.contains("answered")) return 0;
   return Math.round(sheetLine * (panel.classList.contains("gap") ? 3 : 2));
 }
-function laidOutHeight(node) {
+function laidOutHeight(node: AnsweredPanelElement) {
   if (node.midRun != null && node.style.height) return node.midRun;
   if (node.style.height) return parseFloat(node.style.height);
   const panel = node.parentNode;
@@ -95,14 +95,14 @@ function laidOutHeight(node) {
   if (stop) return parseFloat(stop);
   return node.clientHeight;
 }
-function element(tag) {
-  const classes = new Set();
-  const attrs = new Map();
-  const listeners = {};
-  const nodes = [];
+function element(tag: string) {
+  const classes = new Set<string>();
+  const attrs = new Map<string, string>();
+  const listeners: Record<string, AnsweredPanelListener[]> = {};
+  const nodes: AnsweredPanelNode[] = [];
   let html = "";
   let held = 0;
-  const el = {
+  const el: AnsweredPanelElement = {
     tagName: String(tag).toUpperCase(), nodeType: 1,
     parentNode: null, dataset: {}, style: inlineStyle(), id: "",
     get clientHeight() { return held || sheetCut(el); }, set clientHeight(value) { held = value; },
@@ -146,7 +146,7 @@ function element(tag) {
       },
     },
     setAttribute(name, value) { attrs.set(name, String(value)); },
-    getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+    getAttribute(name) { return attrs.has(name) ? attrs.get(name)! : null; },
     removeAttribute(name) { attrs.delete(name); },
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
     fire(type, event) { for (const fn of listeners[type] || []) fn(event); },
@@ -177,7 +177,7 @@ function element(tag) {
     querySelector(selector) { return all(el).find(node => matches(node, selector)) || null; },
     querySelectorAll(selector) { return all(el).filter(node => matches(node, selector)); },
     closest(selector) {
-      for (let at = el; at; at = at.parentNode) if (matches(at, selector)) return at;
+      for (let at: AnsweredPanelElement | null = el; at; at = at.parentNode) if (matches(at, selector)) return at;
       return null;
     },
     contains(node) {
@@ -192,8 +192,8 @@ function element(tag) {
   return el;
 }
 // every text node under a node, in document order
-function textsOf(node) {
-  const out = [];
+function textsOf(node: AnsweredPanelElement): AnsweredPanelText[] {
+  const out: AnsweredPanelText[] = [];
   for (const child of node.childNodes) {
     if (child.nodeType === 3) out.push(child);
     else out.push(...textsOf(child));
@@ -201,14 +201,14 @@ function textsOf(node) {
   return out;
 }
 // every element under a node, depth first, in document order
-function all(node) {
-  const out = [];
+function all(node: AnsweredPanelElement): AnsweredPanelElement[] {
+  const out: AnsweredPanelElement[] = [];
   for (const child of node.children) out.push(child, ...all(child));
   return out;
 }
 // a selector list of plain tags, plain classes, a tag with a class, a data
 // attribute that is present, and a node under another
-function matchesOne(node, part) {
+function matchesOne(node: AnsweredPanelElement, part: string) {
   if (part === "*") return true;
   const attrs = [...part.matchAll(/\[data-([\w-]+)\]/g)].map(m => m[1].replace(/-(\w)/g, (_, c) => c.toUpperCase()));
   const [tag, ...cls] = part.replace(/\[[^\]]*\]/g, "").split(".");
@@ -216,10 +216,10 @@ function matchesOne(node, part) {
   if (!cls.every(name => node.classList.contains(name))) return false;
   return attrs.every(name => node.dataset && node.dataset[name] !== undefined);
 }
-function matches(node, selector) {
+function matches(node: AnsweredPanelElement, selector: string) {
   return selector.split(",").map(part => part.trim()).some(part => {
     const chain = part.split(/\s+/);
-    if (!matchesOne(node, chain.pop())) return false;
+    if (!matchesOne(node, chain.pop()!)) return false;
     let at = node.parentNode;
     for (let i = chain.length - 1; i >= 0; i--) {
       while (at && !matchesOne(at, chain[i])) at = at.parentNode;
@@ -231,7 +231,7 @@ function matches(node, selector) {
 }
 // the tags of an html string, nested as written, and the text between them as
 // text nodes where it falls
-function build(parent, html) {
+function build(parent: AnsweredPanelElement, html: string) {
   const stack = [parent];
   const tags = /<(\/?)([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
   let last = 0;
@@ -251,13 +251,17 @@ function build(parent, html) {
 
 // a size watch the test drives by hand, standing in for the browser's
 class FakeResizeObserver {
-  constructor(callback) {
+  declare static made: FakeResizeObserver[];
+  declare callback: (entries: unknown[]) => void;
+  declare targets: AnsweredPanelElement[];
+  declare live: boolean;
+  constructor(callback: (entries: unknown[]) => void) {
     this.callback = callback;
     this.targets = [];
     this.live = true;
     FakeResizeObserver.made.push(this);
   }
-  observe(target) { this.targets.push(target); }
+  observe(target: AnsweredPanelElement) { this.targets.push(target); }
   disconnect() { this.live = false; this.targets = []; }
   fire() { if (this.live) this.callback([]); }
 }
@@ -271,7 +275,7 @@ class FakeResizeObserver {
 // for wait for the next
 // the strength the sheet gives the dissolve at the cut: whole while a long batch
 // stands cut, nothing otherwise, unless a run has written it inline
-function shadeOf(clip) {
+function shadeOf(clip: AnsweredPanelElement) {
   const inline = clip.style.getPropertyValue("--answ-shade");
   if (inline) return inline;
   const panel = clip.parentNode;
@@ -279,7 +283,7 @@ function shadeOf(clip) {
 }
 // the selectors a query names, one compound each: a list split at its commas,
 // and a compound ending in :is(...) once for each selector inside it
-function selectorParts(selector) {
+function selectorParts(selector: string) {
   const is = selector.match(/^([^,(]*):is\(([^)]*)\)$/);
   if (is) return is[2].split(",").map(inner => is[1] + inner.trim());
   return selector.split(",").map(part => part.trim());
@@ -287,8 +291,8 @@ function selectorParts(selector) {
 function sandbox() {
   FakeResizeObserver.made = [];
   const counts = { timers: 0, rooms: 0 };
-  const timers = new Map();
-  const frames = new Map();
+  const timers = new Map<number, AnsweredPanelTimer>();
+  const frames = new Map<number, (now: number) => void>();
   let seq = 0;
   const context = vm.createContext({
     Date, Promise, console, AbortSignal, crypto: require("node:crypto").webcrypto,
@@ -333,18 +337,18 @@ function sandbox() {
     picked: null,
     boxHasSelection: node => context.picked === node,
     roomSpy: () => { counts.rooms++; },
-  });
+  } satisfies AnsweredPanelGlobals) as AnsweredPanelContext;
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
-  const run = source => vm.runInContext(source, context);
+  const run: (source: string) => any = source => vm.runInContext(source, context);
   // the timers waiting now, and a way to let the newest one go off
   const pending = () => [...timers.values()];
   const ring = () => {
-    const [id, timer] = [...timers].pop();
+    const [id, timer] = [...timers].pop()!;
     timers.delete(id);
     timer.fn();
   };
   // the newest timer waiting for this many ms, let go
-  const ringFor = ms => {
+  const ringFor: (ms: number) => void = ms => {
     const found = [...timers].filter(([, timer]) => timer.ms === ms).pop();
     assert.ok(found, `no timer waits ${ms}ms`);
     timers.delete(found[0]);
@@ -359,8 +363,8 @@ function sandbox() {
   return { context, counts, run, pending, ring, ringFor, frame, waiting };
 }
 // the end of the height's transition on a panel's cut, as a browser fires it
-function landRun(panel) {
-  const clip = panel.querySelector(".answclip");
+function landRun(panel: AnsweredPanelElement) {
+  const clip = panel.querySelector(".answclip")!;
   clip.fire("transitionend", { target: clip, propertyName: "height" });
 }
 // lays the batch's words out the way a browser reports them: the nth text node
@@ -368,8 +372,8 @@ function landRun(panel) {
 // its letters fill six sevenths of that line in the middle of it, the way the
 // panel's face stands in its line. a null top leaves a node unlaid. with no
 // tops given, every text node takes the next line down with no gaps
-function layText(panel, line = 21, tops = null) {
-  const texts = textsOf(panel.querySelector(".answstack"));
+function layText(panel: AnsweredPanelElement, line = 21, tops: (number | null)[] | null = null) {
+  const texts = textsOf(panel.querySelector(".answstack")!);
   const glyph = line * 6 / 7;
   texts.forEach((node, i) => {
     const top = tops ? tops[i] : i * line;
@@ -380,8 +384,8 @@ function layText(panel, line = 21, tops = null) {
 }
 // a long batch laid out: its words on line after line, the sheet cutting it at
 // a 58px preview over its 240px whole, and the size watch telling the panel so
-function layOutLong(panel, watch) {
-  const clip = panel.querySelector(".answclip");
+function layOutLong(panel: AnsweredPanelElement, watch: FakeResizeObserver) {
+  const clip = panel.querySelector(".answclip")!;
   layText(panel);
   clip.clientHeight = 58; clip.scrollHeight = 240;
   watch.fire();
@@ -389,8 +393,8 @@ function layOutLong(panel, watch) {
 }
 // a batch laid out by hand: the words on the tops given, the sheet's cut and the
 // batch's whole height, and the watch telling the panel
-function layOut(panel, watch, { tops, cut, whole, line = 21 }) {
-  const clip = panel.querySelector(".answclip");
+function layOut(panel: AnsweredPanelElement, watch: FakeResizeObserver, { tops, cut, whole, line = 21 }: { tops: (number | null)[] | null; cut: number; whole: number; line?: number }) {
+  const clip = panel.querySelector(".answclip")!;
   const texts = layText(panel, line, tops);
   clip.clientHeight = cut; clip.scrollHeight = whole;
   watch.fire();
@@ -399,7 +403,7 @@ function layOut(panel, watch, { tops, cut, whole, line = 21 }) {
 
 // a card as both pages build it: the scroller holding the empty seat over the
 // answer, and the history marks the stepper writes
-function card(id) {
+function card(id: string): AnsweredPanelCard {
   const box = element("div");
   box.id = "box-" + id;
   const replyview = element("div");
@@ -415,17 +419,17 @@ function card(id) {
 }
 
 const LIVE = [
-  { text: "I am guessing this is a table that prints out?\n\nInvented second paragraph of the first message.", ts: 1760000000 },
+  { text: "Invented first paragraph of the first message, with a question?\n\nInvented second paragraph of the first message.", ts: 1760000000 },
   { text: "Invented second message with **some emphasis**.", ts: 1760000010 },
   { text: "Invented third message, one line.", ts: 1760000020 },
 ];
-const liveBox = (answered = LIVE) =>
+const liveBox = (answered: AnsweredMessage[] | null = LIVE) =>
   ({ id: "c1", replyKind: "agent", replyId: "reply-live", replyTs: 1760000100, answered });
 
 // what the panel shows, read the way a reader would name it: one entry per
 // message block, with the html the block holds
-function blocks(panel) {
-  return panel.querySelector(".answstack").children.map(node => ({ cls: node.className, html: node.innerHTML }));
+function blocks(panel: AnsweredPanelElement) {
+  return panel.querySelector(".answstack")!.children.map(node => ({ cls: node.className, html: node.innerHTML }));
 }
 const OLD_PARTS = ["pendlist", "pendhead", "pendbody", "pendstamp", "pendscroll", "pendslide",
   "pendmsg", "pendcontent", "ptime", "rcpt", "chev", "chevmid", "chevtop", "stamp"];
@@ -446,7 +450,7 @@ test("the live reply's messages are one plain panel of message blocks, in the or
   const foot = panel.children[1];
   assert.deepEqual(foot.children.map(node => node.className), ["answchev"], "the strip does not hold the one arrow");
   assert.equal(foot.children[0].tagName, "SVG", "the arrow is not the drawn chevron");
-  assert.deepEqual(panel.querySelector(".answclip").children.map(node => node.className), ["answstack"]);
+  assert.deepEqual(panel.querySelector(".answclip")!.children.map(node => node.className), ["answstack"]);
   assert.deepEqual(blocks(panel), LIVE.map(m => ({ cls: "answmsg cardmd", html: markdown.render(m.text) })),
     "the blocks are not the batch's messages, rendered by the card's own markdown, in order");
   // the old box's parts, the bubbles, the run stamp, the pulled times and the
@@ -467,10 +471,10 @@ test("several messages stack one block under another, and one message is one blo
   const many = Array.from({ length: 6 }, (_, i) => ({ text: `Invented stacked message ${i + 1}.`, ts: 1760000000 + i }));
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox(many)));
-  assert.deepEqual(blocks(el.answ).map(b => b.html), many.map(m => markdown.render(m.text)));
+  assert.deepEqual(blocks(el.answ!).map(b => b.html), many.map(m => markdown.render(m.text)));
   const one = card("c2");
   context.syncAnswered(one, context.liveAnswered({ ...liveBox([many[0]]), id: "c2", replyId: "reply-one" }));
-  assert.equal(blocks(one.answ).length, 1, "a batch of one is not one block");
+  assert.equal(blocks(one.answ!).length, 1, "a batch of one is not one block");
 });
 
 test("an older reply in the history shows its own batch, and live shows the live batch again", async () => {
@@ -492,24 +496,24 @@ test("an older reply in the history shows its own batch, and live shows the live
     ["The invented first answer.", "The invented second answer."], { meta: ${JSON.stringify(older)} }))`);
   context.syncAnswered(el, context.liveAnswered(live));
   const panel = el.answ;
-  const html = batch => batch.map(m => markdown.render(m.text));
+  const html: (batch: AnsweredMessage[]) => string[] = batch => batch.map(m => markdown.render(m.text));
 
   await context.histStep("c1", 1);
   assert.equal(el.answ, panel, "a history step threw the panel away instead of refilling it");
   assert.equal(el.answId, "reply-second");
-  assert.deepEqual(blocks(el.answ).map(b => b.html), html(older[1].answered),
+  assert.deepEqual(blocks(el.answ!).map(b => b.html), html(older[1].answered),
     "one step back does not show the reply's own batch");
   await context.histStep("c1", 1);
   assert.equal(el.answId, "reply-first");
-  assert.deepEqual(blocks(el.answ).map(b => b.html), html(older[0].answered),
+  assert.deepEqual(blocks(el.answ!).map(b => b.html), html(older[0].answered),
     "two steps back does not show the oldest reply's own batch");
   await context.histStep("c1", -1);
-  assert.deepEqual(blocks(el.answ).map(b => b.html), html(older[1].answered));
+  assert.deepEqual(blocks(el.answ!).map(b => b.html), html(older[1].answered));
   await context.histStep("c1", -1);
   assert.equal(run("hist"), null, "the stepper did not come back to the live reply");
   assert.equal(el.answ, panel, "coming back to live threw the panel away");
   assert.equal(el.answId, "reply-live");
-  assert.deepEqual(blocks(el.answ).map(b => b.html), html(LIVE), "live does not show the live batch again");
+  assert.deepEqual(blocks(el.answ!).map(b => b.html), html(LIVE), "live does not show the live batch again");
 });
 
 test("a reply with no batch, an empty one or a progress note shows no panel", () => {
@@ -531,7 +535,7 @@ test("a pass carrying the same reply again touches nothing, and an open panel st
   const { context } = sandbox();
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox()));
-  const panel = el.answ;
+  const panel = el.answ!;
   const clip = layOutLong(panel, FakeResizeObserver.made[0]);
   panel.fire("click", { target: panel });
   const kids = all(panel);
@@ -561,7 +565,7 @@ test("a long batch opens on the old fold's run, from its cut to its whole height
   run("answeredRoomChanged = roomSpy");
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox()));
-  const panel = el.answ, clip = panel.querySelector(".answclip");
+  const panel = el.answ!, clip = panel.querySelector(".answclip")!;
   const rooms = counts.rooms;
   // not laid out yet, so nothing is claimed about its length
   assert.equal(panel.classList.contains("more"), false);
@@ -586,7 +590,7 @@ test("a long batch opens on the old fold's run, from its cut to its whole height
   assert.deepEqual({ ...panel.answSpan }, { from: 58, to: 240, band: null }, "the run's two ends are not on the panel");
   assert.equal(clip.listening("transitionend"), 1, "the run is not waiting on its own end");
   assert.equal(pending().length, waiting + 1, "no timer stands behind the run");
-  assert.equal(pending().at(-1).ms, run("FOLD_TIMER_MS"), "the timer behind the run is not the fold's own");
+  assert.equal(pending().at(-1)!.ms, run("FOLD_TIMER_MS"), "the timer behind the run is not the fold's own");
   assert.equal(run("FOLD_TIMER_MS"), 430, "the timer behind the run is not the old fold's");
   assert.equal(counts.rooms, before, "the answer was re-snapped on a frame of the run");
   // an end that is not the height's is not the run's end
@@ -603,7 +607,7 @@ test("a long batch opens on the old fold's run, from its cut to its whole height
   // a press on a link inside a message, or one ending a pick of the words, is
   // not a request to cut it back
   const link = element("a");
-  panel.querySelector(".answmsg").appendChild(link);
+  panel.querySelector(".answmsg")!.appendChild(link);
   panel.fire("click", { target: link });
   assert.equal(panel.classList.contains("open"), true, "a press on a link cut the panel back");
   context.picked = panel;
@@ -617,7 +621,7 @@ test("a second press cuts it back on the same run, and the timer lands a run wit
   run("answeredRoomChanged = roomSpy");
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox()));
-  const panel = el.answ;
+  const panel = el.answ!;
   const clip = layOutLong(panel, FakeResizeObserver.made[0]);
   panel.fire("click", { target: panel });
   landRun(panel);
@@ -643,7 +647,7 @@ test("a press that catches a run turns it round from where it stands", () => {
   run("answeredRoomChanged = roomSpy");
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox()));
-  const panel = el.answ;
+  const panel = el.answ!;
   const clip = layOutLong(panel, FakeResizeObserver.made[0]);
   panel.fire("click", { target: panel });
   // part way down, a second press: the run is frozen where it stands, 131px,
@@ -651,7 +655,7 @@ test("a press that catches a run turns it round from where it stands", () => {
   // than started over
   clip.midRun = 131;
   clip.midShade = 0.4;
-  const shades = [];
+  const shades: string[] = [];
   const set = clip.style.setProperty;
   clip.style.setProperty = (name, value) => { if (name === "--answ-shade") shades.push(value); set(name, value); };
   panel.fire("click", { target: panel });
@@ -675,7 +679,7 @@ test("with reduced motion asked for, a press is a plain flip with nothing timed"
   context.stillness = true;
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox()));
-  const panel = el.answ;
+  const panel = el.answ!;
   const clip = layOutLong(panel, FakeResizeObserver.made[0]);
   const before = counts.rooms;
   const waiting = pending().length;
@@ -695,7 +699,7 @@ test("a batch that fits the preview is shown whole and takes no press", () => {
   const { context } = sandbox();
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox([LIVE[2]])));
-  const panel = el.answ, clip = panel.querySelector(".answclip");
+  const panel = el.answ!, clip = panel.querySelector(".answclip")!;
   clip.clientHeight = 21; clip.scrollHeight = 21;
   FakeResizeObserver.made[0].fire();
   assert.equal(panel.classList.contains("more"), false, "a short batch was marked as cut");
@@ -708,7 +712,7 @@ test("a batch that fits the preview is shown whole and takes no press", () => {
 // them sits unseen in this file: a zero width space and a word joiner
 const ZWSP = String.fromCharCode(0x200b);
 const JOINER = String.fromCharCode(0x2060);
-const stopOf = panel => panel.querySelector(".answclip").style.getPropertyValue("--answ-stop");
+const stopOf: (panel: AnsweredPanelElement) => string = panel => panel.querySelector(".answclip")!.style.getPropertyValue("--answ-stop");
 
 test("a message's blank tail is taken off before it is drawn, and a blank message draws nothing", () => {
   const { context } = sandbox();
@@ -724,13 +728,13 @@ test("a message's blank tail is taken off before it is drawn, and a blank messag
   assert.notEqual(markdown.render(batch[1].text), markdown.render("Invented line one\nInvented line two"),
     "the renderer no longer draws a zero width tail, so this case proves nothing");
   context.syncAnswered(el, context.liveAnswered(liveBox(batch)));
-  assert.deepEqual(blocks(el.answ).map(b => b.html), [
+  assert.deepEqual(blocks(el.answ!).map(b => b.html), [
     markdown.render("Invented line one\nInvented line two"),
     markdown.render("Invented line one\nInvented line two"),
     markdown.render("Invented paragraph"),
     markdown.render("Invented tail with spaces"),
   ], "a blank tail was drawn, or a blank message added a block and its blank line");
-  for (const b of blocks(el.answ))
+  for (const b of blocks(el.answ!))
     assert.ok(!b.html.includes(ZWSP) && !b.html.includes(JOINER), `an invisible tail survived: ${JSON.stringify(b.html)}`);
   // a batch whose every message is blank has nothing to show
   context.syncAnswered(el, context.liveAnswered({ ...liveBox([batch[4], { text: "\n\n", ts: 6 }]), replyId: "reply-blank" }));
@@ -757,13 +761,13 @@ test("in the history, an older batch's blank tails are taken off the same way", 
   context.syncAnswered(el, context.liveAnswered(live));
   await context.histStep("c1", 1);
   assert.equal(el.answId, "reply-tail");
-  assert.deepEqual(blocks(el.answ).map(b => b.html), [markdown.render("Invented older line")],
+  assert.deepEqual(blocks(el.answ!).map(b => b.html), [markdown.render("Invented older line")],
     "an older batch kept its blank tail or its blank message");
   await context.histStep("c1", 1);
   assert.equal(el.answ, null, "an older batch of blank messages still shows a panel");
   await context.histStep("c1", -1);
   await context.histStep("c1", -1);
-  assert.deepEqual(blocks(el.answ).map(b => b.html), LIVE.map(m => markdown.render(m.text)),
+  assert.deepEqual(blocks(el.answ!).map(b => b.html), LIVE.map(m => markdown.render(m.text)),
     "live does not show the live batch again");
 });
 
@@ -772,24 +776,24 @@ test("a batch with no text past the cut has no strip and no fade, and stands exa
   // the owner's case: two lines of text and a third that is blank
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox([{ text: "Invented line one\nInvented line two\n" + ZWSP, ts: 1 }])));
-  const two = layOut(el.answ, FakeResizeObserver.made[0], { tops: [0, 21], cut: 42, whole: 42 });
+  const two = layOut(el.answ!, FakeResizeObserver.made[0], { tops: [0, 21], cut: 42, whole: 42 });
   assert.equal(two.texts.length, 2, "the blank third line was drawn");
-  assert.equal(el.answ.classList.contains("more"), false, "two lines of text were taken for a long batch");
-  assert.equal(stopOf(el.answ), "", "a batch that ends on its text was stopped short");
+  assert.equal(el.answ!.classList.contains("more"), false, "two lines of text were taken for a long batch");
+  assert.equal(stopOf(el.answ!), "", "a batch that ends on its text was stopped short");
   // and a batch whose drawing still ends on a blank band past its text: the
   // band is not text, so it hides nothing and the panel stops at the text
   const band = card("c2");
   context.syncAnswered(band, context.liveAnswered({ ...liveBox([{ text: "Invented line one\nInvented line two", ts: 1 }]), id: "c2", replyId: "reply-band" }));
-  const { clip } = layOut(band.answ, FakeResizeObserver.made[1], { tops: [0, 21], cut: 57.75, whole: 84 });
-  assert.equal(band.answ.classList.contains("more"), false, "a blank band was taken for hidden text");
-  assert.equal(stopOf(band.answ), "42px", "the panel did not stop at its last line of text");
+  const { clip } = layOut(band.answ!, FakeResizeObserver.made[1], { tops: [0, 21], cut: 57.75, whole: 84 });
+  assert.equal(band.answ!.classList.contains("more"), false, "a blank band was taken for hidden text");
+  assert.equal(stopOf(band.answ!), "42px", "the panel did not stop at its last line of text");
   assert.equal(clip.getBoundingClientRect().height, 42, "the panel is taller than its text");
-  band.answ.fire("click", { target: band.answ });
-  assert.equal(band.answ.classList.contains("open"), false, "a batch with nothing hidden took a press");
+  band.answ!.fire("click", { target: band.answ });
+  assert.equal(band.answ!.classList.contains("open"), false, "a batch with nothing hidden took a press");
 });
 
 test("a cut that lands in blank stops at the foot of the last line with text", () => {
-  const cases = [
+  const cases: [string, AnsweredMessage[], number[], number][] = [
     ["a paragraph break", [{ text: "Invented line a\nInvented line b\n\nInvented line c", ts: 1 }], [0, 21, 63], 84],
     ["the gap between two messages", [{ text: "Invented line a\nInvented line b", ts: 1 }, { text: "Invented line c", ts: 2 }], [0, 21, 63], 84],
     ["a line with nothing on it but an invisible joiner",
@@ -800,9 +804,9 @@ test("a cut that lands in blank stops at the foot of the last line with text", (
     const { context } = sandbox();
     const el = card("c1");
     context.syncAnswered(el, context.liveAnswered(liveBox(batch)));
-    layOut(el.answ, FakeResizeObserver.made[0], { tops, cut: 57.75, whole });
-    assert.equal(el.answ.classList.contains("more"), true, `${what}: the text past the cut was not marked`);
-    assert.equal(stopOf(el.answ), "42px", `${what}: the preview did not stop at the last line with text`);
+    layOut(el.answ!, FakeResizeObserver.made[0], { tops, cut: 57.75, whole });
+    assert.equal(el.answ!.classList.contains("more"), true, `${what}: the text past the cut was not marked`);
+    assert.equal(stopOf(el.answ!), "42px", `${what}: the preview did not stop at the last line with text`);
   }
 });
 
@@ -815,53 +819,53 @@ test("a cut that lands in blank stops at the foot of the last line with text", (
 // column (a list of tops where the browser wrapped the node onto several lines,
 // none where it is not laid out), and the sheet's cut is the one the panel's own
 // class gives. the returned lay() moves the words to other tops
-function laidWords(context, tops, line) {
+function laidWords(context: AnsweredPanelContext, tops: AnsweredPanelTops, line: number): (next: AnsweredPanelTops) => AnsweredPanelTops {
   context.line = line;
   const glyph = line * 6 / 7;
   const placed = [...tops];
-  context.document.createRange = () => ({
+  context.document.createRange = (): AnsweredPanelRange => ({
     node: null,
     selectNodeContents(node) { this.node = node; },
     getClientRects() {
-      let stack = this.node.parentNode;
+      let stack = this.node!.parentNode;
       while (stack && !stack.classList.contains("answstack")) stack = stack.parentNode;
-      const at = textsOf(stack).indexOf(this.node);
-      return [].concat(placed[at] ?? []).map(top =>
+      const at = textsOf(stack!).indexOf(this.node!);
+      return ([] as number[]).concat(placed[at] ?? []).map(top =>
         ({ top: top + (line - glyph) / 2, bottom: top + (line + glyph) / 2, height: glyph }));
     },
   });
   sheetLine = line;
   return next => placed.splice(0, placed.length, ...next);
 }
-function sentShown(texts, tops, { line = 21, arrive = false } = {}) {
+function sentShown(texts: string[], tops: AnsweredPanelTops, { line = 21, arrive = false } = {}) {
   const { context, run } = sandbox();
   const lay = laidWords(context, tops, line);
   const el = fullCard("c1");
   context.syncSent(el, context.sentBatch(texts), arrive);
-  const panel = el.sent, clip = panel.querySelector(".answclip");
+  const panel = el.sent!, clip = panel.querySelector(".answclip")!;
   return { context, run, el, panel, clip, lay };
 }
 // the panel over the answer, drawn from a reply's batch the way the pages draw
 // it; mini draws it as the small card does, which has nobody to tell
-function answeredShown(texts, tops, { line = 21, mini = false } = {}) {
+function answeredShown(texts: string[], tops: AnsweredPanelTops, { line = 21, mini = false } = {}) {
   const { context, run } = sandbox();
   const lay = laidWords(context, tops, line);
   const id = mini ? "m1" : "c1";
   const el = card(id);
-  const draw = (words, replyId) => context.syncAnswered(el,
+  const draw = (words: string[], replyId: string) => context.syncAnswered(el,
     context.liveAnswered({ ...liveBox(words.map((text, i) => ({ text, ts: 1760000000 + i }))), id, replyId }),
     ...(mini ? [null] : []));
   draw(texts, "reply-live");
-  const panel = el.answ, clip = panel.querySelector(".answclip");
+  const panel = el.answ!, clip = panel.querySelector(".answclip")!;
   let replies = 0;
   return { context, run, el, panel, clip, lay,
     // another reply's batch, taken into the panel already standing (the same
     // reply again would touch nothing)
-    redraw: (words, next) => { lay(next); draw(words, "reply-next-" + (++replies)); } };
+    redraw: (words: string[], next: AnsweredPanelTops) => { lay(next); draw(words, "reply-next-" + (++replies)); } };
 }
-const cutOf = clip => clip.getBoundingClientRect().height;
-const gapOf = panel => panel.classList.contains("gap");
-const shown = fn => { try { fn(); } finally { sheetLine = 0; } };
+const cutOf: (clip: AnsweredPanelElement) => number = clip => clip.getBoundingClientRect().height;
+const gapOf: (panel: AnsweredPanelElement) => boolean = panel => panel.classList.contains("gap");
+const shown: (fn: () => void) => void = fn => { try { fn(); } finally { sheetLine = 0; } };
 
 test("a sent bubble of one line is shown whole, with no cut, strip or fade", () => shown(() => {
   const { context, panel, clip } = sentShown(["Invented one line."], [0]);
@@ -899,7 +903,7 @@ test("lines are the lines the browser wrapped, not the breaks typed", () => show
 }));
 
 test("a sent bubble past two lines is cut at two lines and dissolves over the second", () => shown(() => {
-  for (const [what, tops] of [["three lines", [0, 21, 42]], ["six lines", [0, 21, 42, 63, 84, 105]]]) {
+  for (const [what, tops] of [["three lines", [0, 21, 42]], ["six lines", [0, 21, 42, 63, 84, 105]]] satisfies [string, number[]][]) {
     const texts = tops.map((_, i) => "Invented line " + String.fromCharCode(97 + i));
     const { context, panel, clip } = sentShown([texts.join("\n")], tops);
     assert.equal(panel.classList.contains("more"), true, `${what}: the text past the cut was not marked`);
@@ -946,7 +950,7 @@ test("two messages joined by their blank line are shown whole when short, and cu
   assert.equal(cutOf(clip), 63);
   assert.equal(context.answeredShade(panel), "1");
   // and opened, it is the whole of them; cut back, it returns to three lines
-  panel.querySelector(".answclip").scrollHeight = 105;
+  panel.querySelector(".answclip")!.scrollHeight = 105;
   panel.fire("click", { target: panel });
   landRun(panel);
   panel.fire("click", { target: panel });
@@ -1019,7 +1023,7 @@ test("the cut follows the words: a message coming into a bubble fits it again, a
 
 test("the phone's line is not a whole number of points, and the cut still stands where it should", () => shown(() => {
   const line = 21 * .9;
-  const lines = n => Array.from({ length: n }, (_, i) => i * line);
+  const lines: (n: number) => number[] = n => Array.from({ length: n }, (_, i) => i * line);
   // three lines: the cut stands under the second, which is shown whole
   const three = sentShown(["Invented a\nInvented b\nInvented c"], lines(3), { line });
   assert.equal(three.panel.classList.contains("more"), true);
@@ -1044,7 +1048,7 @@ test("a send is measured as it is drawn, so it lands on the preview it will keep
     ["two lines", ["Invented a\nInvented b"], [0, 21], 42, false, false],
     ["three lines", ["Invented a\nInvented b\nInvented c"], [0, 21, 42], 42, false, true],
     ["a blank second line", ["Invented a\n\nInvented c\nInvented d"], [0, 42, 63], 63, true, true],
-  ]) {
+  ] satisfies [string, string[], number[], number, boolean, boolean][]) {
     // the bubble has not been looked at again since the send drew it
     const { context, panel, clip } = sentShown(words, tops, { arrive: true });
     assert.equal(panel.classList.contains("arrive"), true, `${what}: the send did not come in as a send`);
@@ -1063,7 +1067,7 @@ test("a send is measured as it is drawn, so it lands on the preview it will keep
   const [a, b] = context.sentPanels(el);
   assert.equal(a, panel);
   assert.ok(b && b !== a, "the send has no bubble of its own");
-  assert.equal(cutOf(a.querySelector(".answclip")), 21, "a bubble of one line was cut");
+  assert.equal(cutOf(a.querySelector(".answclip")!), 21, "a bubble of one line was cut");
   assert.equal(b.classList.contains("more"), false, "a send of two lines was cut");
   context.sentJoin(el, a, b);
   assert.equal(context.sentPanels(el).length, 1, "the two bubbles did not become one");
@@ -1116,7 +1120,7 @@ test("the panel over the answer is cut at two lines past two, and dissolves over
     ["three lines", words, [0, 21, 42]],
     ["six lines", ["a\nb\nc\nd\ne\nf"], [0, 21, 42, 63, 84, 105]],
     ["three wrapped lines", ["Invented words that run on and wrap onto a third line."], [[0, 21, 42]]],
-  ]) {
+  ] satisfies [string, string[], AnsweredPanelTops][]) {
     const { context, panel, clip } = answeredShown(texts, tops);
     assert.equal(panel.classList.contains("more"), true, `${what}: the text past the cut was not marked`);
     assert.equal(gapOf(panel), false, `${what}: the cut was deepened`);
@@ -1132,7 +1136,7 @@ test("the panel over the answer is cut at three lines when its second line is bl
   for (const [what, texts, tops] of [
     ["a paragraph break", ["Invented line a\n\nInvented line c\nInvented line d"], [0, 42, 63]],
     ["two short messages and a third", ["Invented message one.", "Invented message two.", "Invented message three."], [0, 42, 84]],
-  ]) {
+  ] satisfies [string, string[], number[]][]) {
     const { context, panel, clip } = answeredShown(texts, tops);
     assert.equal(panel.classList.contains("more"), true, `${what}: the text past the cut was not marked`);
     assert.equal(gapOf(panel), true, `${what}: a blank second line did not deepen the cut`);
@@ -1156,7 +1160,7 @@ test("the panel over the answer opens to everything and cuts back to its preview
   for (const [what, texts, tops, whole, cut] of [
     ["two lines", ["Invented a\nInvented b\nInvented c"], [0, 21, 42], 63, 42],
     ["three lines", ["Invented message one.", "Invented message two.", "Invented message three."], [0, 42, 84], 105, 63],
-  ]) {
+  ] satisfies [string, string[], number[], number, number][]) {
     const { panel, clip } = answeredShown(texts, tops);
     clip.scrollHeight = whole;
     panel.fire("click", { target: panel });
@@ -1220,7 +1224,7 @@ test("another reply's batch taken into the panel brings its own cut, and one not
 
 test("the panel over the answer holds its cut on the phone's fractional line and on the small card's", () => shown(() => {
   const line = 21 * .9;
-  const lines = n => Array.from({ length: n }, (_, i) => i * line);
+  const lines: (n: number) => number[] = n => Array.from({ length: n }, (_, i) => i * line);
   // the cut stands under the second line, which is shown whole
   const three = answeredShown(["Invented a\nInvented b\nInvented c"], lines(3), { line });
   assert.equal(three.panel.classList.contains("more"), true);
@@ -1234,7 +1238,7 @@ test("the panel over the answer holds its cut on the phone's fractional line and
   const two = answeredShown(["Invented a\nInvented b"], lines(2), { line });
   assert.equal(two.panel.classList.contains("more"), false);
   // the small card draws the same panel on its own 17px line, and tells nobody
-  const mini = (texts, tops) => answeredShown(texts, tops, { line: 17, mini: true });
+  const mini = (texts: string[], tops: AnsweredPanelTops) => answeredShown(texts, tops, { line: 17, mini: true });
   const small = mini(["Invented a\nInvented b\nInvented c"], [0, 17, 34]);
   assert.equal(small.panel.classList.contains("more"), true);
   assert.equal(cutOf(small.clip), 17 * 2);
@@ -1257,7 +1261,7 @@ test("a batch is cut the same in the panel over the answer and in a sent bubble"
     ["two messages", ["Invented first.", "Invented second."], [0, 42]],
     ["three messages", ["Invented first.", "Invented second.", "Invented third."], [0, 42, 84]],
     ["a first message of two lines", ["Invented a\nInvented b", "Invented c"], [0, 21, 63]],
-  ]) {
+  ] satisfies [string, string[], number[]][]) {
     const over = answeredShown(texts, tops);
     const sent = sentShown(texts, tops);
     assert.equal(cutOf(over.clip), cutOf(sent.clip), `${what}: the two are not cut at one height`);
@@ -1272,18 +1276,18 @@ test("a line of text through the cut keeps the cut, and so does a picture", () =
   const { context } = sandbox();
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox([{ text: "Invented line a\nInvented line b\nInvented line c\nInvented line d", ts: 1 }])));
-  layOut(el.answ, FakeResizeObserver.made[0], { tops: [0, 21, 42, 63], cut: 57.75, whole: 84 });
-  assert.equal(el.answ.classList.contains("more"), true);
-  assert.equal(stopOf(el.answ), "", "a line dissolving through the cut was stopped short");
+  layOut(el.answ!, FakeResizeObserver.made[0], { tops: [0, 21, 42, 63], cut: 57.75, whole: 84 });
+  assert.equal(el.answ!.classList.contains("more"), true);
+  assert.equal(stopOf(el.answ!), "", "a line dissolving through the cut was stopped short");
   // a picture has no text in it, but it is still something to see
   const pic = card("c2");
   context.syncAnswered(pic, context.liveAnswered({ ...liveBox([{ text: "Invented line a", ts: 1 }, { text: "Invented caption", ts: 2 }]), id: "c2", replyId: "reply-pic" }));
   const img = element("img");
   img.rect = { top: 30, bottom: 130 };
-  pic.answ.querySelectorAll(".answmsg")[1].appendChild(img);
-  layOut(pic.answ, FakeResizeObserver.made[1], { tops: [0, null], cut: 57.75, whole: 130 });
-  assert.equal(pic.answ.classList.contains("more"), true, "a picture past the cut was not counted");
-  assert.equal(stopOf(pic.answ), "", "a picture through the cut was taken for blank");
+  pic.answ!.querySelectorAll(".answmsg")[1].appendChild(img);
+  layOut(pic.answ!, FakeResizeObserver.made[1], { tops: [0, null], cut: 57.75, whole: 130 });
+  assert.equal(pic.answ!.classList.contains("more"), true, "a picture past the cut was not counted");
+  assert.equal(stopOf(pic.answ!), "", "a picture through the cut was taken for blank");
 });
 
 test("the small card's shorter preview stops the same way on its own line", () => {
@@ -1291,9 +1295,9 @@ test("the small card's shorter preview stops the same way on its own line", () =
   context.line = 17;
   const mini = card("m1");
   context.syncAnswered(mini, context.liveAnswered({ ...liveBox([{ text: "Invented line a", ts: 1 }, { text: "Invented line b", ts: 2 }]), id: "m1" }), null);
-  layOut(mini.answ, FakeResizeObserver.made[0], { tops: [0, 34], cut: 29.75, whole: 51, line: 17 });
-  assert.equal(mini.answ.classList.contains("more"), true);
-  assert.equal(stopOf(mini.answ), "17px", "the small card's preview did not stop at its last line with text");
+  layOut(mini.answ!, FakeResizeObserver.made[0], { tops: [0, 34], cut: 29.75, whole: 51, line: 17 });
+  assert.equal(mini.answ!.classList.contains("more"), true);
+  assert.equal(stopOf(mini.answ!), "17px", "the small card's preview did not stop at its last line with text");
 });
 
 test("a stopped preview opens from its stop and cuts back to it on the fold's run", () => {
@@ -1301,14 +1305,14 @@ test("a stopped preview opens from its stop and cuts back to it on the fold's ru
   run("answeredRoomChanged = roomSpy");
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox([{ text: "Invented line a\nInvented line b", ts: 1 }, { text: "Invented line c", ts: 2 }])));
-  const { clip } = layOut(el.answ, FakeResizeObserver.made[0], { tops: [0, 21, 63], cut: 57.75, whole: 84 });
-  el.answ.fire("click", { target: el.answ });
-  landRun(el.answ);
-  el.answ.fire("click", { target: el.answ });
+  const { clip } = layOut(el.answ!, FakeResizeObserver.made[0], { tops: [0, 21, 63], cut: 57.75, whole: 84 });
+  el.answ!.fire("click", { target: el.answ });
+  landRun(el.answ!);
+  el.answ!.fire("click", { target: el.answ });
   assert.deepEqual(clip.style.heights, ["42px", "84px", "84px", "42px"],
     "the run did not open from the stop, or did not cut back to it");
-  landRun(el.answ);
-  assert.equal(stopOf(el.answ), "42px", "the cut back panel lost its stop");
+  landRun(el.answ!);
+  assert.equal(stopOf(el.answ!), "42px", "the cut back panel lost its stop");
 });
 
 test("the small card draws the same panel and tells nobody when it opens", () => {
@@ -1316,16 +1320,16 @@ test("the small card draws the same panel and tells nobody when it opens", () =>
   run("answeredRoomChanged = roomSpy");
   const mini = card("m1");
   context.syncAnswered(mini, context.liveAnswered({ ...liveBox(), id: "m1" }), null);
-  assert.equal(mini.answ.className, "answered kept");
+  assert.equal(mini.answ!.className, "answered kept");
   // the small card's own 17px line, cut at a line and three quarters
   context.line = 17;
-  const { clip } = layOut(mini.answ, FakeResizeObserver.made[0], { tops: null, cut: 30, whole: 200, line: 17 });
-  mini.answ.fire("click", { target: mini.answ });
-  assert.equal(mini.answ.classList.contains("open"), true);
-  assert.equal(mini.answ.classList.contains("motion"), true, "the small card's panel did not run");
+  const { clip } = layOut(mini.answ!, FakeResizeObserver.made[0], { tops: null, cut: 30, whole: 200, line: 17 });
+  mini.answ!.fire("click", { target: mini.answ });
+  assert.equal(mini.answ!.classList.contains("open"), true);
+  assert.equal(mini.answ!.classList.contains("motion"), true, "the small card's panel did not run");
   assert.deepEqual(clip.style.heights, ["30px", "200px"]);
-  landRun(mini.answ);
-  assert.equal(mini.answ.classList.contains("motion"), false);
+  landRun(mini.answ!);
+  assert.equal(mini.answ!.classList.contains("motion"), false);
   assert.equal(counts.rooms, 0, "the small card's panel re-snapped the large card");
   // and the page hands it the very same pass, with nobody to tell, and seats
   // the sent panel between its reply and its row
@@ -1350,27 +1354,27 @@ test("nothing opens by itself: the clock, the stored word and the visit guard ar
   for (const age of [0, 30, 61, 86400]) {
     context.syncAnswered(el, context.liveAnswered({ ...liveBox(), replyId: "reply-" + age,
       replyTs: Date.now() / 1000 - age }));
-    assert.equal(el.answ.classList.contains("open"), false, `a reply ${age}s old was mounted open`);
+    assert.equal(el.answ!.classList.contains("open"), false, `a reply ${age}s old was mounted open`);
   }
   assert.equal(counts.timers, timers, "the pass armed a clock");
 });
 
 // the rule a selector opens, as written in a sheet
-function rule(css, selector) {
+function rule(css: string, selector: string) {
   const at = css.indexOf("\n" + selector + "{");
   assert.ok(at >= 0, `no rule for ${selector}`);
   return css.slice(at, css.indexOf("}", at) + 1);
 }
 // a design length a surface sets, as plain px on the desktop and as n of the
 // page's own pixel (--u) on the phone
-function designLength(body, name) {
+function designLength(body: string, name: string) {
   const found = new RegExp(name + ":(?:calc\\(([\\d.]+) \\* var\\(--u\\)\\)|([\\d.]+)px)").exec(body);
   assert.ok(found, `${name} is not a length`);
   return parseFloat(found[1] || found[2]);
 }
 // every rule a selector opens, the last selector of a list included
-function rules(css, selector) {
-  const out = [];
+function rules(css: string, selector: string) {
+  const out: string[] = [];
   for (let at = css.indexOf("\n" + selector + "{"); at >= 0; at = css.indexOf("\n" + selector + "{", at + 1))
     out.push(css.slice(at, css.indexOf("}", at) + 1));
   return out;
@@ -1453,7 +1457,7 @@ test("the sheet runs the fold on the old box's length and curve, turns the arrow
   // each surface's strip, taller than the air it replaces, with clear room
   // over and under the 7px arrow
   for (const [where, css, selector, strip] of [["the desktop card", DESKTOP, "  body.focus .box.sel", 36],
-      ["the small card", DESKTOP, "  #magic2 .mbox", 24], ["the phone card", PHONE, "  .box", 32]]) {
+      ["the small card", DESKTOP, "  #magic2 .mbox", 24], ["the phone card", PHONE, "  .box", 32]] satisfies [string, string, string, number][]) {
     const at = css.indexOf("\n" + selector + "{\n    --answ-font:");
     const body = css.slice(at, css.indexOf("}", at));
     const air = designLength(body, "--answ-pad-y");
@@ -1500,7 +1504,7 @@ test("each surface types the panel's measures and seats it in the answer's colum
 // a large card as both pages build it: the answer's scroller in the card's body,
 // and laid over it at the floor the wrapper holding the sent panel's seat. the
 // card is the one on show, and has a row to type in
-function fullCard(id) {
+function fullCard(id: string): AnsweredPanelFullCard {
   const el = card(id);
   const body = element("div");
   body.className = "body";
@@ -1531,7 +1535,7 @@ test("a send lands its message in a bubble of its own at the card's foot, cut to
   assert.equal(panel.className, "answered sent arrive");
   assert.deepEqual(panel.children.map(node => node.className), ["answclip", "answfoot"],
     "the sent panel is not the answered panel's cut over its strip");
-  assert.deepEqual(panel.querySelector(".answfoot").children.map(node => node.className), ["answchev"]);
+  assert.deepEqual(panel.querySelector(".answfoot")!.children.map(node => node.className), ["answchev"]);
   assert.deepEqual(blocks(panel), [{ cls: "answmsg cardmd", html: markdown.render(SENT[0]) }]);
   for (const node of all(panel))
     for (const name of OLD_PARTS)
@@ -1542,7 +1546,7 @@ test("a send lands its message in a bubble of its own at the card's foot, cut to
   assert.equal(panel.classList.contains("open"), false, "a send landed the panel open");
   assert.equal(counts.rooms, 1, "the card was not told the panel took its room");
   // the arrival is a dress the clock takes off again
-  assert.equal(pending().at(-1).ms, 460, "the arrival is not the sheet's own length");
+  assert.equal(pending().at(-1)!.ms, 460, "the arrival is not the sheet's own length");
   ring();
   assert.equal(panel.classList.contains("arrive"), false, "the arrival's dress stayed on");
   // the same list again touches no dom at all
@@ -1554,9 +1558,9 @@ test("a send lands its message in a bubble of its own at the card's foot, cut to
   // on its way: the bubble standing is kept as it stands, and the new message
   // comes in under it, in a bubble of its own, the way the first came in
   context.syncSent(el, [{ text: SENT[0], stage: "sent" }]);
-  const first = panel.querySelector(".answmsg");
+  const first = panel.querySelector(".answmsg")!;
   context.syncSent(el, [{ text: SENT[0], stage: "sent" }, { text: SENT[1], stage: "local" }], true);
-  assert.deepEqual(panel.querySelector(".answstack").children, [first], "a send drew into the bubble above it");
+  assert.deepEqual(panel.querySelector(".answstack")!.children, [first], "a send drew into the bubble above it");
   assert.equal(first.classList.contains("arrive"), false, "the message already there came in again");
   const bubbles = context.sentPanels(el);
   assert.equal(bubbles.length, 2, "the new message has no bubble of its own");
@@ -1579,7 +1583,7 @@ test("the sent panel opens on the same arrow and run, and a send cuts it back on
   el.sentRoom = context.roomSpy;
   const texts = LIVE.map(m => m.text);
   context.syncSent(el, context.sentBatch(texts));
-  const panel = el.sent;
+  const panel = el.sent!;
   const clip = layOutLong(panel, FakeResizeObserver.made[0]);
   assert.equal(panel.classList.contains("more"), true, "a long batch was not cut with the fade and the arrow");
   panel.fire("click", { target: panel });
@@ -1624,7 +1628,7 @@ test("the band over the answer follows the sent panel on every frame it runs, op
   const { context } = sandbox();
   const el = fullCard("c1");
   context.syncSent(el, context.sentBatch(LIVE.map(m => m.text)));
-  const panel = el.sent;
+  const panel = el.sent!;
   const clip = layOutLong(panel, FakeResizeObserver.made[0]);
   assert.equal(context.sentBand(el, 118), 118, "a panel at rest held the band");
   // opening, 58px to 240px
@@ -1653,27 +1657,27 @@ test("a message the phone has not had confirmed carries its state and its badge,
   const confirmed = { text: "Invented confirmed message." };
   const onWay = { text: "Invented message on its way.", op: "op-1" };
   context.syncSent(el, [confirmed, { ...onWay, state: "pending", badge: "ring" }], true);
-  const row = el.sent.querySelector(".answstack").children[1];
+  const row = el.sent!.querySelector(".answstack")!.children[1];
   assert.equal(row.classList.contains("pending"), true, "the unconfirmed message is not dressed as one");
   assert.equal(row.dataset.op, "op-1", "the message does not name its operation");
   assert.equal(row.dataset.badge, "ring");
-  assert.ok(row.querySelector(".answmark").querySelector(".tsqring"), "the send still being tried wears no ring");
-  assert.equal(textsOf(row.querySelector(".answmark")).length, 0, "the ring has words on it");
+  assert.ok(row.querySelector(".answmark")!.querySelector(".tsqring"), "the send still being tried wears no ring");
+  assert.equal(textsOf(row.querySelector(".answmark")!).length, 0, "the ring has words on it");
   // the board refuses it: the same block wears the red mark and the cross
   context.syncSent(el, [confirmed, { ...onWay, state: "failed", badge: "fail" }]);
-  const same = el.sent.querySelector(".answstack").children[1];
+  const same = el.sent!.querySelector(".answstack")!.children[1];
   assert.equal(same, row, "a new state drew the message again");
   assert.equal(row.classList.contains("failed"), true);
   assert.equal(row.classList.contains("pending"), false);
   assert.equal(row.dataset.badge, "fail");
-  const mark = row.querySelector(".answmark");
+  const mark = row.querySelector(".answmark")!;
   assert.deepEqual(mark.children.map(node => node.dataset.act), ["cross", "retry"], "the mark is not the arrow with a cross");
   assert.equal(mark.querySelector(".tsqring"), null, "the ring stayed under the mark");
   assert.equal(row.querySelectorAll(".answmark").length, 1, "a new badge stood beside the old one");
   assert.equal(textsOf(mark).length, 0, "the mark has words on it");
   // confirmed after all: the block stays, and its badge and dress go
   context.syncSent(el, [confirmed, { text: onWay.text }]);
-  assert.equal(el.sent.querySelector(".answstack").children[1], row, "landing drew the message again");
+  assert.equal(el.sent!.querySelector(".answstack")!.children[1], row, "landing drew the message again");
   assert.equal(row.querySelector(".answmark"), null, "a confirmed message kept its badge");
   assert.equal(row.dataset.badge, undefined);
   assert.equal(row.classList.contains("failed"), false);
@@ -1684,7 +1688,7 @@ test("a message the phone has not had confirmed carries its state and its badge,
 // a card on show with a sent panel standing, laid out the way a browser would
 // report it: the card's body, the answer's view under the title, scrolled a
 // little, and the seat at the foot
-function turningCard(context, batch = context.sentBatch(SENT)) {
+function turningCard(context: AnsweredPanelContext, batch = context.sentBatch(SENT)) {
   const el = fullCard("c1");
   context.syncSent(el, batch, true);
   el.body.rect = { top: 100, bottom: 900 };
@@ -1710,7 +1714,7 @@ test("a new answer turns the page in one motion: it rides up under the sent mess
   assert.equal(sheet.getAttribute("aria-hidden"), "true");
   assert.equal(sheet.style.top, "0px");
   assert.equal(sheet.style.height, "690px", "the picture does not reach down to the foot of the seat");
-  const page = sheet.querySelector(".turnpage");
+  const page = sheet.querySelector(".turnpage")!;
   assert.deepEqual(page.children.map(node => node.className), ["replyview", "sentwrap"],
     "the picture is not the answer and the sent panel as they stood");
   const [was, seat] = page.children;
@@ -1718,7 +1722,7 @@ test("a new answer turns the page in one motion: it rides up under the sent mess
   assert.equal(was.style.getPropertyValue("--boxband"), "64px", "the picture's foot is not cut where the reader saw it");
   assert.equal(was.style.top, "20px");
   assert.equal(seat.style.top, "600px", "the picture's sent panel is not where the reader saw it");
-  assert.equal(seat.querySelector(".answered").classList.contains("arrive"), false,
+  assert.equal(seat.querySelector(".answered")!.classList.contains("arrive"), false,
     "the picture's panel would come in all over again");
   assert.equal(el.replyview.scrollTop, 0, "the new page does not open at its head");
   // the page draws the new page under the sheet, the way both pages' passes do:
@@ -1728,7 +1732,7 @@ test("a new answer turns the page in one motion: it rides up under the sent mess
   context.syncSent(el, context.sentBatch([]));
   el.answwrap.rect = { top: 120, bottom: 200 };
   context.syncAnswered(el, context.liveAnswered(NEXT));
-  assert.deepEqual(blocks(el.answ).map(b => b.html), SENT.map(text => markdown.render(text)),
+  assert.deepEqual(blocks(el.answ!).map(b => b.html), SENT.map(text => markdown.render(text)),
     "the sent messages did not become the panel at the head of the new page");
   context.turnGo(el, turn);
   // the new page is pictured too, under the old picture and a glide's length
@@ -1739,9 +1743,9 @@ test("a new answer turns the page in one motion: it rides up under the sent mess
   const now = page.children[0];
   assert.notEqual(now, was);
   assert.equal(now.style.top, "600px", "the new page's panel does not wait behind the old sent panel");
-  assert.equal(now.querySelector(".reply").innerHTML, markdown.render("The invented new answer."),
+  assert.equal(now.querySelector(".reply")!.innerHTML, markdown.render("The invented new answer."),
     "the new answer is not in place in the picture that glides");
-  const newPanel = now.querySelector(".answered");
+  const newPanel = now.querySelector(".answered")!;
   assert.equal(newPanel.dataset.mark, undefined, "the new page's panel still says read");
   assert.equal(newPanel.classList.contains("kept"), true, "the new page's panel gave up the room under it");
   // one glide: one transform, up by exactly the distance from the seat to the
@@ -1750,7 +1754,7 @@ test("a new answer turns the page in one motion: it rides up under the sent mess
   assert.equal(page.style.transform, "translate3d(0, -580px, 0)",
     "the glide does not carry the sent panel onto the new page's own panel");
   assert.equal(el.reply.classList.contains("printing"), false, "the answer is faded in beside the glide");
-  assert.equal(pending().at(-1).ms, run("TURN_GLIDE_MS") + 80, "no timer stands behind the glide");
+  assert.equal(pending().at(-1)!.ms, run("TURN_GLIDE_MS") + 80, "no timer stands behind the glide");
   // an end that is not the transform's is not the glide's end
   page.fire("transitionend", { target: page, propertyName: "opacity" });
   assert.equal(sheet.parentNode, el.body, "another transition ended the glide");
@@ -1798,7 +1802,7 @@ test("a glide that never ends is landed by its timer, and a new page with no pan
 // the waiting one, and the seat's empty room between them
 const TAKEN = "Invented message the agent took.";
 const WAITING = ["Invented message sent after it.", "Invented one more sent after it."];
-function waitingCard(context, batch) {
+function waitingCard(context: AnsweredPanelContext, batch: AnsweredPanelSentItem[]) {
   const el = fullCard("c1");
   context.syncSent(el, batch);
   el.body.rect = { top: 100, bottom: 900 };
@@ -1830,12 +1834,12 @@ test("a reply to the first message alone carries only its bubble up, and the bub
   // the sheet stops at the head of the bubble left standing, and the answer
   // coming in stops on the clear air an answer keeps over the seat at rest, as
   // far as the seat keeps that room empty
-  const sheet = el.body.querySelector(".turnsheet");
+  const sheet = el.body.querySelector(".turnsheet")!;
   assert.equal(sheet.style.height, "627px", "the sheet reaches over the bubble still waiting");
   assert.equal(sheet.style.getPropertyValue("--turnair"), "9px", "the answer coming in is not stopped above the waiting bubble");
   // the seat's picture holds the bubble that rises alone, cut at the sheet's foot
-  const page = sheet.querySelector(".turnpage");
-  const seat = page.children.find(node => node.classList.contains("sentwrap"));
+  const page = sheet.querySelector(".turnpage")!;
+  const seat = page.children.find(node => node.classList.contains("sentwrap"))!;
   const rising = seat.querySelectorAll(".answered.sent");
   assert.equal(rising.length, 1, "a bubble still waiting is pictured to rise");
   assert.deepEqual(rising[0].querySelectorAll(".answmsg").map(row => row.dataset.text), [TAKEN]);
@@ -1866,10 +1870,10 @@ test("a batch the board could not state, or a bubble holding both a message answ
   unknown.context.boxBand = () => 64;
   const el = waitingCard(unknown.context, [{ text: TAKEN, stage: "delivered" }, ...WAITING.map(text => ({ text, stage: "sent" }))]);
   unknown.context.turnBegin(el, { ...NEXT, answered: null });
-  const sheet = el.body.querySelector(".turnsheet");
+  const sheet = el.body.querySelector(".turnsheet")!;
   assert.equal(sheet.style.height, "700px", "an unknown batch left bubbles standing");
   assert.equal(sheet.style.getPropertyValue("--turnair"), "");
-  const seat = sheet.querySelector(".turnpage").children.find(node => node.classList.contains("sentwrap"));
+  const seat = sheet.querySelector(".turnpage")!.children.find(node => node.classList.contains("sentwrap"))!;
   assert.equal(seat.querySelectorAll(".answered.sent").length, 2, "the whole seat is not pictured");
   assert.equal(seat.style.height, "160px");
   // one bubble holding the message answered and the two still waiting
@@ -1878,11 +1882,11 @@ test("a batch the board could not state, or a bubble holding both a message answ
   const one = waitingCard(mixed.context, [TAKEN, ...WAITING].map(text => ({ text, stage: "sent" })));
   assert.equal(mixed.context.sentPanels(one).length, 1);
   mixed.context.turnBegin(one, { ...NEXT, answered: [{ text: TAKEN }] });
-  assert.equal(one.body.querySelector(".turnsheet").style.height, "700px", "a bubble holding both kinds was left standing");
+  assert.equal(one.body.querySelector(".turnsheet")!.style.height, "700px", "a bubble holding both kinds was left standing");
 });
 
 test("a new answer turns the page at once whatever the reader is doing with the card, and the row they type in is left as it stands", () => {
-  const busy = [
+  const busy: [string, (el: AnsweredPanelFullCard, context: AnsweredPanelContext, run: (source: string) => any) => void][] = [
     ["scrolling the answer", el => { el.replyview.scrollTop = 80; el.replyview.fire("scroll"); }],
     ["typing in the row", el => { el.ta.fire("input"); }],
     ["on an older page of the history", (el, context, run) => { run("hist = { id: 'c1', step: 1 }"); }],
@@ -1944,10 +1948,10 @@ test("a progress note, a card not on show, or a reader who asked for no motion t
   still.stillness = true;
   const other = fullCard("c2");
   still.syncSent(other, still.sentBatch(LIVE.map(m => m.text)), true);
-  layOutLong(other.sent, FakeResizeObserver.made[0]);
-  other.sent.fire("click", { target: other.sent });
-  assert.equal(other.sent.classList.contains("open"), true);
-  assert.equal(other.sent.classList.contains("motion"), false, "the sent panel ran against the setting");
+  layOutLong(other.sent!, FakeResizeObserver.made[0]);
+  other.sent!.fire("click", { target: other.sent });
+  assert.equal(other.sent!.classList.contains("open"), true);
+  assert.equal(other.sent!.classList.contains("motion"), false, "the sent panel ran against the setting");
 });
 
 test("the board's timed refresh waits out a panel's run or a page turn", () => {
@@ -1965,7 +1969,7 @@ test("the board's timed refresh waits out a panel's run or a page turn", () => {
 });
 
 // the body of the rule a selector opens, and every @keyframes block by name
-function keyframes(css, name) {
+function keyframes(css: string, name: string) {
   const at = css.indexOf("@keyframes " + name + "{");
   assert.ok(at >= 0, `no keyframes ${name}`);
   let depth = 0, i = css.indexOf("{", at);
@@ -2085,7 +2089,7 @@ test("the turn keeps to the composer the reader is in, and to a board that is co
   el.sentwrap.rect = { top: 780, bottom: 900 };
   const turn = context.turnBegin(el, NEXT);
   assert.equal(turn.mode, "glide", "typing in the composer held the answer back");
-  assert.equal(el.body.querySelector(".turnsheet").style.height, "800px", "the picture does not reach the seat at the floor");
+  assert.equal(el.body.querySelector(".turnsheet")!.style.height, "800px", "the picture does not reach the seat at the floor");
   assert.equal(context.caret, typing, "the turn took the caret out of the composer");
   assert.equal(typing.value, "Invented words being typed", "the turn touched the words in the composer");
   // a board the page has covered, as the desktop's home page covers its stage,
@@ -2108,7 +2112,7 @@ test("the turn keeps to the composer the reader is in, and to a board that is co
 });
 
 // ---- the delivery marks ------------------------------------------------------------------
-const stagesOf = panel => panel.querySelector(".answstack").children.map(node => node.classList.contains("undelivered"));
+const stagesOf: (panel: AnsweredPanelElement) => boolean[] = panel => panel.querySelector(".answstack")!.children.map(node => node.classList.contains("undelivered"));
 
 test("the sent panel reads the board's own record: faded until the board has it, then Delivered, then Read", () => {
   const { context, counts } = sandbox();
@@ -2116,7 +2120,7 @@ test("the sent panel reads the board's own record: faded until the board has it,
   el.sentRoom = context.roomSpy;
   // not yet saved by the board: the panel and the words faded, and no word
   context.syncSent(el, [{ text: "Invented one.", stage: "local" }], true);
-  const panel = el.sent;
+  const panel = el.sent!;
   assert.equal(panel.classList.contains("undelivered"), true, "a message the board has not saved is not faded");
   assert.deepEqual(stagesOf(panel), [true]);
   assert.equal(panel.dataset.tag, undefined, "a message the board has not saved carries a mark");
@@ -2161,37 +2165,37 @@ test("the sent panel reads the board's own record: faded until the board has it,
   // row while it is on its way, and with the ring only when it is being tried again
   const phone = fullCard("c2");
   context.syncSent(phone, [{ text: "Invented from the phone.", stage: "local", state: "pending", op: "op-1" }], true);
-  assert.equal(phone.sent.classList.contains("undelivered"), true);
-  const row = phone.sent.querySelector(".answmsg");
+  assert.equal(phone.sent!.classList.contains("undelivered"), true);
+  const row = phone.sent!.querySelector(".answmsg")!;
   assert.equal(row.classList.contains("pending"), true);
   assert.equal(row.querySelector(".answmark"), null, "a send on its way wears a badge");
   context.syncSent(phone, [{ text: "Invented from the phone.", stage: "local", state: "pending", badge: "ring", op: "op-1" }]);
-  assert.ok(phone.sent.querySelector(".tsqring"), "a send being tried again wears no ring");
-  assert.equal(textsOf(phone.sent.querySelector(".answmark")).length, 0, "the ring has words on it");
-  assert.equal(phone.sent.classList.contains("undelivered"), true);
+  assert.ok(phone.sent!.querySelector(".tsqring"), "a send being tried again wears no ring");
+  assert.equal(textsOf(phone.sent!.querySelector(".answmark")!).length, 0, "the ring has words on it");
+  assert.equal(phone.sent!.classList.contains("undelivered"), true);
   // a board too old to say leaves the panel as it always was
   const old = fullCard("c3");
   context.syncSent(old, context.sentBatch(["Invented unmarked."]));
-  assert.equal(old.sent.classList.contains("undelivered"), false);
-  assert.equal(old.sent.dataset.tag, undefined);
+  assert.equal(old.sent!.classList.contains("undelivered"), false);
+  assert.equal(old.sent!.dataset.tag, undefined);
   // the panel over an answer carries no word: the answer under it is all there
   // is to say. the room a word would stand in is kept
   context.syncAnswered(el, context.liveAnswered(liveBox()));
-  assert.equal(el.answ.dataset.tag, undefined, "the panel over an answer is recorded with a word");
-  assert.equal(el.answ.dataset.mark, undefined, "the panel over an answer is drawn with a word");
-  assert.equal(el.answ.classList.contains("kept"), true, "the panel over an answer gave up the room under it");
+  assert.equal(el.answ!.dataset.tag, undefined, "the panel over an answer is recorded with a word");
+  assert.equal(el.answ!.dataset.mark, undefined, "the panel over an answer is drawn with a word");
+  assert.equal(el.answ!.classList.contains("kept"), true, "the panel over an answer gave up the room under it");
 });
 
 // the mark's own motion: the record (data-tag), the word on show (data-mark), and
 // the two classes the sheet draws the run by
-const markOf = panel => [panel.dataset.tag, panel.dataset.mark, panel.classList.contains("markin"), panel.classList.contains("markout")];
+const markOf: (panel: AnsweredPanelElement) => [string | undefined, string | undefined, boolean, boolean] = panel => [panel.dataset.tag, panel.dataset.mark, panel.classList.contains("markin"), panel.classList.contains("markout")];
 
 test("a mark comes in on a panel that is standing without changing its reserved room", () => {
   const { context, counts, run, pending, ringFor } = sandbox();
   const el = fullCard("c1");
   el.sentRoom = context.roomSpy;
   context.syncSent(el, [{ text: "Invented one.", stage: "local" }], true);
-  const panel = el.sent;
+  const panel = el.sent!;
   panel.isConnected = true;
   assert.deepEqual(markOf(panel), [undefined, undefined, false, false]);
   assert.equal(run("MARK_IN_MS"), 400, "the mark does not come in over the send's run");
@@ -2219,7 +2223,7 @@ test("a mark giving way to the next goes out, is swapped while it is not seen, a
   el.sentRoom = context.roomSpy;
   // a panel drawn already marked shows its word at once and runs nothing
   context.syncSent(el, [{ text: "Invented one.", stage: "sent" }], true);
-  const panel = el.sent;
+  const panel = el.sent!;
   panel.isConnected = true;
   assert.deepEqual(markOf(panel), ["Delivered", "Delivered", false, false], "a panel drawn marked ran a mark in");
   assert.ok(!pending().some(t => t.ms === 200 || t.ms === 420), "a panel drawn marked armed a run");
@@ -2254,9 +2258,9 @@ test("a change that lands while a mark is going out is not started again, and th
   // that lands is the record's when the swap is made
   context.syncSent(el, [{ text: "Invented one.", stage: "local" }]);
   assert.equal(pending().filter(t => t.ms === 200).length, 1, "a second fade out was armed");
-  assert.deepEqual(markOf(panel), [undefined, "Delivered", false, true]);
+  assert.deepEqual(markOf(panel!), [undefined, "Delivered", false, true]);
   ringFor(200);
-  assert.deepEqual(markOf(panel), [undefined, undefined, false, false], "an old target was swapped in");
+  assert.deepEqual(markOf(panel!), [undefined, undefined, false, false], "an old target was swapped in");
   // a word still coming in when the next change has swapped it again: the clock
   // of the run before leaves the dress of the run that is on
   const { context: again, pending: waiting, ringFor: letGo } = sandbox();
@@ -2269,9 +2273,9 @@ test("a change that lands while a mark is going out is not started again, and th
   const clocks = waiting().filter(t => t.ms === 420);
   assert.equal(clocks.length, 2, "each run has its own clock");
   clocks[0].fn();
-  assert.equal(two.sent.classList.contains("markin"), true, "an older run's clock took the newer run's dress off");
+  assert.equal(two.sent!.classList.contains("markin"), true, "an older run's clock took the newer run's dress off");
   clocks[1].fn();
-  assert.equal(two.sent.classList.contains("markin"), false);
+  assert.equal(two.sent!.classList.contains("markin"), false);
 });
 
 test("a reader who asked for no motion, or a panel that was not standing, is given the word at once", () => {
@@ -2280,19 +2284,19 @@ test("a reader who asked for no motion, or a panel that was not standing, is giv
   const el = fullCard("c1");
   context.syncSent(el, [{ text: "Invented one.", stage: "local" }], true);
   context.syncSent(el, [{ text: "Invented one.", stage: "sent" }]);
-  assert.deepEqual(markOf(el.sent), ["Delivered", "Delivered", false, false], "the mark ran against the setting");
+  assert.deepEqual(markOf(el.sent!), ["Delivered", "Delivered", false, false], "the mark ran against the setting");
   context.syncSent(el, [{ text: "Invented one.", stage: "delivered" }]);
-  assert.deepEqual(markOf(el.sent), ["Read", "Read", false, false], "the mark was swapped with a run against the setting");
+  assert.deepEqual(markOf(el.sent!), ["Read", "Read", false, false], "the mark was swapped with a run against the setting");
   context.syncSent(el, [{ text: "Invented one.", stage: "local" }]);
-  assert.deepEqual(markOf(el.sent), [undefined, undefined, false, false]);
+  assert.deepEqual(markOf(el.sent!), [undefined, undefined, false, false]);
   assert.ok(!pending().some(t => t.ms === 200 || t.ms === 420), "a clock stands behind a mark that did not run");
   // the panel over an answer is drawn with no word, and a page that draws it again keeps it so
   const { context: live } = sandbox();
   const card = fullCard("c2");
   live.syncAnswered(card, live.liveAnswered(liveBox()));
-  assert.deepEqual(markOf(card.answ), [undefined, undefined, false, false], "the panel over an answer ran a word in");
+  assert.deepEqual(markOf(card.answ!), [undefined, undefined, false, false], "the panel over an answer ran a word in");
   live.syncAnswered(card, live.liveAnswered(liveBox()));
-  assert.deepEqual(markOf(card.answ), [undefined, undefined, false, false]);
+  assert.deepEqual(markOf(card.answ!), [undefined, undefined, false, false]);
   // and the timed refresh waits out a mark's run as it does a panel's
   live.moving = [".answered.markin"];
   assert.equal(live.cardsMoving(), true, "a mark coming in did not hold the refresh");
@@ -2304,7 +2308,7 @@ test("a reader who asked for no motion, or a panel that was not standing, is giv
 
 // the reply lands under a sent panel and the card turns its page: the draw of
 // the new page the way both pages' passes make it, then the glide
-function landReply(context, el, turn) {
+function landReply(context: AnsweredPanelContext, el: AnsweredPanelFullCard, turn: unknown) {
   el.reply.dataset.raw = "The invented new answer.";
   el.reply.innerHTML = markdown.render(el.reply.dataset.raw);
   context.syncSent(el, context.sentBatch([]));
@@ -2318,10 +2322,10 @@ test("the page turn fades the sent panel's word out on the way up and keeps its 
   const read = SENT.map(text => ({ text, stage: "delivered" }));
   const el = turningCard(context, read);
   ringFor(run("SENT_ARRIVE_MS") + 60);
-  assert.deepEqual(markOf(el.sent), ["Read", "Read", false, false], "the panel did not stand with its Read");
+  assert.deepEqual(markOf(el.sent!), ["Read", "Read", false, false], "the panel did not stand with its Read");
   const turn = context.turnBegin(el, NEXT);
-  const page = el.body.querySelector(".turnpage");
-  const old = page.querySelector(".answered.sent");
+  const page = el.body.querySelector(".turnpage")!;
+  const old = page.querySelector(".answered.sent")!;
   assert.equal(old.dataset.mark, "Read", "the picture of the panel lost its Read before the reply was drawn");
   landReply(context, el, turn);
   // the picture's word is going: its record is cleared, the sheet fades the
@@ -2332,23 +2336,23 @@ test("the page turn fades the sent panel's word out on the way up and keeps its 
   assert.equal(old.classList.contains("markout") || old.classList.contains("markin"), false, "the word swapped instead of fading");
   assert.ok(!pending().some(t => t.ms === 200 || t.ms === 420), "the fade ran as a swap, with the swap's clocks");
   // the new page's panel stands behind it with no word, in the same room
-  const fresh = page.children[0].querySelector(".answered");
+  const fresh = page.children[0].querySelector(".answered")!;
   assert.equal(fresh.dataset.mark, undefined, "the new page's panel carries a word");
   assert.equal(fresh.classList.contains("kept"), true, "the new page's panel gave up the room under it");
   assert.equal(fresh.classList.contains("markgone"), false);
   // the panel that stays is the card's own: no word, never faded
-  assert.deepEqual(markOf(el.answ), [undefined, undefined, false, false]);
-  assert.equal(el.answ.classList.contains("markgone"), false);
-  assert.equal(el.answ.classList.contains("kept"), true);
+  assert.deepEqual(markOf(el.answ!), [undefined, undefined, false, false]);
+  assert.equal(el.answ!.classList.contains("markgone"), false);
+  assert.equal(el.answ!.classList.contains("kept"), true);
   // a panel caught in the middle of Delivered turning to Read is pictured still,
   // as the word on show, and that word is the one that fades
   const mid = sandbox();
   const caught = turningCard(mid.context, SENT.map(text => ({ text, stage: "sent" })));
   mid.ringFor(mid.run("SENT_ARRIVE_MS") + 60);
   mid.context.syncSent(caught, SENT.map(text => ({ text, stage: "delivered" })));
-  assert.equal(caught.sent.classList.contains("markout"), true);
+  assert.equal(caught.sent!.classList.contains("markout"), true);
   const midTurn = mid.context.turnBegin(caught, NEXT);
-  const picked = caught.body.querySelector(".turnpage").querySelector(".answered.sent");
+  const picked = caught.body.querySelector(".turnpage")!.querySelector(".answered.sent")!;
   assert.equal(picked.classList.contains("markout") || picked.classList.contains("markin"), false,
     "the picture of the panel carried a mark's motion in");
   assert.equal(picked.dataset.mark, "Delivered");
@@ -2360,7 +2364,7 @@ test("the page turn fades the sent panel's word out on the way up and keeps its 
   const other = sandbox();
   const faded = turningCard(other.context, SENT.map(text => ({ text, stage: "local" })));
   const held = other.context.turnBegin(faded, NEXT);
-  const picture = faded.body.querySelector(".turnpage").querySelector(".answered.sent");
+  const picture = faded.body.querySelector(".turnpage")!.querySelector(".answered.sent")!;
   assert.equal(picture.classList.contains("undelivered"), true);
   assert.equal(picture.querySelectorAll(".undelivered").length > 1, true, "the picture's messages were not faded");
   landReply(other.context, faded, held);
@@ -2375,21 +2379,21 @@ test("a panel drawn with its reply already there shows no Read, and a message se
   // a reload, a card opened, a card scrolled to: the reply is there when the panel is built
   const el = fullCard("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox()));
-  assert.deepEqual(markOf(el.answ), [undefined, undefined, false, false], "a panel drawn with its reply says read");
-  assert.equal(el.answ.classList.contains("markgone"), false, "a panel drawn with its reply fades a word");
-  assert.equal(el.answ.classList.contains("kept"), true);
+  assert.deepEqual(markOf(el.answ!), [undefined, undefined, false, false], "a panel drawn with its reply says read");
+  assert.equal(el.answ!.classList.contains("markgone"), false, "a panel drawn with its reply fades a word");
+  assert.equal(el.answ!.classList.contains("kept"), true);
   assert.ok(!pending().some(t => t.ms === 200 || t.ms === 420), "a clock stands behind a word that was never drawn");
   // a message sent after that reply: Delivered, then Read, as ever, under its own panel
   context.syncSent(el, [{ text: "Invented later message.", stage: "sent" }], true);
-  assert.deepEqual(markOf(el.sent), ["Delivered", "Delivered", false, false], "a message after the reply lost Delivered");
+  assert.deepEqual(markOf(el.sent!), ["Delivered", "Delivered", false, false], "a message after the reply lost Delivered");
   context.syncSent(el, [{ text: "Invented later message.", stage: "delivered" }]);
-  assert.equal(el.sent.dataset.tag, "Read", "a message after the reply lost Read");
-  assert.equal(el.sent.classList.contains("markgone"), false, "the older reply took the later message's Read away");
-  assert.deepEqual(markOf(el.answ), [undefined, undefined, false, false], "the panel over the reply took a word from the later message");
+  assert.equal(el.sent!.dataset.tag, "Read", "a message after the reply lost Read");
+  assert.equal(el.sent!.classList.contains("markgone"), false, "the older reply took the later message's Read away");
+  assert.deepEqual(markOf(el.answ!), [undefined, undefined, false, false], "the panel over the reply took a word from the later message");
   // the history stepper's older page is a page drawn with its reply too
   const old = fullCard("c2");
   context.syncAnswered(old, { id: "reply-old", answered: [{ text: "Invented older message." }] });
-  assert.equal(old.answ.dataset.mark, undefined, "an older page says read");
+  assert.equal(old.answ!.dataset.mark, undefined, "an older page says read");
 });
 
 test("both pages draw the marks from the shared files alone, and the sheet runs their entrance on the send's curve and length", () => {
@@ -2451,19 +2455,19 @@ test("a send is faded from the press, Delivered once the board answers, and take
   const el = fullCard("c1");
   const item = context.sentLaunch(el, "Invented one.");
   assert.equal(item.stage, "local");
-  assert.equal(el.sent.classList.contains("undelivered"), true, "a send on its way is not faded");
-  assert.equal(el.sent.dataset.tag, undefined, "a send on its way carries a word");
+  assert.equal(el.sent!.classList.contains("undelivered"), true, "a send on its way is not faded");
+  assert.equal(el.sent!.dataset.tag, undefined, "a send on its way carries a word");
   assert.equal(el.sendGuard, Infinity, "a reading asked before the board had it may replace the list");
   // a second send while the first is out: the guard stands until both have settled
   const second = context.sentLaunch(el, "Invented two.");
   context.sentLanded(el, item);
   assert.equal(item.stage, "sent");
   assert.equal(el.sendGuard, Infinity, "the guard came down with a send still out");
-  assert.equal(el.sent.dataset.tag, "Delivered");
-  assert.deepEqual(stagesOf(el.sent), [false, true], "the send still out is not faded on its own");
+  assert.equal(el.sent!.dataset.tag, "Delivered");
+  assert.deepEqual(stagesOf(el.sent!), [false, true], "the send still out is not faded on its own");
   context.sentLanded(el, second);
   assert.ok(Number.isFinite(el.sendGuard), "the guard did not come down once every send had settled");
-  assert.equal(el.sent.classList.contains("undelivered"), false);
+  assert.equal(el.sent!.classList.contains("undelivered"), false);
   // landing again, or failing one that landed, changes nothing
   context.sentLanded(el, second);
   context.sentFailed(el, second, false);
@@ -2479,7 +2483,7 @@ test("a send is faded from the press, Delivered once the board answers, and take
   context.sentFailed(el, lost, false);
   assert.equal(lost.stage, "local", "a send the board did not take was called sent");
   assert.deepEqual([...el.sentItems.map(m => m.text)], ["Invented one.", "Invented two."]);
-  assert.deepEqual([...el.sentHeld.map(m => m.text)], ["Invented three."]);
+  assert.deepEqual([...el.sentHeld!.map(m => m.text)], ["Invented three."]);
   assert.equal(el.sentwrap.querySelectorAll(".answmsg").length, 3, "a send the board did not take left the seat");
   assert.equal(el.sendsOut, 0);
   assert.ok(Number.isFinite(el.sendGuard));
@@ -2497,7 +2501,7 @@ test("a send is faded from the press, Delivered once the board answers, and take
 
 // the badge of a failed send, and what each press on it does. fetch is the
 // test's own, so each answer the board could give is the test's to choose
-function held(context, text, route = "/send?box=c1") {
+function held(context: AnsweredPanelContext, text: string, route = "/send?box=c1") {
   const el = fullCard("c1");
   Object.assign(el, { tick() {} });
   el.ta.value = "";
@@ -2505,34 +2509,34 @@ function held(context, text, route = "/send?box=c1") {
   context.sentFailed(el, item, false);
   return { el, item };
 }
-const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const reply = (status: number, body?: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
 test("a failed send wears the red round mark with its cross, and no words", () => {
   const { context } = sandbox();
   const { el, item } = held(context, "Invented failed.");
-  const mark = el.sent.querySelector(".answmark");
+  const mark = el.sent!.querySelector(".answmark");
   assert.ok(mark, "a failed send wears no mark");
   assert.equal(mark.dataset.kind, "fail");
   assert.equal(textsOf(mark).length, 0, "the mark carries words");
   assert.ok(mark.querySelector(".answretry"), "no circular arrow");
   assert.ok(mark.querySelector(".answcross"), "no cross");
-  assert.match(mark.querySelector(".answretry").innerHTML, /<polyline/);
-  assert.equal(el.sent.querySelector(".answmsg").dataset.op, item.op);
-  assert.equal(el.sent.querySelector(".answnote"), null);
+  assert.match(mark.querySelector(".answretry")!.innerHTML, /<polyline/);
+  assert.equal(el.sent!.querySelector(".answmsg")!.dataset.op, item.op);
+  assert.equal(el.sent!.querySelector(".answnote"), null);
   // the same message tried again by the phone itself shows the ring and no buttons
   item.badge = "ring";
   context.syncSent(el, el.sentItems);
-  assert.ok(el.sent.querySelector(".tsqring"));
-  assert.equal(el.sent.querySelector(".answretry"), null);
-  assert.equal(el.sent.querySelector(".answcross"), null);
+  assert.ok(el.sent!.querySelector(".tsqring"));
+  assert.equal(el.sent!.querySelector(".answretry"), null);
+  assert.equal(el.sent!.querySelector(".answcross"), null);
 });
 
 test("the arrow sends the held message again under its own id, and lands it once", async () => {
   const { context } = sandbox();
   const { el, item } = held(context, "Invented retry.");
   const id = item.op;
-  const seen = [];
-  context.fetch = async (url, init) => { seen.push([url, init.method, init.body]); return reply(200, { ok: true }); };
+  const seen: unknown[][] = [];
+  context.fetch = async (url: string, init: RequestInit) => { seen.push([url, init.method, init.body]); return reply(200, { ok: true }); };
   let landed = 0;
   item.landed = () => { landed++; };
   await context.sentRetry(el, item);
@@ -2540,8 +2544,8 @@ test("the arrow sends the held message again under its own id, and lands it once
   assert.equal(item.stage, "sent");
   assert.equal(landed, 1);
   assert.equal((el.sentHeld || []).length, 0);
-  assert.equal(el.sent.dataset.tag, "Delivered");
-  assert.equal(el.sent.querySelector(".answmark"), null, "a landed message kept its mark");
+  assert.equal(el.sent!.dataset.tag, "Delivered");
+  assert.equal(el.sent!.querySelector(".answmark"), null, "a landed message kept its mark");
   // pressing it again does nothing: it is no longer held
   await context.sentRetry(el, item);
   assert.equal(seen.length, 1);
@@ -2551,7 +2555,7 @@ test("the arrow sends the held message again under its own id, and lands it once
   context.fetch = async () => { throw new Error("offline"); };
   await context.sentRetry(el, second);
   assert.equal(second.badge, "fail");
-  assert.equal(el.sentHeld.length, 1);
+  assert.equal(el.sentHeld!.length, 1);
   assert.equal(el.sendsOut, 0);
 });
 
@@ -2565,16 +2569,16 @@ test("the arrow on a refused message does nothing and shows no reason", async ()
   await context.sentRetry(el, item);
   assert.equal(asked, 0, "the arrow sent a refused message again");
   assert.equal(item.badge, "fail");
-  assert.equal(el.sentHeld.length, 1);
-  assert.ok(el.sent.querySelector(".answmark"));
-  assert.equal(textsOf(el.sent.querySelector(".answmark")).length, 0);
+  assert.equal(el.sentHeld!.length, 1);
+  assert.ok(el.sent!.querySelector(".answmark"));
+  assert.equal(textsOf(el.sent!.querySelector(".answmark")!).length, 0);
 });
 
 test("a try is told landed, refused or failed by what the board answers", async () => {
   const { context } = sandbox();
   const item = { text: "Invented.", op: "op-x", route: "/send?box=c1" };
-  const tries = [];
-  context.fetch = async (url, init) => { tries.push(init.signal && typeof init.signal.aborted); return reply(context.said); };
+  const tries: unknown[] = [];
+  context.fetch = async (url: string, init: RequestInit) => { tries.push(init.signal && typeof init.signal.aborted); return reply(context.said); };
   for (const [status, want] of [[200, "landed"], [400, "refused"], [409, "refused"], [413, "refused"], [500, "failed"], [502, "failed"], [401, "failed"]]) {
     context.said = status;
     assert.equal(await context.sentTry(item), want, `${status}`);
@@ -2589,7 +2593,7 @@ test("the cross asks the board first: landed makes the row Delivered, not landed
   // the board has it
   let h = held(context, "Invented landed.");
   h.el.ta.value = "Invented draft.";
-  let asked = [];
+  let asked: string[] = [];
   context.fetch = async url => { asked.push(url); return reply(200, { status: "applied", kind: "send", box: "c1", result: {} }); };
   let landed = 0;
   h.item.landed = () => { landed++; };
@@ -2597,8 +2601,8 @@ test("the cross asks the board first: landed makes the row Delivered, not landed
   assert.deepEqual(asked, ["/op?id=" + encodeURIComponent(h.item.op)]);
   assert.equal(h.el.ta.value, "Invented draft.", "words were taken back for a message that landed");
   assert.equal(h.item.stage, "sent");
-  assert.equal(h.el.sent.dataset.tag, "Delivered");
-  assert.equal(h.el.sent.querySelector(".answmark"), null);
+  assert.equal(h.el.sent!.dataset.tag, "Delivered");
+  assert.equal(h.el.sent!.querySelector(".answmark"), null);
   assert.equal(landed, 1);
   // the board does not have it
   h = held(context, "Invented not landed.");
@@ -2620,17 +2624,17 @@ test("the cross does nothing while the board cannot be asked, and a refused mess
   context.fetch = async () => { throw new Error("offline"); };
   await context.sentCross(h.el, h.item);
   assert.equal(h.el.ta.value, "");
-  assert.equal(h.el.sentHeld.length, 1, "the message was taken back with no answer from the board");
-  assert.ok(h.el.sent.querySelector(".answmark"));
+  assert.equal(h.el.sentHeld!.length, 1, "the message was taken back with no answer from the board");
+  assert.ok(h.el.sent!.querySelector(".answmark"));
   context.fetch = async () => reply(503, {});
   await context.sentCross(h.el, h.item);
-  assert.equal(h.el.sentHeld.length, 1);
+  assert.equal(h.el.sentHeld!.length, 1);
   assert.equal(h.el.ta.value, "");
   // past the receipt's certain window "unknown" proves nothing
   h.item.ts = Date.now() - 37 * 3600 * 1000;
   context.fetch = async () => reply(200, { status: "unknown" });
   await context.sentCross(h.el, h.item);
-  assert.equal(h.el.sentHeld.length, 1);
+  assert.equal(h.el.sentHeld!.length, 1);
   assert.equal(h.el.ta.value, "");
   // once it can be asked, it is
   h.item.ts = Date.now();
@@ -2658,13 +2662,13 @@ test("a reading the board answers asks once about each held message, and a lande
   await context.sentAskHeld(h.el);
   await context.sentAskHeld(h.el);
   assert.equal(asked, 1, "the board was asked again for a message it had already said unknown for");
-  assert.equal(h.el.sentHeld.length, 1);
+  assert.equal(h.el.sentHeld!.length, 1);
   const g = held(context, "Invented landed late.");
   context.fetch = async () => reply(200, { status: "applied", kind: "send", box: "c1", result: {} });
   await context.sentAskHeld(g.el);
   assert.equal(g.item.stage, "sent");
-  assert.equal(g.el.sentHeld.length, 0);
-  assert.equal(g.el.sent.dataset.tag, "Delivered");
+  assert.equal(g.el.sentHeld!.length, 0);
+  assert.equal(g.el.sent!.dataset.tag, "Delivered");
   // a board that could not be reached is asked again at the next reading
   const k = held(context, "Invented waiting.");
   context.fetch = async () => { throw new Error("offline"); };
@@ -2675,10 +2679,10 @@ test("a reading the board answers asks once about each held message, and a lande
 test("a press on the mark's buttons goes to the page, and no press on its row opens the panel", () => {
   const { context } = sandbox();
   const { el, item } = held(context, "Invented pressed.");
-  const calls = [];
-  context.sentMarkAct = (card, op, act) => { calls.push([op, act]); };
-  const cross = el.sent.querySelector(".answcross");
-  const retry = el.sent.querySelector(".answretry");
+  const calls: [string, string][] = [];
+  context.sentMarkAct = (card: AnsweredPanelFullCard, op: string, act: string) => { calls.push([op, act]); };
+  const cross = el.sent!.querySelector(".answcross");
+  const retry = el.sent!.querySelector(".answretry");
   let stopped = 0;
   context.sentBadgePress(el, { target: retry, stopPropagation() { stopped++; } });
   context.sentBadgePress(el, { target: cross, stopPropagation() { stopped++; } });
@@ -2712,7 +2716,7 @@ test("the small card turns the same way, its three pieces pictured and carried u
   assert.ok(sheet && sheet.parentNode === box, "the small card's picture is not over its column");
   assert.equal(sheet.style.top, "40px", "the picture does not start at the card's first piece");
   assert.equal(sheet.style.height, "320px");
-  const page = sheet.querySelector(".turnpage");
+  const page = sheet.querySelector(".turnpage")!;
   assert.deepEqual(page.children.map(node => node.className), ["mreply cardmd", "sentwrap"],
     "the small card's picture is not its answer and its sent panel");
   assert.equal(page.children[0].scrollTop, 12, "the picture is not at the reader's scroll");
@@ -2752,12 +2756,12 @@ test("the small card turns the same way, its three pieces pictured and carried u
 // own head stands. head is where the panel's head stands on the screen, foot
 // where its foot does, which is where the answer under the panel stands too,
 // both from the view's top. a run caught part way stands its cut at clip.midRun
-function scrollingView(view, clip, base, height, seat = 0) {
+function scrollingView(view: AnsweredPanelElement, clip: AnsweredPanelElement, base: number, height: number, seat = 0) {
   let top = 0;
   let laying = false;
-  const seen = [];
-  const pulled = [];
-  const writes = [];
+  const seen: number[] = [];
+  const pulled: { from: number; to: number }[] = [];
+  const writes: number[] = [];
   const slack = () => parseFloat(view.style.getPropertyValue("--answ-slack")) || 0;
   Object.defineProperty(view, "scrollHeight", { configurable: true,
     get: () => base + clip.getBoundingClientRect().height + slack() });
@@ -2775,7 +2779,7 @@ function scrollingView(view, clip, base, height, seat = 0) {
       if (!laying) { laying = true; layout(); laying = false; }
       return cut;
     } });
-  clip.parentNode.getBoundingClientRect = () => {
+  clip.parentNode!.getBoundingClientRect = () => {
     const at = (view.rect ? view.rect.top : 0) + seat - top;
     const tall = clip.getBoundingClientRect().height;
     return { top: at, bottom: at + tall, left: 0, right: 0, width: 0, height: tall };
@@ -2787,8 +2791,8 @@ function scrollingView(view, clip, base, height, seat = 0) {
 // a run played the way a browser plays it: at each height the transition has the
 // cut at, the layout it leaves, then the frame's own callbacks, then what the
 // frame draws
-function playRun(view, clip, frame, heights) {
-  const drawn = [];
+function playRun(view: ReturnType<typeof scrollingView>, clip: AnsweredPanelElement, frame: (now?: number) => void, heights: number[]) {
+  const drawn: { cut: number; scroll: number | undefined; foot: number; head: number }[] = [];
   for (const h of heights) {
     clip.midRun = h;
     view.layout();
@@ -2800,21 +2804,21 @@ function playRun(view, clip, frame, heights) {
 }
 // the press that cuts an open panel back. the transition starts from the height
 // the panel stands at, which is what any layout inside the press itself reads
-function cutBack(panel, clip, from) {
+function cutBack(panel: AnsweredPanelElement, clip: AnsweredPanelElement, from: number) {
   clip.midRun = from;
   panel.fire("click", { target: panel });
 }
 // a card whose panel has been opened, standing in a scroller as the test says: base
 // of answer under the 240 batch, a view height tall, the panel seat down from the
 // start of the content
-function openedCard(base, height, seat = 0) {
+function openedCard(base: number, height: number, seat = 0) {
   const s = sandbox();
   const el = card("c1");
   s.context.syncAnswered(el, s.context.liveAnswered(liveBox()));
-  const clip = layOutLong(el.answ, FakeResizeObserver.made[0]);
-  el.answ.fire("click", { target: el.answ });
-  landRun(el.answ);
-  return { ...s, el, panel: el.answ, clip, view: scrollingView(el.replyview, clip, base, height, seat) };
+  const clip = layOutLong(el.answ!, FakeResizeObserver.made[0]);
+  el.answ!.fire("click", { target: el.answ });
+  landRun(el.answ!);
+  return { ...s, el, panel: el.answ!, clip, view: scrollingView(el.replyview, clip, base, height, seat) };
 }
 // a cut played from its press over the heights given, checked for what the reader
 // sees. the part of the panel above the view's top (hidden) is given up first: the
@@ -2823,7 +2827,7 @@ function openedCard(base, height, seat = 0) {
 // until the hidden part is used up and come up by the rest of the cut, and the
 // panel's head is never scrolled into sight. the press writes the scroll once, the
 // frames once each, and the browser never pulls it
-function cutOnScreen(view, panel, clip, frame, from, heights, where) {
+function cutOnScreen(view: ReturnType<typeof scrollingView>, panel: AnsweredPanelElement, clip: AnsweredPanelElement, frame: (now?: number) => void, from: number, heights: number[], where: string) {
   const scroll = view.top();
   const hidden = Math.floor(Math.max(0, 0 - view.head()));
   const scrolls = heights.map(h => scroll - Math.max(0, Math.min(hidden, from - h)));
@@ -3119,12 +3123,12 @@ test("a panel whose own lane was scrolled comes down to its head on the run, not
   // the large cards' sent panel: the opened batch scrolls inside its own cut
   const el = fullCard("c1");
   context.syncSent(el, context.sentBatch(LIVE.map(m => m.text)));
-  const panel = el.sent;
+  const panel = el.sent!;
   const clip = layOutLong(panel, FakeResizeObserver.made[0]);
   panel.fire("click", { target: panel });
   landRun(panel);
   clip.scrollTop = 90;
-  const stack = panel.querySelector(".answstack");
+  const stack = panel.querySelector(".answstack")!;
   panel.fire("click", { target: panel });
   assert.equal(clip.scrollTop, 0, "the cut does not end on the head of the batch");
   assert.deepEqual(stack.style.transforms, ["translate3d(0, -90px, 0)", ""],
@@ -3135,20 +3139,20 @@ test("a panel whose own lane was scrolled comes down to its head on the run, not
   // the small card's panel: the opened batch scrolls in the panel's seat, and
   // the card has no scroller of the answer's that the panel rides in
   const mbox = element("div");
-  const mini = { box: mbox, answwrap: element("div"), reply: element("div"), answ: null, answId: null };
+  const mini: AnsweredPanelSmallCard = { box: mbox, answwrap: element("div"), reply: element("div"), answ: null, answId: null };
   mini.answwrap.className = "answwrap";
   mbox.append(mini.answwrap, mini.reply);
   context.syncAnswered(mini, context.liveAnswered({ ...liveBox(), id: "m1" }), null);
-  const miniClip = layOutLong(mini.answ, FakeResizeObserver.made[1]);
-  assert.equal(mini.answ.answView, null, "a small card's panel took a scroller it does not ride in");
-  mini.answ.fire("click", { target: mini.answ });
-  landRun(mini.answ);
+  const miniClip = layOutLong(mini.answ!, FakeResizeObserver.made[1]);
+  assert.equal(mini.answ!.answView, null, "a small card's panel took a scroller it does not ride in");
+  mini.answ!.fire("click", { target: mini.answ });
+  landRun(mini.answ!);
   mini.answwrap.scrollTop = 50;
-  mini.answ.fire("click", { target: mini.answ });
+  mini.answ!.fire("click", { target: mini.answ });
   assert.equal(mini.answwrap.scrollTop, 0);
-  assert.deepEqual(mini.answ.style.transforms, ["translate3d(0, -50px, 0)", ""],
+  assert.deepEqual(mini.answ!.style.transforms, ["translate3d(0, -50px, 0)", ""],
     "the small card's panel jumped to its head instead of travelling there");
-  landRun(mini.answ);
+  landRun(mini.answ!);
   assert.equal(miniClip.style.height, "");
   // the sheet runs the travel on the fold's own length and curve
   assert.match(rule(TOKENS, ".answered.motion"), /transition:transform var\(--answ-move\) var\(--gentle\)/);
@@ -3160,11 +3164,11 @@ test("a panel whose own lane was scrolled comes down to its head on the run, not
 // the browser's animations, kept on the node so a test can read back what the
 // flight hands it: given to the scene's own nodes only, the typing field and
 // whatever the code makes, so no other test's stand-in learns to animate
-function animated(node) {
+function animated(node: AnsweredPanelElement) {
   node.animations = [];
   node.animate = (keys, options) => {
     const run = { keys, options, playState: "running", cancel() { run.playState = "idle"; } };
-    node.animations.push(run);
+    node.animations!.push(run);
     return run;
   };
   return node;
@@ -3184,7 +3188,7 @@ function motionScene(formatted = false) {
   const naturalStyle = context.getComputedStyle;
   context.getComputedStyle = (node, pseudo) => {
     const inherited = naturalStyle(node, pseudo);
-    const values = {
+    const values: Record<string, string> = {
       "--card": "#fff", "background-color": "rgb(243, 243, 243)",
       "font-size": "17px", "line-height": "21px", "color": "rgb(33, 29, 23)",
       "width": "200px", "height": "40px", "opacity": "1", "display": "block",
@@ -3208,16 +3212,16 @@ function motionScene(formatted = false) {
   source.isConnected = true;
   function insert(text = "Invented sent words.") {
     const item = context.sentLaunch(el, text, "/invented");
-    rect(el.sent, 150, 210, 170, 45);
-    el.sent.isConnected = true;
-    const rows = el.sent.querySelectorAll(".answmsg");
+    rect(el.sent!, 150, 210, 170, 45);
+    el.sent!.isConnected = true;
+    const rows = el.sent!.querySelectorAll(".answmsg");
     for (const row of rows) { row.isConnected = true; rect(row, 160, 220, 150, 21); }
-    rect(el.sent.querySelector(".answclip"), 160, 220, 150, 21);
+    rect(el.sent!.querySelector(".answclip")!, 160, 220, 150, 21);
     return item;
   }
   return { ...s, el, source, body, insert, shell: () => body.querySelector(".sentmorph") };
 }
-function rect(node, left, top, width, height, scale = 1) {
+function rect(node: AnsweredPanelElement, left: number, top: number, width: number, height: number, scale = 1) {
   node.rect = { left, top, width, right: left + width, bottom: top + height };
   node.offsetWidth = width / scale; node.offsetHeight = height / scale;
 }
@@ -3229,15 +3233,15 @@ test("send morph starts at the typed field, carries one copy of the words at ful
     const shell = s.shell();
     assert.ok(shell);
     // the box the clips cut out at a moment of the flight, ms from the press
-    const at = ms => drawn(shell, ms);
+    const at: (ms: number) => ReturnType<typeof drawn> = ms => drawn(shell as SentFlightDrawnShell, ms);
     assert.equal(at(0).left, 20);
     assert.equal(at(0).top, 300);
     assert.equal(at(0).width, 300);
     assert.equal(shell.getAttribute("aria-hidden"), "true");
     const item = s.insert();
     motion.play();
-    assert.equal(el.sent.classList.contains("arrive"), false, "two entrances own the same bubble");
-    assert.equal(el.sent.style.opacity, "0", "real bubble must hold its layout while hidden");
+    assert.equal(el.sent!.classList.contains("arrive"), false, "two entrances own the same bubble");
+    assert.equal(el.sent!.style.opacity, "0", "real bubble must hold its layout while hidden");
     // before the first frame: the start box, the typing box itself, which
     // compresses into the bubble from there
     assert.equal(at(0).left, 20);
@@ -3245,30 +3249,30 @@ test("send morph starts at the typed field, carries one copy of the words at ful
     assert.equal(at(0).width, 300, "the start box is not the typing box's width");
     assert.equal(at(0).height, 60, "the start box is not the typing box's height");
     assert.equal(!!shell.querySelector(".sentmorph-source"), false, "the typed words fly as a second copy");
-    assert.equal(shell.querySelector(".sentmorph-target").style.opacity, "1");
+    assert.equal(shell.querySelector(".sentmorph-target")!.style.opacity, "1");
     // the first frame drawn is a frame into the flight: ms below are from the press
     frame(1000 / 60);
     frame(140);
-    assert.equal(shell.querySelector(".sentmorph-target").style.opacity, "1");
+    assert.equal(shell.querySelector(".sentmorph-target")!.style.opacity, "1");
     frame(240);
-    assert.equal(shell.querySelector(".sentmorph-target").style.opacity, "1");
+    assert.equal(shell.querySelector(".sentmorph-target")!.style.opacity, "1");
     context.sentLanded(el, item);
-    assert.equal(el.sent.dataset.tag, "Delivered");
-    assert.equal(el.sent.dataset.mark, undefined, "receipt must wait until the hidden bubble is visible");
-    rect(el.sent, 140, 190, 180, 45);
+    assert.equal(el.sent!.dataset.tag, "Delivered");
+    assert.equal(el.sent!.dataset.mark, undefined, "receipt must wait until the hidden bubble is visible");
+    rect(el.sent!, 140, 190, 180, 45);
     frame(400);
     assert.ok(s.shell(), "the flight landed before its 650ms");
-    assert.equal(el.sent.dataset.mark, undefined, "receipt must wait until the hidden bubble is visible");
+    assert.equal(el.sent!.dataset.mark, undefined, "receipt must wait until the hidden bubble is visible");
     frame(650);
     assert.ok(Math.abs(at(650).top - 190) < 1e-9, "flight aimed at a stale seat");
     assert.ok(Math.abs(at(650).width - 180) < 1e-9);
-    assert.equal(shell.querySelector(".sentmorph-target").style.opacity, "1");
+    assert.equal(shell.querySelector(".sentmorph-target")!.style.opacity, "1");
     assert.ok(s.shell(), "landing frame was removed before painting");
     frame(667);
     assert.equal(s.shell(), null);
-    assert.equal(el.sent.style.opacity, "");
-    assert.equal(el.sent.dataset.mark, "Delivered");
-    assert.equal(el.sent.classList.contains("markin"), true);
+    assert.equal(el.sent!.style.opacity, "");
+    assert.equal(el.sent!.dataset.mark, "Delivered");
+    assert.equal(el.sent!.classList.contains("markin"), true);
     assert.equal(el.sentMotion, null);
     assert.equal(source.style.opacity, "", "flight changed the live editor");
   }
@@ -3277,8 +3281,8 @@ test("send morph starts at the typed field, carries one copy of the words at ful
 test("send morph shifts the bubbles standing on its own curve without replaying their entrance", () => {
   const s = motionScene(), { context, el, frame } = s;
   s.insert("Invented older message.");
-  const older = el.sent, first = older.querySelector(".answmsg");
-  let animation;
+  const older = el.sent!, first = older.querySelector(".answmsg")!;
+  let animation: AnsweredPanelGlide | undefined;
   older.animate = (keys, options) => {
     animation = { keys, options, cancelled: false, cancel() { this.cancelled = true; } };
     return animation;
@@ -3290,15 +3294,15 @@ test("send morph shifts the bubbles standing on its own curve without replaying 
   // the new bubble under it pushes the one standing up
   rect(older, 150, 180, 170, 45, .5);
   motion.play();
-  assert.equal(animation.keys[0].transform.trim(), "translate(0px,60px)", "viewport shift was not converted to local scale");
-  assert.equal(animation.options.duration, 340, "the glide is not the iPhone's length");
-  assert.equal(animation.options.easing, "cubic-bezier(.24,.1,.15,1)", "the glide is not the iPhone's curve");
+  assert.equal(animation!.keys[0].transform!.trim(), "translate(0px,60px)", "viewport shift was not converted to local scale");
+  assert.equal(animation!.options.duration, 340, "the glide is not the iPhone's length");
+  assert.equal(animation!.options.easing, "cubic-bezier(.24,.1,.15,1)", "the glide is not the iPhone's curve");
   assert.equal(older.querySelector(".answmsg"), first);
   assert.equal(first.style.opacity, "", "an existing row was hidden");
   assert.equal(older.style.opacity, "", "an existing bubble was hidden");
-  assert.equal(el.sent.style.opacity, "0", "the new bubble showed under its own flight");
+  assert.equal(el.sent!.style.opacity, "0", "the new bubble showed under its own flight");
   frame(1000 / 60); frame(650); frame(667);
-  assert.equal(animation.cancelled, true);
+  assert.equal(animation!.cancelled, true);
   assert.equal(s.shell(), null);
 });
 
@@ -3307,21 +3311,21 @@ test("send morph lands a later send whole on a bubble of its own, never on a row
   // later message's own bubble under the one standing
   const s = motionScene(), { context, el, frame } = s;
   s.insert("Invented first message.");
-  const older = el.sent, oldRow = older.querySelector(".answmsg");
+  const older = el.sent!, oldRow = older.querySelector(".answmsg")!;
   const motion = context.armSentMotion(el);
   s.insert("Invented second message.");
-  const fresh = el.sent;
+  const fresh = el.sent!;
   assert.notEqual(fresh, older, "the later send has no bubble of its own");
   assert.equal(older.querySelectorAll(".answmsg").length, 1, "the later send went into the bubble standing");
   rect(fresh, 150, 262, 170, 45);
   motion.play();
   frame(1000 / 60);
   frame(320);
-  assert.equal(s.shell().querySelector(".sentmorph-target").style.opacity, "1");
-  assert.equal(s.shell().style.opacity, "", "the box fades");
+  assert.equal(s.shell()!.querySelector(".sentmorph-target")!.style.opacity, "1");
+  assert.equal(s.shell()!.style.opacity, "", "the box fades");
   assert.equal(oldRow.style.opacity, "", "a row of the bubble standing was hidden");
   frame(650);
-  const landed = drawn(s.shell(), 650);
+  const landed = drawn(s.shell() as SentFlightDrawnShell, 650);
   assert.ok(Math.abs(landed.top - 262) < 1e-9, "the box did not land on the new bubble");
   assert.ok(Math.abs(landed.height - 45) < 1e-9, "the box did not land whole");
   assert.deepEqual([landed.words.x, landed.words.y, landed.words.k, landed.words.ky].map(v => Math.round(v * 1e9) / 1e9), [0, 0, 1, 1],
@@ -3338,7 +3342,7 @@ test("send morph never glides the answer, even when something moved it while the
   const s = motionScene(), { context, el, frame } = s;
   el.reply.isConnected = true;
   rect(el.reply, 20, 70, 300, 120);
-  let shift = null;
+  let shift: AnsweredPanelGlide | null = null;
   el.reply.animate = (keys, options) => {
     shift = { keys, options, cancel() {} };
     return shift;
@@ -3360,10 +3364,10 @@ test("send morph cleans an unplayed send and preserves a preexisting inline opac
   assert.equal(s.shell(), null);
   const motion = s.context.armSentMotion(s.el);
   s.insert();
-  s.el.sent.style.setProperty("opacity", ".8", "important");
+  s.el.sent!.style.setProperty("opacity", ".8", "important");
   motion.play(); motion.cancel();
-  assert.equal(s.el.sent.style.getPropertyValue("opacity"), ".8");
-  assert.equal(s.el.sent.style.getPropertyPriority("opacity"), "important");
+  assert.equal(s.el.sent!.style.getPropertyValue("opacity"), ".8");
+  assert.equal(s.el.sent!.style.getPropertyPriority("opacity"), "important");
 });
 
 test("send morph cancels cleanly on removal, hiding and a changed motion preference", () => {
@@ -3371,7 +3375,7 @@ test("send morph cancels cleanly on removal, hiding and a changed motion prefere
     const s = motionScene(), { context, el, frame } = s;
     const first = context.armSentMotion(el);
     s.insert(); first.play(); frame(100);
-    const panel = el.sent;
+    const panel = el.sent!;
     if (reason === "remove") context.dropSent(el);
     else {
       if (reason === "hide") panel.hidden = true;
@@ -3394,15 +3398,15 @@ test("send morph keeps an earlier flight in the air through a rapid second send"
   const first = context.armSentMotion(el);
   // the first flight's first frame is drawn at 1/60s, so its ms are from its press
   s.insert("Invented first flight."); first.play(); frame(1000 / 60); frame(100);
-  const firstShell = s.shell(), top = drawn(firstShell, 100).top;
+  const firstShell = s.shell()!, top = drawn(firstShell as SentFlightDrawnShell, 100).top;
   context.performance.now = () => 100;
-  const firstBubble = el.sent;
+  const firstBubble = el.sent!;
   const second = context.armSentMotion(el);
   assert.equal(firstShell.parentNode, s.body, "second send removed an unfinished flight");
-  assert.equal(drawn(firstShell, 100).top, top, "second send teleported the first bubble");
+  assert.equal(drawn(firstShell as SentFlightDrawnShell, 100).top, top, "second send teleported the first bubble");
   assert.equal(firstBubble.style.opacity, "0", "second send exposed the first bubble at its destination");
   const item = s.insert("Invented second flight."); second.play();
-  const secondBubble = el.sent;
+  const secondBubble = el.sent!;
   assert.notEqual(secondBubble, firstBubble, "the second send has no bubble of its own");
   // the second is Delivered while the first is still on its way: two places,
   // two bubbles, and each word waits for its own bubble's landing. its first
@@ -3422,7 +3426,7 @@ test("send morph keeps an earlier flight in the air through a rapid second send"
   assert.equal(secondBubble.classList.contains("sentflight"), false);
   assert.equal(secondBubble.dataset.mark, "Delivered");
   assert.equal(context.sentPanels(el).length, 2, "a Delivered bubble joined one still on its way");
-  assert.equal(el.sentMotions.size, 0);
+  assert.equal(el.sentMotions!.size, 0);
 });
 
 // the board can save other words than the ones typed ("Replace curse words",
@@ -3440,8 +3444,8 @@ test("a send the board saves with other words keeps its flight and its bubble, a
     const olderBubble = el.sent;
     const motion = context.armSentMotion(el);
     const item = s.insert(typed);
-    const bubble = el.sent;
-    rect(olderBubble, 150, 150, 170, 45);
+    const bubble = el.sent!;
+    rect(olderBubble!, 150, 150, 170, 45);
     motion.play();
     frame(1000 / 60); frame(60);
     context.sentLanded(el, item);
@@ -3456,7 +3460,7 @@ test("a send the board saves with other words keeps its flight and its bubble, a
     assert.ok(s.shell(), why + ": the reading cut the flight off");
     assert.equal(bubble.classList.contains("sentflight"), true, why + ": the bubble showed under its own flight");
     assert.equal(bubble.style.opacity, "0", why + ": the bubble showed under its own flight");
-    assert.deepEqual([...context.sentRows(olderBubble)].map(row => row.dataset.text), [older.text],
+    assert.deepEqual([...context.sentRows(olderBubble!)].map(row => row.dataset.text), [older.text],
       why + ": the send joined the bubble standing at once");
     assert.deepEqual([...context.sentRows(bubble)].map(row => row.dataset.text), [ops ? saved : typed],
       why + ": the bubble does not hold the words as saved");
@@ -3477,7 +3481,7 @@ test("a send the board saves with other words keeps its flight and its bubble, a
 // over the next, so the merge runs on its own clocks and frames; a seat left
 // unlaid is one not on screen, where the two become one at once
 const W = ["Invented first.", "Invented second.", "Invented third."];
-const at = (text, stage) => ({ text, stage });
+const at = (text: string, stage: string) => ({ text, stage });
 function seatScene() {
   const s = motionScene();
   const bubbles = () => s.context.sentPanels(s.el);
@@ -3486,8 +3490,8 @@ function seatScene() {
     for (const panel of bubbles()) {
       panel.isConnected = true;
       rect(panel, 150, top, 170, 45);
-      for (const row of panel.querySelector(".answstack").children) { row.isConnected = true; rect(row, 168, top + 12, 134, 21); }
-      rect(panel.querySelector(".answclip"), 168, top + 12, 134, 21);
+      for (const row of panel.querySelector(".answstack")!.children) { row.isConnected = true; rect(row, 168, top + 12, 134, 21); }
+      rect(panel.querySelector(".answclip")!, 168, top + 12, 134, 21);
       top += 62;
     }
     s.el.sentwrap.isConnected = true;
@@ -3495,12 +3499,12 @@ function seatScene() {
     // and the card on show, its answer laid out over the seat
     s.el.replyview.rect = { top: 100, bottom: 700 };
   };
-  const draw = (list, arrive) => { s.context.syncSent(s.el, list, arrive); lay(); };
+  const draw = (list: AnsweredPanelSentItem[], arrive?: boolean) => { s.context.syncSent(s.el, list, arrive); lay(); };
   // the merge's own lengths, read off the script
   const merge = Object.fromEntries(["OUT_MS", "IN_MS", "MS"].map(k => [k, s.run("MERGE_" + k)]));
   return { ...s, bubbles, lay, draw, merge };
 }
-const marks = panels => [...panels].map(panel => panel.dataset.mark || "");
+const marks: (panels: Iterable<AnsweredPanelElement>) => string[] = panels => [...panels].map(panel => panel.dataset.mark || "");
 
 test("a second message stands in a bubble of its own, and joins only once it stands where the first stands, its word moving down first", () => {
   const s = seatScene(), { context, el, ringFor, frame, bubbles, draw } = s;
@@ -3518,7 +3522,7 @@ test("a second message stands in a bubble of its own, and joins only once it sta
   // the board has it: the two stand in one place. the word under the first goes
   // out, gently, while nothing new stands under the second
   draw([at(W[0], "sent"), at(W[1], "sent")]);
-  assert.equal(el.sentMerge.stage, "move", "two bubbles both Delivered did not begin to merge");
+  assert.equal(el.sentMerge!.stage, "move", "two bubbles both Delivered did not begin to merge");
   assert.equal(bubbles().length, 2, "the bubbles joined before the word moved");
   assert.ok(first.classList.contains("markout") && first.classList.contains("markmove"), "the first word does not go out gently");
   assert.equal(second.dataset.mark, undefined, "a word stood under the second while the first was still going");
@@ -3533,21 +3537,21 @@ test("a second message stands in a bubble of its own, and joins only once it sta
   // the moment the word is gone the first falls into the second, and the word
   // comes in under it on the mark's own run as it falls
   ringFor(s.merge.OUT_MS);
-  assert.equal(el.sentMerge.stage, "merge", "the first did not start to fall as its word went");
+  assert.equal(el.sentMerge!.stage, "merge", "the first did not start to fall as its word went");
   assert.equal(bubbles().length, 1, "the two did not become one");
   assert.equal(bubbles()[0], first, "the joined bubble is not the first one");
-  assert.deepEqual(first.querySelector(".answstack").children.map(row => row.dataset.text), [W[0], W[1]]);
+  assert.deepEqual(first.querySelector(".answstack")!.children.map(row => row.dataset.text), [W[0], W[1]]);
   const layer = first.querySelector(".sentgoo");
   assert.ok(layer, "the merge has no layer to draw in");
   assert.equal(first.style.visibility, "hidden", "the joined bubble showed before the merge was drawn");
   assert.equal(layer.style.visibility, "visible");
-  const word = layer.querySelector(".sentgoo-mark");
+  const word = layer.querySelector(".sentgoo-mark")!;
   assert.equal(word.textContent, "Delivered", "the word under the two is not the moved one");
   assert.ok(word.classList.contains("markin"), "the word did not come in under the second as the first fell");
   // the first frame drawn is the two bubbles as they stood, two shapes with their own corners
-  const face = layer.querySelector(".sentgoo-face");
-  assert.equal((face.style.clipPath.match(/M/g) || []).length, 2);
-  assert.equal((face.style.clipPath.match(/A/g) || []).length, 8);
+  const face = layer.querySelector(".sentgoo-face")!;
+  assert.equal((face.style.clipPath!.match(/M/g) || []).length, 2);
+  assert.equal((face.style.clipPath!.match(/A/g) || []).length, 8);
   frame(500);
   assert.ok(first.querySelector(".sentgoo"), "the merge landed half way");
   frame(s.merge.MS);
@@ -3587,14 +3591,14 @@ test("two bubbles standing in different places never merge, each keeping its own
   assert.equal(t.bubbles().length, 2, "Delivered and not delivered joined");
   // both Read: the words go, and the first falls into the second under Read
   draw([at(W[0], "delivered"), at(W[1], "read")]);
-  assert.equal(el.sentMerge.stage, "move", "two bubbles both Read did not begin to merge");
+  assert.equal(el.sentMerge!.stage, "move", "two bubbles both Read did not begin to merge");
   const [first, second] = bubbles();
   assert.ok(first.classList.contains("markout") && second.classList.contains("markout"),
     "Read under the first and Delivered under the second do not both go out");
   s.ringFor(s.merge.OUT_MS);
-  assert.equal(el.sentMerge.stage, "merge");
+  assert.equal(el.sentMerge!.stage, "merge");
   assert.deepEqual(marks(bubbles()), ["Read"]);
-  assert.equal(first.querySelector(".sentgoo-mark").textContent, "Read");
+  assert.equal(first.querySelector(".sentgoo-mark")!.textContent, "Read");
 });
 
 test("a move whose bubbles stop matching before the fall gives each its own word back and merges nothing", () => {
@@ -3602,7 +3606,7 @@ test("a move whose bubbles stop matching before the fall gives each its own word
   draw([at(W[0], "sent")]);
   draw([at(W[0], "sent"), at(W[1], "local")], true);
   draw([at(W[0], "sent"), at(W[1], "sent")]);
-  assert.equal(el.sentMerge.stage, "move");
+  assert.equal(el.sentMerge!.stage, "move");
   // an agent picks up the second while the first word is going: Delivered over Read
   draw([at(W[0], "sent"), at(W[1], "delivered")]);
   ringFor(s.merge.OUT_MS);
@@ -3622,7 +3626,7 @@ test("a reader who asked for no motion sees the two become one the moment they m
   draw([at(W[0], "sent"), at(W[1], "sent")]);
   assert.equal(bubbles().length, 1, "the two stayed apart against the rule");
   const [one] = bubbles();
-  assert.deepEqual(one.querySelector(".answstack").children.map(row => row.dataset.text), [W[0], W[1]]);
+  assert.deepEqual(one.querySelector(".answstack")!.children.map(row => row.dataset.text), [W[0], W[1]]);
   assert.equal(one.dataset.mark, "Delivered");
   assert.equal(el.sentMerge || null, null, "a merge ran against the setting");
   assert.equal(one.querySelector(".sentgoo"), null, "a merge was drawn against the setting");
@@ -3641,8 +3645,8 @@ test("a bubble once joined stays one, whatever its messages do next", () => {
   // the first lands, the second not yet: the bubble stays one, saying Delivered
   context.syncSent(el, [at(W[0], "sent"), at(W[1], "local")]);
   assert.equal(context.sentPanels(el).length, 1, "a joined bubble came apart");
-  assert.equal(el.sent.dataset.tag, "Delivered");
-  assert.deepEqual(stagesOf(el.sent), [false, true]);
+  assert.equal(el.sent!.dataset.tag, "Delivered");
+  assert.deepEqual(stagesOf(el.sent!), [false, true]);
   // a third, Delivered: the bubble stands where its newest message stands, not
   // yet delivered, so the third stands apart until the second lands
   context.syncSent(el, [at(W[0], "sent"), at(W[1], "local"), at(W[2], "sent")]);
@@ -3654,7 +3658,7 @@ test("a bubble once joined stays one, whatever its messages do next", () => {
 // a send flown into its seat the way a page sends it: armed, drawn as an
 // arrival, played and flown to its landing at 650ms. board is what the board
 // says of the messages while the send is in the air, drawn as a reading
-function flySecond(s, after, board) {
+function flySecond(s: ReturnType<typeof seatScene>, after: AnsweredPanelSentItem[], board?: AnsweredPanelSentItem[]) {
   const motion = s.context.armSentMotion(s.el);
   s.draw(after, true);
   motion.play();
@@ -3664,7 +3668,7 @@ function flySecond(s, after, board) {
   s.frame(667);
 }
 // where a copy of words stands in the merge's layer
-const shifted = node => Number(/translate\([^,]+px,([^)]+)px\)/.exec(node.style.transform)[1]);
+const shifted: (node: AnsweredPanelElement) => number = node => Number(/translate\([^,]+px,([^)]+)px\)/.exec(node.style.transform)![1]);
 // the seat laid out the way the pages lay it out, up from its foot: a bubble of
 // one message 45px tall, a joined one cut to its preview at 87px, its rows 42px
 // apart, 26px between two bubbles (the word's room and the step), and laid out
@@ -3680,7 +3684,7 @@ function fallScene() {
       panel.isConnected = true;
       rect(panel, 150, top, 170, height);
       rows.forEach((row, n) => { row.isConnected = true; rect(row, 168, top + 12 + 42 * n, 134, 21); });
-      rect(panel.querySelector(".answclip"), 168, top + 12, 134, Math.min(height - 24, 52));
+      rect(panel.querySelector(".answclip")!, 168, top + 12, 134, Math.min(height - 24, 52));
       foot = top - 26;
     }
     el.sentwrap.isConnected = true;
@@ -3689,7 +3693,7 @@ function fallScene() {
   };
   const join = context.sentJoin;
   context.sentJoin = (...args) => { join(...args); lay(); };
-  const draw = (list, arrive) => { context.syncSent(el, list, arrive); lay(); };
+  const draw = (list: AnsweredPanelSentItem[], arrive?: boolean) => { context.syncSent(el, list, arrive); lay(); };
   return { ...s, lay, draw };
 }
 
@@ -3700,14 +3704,14 @@ test("the earlier bubble starts to fall the moment the word under it has faded, 
   // the second is Delivered while it flies: two bubbles both Delivered once it lands
   flySecond(s, [at(W[0], "sent"), at(W[1], "local")], [at(W[0], "sent"), at(W[1], "sent")]);
   assert.equal(bubbles().length, 2);
-  assert.equal(el.sentMerge.stage, "move", "the two did not begin to join as the second landed");
+  assert.equal(el.sentMerge!.stage, "move", "the two did not begin to join as the second landed");
   assert.ok(first.classList.contains("markout") && first.classList.contains("markmove"), "the first word is not fading out");
   // one clock, the word's own fade (the sheet's 300ms), and nothing falls before it rings
   assert.deepEqual(pending().filter(t => t.ms >= s.merge.OUT_MS && t.ms <= 1000).map(t => t.ms), [s.merge.OUT_MS]);
   assert.equal(first.querySelector(".sentgoo"), null, "the first fell while its word was still there");
   ringFor(s.merge.OUT_MS);
   assert.equal(first.classList.contains("markout"), false, "the word is still going as the first falls");
-  assert.equal(el.sentMerge.stage, "merge", "the first did not start to fall as its word went");
+  assert.equal(el.sentMerge!.stage, "merge", "the first did not start to fall as its word went");
   // the first frame is the two where they stood; a frame later the first is on its way down and the second has not moved
   const [upper, lower] = first.querySelectorAll(".sentgoo .sentgoo-words");
   const from = shifted(upper), stays = shifted(lower);
@@ -3728,8 +3732,8 @@ test("the answer's band comes down with the falling bubble's head rather than dr
   const s = fallScene(), { context, el, ringFor, frame } = s;
   // what the page measures: the depth of the answer the seat stands over, from
   // an answer whose foot is at 600, and what it writes, which sentBand says
-  const measured = () => 600 - el.sentwrap.rect.top;
-  const written = [];
+  const measured = () => 600 - el.sentwrap.rect!.top;
+  const written: [number, number][] = [];
   el.sentRoom = () => { if (el.sentwrap.rect) written.push([measured(), context.sentBand(el, measured())]); };
   s.draw([at(W[0], "sent")]);
   flySecond(s, [at(W[0], "sent"), at(W[1], "local")], [at(W[0], "sent"), at(W[1], "sent")]);
@@ -3740,17 +3744,17 @@ test("the answer's band comes down with the falling bubble's head rather than dr
   const fall = before - measured();
   assert.ok(fall > 20, `the seat did not come down for the fall (${fall}px)`);
   assert.ok(written.length, "the page was not told of the band as the fall began");
-  assert.equal(written.at(-1)[1], before, "the band dropped the whole fall on its first frame");
+  assert.equal(written.at(-1)![1], before, "the band dropped the whole fall on its first frame");
   let last = before;
   for (let ms = 17; ms <= 1000; ms += 17) {
     frame(ms);
-    const band = written.at(-1)[1];
+    const band = written.at(-1)![1];
     assert.ok(band <= last && band >= measured(), `the band went back up or past the seat at ${ms}ms`);
     assert.ok(last - band <= 4, `the band dropped ${last - band}px in one frame at ${ms}ms`);
     last = band;
   }
   frame(s.merge.MS);
-  assert.equal(written.at(-1)[1], measured(), "the band is not the joined seat's on the fall's last frame");
+  assert.equal(written.at(-1)![1], measured(), "the band is not the joined seat's on the fall's last frame");
   frame(s.merge.MS + 17);
   assert.ok(el.sentMerge === null, "the fall did not land");
   assert.equal(context.sentBand(el, measured()), measured(), "the band is still held once the fall has landed");
@@ -3763,34 +3767,34 @@ test("the answer's band comes down with the falling bubble's head rather than dr
 // from 12px under its head, so 35px over its foot (the joined bubble stands at
 // 393 to 480)
 const JOINED_TOP = 393, JOINED_CUT = 12 + 40;
-function cutScene(topCut, bottomCut) {
+function cutScene(topCut: boolean, bottomCut: boolean) {
   const s = fallScene(), { context, el, bubbles } = s;
   const join = context.sentJoin;
   context.sentJoin = (one, a, b) => {
     join(one, a, b);
     a.classList.add("more");
-    const clip = a.querySelector(".answclip");
-    rect(clip, clip.rect.left, clip.rect.top, clip.rect.width, 40);
+    const clip = a.querySelector(".answclip")!;
+    rect(clip, clip.rect!.left!, clip.rect!.top, clip.rect!.width!, 40);
   };
-  const cut = (panel, on) => panel.classList.toggle("more", on);
+  const cut = (panel: AnsweredPanelElement, on: boolean) => panel.classList.toggle("more", on);
   s.draw([at(W[0], "sent")]);
   cut(bubbles()[0], topCut);
   flySecond(s, [at(W[0], "sent"), at(W[1], "local")], [at(W[0], "sent"), at(W[1], "sent")]);
   cut(bubbles()[0], topCut);
   cut(bubbles()[1], bottomCut);
   s.ringFor(s.merge.OUT_MS);
-  assert.equal(el.sentMerge.stage, "merge");
-  const layer = bubbles()[0].querySelector(".sentgoo");
-  const kid = name => layer.children.find(one => one.classList.contains(name));
-  const win = kid("sentgoo-cut"), fuzz = kid("sentgoo-fuzz"), strip = kid("answfoot");
+  assert.equal(el.sentMerge!.stage, "merge");
+  const layer = bubbles()[0].querySelector(".sentgoo")!;
+  const kid: (name: string) => AnsweredPanelElement | undefined = name => layer.children.find(one => one.classList.contains(name));
+  const win = kid("sentgoo-cut")!, fuzz = kid("sentgoo-fuzz")!, strip = kid("answfoot")!;
   // the line the words go under, in the joined bubble's own px
-  const line = () => parseFloat(win.style.top) + parseFloat(win.style.height) -
-    Number(/^inset\(0 0 ([-\d.e]+)px 0\)$/.exec(win.style.clipPath)[1]);
+  const line = () => parseFloat(win.style.top!) + parseFloat(win.style.height) -
+    Number(/^inset\(0 0 ([-\d.e]+)px 0\)$/.exec(win.style.clipPath!)![1]);
   // the copies of the earlier and the later words, told by their words (the
   // joined bubble's copy carries both)
-  const copyOf = text => layer.querySelectorAll(".sentgoo-words").find(one =>
+  const copyOf: (text: string) => AnsweredPanelElement | undefined = text => layer.querySelectorAll(".sentgoo-words").find(one =>
     one.querySelectorAll(".answmsg").map(row => row.dataset.text).join("|") === text);
-  const copies = [copyOf(W[0]), copyOf(W[1])];
+  const copies = [copyOf(W[0])!, copyOf(W[1])!];
   assert.ok(copies.every(Boolean), "a bubble's words are not drawn in the merge");
   return { ...s, layer, win, fuzz, strip, line, copies };
 }
@@ -3801,12 +3805,12 @@ test("a joined bubble that is cut keeps the later bubble's arrow and fuzz exactl
     assert.ok(win && fuzz && strip, "the merge draws no cut, fuzz or arrow of its own");
     const [, later] = copies;
     // the later bubble's own fuzz and arrow give way to the ones that stand still
-    assert.equal(later.querySelector(".answfoot").style.visibility, "hidden", "the later copy still carries its arrow");
-    assert.equal(later.querySelector(".answclip").style.getPropertyValue("--answ-shade"), "0",
+    assert.equal(later.querySelector(".answfoot")!.style.visibility, "hidden", "the later copy still carries its arrow");
+    assert.equal(later.querySelector(".answclip")!.style.getPropertyValue("--answ-shade"), "0",
       "the later copy still carries its fuzz");
     const first = { line: line(), strip: strip.style.top, fuzz: fuzz.style.top };
     assert.equal(first.line, JOINED_CUT, "the words do not go under the joined bubble's cut");
-    assert.equal(parseFloat(first.strip), JOINED_CUT, "the arrow does not stand in the joined bubble's strip");
+    assert.equal(parseFloat(first.strip!), JOINED_CUT, "the arrow does not stand in the joined bubble's strip");
     for (let ms = 17; ms <= s.merge.MS; ms += 17) {
       frame(ms);
       assert.equal(strip.style.opacity, "1", `the arrow faded at ${ms}ms`);
@@ -3856,7 +3860,7 @@ test("a cut earlier bubble over a later one that was not brings its own arrow do
   const [earlier, later] = copies;
   assert.ok(earlier.parentNode === layer, "the earlier copy, with its arrow, is cut by the window");
   assert.ok(layer.children.indexOf(earlier) > layer.children.indexOf(fuzz), "the earlier copy is drawn under the fuzz");
-  assert.notEqual(earlier.querySelector(".answfoot").style.visibility, "hidden", "the earlier copy lost its arrow");
+  assert.notEqual(earlier.querySelector(".answfoot")!.style.visibility, "hidden", "the earlier copy lost its arrow");
   assert.ok(later.parentNode === s.win, "the later copy is drawn outside the window");
   for (let ms = 17; ms <= s.merge.MS; ms += 17) {
     frame(ms);
@@ -3869,8 +3873,8 @@ test("a joined bubble that is not cut is drawn as it was, with no cut, fuzz or a
   s.draw([at(W[0], "sent")]);
   flySecond(s, [at(W[0], "sent"), at(W[1], "local")], [at(W[0], "sent"), at(W[1], "sent")]);
   s.ringFor(s.merge.OUT_MS);
-  assert.equal(el.sentMerge.stage, "merge");
-  const layer = bubbles()[0].querySelector(".sentgoo");
+  assert.equal(el.sentMerge!.stage, "merge");
+  const layer = bubbles()[0].querySelector(".sentgoo")!;
   for (const name of ["sentgoo-cut", "sentgoo-fuzz", "answfoot"])
     assert.ok(!layer.children.some(one => one.classList.contains(name)), `a joined bubble not cut drew ${name}`);
 });
@@ -3880,7 +3884,7 @@ test("a joined bubble that is not cut is drawn as it was, with no cut, fuzz or a
 // (Read and Delivered taking turns), laid out; then a reading that puts them
 // where stands says, so those standing together become one column
 const V = ["Invented one.", "Invented two.", "Invented three.", "Invented four.", "Invented five."];
-function columnScene(count, stands, first = null) {
+function columnScene(count: number, stands: string[], first: string[] | null = null) {
   const s = fallScene();
   s.draw(V.slice(0, count).map((text, i) => at(text, first ? first[i] : i % 2 ? "sent" : "delivered")));
   assert.equal(s.bubbles().length, count, "the bubbles did not stand apart");
@@ -3888,9 +3892,9 @@ function columnScene(count, stands, first = null) {
   return s;
 }
 // the merge's pictures of each bubble's words, in the layer, top first, and where one stands across
-const wordCopies = layer => layer.querySelectorAll(".sentgoo-words").filter(one =>
+const wordCopies: (layer: AnsweredPanelElement) => AnsweredPanelElement[] = layer => layer.querySelectorAll(".sentgoo-words").filter(one =>
   one.querySelectorAll(".answmsg").length === 1);
-const across = node => Number(/translate\(([-\d.e]+)px/.exec(node.style.transform)[1]);
+const across: (node: AnsweredPanelElement) => number = node => Number(/translate\(([-\d.e]+)px/.exec(node.style.transform)![1]);
 
 test("a column whose foot is cut keeps the foot's arrow and fuzz still while the bubbles over it fall, and no word goes under the joined cut", () => {
   const s = fallScene(), { context, el, bubbles, frame } = s;
@@ -3898,8 +3902,8 @@ test("a column whose foot is cut keeps the foot's arrow and fuzz still while the
   context.sentJoin = (one, a, b) => {
     join(one, a, b);
     a.classList.add("more");
-    const clip = a.querySelector(".answclip");
-    rect(clip, clip.rect.left, clip.rect.top, clip.rect.width, 40);
+    const clip = a.querySelector(".answclip")!;
+    rect(clip, clip.rect!.left!, clip.rect!.top, clip.rect!.width!, 40);
   };
   s.draw(V.slice(0, 3).map((text, i) => at(text, i % 2 ? "sent" : "delivered")));
   assert.equal(bubbles().length, 3);
@@ -3907,16 +3911,16 @@ test("a column whose foot is cut keeps the foot's arrow and fuzz still while the
   s.draw(V.slice(0, 3).map(text => at(text, "delivered")));
   bubbles()[2].classList.add("more");
   s.ringFor(s.merge.OUT_MS);
-  assert.equal(el.sentMerge.stage, "merge", "the column did not fall");
-  const layer = bubbles()[0].querySelector(".sentgoo");
-  const kid = name => layer.children.find(one => one.classList.contains(name));
+  assert.equal(el.sentMerge!.stage, "merge", "the column did not fall");
+  const layer = bubbles()[0].querySelector(".sentgoo")!;
+  const kid: (name: string) => AnsweredPanelElement | undefined = name => layer.children.find(one => one.classList.contains(name));
   const win = kid("sentgoo-cut"), fuzz = kid("sentgoo-fuzz"), strip = kid("answfoot");
   assert.ok(win && fuzz && strip, "the column draws no cut, fuzz or arrow of its own");
   const words = layer.querySelectorAll(".sentgoo-words").filter(one => one.querySelectorAll(".answmsg").length === 1);
   assert.equal(words.length, 3);
   assert.ok(words.every(one => one.parentNode === win), "a bubble's words are drawn outside the window");
   const first = { strip: strip.style.top, fuzz: fuzz.style.top, cut: win.style.clipPath };
-  for (let ms = 17; ms <= el.sentMerge.end; ms += 17) {
+  for (let ms = 17; ms <= el.sentMerge!.end!; ms += 17) {
     frame(ms);
     if (!el.sentMerge) break;
     assert.equal(strip.style.opacity, "1", `the foot's arrow faded at ${ms}ms`);
@@ -3939,9 +3943,9 @@ test("three, four or five bubbles standing in one place fall together: one pause
     assert.equal(going.at(-1), count % 2 === 0, "the foot's word went, or stayed, against what it says");
     assert.deepEqual(pending().filter(t => t.ms >= s.merge.OUT_MS && t.ms <= 2000).map(t => t.ms), [s.merge.OUT_MS]);
     ringFor(s.merge.OUT_MS);
-    assert.equal(el.sentMerge.stage, "merge");
+    assert.equal(el.sentMerge!.stage, "merge");
     const [joined] = bubbles();
-    const layer = joined.querySelector(".sentgoo");
+    const layer = joined.querySelector(".sentgoo")!;
     assert.equal(layer.querySelectorAll(".sentgoo-face").length, count - 1, "the outline is not drawn a joint at a time");
     const copies = wordCopies(layer);
     assert.equal(copies.length, count, "not every bubble's words are carried");
@@ -3958,7 +3962,7 @@ test("three, four or five bubbles standing in one place fall together: one pause
     frame(1417);
     assert.ok(el.sentMerge === null, `the column of ${count} did not land`);
     assert.equal(bubbles().length, 1, `${count} bubbles did not end as one`);
-    assert.deepEqual(bubbles()[0].querySelector(".answstack").children.map(row => row.dataset.text), V.slice(0, count));
+    assert.deepEqual(bubbles()[0].querySelector(".answstack")!.children.map(row => row.dataset.text), V.slice(0, count));
     assert.deepEqual(marks(bubbles()), ["Read"]);
     assert.equal(joined.style.visibility, "");
   }
@@ -3967,7 +3971,7 @@ test("three, four or five bubbles standing in one place fall together: one pause
 test("in a column, the one over the foot lands first and each one above a moment later, from the foot up", () => {
   const s = columnScene(5, Array(5).fill("delivered")), { el, bubbles, ringFor, frame } = s;
   ringFor(s.merge.OUT_MS);
-  const copies = wordCopies(bubbles()[0].querySelector(".sentgoo"));
+  const copies = wordCopies(bubbles()[0].querySelector(".sentgoo")!);
   const stopped = Array(5).fill(null);
   for (let ms = 17; ms <= 1400 && el.sentMerge; ms += 2) {
     frame(ms);
@@ -3985,20 +3989,20 @@ test("no two messages ever stand at the joined head together: a middle bubble's 
   const s = columnScene(5, Array(5).fill("delivered")), { el, bubbles, ringFor, frame } = s;
   // the top one laid out narrow, as a short message stands, so its words have to travel across too
   const [first] = bubbles(), row = s.context.sentRows(first)[0];
-  rect(first, 260, first.rect.top, 60, first.rect.bottom - first.rect.top);
-  rect(row, 278, row.rect.top, 24, row.rect.bottom - row.rect.top);
+  rect(first, 260, first.rect!.top, 60, first.rect!.bottom - first.rect!.top);
+  rect(row, 278, row.rect!.top, 24, row.rect!.bottom - row.rect!.top);
   ringFor(s.merge.OUT_MS);
-  const layer = bubbles()[0].querySelector(".sentgoo");
-  const copies = wordCopies(layer), joined = layer.querySelectorAll(".sentgoo-words").at(-1);
-  const strength = one => Number(one.style.opacity || 1);
-  const landedAt = Array(5).fill(null), seen = [];
+  const layer = bubbles()[0].querySelector(".sentgoo")!;
+  const copies = wordCopies(layer), joined = layer.querySelectorAll(".sentgoo-words").at(-1)!;
+  const strength: (one: AnsweredPanelElement) => number = one => Number(one.style.opacity || 1);
+  const landedAt = Array(5).fill(null), seen: { ms: number; x: number[]; y: number[]; strength: number[]; joined: number }[] = [];
   for (let ms = 17; ms <= 1400 && el.sentMerge; ms += 2) {
     frame(ms);
     seen.push({ ms, x: copies.map(across), y: copies.map(shifted), strength: copies.map(strength), joined: Number(joined.style.opacity) });
     // landed: at the joined head (0 here) or past it, on the way to its own place
     copies.forEach((one, i) => { if (i < 4 && landedAt[i] === null && shifted(one) >= -1e-6) landedAt[i] = seen.length - 1; });
   }
-  const end = seen.at(-1);
+  const end = seen.at(-1)!;
   // the top's words stand in their joined place, across as well as down, on the frame it lands,
   // which is before the joined bubble's copy comes up over them
   const top = seen[landedAt[0]];
@@ -4019,7 +4023,7 @@ test("no two messages ever stand at the joined head together: a middle bubble's 
 test("only the bubbles standing together fall together: a column stops where the place changes", () => {
   // three Read, then two Delivered: the three fall as one column, then the two as a pair
   const s = columnScene(5, ["delivered", "delivered", "delivered", "sent", "sent"]), { el, bubbles, ringFor, frame } = s;
-  assert.deepEqual([...el.sentMerge.panels.map(one => one.querySelector(".answmsg").dataset.text)], V.slice(0, 3));
+  assert.deepEqual([...el.sentMerge!.panels.map(one => one.querySelector(".answmsg")!.dataset.text)], V.slice(0, 3));
   const [, , , fourth, fifth] = bubbles();
   ringFor(s.merge.OUT_MS);
   assert.ok(!fourth.querySelector(".sentgoo") && fourth.style.visibility !== "hidden", "a Delivered bubble fell with the Read ones");
@@ -4033,27 +4037,27 @@ test("only the bubbles standing together fall together: a column stops where the
   assert.equal(fourth.querySelectorAll(".sentgoo-face").length, 1);
   // and a bubble not delivered yet, between them, splits a column in two
   const t = columnScene(5, ["delivered", "delivered", "local", "delivered", "delivered"]);
-  assert.equal(t.el.sentMerge.panels.length, 2, "a bubble not delivered was let into a column of Read ones");
+  assert.equal(t.el.sentMerge!.panels.length, 2, "a bubble not delivered was let into a column of Read ones");
 });
 
 test("two bubbles standing together keep the pair's fall, and a pair whose pause ends with a third beside it falls as a column", () => {
   const s = columnScene(2, ["delivered", "delivered"]), { el, ringFor } = s;
-  assert.equal(el.sentMerge.panels.length, 2);
+  assert.equal(el.sentMerge!.panels.length, 2);
   ringFor(s.merge.OUT_MS);
   assert.equal(s.bubbles()[0].querySelectorAll(".sentgoo-face").length, 1, "a pair is not drawn as a pair's merge");
   // a pair's move under way when the bubble under them, not delivered yet, comes to stand where they stand
   const t = columnScene(3, ["delivered", "delivered", "local"], ["delivered", "sent", "local"]);
-  assert.equal(t.el.sentMerge.panels.length, 2);
+  assert.equal(t.el.sentMerge!.panels.length, 2);
   t.draw(V.slice(0, 3).map(text => at(text, "delivered")));
   const third = t.bubbles()[2];
   assert.equal(third.className.split(" ").filter(c => /^(markout|sentflight|motion)$/.test(c)).length, 0,
     `the third is busy: ${third.className}`);
   t.ringFor(t.merge.OUT_MS);
-  const run = t.el.sentMerge;
+  const run = t.el.sentMerge!;
   assert.equal(run.stage, "move", "the pair fell without the third");
   assert.equal(run.panels.length, 3, "the pause did not start again for the whole column");
   t.ringFor(t.merge.OUT_MS);
-  assert.equal(t.el.sentMerge.stage, "merge");
+  assert.equal(t.el.sentMerge!.stage, "merge");
   assert.equal(t.bubbles()[0].querySelectorAll(".sentgoo-face").length, 2);
 });
 
@@ -4065,7 +4069,7 @@ test("a column with no motion to show becomes one bubble at once, and a reading 
   const t = columnScene(4, Array(4).fill("delivered"));
   t.ringFor(t.merge.OUT_MS);
   t.frame(200);
-  assert.equal(t.el.sentMerge.stage, "merge");
+  assert.equal(t.el.sentMerge!.stage, "merge");
   t.draw(V.slice(0, 4).map(text => at(text, "read")));
   assert.ok(t.el.sentMerge === null, "a reading that changed the falling column's messages did not land it");
   assert.equal(t.bubbles().length, 1);
@@ -4080,13 +4084,13 @@ test("two bubbles neither delivered wait as long as the word takes to fade, then
   flySecond(s, [at(W[0], "local"), at(W[1], "local")]);
   assert.equal(bubbles().length, 2);
   assert.deepEqual(marks(bubbles()), ["", ""], "a word stands under a message not delivered");
-  assert.equal(el.sentMerge.stage, "move", "the two did not begin to join as the second landed");
+  assert.equal(el.sentMerge!.stage, "move", "the two did not begin to join as the second landed");
   assert.ok(!bubbles().some(one => one.classList.contains("markout")), "a word goes out where there was none");
   // the same clock as the word's fade, and nothing falls before it rings
   assert.deepEqual(pending().filter(t => t.ms >= s.merge.OUT_MS && t.ms <= 1000).map(t => t.ms), [s.merge.OUT_MS]);
   assert.equal(first.querySelector(".sentgoo"), null, "the first fell before the pause was out");
   ringFor(s.merge.OUT_MS);
-  assert.equal(el.sentMerge.stage, "merge", "the first did not start to fall after the pause");
+  assert.equal(el.sentMerge!.stage, "merge", "the first did not start to fall after the pause");
   assert.equal(first.querySelector(".sentgoo-mark"), null, "a word came in under messages not delivered");
   const [upper] = first.querySelectorAll(".sentgoo .sentgoo-words");
   const from = shifted(upper);
@@ -4106,7 +4110,7 @@ test("a third message sent while the first falls into the second leaves the fall
   s.draw([at(W[0], "sent"), at(W[1], "sent")]);
   ringFor(s.merge.OUT_MS);
   frame(300);
-  const run = el.sentMerge, [joined] = bubbles();
+  const run = el.sentMerge!, [joined] = bubbles();
   assert.equal(run.stage, "merge");
   // the third, sent part way down: a bubble of its own under the falling one, and the fall goes on
   s.draw([at(W[0], "sent"), at(W[1], "sent"), at(W[2], "local")], true);
@@ -4123,14 +4127,14 @@ test("a third message sent while the first falls into the second leaves the fall
   assert.equal(bubbles().length, 2);
   // the board has it: the word under the joined bubble fades, and the joined bubble falls into it
   s.draw([at(W[0], "sent"), at(W[1], "sent"), at(W[2], "sent")]);
-  assert.equal(el.sentMerge.stage, "move");
+  assert.equal((el.sentMerge as AnsweredPanelMerge).stage, "move");
   ringFor(s.merge.OUT_MS);
-  assert.equal(el.sentMerge.stage, "merge");
+  assert.equal((el.sentMerge as AnsweredPanelMerge).stage, "merge");
   frame(s.merge.MS);
   frame(s.merge.MS + 17);
   assert.ok(el.sentMerge === null, "the second fall did not land");
   assert.equal(bubbles().length, 1, "three messages did not end as one bubble");
-  assert.deepEqual(bubbles()[0].querySelector(".answstack").children.map(row => row.dataset.text), W);
+  assert.deepEqual(bubbles()[0].querySelector(".answstack")!.children.map(row => row.dataset.text), W);
   assert.deepEqual(marks(bubbles()), ["Delivered"]);
 });
 
@@ -4141,7 +4145,7 @@ test("a send made part way through a fall glides the falling bubble and the seat
   s.draw([at(W[0], "sent"), at(W[1], "sent")]);
   ringFor(s.merge.OUT_MS);
   frame(300);
-  const run = el.sentMerge, [joined] = bubbles(), floor = run.floor;
+  const run = el.sentMerge!, [joined] = bubbles(), floor = run.floor!;
   // the stand-in reads a hidden node as hidden, as a browser does
   const seen = context.getComputedStyle;
   context.getComputedStyle = (node, pseudo) => ({ ...seen(node, pseudo),
@@ -4156,12 +4160,12 @@ test("a send made part way through a fall glides the falling bubble and the seat
   rect(floor, 0, 228, 390, 10);
   const third = bubbles()[1];
   rect(third, 150, 300, 170, 45);
-  for (const row of third.querySelector(".answstack").children) rect(row, 168, 312, 134, 21);
+  for (const row of third.querySelector(".answstack")!.children) rect(row, 168, 312, 134, 21);
   motion.play();
   for (const node of [joined, floor]) {
-    const glide = node.animations.at(-1);
+    const glide = node.animations!.at(-1);
     assert.ok(glide, "a node of the fall did not glide with the send");
-    assert.match(glide.keys[0].transform, /^translate\(0px,62px\)/);
+    assert.match(glide.keys[0].transform!, /^translate\(0px,62px\)/);
     assert.equal(glide.options.duration, s.run("SENT_GLIDE_MS"));
   }
   assert.ok(el.sentMerge === run, "the send landed the fall");
@@ -4176,7 +4180,7 @@ test("a merge lands at once under a reading that changes its messages, or when t
     s.draw([at(W[0], "sent"), at(W[1], "sent")]);
     s.ringFor(s.merge.OUT_MS);
     s.frame(300);
-    assert.equal(s.el.sentMerge.stage, "merge");
+    assert.equal(s.el.sentMerge!.stage, "merge");
     return s;
   };
   // an agent picks up the first part way down: the fall lands, and the joined bubble is drawn as it is now
@@ -4188,7 +4192,7 @@ test("a merge lands at once under a reading that changes its messages, or when t
   assert.equal(s.el.sentwrap.querySelector(".sentgoo-ground"), null);
   assert.equal(joined.style.visibility, "");
   assert.equal(s.bubbles().length, 1);
-  assert.deepEqual(joined.querySelector(".answstack").children.map(row => row.dataset.text), [W[0], W[1]]);
+  assert.deepEqual(joined.querySelector(".answstack")!.children.map(row => row.dataset.text), [W[0], W[1]]);
   // the answer lands mid merge: everything goes
   const t = start();
   t.context.dropSent(t.el);
@@ -4226,14 +4230,14 @@ test("a message an agent sent wears the robot in a bubble of its own, over the a
   assert.ok(context.sentPanels(older).every(panel => blocks(panel).every(b => b.cls === "answmsg cardmd")));
 
   // the panel over the answer holds both kinds, each message marked on its own
-  const batch = [
+  const batch: AnsweredMessage[] = [
     { text: "Invented typed.", ts: 1760000000 },
     { text: "Invented sent by the assistant.", ts: 1760000010, by: "agent", agent: "voice-assistant" },
     { text: "Invented typed again.", ts: 1760000020 },
   ];
   const live = liveBox(batch);
   context.syncAnswered(el, context.liveAnswered(live));
-  assert.deepEqual(blocks(el.answ).map(b => b.cls), ["answmsg cardmd", "answmsg cardmd agent", "answmsg cardmd"]);
+  assert.deepEqual(blocks(el.answ!).map(b => b.cls), ["answmsg cardmd", "answmsg cardmd agent", "answmsg cardmd"]);
 
   // and an older page of the history carries its own batch's marks
   el.reply.dataset.raw = "The invented live answer.";
@@ -4247,9 +4251,9 @@ test("a message an agent sent wears the robot in a bubble of its own, over the a
   run(`histCache.c1 = Promise.resolve(Object.assign(["The invented first answer."], { meta: ${JSON.stringify(pages)} }))`);
   await context.histStep("c1", 1);
   assert.equal(el.answId, "reply-first");
-  assert.deepEqual(blocks(el.answ).map(b => b.cls), ["answmsg cardmd agent", "answmsg cardmd"]);
+  assert.deepEqual(blocks(el.answ!).map(b => b.cls), ["answmsg cardmd agent", "answmsg cardmd"]);
   await context.histStep("c1", -1);
-  assert.deepEqual(blocks(el.answ).map(b => b.cls), ["answmsg cardmd", "answmsg cardmd agent", "answmsg cardmd"],
+  assert.deepEqual(blocks(el.answ!).map(b => b.cls), ["answmsg cardmd", "answmsg cardmd agent", "answmsg cardmd"],
     "back on the live answer, a row kept the older page's mark");
 });
 

@@ -3,40 +3,40 @@
 // and every card at either end of one, with its properties read the way /props
 // reads them, made and changed included, in one reading. A card in the Bin and
 // its links are in no reading until a restore. Reading stores nothing.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { readFile, writeFile } = require("node:fs/promises");
-const { homedir } = require("node:os");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { readFile, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { homedir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
-let board;
+let board: BoardFixture;
 before(async () => { board = await startBoard(); });
 after(async () => { if (board) await board.stop(); });
 
-async function call(method, route, body) {
+async function call(method: string, route: string, body?: string) {
   const r = await board.call(method, route, body);
   let json;
   try { json = JSON.parse(r.text); } catch { json = r.text; }
   return { status: r.status, body: json };
 }
-async function post(route, body = "") {
+async function post(route: string, body = "") {
   const r = await call("POST", route, body);
   assert.equal(r.status, 200, `${route}: ${JSON.stringify(r.body)}`);
   return r.body;
 }
-async function get(route) {
+async function get<T = any>(route: string): Promise<T> {
   const r = await call("GET", route);
   assert.equal(r.status, 200, `${route}: ${JSON.stringify(r.body)}`);
   return r.body;
 }
 const statePath = () => path.join(board.data, "state.json");
 const transcriptPath = () => path.join(board.data, "transcript.jsonl");
-const saved = async () => JSON.parse(await readFile(statePath(), "utf8"));
-const make = async (title, owner = "facilitator") => (await post(`/create?owner=${owner}`, title)).id;
-const all = () => get("/links/all");
-const pairs = list => list.map(l => [l.from, l.to]);
-const ids = list => list.map(c => c.id);
+const saved: () => Promise<CardLinksState> = async () => JSON.parse(await readFile(statePath(), "utf8"));
+const make = async (title: string, owner = "facilitator"): Promise<string> => (await post(`/create?owner=${owner}`, title)).id;
+const all: () => Promise<AllLinksAnswer> = () => get("/links/all");
+const pairs: (list: AllLinksAnswer["links"]) => string[][] = list => list.map(l => [l.from, l.to]);
+const ids: (list: { id: string }[]) => string[] = list => list.map(c => c.id);
 
 test("a board with no links answers empty lists and the board's clock", async () => {
   const was = Date.now() / 1000;
@@ -75,8 +75,8 @@ test("every link oldest first and every card it touches, across lanes, each card
   const byId = Object.fromEntries(read.cards.map(x => [x.id, x]));
   assert.equal(byId[a].section, "done", "the section as it is now");
   assert.equal(byId[lane].owner, "pastureland", "a link may join cards of different lanes");
-  assert.equal(byId[b].branch.value, "v0/phase-one");
-  assert.equal(byId[b].status.value, "building");
+  assert.equal(byId[b].branch!.value, "v0/phase-one");
+  assert.equal(byId[b].status!.value, "building");
   assert.equal(byId[c].branch, null);
 });
 
@@ -125,7 +125,7 @@ test("a reading stores nothing: no save, no transcript row", async () => {
   assert.equal((await saved()).rev, rev);
   assert.equal(await readFile(transcriptPath(), "utf8"), transcript);
   for (const route of ["/state", "/m/state"]) {
-    const shown = (await get(route)).boxes.find(x => x.id === a);
+    const shown = (await get<{ boxes: (BoardBox | PhoneBox)[] }>(route)).boxes.find(x => x.id === a)!;
     assert.ok(!("links" in shown), `${route} still carries no links`);
   }
 });
@@ -133,7 +133,7 @@ test("a reading stores nothing: no save, no transcript row", async () => {
 test("the times of seed cards, a project's first card and an id used again are /props's own", async () => {
   // a new project's first card is made with the project's row, not a create row
   const project = await post("/project?name=links-all-lane", homedir());
-  const omni = (await saved()).boxes.find(x => x.owner === project.id).id;
+  const omni = (await saved()).boxes.find(x => x.owner === project.id)!.id;
   const a = await make("Times: linked to the seed");
   await post(`/link?from=${a}&to=0&agent=claude`);
   await post(`/link?from=${omni}&to=${a}&agent=claude`);
@@ -154,8 +154,8 @@ test("the times of seed cards, a project's first card and an id used again are /
     assert.deepEqual([card.made, card.changed], [props.made, props.changed], id);
     assert.equal(typeof card.made, "number", id);
   }
-  const seed = (await saved()).boxes.find(x => x.id === "0");
-  assert.equal(read.cards.find(x => x.id === "0").made, seed.ts, "the rows of the older card under its id are not its own");
+  const seed = (await saved()).boxes.find(x => x.id === "0")!;
+  assert.equal(read.cards.find(x => x.id === "0")!.made, seed.ts, "the rows of the older card under its id are not its own");
 });
 
 test("a link to a card that is not there, or with a broken time, is read safely; a tie keeps board order", async () => {
@@ -167,10 +167,10 @@ test("a link to a card that is not there, or with a broken time, is read safely;
   const tie = 1790000000.25;
   await board.restart(async () => {
     const state = await saved();
-    const box = id => state.boxes.find(x => x.id === id);
-    box(a).links[0].ts = tie;
-    box(b).links[0].ts = tie;
-    box(b).links.push({ to: "m99999", ts: tie, agent: "claude" });   // left behind by a hand edit
+    const box: (id: string) => CardLinksSavedCard = id => state.boxes.find(x => x.id === id)!;
+    box(a).links![0].ts = tie;
+    box(b).links![0].ts = tie;
+    box(b).links!.push({ to: "m99999", ts: tie, agent: "claude" });   // left behind by a hand edit
     box(c).links = [{ to: a, ts: "yesterday", agent: 7 }];
     await writeFile(statePath(), JSON.stringify(state));
   });
@@ -179,7 +179,7 @@ test("a link to a card that is not there, or with a broken time, is read safely;
   assert.deepEqual(mine.filter(l => l.ts === tie).map(l => l.from), [a, b], "a tie keeps board order");
   assert.ok(!read.links.some(l => l.to === "m99999"), "a link to a card not on the board is left out");
   assert.ok(!read.cards.some(x => x.id === "m99999"));
-  const broken = mine.find(l => l.from === c);
+  const broken = mine.find(l => l.from === c)!;
   assert.equal(broken.ts, 0, "a time that is not a number reads as 0");
   assert.equal(broken.agent, "", "an agent that is not a name reads as none");
   assert.deepEqual(read.links[0], broken, "and so it sorts first");

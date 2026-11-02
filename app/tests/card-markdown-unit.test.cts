@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { performance } = require("node:perf_hooks");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { performance }: typeof import("node:perf_hooks") = require("node:perf_hooks");
 
-const markdown = require("../card-markdown.js");
+const markdown: CardMarkdownApi = require("../card-markdown.js");
 
 test("named and punctuation-adjacent links keep sentence punctuation outside", () => {
   const html = markdown.render(
@@ -68,7 +68,7 @@ test("dash, plus, star and ordered lists support nesting and continuation", () =
 });
 
 test("a numbered list names its widest number's digit count only past one digit", () => {
-  const items = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}. item`).join("\n");
+  const items = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}. item`).join("\n");
   assert.match(markdown.render(items(1, 9)), /^<ol><li>/);
   assert.match(markdown.render(items(1, 16)), /^<ol class="md-ol2"><li>/);
   assert.match(markdown.render(items(98, 102)), /^<ol start="98" class="md-ol3"><li>/);

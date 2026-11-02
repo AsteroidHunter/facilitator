@@ -3,61 +3,61 @@
 // copy kept to the part of the picture the card shows, pinching, moving and
 // double tapping, the wheel, the menu's other ways in and the long press. No
 // browser, no server.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { Node, dispatch } = require('./page-event-model.cts');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const fs: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const vm: typeof import("node:vm") = require('node:vm');
+const { Node, dispatch }: import("./page-event-model.cts").Api = require('./page-event-model.cts');
 const root = path.join(__dirname, '..');
-const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const read: (name: string) => string = name => fs.readFileSync(path.join(root, name), 'utf8');
 const source = read('card-logic.js');
 // the settings' place on the desktop, read out of the sheet: the window's inset
 // from every edge (card-tokens.css)
-const INSET = Number(/:root\{--sp-inset:([\d.]+)%\}/.exec(read('card-tokens.css'))[1]) / 100;
+const INSET = Number(/:root\{--sp-inset:([\d.]+)%\}/.exec(read('card-tokens.css'))![1]) / 100;
 // the room as the sheet lays it out (#picfull .picfull-room): on the desktop
 // INSET in from every edge; on the phone the whole screen inside its safe areas,
 // which the model's screen has none of
-function room(width, height, phone) {
+function room(width: number, height: number, phone: boolean) {
   if (phone) return { left: 0, top: 0, width, height };
   const w = width * (1 - 2 * INSET);
   return { left: (width - w) / 2, top: height * INSET, width: w, height: height * (1 - 2 * INSET) };
 }
 
 // one compound selector: tag, classes, [attr] and [attr^="value"]
-function compound(node, sel) {
+function compound(node: CardPictureModelPlace, sel: string) {
   const m = /^([a-z]+)?((?:\.[\w-]+)*)((?:\[[^\]]+\])*)$/.exec(sel);
   if (!m || !node.classList) return false;
   if (m[1] && node.tag !== m[1]) return false;
   for (const c of m[2].match(/\.[\w-]+/g) || []) if (!node.classList.contains(c.slice(1))) return false;
   for (const a of m[3].match(/\[[^\]]+\]/g) || []) {
-    const [, name, start] = /^\[([\w-]+)(?:\^="([^"]*)")?\]$/.exec(a);
+    const [, name, start] = /^\[([\w-]+)(?:\^="([^"]*)")?\]$/.exec(a)!;
     const value = node.getAttribute(name);
     if (value == null || (start != null && !value.startsWith(start))) return false;
   }
   return true;
 }
-function matches(node, selector) {
+function matches(node: CardPictureElement, selector: string) {
   return selector.split(',').some(one => {
     const parts = one.trim().split(/\s+/);
-    if (!compound(node, parts.at(-1))) return false;
+    if (!compound(node, parts.at(-1)!)) return false;
     let i = parts.length - 2;
-    for (let n = node.parent; i >= 0 && n; n = n.parent) if (compound(n, parts[i])) i--;
+    for (let n: CardPictureModelPlace | null = node.parent; i >= 0 && n; n = n.parent) if (compound(n, parts[i])) i--;
     return i < 0;
   });
 }
 
 // the owner's Mac window by default
 function fixture({ reduced = false, width = 1512, height = 982, phone = false } = {}) {
-  const win = new Node(null, 'window');
-  const doc = new Node(win, 'document');
+  const win = new Node(null, 'window') as CardPictureWindow;
+  const doc = new Node(win, 'document') as unknown as CardPictureDocument;
   doc.baseURI = 'http://127.0.0.1:32123/';
   doc.defaultView = win;
-  const timers = [];
+  const timers: CardPictureTimer[] = [];
   let now = 0;
   const screen = { width, height, phone };
-  function element(tag, parent = null, cls = '') {
-    const node = new Node(parent, tag);
+  function element(tag: string, parent: CardPictureElement | null = null, cls = '') {
+    const node = new Node(parent as unknown as CardPictureModelNode | null, tag) as unknown as CardPictureElement;
     node.tag = tag; node.tagName = tag.toUpperCase(); node.ownerDocument = doc;
     node.children = []; node.attrs = {}; node.style = {}; node.animations = [];
     const classes = new Set(cls.split(' ').filter(Boolean));
@@ -65,7 +65,7 @@ function fixture({ reduced = false, width = 1512, height = 982, phone = false } 
       add: (...c) => c.forEach(x => classes.add(x)), remove: (...c) => c.forEach(x => classes.delete(x)),
       contains: c => classes.has(c), toggle: (c, on) => (on ?? !classes.has(c)) ? classes.add(c) : classes.delete(c),
     };
-    Object.defineProperty(node, 'className', { get: () => [...classes].join(' '), set: v => { classes.clear(); v.split(' ').filter(Boolean).forEach(x => classes.add(x)); } });
+    Object.defineProperty(node, 'className', { get: () => [...classes].join(' '), set: v => { classes.clear(); v.split(' ').filter(Boolean).forEach(x => classes.add(x)); } } satisfies { get(): string; set(v: string): void });
     Object.defineProperty(node, 'parentElement', { get: () => node.parent?.tag ? node.parent : null });
     node.setAttribute = (k, v) => { node.attrs[k] = String(v); };
     node.getAttribute = k => k === 'id' ? (node.id || null) : (node.attrs[k] ?? null);
@@ -78,17 +78,17 @@ function fixture({ reduced = false, width = 1512, height = 982, phone = false } 
       child.parent = node; node.children.push(child); return child;
     };
     node.append = (...kids) => kids.forEach(kid => node.appendChild(kid));
-    node.remove = () => { if (node.parent) node.parent.children = node.parent.children.filter(n => n !== node); node.parent = null; };
-    Object.defineProperty(node, 'isConnected', { get: () => { for (let n = node; n; n = n.parent) if (n === doc) return true; return false; } });
+    node.remove = () => { if (node.parent) node.parent.children = node.parent.children!.filter(n => n !== node); node.parent = null; };
+    Object.defineProperty(node, 'isConnected', { get: () => { for (let n: CardPictureModelPlace | null = node; n; n = n.parent) if (n === doc) return true; return false; } });
     node.focus = () => { doc.activeElement = node; };
     node.blur = () => { if (doc.activeElement === node) doc.activeElement = doc.body; };
     node.contains = child => { for (let n = child; n; n = n.parent) if (n === node) return true; return false; };
     node.matches = sel => matches(node, sel);
-    node.closest = sel => { for (let n = node; n && n.tag; n = n.parent) if (n.matches(sel)) return n; return null; };
+    node.closest = sel => { for (let n: CardPictureModelPlace | null = node; n && n.tag; n = n.parent) if (n.matches(sel)) return n as CardPictureElement; return null; };
     node.querySelector = sel => node.querySelectorAll(sel)[0] || null;
     node.querySelectorAll = sel => {
-      const out = [];
-      const walk = n => { for (const c of n.children) { if (c.matches(sel)) out.push(c); walk(c); } };
+      const out: CardPictureElement[] = [];
+      const walk: (n: CardPictureElement) => void = n => { for (const c of n.children) { if (c.matches(sel)) out.push(c); walk(c); } };
       walk(node); return out;
     };
     node.rect = { left: 20, top: 30, width: 0, height: 0 };
@@ -100,7 +100,7 @@ function fixture({ reduced = false, width = 1512, height = 982, phone = false } 
     node.offsetWidth = 160; node.offsetHeight = 100;
     node.computed = {};
     node.animate = (keyframes, timing) => {
-      const a = { keyframes, timing, playState: 'running', currentTime: 0, onfinish: null,
+      const a: CardPictureAnimation = { keyframes, timing, playState: 'running', currentTime: 0, onfinish: null,
         cancel() { a.playState = 'idle'; }, finish() { if (a.playState !== 'running') return; a.playState = 'finished'; a.onfinish?.(); } };
       node.animations.push(a); return a;
     };
@@ -112,7 +112,7 @@ function fixture({ reduced = false, width = 1512, height = 982, phone = false } 
   doc.body = element('body', doc.documentElement); doc.activeElement = doc.body;
   doc.createElement = tag => element(tag);
   doc.getElementById = id => {
-    const walk = n => { for (const c of n.children) { if (c.id === id) return c; const f = walk(c); if (f) return f; } return null; };
+    const walk: (n: CardPictureElement) => CardPictureElement | null = n => { for (const c of n.children) { if (c.id === id) return c; const f = walk(c); if (f) return f; } return null; };
     return walk(doc.documentElement);
   };
   win.document = doc;
@@ -121,20 +121,20 @@ function fixture({ reduced = false, width = 1512, height = 982, phone = false } 
   win.matchMedia = q => ({ matches: reduced && /reduced-motion/.test(q) });
   win.getComputedStyle = el => ({ borderRadius: '6px', transform: 'none', clipPath: 'none', overflowX: 'visible', overflowY: 'visible',
     opacity: el.className === 'picfull-veil' ? '0' : '1', ...el.computed });
-  const fake = {
+  const fake: { setTimeout: (fn: () => void, ms: number) => CardPictureTimer; clearTimeout: (t: CardPictureTimer) => void } = {
     setTimeout: (fn, ms) => { const t = { fn, at: now + ms }; timers.push(t); return t; },
     clearTimeout: t => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
   };
   // the page's clock is the model's, so a double tap's two taps are as far
   // apart as the test says
-  class FakeDate extends Date { static now() { return now; } }
+  class FakeDate extends Date { static override now() { return now; } }
   const ctx = vm.createContext({ window: win, document: doc, navigator: win.navigator, URL, Date: FakeDate,
     addEventListener: win.addEventListener.bind(win), setInterval, clearInterval, ...fake,
     matchMedia: win.matchMedia, getComputedStyle: win.getComputedStyle });
   vm.runInContext(source, ctx);
   vm.runInContext('installCardPageGuard();', ctx);
   // the board's own listeners, after the guard as on both pages
-  const boardKeys = [], boardHeard = [];
+  const boardKeys: string[] = [], boardHeard: string[] = [];
   win.addEventListener('keydown', e => boardKeys.push(e.key), true);
   win.addEventListener('keydown', e => boardKeys.push('bubble ' + e.key));
   for (const type of ['touchstart', 'touchmove', 'touchend', 'wheel', 'pointerdown', 'pointermove'])
@@ -146,14 +146,14 @@ function fixture({ reduced = false, width = 1512, height = 982, phone = false } 
   const bubble = element('div', sentwrap, 'answered sent');
   const msg = element('div', element('div', element('div', bubble, 'answclip'), 'answstack'), 'answmsg cardmd');
   const textarea = element('textarea', card);
-  const picture = (parent, { w = 800, h = 600, rect = { left: 100, top: 200, width: 400, height: 300 }, complete = true } = {}) => {
+  const picture = (parent: CardPictureElement, { w = 800, h = 600, rect = { left: 100, top: 200, width: 400, height: 300 }, complete = true } = {}) => {
     const img = element('img', parent, 'shot');
     img.src = '/uploads/' + w + 'x' + h + '.png'; img.alt = '';
     img.naturalWidth = complete ? w : 0; img.naturalHeight = complete ? h : 0; img.complete = complete;
     img.rect = { ...rect };
     return img;
   };
-  const docClicks = [], bubbleClicks = [];
+  const docClicks: PageEventModelTarget[] = [], bubbleClicks: PageEventModelTarget[] = [];
   doc.addEventListener('click', e => docClicks.push(e.target));
   bubble.addEventListener('click', e => bubbleClicks.push(e.target));
   const state = () => vm.runInContext('cardPictureShown', ctx);
@@ -161,40 +161,40 @@ function fixture({ reduced = false, width = 1512, height = 982, phone = false } 
   const f = {
     win, doc, ctx, element, card, reply, msg, bubble, textarea, picture, boardKeys, boardHeard, docClicks, bubbleClicks,
     state, layer, screen,
-    send: (target, over) => dispatch(target, { metaKey: false, ...over }),
-    press(target, over = {}) {
+    send: (target: PageEventModelTarget, over: CardPictureEventFields) => dispatch(target, { metaKey: false, ...over }),
+    press(target: CardPictureElement, over: CardPictureEventFields = {}) {
       dispatch(target, { type: 'pointerdown', pointerType: 'mouse', button: 0, clientX: 700, clientY: 490, metaKey: false, ...over });
       // a press on something that takes no focus leaves the field, as a browser does
       if (doc.activeElement !== doc.body && !doc.activeElement.contains(target)) doc.activeElement = doc.body;
       return dispatch(target, { type: 'click', metaKey: false, button: 0, clientX: 700, clientY: 490, ...over });
     },
     // fingers on the open picture: each a list of [x, y]
-    touch(type, points, changed = points) {
-      const list = ps => ps.map(([x, y]) => ({ clientX: x, clientY: y }));
-      return dispatch(big(f), { type, touches: list(points), changedTouches: list(changed) });
+    touch(type: string, points: number[][], changed = points): PageEventModelEvent {
+      const list: (ps: number[][]) => { clientX: number; clientY: number }[] = ps => ps.map(([x, y]) => ({ clientX: x, clientY: y }));
+      return dispatch(big(f)!, { type, touches: list(points), changedTouches: list(changed) });
     },
-    wheel(x, y, deltaX, deltaY, ctrlKey = false, deltaMode = 0) {
-      return dispatch(big(f), { type: 'wheel', clientX: x, clientY: y, deltaX, deltaY, deltaMode, ctrlKey });
+    wheel(x: number, y: number, deltaX: number, deltaY: number, ctrlKey = false, deltaMode = 0): PageEventModelEvent {
+      return dispatch(big(f)!, { type: 'wheel', clientX: x, clientY: y, deltaX, deltaY, deltaMode, ctrlKey });
     },
     key: key => dispatch(doc.activeElement, { type: 'keydown', key, code: key, metaKey: false }),
     menu: () => doc.body.children.find(n => n.className === 'app-link-menu'),
-    advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now)) { fake.clearTimeout(t); t.fn(); } },
-  };
+    advance(ms: number) { now += ms; for (const t of timers.filter(t => t.at <= now)) { fake.clearTimeout(t); t.fn(); } },
+  } satisfies Record<string, unknown> & { key(key: string): PageEventModelEvent };
   return f;
 }
-const big = f => f.layer().children.find(n => n.className === 'picfull-img');
-const veil = f => f.layer().children.find(n => n.className === 'picfull-veil');
+const big: (f: { layer(): CardPictureElement | null }) => CardPictureElement | undefined = f => f.layer()!.children.find(n => n.className === 'picfull-img');
+const veil: (f: { layer(): CardPictureElement | null }) => CardPictureElement | undefined = f => f.layer()!.children.find(n => n.className === 'picfull-veil');
 // keyframes and timings are made inside the page's realm: compare them as plain data
-const same = (actual, expected, msg) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, msg);
-const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} vs ${b}`);
+const same = (actual: unknown, expected: unknown, msg?: string) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, msg);
+const close = (a: number, b: number, msg: string) => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} vs ${b}`);
 // where the copy stands: left, top, width, height
-const at = f => ['left', 'top', 'width', 'height'].map(k => { assert.match(big(f).style[k], /px$/); return parseFloat(big(f).style[k]); });
-function placed(f, expected, msg = '') {
+const at: (f: { layer(): CardPictureElement | null }) => number[] = f => ['left', 'top', 'width', 'height'].map(k => { assert.match(big(f)!.style[k], /px$/); return parseFloat(big(f)!.style[k]); });
+function placed(f: { layer(): CardPictureElement | null }, expected: number[], msg = '') {
   at(f).forEach((v, i) => close(v, expected[i], msg + ['left', 'top', 'width', 'height'][i]));
 }
 // a transform's or a clip's numbers, in order
-const numbers = t => t.match(/-?\d+(\.\d+)?(e-?\d+)?/g).map(Number);
-function over(actual, expected, msg) {
+const numbers: (t: string) => number[] = t => t.match(/-?\d+(\.\d+)?(e-?\d+)?/g)!.map(Number);
+function over(actual: string, expected: number[], msg: string) {
   const got = numbers(actual);
   assert.equal(got.length, expected.length, msg);
   got.forEach((v, i) => close(v, expected[i], msg));
@@ -203,16 +203,16 @@ function over(actual, expected, msg) {
 // (226.8, 147.3), is bound by its height
 const FIT = (() => { const h = 687.4, w = h * 4 / 3; return [226.8 + (1058.4 - w) / 2, 147.3, w, h]; })();
 // opened, its motion run out, as a gesture finds it
-function opened(options) {
+function opened(options?: Parameters<typeof fixture>[0]) {
   const f = fixture(options);
   const img = f.picture(f.reply, { w: 800, h: 600 });
   f.press(img);
-  big(f).animations[0].finish(); veil(f).animations[0].finish();
+  big(f)!.animations[0].finish(); veil(f)!.animations[0].finish();
   return { f, img };
 }
 // the copy's last motion run out, and the landing fade after it where there is one
-function settle(f) {
-  for (let i = 0; i < 3 && big(f); i++) big(f).animations.at(-1).finish();
+function settle(f: { layer(): CardPictureElement | null }) {
+  for (let i = 0; i < 3 && big(f); i++) big(f)!.animations.at(-1)!.finish();
 }
 
 test('the room is the settings window on the desktop and the whole screen inside its safe areas on the phone', () => {
@@ -229,9 +229,9 @@ test('the room is the settings window on the desktop and the whole screen inside
 });
 
 test('fitting: at its own shape, centred, as large as the room holds, never past twice its size', () => {
-  const screens = [['the owner\'s Mac window', 1512, 982, false], ['a small Mac window', 900, 600, false],
+  const screens: [string, number, number, boolean][] = [['the owner\'s Mac window', 1512, 982, false], ['a small Mac window', 900, 600, false],
     ['an iPhone 13 mini', 375, 812, true], ['an iPhone 17', 402, 874, true]];
-  const pictures = [['wide', 2400, 600], ['tall', 600, 2000], ['small', 96, 64], ['photo', 1600, 1200]];
+  const pictures: [string, number, number][] = [['wide', 2400, 600], ['tall', 600, 2000], ['small', 96, 64], ['photo', 1600, 1200]];
   for (const [where, W, H, phone] of screens) for (const [kind, w, h] of pictures) {
     const f = fixture({ width: W, height: H, phone }), box = room(W, H, phone), msg = kind + ' on ' + where;
     f.press(f.picture(f.reply, { w, h }));
@@ -247,7 +247,7 @@ test('fitting: at its own shape, centred, as large as the room holds, never past
     if (!phone) assert.ok(x > 0 && y > 0 && x + cw < W && y + ch < H, msg + ': clear of every edge of the Mac window');
   }
   // the numbers the report gives, on the owner's Mac window and an iPhone 13 mini
-  const cases = [
+  const cases: [number, number, boolean, number, number, number[]][] = [
     [1512, 982, false, 2400, 600, [226.8, 358.7, 1058.4, 264.6]],
     [1512, 982, false, 600, 2000, [652.89, 147.3, 206.22, 687.4]],
     [1512, 982, false, 96, 64, [660, 427, 192, 128]],
@@ -273,17 +273,17 @@ for (const where of ['reply', 'sent message']) {
     assert.equal(f.menu(), undefined, 'no menu');
     assert.deepEqual(f.bubbleClicks, [], 'the bubble does not fold');
     assert.deepEqual(f.docClicks, [], 'nothing else hears the click');
-    const layer = f.layer();
+    const layer = f.layer()!;
     assert.ok(layer.classList.contains('on'));
-    const copy = big(f);
+    const copy = big(f)!;
     assert.equal(copy.src, img.src); assert.equal(copy.draggable, false);
     const [x, y, w, h] = FIT;
     placed(f, FIT);
     assert.equal(copy.style.borderRadius, '6px', 'the card picture\'s own corners');
     assert.ok(img.classList.contains('picfull-from'), 'the card keeps its picture, hidden in place');
     assert.equal(img.parent, where === 'reply' ? f.reply : f.msg, 'the card picture never leaves the card');
-    const [grow] = copy.animations, [dim] = veil(f).animations;
-    over(grow.keyframes[0].transform, [100 - x, 200 - y, 400 / w, 300 / h], 'grows from the card picture');
+    const [grow] = copy.animations, [dim] = veil(f)!.animations;
+    over(grow.keyframes[0].transform!, [100 - x, 200 - y, 400 / w, 300 / h], 'grows from the card picture');
     assert.equal(grow.keyframes[0].clipPath, 'inset(0px 0px 0px 0px)', 'a picture the card shows whole grows whole');
     assert.equal(grow.keyframes[1].transform, 'none');
     same(dim.keyframes, [{ opacity: 0 }, { opacity: 0.62 }]);
@@ -298,10 +298,10 @@ test('a click or tap at its fitted size closes it back into the card, once a sec
     f.textarea.focus();
     f.press(img);
     assert.equal(f.doc.activeElement, f.doc.body, 'the press took focus off the field');
-    big(f).animations[0].finish();
-    veil(f).computed = { opacity: '0.62' };
+    big(f)!.animations[0].finish();
+    veil(f)!.computed = { opacity: '0.62' };
     img.rect = { left: 100, top: 180, width: 400, height: 300 };   // the card moved under it
-    const e = f.press(on === 'veil' ? veil(f) : big(f));
+    const e = f.press(on === 'veil' ? veil(f)! : big(f)!);
     assert.equal(e.defaultPrevented, true);
     assert.deepEqual(f.docClicks, [], 'the closing click reaches nothing behind');
     f.advance(299);
@@ -309,29 +309,29 @@ test('a click or tap at its fitted size closes it back into the card, once a sec
     f.advance(1);
     assert.ok(f.state().closing);
     assert.equal(f.doc.activeElement, f.textarea, 'focus is back as it closes');
-    const shrink = big(f).animations.at(-1);
+    const shrink = big(f)!.animations.at(-1)!;
     const [x, y, w, h] = at(f);
-    over(shrink.keyframes[1].transform, [100 - x, 180 - y, 400 / w, 300 / h], 'lands on the card picture where it stands now');
+    over(shrink.keyframes[1].transform!, [100 - x, 180 - y, 400 / w, 300 / h], 'lands on the card picture where it stands now');
     assert.equal(shrink.keyframes[1].clipPath, 'inset(0px 0px 0px 0px)', 'shown whole, it lands whole');
     assert.equal(shrink.keyframes[1].opacity, 1);
     assert.equal(shrink.timing.duration, 300);
-    same(veil(f).animations.at(-1).keyframes, [{ opacity: '0.62' }, { opacity: 0 }]);
+    same(veil(f)!.animations.at(-1)!.keyframes, [{ opacity: '0.62' }, { opacity: 0 }]);
     assert.ok(img.classList.contains('picfull-from'), 'hidden until the copy lands');
-    f.press(f.layer()); f.advance(400);   // a second click while it shrinks changes nothing
-    assert.equal(big(f).animations.length, 2);
+    f.press(f.layer()!); f.advance(400);   // a second click while it shrinks changes nothing
+    assert.equal(big(f)!.animations.length, 2);
     shrink.finish();
     // landed, the card's own picture shows under the copy, which fades off it
     assert.ok(!img.classList.contains('picfull-from'), 'the card picture shows again as the copy lands');
-    const fade = big(f).animations.at(-1);
+    const fade = big(f)!.animations.at(-1)!;
     same(fade.keyframes, [{ opacity: 1 }, { opacity: 0 }]);
     same(fade.timing, { duration: 120, fill: 'both' });
-    assert.ok(f.layer().classList.contains('on'), 'the layer holds until the fade is out');
+    assert.ok(f.layer()!.classList.contains('on'), 'the layer holds until the fade is out');
     fade.finish();
     assert.equal(big(f), undefined, 'the copy is gone');
-    assert.ok(!f.layer().classList.contains('on'));
+    assert.ok(!f.layer()!.classList.contains('on'));
     assert.equal(f.state(), null);
     // and the next click opens it again
-    f.press(img); assert.ok(f.layer().classList.contains('on'));
+    f.press(img); assert.ok(f.layer()!.classList.contains('on'));
   }
 });
 
@@ -346,36 +346,36 @@ test('the copy covers only the part of the picture the card shows, opening and c
   const img = f.picture(f.reply);
   f.press(img);
   const [x, y, w, h] = FIT;
-  const grow = big(f).animations[0];
+  const grow = big(f)!.animations[0];
   // the copy's pixels are its fitted ones, h / 300 of the card picture's
-  over(grow.keyframes[0].clipPath, [50 * h / 300, 0, 0, 0], 'it leaves the card cut where the card cuts it');
+  over(grow.keyframes[0].clipPath!, [50 * h / 300, 0, 0, 0], 'it leaves the card cut where the card cuts it');
   assert.equal(grow.keyframes[1].clipPath, 'inset(0px 0px 0px 0px)', 'and stands whole once out');
   grow.finish();
   f.key('Escape');
-  const shrink = big(f).animations.at(-1);
-  over(shrink.keyframes[1].transform, [100 - x, 200 - y, 400 / w, 300 / h], 'onto the whole picture\'s place');
-  over(shrink.keyframes[1].clipPath, [50 * h / 300, 0, 0, 0], 'cut down to what the card shows, never over the title');
+  const shrink = big(f)!.animations.at(-1)!;
+  over(shrink.keyframes[1].transform!, [100 - x, 200 - y, 400 / w, 300 / h], 'onto the whole picture\'s place');
+  over(shrink.keyframes[1].clipPath!, [50 * h / 300, 0, 0, 0], 'cut down to what the card shows, never over the title');
   // zoomed, the cut is counted in the zoomed copy's own pixels
   const g = fixture();
   g.reply.computed = { overflowY: 'auto' };
   g.reply.rect = { left: 0, top: 0, width: 1512, height: 400 };   // the foot cut: 100 of 300 show
   const pic = g.picture(g.reply);
-  g.press(pic); big(g).animations[0].finish();
+  g.press(pic); big(g)!.animations[0].finish();
   g.wheel(700, 490, 0, -60, true);
   const zw = at(g)[2], zh = at(g)[3];
   g.key('Escape');
-  const back = big(g).animations.at(-1);
-  over(back.keyframes[1].clipPath, [0, 0, 100 * zh / 300, 0], 'the foot\'s cut, at the zoom');
-  over(back.keyframes[1].transform, [100 - at(g)[0], 200 - at(g)[1], 400 / zw, 300 / zh], 'from the zoom onto its place');
+  const back = big(g)!.animations.at(-1)!;
+  over(back.keyframes[1].clipPath!, [0, 0, 100 * zh / 300, 0], 'the foot\'s cut, at the zoom');
+  over(back.keyframes[1].transform!, [100 - at(g)[0], 200 - at(g)[1], 400 / zw, 300 / zh], 'from the zoom onto its place');
   // a picture the card has scrolled wholly out of sight has no place to come
   // to, and the copy fades where it is
   const k = fixture();
   k.reply.computed = { overflowY: 'auto' };
   k.reply.rect = { left: 0, top: 600, width: 1512, height: 300 };
   const out = k.picture(k.reply);
-  k.press(out); big(k).animations[0].finish();
+  k.press(out); big(k)!.animations[0].finish();
   k.key('Escape');
-  const fade = big(k).animations.at(-1);
+  const fade = big(k)!.animations.at(-1)!;
   assert.equal(fade.keyframes[1].opacity, 0);
   fade.finish();
   assert.equal(big(k), undefined, 'gone, with no landing fade');
@@ -440,19 +440,19 @@ test('every touch on the open picture is cancelled, so the page under it never z
   f.boardHeard.length = 0;
   // the layer listens for itself, not passively, so its cancels hold
   for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel'])
-    assert.ok(f.layer().listeners.some(l => l.type === type && l.passive === false), type);
+    assert.ok(f.layer()!.listeners.some(l => l.type === type && l.passive === false), type);
   const one = [[700, 490]], two = [[650, 490], [750, 490]];
   for (const zoomed of [false, true]) {
     if (zoomed) f.wheel(700, 490, 0, -60, true);
     for (const [type, points] of [['touchstart', one], ['touchmove', [[720, 500]]], ['touchend', []],
-      ['touchstart', two], ['touchmove', [[600, 490], [800, 490]]], ['touchend', [[800, 490]]], ['touchend', []]])
+      ['touchstart', two], ['touchmove', [[600, 490], [800, 490]]], ['touchend', [[800, 490]]], ['touchend', []]] satisfies [string, number[][]][])
       assert.equal(f.touch(type, points).defaultPrevented, true, (zoomed ? 'zoomed ' : 'fitted ') + type + ' ' + points.length);
   }
   assert.deepEqual(f.boardHeard, [], 'and none of it reaches the board');
 });
 
 test('a tap: at its fitted size it closes, zoomed it does not, and Escape always does', () => {
-  const tap = (f, x, y) => { f.touch('touchstart', [[x, y]]); return f.touch('touchend', [], [[x, y]]); };
+  const tap = (f: ReturnType<typeof fixture>, x: number, y: number) => { f.touch('touchstart', [[x, y]]); return f.touch('touchend', [], [[x, y]]); };
   const { f } = opened();
   const end = tap(f, 700, 490);
   assert.equal(end.defaultPrevented, true, 'no click follows the touch, so the tap counts once');
@@ -463,21 +463,21 @@ test('a tap: at its fitted size it closes, zoomed it does not, and Escape always
   tap(g, 700, 490);
   g.advance(1000);
   assert.ok(!g.state().closing, 'a tap on a zoomed picture leaves it open');
-  g.press(g.layer()); g.advance(1000);
+  g.press(g.layer()!); g.advance(1000);
   assert.ok(!g.state().closing, 'and so does a click');
   g.key('Escape');
   assert.ok(g.state().closing, 'Escape puts it back zoomed');
 });
 
 test('a double tap or double click zooms to twice at that point, and back', () => {
-  const tap = (f, x, y) => { f.touch('touchstart', [[x, y]]); f.touch('touchend', [], [[x, y]]); };
+  const tap = (f: ReturnType<typeof fixture>, x: number, y: number) => { f.touch('touchstart', [[x, y]]); f.touch('touchend', [], [[x, y]]); };
   const [x, y, w, h] = FIT;
   const { f } = opened();
   tap(f, 500, 300); f.advance(200); tap(f, 510, 305);
   // the second tap's point, 510 by 305, is kept where it is
   placed(f, [510 - (510 - x) * 2, 305 - (305 - y) * 2, w * 2, h * 2], 'twice: ');
-  const glide = big(f).animations.at(-1);
-  over(glide.keyframes[0].transform, [x - (510 - (510 - x) * 2), y - (305 - (305 - y) * 2), 0.5, 0.5], 'it glides there from fitted');
+  const glide = big(f)!.animations.at(-1)!;
+  over(glide.keyframes[0].transform!, [x - (510 - (510 - x) * 2), y - (305 - (305 - y) * 2), 0.5, 0.5], 'it glides there from fitted');
   assert.equal(glide.keyframes[1].transform, 'none');
   f.advance(1000);
   assert.ok(!f.state().closing, 'a double tap does not close it');
@@ -494,7 +494,7 @@ test('a double tap or double click zooms to twice at that point, and back', () =
   placed(k, FIT, 'far apart: ');
   // the Mac's double click is two clicks
   const m = opened().f;
-  m.press(m.layer(), { clientX: 500, clientY: 300 }); m.advance(150); m.press(m.layer(), { clientX: 500, clientY: 300, detail: 2 });
+  m.press(m.layer()!, { clientX: 500, clientY: 300 }); m.advance(150); m.press(m.layer()!, { clientX: 500, clientY: 300, detail: 2 });
   placed(m, [500 - (500 - x) * 2, 300 - (300 - y) * 2, w * 2, h * 2], 'double click: ');
   m.advance(1000);
   assert.ok(!m.state().closing);
@@ -532,17 +532,17 @@ test('the mouse: dragged it moves a zoomed picture, and the click that ends a dr
   const { f } = opened();
   f.wheel(700, 490, 0, -60, true);
   const [zx, zy, zw, zh] = at(f);
-  f.send(big(f), { type: 'pointerdown', pointerType: 'mouse', button: 0, clientX: 700, clientY: 490 });
-  f.send(big(f), { type: 'pointermove', pointerType: 'mouse', buttons: 1, clientX: 705, clientY: 490 });
+  f.send(big(f)!, { type: 'pointerdown', pointerType: 'mouse', button: 0, clientX: 700, clientY: 490 });
+  f.send(big(f)!, { type: 'pointermove', pointerType: 'mouse', buttons: 1, clientX: 705, clientY: 490 });
   placed(f, [zx, zy, zw, zh], 'within the slop it does not move: ');
-  f.send(big(f), { type: 'pointermove', pointerType: 'mouse', buttons: 1, clientX: 760, clientY: 470 });
+  f.send(big(f)!, { type: 'pointermove', pointerType: 'mouse', buttons: 1, clientX: 760, clientY: 470 });
   placed(f, [zx + 55, zy - 20, zw, zh], 'dragged: ');
-  f.send(big(f), { type: 'click', button: 0, clientX: 760, clientY: 470 });
-  f.send(big(f), { type: 'click', button: 0, clientX: 760, clientY: 470 });
+  f.send(big(f)!, { type: 'click', button: 0, clientX: 760, clientY: 470 });
+  f.send(big(f)!, { type: 'click', button: 0, clientX: 760, clientY: 470 });
   placed(f, [zx + 55, zy - 20, zw, zh], 'the click after the drag is no double click');
   // a finger's pointer events are left to the touches
-  f.send(big(f), { type: 'pointerdown', pointerType: 'touch', button: 0, clientX: 700, clientY: 490 });
-  f.send(big(f), { type: 'pointermove', pointerType: 'touch', buttons: 1, clientX: 900, clientY: 490 });
+  f.send(big(f)!, { type: 'pointerdown', pointerType: 'touch', button: 0, clientX: 700, clientY: 490 });
+  f.send(big(f)!, { type: 'pointermove', pointerType: 'touch', buttons: 1, clientX: 900, clientY: 490 });
   placed(f, [zx + 55, zy - 20, zw, zh], 'a touch pointer moves nothing');
 });
 
@@ -567,39 +567,39 @@ test('caught halfway out it turns round from where it is, in the time spent', ()
   const f = fixture();
   const img = f.picture(f.reply);
   f.press(img);
-  const grow = big(f).animations[0];
+  const grow = big(f)!.animations[0];
   grow.currentTime = 150;
-  big(f).computed = { transform: 'matrix(0.6, 0, 0, 0.6, 50, 100)', clipPath: 'inset(10px 0px 0px 0px)' };
-  veil(f).computed = { opacity: '0.4' };
+  big(f)!.computed = { transform: 'matrix(0.6, 0, 0, 0.6, 50, 100)', clipPath: 'inset(10px 0px 0px 0px)' };
+  veil(f)!.computed = { opacity: '0.4' };
   f.key('Escape');
-  const shrink = big(f).animations.at(-1);
+  const shrink = big(f)!.animations.at(-1)!;
   assert.equal(grow.playState, 'idle', 'the grow is let go');
   assert.equal(shrink.keyframes[0].transform, 'matrix(0.6, 0, 0, 0.6, 50, 100)');
   assert.equal(shrink.keyframes[0].clipPath, 'inset(10px 0px 0px 0px)');
   assert.equal(shrink.timing.duration, 150);
-  same(veil(f).animations.at(-1).keyframes, [{ opacity: '0.4' }, { opacity: 0 }]);
+  same(veil(f)!.animations.at(-1)!.keyframes, [{ opacity: '0.4' }, { opacity: 0 }]);
   // a double tap's glide is not an opening: closing from it takes the whole time
   const { f: g } = opened();
-  const tap = (x, y) => { g.touch('touchstart', [[x, y]]); g.touch('touchend', [], [[x, y]]); };
+  const tap = (x: number, y: number) => { g.touch('touchstart', [[x, y]]); g.touch('touchend', [], [[x, y]]); };
   tap(700, 490); g.advance(100); tap(700, 490);
-  big(g).animations.at(-1).currentTime = 100;
+  big(g)!.animations.at(-1)!.currentTime = 100;
   g.key('Escape');
-  assert.equal(big(g).animations.at(-1).timing.duration, 300);
+  assert.equal(big(g)!.animations.at(-1)!.timing.duration, 300);
 });
 
 test('reduced motion opens, zooms and closes at once', () => {
   const f = fixture({ reduced: true });
   const img = f.picture(f.reply);
   f.press(img);
-  assert.equal(big(f).animations[0].timing.duration, 0);
-  assert.equal(veil(f).animations[0].timing.duration, 0);
-  const tap = (x, y) => { f.touch('touchstart', [[x, y]]); f.touch('touchend', [], [[x, y]]); };
+  assert.equal(big(f)!.animations[0].timing.duration, 0);
+  assert.equal(veil(f)!.animations[0].timing.duration, 0);
+  const tap = (x: number, y: number) => { f.touch('touchstart', [[x, y]]); f.touch('touchend', [], [[x, y]]); };
   tap(700, 490); f.advance(100); tap(700, 490);
-  assert.equal(big(f).animations.at(-1).timing.duration, 0);
+  assert.equal(big(f)!.animations.at(-1)!.timing.duration, 0);
   f.key('Escape');
-  assert.equal(big(f).animations.at(-1).timing.duration, 0);
-  big(f).animations.at(-1).finish();
-  assert.equal(big(f).animations.at(-1).timing.duration, 0, 'the landing fade too');
+  assert.equal(big(f)!.animations.at(-1)!.timing.duration, 0);
+  big(f)!.animations.at(-1)!.finish();
+  assert.equal(big(f)!.animations.at(-1)!.timing.duration, 0, 'the landing fade too');
 });
 
 test('a picture the card drew again while open has no place left, and the copy fades', () => {
@@ -608,14 +608,14 @@ test('a picture the card drew again while open has no place left, and the copy f
   f.press(img);
   img.remove();
   f.key('Escape');
-  assert.equal(big(f).animations.at(-1).keyframes[1].opacity, 0);
+  assert.equal(big(f)!.animations.at(-1)!.keyframes[1].opacity, 0);
 });
 
 test('a resized window or a turned phone refits the open picture, and lets go of a zoom', () => {
   const { f } = opened();
   f.wheel(700, 490, 0, -60, true);
   f.screen.width = 900; f.screen.height = 600;
-  f.win.listeners.filter(l => l.type === 'resize').forEach(l => l.fn({}));
+  f.win.listeners.filter(l => l.type === 'resize').forEach(l => l.fn({} as PageEventModelEvent));
   // the settings window's place at 900x600 is 630 by 420 from (135, 90): height bound
   placed(f, [135 + (630 - 560) / 2, 90, 560, 420]);
   f.touch('touchstart', [[450, 300]]); f.touch('touchend', [], [[450, 300]]);
@@ -650,7 +650,7 @@ test('the menu keeps its other ways in, and pictures with nothing to open keep t
 test('a finger held still on a picture brings the menu, and its click opens nothing', () => {
   const f = fixture();
   const img = f.picture(f.reply);
-  const touch = (type, x = 120, y = 220, n = 1) => f.send(img, { type, touches: n ? Array.from({ length: n }, () => ({ clientX: x, clientY: y })) : [] });
+  const touch = (type: string, x = 120, y = 220, n = 1) => f.send(img, { type, touches: n ? Array.from({ length: n }, () => ({ clientX: x, clientY: y })) : [] });
   touch('touchstart'); f.advance(499);
   assert.equal(f.menu(), undefined, 'not before half a second');
   f.advance(1);
@@ -695,7 +695,7 @@ test('the sheet: the board ink veil, over the board and under the menu, the touc
   assert.doesNotMatch(block, /padding/, 'the room, not a padding, keeps the picture off the edges');
   assert.match(block, /:is\(\.reply, \.answmsg\)\.cardmd img\.shot:not\(\[id\^="magic"\] \*\)\{cursor:zoom-in\}/);
   assert.doesNotMatch(block, /--accent|purple|#432BFF/i);
-  const menu = Number(/\.app-link-menu\{[^}]*z-index:(\d+)/.exec(css)[1]);
+  const menu = Number(/\.app-link-menu\{[^}]*z-index:(\d+)/.exec(css)![1]);
   assert.ok(menu > 9000);
   for (const name of ['index.html', 'm.html']) {
     const html = read(name);
@@ -712,7 +712,7 @@ test('the sheet: the board ink veil, over the board and under the menu, the touc
 // the box, which it does unless `can` says it cannot
 // the Mac board's box stands selected (held) unless a test says otherwise; the
 // phone's has no such state
-function magicBox(f, { id = 'magicbox', kind = 'image', held = true, view = true } = {}) {
+function magicBox(f: ReturnType<typeof fixture>, { id = 'magicbox', kind = 'image', held = true, view = true } = {}) {
   const box = f.element('section', f.doc.body, held && id === 'magicbox' ? 'magicbox held' : 'magicbox'); box.id = id;
   const body = f.element('div', box, 'mbbody'); body.setAttribute('data-kind', kind);
   const img = kind === 'image' ? f.element('img', body, 'mbimg') : f.picture(f.element('div', body, 'mbtext cardmd'), { w: 800, h: 600 });
@@ -721,7 +721,7 @@ function magicBox(f, { id = 'magicbox', kind = 'image', held = true, view = true
     img.naturalWidth = 800; img.naturalHeight = 600; img.complete = true;
     img.rect = { left: 1100, top: 300, width: 320, height: 240 };
   } else img.rect = { left: 1100, top: 300, width: 320, height: 240 };
-  const asked = [];
+  const asked: CardPictureAsk[] = [];
   if (view) box._view = { big: false, can: true, asked,
     picture(picture, back) {
       asked.push({ picture, back });
@@ -744,7 +744,7 @@ for (const [where, id, kind] of [['an image box on the Mac board', 'magicbox', '
     assert.equal(asked.length, 1, 'the box is asked to expand');
     assert.equal(asked[0].picture, img, 'with the picture clicked');
     assert.equal(asked[0].back, f.textarea, 'and what had the focus before the press, which has it again as the box goes back');
-    assert.equal(view.big, true);
+    assert.equal(view!.big, true);
     assert.equal(f.state(), null, 'no viewer');
     assert.ok(!f.layer(), 'no layer built');
     assert.equal(img.classList.contains('picfull-from'), false, 'the picture stays where it is');
@@ -760,7 +760,7 @@ test('a click on the picture of a box already expanded is the box\'s, which zoom
   for (const id of ['magicbox', 'mbface']) {
     const f = fixture(id === 'mbface' ? { width: 375, height: 812, phone: true } : {});
     const { box, img, asked, view } = magicBox(f, { id });
-    view.big = true; box.classList.add('big');
+    view!.big = true; box.classList.add('big');
     const e = f.press(img);
     assert.equal(e.defaultPrevented, false, id + ': the click is left as it was');
     assert.deepEqual(f.docClicks, [img], id + ': and goes on to the box');
@@ -769,7 +769,7 @@ test('a click on the picture of a box already expanded is the box\'s, which zoom
     // in a markdown box the click on a picture in its words shows that picture
     const g = fixture(id === 'mbface' ? { width: 375, height: 812, phone: true } : {});
     const md = magicBox(g, { id, kind: 'markdown' });
-    md.view.big = true; md.box.classList.add('big');
+    md.view!.big = true; md.box.classList.add('big');
     assert.equal(g.press(md.img).defaultPrevented, true);
     assert.equal(md.asked.length, 1, id + ': the words\' picture is shown alone');
     assert.equal(g.state(), null);
@@ -778,7 +778,7 @@ test('a click on the picture of a box already expanded is the box\'s, which zoom
 
 // the Mac board takes a press in its box as the box being selected (magicHold),
 // after the guard has heard it, and a press on the open picture is not that
-function board(f, box) {
+function board(f: ReturnType<typeof fixture>, box: CardPictureElement) {
   f.win.addEventListener('pointerdown', e => {
     if (e.target.closest?.('[id^="picfull"]')) return;
     box.classList.toggle('held', box.contains(e.target));
@@ -846,7 +846,7 @@ test('where the box cannot expand, its picture opens full screen as before, and 
       if (view) assert.equal(asked.length, 1, msg + ': the box was asked first');
       assert.ok(f.state(), msg + ': it opens');
       assert.equal(f.state().img, img, msg);
-      big(f).animations[0].finish(); veil(f).animations[0].finish();
+      big(f)!.animations[0].finish(); veil(f)!.animations[0].finish();
       // a wheel with control held zooms about the pointer, up to four times the fit
       const fitted = at(f)[2];
       f.wheel(700, 490, 0, -60, true);
@@ -889,7 +889,7 @@ test('an image box keeps every press but a plain click, and a markdown box keeps
   const md = magicBox(g, { kind: 'markdown' });
   g.press(md.img, { metaKey: true });
   assert.ok(g.menu()); assert.equal(g.state(), null); assert.equal(md.asked.length, 0);
-  g.menu().remove();
+  g.menu()!.remove();
   g.send(md.img, { type: 'touchstart', touches: [{ clientX: 1200, clientY: 400 }] }); g.advance(500);
   assert.ok(g.menu(), 'a finger held still brings the menu');
   // and one that has not drawn brings the menu, as a card's does
@@ -901,7 +901,7 @@ test('an image box keeps every press but a plain click, and a markdown box keeps
 });
 
 test('the stubs beside the card, a page in the box and other pictures are as they were', () => {
-  const f = fixture();
+  const f: ReturnType<typeof fixture> & { box?: undefined } = fixture();
   // the picture panel and the other stubs keep their own ways
   for (const id of ['magic1', 'magic2', 'magic3', 'magic4']) {
     const stub = f.element('div', f.doc.body); stub.id = id;

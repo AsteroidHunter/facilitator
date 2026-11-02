@@ -249,7 +249,8 @@ interface PageEventModelListener {
 // the event dispatch sends through capture, target and bubble: a Command+S keydown
 // unless the caller's fields say otherwise (a key, a wheel with its deltas, a click),
 // with the node it is at and its phase while it travels (0, 1 capture, 2 target,
-// 3 bubble) and whether the listener it is in is passive
+// 3 bubble) and whether the listener it is in is passive; a pointer's or the fingers'
+// places when the caller gives them (a wheel's clientX, a touch's touches)
 interface PageEventModelEvent {
   type: string;
   key: string;
@@ -269,6 +270,10 @@ interface PageEventModelEvent {
   deltaX?: number;
   deltaY?: number;
   deltaMode?: number;
+  clientX?: number;
+  clientY?: number;
+  touches?: { clientX: number; clientY: number }[];
+  changedTouches?: { clientX: number; clientY: number }[];
   currentTarget?: PageEventModelTarget | null;
   eventPhase?: number;
   passive?: boolean;

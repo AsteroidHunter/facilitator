@@ -1,23 +1,23 @@
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const { createServer } = require("node:http");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { createServer }: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
-let browser;
-let server;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let server: CardFormattingServer;
+let origin: string;
 
 before(async () => {
   server = createServer(async (req, res) => {
     try {
-      const pathname = new URL(req.url, "http://127.0.0.1").pathname;
-      const files = {
+      const pathname = new URL(req.url!, "http://127.0.0.1").pathname;
+      const files: Record<string, string> = {
         "/": "index.html",
         "/index.html": "index.html",
         "/page.html": "page.html",
@@ -41,8 +41,8 @@ before(async () => {
       res.statusCode = 500;
       res.end(String(error));
     }
-  });
-  await new Promise((resolve, reject) => {
+  }) as CardFormattingServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -126,7 +126,7 @@ for (const pageName of ["index.html", "page.html"]) {
 
   test(`${pageName} renders the full card subset without creating active attributes`, async () => {
     const page = await browser.newPage();
-    const errors = [];
+    const errors: string[] = [];
     page.on("pageerror", error => errors.push(String(error)));
     try {
       const suffix = pageName === "page.html" ? "?mock=1" : "";
@@ -211,7 +211,7 @@ for (const pageName of ["index.html", "page.html"]) {
       assert.equal(result.links[1].text, "https://example.com/a_(b)");
       assert.ok(result.links.every(link => link.rel === "noopener"));
       assert.equal(result.images.length, 3, "remote Markdown image became a fetchable image");
-      assert.ok(result.images.every(src => src.startsWith("/uploads/")));
+      assert.ok(result.images.every(src => src!.startsWith("/uploads/")));
       assert.equal(result.remoteTextVisible, true);
       assert.equal(result.headings, 1);
       assert.ok(result.emphasis >= 1);
@@ -233,7 +233,7 @@ for (const pageName of ["index.html", "page.html"]) {
 
 test("index main and mini card prose have real DOM and style parity", async () => {
   const page = await browser.newPage();
-  const errors = [];
+  const errors: string[] = [];
   page.on("pageerror", error => errors.push(String(error)));
   try {
     await page.goto(`${origin}/index.html`, { waitUntil: "domcontentloaded" });
@@ -247,21 +247,21 @@ test("index main and mini card prose have real DOM and style parity", async () =
       main.className = "reply cardmd";
       main.innerHTML = fmt(source);
       document.body.appendChild(main);
-      const miniRoot = document.getElementById("magic2");
+      const miniRoot = document.getElementById("magic2")!;
       renderMiniCards({ boxes: [{
         id: "format-proof", owner: "facilitator", title: "proof",
         done: false, parked: false, replies: 1, reply: "legacy fallback must not render",
         replyFull: source, replyShort: source,
         pending: 1, pendingTexts: [source], pendingStamps: [0],
       }] });
-      const mini = miniRoot.querySelector(".mreply");
+      const mini = miniRoot.querySelector(".mreply")!;
       // the sent message stands in the small card's sent panel, shown whether
       // the panel is cut or open
-      const miniPending = miniRoot.querySelector(".sentwrap .answmsg");
+      const miniPending = miniRoot.querySelector(".sentwrap .answmsg")!;
 
       const selectors = ["a", ".inlinecode", ".codeblock", ".shot", "blockquote",
         "ul", "h1", ".tablewrap", "table", "td", "hr"];
-      const props = {
+      const props: Record<string, (keyof CSSStyleDeclaration)[]> = {
         a: ["textDecorationLine", "textUnderlineOffset"],
         ".inlinecode": ["backgroundColor", "paddingLeft", "whiteSpace", "fontFamily"],
         ".codeblock": ["backgroundColor", "overflowX", "whiteSpace", "borderRadius"],
@@ -274,9 +274,9 @@ test("index main and mini card prose have real DOM and style parity", async () =
         td: ["borderTopWidth", "borderTopStyle", "paddingLeft"],
         hr: ["borderTopWidth", "borderTopStyle", "marginTop"],
       };
-      const styles = host => Object.fromEntries(selectors.map(selector => {
+      const styles: (host: Element) => Record<string, unknown> = host => Object.fromEntries(selectors.map(selector => {
         const node = host.querySelector(selector);
-        const style = getComputedStyle(node);
+        const style = getComputedStyle(node!);
         return [selector, Object.fromEntries(props[selector].map(prop => [prop, style[prop]]))];
       }));
       return {
@@ -306,7 +306,7 @@ test("index main and mini card prose have real DOM and style parity", async () =
 for (const pageName of ["index.html", "page.html"]) {
   test(`${pageName} reply-history thread call site uses shared safe Markdown`, async () => {
     const page = await browser.newPage();
-    const errors = [];
+    const errors: string[] = [];
     page.on("pageerror", error => errors.push(String(error)));
     try {
       const suffix = pageName === "page.html" ? "?mock=1" : "";
@@ -348,13 +348,13 @@ for (const pageName of ["index.html", "page.html"]) {
           // with the live one already left out; the page view still reads the
           // whole thread and picks the replies out of it itself
           if (board && asked.startsWith("/history?box=" + id)) {
-            return { ok: true, status: 200, json: async () => ({ replies: [rich] }) };
+            return { ok: true, status: 200, json: async () => ({ replies: [rich] }) } as Response;
           }
           if (!board && asked.startsWith("/thread?box=" + id)) {
             return { ok: true, status: 200, json: async () => ({ messages: [
               { kind: "agent", ts: 10, text: "legacy fallback", replyFull: rich },
               { kind: "agent", ts: 11, text: "Live reply", replyFull: "Live reply" },
-            ] }) };
+            ] }) } as Response;
           }
           return nativeFetch(input, options);
         };
@@ -405,7 +405,7 @@ for (const pageName of ["index.html", "page.html"]) {
 
 test("index alternate thread call site uses shared safe Markdown", async () => {
   const page = await browser.newPage();
-  const errors = [];
+  const errors: string[] = [];
   page.on("pageerror", error => errors.push(String(error)));
   try {
     await page.goto(`${origin}/index.html`, { waitUntil: "domcontentloaded" });
@@ -425,7 +425,7 @@ test("index alternate thread call site uses shared safe Markdown", async () => {
       }];
       c3Sig = "";
       chatDraw(true);
-      const bubble = document.querySelector("#magic3 .c3msg");
+      const bubble = document.querySelector("#magic3 .c3msg")!;
       for (const node of bubble.querySelectorAll("a, img")) {
         for (const type of ["click", "load", "error", "focus"])
           node.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
@@ -474,7 +474,7 @@ test("index alternate thread call site uses shared safe Markdown", async () => {
 
 test("page document view formats every pending message through the real surface", async () => {
   const page = await browser.newPage();
-  const errors = [];
+  const errors: string[] = [];
   page.on("pageerror", error => errors.push(String(error)));
   try {
     await page.goto(`${origin}/page.html?doc=1&mock=1`, { waitUntil: "domcontentloaded" });
@@ -486,7 +486,7 @@ test("page document view formats every pending message through the real surface"
       ];
       first.pending = first.pendingTexts.length;
       docMockPaint();
-      const host = document.querySelector('.docsec[data-id="m1"] .docpend');
+      const host = document.querySelector('.docsec[data-id="m1"] .docpend')!;
       const heading = host.querySelector("h1");
       return {
         messages: host.querySelectorAll(".docpending-message").length,
@@ -496,7 +496,7 @@ test("page document view formats every pending message through the real surface"
         lists: host.querySelectorAll("ul").length,
         fences: host.querySelectorAll("pre.codeblock").length,
         rules: host.querySelectorAll("hr").length,
-        headingFamily: getComputedStyle(heading).fontFamily,
+        headingFamily: getComputedStyle(heading!).fontFamily,
         visible: getComputedStyle(host).display !== "none",
       };
     });

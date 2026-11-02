@@ -2,16 +2,16 @@
 // ticketNum (row numbering) and testReady (ready-to-test display gate). Loaded
 // in a sandbox with DOM stubs so the pure logic runs under node without a
 // browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const vm: typeof import("node:vm") = require("node:vm");
 
-const SRC = require("node:path").resolve(__dirname, "..", "card-logic.js");
+const SRC: string = require("node:path").resolve(__dirname, "..", "card-logic.js");
 const noop = () => {};
-const el = tag => {
-  const node = { tagName: String(tag || "div").toUpperCase(), style: {}, className: "", children: [],
-    textContent: "", dataset: {}, parentNode: null, attributes: {} };
+const el: (tag?: string) => CardDisplayFakeNode = tag => {
+  const node = { tagName: String(tag || "div").toUpperCase(), style: {}, className: "", children: [] as CardDisplayFakeNode[],
+    textContent: "", dataset: {}, parentNode: null, attributes: {} } as CardDisplayFakeNode;
   const names = () => node.className.split(/\s+/).filter(Boolean);
   node.classList = {
     add: (...added) => { node.className = [...new Set([...names(), ...added])].join(" "); },
@@ -28,7 +28,7 @@ const el = tag => {
   node.prepend = child => { child.parentNode = node; node.children.unshift(child); return child; };
   node.insertBefore = (child, before) => {
     child.parentNode = node;
-    const index = node.children.indexOf(before);
+    const index = node.children.indexOf(before as CardDisplayFakeNode);
     if (index < 0) node.children.push(child); else node.children.splice(index, 0, child);
     return child;
   };
@@ -44,7 +44,7 @@ const el = tag => {
   node.querySelectorAll = () => [];
   return node;
 };
-const sandbox = {
+const sandbox: Record<string, any> = {
   document: { createElement: el, getElementById: () => null, querySelector: () => null,
     querySelectorAll: () => [], addEventListener: noop, body: el() },
   setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
@@ -57,7 +57,7 @@ vm.runInContext(fs.readFileSync(SRC, "utf8"), sandbox);
 const { ticketNum, testReady, omniTicket, appendOmniRowArt, syncOmniCard } = sandbox;
 
 // a card the machine has landed on the reader's turn (a completed reply waits)
-const yours = extra => ({ state: "yours", ball: "you", replies: 1, agentTs: 1000, pending: 0, ...extra });
+const yours: (extra: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ state: "yours", ball: "you", replies: 1, agentTs: 1000, pending: 0, ...extra });
 
 test("ticketNum shows a plain number for board and numeric ids, none for standing ids", () => {
   assert.equal(ticketNum("m128"), "128");   // a card made on the board

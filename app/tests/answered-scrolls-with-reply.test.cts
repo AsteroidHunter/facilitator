@@ -3,31 +3,31 @@
 // the first paragraphs go, whether the panel is cut to its preview or open, and
 // scrolling back brings it home. Every card, message and answer below is
 // invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
-let browser, child, fixtureDir, origin, cardId;
+let browser: import("puppeteer-core").Browser, child: import("node:child_process").ChildProcess, fixtureDir: string, origin: string, cardId: string;
 
 async function wait(ms = 120){ await new Promise(resolve => setTimeout(resolve, ms)); }
 async function freePort(){
-  const server = createServer();
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  const server = createServer() as AnsweredScrollsServer;
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const port = server.address().port;
   await new Promise(resolve => server.close(resolve));
   return port;
 }
-async function api(route, body){
+async function api(route: string, body: string){
   const response = await fetch(origin + route, { method:"POST", body });
   assert.equal(response.status, 200, `${route} returned ${response.status}`);
   return response.json();
@@ -77,7 +77,7 @@ after(async () => {
   if (fixtureDir) await rm(path.dirname(fixtureDir), { recursive:true, force:true });
 });
 
-async function openCard(kind){
+async function openCard(kind: string){
   const page = await browser.newPage();
   await page.setViewport(kind === "phone"
     ? { width:375, height:812, isMobile:true, hasTouch:true, deviceScaleFactor:2 }
