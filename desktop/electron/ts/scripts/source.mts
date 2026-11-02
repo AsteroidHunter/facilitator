@@ -5,8 +5,10 @@
 // terminal's page, the usable probe, the icon scripts and the board's two images the
 // icon and the menu bar item are made from); and packages, the lockfile's own, which
 // says whether npm ci must run before a build. the board's version label is left
-// out, so a board that only changed brings no rebuild. run directly, it prints
-// {"source": ..., "packages": ...} for the checkout it lies in
+// out, and so is the version in package.json and in the lockfile: the build stamps
+// the label into the archive's package.json by itself, so a board that only changed
+// brings no rebuild. run directly, it prints {"source": ..., "packages": ...} for
+// the checkout it lies in
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,10 +34,27 @@ export const SOURCE = [
   "app/assets/m-icon-512.png",
   "app/assets/m-splash-squid.png",
 ];
+const PACKAGE = "desktop/electron/package.json";
 const PACKAGES = "desktop/electron/package-lock.json";
 
-function sha256(buf: Buffer) {
+function sha256(buf: Buffer | string) {
   return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+// what a file is hashed as. the two package files are read as JSON with their version
+// left out (the lockfile's has two: its own and its root package's), so a new label
+// never changes a fingerprint; any other file, or one that is not JSON, whole
+function hashed(root: string, rel: string): string {
+  const raw = fs.readFileSync(path.join(root, rel));
+  if (rel !== PACKAGE && rel !== PACKAGES) return sha256(raw);
+  let json: unknown;
+  try { json = JSON.parse(raw.toString("utf8")); } catch (e) { return sha256(raw); }
+  if (json === null || typeof json !== "object" || Array.isArray(json)) return sha256(raw);
+  const file = json as { version?: unknown; packages?: Record<string, { version?: unknown } | null> };
+  delete file.version;
+  const rootPackage = file.packages && typeof file.packages === "object" ? file.packages[""] : null;
+  if (rel === PACKAGES && rootPackage && typeof rootPackage === "object") delete rootPackage.version;
+  return sha256(JSON.stringify(file));
 }
 
 // every file under a name, relative and sorted; hidden names and caches left out
@@ -54,11 +73,10 @@ function filesUnder(root: string, rel: string): string[] {
 
 export function fingerprint(root = WORKTREE) {
   const lines = SOURCE.flatMap(rel => filesUnder(root, rel)).sort().map(rel => {
-    const full = path.join(root, rel);
-    return `${fs.existsSync(full) ? sha256(fs.readFileSync(full)) : "-"}  ${rel}`;
+    return `${fs.existsSync(path.join(root, rel)) ? hashed(root, rel) : "-"}  ${rel}`;
   });
   let packages = null;
-  try { packages = sha256(fs.readFileSync(path.join(root, PACKAGES))); } catch (e) { packages = null; }
+  try { packages = hashed(root, PACKAGES); } catch (e) { packages = null; }
   return { source: sha256(Buffer.from(lines.join("\n") + "\n")), packages };
 }
 

@@ -45,7 +45,10 @@ const OWNER_CHECKOUT = path.join(path.dirname(WORKTREE), "facilitator");
 // a signing identity of the person's own (a local code signing certificate), else ad hoc
 const SIGN_IDENTITY = process.env.FACILITATOR_SIGN_IDENTITY || "";
 // the app's version is the board's it was built from: the label on the board's home
-// page, which the board's usage counts read the same way (app/usage_counts.py)
+// page, which the board's usage counts read the same way (app/usage_counts.py). the
+// build stamps it: the packager writes appVersion into the archive's package.json, so
+// the version in this project's own package.json and lockfile is not kept in step
+// with the label, and the fingerprints (source.mts) leave it out
 const VERSION = (() => {
   const label = /id="npversion">v([0-9]+\.[0-9]+\.[0-9]+)</.exec(
     fs.readFileSync(path.join(WORKTREE, "app", "index.html"), "utf8"));
@@ -166,7 +169,8 @@ async function check(app, inspect) {
                  entries.includes("/src/board/board-preload.js");
   say("app.asar", { entries, only_package_json_and_src: results.asar });
   // electron's app.getVersion() reads the archive's package.json, not the plist: the
-  // launch line and the terminal's TERM_PROGRAM_VERSION carry it, so it is the board's too
+  // launch line and the terminal's TERM_PROGRAM_VERSION carry it, so it is the board's
+  // too, as the build stamped it (whatever version this project's package.json holds)
   let packaged = null;
   try { packaged = JSON.parse(extractFile(asar, "package.json").toString("utf8")).version; } catch (e) { packaged = null; }
   results.version = packaged === VERSION;
