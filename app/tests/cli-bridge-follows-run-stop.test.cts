@@ -250,6 +250,23 @@ for (const [name, tailscale, serve, line] of CANNOT) {
   });
 }
 
+test("a Tailscale that does not answer holds run for a few seconds, not half a minute", async () => {
+  // switched off, Tailscale's command never answers; run gave it 30 seconds
+  const { place, port } = await board("follow-run-silent", { control: { status_mode: "hang" } });
+  try {
+    const before = Date.now();
+    const started = await run(place, port);
+    const seconds = (Date.now() - before) / 1000;
+    assert.equal(started.code, 0, started.stderr);
+    assert.deepEqual(started.said, [...up(port), ON_LINE("tailscale: status did not answer; no changes made")]);
+    assert.ok(seconds < 15, `run waited ${seconds.toFixed(1)} seconds for Tailscale`);
+    assert.equal(await answers(port), true, "the board is not up");
+    assert.deepEqual(mutations(place), []);
+  } finally {
+    await box.cleanup(place);
+  }
+});
+
 test("with no Tailscale installed, run says the link is off and stop has nothing to take off", async () => {
   const { place, port } = await board("follow-no-tailscale");
   const none = "cli.find_tailscale = lambda: None";
