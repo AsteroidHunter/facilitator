@@ -4,15 +4,15 @@
 // minutes; the server the app started shares the app's App Nap. the closed-window
 // medians must stay within twice the shown ones, or the case reads "throttled" (E7's
 // remedy, then a rerun). about 62 minutes: run with --detach --out
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: { ratio?: Record<string, number>; [key: string]: any } = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("lifecycle-l13"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -28,8 +28,8 @@ const median = xs => {
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
 
-async function timeState(info) {
-  const samples = [];
+async function timeState(info?) {
+  const samples: any[] = [];
   for (let i = 0; i < STATE_REQUESTS; i++) {
     const t = performance.now();
     const got = await fetch(info.origin + "/state", { signal: AbortSignal.timeout(10000) });
@@ -40,8 +40,8 @@ async function timeState(info) {
 }
 
 // the phone port's sign-in check, which the phone page asks first
-async function timeAuth(info) {
-  const samples = [];
+async function timeAuth(info?) {
+  const samples: any[] = [];
   for (let i = 0; i < AUTH_REQUESTS; i++) {
     const t = performance.now();
     const got = await fetch(`http://127.0.0.1:${info.port + 1}/auth/check`, { signal: AbortSignal.timeout(10000) });
@@ -54,8 +54,8 @@ async function timeAuth(info) {
 
 // a disposable agent client: its /wait is answered by a message sent to the card,
 // timed from the send to the claim's arrival; then it acks and replies (RUNBOOK.md:7-28)
-async function timeWait(info, box, label) {
-  const samples = [];
+async function timeWait(info?, box?, label?) {
+  const samples: any[] = [];
   for (let i = 0; i < WAIT_ROUNDS; i++) {
     const waiting = fetch(info.origin + "/wait?owner=facilitator&timeout=20&agent=l13",
                           { signal: AbortSignal.timeout(30000) }).then(r => r.json());

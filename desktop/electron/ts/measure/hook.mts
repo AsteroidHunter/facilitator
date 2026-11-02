@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const { checkLaunch, PROJECT, WORKTREE, real, within }: IsolationHelpers = require("../tests/helpers/isolation.cjs");
+const { checkLaunch, PROJECT, WORKTREE, real, within }: IsolationHelpers = require("../tests/helpers/isolation.cts");
 
 export const DEV_APP = path.join(PROJECT, "node_modules", "electron", "dist", "Electron.app");
 const COMMAND_TIMEOUT_MS = 30000;

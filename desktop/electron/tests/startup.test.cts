@@ -1,11 +1,11 @@
 // steps 4.2 and 4.3: the board folder and the guard (root S2, S3, S6), and the
 // window's title and its restored size (root S7)
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
 after(() => owner.check());

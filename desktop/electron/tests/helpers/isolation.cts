@@ -3,9 +3,9 @@
 // port, a fixture board in the system temporary folder, every fixture variable set
 // and pointing inside the fixture, the fixture's fake home, and an executable inside
 // this worktree that is neither under /Applications nor the owner build
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
 
 const PROJECT = path.resolve(__dirname, "..", "..");
 const WORKTREE = path.resolve(PROJECT, "..", "..");
@@ -16,18 +16,18 @@ const INSIDE_FIXTURE = ["FACILITATOR_APP_PROFILE", "FACILITATOR_APP_OPEN_LOG", "
 // it (os.userInfo, unlike os.homedir, ignores HOME)
 const OWNER_PROFILE = path.join(os.userInfo().homedir, "Library", "Application Support", "Facilitator");
 
-function real(p) {
+function real(p?) {
   try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); }
 }
 
-function within(child, parent) {
+function within(child?, parent?) {
   const rel = path.relative(parent, child);
   return rel === "" || (!!rel && !rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
 // the port a board's own data/run.config.json names, which the app reads when no
 // FACILITATOR_APP_PORT is set
-function configPort(checkout) {
+function configPort(checkout?) {
   try {
     const port = JSON.parse(fs.readFileSync(path.join(checkout, "data", "run.config.json"), "utf8")).port;
     return Number.isInteger(port) ? String(port) : "";
@@ -66,4 +66,5 @@ function ownerProfileExists() {
   return fs.existsSync(OWNER_PROFILE);
 }
 
-module.exports = { checkLaunch, ownerProfileExists, OWNER_PROFILE, PROJECT, WORKTREE, within, real };
+module.exports = { checkLaunch, ownerProfileExists, OWNER_PROFILE, PROJECT, WORKTREE, within, real } satisfies Api;
+export type Api = { checkLaunch: typeof checkLaunch; ownerProfileExists: typeof ownerProfileExists; OWNER_PROFILE: typeof OWNER_PROFILE; PROJECT: typeof PROJECT; WORKTREE: typeof WORKTREE; within: typeof within; real: typeof real };

@@ -3,27 +3,27 @@
 // reached only through its own test channel. the driver, once attached, emulates a
 // focused page, which chromium keeps counted as shown, so whatever reads the page's
 // visibility, or must see the app as a person's launch has it, goes this way
-const fs = require("node:fs");
-const path = require("node:path");
-const crypto = require("node:crypto");
-const { pathToFileURL } = require("node:url");
-const { PROJECT } = require("./isolation.cjs");
-const h = require("./app.cjs");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const crypto: typeof import("node:crypto") = require("node:crypto");
+const { pathToFileURL }: typeof import("node:url") = require("node:url");
+const { PROJECT }: import("./isolation.cts").Api = require("./isolation.cts");
+const h: import("./app.cts").Api = require("./app.cts");
 
 const hookModule = import(pathToFileURL(path.join(PROJECT, "measure", "hook.mjs")).href);
 
-async function launch(info) {
+async function launch(info?) {
   const hook = await hookModule;
   return hook.launch({ bundle: h.TEST_APP, envFile: info.env_file, profile: info.profile });
 }
 
-async function command(info, body, timeoutMs) {
+async function command(info?, body?, timeoutMs?) {
   return (await hookModule).command(info.profile, body, timeoutMs);
 }
 
 // one expression run in the board window's main frame: written as a probe file inside
 // the fixture, since the channel runs files and nothing else
-async function evaluate(info, expression, timeoutMs) {
+async function evaluate(info?, expression?, timeoutMs?) {
   const dir = path.join(info.fixture, "probes");
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, crypto.randomBytes(6).toString("hex") + ".js");
@@ -35,15 +35,15 @@ async function evaluate(info, expression, timeoutMs) {
   }
 }
 
-const probe = (info, name) => command(info, { do: "probe", file: path.join(PROJECT, "..", "shared", "probes", name + ".js") });
-const windowFacts = (info, op) => command(info, op ? { do: "window", op } : { do: "window" });
+const probe = (info?, name?) => command(info, { do: "probe", file: path.join(PROJECT, "..", "shared", "probes", name + ".js") });
+const windowFacts = (info?, op?) => command(info, op ? { do: "window", op } : { do: "window" });
 
-async function reopen(info) {
+async function reopen(info?) {
   return (await hookModule).reopen({ profile: info.profile, bundle: h.TEST_APP });
 }
 
 // the app's own Quit; then the app gone and, for a board it owned, both ports free
-async function quit(info, launched, ownedBoard = true) {
+async function quit(info?, launched?, ownedBoard = true) {
   if (!launched) return { quit: false };
   let answered = true;
   try { await command(info, { do: "quit-menu" }); } catch (e) { answered = false; }
@@ -54,4 +54,5 @@ async function quit(info, launched, ownedBoard = true) {
   return { answered, gone, free };
 }
 
-module.exports = { launch, command, evaluate, probe, windowFacts, reopen, quit };
+module.exports = { launch, command, evaluate, probe, windowFacts, reopen, quit } satisfies Api;
+export type Api = { launch: typeof launch; command: typeof command; evaluate: typeof evaluate; probe: typeof probe; windowFacts: typeof windowFacts; reopen: typeof reopen; quit: typeof quit };

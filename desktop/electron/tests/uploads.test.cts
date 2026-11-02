@@ -3,30 +3,30 @@
 // minimal PDF show, play or open as S10 says (a document's name is its link, and its
 // link menu's Open in browser hands it out); and which media formats chromium says it
 // plays. the copy button is its own file (tests/clipboard.test.cjs)
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const zlib = require("node:zlib");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const zlib: typeof import("node:zlib") = require("node:zlib");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("uploads"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
 });
 
 // a small real PNG (a 64 x 40 gradient), a one-second 8 kHz WAV and a minimal PDF
-function png(width, height) {
+function png(width?, height?) {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     return c >>> 0;
   });
   const crc = buf => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  const chunk = (type, data) => {
+  const chunk = (type?, data?) => {
     const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
     const body = Buffer.concat([Buffer.from(type), data]);
     const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body));
@@ -34,7 +34,7 @@ function png(width, height) {
   };
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
-  const rows = [];
+  const rows: any[] = [];
   for (let y = 0; y < height; y++) {
     const row = Buffer.alloc(1 + width * 3);
     for (let x = 0; x < width; x++) row.set([x * 4 % 256, y * 6 % 256, 160], 1 + x * 3);
@@ -43,14 +43,14 @@ function png(width, height) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr),
                         chunk("IDAT", zlib.deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
 }
-const PNG = png(64, 40);
-const WAV = Buffer.alloc(44 + 8000);
+const PNG: any = png(64, 40);
+const WAV: any = Buffer.alloc(44 + 8000);
 WAV.write("RIFF", 0); WAV.writeUInt32LE(WAV.length - 8, 4); WAV.write("WAVEfmt ", 8);
 WAV.writeUInt32LE(16, 16); WAV.writeUInt16LE(1, 20); WAV.writeUInt16LE(1, 22);
 WAV.writeUInt32LE(8000, 24); WAV.writeUInt32LE(8000, 28); WAV.writeUInt16LE(1, 32); WAV.writeUInt16LE(8, 34);
 WAV.write("data", 36); WAV.writeUInt32LE(8000, 40);
 for (let i = 0; i < 8000; i++) WAV[44 + i] = 128 + Math.round(40 * Math.sin(i / 8000 * 2 * Math.PI * 440));
-const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+const PDF: any = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
 
 const FORMATS = {
   "MP4 (H.264, AAC)": 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"',
@@ -62,11 +62,11 @@ const FORMATS = {
   "QuickTime": "video/quicktime",
 };
 
-function uploaded(info) {
+function uploaded(info?): string[] {
   try { return fs.readdirSync(path.join(info.board, "data", "uploads")); } catch (e) { return []; }
 }
 
-async function pick(board, id) {
+async function pick(board?, id?) {
   await h.waitFor(() => board.evaluate(cardId => typeof els !== "undefined" && !!els[cardId], id), ok => ok, 15000);
   await board.evaluate(cardId => select(cardId), id);
   await h.waitFor(() => board.evaluate(cardId => !!document.querySelector("#box-" + cardId + ".sel") && !!els[cardId].ta, id),
@@ -74,7 +74,7 @@ async function pick(board, id) {
 }
 
 // a DOM drop or paste of one file on the card's composer, as the page's own tests do
-function transfer(board, id, kind, name, type, bytes) {
+function transfer(board?, id?, kind?, name?, type?, bytes?) {
   return board.evaluate(({ cardId, kind, name, type, bytes }) => {
     const data = new DataTransfer();
     data.items.add(new File([new Uint8Array(bytes)], name, { type }));
@@ -88,7 +88,7 @@ function transfer(board, id, kind, name, type, bytes) {
 test("a drop, a file input and a paste each upload into the board's uploads folder", { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.uploads = {});
+  const out: any = (found.uploads = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);
@@ -133,14 +133,14 @@ test("a drop, a file input and a paste each upload into the board's uploads fold
 test("a PNG shows, a one-second WAV plays, a PDF opens outside; the formats chromium plays", { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.media = {});
+  const out: any = (found.media = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);
     const board = await h.boardPage(app, info.origin, 60000);
     await h.usable(info, "launch", began, 60000);
     const made = await h.api(info, "POST", "/create?owner=facilitator", "Media card");
-    const urls = {};
+    const urls: Record<string, any> = {};
     for (const [name, bytes] of [["figure.png", PNG], ["tone.wav", WAV], ["notes.pdf", PDF]])
       urls[name] = (await h.api(info, "POST", "/upload?name=" + name, bytes)).url;
     await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id),
@@ -151,9 +151,9 @@ test("a PNG shows, a one-second WAV plays, a PDF opens outside; the formats chro
     const shape = await h.within(board.evaluate(async id => {
       const reply = els[id].reply;
       const img = reply.querySelector("img.shot");
-      await new Promise(resolve => (img.complete ? resolve() : img.addEventListener("load", resolve, { once: true })));
+      await new Promise<void>(resolve => (img.complete ? resolve() : img.addEventListener("load", resolve, { once: true })));
       const audio = reply.querySelector("audio");
-      await new Promise((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("no audio metadata")), 8000);
         if (audio.readyState >= 1) { clearTimeout(timer); resolve(); } else {
           audio.addEventListener("loadedmetadata", () => { clearTimeout(timer); resolve(); }, { once: true });

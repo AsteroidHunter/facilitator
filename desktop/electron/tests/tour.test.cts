@@ -7,17 +7,17 @@
 // Find, the onboarding and the half-moved board are tests/today.test.cjs's; the link
 // menu is tests/routing.test.cjs's; the keys are tests/keys.test.cjs's). no step
 // sends feedback, picks Copy link, or touches the Mac's clipboard
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const zlib = require("node:zlib");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
-const boardCards = require("./helpers/cards.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const zlib: typeof import("node:zlib") = require("node:zlib");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
+const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.cts");
 
 const owner = h.ownerProfileWatch();
-const found = { items: {} };
+const found: { items: Record<string, any>; [key: string]: any } = { items: {} };
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("tour"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -25,7 +25,7 @@ after(() => {
 
 const ITEM_MS = 30000;
 
-async function item(name, fn) {
+async function item(name?, fn?) {
   const t = Date.now();
   try {
     const detail = await h.within(fn(), ITEM_MS, name);
@@ -36,14 +36,14 @@ async function item(name, fn) {
 }
 
 // a 96 x 64 picture for a card's reply
-function png(width, height) {
+function png(width?, height?) {
   const table = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     return c >>> 0;
   });
   const crc = buf => { let c = 0xffffffff; for (const b of buf) c = table[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  const chunk = (type, data) => {
+  const chunk = (type?, data?) => {
     const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
     const body = Buffer.concat([Buffer.from(type), data]);
     const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body));
@@ -51,7 +51,7 @@ function png(width, height) {
   };
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
-  const rows = [];
+  const rows: any[] = [];
   for (let y = 0; y < height; y++) {
     const row = Buffer.alloc(1 + width * 3);
     for (let x = 0; x < width; x++) row.set([x * 2 % 256, 90, y * 3 % 256], 1 + x * 3);
@@ -74,12 +74,12 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
     }), 5000);
     const board = await h.boardPage(app, info.origin, 60000);
     const problems = h.watchProblems(board);
-    const sentFeedback = [];
+    const sentFeedback: any[] = [];
     board.on("request", r => { if (new URL(r.url()).pathname === "/feedback") sentFeedback.push(r.method()); });
     await h.usable(info, "launch", began, 60000);
 
-    const read = (fn, arg) => h.within(board.evaluate(fn, arg), 5000, "a page read");
-    const until = (fn, arg, ms = 10000) => h.waitFor(() => read(fn, arg), v => !!v, ms, 100);
+    const read = (fn?, arg?) => h.within(board.evaluate(fn, arg), 5000, "a page read");
+    const until = (fn?, arg?, ms = 10000) => h.waitFor(() => read(fn, arg), v => !!v, ms, 100);
     const blur = () => board.evaluate(() => { if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); });
     const boxOf = async id => (await h.api(info, "GET", "/state")).boxes.find(b => b.id === id);
     const pick = async id => {
@@ -90,7 +90,7 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
     // a write the board accepts only from its own page (a same-origin fetch)
     const pagePost = (route, body = "") => read(([r, b]) => fetch(r, { method: "POST", body: b }).then(x => x.status),
                                                 [route, body]);
-    const cards = [];
+    const cards: any[] = [];
     for (const title of ["Tour card one", "Tour card two"]) {
       const made = await h.api(info, "POST", "/create?owner=facilitator", title);
       await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "An answer for " + title + ".");

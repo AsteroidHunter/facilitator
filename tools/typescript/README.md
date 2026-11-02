@@ -85,10 +85,9 @@ the app's `package.json`.
 `build.mts --check` fails on a tracked `.js`, `.mjs` or `.cjs` file, or a page's inline
 script, that is neither an output in `manifest.json` nor one of its vendored files. A
 new file gets a source and a manifest entry, and so does one that arrives with a merge
-(Porting, below). The manifest's `pending` list names the files whose conversion waits
-on a step that cannot run yet, with why: today the app's driver tests and their
-helpers. A pending file that is converted or removed must come off the list, or the
-check fails.
+(Porting, below). The manifest may carry a `pending` list naming the files whose
+conversion waits on a step that cannot run yet, with why; it has none today. A pending
+file that is converted or removed must come off the list, or the check fails.
 
 ## Explicit any
 

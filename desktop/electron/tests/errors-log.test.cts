@@ -4,16 +4,16 @@
 // test's results) are listed apart (stage 4, E-N1). the log check sends a card with a
 // unique marker through the board and finds neither the marker nor any file path in
 // the app log. run last in Phase 5, after the files it reads
-const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const crypto: typeof import("node:crypto") = require("node:crypto");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("errors-log"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -23,16 +23,16 @@ after(() => {
 const RUNS = path.join(h.EVIDENCE, "runs");
 const PHASE5 = /^(lifecycle|roundtrip|floor-fit|keys|routing|uploads|visibility|tour|phone|electron-only|zoom|startup|today|clipboard|onscreen|4\.)/;
 
-function jsonl(file) {
-  const out = [];
+function jsonl(file?) {
+  const out: any[] = [];
   for (const raw of fs.readFileSync(file, "utf8").split("\n"))
     if (raw.trim()) { try { out.push(JSON.parse(raw)); } catch (e) { /* half a line */ } }
   return out;
 }
 
 test("the client logs and the driver's errors of 5.1 to 5.9, listed apart", () => {
-  const client = [];
-  const driver = [];
+  const client: any[] = [];
+  const driver: any[] = [];
   for (const run of fs.readdirSync(RUNS).sort()) {
     const dir = path.join(RUNS, run);
     if (!fs.statSync(dir).isDirectory() || run.endsWith("-dev") || !PHASE5.test(run)) continue;
@@ -42,7 +42,7 @@ test("the client logs and the driver's errors of 5.1 to 5.9, listed apart", () =
                       route: line.route || null, count: line.count || 1 });
     const results = path.join(dir, "results.json");
     if (fs.existsSync(results)) {
-      const walk = (value, where) => {
+      const walk = (value?, where?) => {
         if (!value || typeof value !== "object") return;
         if (Array.isArray(value.problems)) for (const p of value.problems) driver.push({ run, where, problem: p });
         for (const [k, v] of Object.entries(value)) if (k !== "problems") walk(v, where ? where + "." + k : k);
@@ -65,7 +65,7 @@ test("the app log holds no message text and no file path", { timeout: 180000 }, 
   const info = makeFixture();
   let app;
   const marker = "unique-marker-" + crypto.randomBytes(6).toString("hex");
-  const out = (found.logCheck = { marker });
+  const out: any = (found.logCheck = { marker });
   try {
     const began = Date.now();
     app = await h.launchApp(info);

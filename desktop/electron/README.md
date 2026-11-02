@@ -67,8 +67,8 @@ the types deleted, committed beside it, so a build, a launch and `facilitator re
 need no TypeScript, and the archive leaves `ts/` out. Edit the source, then
 `node tools/typescript/build.mts` writes the JavaScript and
 `node tools/typescript/check.mts` checks it (`tools/typescript/README.md`). The unit
-tests are TypeScript too (`tests/unit/*.test.cts`), which Node runs as they are; the
-driver tests and their helpers are still JavaScript.
+tests are TypeScript too (`tests/unit/*.test.cts`), which Node runs as they are, and so
+are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts`).
 
 ## Owning the board
 
@@ -222,7 +222,7 @@ driver tests and their helpers are still JavaScript.
 ## Tests
 
     npm --prefix desktop/electron run test:unit
-    node desktop/electron/scripts/run-tests.mjs tests/<name>.test.cjs [--out <tap file>]
+    node desktop/electron/scripts/run-tests.mjs tests/<name>.test.cts [--out <tap file>]
 
 The unit tests need nothing running. The driver tests run the packaged test build
 (or `--dev`, Electron from `node_modules`) on fixtures, one file at a time:
@@ -283,7 +283,7 @@ own clipboard call.
 
 The driver, once attached, emulates a focused page, which Chromium keeps counted as
 shown whatever the window does, so a test that reads the page's visibility starts the
-app through the hook and reads it through the test channel (`tests/helpers/hooked.cjs`).
+app through the hook and reads it through the test channel (`tests/helpers/hooked.cts`).
 Electron tells a Mac page it is seen from the window's occlusion, so a shown window
 that another app's window covers reads hidden.
 

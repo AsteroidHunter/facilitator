@@ -10,8 +10,8 @@ import { createRequire } from "node:module";
 import { CACHE, DEV_EXECUTABLE, PROJECT } from "./env.mjs";
 
 const require = createRequire(import.meta.url);
-const { checkLaunch, ownerProfileExists }: IsolationHelpers = require("../tests/helpers/isolation.cjs");
-const { makeFixture, removeFixture }: FixtureHelpers = require("../tests/helpers/fixture.cjs");
+const { checkLaunch, ownerProfileExists }: IsolationHelpers = require("../tests/helpers/isolation.cts");
+const { makeFixture, removeFixture }: FixtureHelpers = require("../tests/helpers/fixture.cts");
 
 const argv = process.argv.slice(2);
 const noProfile = argv.includes("--no-profile");

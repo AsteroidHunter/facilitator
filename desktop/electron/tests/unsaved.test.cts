@@ -7,17 +7,17 @@
 // running; a quit let go, which frees both ports; and a SIGTERM, which leaves the page
 // without asking. each question is one leave line in the app log, with no word of
 // the file
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const hooked = require("./helpers/hooked.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("unsaved"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -25,9 +25,9 @@ after(() => {
 
 const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT
 const WORDS = "Unsaved words for the leave test";
-const pageValue = (board, fn, arg) => h.within(board.evaluate(fn, arg), 5000, "a page read");
+const pageValue = (board?, fn?, arg?) => h.within(board.evaluate(fn, arg), 5000, "a page read");
 const leaveState = info => hooked.command(info, { do: "leave" });
-const answer = (info, a) => hooked.command(info, { do: "leave", answer: a });
+const answer = (info?, a?) => hooked.command(info, { do: "leave", answer: a });
 
 function processes() {
   const got = spawnSync("/bin/ps", ["-A", "-ww", "-o", "pid=,args="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -40,20 +40,20 @@ const guardPids = info => processes()
   .filter(p => p.args.includes("board_guard.py") && p.args.includes("--checkout " + info.board + " ")).map(p => p.pid);
 const bothFree = info => h.listenerPids(info.port).length === 0 && h.listenerPids(info.port + 1).length === 0;
 
-function exited(proc, timeoutMs) {
+function exited(proc?, timeoutMs?) {
   if (proc.exitCode !== null || proc.signalCode !== null)
     return Promise.resolve({ code: proc.exitCode, signal: proc.signalCode });
-  return h.orNull(new Promise(resolve => proc.once("exit", (code, signal) => resolve({ code, signal }))), timeoutMs);
+  return h.orNull(new Promise<any>(resolve => proc.once("exit", (code, signal) => resolve({ code, signal }))), timeoutMs);
 }
 
 // the driver hears of the page's beforeunload too, and would answer it after the app
 // already has; a listener of the test's own keeps it from answering, and notes that
 // the page asked
-async function launch(info) {
+async function launch(info?) {
   const began = Date.now();
   const app = await h.launchApp(info);
   const board = await h.boardPage(app, info.origin, 60000);
-  const dialogs = [];
+  const dialogs: any[] = [];
   board.on("dialog", dialog => dialogs.push(dialog.type()));
   await h.usable(info, "launch", began, 60000);
   return { app, board, dialogs };
@@ -61,7 +61,7 @@ async function launch(info) {
 
 // notes.md open in alpha's file navigator, and words typed at its end with the
 // driver's keys: unsaved work, and the user activation the question needs
-async function typeUnsaved(board, words) {
+async function typeUnsaved(board?, words?) {
   await board.evaluate(() => setTab("alpha"));
   const box = await h.waitFor(() => pageValue(board, () => FILENAV_MOUNTS.alpha && FILENAV_MOUNTS.alpha.box), b => !!b, 15000);
   const editing = () => pageValue(board, where => !!document.querySelector("#" + where + ".editing .cm-content"), box);
@@ -85,7 +85,7 @@ const leaveLines = (info, since = 0) => h.logLines(info).slice(since).filter(l =
 test("a reload with unsaved file work: Cancel keeps the page and its words, Leave reloads", { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.reload = {});
+  const out: any = (found.reload = {});
   try {
     const run = await launch(info);
     app = run.app;
@@ -159,7 +159,7 @@ test("a quit with unsaved file work: Cancel keeps everything running, Leave quit
     const info = makeFixture();
     fs.writeFileSync(path.join(info.env.HOME, ".zshrc"), "");
     let app;
-    const out = (found.quit = {});
+    const out: any = (found.quit = {});
     try {
       const run = await launch(info);
       app = run.app;
@@ -226,7 +226,7 @@ test("a quit with unsaved file work: Cancel keeps everything running, Leave quit
 test("a SIGTERM with unsaved file work leaves the page without asking", { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.signal = {});
+  const out: any = (found.signal = {});
   try {
     const run = await launch(info);
     app = run.app;

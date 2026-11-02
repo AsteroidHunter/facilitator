@@ -15,20 +15,20 @@
 // not change, and a new copy that fails to open (it ends itself at once, quietly,
 // before it has any window) leaves the board running with a sentence that says how
 // to open the app. no process of the run is left afterwards
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { pathToFileURL } = require("node:url");
-const { after, before, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const hooked = require("./helpers/hooked.cjs");
-const { cli, record, envWith } = require("./helpers/board_cli.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
-const { PROJECT } = require("./helpers/isolation.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const { pathToFileURL }: typeof import("node:url") = require("node:url");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts");
+const { cli, record, envWith }: import("./helpers/board_cli.cts").Api = require("./helpers/board_cli.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
+const { PROJECT }: import("./helpers/isolation.cts").Api = require("./helpers/isolation.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 let info = null;
 let hidden = null;    // the fixture's environment, with every copy starting without a window
 let folder = null;
@@ -39,7 +39,7 @@ const hookModule = import(pathToFileURL(path.join(PROJECT, "measure", "hook.mjs"
 const sourceOf = info => path.join(info.board, "desktop", "electron");
 
 // the build of the fixture's own app source, as facilitator app install runs it
-function build(args) {
+function build(args?) {
   const env = { ...process.env };
   delete env.FACILITATOR_SIGN_IDENTITY;
   const got = spawnSync(process.execPath, [path.join(sourceOf(info), "scripts", "build.mjs"), ...args],
@@ -71,7 +71,7 @@ function appPid() {
 // one edit of the app's own source in the fixture's checkout, after the anchor,
 // then the file checked to parse: a copy that cannot parse would make electron put
 // its error box up
-function edit(rel, anchor, insert) {
+function edit(rel?, anchor?, insert?) {
   const file = path.join(sourceOf(info), rel);
   const text = fs.readFileSync(file, "utf8");
   assert.ok(text.split(anchor).length === 2, `the anchor is not once in ${rel}`);
@@ -83,7 +83,7 @@ const mark = name => edit("src/main.js", "  const log = createLog();\n", `  log(
 
 // the board and the phone port asked every 100 ms until stopped: each failure's time
 function watchBoard() {
-  const misses = [];
+  const misses: any[] = [];
   let on = true;
   const loop = (async () => {
     let asks = 0;
@@ -139,7 +139,7 @@ after(async () => {
 
 test("facilitator restart brings in a change to the app; the board answers all through it and keeps its pid until the restart",
   { timeout: 300000 }, async () => {
-    const out = (found.restart = {});
+    const out: any = (found.restart = {});
     const before = { app: appPid(), board: boardPid() };
     const since = h.logLines(info).length;
     // an agent listening through it all, answered only when the board restarts
@@ -185,7 +185,7 @@ test("facilitator restart brings in a change to the app; the board answers all t
   });
 
 test("with no change to the app, facilitator restart rebuilds nothing and relaunches nothing", { timeout: 120000 }, async () => {
-  const out = (found.unchanged = {});
+  const out: any = (found.unchanged = {});
   const before = { app: appPid(), board: boardPid() };
   const since = h.logLines(info).length;
   const stamp = fs.statSync(path.join(bundle, "Contents", "Info.plist")).mtimeMs;
@@ -206,7 +206,7 @@ test("with no change to the app, facilitator restart rebuilds nothing and relaun
 
 test("facilitator app restart: the board keeps its pid, a held /wait is answered after the swap, and the new copy starts closed",
   { timeout: 300000 }, async () => {
-    const out = (found.appRestart = {});
+    const out: any = (found.appRestart = {});
     const card = await h.api(info, "POST", "/create?owner=facilitator", "Swap card");
     const before = { app: appPid(), board: boardPid() };
     const agent = fetch(`${info.origin}/wait?owner=facilitator&timeout=120&agent=swap`).then(r => r.json());
@@ -244,7 +244,7 @@ test("facilitator app restart: the board keeps its pid, a held /wait is answered
 
 test("a new copy that fails to open leaves the board running, and the command says how to open the app",
   { timeout: 300000 }, async () => {
-    const out = (found.failed = {});
+    const out: any = (found.failed = {});
     const before = { app: appPid(), board: boardPid() };
     // a real copy built from a source that ends itself once its profile is set, before
     // it has a window or a guard: quietly, with no error box

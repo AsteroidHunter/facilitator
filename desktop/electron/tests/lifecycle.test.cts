@@ -3,18 +3,18 @@
 // with the app owning the board: a board already running is adopted, Quit stops it
 // whoever started it, and a crash of the app leaves it running. L9 and L10 are in
 // lifecycle-front.test.cjs (screen turn), L13 in lifecycle-l13.test.cjs
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const http = require("node:http");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { cli, record } = require("./helpers/board_cli.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const http: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { cli, record }: import("./helpers/board_cli.cts").Api = require("./helpers/board_cli.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("lifecycle"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -35,28 +35,28 @@ const guardPids = info => processes()
   .filter(p => p.args.includes("board_guard.py") && p.args.includes("--checkout " + info.board + " ")).map(p => p.pid);
 const bothFree = info => h.listenerPids(info.port).length === 0 && h.listenerPids(info.port + 1).length === 0;
 
-function serverLog(info) {
+function serverLog(info?) {
   const dir = info.env.FACILITATOR_LOG_DIR;
-  const lines = [];
+  const lines: any[] = [];
   for (const name of fs.readdirSync(dir).filter(n => n.startsWith("server-")).sort())
     for (const raw of fs.readFileSync(path.join(dir, name), "utf8").split("\n"))
       if (raw.trim()) { try { lines.push(JSON.parse(raw)); } catch (e) { /* half a line */ } }
   return lines;
 }
 
-async function quitApp(app) {
+async function quitApp(app?) {
   const proc = app.process();
   await h.within(app.evaluate(({ app: a }) => { a.quit(); }), 5000, "app.quit").catch(() => {});
   return exited(proc, 20000);
 }
 
-function exited(proc, timeoutMs) {
+function exited(proc?, timeoutMs?) {
   if (proc.exitCode !== null || proc.signalCode !== null)
     return Promise.resolve({ code: proc.exitCode, signal: proc.signalCode });
-  return h.orNull(new Promise(resolve => proc.once("exit", (code, signal) => resolve({ code, signal }))), timeoutMs);
+  return h.orNull(new Promise<any>(resolve => proc.once("exit", (code, signal) => resolve({ code, signal }))), timeoutMs);
 }
 
-async function launch(info) {
+async function launch(info?) {
   const began = Date.now();
   const app = await h.launchApp(info);
   const board = await h.boardPage(app, info.origin, 60000);
@@ -74,7 +74,7 @@ test("L1 and L3: the app owns a new server; Quit frees both ports and the server
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.L1_L3 = {});
+    const out: any = (found.L1_L3 = {});
     try {
       const run = await launch(info);
       app = run.app;
@@ -108,7 +108,7 @@ test("L1 and L3: the app owns a new server; Quit frees both ports and the server
 test("L6: SIGTERM to the app quits it the same way", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.L6 = {});
+  const out: any = (found.L6 = {});
   try {
     app = (await launch(info)).app;
     const appPid = app.process().pid;
@@ -136,7 +136,7 @@ test("L2 and L4: the app adopts a board already running, and Quit stops it", { t
   const info = makeFixture();
   let app;
   let serverPid = null;
-  const out = (found.L2_L4 = {});
+  const out: any = (found.L2_L4 = {});
   try {
     const started = await cli(info, "ensure").done;
     assert.equal(started.status, 0, started.err);
@@ -181,7 +181,7 @@ test("L5: SIGKILL to the app leaves the board running; the next launch adopts it
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.L5 = {});
+    const out: any = (found.L5 = {});
     try {
       app = (await launch(info)).app;
       const appPid = app.process().pid;
@@ -230,7 +230,7 @@ test("L5: SIGKILL to the app leaves the board running; the next launch adopts it
 
 // a cli verb run while the board's servers are counted every 100 ms, and a second
 // after: the most seen at one sample
-async function counted(info, verb) {
+async function counted(info?, verb?) {
   const run = cli(info, verb);
   let most = 0;
   let running = true;
@@ -250,7 +250,7 @@ test("L7: facilitator restart through the app brings the board back as its own; 
   { timeout: 240000 }, async () => {
     const info = makeFixture();
     let app;
-    const out = (found.L7 = {});
+    const out: any = (found.L7 = {});
     try {
       app = (await launch(info)).app;
 
@@ -309,10 +309,10 @@ test("L8: launched on the board's config, a foreign listener on the port moves t
     const info = makeFixture();
     let app;
     const foreign = http.createServer((req, res) => { res.writeHead(404); res.end("not a board"); });
-    const out = (found.L8_moved = {});
+    const out: any = (found.L8_moved = {});
     let moved = null;
     try {
-      await new Promise((resolve, reject) => { foreign.once("error", reject); foreign.listen(info.port, "127.0.0.1", resolve); });
+      await new Promise<void>((resolve, reject) => { foreign.once("error", reject); foreign.listen(info.port, "127.0.0.1", resolve); });
       const began = Date.now();
       app = await h.launchApp(info, { omit: ["FACILITATOR_APP_PORT"] });
       const line = await h.waitForLog(info, l => l.kind === "moved" && l.src === "guard", 30000);
@@ -346,7 +346,7 @@ test("L8: launched on the board's config, a foreign listener on the port moves t
       assert.deepEqual(out.quit.servers, []);
     } finally {
       await h.closeApp(app, info);
-      await new Promise(resolve => { foreign.closeAllConnections(); foreign.close(() => resolve()); setTimeout(resolve, 2000); });
+      await new Promise<void>(resolve => { foreign.closeAllConnections(); foreign.close(() => resolve()); setTimeout(resolve, 2000); });
       h.copyEvidence(info, "lifecycle-L8-moved");
       removeFixture(info);
     }
@@ -356,9 +356,9 @@ test("L8: a foreign listener on the port a run names is refused, untouched, and 
   const info = makeFixture();
   let app;
   const foreign = http.createServer((req, res) => { res.writeHead(404); res.end("not a board"); });
-  const out = (found.L8 = {});
+  const out: any = (found.L8 = {});
   try {
-    await new Promise((resolve, reject) => { foreign.once("error", reject); foreign.listen(info.port, "127.0.0.1", resolve); });
+    await new Promise<void>((resolve, reject) => { foreign.once("error", reject); foreign.listen(info.port, "127.0.0.1", resolve); });
     app = await h.launchApp(info);
     const view = await h.waitFor(() => h.statusView(app), v => v.state === "error" && !!v.text, 30000);
     Object.assign(out, { view, listener: h.listenerPids(info.port), me: process.pid,
@@ -370,7 +370,7 @@ test("L8: a foreign listener on the port a run names is refused, untouched, and 
     await h.capture(app, path.join(h.evidenceDir("lifecycle"), "L8-refused.png"), true);
   } finally {
     await h.closeApp(app, info);
-    await new Promise(resolve => { foreign.closeAllConnections(); foreign.close(() => resolve()); setTimeout(resolve, 2000); });
+    await new Promise<void>(resolve => { foreign.closeAllConnections(); foreign.close(() => resolve()); setTimeout(resolve, 2000); });
     h.copyEvidence(info, "lifecycle-L8");
     removeFixture(info);
   }
@@ -379,7 +379,7 @@ test("L8: a foreign listener on the port a run names is refused, untouched, and 
 test("L11: a killed guard is started once more and adopts the server still running", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.L11 = {});
+  const out: any = (found.L11 = {});
   try {
     app = (await launch(info)).app;
     const guardPid = await h.within(app.evaluate(() => globalThis.facilitatorTest.guardPid()), 5000);
@@ -412,7 +412,7 @@ test("L12: a board folder without data/.venv/bin/python3 shows S2's sentence and
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.L12 = {});
+    const out: any = (found.L12 = {});
     try {
       fs.unlinkSync(path.join(info.board, "data", ".venv"));
       app = await h.launchApp(info);
@@ -434,7 +434,7 @@ test("L14: an older cli's stop leaves the app saying so, with Start the board; f
   { timeout: 180000 }, async () => {
     const info = makeFixture();
     let app;
-    const out = (found.L14 = {});
+    const out: any = (found.L14 = {});
     try {
       const run = await launch(info);
       app = run.app;

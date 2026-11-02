@@ -4,16 +4,16 @@
 // keys-probe installed, each recorded as seen by the page and as acted on, or not.
 // driver keys prove the page's side only; the macOS menu and text-input path is the
 // owner's day
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
-const boardCards = require("./helpers/cards.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
+const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("keys"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -77,7 +77,7 @@ const EDIT_ALLOWED = new Set(["CommandOrControl+Z", "Shift+CommandOrControl+Z", 
 const MENU_OWN = ["Command+Q", "Command+W", "Command+H", "Command+M", "Command+R", "Command+Alt+H",
   "Control+Command+F", "Command+J"];
 
-function norm(acc) {
+function norm(acc?) {
   const parts = acc.split("+").map(p => ({ CommandOrControl: "Command", CmdOrCtrl: "Command", Cmd: "Command",
     Option: "Alt", Ctrl: "Control" }[p] || p));
   const key = parts.pop();
@@ -103,8 +103,8 @@ test("the running app's menu is exactly E8's, and takes no board key but the Edi
     found.menu = menu;
     const top = menu.items.map(m => m.label);
     assert.deepEqual(top, ["Facilitator", "Shell", "Edit", "View", "Window"]);
-    const rows = [];
-    const shownOnly = [];
+    const rows: any[] = [];
+    const shownOnly: any[] = [];
     for (const m of menu.items)
       for (const i of m.submenu || [])
         if (i.type !== "separator") {
@@ -145,7 +145,7 @@ test("the running app's menu is exactly E8's, and takes no board key but the Edi
 
 // whether keys-probe saw a keydown with this key (or code) and these modifiers, and
 // trusted, since the page was loaded
-async function sawKey(board, want) {
+async function sawKey(board?, want?) {
   const got = await h.probe(board, "keys-probe");
   const hit = (got.events || []).find(e => (e.key === want.key || e.code === want.code) &&
     !!e.meta === !!want.meta && !!e.ctrl === !!want.ctrl && !!e.alt === !!want.alt && !!e.shift === !!want.shift);
@@ -153,10 +153,10 @@ async function sawKey(board, want) {
              : { seen: false };
 }
 
-const pageValue = (board, fn, arg) => h.within(board.evaluate(fn, arg), 5000, "a page read");
-const boxOf = async (info, id) => (await h.api(info, "GET", "/state")).boxes.find(b => b.id === id);
+const pageValue = (board?, fn?, arg?) => h.within(board.evaluate(fn, arg), 5000, "a page read");
+const boxOf = async (info?, id?) => (await h.api(info, "GET", "/state")).boxes.find(b => b.id === id);
 
-async function pick(board, id) {
+async function pick(board?, id?) {
   await h.waitFor(() => board.evaluate(cardId => typeof els !== "undefined" && !!els[cardId], id), ok => ok, 15000);
   await board.evaluate(cardId => select(cardId), id);
   await h.waitFor(() => board.evaluate(cardId => !!document.querySelector("#box-" + cardId + ".sel"), id), ok => ok, 10000);
@@ -175,7 +175,7 @@ const caretIn = board => pageValue(board, () => {
 test("the board keys root 5.5 names reach the page and the board acts on them", { timeout: 240000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.delivered = {});
+  const out: any = (found.delivered = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);
@@ -295,7 +295,7 @@ test("the board keys root 5.5 names reach the page and the board acts on them", 
 test("Command-0 opens the board's home page and leaves the zoom alone", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.commandZero = {});
+  const out: any = (found.commandZero = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);
@@ -325,7 +325,7 @@ test("Command-0 opens the board's home page and leaves the zoom alone", { timeou
 test("Command-S saves the file open in the file navigator", { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.navigator = {});
+  const out: any = (found.navigator = {});
   const file = path.join(info.fixture, "lanes", "alpha", "alpha-internal", "notes.md");
   try {
     const began = Date.now();
@@ -374,7 +374,7 @@ const EARLY_KEYS = `(() => {
 })()`;
 
 // a driver key, and what the page made of it: seen, trusted, cancelled or not
-async function pressed(board, key) {
+async function pressed(board?, key?) {
   const before = await pageValue(board, () => window.__earlyKeys.length);
   await board.keyboard.press(key);
   await h.sleep(250);
@@ -387,7 +387,7 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
   { timeout: 300000 }, async () => {
     const info = makeFixture();
     let app;
-    const out = (found.newer = {});
+    const out: any = (found.newer = {});
     try {
       const began = Date.now();
       app = await h.launchApp(info);
@@ -423,7 +423,7 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       await board.evaluate(id => els[id].ta.focus(), plain.id);
       const doc = () => pageValue(board, id => ComposeFormat.fieldOf(els[id].ta).view.state.doc.toString(), plain.id);
       const head = () => pageValue(board, id => ComposeFormat.fieldOf(els[id].ta).view.state.selection.main.head, plain.id);
-      const walk = {};
+      const walk: Record<string, any> = {};
       await board.keyboard.type("words that go");
       walk.commandDelete = { ...(await pressed(board, "Meta+Backspace")), after: await doc() };
       assert.equal(walk.commandDelete.after, "", "Command-Delete left words before the caret");
@@ -460,7 +460,7 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       // 3. the app's Command+F (Find) and Command+J (the terminal) are left to the app
       // while the search panel and the folder picker are open (the links sheet has no
       // way in since v0.2.464)
-      const panels = {};
+      const panels: any = {};
       const both = async () => ({ commandF: await pressed(board, "Meta+f"), commandJ: await pressed(board, "Meta+j") });
       await board.locator("#searchbtn").click();
       await h.waitFor(() => pageValue(board, () => searchOpen), ok => ok, 5000);
@@ -543,14 +543,14 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
 test("an input method's Enter sends nothing and its Escape leaves Settings open", { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.ime = {});
+  const out: any = (found.ime = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);
     const board = await h.boardPage(app, info.origin, 60000);
     const problems = h.watchProblems(board);
     await h.usable(info, "launch", began, 60000);
-    const sends = [];
+    const sends: any[] = [];
     board.on("request", r => { if (r.method() === "POST" && new URL(r.url()).pathname === "/send") sends.push(r.url()); });
     const cdp = await board.context().newCDPSession(board);
     const made = await h.api(info, "POST", "/create?owner=facilitator", "Input method card");
@@ -615,7 +615,7 @@ test("in the page view, Down and Up walk the sections; Option-Shift-Right reache
   { timeout: 180000 }, async () => {
     const info = makeFixture();
     let app;
-    const out = (found.pageView = {});
+    const out: any = (found.pageView = {});
     try {
       const began = Date.now();
       app = await h.launchApp(info);

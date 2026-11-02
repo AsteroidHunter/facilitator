@@ -9,16 +9,16 @@
 // window that another app's window covers reads hidden: in a background run, with
 // someone using the Mac, a window off the screen must read hidden, and what a shown
 // one reads is recorded, not asserted
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const hooked = require("./helpers/hooked.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("visibility"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -30,7 +30,7 @@ test("minimized, hidden and closed read hidden; shown ones are recorded; a draft
   { timeout: 180000 }, async () => {
     const info = makeFixture();
     let launched = null;
-    const out = (found.states = {});
+    const out: any = (found.states = {});
     try {
       launched = await hooked.launch(info);
       await h.usable(info, "launch", launched.t0, 60000);
@@ -39,7 +39,7 @@ test("minimized, hidden and closed read hidden; shown ones are recorded; a draft
       assert.equal(out.shown.visibilityState, "visible");
 
       // off the screen must read hidden within 3 s; on it, what the page read is noted
-      const change = async (name, op, want) => {
+      const change = async (name?, op?, want?) => {
         const facts = await hooked.windowFacts(info, op);
         const got = await h.waitFor(seen, v => v.visibilityState === want, 3000, 25).catch(() => null);
         out[name] = { read: got ? got.visibilityState : "not " + want + " within 3 s",

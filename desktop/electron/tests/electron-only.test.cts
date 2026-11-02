@@ -2,17 +2,17 @@
 // screen), 4.18 (the hook's process list against electron's own) and 5.12 (a) to
 // (g). closing from full screen and quitting from it need native full screen, which a
 // background run never enters, so those two are skipped there
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const http = require("node:http");
-const path = require("node:path");
-const { pathToFileURL } = require("node:url");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const http: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const { pathToFileURL }: typeof import("node:url") = require("node:url");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("electron-only"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -39,7 +39,7 @@ const powersIn = page => h.within(page.evaluate(names => ({
 const windowCount = app => h.within(app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 5000);
 const bothFree = info => h.listenerPids(info.port).length === 0 && h.listenerPids(info.port + 1).length === 0;
 
-async function typeDraft(board, id, text) {
+async function typeDraft(board?, id?, text?) {
   await h.waitFor(() => board.evaluate(cardId => typeof els !== "undefined" && !!els[cardId], id), ok => ok, 15000);
   await board.evaluate(cardId => select(cardId), id);
   await h.waitFor(() => board.evaluate(cardId => !!document.querySelector("#box-" + cardId + ".sel") && !!els[cardId].ta, id),
@@ -54,7 +54,7 @@ test("4.15 and 5.12 (a) to (d), (g): no powers in the pages, prompts refused, th
   { timeout: 240000 }, async () => {
     const info = makeFixture();
     let app;
-    const out = (found.security = {});
+    const out: any = (found.security = {});
     try {
       const began = Date.now();
       app = await h.launchApp(info);
@@ -151,9 +151,9 @@ test("4.15: a message named like the status view's but sent as the board is igno
   const info = makeFixture();
   let app;
   const foreign = http.createServer((req, res) => { res.writeHead(404); res.end("not a board"); });
-  const out = (found.ipc = {});
+  const out: any = (found.ipc = {});
   try {
-    await new Promise((resolve, reject) => { foreign.once("error", reject); foreign.listen(info.port, "127.0.0.1", resolve); });
+    await new Promise<void>((resolve, reject) => { foreign.once("error", reject); foreign.listen(info.port, "127.0.0.1", resolve); });
     app = await h.launchApp(info);
     await h.waitFor(() => h.statusView(app), v => v.state === "error", 30000);
     let since = h.logLines(info).length;
@@ -177,7 +177,7 @@ test("4.15: a message named like the status view's but sent as the board is igno
     assert.equal(out.fromView, "starting");
   } finally {
     await h.closeApp(app, info);
-    await new Promise(resolve => { foreign.closeAllConnections(); foreign.close(() => resolve()); setTimeout(resolve, 2000); });
+    await new Promise<void>(resolve => { foreign.closeAllConnections(); foreign.close(() => resolve()); setTimeout(resolve, 2000); });
     h.copyEvidence(info, "electron-only-ipc");
     removeFixture(info);
   }
@@ -187,7 +187,7 @@ test("4.18: the hook's process list equals electron's own, without the guard or 
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.pids = {});
+    const out: any = (found.pids = {});
     try {
       const began = Date.now();
       app = await h.launchApp(info);
@@ -220,7 +220,7 @@ test("5.12 (e): a crashed board page shows its sentence, and Try again brings th
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.crash = {});
+    const out: any = (found.crash = {});
     try {
       const began = Date.now();
       app = await h.launchApp(info);
@@ -250,7 +250,7 @@ test("4.16: Close in full screen leaves it and hides; reopen returns to full scr
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.closeFromFullScreen = {});
+    const out: any = (found.closeFromFullScreen = {});
     const shots = h.evidenceDir("electron-only");
     try {
       const began = Date.now();
@@ -299,7 +299,7 @@ test("5.12 (f): a quit started in full screen frees both ports within STOP_WAIT 
   { timeout: 120000, skip: h.FULL_SCREEN_SKIP }, async () => {
     const info = makeFixture();
     let app;
-    const out = (found.quitFromFullScreen = {});
+    const out: any = (found.quitFromFullScreen = {});
     try {
       const began = Date.now();
       app = await h.launchApp(info);
@@ -310,7 +310,7 @@ test("5.12 (f): a quit started in full screen frees both ports within STOP_WAIT 
       const proc = app.process();
       const t = Date.now();
       const freed = h.waitFor(() => bothFree(info), ok => ok, STOP_WAIT_MS + 5000, 50).then(() => Date.now() - t);
-      const exited = new Promise(resolve => proc.once("exit", (code, signal) => resolve({ code, signal, ms: Date.now() - t })));
+      const exited = new Promise<any>(resolve => proc.once("exit", (code, signal) => resolve({ code, signal, ms: Date.now() - t })));
       await h.within(app.evaluate(({ app: a }) => { a.quit(); }), 5000, "app.quit").catch(() => {});
       out.freeMs = await freed;
       out.exit = await h.orNull(exited, 20000);

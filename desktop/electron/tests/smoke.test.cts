@@ -1,8 +1,8 @@
 // step 4.1: a launch with a fixture's environment and profile opens one window
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const { launchApp, closeApp, waitFor, ownerProfileWatch, copyEvidence } = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const { launchApp, closeApp, waitFor, ownerProfileWatch, copyEvidence }: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = ownerProfileWatch();
 after(() => owner.check());

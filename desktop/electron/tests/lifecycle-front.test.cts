@@ -3,16 +3,16 @@
 // reopen is the hook's open -g -a, the event a Dock click sends without making the
 // app the active one, and the test run's window shows without activating it, so
 // neither case takes the Mac's focus; each checks the app never became active
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("lifecycle-front"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -24,7 +24,7 @@ const guardPids = info => {
     .filter(m => m[2].includes("board_guard.py") && m[2].includes("--checkout " + info.board + " ")).map(m => Number(m[1]));
 };
 
-async function launch(info) {
+async function launch(info?) {
   const began = Date.now();
   const app = await h.launchApp(info);
   const board = await h.boardPage(app, info.origin, 60000);
@@ -35,7 +35,7 @@ async function launch(info) {
 test("L9: the window closed and the app opened again; the server untouched", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.L9 = {});
+  const out: any = (found.L9 = {});
   try {
     app = (await launch(info)).app;
     const server = h.listenerPids(info.port);
@@ -60,7 +60,7 @@ test("L10: a second launch hands over to the first window and exits within 2 s",
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.L10 = {});
+    const out: any = (found.L10 = {});
     try {
       app = (await launch(info)).app;
       const since = h.logLines(info).length;

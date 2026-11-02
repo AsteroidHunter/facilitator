@@ -1,25 +1,25 @@
 // step 4.5, its zoom and page view part (E7, E8): the View menu's own zoom items step
 // through chrome's list, whether the zoom outlives a relaunch (QE3), and View > Page
 // view and View > Board in a fixture launch
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
-const boardCards = require("./helpers/cards.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
+const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("zoom"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
 });
 
-const near = (a, b) => Math.abs(a - b) < 0.001;
+const near = (a?, b?) => Math.abs(a - b) < 0.001;
 
 // a View item's own click handler, as the menu calls it
-const click = (app, id) => h.within(app.evaluate(({ Menu }, itemId) => {
+const click = (app?, id?) => h.within(app.evaluate(({ Menu }, itemId) => {
   Menu.getApplicationMenu().getMenuItemById(itemId).click();
 }, id), 5000, "the " + id + " item");
 const zoomOf = app => h.within(app.evaluate(() => globalThis.facilitatorTest.boardWindow().webContents.getZoomFactor()),
@@ -29,7 +29,7 @@ test("Zoom In from 1 reaches 1.1 and then 1.25; Zoom Out and Actual Size step ba
   { timeout: 240000 }, async () => {
     const info = makeFixture();
     let app;
-    const out = (found.zoom = {});
+    const out: any = (found.zoom = {});
     try {
       let began = Date.now();
       app = await h.launchApp(info);
@@ -75,7 +75,7 @@ test("Zoom In from 1 reaches 1.1 and then 1.25; Zoom Out and Actual Size step ba
 test("View > Page view shows the page view, and View > Board brings the board back", { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.pageView = {});
+  const out: any = (found.pageView = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);
@@ -122,7 +122,7 @@ test("a pinch zooms a picture in the expanded magic box and an open picture, nev
   { timeout: 180000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.pinch = {});
+  const out: any = (found.pinch = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);
@@ -130,7 +130,7 @@ test("a pinch zooms a picture in the expanded magic box and an open picture, nev
     const problems = h.watchProblems(board);
     await h.usable(info, "launch", began, 60000);
     const cdp = await board.context().newCDPSession(board);
-    const pinch = (at, scale) => cdp.send("Input.synthesizePinchGesture",
+    const pinch = (at?, scale?) => cdp.send("Input.synthesizePinchGesture",
       { x: at.x, y: at.y, scaleFactor: scale, relativeSpeed: 600, gestureSourceType: "mouse" });
     const pageScale = () => board.evaluate(() => visualViewport.scale);
 

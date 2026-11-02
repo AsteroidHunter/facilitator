@@ -8,18 +8,18 @@
 // and its items work. the hook's launch (measure/hook.mjs) starts the app as Finder
 // would, with no driver attached; the cases that quit through the app's own api use
 // the driver
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const hooked = require("./helpers/hooked.cjs");
-const { cli, record, envWith } = require("./helpers/board_cli.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts");
+const { cli, record, envWith }: import("./helpers/board_cli.cts").Api = require("./helpers/board_cli.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("ownership"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -38,21 +38,21 @@ const serverPids = info => processes().filter(p => p.args.endsWith(" " + path.jo
 const pairFree = port => h.listenerPids(port).length === 0 && h.listenerPids(port + 1).length === 0;
 const get = (url, ms = 5000) => fetch(url, { signal: AbortSignal.timeout(ms) });
 
-function exited(proc, timeoutMs) {
+function exited(proc?, timeoutMs?) {
   if (proc.exitCode !== null || proc.signalCode !== null)
     return Promise.resolve({ code: proc.exitCode, signal: proc.signalCode });
-  return h.orNull(new Promise(resolve => proc.once("exit", (code, signal) => resolve({ code, signal }))), timeoutMs);
+  return h.orNull(new Promise<any>(resolve => proc.once("exit", (code, signal) => resolve({ code, signal }))), timeoutMs);
 }
 
 // the app's own Quit, and its exit; the process is taken first, since the driver
 // forgets it once the app has gone
-async function quitApp(app) {
+async function quitApp(app?) {
   const proc = app.process();
   await h.within(app.evaluate(({ app: a }) => { a.quit(); }), 5000, "app.quit").catch(() => {});
   return exited(proc, 20000);
 }
 
-async function driverLaunch(info, options) {
+async function driverLaunch(info?, options?) {
   const began = Date.now();
   const app = await h.launchApp(info, options);
   await h.boardPage(app, info.origin, 60000);
@@ -62,7 +62,7 @@ async function driverLaunch(info, options) {
 
 // after a hook-launched case: the app quit if it still runs, and whatever of this
 // fixture outlived it stopped, both ports free before the fixture goes
-async function settle(info, launched) {
+async function settle(info?, launched?) {
   const quit = await hooked.quit(info, launched);
   if (h.stopStrays(info).length)
     await h.waitFor(() => pairFree(info.port), ok => ok, STOP_WAIT_MS + 5000, 100).catch(() => null);
@@ -70,7 +70,7 @@ async function settle(info, launched) {
 }
 
 // an agent listening on a lane: its /wait held open until it is let go
-function listen(info, lane = "facilitator") {
+function listen(info?, lane = "facilitator") {
   const stop = new AbortController();
   const answered = fetch(`${info.origin}/wait?owner=${lane}&timeout=120&agent=ownership`, { signal: stop.signal })
     .then(r => r.status, e => e.name);
@@ -80,7 +80,7 @@ const listening = (info, lane = "facilitator") =>
   h.waitFor(() => h.api(info, "GET", "/state"), s => !!(s.listening && s.listening[lane]), 15000);
 
 // a free pair that is not this fixture's, inside its port range when it can be
-function otherPair(info) {
+function otherPair(info?) {
   for (let port = info.port + 10; port < info.port + 200; port += 2) {
     if (port === 8876 || port === 8877 || port === 8878) continue;
     if (pairFree(port)) return port;
@@ -92,7 +92,7 @@ test("a board started the old way is adopted, the cli reads the app's record, an
   async () => {
     const info = makeFixture();
     let launched = null;
-    const out = (found.adopted = {});
+    const out: any = (found.adopted = {});
     try {
       const started = await cli(info, "ensure").done;
       assert.equal(started.status, 0, started.err);
@@ -140,7 +140,7 @@ test("with the window closed the board, an agent's /wait and the phone port answ
   { timeout: 180000 }, async () => {
     const info = makeFixture();
     let launched = null;
-    const out = (found.closed = {});
+    const out: any = (found.closed = {});
     try {
       launched = await hooked.launch(info);
       await h.usable(info, "launch", launched.t0, 60000);
@@ -191,7 +191,7 @@ test("a start as macOS makes it at login shows no window, brings the board up, a
   { timeout: 180000 }, async () => {
     const info = makeFixture();
     let launched = null;
-    const out = (found.login = {});
+    const out: any = (found.login = {});
     try {
       const envFile = envWith(info, "env-login.json", { FACILITATOR_APP_AS_LOGIN: "1" });
       launched = await hooked.launch({ ...info, env_file: envFile });
@@ -229,7 +229,7 @@ test("a board of this folder's on another pair is adopted there and the config b
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.elsewhere = {});
+    const out: any = (found.elsewhere = {});
     try {
       const other = otherPair(info);
       const otherEnv = envWith(info, "env-other.json", { FACILITATOR_APP_PORT: String(other), FACILITATOR_TEST_PORT: String(other) });
@@ -286,7 +286,7 @@ test("Quit while an agent listens asks first: Cancel keeps all, Quit stops the b
     const info = makeFixture();
     let app;
     let agent = null;
-    const out = (found.quitQuestion = {});
+    const out: any = (found.quitQuestion = {});
     try {
       app = await driverLaunch(info);
       const server = h.listenerPids(info.port)[0];
@@ -348,7 +348,7 @@ test("a SIGTERM, or facilitator stop, while an agent listens asks nothing and st
     const info = makeFixture();
     let app;
     let agent = null;
-    const out = (found.noQuestion = {});
+    const out: any = (found.noQuestion = {});
     try {
       for (const how of ["SIGTERM", "facilitator stop"]) {
         app = await driverLaunch(info);
@@ -383,7 +383,7 @@ test("the menu bar item's menu follows the board, Open Facilitator shows the win
   { timeout: 180000 }, async () => {
     const info = makeFixture();
     let app;
-    const out = (found.tray = {});
+    const out: any = (found.tray = {});
     try {
       // its menu alone: a test run never puts an item on the Mac's menu bar
       app = await driverLaunch(info, { env: { FACILITATOR_APP_TRAY: "menu" } });

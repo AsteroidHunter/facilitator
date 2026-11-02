@@ -5,15 +5,15 @@
 // a script moving the board elsewhere, and a new window to a website, go outside; and
 // no log line names a host. spotify is blocked in the session first (E17, isolation
 // rule 8). no step picks Copy link: no run touches the Mac's clipboard
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("routing"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -27,7 +27,7 @@ const menuItems = board => h.within(board.evaluate(() => {
   const menu = document.querySelector(".app-link-menu");
   return menu ? [...menu.querySelectorAll("button")].map(b => b.textContent) : null;
 }), 5000, "the link menu");
-const pickItem = (board, label) => board.locator(".app-link-menu button", { hasText: label }).first().click();
+const pickItem = (board?, label?) => board.locator(".app-link-menu button", { hasText: label }).first().click();
 
 test("the routing cases of root 5.6 on today's board", { timeout: 240000 }, async () => {
   const info = makeFixture();
@@ -54,7 +54,7 @@ test("the routing cases of root 5.6 on today's board", { timeout: 240000 }, asyn
     await h.waitFor(() => board.evaluate(sel => !!document.querySelector(sel + ".sel .attachment-document a.attachment-name"), box),
                     ok => ok, 15000);
     const windows = await windowCount(app);
-    const out = (found.cases = {});
+    const out: any = (found.cases = {});
 
     // 1. a markdown link opens the board's own link menu, and nothing else happens
     let since = h.logLines(info).length;

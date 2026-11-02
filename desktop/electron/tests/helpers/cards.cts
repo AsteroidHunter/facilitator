@@ -2,17 +2,17 @@
 // the way an agent makes them (a message sent, claimed, acknowledged and answered),
 // and the typing that takes a reply to its second step, where the response is piped
 // out beside the card (app/index.html, pipeStep)
-const h = require("./app.cjs");
+const h: import("./app.cts").Api = require("./app.cts");
 
 // a message of n lines, long enough that its bubble folds to a preview
-function lines(what, n) {
+function lines(what?, n?) {
   return Array.from({ length: n }, (_, i) => `${what}, line ${i + 1}, long enough that the bubble folds.`).join("\n");
 }
 
 // a card in owner's lane whose message was claimed and answered with reply. a send
 // holds its card from agents for the board's typing hold (TYPING_HOLD, 7 s, in
 // app/server.py), so the claim waits past it
-async function answered(info, owner, title, message, reply) {
+async function answered(info?, owner?, title?, message?, reply?) {
   const made = await h.api(info, "POST", `/create?owner=${encodeURIComponent(owner)}`, title);
   await h.api(info, "POST", "/send?box=" + encodeURIComponent(made.id), message);
   const claim = await h.api(info, "GET", `/wait?owner=${encodeURIComponent(owner)}&timeout=20&agent=test`, undefined, 30000);
@@ -26,21 +26,21 @@ async function answered(info, owner, title, message, reply) {
 // a card with both message bubbles taller than their previews: on top the messages
 // its reply answered, at its foot one still waiting. its lane keeps that message
 // queued, so a card answered later is made in another lane
-async function bubbleCard(info, owner = "alpha") {
+async function bubbleCard(info?, owner = "alpha") {
   const id = await answered(info, owner, "Bubbles card", lines("An answered message", 14), "A short reply.");
   await h.api(info, "POST", "/send?box=" + encodeURIComponent(id), lines("A waiting message", 14));
   return id;
 }
 
 // a card with a long answer, for the response piped out beside a long reply
-async function longAnswerCard(info, owner = "facilitator") {
+async function longAnswerCard(info?, owner = "facilitator") {
   const paragraphs = Array.from({ length: 30 }, (_, i) =>
     `Paragraph ${i + 1} of a long answer, with enough words in it to wrap across the card more than once.`);
   return answered(info, owner, "Long answer card", "A question.", paragraphs.join("\n\n") + "\n");
 }
 
 // the card selected on the board, in its own lane, as a click on its ticket selects it
-async function pick(board, id) {
+async function pick(board?, id?) {
   await h.waitFor(() => board.evaluate(cardId => typeof lastState !== "undefined" && !!lastState &&
     lastState.boxes.some(b => b.id === cardId), id), ok => ok, 15000);
   await board.evaluate(cardId => {
@@ -55,7 +55,7 @@ async function pick(board, id) {
 // lines typed into the card's typing row (Shift+Enter between them; Enter would
 // send) until the row reaches its second step and the response is piped out, or
 // the lines run out. answers how many lines it took, or null
-async function typeUntilPiped(board, id, most = 90) {
+async function typeUntilPiped(board?, id?, most = 90) {
   await board.evaluate(cardId => els[cardId].ta.focus(), id);
   for (let i = 1; i <= most; i++) {
     await board.keyboard.type(`Reply line ${i}`);
@@ -70,8 +70,8 @@ async function typeUntilPiped(board, id, most = 90) {
 }
 
 // a small picture for a card's reply: width x height, a gradient, as PNG bytes
-function picture(width, height) {
-  const zlib = require("node:zlib");
+function picture(width?, height?) {
+  const zlib: typeof import("node:zlib") = require("node:zlib");
   const table = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -86,7 +86,7 @@ function picture(width, height) {
   };
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
-  const rows = [];
+  const rows: any[] = [];
   for (let y = 0; y < height; y++) {
     const row = Buffer.alloc(1 + width * 3);
     for (let x = 0; x < width; x++) row.set([x * 3 % 256, 120, y * 5 % 256], 1 + x * 3);
@@ -96,4 +96,5 @@ function picture(width, height) {
                         chunk("IDAT", zlib.deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
 }
 
-module.exports = { lines, answered, bubbleCard, longAnswerCard, pick, typeUntilPiped, picture };
+module.exports = { lines, answered, bubbleCard, longAnswerCard, pick, typeUntilPiped, picture } satisfies Api;
+export type Api = { lines: typeof lines; answered: typeof answered; bubbleCard: typeof bubbleCard; longAnswerCard: typeof longAnswerCard; pick: typeof pick; typeUntilPiped: typeof typeUntilPiped; picture: typeof picture };

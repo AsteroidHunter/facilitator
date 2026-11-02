@@ -4,15 +4,15 @@
 // (RUNBOOK.md:7-28); the answer shows in the window; the app quits through the Quit
 // item's own action and is launched again on the same fixture and profile, and the
 // card and its answer are still there
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("roundtrip"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -22,7 +22,7 @@ const TITLE = "Round trip card";
 const ASK = "Please answer this round trip message.";
 const ANSWER = "The round trip answer arrived.";
 
-async function launch(info) {
+async function launch(info?) {
   const began = Date.now();
   const app = await h.launchApp(info);
   const board = await h.boardPage(app, info.origin, 60000);
@@ -74,7 +74,7 @@ test("a card made, sent, answered by an agent, and still there after Quit and re
 
     // Quit through the Quit item's own action, then the same fixture and profile again
     const proc = app.process();
-    const exited = h.orNull(new Promise(resolve => proc.once("exit", (code, signal) => resolve({ code, signal }))), 20000);
+    const exited = h.orNull(new Promise<any>(resolve => proc.once("exit", (code, signal) => resolve({ code, signal }))), 20000);
     await h.within(app.evaluate(({ Menu }) => { Menu.sendActionToFirstResponder("terminate:"); }), 5000, "terminate:")
       .catch(() => {});
     found.quit = await exited;

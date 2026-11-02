@@ -10,28 +10,28 @@
 // only the terminal's own page reaches the shells, the keys a person presses reach
 // the terminal, and copy and paste go through xterm's own handlers (never the Mac's
 // clipboard)
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const hooked = require("./helpers/hooked.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("terminal"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
 });
 
 const shots = () => path.join(h.evidenceDir("terminal"), "shots");
-const terminal = (info, body, ms) => hooked.command(info, { do: "terminal", ...body }, ms);
+const terminal = (info?, body?, ms?) => hooked.command(info, { do: "terminal", ...body }, ms);
 // the app's own picture of a page (the terminal's, or the board's under it), noted
 // with how it went; a picture that cannot be made is noted, not fatal, and the
 // case's last step asserts how many were made
-async function snap(info, out, name, view) {
+async function snap(info?, out?, name?, view?) {
   const file = path.join(shots(), name + ".png");
   fs.mkdirSync(shots(), { recursive: true });
   try {
@@ -42,19 +42,19 @@ async function snap(info, out, name, view) {
   }
 }
 const state = info => terminal(info, { op: "state" });
-const lines = (info, id) => terminal(info, id === undefined ? { op: "lines" } : { op: "lines", id }).then(r => r.lines);
-const lane = (st, name) => (st.page && st.page.groups.find(g => g.lane === name)) || null;
-const activeTab = (st, name) => { const g = lane(st, name); return g ? g.tabs.find(t => t.active) || null : null; };
+const lines = (info?, id?) => terminal(info, id === undefined ? { op: "lines" } : { op: "lines", id }).then(r => r.lines);
+const lane = (st?, name?) => (st.page && st.page.groups.find(g => g.lane === name)) || null;
+const activeTab = (st?, name?) => { const g = lane(st, name); return g ? g.tabs.find(t => t.active) || null : null; };
 const lanesOf = info => path.join(info.fixture, "lanes");
 
 // what the shell printed once it ran the line, never the line typed
-async function run(info, text, marker, ms = 15000) {
+async function run(info?, text?, marker?, ms = 15000) {
   await terminal(info, { op: "type", text: text + "\r" });
   return h.waitFor(() => lines(info), ls => ls.some(l => l.trim() === marker), ms);
 }
 
 // processes by pid: the ones under a parent, and whether one still runs
-function children(pid) {
+function children(pid?) {
   const ps = spawnSync("/bin/ps", ["-A", "-o", "pid=,ppid=,comm="], { encoding: "utf8" }).stdout || "";
   return ps.split("\n").map(l => l.trim().split(/\s+/)).filter(r => Number(r[1]) === pid)
     .map(r => ({ pid: Number(r[0]), name: (r[2] || "").split("/").pop() }));
@@ -62,11 +62,11 @@ function children(pid) {
 
 // every process the app started that is not the board guard or the board's server:
 // the app itself, its helpers and the shells, and anything under the shells
-function appProcesses(appPid) {
+function appProcesses(appPid?) {
   const ps = spawnSync("/bin/ps", ["-A", "-ww", "-o", "pid=,ppid=,args="], { encoding: "utf8" }).stdout || "";
   const rows = ps.split("\n").map(l => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean)
     .map(m => ({ pid: Number(m[1]), ppid: Number(m[2]), args: m[3] }));
-  const out = [];
+  const out: any[] = [];
   const walk = pid => {
     for (const r of rows.filter(x => x.ppid === pid)) {
       if (r.args.includes("board_guard.py")) continue;
@@ -80,13 +80,13 @@ function appProcesses(appPid) {
   return out;
 }
 
-function listening(pids) {
+function listening(pids?) {
   if (!pids.length) return [];
   const got = spawnSync("/usr/sbin/lsof", ["-nP", "-a", "-p", pids.join(","), "-iTCP", "-sTCP:LISTEN"], { encoding: "utf8" });
   return (got.stdout || "").split("\n").slice(1).filter(Boolean);
 }
 
-function prepareHome(info) {
+function prepareHome(info?) {
   // the fixture's fake home is the shells' home: an empty .zshrc, so a first zsh
   // asks nothing
   fs.writeFileSync(path.join(info.env.HOME, ".zshrc"), "");
@@ -97,7 +97,7 @@ test("as Finder starts it: the terminal on the shown project, two tabs, a switch
     const info = makeFixture();
     prepareHome(info);
     let launched = null;
-    const out = (found.finder = {});
+    const out: any = (found.finder = {});
     try {
       launched = await hooked.launch(info);
       await h.usable(info, "launch", launched.t0, 60000);
@@ -221,7 +221,7 @@ test("a job running: closing its tab or quitting asks first; Cancel keeps it, Te
     const info = makeFixture();
     prepareHome(info);
     let launched = null;
-    const out = (found.jobs = {});
+    const out: any = (found.jobs = {});
     try {
       launched = await hooked.launch(info);
       await h.usable(info, "launch", launched.t0, 60000);
@@ -311,7 +311,7 @@ test("SIGTERM with a job running quits without asking, and the shells and their 
   const info = makeFixture();
   prepareHome(info);
   let launched = null;
-  const out = (found.signal = {});
+  const out: any = (found.signal = {});
   try {
     launched = await hooked.launch(info);
     await h.usable(info, "launch", launched.t0, 60000);
@@ -354,7 +354,7 @@ test("a project whose folder is on a server: its shell runs in this Mac's home f
     const info = makeFixture();
     prepareHome(info);
     let launched = null;
-    const out = (found.serverProject = {});
+    const out: any = (found.serverProject = {});
     try {
       launched = await hooked.launch(info);
       await h.usable(info, "launch", launched.t0, 60000);
@@ -412,7 +412,7 @@ test("with the driver: only the terminal's page reaches the shells, its keys rea
     const info = makeFixture();
     prepareHome(info);
     let app = null;
-    const out = (found.driver = {});
+    const out: any = (found.driver = {});
     try {
       app = await h.launchApp(info);
       const board = await h.boardPage(app, info.origin);
@@ -502,7 +502,7 @@ test("with the driver: only the terminal's page reaches the shells, its keys rea
       await page.keyboard.press("Enter");
       await printed("second-tab-22");
       out.pictures = {};
-      const picture = async (name, view) => {
+      const picture = async (name?, view?) => {
         const file = path.join(shots(), name + ".png");
         const got = await hooked.command(info, { do: "capture", path: file, view });
         out.pictures[name] = { attempts: got.attempts, bytes: fs.statSync(file).size };

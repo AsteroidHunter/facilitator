@@ -8,19 +8,19 @@
 // the rest use the driver: the pop-up's Share, the port from the board's own config,
 // a board whose files have not moved, or moved half way, a first launch the board
 // wants in full screen, and the onboarding with its two chords
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const zlib = require("node:zlib");
-const { spawnSync } = require("node:child_process");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const hooked = require("./helpers/hooked.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
-const boardCards = require("./helpers/cards.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const zlib: typeof import("node:zlib") = require("node:zlib");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
+const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("today"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -28,14 +28,14 @@ after(() => {
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 // a 48 x 32 picture for the magic box
-function png(width, height) {
+function png(width?, height?) {
   const table = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     return c >>> 0;
   });
   const crc = buf => { let c = 0xffffffff; for (const b of buf) c = table[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  const chunk = (type, data) => {
+  const chunk = (type?, data?) => {
     const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
     const body = Buffer.concat([Buffer.from(type), data]);
     const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body));
@@ -43,7 +43,7 @@ function png(width, height) {
   };
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
-  const rows = [];
+  const rows: any[] = [];
   for (let y = 0; y < height; y++) {
     const row = Buffer.alloc(1 + width * 3);
     for (let x = 0; x < width; x++) row.set([200, x * 5 % 256, y * 7 % 256], 1 + x * 3);
@@ -55,7 +55,7 @@ function png(width, height) {
 
 // the board's name for the day's nth chart picture on the fixture's profile, whose
 // name is Fixture (app/home-widgets.js, pictureName)
-function pictureName(day, n) {
+function pictureName(day?, n?) {
   const pad = v => String(v).padStart(2, "0");
   return `facilitator_${day.getFullYear()}${pad(day.getMonth() + 1)}${pad(day.getDate())}_Fixture` +
          (n > 1 ? `_${n}` : "") + ".png";
@@ -69,7 +69,7 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
   { timeout: 300000 }, async () => {
     const info = makeFixture();
     let launched = null;
-    const out = (found.finder = {});
+    const out: any = (found.finder = {});
     const shots = h.evidenceDir("today");
     const downloads = info.env.FACILITATOR_APP_DOWNLOAD_DIR;
     try {
@@ -162,7 +162,7 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
       // the magic box: a picture, a sealed page, and a website shown in its frame
       // on the board (the server asks the site first, over the network)
       const made = await h.api(info, "POST", "/create?owner=facilitator", "Magic box card");
-      const magic = async (kind, body, title) => {
+      const magic = async (kind?, body?, title?) => {
         const got = await fetch(info.origin + `/magic?box=${encodeURIComponent(made.id)}&kind=${kind}&title=${title}`,
                                 { method: "POST", body, signal: AbortSignal.timeout(30000) });
         return { status: got.status, body: await got.json().catch(() => null) };
@@ -173,7 +173,7 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
         return { on: !!box && box.classList.contains("on"), img: !!box && !!box.querySelector("img"),
                  frames: box ? [...box.querySelectorAll("iframe")].map(f => f.getAttribute("src") || "srcdoc") : [] };
       })()`);
-      const showBox = async (name, ready) => {
+      const showBox = async (name?, ready?) => {
         await h.waitFor(() => hooked.evaluate(info, `typeof els !== "undefined" && !!els[${id}]`), ok => ok === true, 15000);
         await hooked.evaluate(info, `select(${id}), true`);
         await h.waitFor(() => hooked.evaluate(info, `!!document.querySelector("#box-" + ${id} + ".sel")`),
@@ -262,7 +262,7 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
 test("Share in the chart's pop-up hands the picture to the app's share menu", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.chartShare = {});
+  const out: any = (found.chartShare = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);
@@ -313,7 +313,7 @@ test("Share in the chart's pop-up hands the picture to the app's share menu", { 
 test("Edit > Find's field: typing finds, Return and Shift+Return step, Escape closes", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.findField = {});
+  const out: any = (found.findField = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);
@@ -355,7 +355,7 @@ test("with no FACILITATOR_APP_PORT the app takes the board's port from data/run.
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.configPort = {});
+    const out: any = (found.configPort = {});
     try {
       const began = Date.now();
       app = await h.launchApp(info, { omit: ["FACILITATOR_APP_PORT"] });
@@ -377,7 +377,7 @@ test("a checkout whose files have not moved into data/ is told to run facilitato
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.unmoved = {});
+    const out: any = (found.unmoved = {});
     try {
       fs.renameSync(path.join(info.board, "data"), path.join(info.fixture, "data-aside"));
       fs.writeFileSync(path.join(info.board, "state.json"), "{}\n");
@@ -400,7 +400,7 @@ test("a board half moved into data/ stays down, and the server's own sentence is
   async () => {
     const info = makeFixture();
     let app;
-    const out = (found.halfMoved = {});
+    const out: any = (found.halfMoved = {});
     try {
       fs.writeFileSync(path.join(info.board, "state.json"), "{}\n");
       app = await h.launchApp(info);
@@ -433,7 +433,7 @@ test("app_fullscreen: a first launch is to open in full screen, a later one keep
   async () => {
     const info = makeFixture();
     let launched = null;
-    const out = (found.firstFullScreen = {});
+    const out: any = (found.firstFullScreen = {});
     try {
       const config = path.join(info.board, "data", "run.config.json");
       fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config, "utf8")), app_fullscreen: true }, null, 2));
@@ -469,7 +469,7 @@ test("a board with no profile opens on its onboarding, which keeps its two chord
   { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.onboarding = {});
+  const out: any = (found.onboarding = {});
   try {
     fs.unlinkSync(path.join(info.board, "data", "profile.json"));
     const began = Date.now();
@@ -541,7 +541,7 @@ test("a board with no profile opens on its onboarding, which keeps its two chord
 test("a card's unsent words come back after Quit, a reload, and a force quit", { timeout: 300000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.drafts = {});
+  const out: any = (found.drafts = {});
   const FIRST = "A draft kept across quitting";
   const MORE = " and words typed before a force quit";
   try {

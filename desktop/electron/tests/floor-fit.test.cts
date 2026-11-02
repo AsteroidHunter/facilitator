@@ -3,15 +3,15 @@
 // can be reached here (root 5.3 (a) to (d)); full screen entered and left through the
 // engine's api (root 5.4). the full-screen case is skipped in a background run, which
 // never enters native full screen
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("floor-fit"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -22,7 +22,7 @@ const WIDE_FLOOR = 0.8, MODE_HYST = 0.04, PORTRAIT_ASPECT = 1.2, PORTRAIT_FLOOR 
 
 // fit-probe read until the page has the given content size and two readings in a
 // row agree, so the page's own fit after a resize has finished
-async function settledFit(board, size, timeoutMs = 10000) {
+async function settledFit(board?, size?, timeoutMs = 10000) {
   let last = null;
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -38,7 +38,7 @@ async function settledFit(board, size, timeoutMs = 10000) {
 test("the floor the engine sets, and floor and fit at the floor and at the largest window", { timeout: 240000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.floorAndFit = {});
+  const out: any = (found.floorAndFit = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);
@@ -134,7 +134,7 @@ test("full screen through the engine's api refits the page both ways", { timeout
   async () => {
   const info = makeFixture();
   let app;
-  const out = (found.fullScreen = {});
+  const out: any = (found.fullScreen = {});
   const shots = h.evidenceDir("floor-fit");
   try {
     const began = Date.now();
@@ -157,7 +157,7 @@ test("full screen through the engine's api refits the page both ways", { timeout
       const facts = await h.windowFacts(app);
       assert.equal(facts.fullScreen, enter);
       const fit = await settledFit(board, facts.content);
-      const step = { line, content: facts.content, fit };
+      const step: any = { line, content: facts.content, fit };
       out[enter ? "entered" : "left"] = step;
       assert.ok(Math.abs(fit.innerHeight - facts.content[1]) <= 1, "innerHeight is not the final content height");
       if (fit.respMode === "wide") {

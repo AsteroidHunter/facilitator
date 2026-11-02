@@ -6,15 +6,15 @@
 // the stand-in must have been handed the marker by the board's own code. the
 // permission the real write would need, clipboard-sanitized-write for the board's
 // origin only, is the unit tests' (tests/unit/app-rules.test.cjs)
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("clipboard"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
@@ -73,7 +73,7 @@ test("the copy button hands the block's words to the page's clipboard call", { t
 test("with formatting on, a paste holding HTML lands in the row as Markdown", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
-  const out = (found.pasteMarkdown = {});
+  const out: any = (found.pasteMarkdown = {});
   try {
     const began = Date.now();
     app = await h.launchApp(info);

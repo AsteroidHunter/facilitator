@@ -2,21 +2,21 @@
 // sheet), the floor on screen (6.4; the quick note's corner of the first build is
 // gone, the board keeps that feature switched off), and real full screen with the
 // app's own captures (6.3), which a background run skips: it never enters full screen
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { after, test } = require("node:test");
-const h = require("./helpers/app.cjs");
-const { makeFixture, removeFixture } = require("./helpers/fixture.cjs");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { after, test }: typeof import("node:test") = require("node:test");
+const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
+const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
 const owner = h.ownerProfileWatch();
-const found = {};
+const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("onscreen"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   owner.check();
 });
 
-async function settledFit(board, size, timeoutMs = 10000) {
+async function settledFit(board?, size?, timeoutMs = 10000) {
   let last = null;
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -49,7 +49,7 @@ test("the status view says Starting the board before the board is up", { timeout
 test("6.4: at the floor the board shows as 5.3 read it", { timeout: 180000 }, async () => {
     const info = makeFixture();
     let app;
-    const out = (found.floorAndCorner = {});
+    const out: any = (found.floorAndCorner = {});
     const shots = h.evidenceDir("onscreen");
     try {
       const began = Date.now();
@@ -86,7 +86,7 @@ test("6.3: real full screen, captured right after the call, when it settles, and
   { timeout: 180000, skip: h.FULL_SCREEN_SKIP }, async () => {
     const info = makeFixture();
     let app;
-    const out = (found.fullScreen = {});
+    const out: any = (found.fullScreen = {});
     const shots = h.evidenceDir("onscreen");
     try {
       const began = Date.now();

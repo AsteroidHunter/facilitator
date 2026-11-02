@@ -1,8 +1,8 @@
 // shapes the app's build scripts and its engine hook share (scripts/*.mjs,
 // measure/hook.mjs), and the parts of the test helpers they load with createRequire
-// (tests/helpers/isolation.cjs, fixture.cjs). global, types only
+// (tests/helpers/isolation.cts, fixture.cts). global, types only
 
-// tests/helpers/isolation.cjs
+// tests/helpers/isolation.cts
 interface IsolationHelpers {
   checkLaunch(options: { env: Record<string, string | undefined>; executable: string; allowNoProfile?: boolean }): string;
   ownerProfileExists(): boolean;
@@ -13,7 +13,7 @@ interface IsolationHelpers {
   within(child: string, parent: string): boolean;
 }
 
-// a fixture board as tests/helpers/fixture.cjs makes it
+// a fixture board as tests/helpers/fixture.cts makes it
 interface FixtureInfo {
   fixture: string;
   board: string;
@@ -23,7 +23,7 @@ interface FixtureInfo {
   env: Record<string, string>;
   origin: string;
 }
-// tests/helpers/fixture.cjs
+// tests/helpers/fixture.cts
 interface FixtureHelpers {
   makeFixture(options?: { judging?: boolean; port?: number; appSource?: boolean }): FixtureInfo;
   removeFixture(info: FixtureInfo): unknown;
