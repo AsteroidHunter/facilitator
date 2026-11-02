@@ -9,8 +9,8 @@
 //             always did, and once the line is let through it is up within
 //             the 30 s retry and the timed readings stop
 //   files     the board serves board-line.js and its worker as scripts
-//   lock      on a board with its lock on, a window opened the way the board
-//             opens one (a launch code) has its line through the worker, which
+//   lock      on a board with its lock on, a window holding the cookie the
+//             app's helper makes has its line through the worker, which
 //             carries the window's cookie, and a second window shares it
 //
 // This file never starts a browser. It runs only against a Chrome that is
@@ -27,7 +27,6 @@ const { execFileSync }: typeof import("node:child_process") = require("node:chil
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
-const { windowOpens }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ENDPOINT = (process.env.FACILITATOR_CDP_ENDPOINT || "").replace(/\/$/, "");
 const skip = ENDPOINT ? false : "set FACILITATOR_CDP_ENDPOINT to a running Chrome's debugging address";
@@ -225,12 +224,13 @@ test("a page whose line is refused reads every 1.2 s as before, and stops once t
 
 test("under the board's lock the worker's line carries the window's cookie", { skip }, async () => {
   locked = await startBoard({ lock: true });
-  // the board opens its window with a launch code only Chrome is given: here
-  // the stand-in open is given it, and this browser opens what it was given
-  const r = await fetch(locked.origin + "/window/open", { method: "POST", headers: locked.keyed() });
-  assert.equal(r.status, 200);
-  const app = windowOpens(locked.windowDir).at(-1)!.find(arg => arg.startsWith("--app="))!;
-  const first = await browser.tab(app.slice("--app=".length));
+  // the window's cookie, made as the app's helper makes it, set in this browser
+  // as the app sets it in its own window
+  const cookie = await locked.windowCookie();
+  const at = cookie.indexOf("=");
+  await browser.send("Storage.setCookies", { cookies: [{ name: cookie.slice(0, at), value: cookie.slice(at + 1),
+    domain: "127.0.0.1", path: "/", httpOnly: true, sameSite: "Strict" }] });
+  const first = await browser.tab(locked.origin + "/");
   await first.until(() => typeof deskLine !== "undefined" && !!deskLine && deskLine.up && !!lastState, "the line on the locked board");
   assert.equal(await first.eval(() => location.pathname + location.search), "/");
   const second = await browser.tab(locked.origin + "/", { shown: false });

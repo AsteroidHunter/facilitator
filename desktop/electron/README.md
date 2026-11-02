@@ -73,7 +73,7 @@ are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts
 ## Owning the board
 
 - Opening the app brings the board up: the guard starts it, or adopts the one already
-  running from this folder (`facilitator run` and Chrome, a Terminal start, or an
+  running from this folder (`facilitator run`, a Terminal start, or an
   earlier launch that crashed) as it is, with no restart, no claim dropped and no
   message sent twice. When the board's pair is held by another program or another
   folder's board, the board moves to the next free pair and `run.config.json` says

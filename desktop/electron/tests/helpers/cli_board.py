@@ -3,9 +3,8 @@ stop someone asks for.
 
 `ensure` starts the board as `facilitator run` does (app/tests/cli-launch.test.cts)
 and prints the new server's pid; `restart` runs `facilitator restart` and `stop` runs
-`facilitator stop`, each with Chrome stubbed out (app/tests/cli-restart.test.cts), so
-neither reads nor closes a window of anyone's, and with the Facilitator app's opening
-stubbed too (the fixture also writes it to its open log). `restart-old` and
+`facilitator stop`, each with the Facilitator app's opening stubbed (the fixture
+also writes it to its open log). `restart-old` and
 `stop-old` are the same commands as an older CLI runs them, one that knows no app:
 the record of a running app is never read. `status` prints the status line.
 `restart-swap` and `app-restart` are facilitator restart and facilitator app
@@ -78,8 +77,6 @@ def main(verb, env_file):
                                  capture_output=True, text=True, check=False)
             opened[-1]["hook"] = (got.stdout or got.stderr).strip()[-300:]
         cli.open_desktop_app = launch
-        cli.chrome_tabs = lambda: None
-        cli.open_app = lambda cfg, dry: opened.append(dry)
         code = None
         try:
             if verb == "restart-swap":
@@ -93,13 +90,9 @@ def main(verb, env_file):
         cli.desktop_app = lambda: {"installed": False, "running": False, "bundle": None, "app_pid": None,
                                    "guard_pid": None}
     if verb in ("restart", "restart-old"):
-        cli.chrome_tabs = lambda: None
-        cli.open_app = lambda cfg, dry: opened.append(dry)
         cli.cmd_restart(["restart"])
         return {"opened": opened}
     if verb in ("stop", "stop-old"):
-        cli.chrome_windows = lambda: None
-        cli.close_board_windows = lambda cfg, port: []
         cli.cmd_stop(["stop"])
         return {"stopped": True}
     if verb == "status":

@@ -11,7 +11,7 @@ const fs: typeof import("node:fs/promises") = require('node:fs/promises');
 const os: typeof import("node:os") = require('node:os');
 const path: typeof import("node:path") = require('node:path');
 const { promisify }: typeof import("node:util") = require('node:util');
-const { copyBridgeFiles, dataOf, freePortPair, stubWindow, windowOpens }: import("./fixture-auth.cts").Api = require('./fixture-auth.cts');
+const { copyBridgeFiles, dataOf, freePortPair, windowLetIn, windowPass }: import("./fixture-auth.cts").Api = require('./fixture-auth.cts');
 
 const exec = promisify(execFile);
 // what a ready inspect answers on the Mac: the lane, its port and runbook, and
@@ -45,13 +45,11 @@ async function fixture(laneDirs?: (folders: OnboardingSkillFolders) => Onboardin
   // these cases are about the helper, not the typing hold (typing-hold.test.cjs),
   // so a message sent here is free to go out at once
   assert.match(source, /TYPING_HOLD = 3\.5/);
-  // the board's window goes to stand-ins in window/, never to the real Chrome
-  const windowDir = path.join(outer, 'window');
-  await fs.writeFile(path.join(app, 'server.py'), stubWindow(source
+  await fs.writeFile(path.join(app, 'server.py'), source
     .replace('PORT = 8877', "PORT = int(os.environ['FACILITATOR_TEST_PORT'])")
     .replace('TYPING_HOLD = 3.5', 'TYPING_HOLD = 0.0')
     .replace('TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"',
-      `TAILSCALE_APP = ${JSON.stringify(path.join(outer, 'no-real-tailscale'))}`), windowDir));
+      `TAILSCALE_APP = ${JSON.stringify(path.join(outer, 'no-real-tailscale'))}`));
   copyBridgeFiles(app);
   await fs.cp(path.join(ROOT, '..', '.agents'), path.join(clone, '.agents'), { recursive: true });
   await fs.copyFile(path.join(ROOT, 'RUNBOOK.md'), path.join(app, 'RUNBOOK.md'));
@@ -105,7 +103,7 @@ async function fixture(laneDirs?: (folders: OnboardingSkillFolders) => Onboardin
     await fs.rm(curl);
   }
   return {
-    outer, app, home, project, second, port, origin, helper, env, curl, keyed, lock, windowDir,
+    outer, app, home, project, second, port, origin, helper, env, curl, keyed, lock,
     // a GET on the board's own port with its key, as an agent's curl -K makes it
     async get<T = any>(route: string): Promise<T> { return (await fetch(origin + route, { headers: keyed() })).json(); },
     async run(cwd: string, ...args: string[]) {
@@ -154,21 +152,13 @@ function raw(f: Awaited<ReturnType<typeof fixture>>, method: string, route: stri
   });
 }
 
-// a request from the board's own window, as Chrome sends a script's: on a
-// locked board with the window's cookie, got the way the window gets it: the
-// board opens its window, and the address it gave the stand-in open is opened
+// a request from the board's own window, as its page sends a script's: on a
+// locked board with the window's cookie, got the way the app's window gets it,
+// its hash written into data/window-keys.json
 async function fromThePage(f: Awaited<ReturnType<typeof fixture>>, method: string, route: string, body?: string) {
   const headers: Record<string, string> = { Origin: f.origin, 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors',
     'Sec-Fetch-Dest': 'empty' };
-  if (f.lock) {
-    assert.equal((await raw(f, 'POST', '/window/open', f.keyed())).status, 200);
-    const app = windowOpens(f.windowDir).at(-1)!.find(arg => arg.startsWith('--app='))!;
-    const code = new URL(app.slice('--app='.length)).searchParams.get('launch');
-    const opened = await raw(f, 'GET', `/?launch=${code}`,
-      { 'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' });
-    assert.equal(opened.status, 303, opened.text);
-    headers.Cookie = opened.headers['set-cookie']![0].split(';')[0];
-  }
+  if (f.lock) headers.Cookie = await windowLetIn(f.port, windowPass(dataOf(f.app), f.port));
   const r = await raw(f, method, route, headers, body);
   return { status: r.status, body: JSON.parse(r.text) };
 }

@@ -4,23 +4,21 @@
 // the app on the guard's pipe alone; the app sets it as the window's cookie.
 // The board reads that file again when a window cookie it does not hold
 // arrives, at most once per miss window, so a pass made after the board
-// started opens it. A made-up cookie does not. Both writers of the file keep
-// its format and mode and never write over each other's entries, a relaunch
-// after a pass makes no launch code, and no route answers with a pass or makes
-// one. One locked fixture board on a free pair of ports, plus a copy of the
-// command beside it; the suite never touches 8877, starts no browser and opens
-// no window (the board's open and osascript are stand-ins). Every card and
-// message is invented.
+// started opens it. A made-up cookie does not. The command, the file's one
+// writer, keeps its format and mode and never writes over an entry it does not
+// let go, and no route answers with a pass or makes one. One locked fixture
+// board on a free pair of ports, plus a copy of the command beside it; the
+// suite never touches 8877, starts no browser and opens no window. Every card
+// and message is invented.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { execFile }: typeof import("node:child_process") = require("node:child_process");
 const { createHash, randomBytes }: typeof import("node:crypto") = require("node:crypto");
 const { request }: typeof import("node:http") = require("node:http");
-const { copyFile, readFile, readdir, rm, stat, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { copyFile, readFile, readdir, stat, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const path: typeof import("node:path") = require("node:path");
 const { promisify }: typeof import("node:util") = require("node:util");
 const { ROOT, startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
-const { windowSends }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const WINDOW = 3;   // seconds of the miss window in this copy, long enough to show a pass waiting inside it
@@ -92,7 +90,7 @@ async function command(lines: string[]) {
 const makePass = async (drop?: string): Promise<string> =>
   command([`print(json.dumps(cli.new_window_pass(${drop ? JSON.stringify(drop) : "None"})))`]);
 
-// the file as both writers write it: {"keys": [{"hash", "made"}, ...]}, indent 1, a final newline
+// the file as the command writes it: {"keys": [{"hash", "made"}, ...]}, indent 1, a final newline
 const FILE_SHAPE = /^\{\n "keys": \[\n(?: {2}\{\n {3}"hash": "[0-9a-f]{64}",\n {3}"made": \d+\n {2}\},\n)* {2}\{\n {3}"hash": "[0-9a-f]{64}",\n {3}"made": \d+\n {2}\}\n \]\n\}\n$/;
 
 test("a pass made after the board started opens it, and a made-up cookie or a pass under another port's name does not", async () => {
@@ -108,9 +106,6 @@ test("a pass made after the board started opens it, and a made-up cookie or a pa
   const box = (JSON.parse((await raw("GET", "/state", { headers: key() })).text) as { boxes: { id: string; pendingBy: ("agent" | null)[] }[] })
     .boxes.find(b => b.id === "1.1")!;
   assert.equal(box.pendingBy.at(-1), null, "what the app's window sent was not stored as the person's");
-  // the pass alone opens no window and sends no tab on
-  for (const route of ["/window/open", "/window/relaunch", "/window/launch"])
-    assert.equal((await raw("POST", route, { headers: { ...page(), ...cookie(pass) } })).status, 401, route);
   // past the miss window, so the board may read the file for each of these
   await sleep(WINDOW * 1000 + 300);
   const madeUp = randomBytes(32).toString("base64url");
@@ -155,10 +150,10 @@ test("the file is read again at most once per miss window, never without a windo
   assert.match(source, /^WINDOW_KEYS_REREAD = 1\.0 /m, "the miss window is one second on a real board");
 });
 
-test("whoever writes the file, its format and mode stay; a pass lets go the oldest past 16 and the cookie it replaces", async () => {
-  const chrome = (await board.windowCookie()).split("=")[1]!;
-  const chromeHash = digest(chrome);
-  assert.match(await readFile(keysFile(), "utf8"), FILE_SHAPE, "the board's own write changed the file's shape");
+test("the command keeps the file's format and mode; a pass keeps what was there, lets go the oldest past 16 and the cookie it replaces", async () => {
+  // a window let in before, its hash already in the file
+  const earlier = (await board.windowCookie()).split("=")[1]!;
+  const earlierHash = digest(earlier);
   const pass = await makePass();
   const text = await readFile(keysFile(), "utf8");
   assert.match(text, FILE_SHAPE, "the command's write is not the board's shape");
@@ -166,11 +161,8 @@ test("whoever writes the file, its format and mode stay; a pass lets go the olde
   assert.equal((await stat(keysFile())).mode & 0o777, 0o600);
   assert.equal((await stat(board.data)).mode & 0o777, 0o700);
   const kept = await keptHashes();
-  assert.ok(kept.includes(chromeHash), "the command's write lost the window the board let in");
+  assert.ok(kept.includes(earlierHash), "the command's write lost a window let in before");
   assert.equal(kept.at(-1), digest(pass));
-  // the board's next write, a launch code spent, keeps the pass the command added
-  const second = (await board.windowCookie()).split("=")[1]!;
-  assert.ok((await keptHashes()).includes(digest(pass)), "the board's write lost the app's pass");
   await sleep(WINDOW * 1000 + 300);
   assert.equal((await raw("GET", "/state", { headers: { ...page(), ...cookie(pass) } })).status, 200);
   // a pass that names the app's old cookie lets it go
@@ -183,28 +175,17 @@ test("whoever writes the file, its format and mode stay; a pass lets go the olde
   for (let i = 0; i < 16; i++) made.push(await makePass());
   const full = await keptHashes();
   assert.deepEqual(full, made.map(digest));
-  for (const gone of [chromeHash, digest(second), digest(next)]) assert.equal(full.includes(gone), false);
+  for (const gone of [earlierHash, digest(next)]) assert.equal(full.includes(gone), false);
   assert.match(await readFile(keysFile(), "utf8"), FILE_SHAPE);
   assert.equal((await stat(keysFile())).mode & 0o777, 0o600);
   // a hash the file no longer holds is refused from the board's next read of it
   await sleep(WINDOW * 1000 + 300);
   assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: `${cookieName()}=${randomBytes(32).toString("base64url")}` } })).status, 401);
-  assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: `${cookieName()}=${chrome}` } })).status, 401,
+  assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: `${cookieName()}=${earlier}` } })).status, 401,
                "a window cookie let go of still opened the board after it read the file");
   assert.equal((await raw("GET", "/state", { headers: { ...page(), ...cookie(made.at(-1)!) } })).status, 200);
   const sources = await Promise.all(["server.py", "facilitator"].map(name => readFile(path.join(ROOT, name), "utf8")));
   for (const source of sources) assert.match(source, /^WINDOW_KEYS_KEPT = 16 /m);
-});
-
-test("a relaunch after the app's pass makes no launch code, even on a board that started with none kept", async () => {
-  await board.restart(async () => { await rm(keysFile(), { force: true }); });
-  await makePass();
-  const before = windowSends(board.windowDir).length;
-  const r = await raw("POST", "/window/relaunch", { headers: key(), body: JSON.stringify({ tabs: [[9, 1, `${board.origin}/`]] }) });
-  assert.equal(r.status, 200, r.text);
-  const sends = windowSends(board.windowDir).slice(before);
-  assert.equal(sends.length, 1);
-  assert.equal(sends[0]![3], `${board.origin}/`, "a tab was sent a launch code after the app's pass was kept");
 });
 
 test("no route answers with a pass or makes one: the command makes it, for the board guard alone", async () => {
@@ -223,9 +204,9 @@ test("no route answers with a pass or makes one: the command makes it, for the b
   }
   const logged = (await Promise.all((await readdir(board.logs)).map(n => readFile(path.join(board.logs, n), "utf8")))).join("");
   assert.equal(logged.includes(pass), false, "the pass was written to the board's log");
-  // the board's routes are the three it had, and it makes a window cookie only where a launch code is spent
-  assert.match(source, /^WINDOW_ROUTES = frozenset\(\{"\/window\/open", "\/window\/relaunch", "\/window\/launch"\}\)$/m);
-  assert.equal([...source.matchAll(/_new_window_key\b/g)].length, 2, "a window cookie is made somewhere new");
+  // the board makes no window cookie and never writes the file: it names it once, and reads it in one place
+  assert.equal([...source.matchAll(/WINDOW_KEYS_PATH\b/g)].length, 2, "the board writes the window cookies' file somewhere");
+  assert.match(source, /raw = json\.loads\(WINDOW_KEYS_PATH\.read_text\(\)\)/);
   // the command defines the pass and never calls it; the guard calls it in one place
   const cli = await readFile(path.join(ROOT, "facilitator"), "utf8");
   assert.equal([...cli.matchAll(/new_window_pass\(/g)].length, 1, "the command makes a pass itself");

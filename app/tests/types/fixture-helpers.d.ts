@@ -13,10 +13,6 @@ type FixtureAuthNetServer = import("node:net").Server;
 interface FixtureAuthBoundServer extends FixtureAuthNetServer {
   address(): import("node:net").AddressInfo;
 }
-// one line of the stand-in osascript's sent.jsonl (windowSends): the tab, its place,
-// the page it must still show and the address it is sent to, each as the script's
-// first lines set them, or null where the script set none
-type FixtureAuthWindowSend = [wanted: string | null, place: string | null, expected: string | null, goal: string | null];
 
 // ---- the board's seed.json, as board-fixture.cts and board-sandbox.cts write it ----
 
@@ -66,7 +62,6 @@ interface BoardFixtureResponse {
 interface BoardFixture extends BoardFixtureFolders {
   origin: string;
   port: number;
-  windowDir: string;
   child: import("node:child_process").ChildProcess | null;
   key(): string;
   keyed(): Record<string, string>;
@@ -86,8 +81,8 @@ interface BoardSandboxOptions {
   seed?: FixtureBoardSeed;
 }
 // a whole board's sandbox (sandbox): the folder (also the board's clone), its code
-// and data, the fake tailscale's bin and state folders, the stand-ins' window
-// folder, the log folder, and every server a test started in it
+// and data, the fake tailscale's bin and state folders, the log folder, and every
+// server a test started in it
 interface BoardSandbox {
   outer: string;
   clone: string;
@@ -95,7 +90,6 @@ interface BoardSandbox {
   data: string;
   bin: string;
   fake: string;
-  windowDir: string;
   logs: string;
   children: import("node:child_process").ChildProcess[];
 }

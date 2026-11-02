@@ -1,6 +1,6 @@
 // What `facilitator restart` is allowed to touch, and in what order.
 //
-// The command stops one process and, at most, opens one window, so nearly
+// The command stops one process and, at most, opens the app, so nearly
 // every test here is about what it does NOT do: it does not signal a browser's
 // connection, a second listener, a foreign script that merely carries this
 // folder's server.py as one of its arguments, or a pid whose identity changed
@@ -12,8 +12,8 @@
 // Most tests drive the CLI's own functions against a deterministic model of a
 // process table, a listing and a clock. Two read the real kernel identity of
 // this test's own python process, which is a read and nothing else. The last
-// is the real thing on an ephemeral port in a nested temporary folder, with
-// the browser stubbed; it cleans up only what it started.
+// is the real thing on an ephemeral port in a nested temporary folder; it
+// cleans up only what it started.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { execFile }: typeof import("node:child_process") = require("node:child_process");
@@ -95,13 +95,7 @@ function harness({
   stateShape = "GOOD",        // GOOD, NOT_DICT or WRONG_KEYS
   newListener = 5150,         // which pid ends up on the port after the launch
   newListenerOurs = true,     // and whether it reads back as this folder's server
-  chrome = [],                // URLs Chrome is showing, in one window's tabs, or null for unknown
-  openApp = "STUB",           // STUB records the call; REAL runs the real function
-  openFails = null,           // what `open` says to stderr, when it exits non-zero
-  send = "SENT",              // what the board says Chrome answered when it sent a tab on, null for no answer
-  boardOpens = null,          // the board's answer to opening its window: null for none (a board from
-                              // before it opened its own), "OPENED", or what open said when it failed
-  allowed = true,             // whether macOS lets the command script Chrome without asking
+  app = false,                // whether the Facilitator app is installed (and not running)
   keyKept = false,            // whether the board keeps any window's cookie
   fromBoard = false,          // an update the board started
 }: CliRestartOptions = {}) {
@@ -132,7 +126,6 @@ function harness({
     `STATE_SHAPE = ${JSON.stringify(stateShape)}`,
     `NEW_LISTENER = ${newListener === null ? "None" : String(newListener)}`,
     `NEW_LISTENER_OURS = ${newListenerOurs ? "True" : "False"}`,
-    `CHROME = ${chrome === null ? "None" : JSON.stringify(chrome)}`,
     "STARTED = []",
     "",
     "class Clock:",
@@ -196,11 +189,8 @@ function harness({
     "            PROCS[NEW_LISTENER] = ident(NEW_LISTENER, NEW_LISTENER_OURS)",
     "    def poll(self):",
     "        return CHILD_EXIT",
-    `OPEN_FAILS = ${openFails === null ? "None" : JSON.stringify(openFails)}`,
     "def fake_run(argv, **kw):",
     "    EVENTS.append(['run', list(argv)])",
-    "    if OPEN_FAILS is not None and argv[0] == 'open':",
-    "        return types.SimpleNamespace(returncode=1, stdout='', stderr=OPEN_FAILS + '\\n')",
     "    return types.SimpleNamespace(returncode=0, stdout='', stderr='')",
     "cli.subprocess = types.SimpleNamespace(Popen=FakeChild, run=fake_run,",
     "                                       DEVNULL=subprocess.DEVNULL, STDOUT=subprocess.STDOUT,",
@@ -238,38 +228,18 @@ function harness({
     "    return {'boxes': [], 'queued': 0, 'listening': {}, 'busy': {}, 'listenerGap': {}}",
     "cli.state = fake_state",
     "",
-    "def fake_chrome():",
-    "    EVENTS.append(['chrome'])",
-    "    return None if CHROME is None else [(1, list(CHROME))]",
-    "cli.chrome_tabs = fake_chrome",
-    // the board, which sends the tabs on and opens its window itself; what it
-    // was handed is written down, and no code ever comes back
-    `SEND = ${send === null ? "None" : JSON.stringify(send)}`,
-    `BOARD_OPENS = ${boardOpens === null ? "None" : JSON.stringify(boardOpens)}`,
-    "def fake_board_window(port, route, body, timeout):",
-    "    if route == '/window/relaunch':",
-    "        tabs = json.loads(body)['tabs']",
-    "        for wid, place, url in tabs:",
-    "            EVENTS.append(['send', wid, place, url])",
-    "        return 200, {'sent': [SEND for _ in tabs]}",
-    "    EVENTS.append(['board_open', route, body.decode()])",
-    "    if BOARD_OPENS is None:",
-    "        return None",
-    "    if BOARD_OPENS == 'OPENED':",
-    "        return 200, {'opened': True}",
-    "    return 502, {'error': 'could not open Chrome', 'said': BOARD_OPENS}",
-    "cli.board_window = fake_board_window",
-    `ALLOWED = ${allowed ? "True" : "False"}`,
-    "def fake_allowed():",
-    "    EVENTS.append(['allowed'])",
-    "    return ALLOWED",
-    "cli.chrome_allowed = fake_allowed",
+    // the Facilitator app: opening it is written down; installed, it is not running
+    // and has nothing new to bring in
+    "def fake_open_desktop_app(bundle, dry, background=False):",
+    "    EVENTS.append(['open_desktop_app', str(bundle), dry])",
+    "    return True",
+    "cli.open_desktop_app = fake_open_desktop_app",
+    app
+      ? "cli.desktop_app = lambda: {'installed': True, 'running': False, 'bundle': '/nest/Facilitator.app', "
+        + "'app_pid': None, 'guard_pid': None}\ncli.bring_in_new_copy = lambda app, port, dry, always=False: app"
+      : "# no app is installed: the fixture has no data/desktop-app.json",
     `cli.window_key_kept = lambda: ${keyKept ? "True" : "False"}`,
     `cli.FROM_BOARD = ${fromBoard ? "True" : "False"}`,
-    "",
-    openApp === "STUB"
-      ? "cli.open_app = lambda cfg, dry: EVENTS.append(['open_app', dry])"
-      : "# the real open_app runs, through the recording subprocess.run above",
     "",
     "def say(extra=None):",
     "    print('EVENTS ' + json.dumps({'events': EVENTS, **(extra or {})}))",
@@ -543,7 +513,7 @@ test("a foreign listener is refused and never signalled", async () => {
   assert.match(run.stderr,
     /restart: pid 4242 is listening on \d+ and it is not .*server\.py; refusing to signal it/, run.stderr);
   assert.deepEqual(kinds(run.events).filter(k => k === "kill" || k === "popen"), []);
-  assert.equal(kinds(run.events).includes("open_app"), false);
+  assert.equal(kinds(run.events).includes("open_desktop_app"), false);
 });
 
 test("two listeners are an ambiguity, and an ambiguity changes nothing", async () => {
@@ -785,7 +755,7 @@ test("a wrong-shaped answer keeps readiness pending and never reports a restart"
     assert.doesNotMatch(run.stderr, /Traceback/, `a traceback escaped for ${stateShape}: ${run.stderr}`);
     assert.match(run.stderr,
       /the replacement \(pid 5150\) did not answer on \d+ with a board state within 20s/, run.stderr);
-    assert.equal(kinds(run.events).includes("open_app"), false, "a window was opened for a bad answer");
+    assert.equal(kinds(run.events).includes("open_desktop_app"), false, "the app was opened for a bad answer");
     assert.equal(run.events.filter(e => e[0] === "popen").length, 1, "a second child was started");
     assert.deepEqual(run.said, [], "a restart was reported for an answer that is not a board");
   }
@@ -800,7 +770,7 @@ test("a port answered by something else is a refusal, and that process is never 
   assert.deepEqual(signalsIn(run.events).map(e => e[1]), [4242], "something else was signalled");
   assert.equal(run.events.some(e => e[0] === "kill" && e[1] === 7777), false,
     "the foreign process on the port was signalled");
-  assert.equal(kinds(run.events).includes("open_app"), false);
+  assert.equal(kinds(run.events).includes("open_desktop_app"), false);
   assert.equal(run.events.filter(e => e[0] === "popen").length, 1);
 });
 
@@ -817,7 +787,7 @@ test("a replacement that exited while the port answers is a refusal", async () =
   assert.equal(run.ok, false, "an exited replacement was called a restart");
   assert.match(run.stderr,
     /the replacement \(pid 5150\) has exited even though \d+ still answers; the restart stopped here/, run.stderr);
-  assert.equal(kinds(run.events).includes("open_app"), false);
+  assert.equal(kinds(run.events).includes("open_desktop_app"), false);
 });
 
 test("a listener that does not read back as this folder's server is a refusal", async () => {
@@ -825,7 +795,7 @@ test("a listener that does not read back as this folder's server is a refusal", 
   assert.equal(run.ok, false, "a listener with a foreign identity was accepted as the replacement");
   assert.match(run.stderr, /pid 5150 holds \d+ but does not read back as .*server\.py; the restart stopped here/,
     run.stderr);
-  assert.equal(kinds(run.events).includes("open_app"), false);
+  assert.equal(kinds(run.events).includes("open_desktop_app"), false);
 });
 
 test("an answer nobody is listed as listening for is a refusal", async () => {
@@ -840,7 +810,7 @@ test("an unreadable listing at the moment of confirmation is a refusal, not a su
   assert.match(run.stderr,
     /something is answering on \d+ but what is listening could not be read; the restart stopped here and nothing was signalled/,
     run.stderr);
-  assert.equal(kinds(run.events).includes("open_app"), false);
+  assert.equal(kinds(run.events).includes("open_desktop_app"), false);
 });
 
 test("port_free is three answers, and an unreadable listing is never free", async () => {
@@ -873,8 +843,8 @@ test("a listing that goes unreadable after the stop starts nothing", async () =>
 
 // --- the ordinary path, and everything around it --------------------------
 
-test("the order is stop, wait for the socket, start, confirm the child, then the window", async () => {
-  const run = await restart({ chrome: [] });
+test("the order is stop, wait for the socket, start, confirm the child, and nothing after", async () => {
+  const run = await restart({});
   assert.equal(run.ok, true, run.stderr);
 
   const signals = signalsIn(run.events);
@@ -891,8 +861,6 @@ test("the order is stop, wait for the socket, start, confirm the child, then the
     "popen",
     "state",                                  // a board state answers
     "listener_pids", "process_identity",      // and it is the child, and it is ours
-    "chrome",
-    "open_app",
   ], "the lifecycle no longer reads what it is about to act on");
 
   const launched = run.events.find(e => e[0] === "popen")!;
@@ -975,7 +943,7 @@ test("a replacement that dies at once is said plainly, and no window follows", a
   assert.match(run.stderr, /restart: the replacement did not start; run .* .*server\.py by hand to see why/,
     run.stderr);
   assert.equal(run.events.filter(e => e[0] === "popen").length, 1, "it tried again after a dead child");
-  assert.equal(kinds(run.events).includes("open_app"), false);
+  assert.equal(kinds(run.events).includes("open_desktop_app"), false);
 });
 
 test("a replacement that never answers times out, and nothing is opened or started twice", async () => {
@@ -985,277 +953,32 @@ test("a replacement that never answers times out, and nothing is opened or start
     /the replacement \(pid 5150\) did not answer on \d+ with a board state within 20s; it was left alone/,
     run.stderr);
   assert.equal(run.events.filter(e => e[0] === "popen").length, 1);
-  assert.equal(kinds(run.events).includes("open_app"), false);
+  assert.equal(kinds(run.events).includes("open_desktop_app"), false);
   const waited = run.events.filter(e => e[0] === "sleep").reduce((sum, e) => sum + e[1], 0);
   assert.ok(waited > 19.5 && waited < 20.6, `the start deadline was ${waited}s, not twenty`);
 });
 
-test("a page that is already there is handed to the board, which sends it on to a launch link in its own tab", async () => {
-  // NOTE: these URLs stand in for what Chrome reports. Chrome's scripting
-  // lists every browser window, chromeless app windows among them
-  // (appleScriptWindows in Chromium); that is read from its source and not
-  // run here. What is proved here is the decision made once the URLs are in.
-  for (const url of [`http://127.0.0.1:${port}/`, `http://localhost:${port}`]) {
-    const run = await restart({ chrome: ["chrome://newtab/", "https://example.com/", url] });
-    assert.equal(run.ok, true, run.stderr);
-    assert.equal(kinds(run.events).includes("open_app"), false, `a second window was opened over ${url}`);
-    assert.deepEqual(run.said, ["Board restarted."], "the person was asked to reload by hand");
-    assert.deepEqual(run.events.filter(e => e[0] === "send"), [["send", 1, 3, url]],
-      "the board's tab was not handed to the board, in its place, once");
-    assert.deepEqual(run.events.filter(e => e[0] === "run"), [], "something else was run against Chrome");
-    assert.equal(kinds(run.events).includes("allowed"), false, "a restart from the terminal checked first");
-  }
-});
-
-test("the command hands the board the tabs it read, as they are, and is handed no code", async () => {
-  // the board's own answer to a relaunch; what it does with the tabs is the
-  // board's (board-lock.test.cjs), and the command only reads how it went
-  const { stdout } = await probe([
-    "import io",
-    "class Answer(io.BytesIO):",
-    "    status = 200",
-    "    def __enter__(self): return self",
-    "    def __exit__(self, *a): return False",
-    "ASKED = []",
-    "def fake_open(request, timeout=None):",
-    "    ASKED.append([request.get_method(), request.full_url, json.loads(request.data)])",
-    "    return Answer(b'{\"sent\": [\"SENT\", \"CHANGED\"]}')",
-    "cli.LOCAL = types.SimpleNamespace(open=fake_open)",
-    `pulled = 'http://127.0.0.1:${port}/?project=pastureland&launch=SPENT#box-3'`,
-    `cli.chrome_tabs = lambda: [(4, ['chrome://newtab/', pulled]), (9, ['http://localhost:${port}'])]`,
-    `found = cli.relaunch_board_tabs({'port': ${port}})`,
-    "print(json.dumps({'found': found, 'asked': ASKED}))",
-  ].join("\n"));
-  const got = lastJson(stdout);
-  assert.equal(got.found, 2);
-  assert.deepEqual(got.asked, [["POST", `http://127.0.0.1:${port}/window/relaunch`, { tabs: [
-    [4, 2, `http://127.0.0.1:${port}/?project=pastureland&launch=SPENT#box-3`], [9, 1, `http://localhost:${port}`]] }]],
-    "the tabs were not handed to the board as they were read, in one ask");
-});
-
-test("a board that sends no tab on, or does not answer, is Chrome not asked", async () => {
-  for (const answer of ['{"sent": [null]}', '{"error": "nope"}', null]) {
-    const { stdout } = await probe([
-      "import io",
-      "class Answer(io.BytesIO):",
-      "    status = 200",
-      "    def __enter__(self): return self",
-      "    def __exit__(self, *a): return False",
-      "def fake_open(request, timeout=None):",
-      answer === null ? "    raise OSError('connection refused')" : `    return Answer(${JSON.stringify(answer)}.encode())`,
-      "cli.LOCAL = types.SimpleNamespace(open=fake_open)",
-      `cli.chrome_tabs = lambda: [(4, ['http://127.0.0.1:${port}/'])]`,
-      `print(json.dumps({'found': cli.relaunch_board_tabs({'port': ${port}})}))`,
-    ].join("\n"));
-    assert.equal(lastJson(stdout).found, null, String(answer));
-  }
-});
-
-test("a tab that moved on or went before it was sent leaves no window to open", async () => {
-  for (const send of ["CHANGED", "GONE"]) {
-    const run = await restart({ chrome: [`http://127.0.0.1:${port}/`], send });
-    assert.equal(run.ok, true, run.stderr);
-    assert.equal(kinds(run.events).includes("open_app"), false, `a window opened after ${send}`);
-    assert.deepEqual(run.said, ["Board restarted."]);
-  }
-});
-
-test("Chrome that read but would not send is an unknown, and a board that let no window in opens one", async () => {
-  const kept = await restart({ chrome: [`http://127.0.0.1:${port}/`], send: null, keyKept: true });
-  assert.equal(kept.ok, true, kept.stderr);
-  assert.equal(kinds(kept.events).includes("open_app"), false, "a window opened beside one that may be let in");
-  const none = await restart({ chrome: [`http://127.0.0.1:${port}/`], send: null, keyKept: false });
-  assert.equal(none.ok, true, none.stderr);
-  assert.deepEqual(none.events.filter(e => e[0] === "open_app"), [["open_app", false]]);
-  assert.deepEqual(none.said, ["Board restarted."]);
-});
-
-test("no page anywhere means exactly one new app window, which the board opens", async () => {
-  const chrome = [`http://127.0.0.1:${port + 1}/`, "https://example.com/"];
-  const run = await restart({ chrome, openApp: "REAL", boardOpens: "OPENED" });
-  assert.equal(run.ok, true, run.stderr);
-  assert.deepEqual(run.events.filter(e => e[0] === "board_open"),
-    [["board_open", "/window/open", `http://127.0.0.1:${port}`]], "the board was not asked once to open its window");
-  // the command opens nothing itself; once the board says it opened the
-  // window, it brings Chrome forward, with no page and no code
-  const ran = run.events.filter(e => e[0] === "run" || e[0] === "board_open").map(e => e[0] === "run" ? e[1] : e[0]);
-  assert.deepEqual(ran, ["board_open", ["/usr/bin/osascript", "-e",
-    'if application "Google Chrome" is running then\n  tell application "Google Chrome" to activate\nend if']],
-    "the command opened a window itself as well, or did not bring Chrome forward once after the board");
-  assert.deepEqual(run.said, ["Board restarted."], "a window that opened was announced");
-  // when macOS would have to ask first, Chrome is left as the board's open left it
-  const asks = await restart({ chrome, openApp: "REAL", boardOpens: "OPENED", allowed: false });
-  assert.equal(asks.ok, true, asks.stderr);
-  assert.deepEqual(asks.events.filter(e => e[0] === "run"), []);
-});
-
-test("a board from before it opened its own window gets one opened by the command, as before", async () => {
-  const run = await restart({
-    chrome: [`http://127.0.0.1:${port + 1}/`, "https://example.com/"], openApp: "REAL",
-  });
-  assert.equal(run.ok, true, run.stderr);
-  const opened = run.events.filter(e => e[0] === "run" && e[1][0] === "open");
-  assert.equal(opened.length, 1, `the window was opened ${opened.length} times`);
-  assert.deepEqual(opened[0][1], ["open", "-na", "Google Chrome", "--args", `--app=http://127.0.0.1:${port}`]);
-  assert.deepEqual(run.said, ["Board restarted."], "a window that opened was announced");
-});
-
-test("a window that fails to open is said in one line, never reported as opened", async () => {
-  // the board passes back what open said, and so does open run here for a board from before
-  for (const options of [{ boardOpens: "Unable to find application named 'Google Chrome'" },
-                         { openFails: "Unable to find application named 'Google Chrome'" }]) {
-    const run = await restart({ chrome: [], openApp: "REAL", ...options });
-    assert.equal(run.ok, true, run.stderr);
-    assert.deepEqual(run.said, [
-      "Board restarted.",
-      `could not open Chrome (Unable to find application named 'Google Chrome'); open Chrome, then run facilitator run`,
-    ], JSON.stringify(options));
-    assert.equal(run.events.filter(e => e[0] === "run").length, options.openFails ? 1 : 0);
-  }
-});
-
-test("a browser that could not be asked is an unknown: no window and nothing said about it", async () => {
-  const run = await restart({ chrome: null, keyKept: true });
-  assert.equal(run.ok, true, run.stderr);
-  assert.equal(kinds(run.events).includes("open_app"), false,
-    "a browser that could not be read was treated as a browser with nothing open");
-  assert.deepEqual(run.said, ["Board restarted."]);
-});
-
-test("a browser that could not be asked, on a board that has let no window in, gets one window", async () => {
-  // every window open on such a board is one it refuses, so a second one,
-  // opened on a launch link, is the only way the person sees the board
-  const run = await restart({ chrome: null, keyKept: false });
-  assert.equal(run.ok, true, run.stderr);
-  assert.deepEqual(run.events.filter(e => e[0] === "open_app"), [["open_app", false]]);
-  assert.deepEqual(run.said, ["Board restarted."]);
-});
-
-// --- an update the board started -------------------------------------------
-
-test("an update the board started sends the board's tab on when macOS lets it ask Chrome without asking", async () => {
-  const url = `http://127.0.0.1:${port}/`;
-  const run = await restart({ fromBoard: true, allowed: true, chrome: [url] });
-  assert.equal(run.ok, true, run.stderr);
-  const order = kinds(run.events).filter(k => ["allowed", "chrome", "send", "open_app"].includes(k));
-  assert.deepEqual(order, ["allowed", "chrome", "send"], "Chrome was asked before macOS said it could be");
-  assert.deepEqual(run.events.filter(e => e[0] === "send"), [["send", 1, 1, url]]);
-  assert.deepEqual(run.said, ["Board restarted."]);
-});
-
-test("an update the board started never asks Chrome when macOS would ask the person first", async () => {
-  for (const keyKept of [true, false]) {
-    const run = await restart({ fromBoard: true, allowed: false, chrome: [`http://127.0.0.1:${port}/`], keyKept });
-    assert.equal(run.ok, true, run.stderr);
-    assert.equal(kinds(run.events).includes("chrome"), false, "Chrome was asked, which could put up a prompt");
-    assert.equal(kinds(run.events).includes("send"), false);
-    // a board that has let no window in refuses the page that said yes, so a
-    // window opened on a launch link is the one that shows the board
-    assert.deepEqual(run.events.filter(e => e[0] === "open_app"), keyKept ? [] : [["open_app", false]],
-      `keyKept ${keyKept}`);
-    assert.deepEqual(run.said, ["Board restarted."]);
-  }
-});
-
-test("an update the board started opens a window for a board shown nowhere only when it let no window in", async () => {
-  for (const keyKept of [true, false]) {
-    const run = await restart({ fromBoard: true, allowed: true, chrome: ["https://example.com/"], keyKept });
-    assert.equal(run.ok, true, run.stderr);
-    assert.deepEqual(run.events.filter(e => e[0] === "open_app"), keyKept ? [] : [["open_app", false]],
-      `keyKept ${keyKept}`);
-  }
-});
-
-test("the matching rule: loopback spellings and cards yes, other ports and sites no", async () => {
-  const board = `http://127.0.0.1:${port}`;
-  const cases = {
-    [`http://127.0.0.1:${port}`]: true,
-    [`http://127.0.0.1:${port}/`]: true,
-    [`http://localhost:${port}/`]: true,
-    [`http://127.0.0.2:${port}/`]: true,
-    [`HTTP://LOCALHOST:${port}/`]: true,
-    [`http://[::1]:${port}/`]: true,
-    [`http://127.0.0.1:${port}/?card=17`]: true,
-    [`http://127.0.0.1:${port}/#box-3`]: true,
-    [`http://127.0.0.1:${port}/?card=17#note`]: true,
-    [`http://127.0.0.1:${port + 1}/`]: false,
-    [`http://127.0.0.1:${port}/m`]: false,
-    [`https://127.0.0.1:${port}/`]: false,
-    [`http://example.com:${port}/`]: false,
-    [`http://board.example.com/?port=${port}`]: false,
-    "chrome://newtab/": false,
-    "about:blank": false,
-    "": false,
-  };
-  const { stdout } = await probe([
-    `board = ${JSON.stringify(board)}`,
-    `urls = ${JSON.stringify(Object.keys(cases))}`,
-    "print(json.dumps({u: cli.same_board_page(u, board) for u in urls}))",
-  ].join("\n"));
-  const got = lastJson(stdout);
-  for (const [url, want] of Object.entries(cases)) {
-    assert.equal(got[url], want, `${JSON.stringify(url)} should ${want ? "" : "not "}match the board`);
-  }
-});
-
-// one top-level constant's text, from its name to the line that closes it
-const pyConstant = (source: string, name: string) => {
-  const found = source.match(new RegExp(`^${name} = "\\\\n"\\.join\\(\\[[\\s\\S]*?\\n\\]\\)`, "m"));
-  assert.ok(found, `${name} is not in the CLI`);
-  return found[0];
-};
-
-test("restart reads Chrome without driving it, and the board sends a tab on in one script alone", async () => {
+test("a restart reads, opens and asks nothing of Chrome: the command names neither Chrome nor osascript", async () => {
   const source = await readFile(cliPath, "utf8");
-  const verbs = ["activate", "reload", "close", "delete", "set URL", "make new", "open location"];
-  const reader = pyConstant(source, "CHROME_TABS_SCRIPT");
-  for (const verb of verbs) {
-    assert.ok(!reader.includes(verb), `the tab reader can ${verb} a page: ${reader}`);
-  }
-  assert.ok(reader.includes("every window") && reader.includes("every tab of w"),
-    "the tab reader no longer walks every window's tabs, so app windows can be missed");
-  // the command only reads; the board sends the tabs on, with the code only it and Chrome see
-  assert.equal(source.split("set URL of").length - 1, 0, "the command sends a tab on itself");
-  const server = await readFile(path.join(ROOT, "server.py"), "utf8");
-  const sender = pyConstant(server, "SEND_TAB_SCRIPT");
-  for (const verb of verbs.filter(v => v !== "set URL")) {
-    assert.ok(!sender.includes(verb), `the tab sender can ${verb} a page: ${sender}`);
-  }
-  // Chrome is never started to be read or sent to, and nothing but Chrome is
-  // asked: whether it runs is read by AppleScript itself, before its block
-  for (const script of [reader, sender]) {
-    const running = script.indexOf('if not (application "Google Chrome" is running) then return');
-    assert.ok(running !== -1 && running < script.indexOf('tell application "Google Chrome"'),
-      "Chrome is spoken to before it is known to be running, which can start it");
-    assert.ok(!script.includes("System Events"), "a restart script asks System Events, a second permission");
-  }
-  // the one URL set is after the tab is read again and found unchanged
-  assert.equal(server.split("set URL of").length - 1, 1, "more than one place sends a tab on");
-  const agreed = sender.indexOf("if not agreed then return");
-  assert.ok(agreed !== -1 && agreed < sender.indexOf("set URL of"), "a tab is sent on without being read again");
-  assert.ok(pySource(server, "_send_tab_script").includes("SEND_TAB_SCRIPT"));
-  assert.equal(server.split("SEND_TAB_SCRIPT").length - 1, 2, "the send script is used somewhere else");
-  // the script, with the address and its code in it, goes on osascript's
-  // standard input, and osascript is given no argument but the "-" naming it
-  assert.match(pySource(server, "_send_tab"),
-    /subprocess\.run\(\[OSASCRIPT_PROGRAM, "-"\], input=_send_tab_script\(wid, place, expected, goal\),/);
-  assert.equal(server.split("OSASCRIPT_PROGRAM").length - 1, 2, "osascript is run somewhere else");
+  for (const word of ["Google Chrome", "osascript", "chrome", "--app="])
+    assert.equal(source.includes(word), false, `the command names ${word}`);
+  for (const gone of ["--chrome", "/window/open", "/window/relaunch", "launch="])
+    assert.equal(source.includes(gone), false, `the command still names ${gone}`);
+});
 
-  // stop's window walk reads in the same way, and only the close script closes
-  const walk = pySource(source, "chrome_windows");
-  for (const verb of verbs) {
-    assert.ok(!walk.includes(verb), `the window walk can ${verb} a page: ${walk}`);
-  }
-  assert.ok(walk.includes("every window") && walk.includes("every tab of w"),
-    "the window walk no longer reads every window's tabs");
-  assert.ok(walk.includes('exists process "Google Chrome"'),
-    "the window walk speaks to Chrome before it is known to be running");
-  assert.equal(source.split("close win").length - 1, 1, "more than one place closes a window");
-  assert.ok(source.indexOf("close win") > source.indexOf("CLOSE_WINDOW_SCRIPT = "),
-    "a window is closed outside the close script");
-  for (const reader of ["chrome_tabs", "chrome_windows", "board_tabs", "relaunch_board_tabs"]) {
-    assert.ok(!pySource(source, reader).includes("CLOSE_WINDOW_SCRIPT"), `${reader} can reach the close script`);
-  }
+test("with the app installed and not running, the restart opens it once; with none, it opens nothing", async () => {
+  const opens = (run: CliRestartRun) => run.events.filter(e => e[0] === "open_desktop_app");
+  const installed = await restart({ app: true });
+  assert.equal(installed.ok, true, installed.stderr);
+  assert.deepEqual(opens(installed), [["open_desktop_app", "/nest/Facilitator.app", false]]);
+  assert.deepEqual(installed.said, ["Board restarted."]);
+  assert.deepEqual(opens(await restart({ app: true, keyKept: true })), [["open_desktop_app", "/nest/Facilitator.app", false]]);
+  // an update the board started opens it only while the board keeps no window's cookie
+  assert.deepEqual(opens(await restart({ app: true, fromBoard: true, keyKept: true })), []);
+  assert.deepEqual(opens(await restart({ app: true, fromBoard: true })), [["open_desktop_app", "/nest/Facilitator.app", false]]);
+  const none = await restart({});
+  assert.deepEqual(opens(none), []);
+  assert.equal(kinds(none.events).includes("run"), false, "a restart with no app ran something");
 });
 
 test("with nothing listening, restart simply starts the server and signals no one", async () => {
@@ -1264,7 +987,7 @@ test("with nothing listening, restart simply starts the server and signals no on
   assert.equal(signalsIn(run.events).length, 0, "something was signalled");
   assert.equal(run.events.filter(e => e[0] === "popen").length, 1);
   assert.deepEqual(run.said, ["Board started."]);
-  assert.deepEqual(run.events.filter(e => e[0] === "open_app"), [["open_app", false]]);
+  assert.deepEqual(run.events.filter(e => e[0] === "open_desktop_app"), []);
 });
 
 test("a start that fails when nothing was listening does not claim the board went down", async () => {
@@ -1298,39 +1021,38 @@ test("a restart that left the old server running does not say the board is down"
 });
 
 test("--dry-run signals nothing, starts nothing and opens nothing", async () => {
-  const running = await restart({ chrome: [] }, "['restart', '--dry-run']");
+  const running = await restart({}, "['restart', '--dry-run']");
   assert.equal(running.ok, true, running.stderr);
-  assert.deepEqual(kinds(running.events).filter(k => ["kill", "popen", "open_app", "run"].includes(k)), [],
+  assert.deepEqual(kinds(running.events).filter(k => ["kill", "popen", "open_desktop_app", "run"].includes(k)), [],
     `a dry run did something: ${JSON.stringify(running.events)}`);
+  assert.equal(running.said.length, 1, running.said.join("\n"));
   assert.match(running.said[0], new RegExp(`^restart: would SIGTERM pid 4242 on ${port}, wait up to 10s`));
-  assert.match(running.said[1], /would open one app window$/);
 
-  const idle = await restart({ listeners: [], chrome: [`http://127.0.0.1:${port}/`] },
-    "['restart', '--dry-run']");
+  const idle = await restart({ listeners: [] }, "['restart', '--dry-run']");
   assert.equal(idle.ok, true, idle.stderr);
-  assert.deepEqual(kinds(idle.events).filter(k => ["kill", "popen", "open_app", "run"].includes(k)), []);
+  assert.deepEqual(kinds(idle.events).filter(k => ["kill", "popen", "open_desktop_app", "run"].includes(k)), []);
   assert.match(idle.said[0], new RegExp(`^restart: nothing is listening on ${port}; would start `));
-  assert.match(idle.said[1], /is open; would load it again on a launch link, in the tab it is in$/);
-  // once the board has let a window in, the tab only loads the board again
-  const kept = await restart({ listeners: [], chrome: [`http://127.0.0.1:${port}/`], keyKept: true },
-    "['restart', '--dry-run']");
-  assert.equal(kept.ok, true, kept.stderr);
-  assert.match(kept.said[1], /is open; would load it again, in the tab it is in$/);
+  // with the app installed, the dry run says it would open it, through the
+  // opener's own dry run, and opens nothing
+  const installed = await restart({ listeners: [], app: true }, "['restart', '--dry-run']");
+  assert.equal(installed.ok, true, installed.stderr);
+  assert.deepEqual(installed.events.filter(e => e[0] === "open_desktop_app"), [["open_desktop_app", "/nest/Facilitator.app", true]]);
+  assert.deepEqual(kinds(installed.events).filter(k => ["kill", "popen", "run"].includes(k)), []);
 });
 
-test("run is untouched: still server and window, and nothing else", async () => {
+test("run with no app installed: the server and nothing else", async () => {
   const laneConfig = JSON.stringify({
     port, lanes: [{ owner: "facilitator", instruction: "go and listen" }],
   });
   const { stdout } = await probe([
-    harness({ listeners: [], chrome: null }),
+    harness({ listeners: [] }),
     `cli.load_config = lambda: json.loads(${JSON.stringify(laneConfig)})`,
     "cli.cmd_run(['run'])",
     "say()",
   ].join("\n"));
   const { said, events } = readEvents(stdout);
-  assert.deepEqual(events.filter(e => e[0] === "open_app"), [["open_app", false]],
-    "run no longer opens its window, or opens it twice");
+  assert.deepEqual(events.filter(e => e[0] === "open_desktop_app" || e[0] === "run"), [],
+    "run with no app opened something");
   assert.equal(events.filter(e => e[0] === "popen").length, 1, "run no longer starts the server");
   assert.deepEqual(said, [
     `Board up on http://127.0.0.1:${port}`,
@@ -1348,7 +1070,7 @@ test("run is untouched: still server and window, and nothing else", async () => 
 // ---------------------------------------------------------------------------
 // The real thing: a board of its own on an ephemeral port, restarted through
 // the CLI's own command, with the real kernel identity reader doing the
-// recognising. Only the browser is stubbed. Every pid this test touches is one
+// recognising. Only the app's opening is stubbed. Every pid this test touches is one
 // it started, and the whole fixture, including the folders the server makes
 // beside itself, lives under one temporary folder that goes at the end whether
 // the assertions passed or not.
@@ -1460,13 +1182,12 @@ test("a real restart: the old server goes, the port frees, the new one answers w
       assert.deepEqual(read.owner[1][2], read.argv, "the owner identity does not carry the vector");
       assert.equal(read.board_state, true, "the running board's state did not pass the readiness check");
 
-      // the restart itself: only the browser is stood in for. Whatever
+      // the restart itself: only the app's opening is stood in for. Whatever
       // happens, the last line says which pid is on the port now, so the
       // cleanup below owns the replacement even when an assertion fails.
       const restarted = await liveProbe([
-        "cli.chrome_tabs = lambda: []",
         "opened = []",
-        "cli.open_app = lambda cfg, dry: opened.append(dry)",
+        "cli.open_desktop_app = lambda bundle, dry, background=False: opened.append(str(bundle))",
         "def owner_pid():",
         `    owner = cli.server_process(${livePort})[0]`,
         "    return owner[0] if owner else None",
@@ -1488,7 +1209,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
       assert.equal(seen.before, first.pid, "restart found a different process than the one started");
       assert.ok(seen.after > 0, "no server is listening after the restart");
       assert.notEqual(seen.after, first.pid, "the old process is still the one on the port");
-      assert.deepEqual(seen.opened, [false], "the window was not opened exactly once for an empty browser");
+      assert.deepEqual(seen.opened, [], "the restart opened something with no app installed");
 
       const said = restarted.stdout.trim().split("\n");
       assert.equal(said[0], "Board restarted.");
@@ -1524,253 +1245,3 @@ test("a real restart: the old server goes, the port frees, the new one answers w
       }
     }
   });
-
-// ---------------------------------------------------------------------------
-// The window from before the lock. A board of its own on a free pair, started
-// with its lock off as a board from before v0.3.37 ran, and a window that
-// reads it with no cookie at all; then the board started again with the lock
-// on, through facilitator restart, through the update's restart from a
-// terminal and through the update's restart the board itself started. Chrome
-// is stood in for by a model of that one window: the tab reader returns its
-// address, and what the board sent the tab on to, or opened a new window on,
-// through its stand-in osascript and open, is opened the way Chrome opens an
-// address typed into a tab (a navigation from no site, the 303 followed, the
-// cookie kept in the window's jar). Everything else is real: the server and
-// its lock, the restart, the board sending the tab on with a launch code only
-// it and Chrome see, and the cookie. Every pid this touches is one it started.
-const { freePortPair, stubWindow }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
-
-// the window, in Python, beside the CLI: open_page is an address typed into
-// the tab, page_read is the board page's own reading of /state
-const WINDOW_MODEL = `
-import http.client
-from urllib.parse import urlparse
-PORT = cli.board_port()
-ORIGIN = f"http://127.0.0.1:{PORT}"
-JAR = {}
-SEEN = []
-WINDOW = {"url": ORIGIN + "/"}
-def ask(url, headers):
-    bits = urlparse(url)
-    conn = http.client.HTTPConnection(bits.hostname, bits.port, timeout=10)
-    sent = dict(headers)
-    if JAR:
-        sent["Cookie"] = "; ".join(f"{k}={v}" for k, v in JAR.items())
-    conn.request("GET", (bits.path or "/") + ("?" + bits.query if bits.query else ""), headers=sent)
-    answer = conn.getresponse()
-    body = answer.read().decode("utf-8", "replace")
-    for name, value in answer.getheaders():
-        if name.lower() == "set-cookie":
-            k, _, v = value.split(";", 1)[0].partition("=")
-            JAR[k.strip()] = v.strip()
-    where = answer.getheader("Location")
-    conn.close()
-    return answer.status, where, body
-def open_page(url):
-    for _ in range(5):
-        status, where, body = ask(url, {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate",
-                                        "Sec-Fetch-Dest": "document"})
-        if status in (301, 302, 303, 307, 308):
-            url = ORIGIN + where
-            continue
-        return {"status": status, "url": url, "board": 'id="npversion"' in body,
-                "locked": "Open the board with facilitator run" in body}
-    return {"status": "loop", "url": url, "board": False, "locked": False}
-def page_read():
-    return ask(ORIGIN + "/state?since=", {"Origin": ORIGIN, "Sec-Fetch-Site": "same-origin",
-                                          "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"})[0]
-def fake_tabs():
-    SEEN.append(["tabs"])
-    return [(7, ["chrome://newtab/", WINDOW["url"]])]
-def board_did(name):
-    try:
-        with open(os.path.join(os.environ["WINDOW_DIR"], name)) as f:
-            return [json.loads(line) for line in f if line.strip()]
-    except OSError:
-        return []
-real_relaunch = cli.relaunch_board_tabs
-def relaunch(cfg):
-    before = len(board_did("sent.jsonl"))
-    found = real_relaunch(cfg)
-    for wid, place, expected, goal in board_did("sent.jsonl")[before:]:
-        SEEN.append(["send", int(wid), int(place), expected, "launch=" in goal])
-        SEEN.append(["only reloaded", open_page(expected)])
-        shown = open_page(goal)
-        WINDOW["url"] = shown["url"]
-        SEEN.append(["sent", shown])
-    return found
-real_open_app = cli.open_app
-def fake_open(cfg, dry):
-    before = len(board_did("opened.jsonl"))
-    real_open_app(cfg, dry)
-    for argv in board_did("opened.jsonl")[before:]:
-        shown = open_page(next(a for a in argv if a.startswith("--app="))[len("--app="):])
-        SEEN.append(["new window", shown])
-cli.chrome_tabs = fake_tabs
-cli.relaunch_board_tabs = relaunch
-cli.open_app = fake_open
-cli.ensure_uv = lambda quiet=False: "/fake/uv"
-cli.ensure_env = lambda uv, quiet=False: False
-def owner_pid():
-    owner = cli.server_process(PORT)[0]
-    return owner[0] if owner else None
-`;
-
-async function oldWindowWorld(t: import("node:test").TestContext) {
-  await access(path.join(ROOT, "..", "data", ".venv", "bin", "python3"), constants.X_OK);
-  const nest = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-old-window-")));
-  const board = path.join(nest, "board");
-  await mkdir(board);
-  const boardPort = await freePortPair();
-  await copyFile(path.join(ROOT, "facilitator"), path.join(board, "facilitator"));
-  await copyFile(path.join(ROOT, "index.html"), path.join(board, "index.html"));
-  const source = await readFile(path.join(ROOT, "server.py"), "utf8");
-  const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
-  assert.notEqual(patched, source, "test server port was not patched");
-  // the board's window goes to stand-ins in window/, never to the real Chrome
-  const windowDir = path.join(nest, "window");
-  await writeFile(path.join(board, "server.py"), stubWindow(patched, windowDir));
-  require("./fixture-auth.cts").copyBridgeFiles(board);
-  await writeFile(path.join(dataOf(board), "run.config.json"), JSON.stringify({ port: boardPort, lanes: [] }));
-  await writeFile(path.join(dataOf(board), "seed.json"), JSON.stringify({
-    title: "old window fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
-  }));
-  await symlink(path.join(ROOT, "..", "data", ".venv"), path.join(dataOf(board), ".venv"));
-  const mine = new Set<number>();
-  const run = (code: string, env: Record<string, string> = {}) => execFileAsync("python3", ["-c", `${loadCli(path.join(board, "facilitator"))}\n${code}`], {
-    cwd: board,
-    env: { ...process.env, FACILITATOR_TEST_PORT: String(boardPort), FACILITATOR_LOG_DIR: path.join(nest, "logs"),
-           WINDOW_DIR: windowDir, ...env },
-    timeout: 90000,
-  });
-  t.after(async () => {
-    for (const pid of mine) await stopOwned(pid);
-    await rm(nest, { recursive: true, force: true });
-  });
-  // the board from before the lock: started with no FACILITATOR_TEST_LOCK
-  const unlocked = { ...process.env };
-  delete unlocked.FACILITATOR_TEST_LOCK;
-  const started = await execFileAsync("python3", ["-c", [
-    loadCli(path.join(board, "facilitator")),
-    "real_popen = cli.subprocess.Popen",
-    "started = {}",
-    "def popen(argv, **kw):",
-    "    child = real_popen(argv, **kw)",
-    "    started['pid'] = child.pid",
-    "    return child",
-    "cli.subprocess.Popen = popen",
-    `cli.ensure_server(${boardPort}, False)`,
-    "print(json.dumps(started))",
-  ].join("\n")], { cwd: board, timeout: 90000,
-    env: { ...unlocked, FACILITATOR_TEST_PORT: String(boardPort), FACILITATOR_LOG_DIR: path.join(nest, "logs") } });
-  mine.add(lastJson(started.stdout).pid);
-  return { nest, board, boardPort, mine, run };
-}
-
-// one path, start to end: the window before, the path with the lock on, the
-// window after; the last line names the server now on the port
-async function oldWindowThrough(world: Awaited<ReturnType<typeof oldWindowWorld>>, step: string, { allowed = true, fromBoard = false }: { allowed?: boolean; fromBoard?: boolean } = {}): Promise<CliRestartOldWindowResult> {
-  const done = await world.run([
-    WINDOW_MODEL,
-    `cli.chrome_allowed = lambda: ${allowed ? "True" : "False"}`,
-    "out = {'before': {'page': open_page(ORIGIN + '/'), 'read': page_read(), 'cookie': bool(JAR)}}",
-    "try:",
-    `    ${step}`,
-    "finally:",
-    "    out['after'] = {'page': open_page(WINDOW['url']), 'read': page_read(), 'cookie': bool(JAR)}",
-    "    out['seen'] = SEEN",
-    "    out['pid'] = owner_pid()",
-    "    out['keys'] = cli.window_key_kept()",
-    "    print('RESULT ' + json.dumps(out))",
-  ].join("\n"), { FACILITATOR_TEST_LOCK: "1", ...(fromBoard ? { FACILITATOR_UPDATE_FROM_BOARD: "1" } : {}) })
-    .then(ok => ok, error => error);
-  const line = String(done.stdout || "").split("\n").find(l => l.startsWith("RESULT "));
-  assert.ok(line, `no result: ${done.stdout}\n${done.stderr}`);
-  const result = JSON.parse(line.slice("RESULT ".length));
-  if (result.pid) world.mine.add(result.pid);
-  assert.ok(!(done instanceof Error), `the path failed: ${done.stderr}`);
-  return { ...result, said: String(done.stdout).split("\n").filter(l => l && !l.startsWith("RESULT ")) };
-}
-
-function assertLetIn(result: CliRestartOldWindowResult, how: string) {
-  assert.deepEqual(result.before, { page: { status: 200, url: result.before.page.url, board: true, locked: false },
-                                    read: 200, cookie: false }, `${how}: the window before the lock`);
-  const kinds = result.seen.map(e => e[0]);
-  assert.deepEqual(kinds, ["tabs", "send", "only reloaded", "sent"], `${how}: ${JSON.stringify(result.seen)}`);
-  assert.deepEqual(result.seen[1].slice(1), [7, 2, result.before.page.url, true],
-    `${how}: the board's own tab was not the one sent on`);
-  // what the same window would show after a plain reload: the lock's page
-  assert.equal(result.seen[2][1].status, 401, `${how}: the lock let a window with no cookie in`);
-  assert.equal(result.seen[2][1].locked, true, `${how}: the refused window was not shown the lock's page`);
-  // and what it shows sent on: the board, back on its own page
-  assert.deepEqual(result.seen[3][1], { status: 200, url: result.before.page.url, board: true, locked: false },
-    `${how}: the window sent on did not land on the board`);
-  assert.deepEqual(result.after, { page: { status: 200, url: result.before.page.url, board: true, locked: false },
-                                   read: 200, cookie: true }, `${how}: the window after`);
-  assert.equal(result.keys, true, `${how}: the board kept no cookie for the window`);
-}
-
-test("a window from before the lock is let in after facilitator restart, in its own tab", async t => {
-  const world = await oldWindowWorld(t);
-  const result = await oldWindowThrough(world, "cli.cmd_restart(['restart'])");
-  assertLetIn(result, "restart");
-  assert.deepEqual(result.said, ["Board restarted."]);
-});
-
-test("a window once let in is only loaded again on the next restart, with no code", async t => {
-  const world = await oldWindowWorld(t);
-  // the first restart lets the window from before the lock in, as above; its
-  // cookie jar is kept for the next restart, which runs as a command of its
-  // own, as a restart typed later would
-  const jar = path.join(world.nest, "jar.json");
-  const first = await oldWindowThrough(world,
-    `cli.cmd_restart(['restart']); open(${JSON.stringify(jar)}, 'w').write(json.dumps(JAR))`);
-  assertLetIn(first, "first restart");
-  const later = await oldWindowThrough(world,
-    `JAR.update(json.loads(open(${JSON.stringify(jar)}).read())); cli.cmd_restart(['restart'])`);
-  assert.deepEqual(later.seen.map(e => e[0]), ["tabs", "send", "only reloaded", "sent"], JSON.stringify(later.seen));
-  assert.deepEqual(later.seen[1].slice(1), [7, 2, first.before.page.url, false], "the second restart sent the tab a code");
-  // the window has its cookie, so the plain reload it is given is the board
-  for (const shown of [later.seen[2][1], later.seen[3][1]])
-    assert.deepEqual(shown, { status: 200, url: first.before.page.url, board: true, locked: false });
-  assert.deepEqual(later.after, { page: { status: 200, url: first.before.page.url, board: true, locked: false },
-                                  read: 200, cookie: true });
-  assert.deepEqual(later.said, ["Board restarted."]);
-});
-
-test("a window from before the lock is let in after an update run in a terminal", async t => {
-  const world = await oldWindowWorld(t);
-  const result = await oldWindowThrough(world,
-    "cli.cmd_update_steps(['_update-steps', '--from-version', 'v0.3.36', '--pulled'])");
-  assertLetIn(result, "update from a terminal");
-  assert.ok(result.said.includes("Board restarted."), result.said.join("\n"));
-  // the window has reloaded already, so the last lines ask only for the phone
-  assert.ok(result.said.includes("The board has reloaded in Chrome. Reopen the phone app."), result.said.join("\n"));
-  assert.ok(!result.said.some(l => /^Reload the board/.test(l)), "the update still asks for a reload by hand");
-  assert.ok(!result.said.some(l => l.startsWith("@stage")), "a terminal update wrote the board's stage lines");
-});
-
-test("a window from before the lock is let in after an update the board started, when macOS lets Chrome be asked", async t => {
-  const world = await oldWindowWorld(t);
-  const result = await oldWindowThrough(world,
-    "cli.cmd_update_steps(['_update-steps', '--from-version', 'v0.3.36', '--pulled'])", { fromBoard: true });
-  assertLetIn(result, "update the board started");
-  assert.ok(result.said.includes("@stage restarting"), result.said.join("\n"));
-});
-
-test("an update the board started that may not ask Chrome opens one window on a launch link, which lets the old one in too", async t => {
-  const world = await oldWindowWorld(t);
-  const result = await oldWindowThrough(world,
-    "cli.cmd_update_steps(['_update-steps', '--from-version', 'v0.3.36', '--pulled'])",
-    { fromBoard: true, allowed: false });
-  assert.equal(result.before.page.board, true);
-  assert.equal(result.before.cookie, false);
-  assert.deepEqual(result.seen.map(e => e[0]), ["new window"], "Chrome was read or a tab sent on without leave");
-  assert.deepEqual(result.seen[0][1], { status: 200, url: result.before.page.url, board: true, locked: false },
-    "the new window did not show the board");
-  // the old window shares the new one's cookie jar, as two windows of one
-  // Chrome profile do, so its next open of the board is let in as well
-  assert.deepEqual(result.after, { page: { status: 200, url: result.before.page.url, board: true, locked: false },
-                                   read: 200, cookie: true });
-});

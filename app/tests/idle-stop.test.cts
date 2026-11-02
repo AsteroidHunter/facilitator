@@ -7,7 +7,7 @@
 // in the copy and a phone password set. Tailscale is
 // tests/fixtures/fake-tailscale.py, first on PATH, and a fake osascript beside
 // it writes down every call, so Chrome is never asked, and the CLI is driven
-// through its own functions with the window stubbed. Nothing real is
+// through its own functions with the app's opening stubbed. Nothing real is
 // signalled, opened or served.
 //
 //   - a board with only a listening agent stops itself after IDLE, the way
@@ -85,8 +85,9 @@ async function board(name: string) {
   return { place, port, marker: path.join(place.data, "idle-stop.json") };
 }
 
-// the CLI loaded as a module in the sandbox, with the window stubbed: every
-// page it would open is recorded instead, and a restart finds its tab
+// the CLI loaded as a module in the sandbox, with the app's opening stubbed:
+// every app it would open is recorded instead, which with none installed is
+// nothing
 async function cli(place: IdleStopPlace, lines: string[]) {
   const code = [
     "import importlib.machinery, importlib.util, json, sys",
@@ -95,8 +96,7 @@ async function cli(place: IdleStopPlace, lines: string[]) {
     "cli = importlib.util.module_from_spec(spec)",
     "loader.exec_module(cli)",
     "WINDOWS = []",
-    "cli.open_app = lambda cfg, dry: WINDOWS.append(cli.window_url(cfg))",
-    "cli.relaunch_board_tabs = lambda cfg: 1",
+    "cli.open_desktop_app = lambda bundle, dry, background=False: WINDOWS.append(str(bundle))",
     "try:",
     ...lines.map(line => "    " + line),
     "finally:",
@@ -236,8 +236,8 @@ test("an unused board stops itself the way facilitator stop does, and run and st
   const later = await status(place);
   assert.equal(later.code, 1);
   assert.deepEqual(later.said, [], "status said the line twice");
-  assert.deepEqual([...first.windows, ...again.windows, ...third.windows].length, 3,
-    "run did not open the window once each time");
+  assert.deepEqual([...first.windows, ...again.windows, ...third.windows], [],
+    "run opened something with no app installed");
 });
 
 test("a restart is a fresh start of the three days", async () => {

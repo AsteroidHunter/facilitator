@@ -121,7 +121,7 @@ async function fixture(t: import("node:test").TestContext, options: { schema?: n
   });
   context = await browser.createBrowserContext();
   if (Object.keys(keyed()).length) {
-    const cookie = await box.windowCookie(place as Pick<BoardSandbox, "data" | "windowDir">, port);
+    const cookie = await box.windowCookie(place as Pick<BoardSandbox, "data">, port);
     const at = cookie.indexOf("=");
     await context.setCookie({ name: cookie.slice(0, at), value: cookie.slice(at + 1), domain: "127.0.0.1",
                               path: "/", httpOnly: true, sameSite: "Strict" });

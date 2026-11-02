@@ -283,7 +283,7 @@ test("L7: facilitator restart through the app brings the board back as its own; 
       out.old = { cli: old.done.value, lost, ready: adopted, mostServers: old.most, listener: h.listenerPids(info.port),
                   startedAfterLost: after.filter(l => l.kind === "start" || l.kind === "auto-start"),
                   guard: guardLines(info, since) };
-      assert.deepEqual(old.done.value.opened, [], "the cli would have opened chrome");
+      assert.deepEqual(old.done.value.opened, [], "the cli would have opened a window");
       assert.equal(adopted.mode, "adopted");
       assert.equal(adopted.verified, true);
       assert.notEqual(adopted.pid, second);

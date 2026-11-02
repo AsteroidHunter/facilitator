@@ -1,6 +1,6 @@
 # The Facilitator app for the Mac
 
-The Facilitator app shows the board in a Mac window of its own, with its own Dock icon, and owns the board the way an app with a background server owns it: opening the app brings the board up, closing the window keeps it running, and quitting the app stops it. It is optional: without it, `facilitator run` opens the board in its own Chrome window as before.
+The Facilitator app shows the board in a Mac window of its own, with its own Dock icon, and owns the board the way an app with a background server owns it: opening the app brings the board up, closing the window keeps it running, and quitting the app stops it.
 
 ## What it does
 
@@ -28,7 +28,7 @@ To keep macOS's answers across rebuilds, make a code signing certificate once (K
 
 With the app installed:
 
-- `facilitator run` opens the app instead of a Chrome window, and waits for the board, wherever the app put it. `facilitator run --chrome` still opens the board in Chrome, for when the app will not start; it is the same board, and the app takes it over the next time it opens.
+- `facilitator run` opens the app instead of a Chrome window, and waits for the board, wherever the app put it.
 - `facilitator restart` asks the app to restart the board, and says `Board restarted.` When the app's own code in your folder changed since your copy was built (after `facilitator update` brought a new version of it, say), it first builds the app again, closes the running copy with the board left running, puts the new copy in place and opens it in the background, where it takes the board over; the board, the phone link and listening agents keep running through it, and the app is gone for a second or two. The new copy comes back as the window was, shown or closed; a window that was in full screen comes back out of it (Control + Command + F puts it back). When nothing in the app changed, nothing is rebuilt or reopened. If the new copy does not open, the board keeps running and the command says how to open the app. A change only to the terminal's page goes the same way: the page is sealed inside the app, so it cannot be swapped in place, and reloading it would clear the terminal's screens.
 - `facilitator app restart` does the same by hand, and opens the app again even when nothing changed. Both ask first, in the app, when a program is running in its terminal or a file has unsaved changes, since closing the app ends its terminal; in the app's own terminal they say to run it from another one.
 - Yes to the board's own "Update Facilitator?" runs `facilitator update`, whose restart is `facilitator restart`'s: through the app, which first rebuilds and reopens itself when the update brought new app code. No Chrome window opens, and the window reloads onto the new version once the board answers again.
@@ -40,4 +40,4 @@ Agents never start the board; when it is down, they tell you to open the app.
 
 ## If it will not start
 
-The app shows what stops the board in its window, with Try again (or Start the board, when someone stopped it). When the board's server stopped while starting, the app also tries again by itself, after 30 seconds and then less and less often, and the window says when; a Try again that ends the same way says when it was tried. If the app itself will not open, run `facilitator run --chrome`, and see the app's log, `desktop-electron-YYYYMMDD.log` in `data/logs`.
+The app shows what stops the board in its window, with Try again (or Start the board, when someone stopped it). When the board's server stopped while starting, the app also tries again by itself, after 30 seconds and then less and less often, and the window says when; a Try again that ends the same way says when it was tried. If the app itself will not open, see the app's log, `desktop-electron-YYYYMMDD.log` in `data/logs`.

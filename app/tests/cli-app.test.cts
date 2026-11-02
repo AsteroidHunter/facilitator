@@ -8,8 +8,8 @@
 // stand-ins that are real processes: a guard script that answers SIGUSR1 by
 // starting the board again and SIGUSR2 by quitting the app, a board server that
 // answers /state as this folder's board on an ephemeral pair of ports, and an app
-// read back as running from inside a bundle. Opening the app, Chrome and the phone link
-// are stubbed, so nothing outside the folder is opened, asked or changed; each test
+// read back as running from inside a bundle. Opening the app and the phone link are
+// stubbed, so nothing outside the folder is opened, asked or changed; each test
 // stops only what it started.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, afterEach, before, test }: typeof import("node:test") = require("node:test");
@@ -149,13 +149,7 @@ function loadCli() {
     "spec = importlib.util.spec_from_loader(loader.name, loader)",
     "cli = importlib.util.module_from_spec(spec)",
     "loader.exec_module(cli)",
-    // nothing outside the nest is opened or asked: the app, Chrome, the phone link
-    "def _never(*a, **k):",
-    "    raise AssertionError('Chrome was asked')",
-    "cli.chrome_tabs = _never",
-    "cli.chrome_windows = _never",
-    "cli.open_app = _never",
-    "cli.close_board_windows = lambda cfg, port: []",
+    // nothing outside the nest is opened or asked: the app, the phone link
     "cli.bridge_set_up = lambda: False",
     "cli.bridge_note = lambda port: None",
     "OPENED = []",

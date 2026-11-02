@@ -1,6 +1,8 @@
 // A copied server is a complete product server, including its guarded socket.
 // Keep old board fixtures honest when they move server.py to a temporary home.
+const crypto: typeof import("node:crypto") = require('node:crypto');
 const fs: typeof import("node:fs") = require('node:fs');
+const http: typeof import("node:http") = require('node:http');
 const net: typeof import("node:net") = require('node:net');
 const os: typeof import("node:os") = require('node:os');
 const path: typeof import("node:path") = require('node:path');
@@ -93,67 +95,44 @@ async function freePortPair() {
   throw new Error('No adjacent free loopback ports for the fixture');
 }
 
-// The board opens its own window and sends its tabs on through two programs
-// named in server.py by their full paths. A copy that may be asked to do
-// either gets stand-ins for both in dir, and its source back with them named
-// in place of the real ones, so no test ever opens a window on the screen or
-// asks the real Chrome. The stand-in open writes each call's arguments as a
-// line of opened.jsonl and fails, saying what open-fails holds, when that file
-// is there; the stand-in osascript writes its arguments as a line of
-// send-argv.jsonl, reads the script on its standard input, writes the tab, its
-// place, the page it must still show and the address it is sent to, as the
-// script's first lines set them, as a line of sent.jsonl, and answers what
-// send-answer holds, or SENT. windowOpens, sendArguments and windowSends read
-// them back.
-const STAND_IN = (log: string, take: number, after: string) => `#!/usr/bin/env python3
-import json, os, re, sys
-here = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(here, ${JSON.stringify(log)}), "a") as f:
-    f.write(json.dumps(sys.argv[${take}:]) + "\\n")
-${after}
-`;
-const READ_SCRIPT = String.raw`script = sys.stdin.read()
-def value(name):
-    found = re.search(r'^\s*set ' + name + r' to (\d+|"(?:[^"\\]|\\.)*")$', script, re.M)
-    if not found:
-        return None
-    text = found.group(1)
-    return text if text[0] != '"' else re.sub(r'\\(.)', r'\1', text[1:-1])
-with open(os.path.join(here, "sent.jsonl"), "a") as f:
-    f.write(json.dumps([value(n) for n in ("wanted", "place", "expected", "goal")]) + "\n")`;
-function stubWindow(source: string, dir: string) {
-  fs.mkdirSync(dir, { recursive: true });
-  const open = path.join(dir, 'open');
-  const osascript = path.join(dir, 'osascript');
-  fs.writeFileSync(open, STAND_IN('opened.jsonl', 1, [
-    'fails = os.path.join(here, "open-fails")',
-    'if os.path.exists(fails):',
-    '    sys.stderr.write(open(fails).read())',
-    '    sys.exit(1)',
-  ].join('\n')), { mode: 0o755 });
-  // the window's id, the tab's place, the page, the address: from the script
-  fs.writeFileSync(osascript, STAND_IN('send-argv.jsonl', 1, [
-    READ_SCRIPT,
-    'answer = os.path.join(here, "send-answer")',
-    'print(open(answer).read().strip() if os.path.exists(answer) else "SENT")',
-  ].join('\n')), { mode: 0o755 });
-  let patched = source;
-  for (const [name, stand] of [['OPEN_PROGRAM', open], ['OSASCRIPT_PROGRAM', osascript]]) {
-    const line = new RegExp(`^${name} = "/usr/bin/[a-z]+"$`, 'm');
-    if (!line.test(patched)) throw new Error(`server.py names no ${name} to stand in for`);
-    patched = patched.replace(line, `${name} = ${JSON.stringify(stand)}`);
+// A window's cookie for the board on this port, made as the Facilitator app's
+// helper makes one (app/facilitator, new_window_pass): a value of that shape,
+// its hash added to data/window-keys.json, the newest 16 kept, the file for
+// this account alone, and the cookie that carries the value. The board reads
+// the file again when a cookie it does not hold arrives, at most once a second
+// (server.py, WINDOW_KEYS_REREAD), so a caller asks until it is let in
+// (windowLetIn).
+function windowPass(data: string, port: number) {
+  const value = crypto.randomBytes(32).toString('base64url');
+  const file = path.join(data, 'window-keys.json');
+  let keys: { hash: string; made: number }[] = [];
+  try { keys = JSON.parse(fs.readFileSync(file, 'utf8')).keys || []; } catch {}
+  keys = [...keys, { hash: crypto.createHash('sha256').update(value, 'latin1').digest('hex'),
+                     made: Math.floor(Date.now() / 1000) }].slice(-16);
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ keys }, null, 1) + '\n', { mode: 0o600 });
+  fs.renameSync(tmp, file);
+  return `facilitator_window_${port}=${value}`;
+}
+
+// asks the board's /state with that cookie, as the window's page does, until it
+// answers 200, for up to five seconds; the cookie, once it is let in
+async function windowLetIn(port: number, cookie: string) {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: '/state',
+        headers: { Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin',
+                   Cookie: cookie } }, res => { res.resume(); resolve(res.statusCode!); });
+      req.on('error', reject);
+      req.end();
+    });
+    if (status === 200) return cookie;
+    if (Date.now() > deadline) throw new Error(`the board did not let the window's cookie in: ${status}`);
+    await new Promise(resolve => setTimeout(resolve, 250));
   }
-  return patched;
 }
 
-function readLines(file: string) {
-  try { return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); }
-  catch { return []; }
-}
-const windowOpens: (dir: string) => string[][] = dir => readLines(path.join(dir, 'opened.jsonl'));
-const windowSends: (dir: string) => FixtureAuthWindowSend[] = dir => readLines(path.join(dir, 'sent.jsonl'));
-const sendArguments: (dir: string) => string[][] = dir => readLines(path.join(dir, 'send-argv.jsonl'));
-
-module.exports = { appFolder, copyBridgeFiles, dataOf, freePortPair, noProfile, PROFILE, sendArguments, stubWindow,
-                   windowOpens, windowSends } satisfies Api;
-export type Api = { appFolder: typeof appFolder; copyBridgeFiles: typeof copyBridgeFiles; dataOf: typeof dataOf; freePortPair: typeof freePortPair; noProfile: typeof noProfile; PROFILE: typeof PROFILE; sendArguments: typeof sendArguments; stubWindow: typeof stubWindow; windowOpens: typeof windowOpens; windowSends: typeof windowSends };
+module.exports = { appFolder, copyBridgeFiles, dataOf, freePortPair, noProfile, PROFILE, windowLetIn,
+                   windowPass } satisfies Api;
+export type Api = { appFolder: typeof appFolder; copyBridgeFiles: typeof copyBridgeFiles; dataOf: typeof dataOf; freePortPair: typeof freePortPair; noProfile: typeof noProfile; PROFILE: typeof PROFILE; windowLetIn: typeof windowLetIn; windowPass: typeof windowPass };

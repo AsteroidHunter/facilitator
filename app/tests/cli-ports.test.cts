@@ -9,8 +9,8 @@
 //
 // Every board here is a sandbox copy on ports the operating system handed
 // out, "something else" is a plain listener this test owns, and Tailscale is
-// tests/fixtures/fake-tailscale.py, first on PATH. No window is ever opened:
-// the CLI is driven through its own functions with the window stubbed out.
+// tests/fixtures/fake-tailscale.py, first on PATH. Nothing is ever opened: the
+// CLI is driven through its own functions with the app's opening stubbed out.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -62,9 +62,8 @@ function rootTarget(place: BoardSandbox) {
   return root ? root.Proxy : null;
 }
 
-// the CLI loaded as a module in a sandbox, with the window stubbed: every page
-// it would open is recorded instead, and a restart is told the board is showing
-// in one tab, which it sent on; Chrome itself is never asked
+// the CLI loaded as a module in a sandbox, with the app's opening stubbed: every
+// app it would open is recorded instead, which with none installed is nothing
 async function cli(place: BoardSandbox, lines: string[], extra: Record<string, string> = {}) {
   const code = [
     "import importlib.machinery, importlib.util, json, sys",
@@ -73,11 +72,7 @@ async function cli(place: BoardSandbox, lines: string[], extra: Record<string, s
     "cli = importlib.util.module_from_spec(spec)",
     "loader.exec_module(cli)",
     "WINDOWS = []",
-    "cli.open_app = lambda cfg, dry: WINDOWS.append(cli.window_url(cfg))",
-    "cli.relaunch_board_tabs = lambda cfg: 1",
-    "def never(*a, **k):",
-    "    raise AssertionError('Chrome was asked')",
-    "cli.chrome_tabs = cli.send_tab = cli.chrome_allowed = never",
+    "cli.open_desktop_app = lambda bundle, dry, background=False: WINDOWS.append(str(bundle))",
     "try:",
     ...lines.map(line => "    " + line),
     "finally:",
@@ -131,7 +126,7 @@ test("something else on the pair: run moves to the next free pair, writes it, sa
       `Board moved to port ${next}: something else is using ${base} or ${base + 1}. It stays on ${next}, and run.config.json now says so.`,
       ...up(next),
     ]);
-    assert.deepEqual(moved.windows, [`http://127.0.0.1:${next}`], "the window was opened at the old address");
+    assert.deepEqual(moved.windows, [], "something was opened with no app installed");
     // only the port changed, the file's own text and every other key kept
     assert.equal(fs.readFileSync(path.join(place.data, "run.config.json"), "utf8"),
                  before.replace(`"port": ${base}`, `"port": ${next}`));

@@ -339,14 +339,12 @@ board). Inside it:
   `app/facilitator` pointed at a path that does not exist, the board's Open in
   browser (`/open-in-browser`, from the link menu and the magic box's open-the-site
   square) writing its address to `FACILITATOR_APP_OPEN_LOG` instead of starting
-  Chrome, and failing when that is not set, the command's Chrome window
-  (`open_app`) and its opening of the Facilitator app (`open_desktop_app`, a line
-  `desktop-app=<bundle>`, or `desktop-app-background=<bundle>` for one in the
-  background) written there too, and its AppleScript reads of Chrome switched off
-  (the build fails if an anchor moved). The board's own window open and tab send
-  (`OPEN_PROGRAM` and `OSASCRIPT_PROGRAM` in `app/server.py`) run the stand-ins of
-  `window/` instead (the build fails when either line is missing), and `data/` beside `app/` holding a
-  synthetic `run.config.json` (two
+  Chrome, and failing when that is not set, and the command's opening of the
+  Facilitator app (`open_desktop_app`, a line `desktop-app=<bundle>`, or
+  `desktop-app-background=<bundle>` for one in the background) written there too
+  (the build fails if an anchor moved, or when `app/server.py` or `app/facilitator`
+  names `osascript`, or `app/facilitator` names Chrome), and `data/` beside `app/`
+  holding a synthetic `run.config.json` (two
   lanes, `alpha` and `beta`, whose folders are inside the fixture; `alpha` carries the
   file navigator and `beta` the image panel; `token_logs` inside the fixture;
   `log_level` info), `seed.json` (title "Fixture board", one standing card per lane),
@@ -357,12 +355,7 @@ board). Inside it:
   the app's own source under `desktop/` (the files `desktop/electron/scripts/source.mjs`
   fingerprints, as they are on disk, the shared `build/` folder, and links to the
   worktree's `node_modules` and Electron download), so a run can build the app from
-  the fixture's checkout as `facilitator restart` does;
-- `window/` (the stand-in `open` and `osascript` the board's own window rule runs, off
-  `PATH`: `open` writes each call's arguments to `opened.jsonl` and fails, saying what
-  `open-fails` holds, when that file is there; `osascript` writes its arguments to
-  `send-argv.jsonl` and the tab it is sent to `sent.jsonl`, and answers what
-  `send-answer` holds, or `SENT`). `env.json` holds `FACILITATOR_TEST_LOCK=1`
+  the fixture's checkout as `facilitator restart` does. `env.json` holds `FACILITATOR_TEST_LOCK=1`
   (`--no-lock` leaves it out), so the fixture's board asks for the agent key
   (`data/agent.key`) as a bearer key, or the window's cookie, as a person's board does;
   the fixture's helpers carry the key;

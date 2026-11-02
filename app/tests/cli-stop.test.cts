@@ -1,18 +1,16 @@
 // What `facilitator stop` is allowed to touch, and in what order.
 //
-// The command ends one process, then closes at most the windows that show
-// nothing but the board, so nearly every test here is about what it does NOT
-// do: it does not signal a foreign listener, a second listener or a pid whose
-// identity changed; it does not reach for SIGKILL unless --force was given and
-// the polite wait has run out; it does not call a stop done while a port is
-// held or cannot be read; it does not close a window after a refused or failed
-// stop; it does not close a window that shows anything besides the board; it
-// does not start Chrome; and it does not touch a saved file or the phone link.
+// The command ends one process, so nearly every test here is about what it
+// does NOT do: it does not signal a foreign listener, a second listener or a
+// pid whose identity changed; it does not reach for SIGKILL unless --force was
+// given and the polite wait has run out; it does not call a stop done while a
+// port is held or cannot be read; it never asks Chrome anything; and it does
+// not touch a saved file or the phone link.
 //
 // Most tests drive the CLI's own functions against a deterministic model of a
-// process table, a listing, a clock and Chrome. The last two are the real thing
-// on an ephemeral pair of ports in a nested temporary folder, with Chrome and
-// the phone link stubbed; they clean up only what they started.
+// process table, a listing and a clock. The last two are the real thing on an
+// ephemeral pair of ports in a nested temporary folder, with the phone link
+// stubbed; they clean up only what they started.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { execFile }: typeof import("node:child_process") = require("node:child_process");
@@ -106,8 +104,6 @@ const DEFAULTS = {
   driftAt: null,                     // seconds into the wait at which the identity changes
   statePwd: "HERE",                  // what an answering board names as its folder
   bindBlocked: [],                   // port offsets a bind cannot take
-  chrome: [],                        // [[window id, [tab urls]]], or null for unknown
-  closeAnswers: {},                  // window id -> CLOSED, GONE, CHANGED or null
   config: null,                      // stands in for run.config.json when set
   lockOffset: null,                  // writes server.lock naming port + this offset
   bridge: "NONE",                    // NONE, NOTE, RAISES or REAL (through a fake tailscale)
@@ -116,8 +112,8 @@ const DEFAULTS = {
 };
 
 // A model, not a machine. A process table (pid -> the identity the kernel would
-// give back), the pids listening on each port, a clock that only moves and a
-// Chrome that is a list. os.kill is the one way anything dies, and every read
+// give back), the pids listening on each port and a clock that only moves.
+// os.kill is the one way anything dies, and every read
 // is recorded, so a test can say not only what happened but what was looked at
 // before it happened.
 function harness(options: CliStopOptions) {
@@ -258,24 +254,6 @@ def fake_state(p, timeout=2):
     return st
 cli.state = fake_state
 
-def fake_windows():
-    EVENTS.append(['chrome_windows'])
-    if OPTS['chrome'] is None:
-        return None
-    return [(w[0], list(w[1])) for w in OPTS['chrome']]
-def fake_close(wid, urls):
-    EVENTS.append(['close', wid, list(urls)])
-    return OPTS['closeAnswers'].get(str(wid), 'CLOSED')
-def fake_tabs():
-    EVENTS.append(['chrome_tabs'])
-    return []
-def fake_open_app(cfg, dry):
-    EVENTS.append(['open_app', dry])
-cli.chrome_windows = fake_windows
-cli.close_chrome_window = fake_close
-cli.chrome_tabs = fake_tabs
-cli.open_app = fake_open_app
-
 def fake_run(argv, **kw):
     EVENTS.append(['run', list(argv)])
     if argv and argv[0] == '/fake/tailscale':
@@ -350,7 +328,8 @@ const kinds: (events: any[][]) => string[] = events => events.map(event => event
 const signalsIn: (events: any[][]) => any[][] = events => events.filter(e => e[0] === "kill" && e[2] !== 0);
 const sentTo: (events: any[][]) => any[][] = events => signalsIn(events).map(e => [e[1], e[2]]);
 const slept: (events: any[][]) => number = events => events.reduce((sum, e) => sum + (e[0] === "sleep" ? e[1] : 0), 0);
-const askedChrome: (events: any[][]) => boolean = events => events.some(e => e[0] === "chrome_windows" || e[0] === "close");
+// whether anything ran osascript, the one way a command could ask Chrome anything
+const askedChrome: (events: any[][]) => boolean = events => events.some(e => e[0] === "run" && /osascript/.test(String(e[1][0])));
 
 let sequence = 0;
 async function stop(options: CliStopOptions = {}, args = ["stop"], { dir = fixtureDir, cli = cliPath, env = {} }: { dir?: string; cli?: string; env?: Record<string, string> } = {}): Promise<CliStopRun> {
@@ -369,9 +348,6 @@ async function stop(options: CliStopOptions = {}, args = ["stop"], { dir = fixtu
   ].join("\n"), { dir, cli, env }).then(ok => ({ ok: true, ...ok }), error => ({ ok: false, ...error }));
   return { ...done, ...readEvents(done.stdout) };
 }
-
-// the board's own page, as Chrome would report it
-const boardAt: (number: number) => string = number => `http://127.0.0.1:${number}`;
 
 // nothing was signalled, nothing was printed to stdout, Chrome was never asked
 // and nothing was started
@@ -527,12 +503,7 @@ test("with nothing listening, stop says so, signals no one and starts nothing", 
   assert.deepEqual(run.said, ["Board was not running."]);
   assert.deepEqual(signalsIn(run.events), []);
   assert.equal(kinds(run.events).includes("bridge_note"), false, "the phone link was mentioned for a stop that stopped nothing");
-  assert.equal(kinds(run.events).filter(k => k === "run" || k === "popen" || k === "open_app").length, 0);
-
-  const orphan = await stop({ listen: {}, chrome: [[5, [boardAt(port)]]] });
-  assert.equal(orphan.ok, true, orphan.stderr);
-  assert.deepEqual(orphan.said, ["Board was not running.", "Window closed."]);
-  assert.deepEqual(signalsIn(orphan.events), []);
+  assert.equal(kinds(run.events).filter(k => k === "run" || k === "popen").length, 0);
 });
 
 test("a board running on the pair server.lock names is stopped when it reads back as this folder's", async () => {
@@ -540,15 +511,12 @@ test("a board running on the pair server.lock names is stopped when it reads bac
   const run = await stop({
     listen: { [-20]: [4242], [-19]: [4242] },
     lockOffset: -20,
-    chrome: [[1, [boardAt(there)]], [2, [boardAt(port)]]],
   });
   assert.equal(run.ok, true, run.stderr);
-  assert.deepEqual(run.said, ["Board stopped.", "Window closed."]);
+  assert.deepEqual(run.said, ["Board stopped."]);
   assert.deepEqual(sentTo(run.events), [[4242, TERM]]);
   assert.ok(run.events.some(e => e[0] === "listener_pids" && e[1] === there + 1),
     "the phone's port on that pair was never looked at");
-  assert.deepEqual(run.events.filter(e => e[0] === "close").map(e => e[1]), [1],
-    "a window on the configured port, where nothing ran, was closed");
   assert.deepEqual(run.events.filter(e => e[0] === "bridge_note"), [["bridge_note", there]]);
 });
 
@@ -576,10 +544,10 @@ test("a foreign process on the lock's port is refused and never signalled", asyn
 
 // --- stopping ----------------------------------------------------------------
 
-test("a stop is one SIGTERM and liveness probes, then both ports read, then the windows", async () => {
-  const run = await stop({ chrome: [[7, [boardAt(port)]]] });
+test("a stop is one SIGTERM and liveness probes, then both ports read, then the phone link", async () => {
+  const run = await stop();
   assert.equal(run.ok, true, run.stderr);
-  assert.deepEqual(run.said, ["Board stopped.", "Window closed."]);
+  assert.deepEqual(run.said, ["Board stopped."]);
   assert.deepEqual(sentTo(run.events), [[4242, TERM]], "the stop sent something other than one SIGTERM");
 
   const order = kinds(run.events);
@@ -589,13 +557,11 @@ test("a stop is one SIGTERM and liveness probes, then both ports read, then the 
     "the identity was not read twice before the signal");
   assert.equal(before.at(-1), "process_identity", "the signal did not follow straight on from an identity read");
   assert.equal(before.at(-2), "listener_pids", "the listening pid was not re-read before the signal");
-  assert.equal(order.includes("chrome_windows"), true);
-  assert.ok(order.indexOf("chrome_windows") > order.lastIndexOf("listener_pids"),
-    "Chrome was read before the ports were");
+  assert.equal(askedChrome(run.events), false, "Chrome was asked");
   assert.ok(run.events.some((e, i) => e[0] === "listener_pids" && e[1] === port + 1
     && i > run.events.findIndex(x => x[0] === "kill" && x[2] === TERM)),
   "the phone's port was not read after the signal");
-  assert.equal(order.at(-1), "bridge_note", "the phone link was looked at before the windows were done");
+  assert.equal(order.at(-1), "bridge_note", "the phone link was not looked at last");
 });
 
 test("a stop that succeeds needs the pid gone and both ports free; unreadable is never free", async () => {
@@ -608,7 +574,7 @@ test("a stop that succeeds needs the pid gone and both ports free; unreadable is
       /stop: the board on \d+ has stopped, but port \d+, the one above it, is still held by something\. Nothing was closed/],
   ];
   for (const [name, options, message] of cases) {
-    const run = await stop({ ...options, chrome: [[7, [boardAt(port)]]] });
+    const run = await stop(options);
     assert.equal(run.ok, false, `${name}: reported as a clean stop`);
     assert.equal(run.code, 1, name);
     assert.match(run.stderr, message, `${name}: ${run.stderr}`);
@@ -654,7 +620,7 @@ test("a stop that times out reports the condition it established, closes nothing
       /stop: port \d+ is still held under the same number and what that process is now could not be read; nothing else was signalled/],
   ];
   for (const [name, options, message] of cases) {
-    const run = await stop({ ...options, chrome: [[7, [boardAt(port)]]] });
+    const run = await stop(options);
     assert.equal(run.ok, false, `${name} was called a stop`);
     assert.equal(run.code, 1, name);
     assert.match(run.stderr, message, `${name}: ${run.stderr}`);
@@ -677,9 +643,9 @@ test("a stop that times out reports the condition it established, closes nothing
 // --- --force: one SIGKILL, to the same process, after the wait --------------
 
 test("--force ends a server that ignores SIGTERM with one SIGKILL, after the wait, to the same pid", async () => {
-  const run = await stop({ ignoresTerm: true, chrome: [[7, [boardAt(port)]]] }, ["stop", "--force"]);
+  const run = await stop({ ignoresTerm: true }, ["stop", "--force"]);
   assert.equal(run.ok, true, run.stderr);
-  assert.deepEqual(run.said, ["Board stopped.", "Window closed."]);
+  assert.deepEqual(run.said, ["Board stopped."]);
   assert.deepEqual(sentTo(run.events), [[4242, TERM], [4242, KILL]]);
 
   const at = run.events.findIndex(e => e[0] === "kill" && e[2] === KILL);
@@ -688,7 +654,6 @@ test("--force ends a server that ignores SIGTERM with one SIGKILL, after the wai
     "the SIGKILL did not follow straight on from a third identity read");
   assert.equal(run.events.slice(0, at).filter(e => e[0] === "process_identity").length >= 3, true,
     "the identity was not read three times before the SIGKILL");
-  assert.ok(run.events.findIndex(e => e[0] === "chrome_windows") > at, "Chrome was asked before the server was gone");
 });
 
 test("--force on a server that goes politely sends no SIGKILL at all", async () => {
@@ -713,7 +678,7 @@ test("--force sends no SIGKILL when the process is no longer the one that was as
     ["the identity changed during the wait", { ignoresTerm: true, driftAt: 4 }],
   ];
   for (const [name, options] of cases) {
-    const run = await stop({ ...options, chrome: [[7, [boardAt(port)]]] }, ["stop", "--force"]);
+    const run = await stop(options, ["stop", "--force"]);
     assert.equal(run.ok, false, name);
     assert.equal(run.code, 1, name);
     assert.deepEqual(sentTo(run.events), [[4242, TERM]], `${name}: a SIGKILL was sent`);
@@ -725,7 +690,7 @@ test("--force sends no SIGKILL when the process is no longer the one that was as
 });
 
 test("--force that cannot end the server says so and closes nothing", async () => {
-  const stuck = await stop({ ignoresTerm: true, ignoresKill: true, chrome: [[7, [boardAt(port)]]] },
+  const stuck = await stop({ ignoresTerm: true, ignoresKill: true },
     ["stop", "--force"]);
   assert.equal(stuck.ok, false);
   assert.equal(stuck.code, 1);
@@ -773,33 +738,23 @@ test("the firm step reads the identity again and leaves a process that went by i
 
 // --- --dry-run ----------------------------------------------------------------
 
-test("--dry-run signals nothing, closes nothing and says what a stop would do", async () => {
-  const board = boardAt(port);
+test("--dry-run signals nothing and says what a stop would do", async () => {
   const head = `stop (dry run): would stop the board on port ${port} (pid 4242)`;
   const cases: [string, CliStopOptions, string[], string[]][] = [
-    ["one board window", { chrome: [[1, [board]]] }, [], [`${head} and close 1 window.`]],
-    ["no board window", { chrome: [] }, [], [`${head} and close no window.`]],
-    ["two board windows", { chrome: [[1, [board]], [2, [`${board}/`]]] }, [], [`${head} and close 2 windows.`]],
-    ["Chrome that cannot be asked", { chrome: null }, [],
-      [`${head}; Chrome cannot be asked, so a window may be left open.`]],
-    ["a board tab among other tabs", { chrome: [[1, [board, "https://example.com/"]]] }, [],
-      [`${head} and close no window.`,
-        "stop (dry run): a board tab in a window with other tabs would be left open."]],
-    ["--force", { chrome: [] }, ["--force"],
-      [`${head} and close no window.`,
-        "stop (dry run): with --force the server would be ended outright if it is still there after 10s."]],
-    ["nothing running", { listen: {}, chrome: [[1, [board]]] }, ["--force"],
-      [`stop (dry run): the board is not running on port ${port}; would close 1 window.`]],
+    ["a board running", {}, [], [`${head}.`]],
+    ["--force", {}, ["--force"],
+      [`${head}.`, "stop (dry run): with --force the server would be ended outright if it is still there after 10s."]],
+    ["nothing running", { listen: {} }, ["--force"],
+      [`stop (dry run): the board is not running on port ${port}.`]],
   ];
   for (const [name, options, flags, want] of cases) {
     const run = await stop(options, ["stop", "--dry-run", ...flags]);
     assert.equal(run.ok, true, `${name}: ${run.stderr}`);
     assert.deepEqual(run.said, want, name);
     assert.equal(kinds(run.events).includes("kill"), false, `${name}: the process was signalled or probed`);
-    assert.equal(kinds(run.events).includes("close"), false, `${name}: a window was closed`);
     assert.equal(kinds(run.events).includes("bridge_note"), false, `${name}: the phone link was looked at`);
     assert.equal(slept(run.events), 0, `${name}: the dry run waited`);
-    assert.equal(kinds(run.events).filter(k => k === "run" || k === "popen" || k === "open_app").length, 0);
+    assert.equal(kinds(run.events).filter(k => k === "run" || k === "popen").length, 0);
   }
 
   const refused = await stop({ command: "FOREIGN" }, ["stop", "--dry-run"]);
@@ -807,103 +762,19 @@ test("--dry-run signals nothing, closes nothing and says what a stop would do", 
   assert.match(refused.stderr, /refusing to signal it/);
 });
 
-// --- closing: only windows that show nothing but the board -------------------
-
-test("only windows whose every tab is the board's own page are closed, by id", async () => {
-  const board = boardAt(port);
-  const windows: [number, string[]][] = [
-    [11, [board]],
-    [12, [`http://localhost:${port}/?card=3`]],
-    [13, [`http://127.0.0.1:${port + 1}/`]],
-    [14, [`${board}/m`]],
-    [15, [`${board}/page`]],
-    [16, ["https://example.com/"]],
-    [17, [board, "https://example.com/"]],
-    [18, []],
-    [19, [board, `${board}/`]],
-    [20, [boardAt(port + 7)]],
-  ];
-  const run = await stop({ chrome: windows });
-  assert.equal(run.ok, true, run.stderr);
-  assert.deepEqual(run.events.filter(e => e[0] === "close"),
-    [["close", 11, [board]], ["close", 12, [`http://localhost:${port}/?card=3`]], ["close", 19, [board, `${board}/`]]]);
+test("the phone link is mentioned last", async () => {
+  const run = await stop({ bridge: "NOTE" });
   assert.deepEqual(run.said, [
-    "Board stopped.",
-    "3 windows closed.",
-    "A board tab is still open in a window with other tabs; close it yourself.",
-  ]);
-  const order = kinds(run.events);
-  assert.ok(order.indexOf("close") > order.lastIndexOf("listener_pids"), "a window was closed before the ports were read");
-  assert.ok(run.events.findIndex(e => e[0] === "kill") < run.events.findIndex(e => e[0] === "chrome_windows"));
-});
-
-test("a configured app address counts as the board's page as well as the stopped port's own", async () => {
-  const run = await stop({
-    config: { port, lanes: [], app_url: "https://board.example.com/" },
-    chrome: [
-      [1, ["https://board.example.com/"]],
-      [2, [boardAt(port)]],
-      [3, ["https://board.example.com/m"]],
-      [4, [boardAt(port + 1)]],
-    ],
-  });
-  assert.equal(run.ok, true, run.stderr);
-  assert.deepEqual(run.events.filter(e => e[0] === "close").map(e => e[1]), [1, 2]);
-  assert.deepEqual(run.said, ["Board stopped.", "2 windows closed."]);
-});
-
-test("Chrome that is not running, or shows no board, means nothing is closed and nothing is said", async () => {
-  const none = await stop({ chrome: [] });
-  assert.equal(none.ok, true, none.stderr);
-  assert.deepEqual(none.said, ["Board stopped."]);
-  assert.equal(none.events.filter(e => e[0] === "close").length, 0);
-  assert.equal(kinds(none.events).filter(k => k === "run" || k === "popen" || k === "open_app").length, 0,
-    "Chrome was started");
-
-  const elsewhere = await stop({ chrome: [[1, ["https://example.com/"]], [2, [boardAt(port + 3)]]] });
-  assert.deepEqual(elsewhere.said, ["Board stopped."]);
-  assert.equal(elsewhere.events.filter(e => e[0] === "close").length, 0);
-});
-
-test("Chrome that cannot be asked is one line, and the stop still succeeded", async () => {
-  const unknown = await stop({ chrome: null });
-  assert.equal(unknown.ok, true, unknown.stderr);
-  assert.deepEqual(unknown.said, ["Board stopped.", "Could not ask Chrome; close the board window yourself."]);
-
-  const refused = await stop({
-    chrome: [[11, [boardAt(port)]], [12, [boardAt(port)]]],
-    closeAnswers: { 11: null },
-  });
-  assert.equal(refused.ok, true, refused.stderr);
-  assert.deepEqual(refused.events.filter(e => e[0] === "close").map(e => e[1]), [11, 12],
-    "a refused window stopped the others from being tried");
-  assert.deepEqual(refused.said, [
-    "Board stopped.", "Window closed.", "Could not ask Chrome; close the board window yourself.",
-  ]);
-});
-
-test("a window that is gone or has changed by the time it is closed is left alone, quietly", async () => {
-  const run = await stop({
-    chrome: [[11, [boardAt(port)]], [12, [boardAt(port)]]],
-    closeAnswers: { 11: "GONE", 12: "CHANGED" },
-  });
-  assert.equal(run.ok, true, run.stderr);
-  assert.deepEqual(run.said, ["Board stopped."]);
-});
-
-test("one window is 'Window closed.' and the phone link is mentioned last", async () => {
-  const run = await stop({ chrome: [[11, [boardAt(port)]]], bridge: "NOTE" });
-  assert.deepEqual(run.said, [
-    "Board stopped.", "Window closed.", "A phone bridge is active. Turn it off with: facilitator bridge off",
+    "Board stopped.", "A phone bridge is active. Turn it off with: facilitator bridge off",
   ]);
   assert.equal(kinds(run.events).at(-1), "bridge_note");
 });
 
 // TEMPORARY, with the three-day timer it serves (server.py, the idle stop): the
 // stop the board starts itself after three days unused carries the from-board
-// mark, and is the same stop with Chrome and the phone-link note left out
-test("the stop the board starts after three days unused asks Chrome nothing and leaves out the note", async () => {
-  const run = await stop({ chrome: [[11, [boardAt(port)]]], bridge: "NOTE" }, ["stop"],
+// mark, and is the same stop with the phone-link note left out
+test("the stop the board starts after three days unused leaves out the note", async () => {
+  const run = await stop({ bridge: "NOTE" }, ["stop"],
                          { env: { FACILITATOR_UPDATE_FROM_BOARD: "1" } });
   assert.equal(run.ok, true, run.stderr);
   assert.deepEqual(run.said, ["Board stopped."]);
@@ -914,129 +785,6 @@ test("the stop the board starts after three days unused asks Chrome nothing and 
   assert.equal(kinds(run.events).includes("bridge_note"), false, "the phone link was looked at for a note");
 });
 
-// --- the two Chrome functions themselves, with osascript faked ----------------
-
-async function chromeCases(cases: object[]): Promise<CliStopChromeCases> {
-  const { stdout } = await probe([
-    `CASES = json.loads(${JSON.stringify(JSON.stringify(cases))})`,
-    "out = []",
-    "for case in CASES:",
-    "    RUNS = []",
-    "    def fake(argv, _case=case, **kw):",
-    "        RUNS.append([list(argv), kw.get('timeout')])",
-    "        if _case.get('raises') == 'timeout':",
-    "            raise subprocess.TimeoutExpired(argv, 10)",
-    "        if _case.get('raises') == 'os':",
-    "            raise OSError('no osascript')",
-    "        return types.SimpleNamespace(returncode=_case.get('rc', 0), stdout=_case.get('out', ''), stderr='')",
-    "    cli.subprocess = types.SimpleNamespace(run=fake, SubprocessError=subprocess.SubprocessError,",
-    "                                           TimeoutExpired=subprocess.TimeoutExpired)",
-    "    cli.shutil = types.SimpleNamespace(which=lambda name, _case=case: None if _case.get('missing') else '/fake/osascript')",
-    "    got = cli.chrome_windows() if case['fn'] == 'windows' else cli.close_chrome_window(*case['args'])",
-    "    out.append({'got': got, 'runs': RUNS})",
-    "print(json.dumps({'results': out, 'script': cli.CLOSE_WINDOW_SCRIPT}))",
-  ].join("\n"));
-  return lastJson(stdout);
-}
-
-test("the window walk reads ids and tabs, and treats a refusal as unknown and Chrome off as empty", async () => {
-  const rows = "12\thttp://a.example/\thttp://b.example/\n13\thttp://c.example/\n14\nnot a window\thttp://x/\n";
-  const { results } = await chromeCases([
-    { fn: "windows", out: rows },
-    { fn: "windows", out: "NOTRUNNING\n" },
-    { fn: "windows", out: "", rc: 1 },
-    { fn: "windows", raises: "timeout" },
-    { fn: "windows", raises: "os" },
-    { fn: "windows", missing: true },
-    { fn: "windows", out: "   15\t http://d.example/ \n" },
-  ]);
-  assert.deepEqual(results[0].got, [[12, ["http://a.example/", "http://b.example/"]], [13, ["http://c.example/"]], [14, []]]);
-  assert.deepEqual(results[1].got, [], "Chrome being off was read as unknown");
-  assert.equal(results[2].got, null, "a refusal was read as an empty Chrome");
-  assert.equal(results[3].got, null, "a timeout was read as an empty Chrome");
-  assert.equal(results[4].got, null);
-  assert.equal(results[5].got, null);
-  assert.equal(results[5].runs.length, 0, "osascript was run when it is not there");
-  assert.deepEqual(results[6].got, [[15, ["http://d.example/"]]]);
-
-  const [argv, timeout] = results[0].runs[0];
-  assert.equal(results[0].runs.length, 1);
-  assert.deepEqual(argv.slice(0, 2), ["/fake/osascript", "-e"]);
-  assert.equal(timeout, 10, "the walk is not bounded");
-  assert.ok(argv[2].includes('exists process "Google Chrome"'));
-});
-
-test("a window is closed by id, with the id and the pages handed over as arguments", async () => {
-  const hostile = 'http://x.example/"; do shell script "touch /nope';
-  const urls = [`http://127.0.0.1:${port}/`, hostile];
-  const { results, script } = await chromeCases([
-    { fn: "close", args: [12, urls], out: "CLOSED\n" },
-    { fn: "close", args: [12, urls], out: "GONE\n" },
-    { fn: "close", args: [12, urls], out: "CHANGED\n" },
-    { fn: "close", args: [12, urls], out: "something else\n" },
-    { fn: "close", args: [12, urls], out: "", rc: 1 },
-    { fn: "close", args: [12, urls], raises: "timeout" },
-    { fn: "close", args: [12, urls], raises: "os" },
-    { fn: "close", args: [12, urls], missing: true },
-  ]);
-  assert.deepEqual(results.map(r => r.got), ["CLOSED", "GONE", "CHANGED", null, null, null, null, null]);
-  const [argv, timeout] = results[0].runs[0];
-  assert.deepEqual(argv, ["/fake/osascript", "-e", script, "12", ...urls],
-    "the id and the pages are not arguments of their own after the script");
-  assert.ok(!script.includes(hostile) && !script.includes("12"), "page text or the id is pasted into the script");
-  assert.equal(timeout, 10);
-  assert.equal(results[7].runs.length, 0);
-});
-
-test("the close script closes one window, by id, after Chrome is known to run and its tabs still match", async () => {
-  const { script } = await chromeCases([]);
-  for (const verb of ["activate", "quit", "make new", "delete", "set URL", "reload", "open location",
-    "do shell script", "run script", "keystroke"]) {
-    assert.ok(!script.includes(verb), `the close script can ${verb}`);
-  }
-  assert.equal(script.split("\n").filter(line => /^\s*close\b/.test(line)).length, 1, "more than one close");
-  const at: (text: string) => number = text => {
-    const found = script.indexOf(text);
-    assert.notEqual(found, -1, `the close script has no ${text}`);
-    return found;
-  };
-  assert.ok(at('exists process "Google Chrome"') < at('tell application "Google Chrome"'),
-    "Chrome is spoken to before it is known to be running, which can start it");
-  assert.ok(at("every window whose id is wanted") < at("close win"));
-  assert.ok(at('if (count of candidates) is not 1 then return "GONE"') < at("close win"));
-  assert.ok(at("considering case") < at("seen = expected"));
-  assert.ok(at("seen = expected") < at('return "CHANGED"'));
-  assert.ok(at('return "CHANGED"') < at("close win"), "the window is closed before its tabs are compared");
-  assert.ok(at("(item 1 of argv) as integer") < at("every window whose id is wanted"));
-  assert.ok(at("rest of argv") < at("seen = expected"));
-  assert.ok(at('if (count of argv) < 2 then return "BADARGS"') < at("close win"));
-});
-
-test("the tab comparison is exact, in order and case-sensitive", { skip: !DARWIN }, async () => {
-  const { script } = await chromeCases([]);
-  const lines = script.split("\n");
-  const from = lines.findIndex(line => line.includes("set agreed to false"));
-  const to = lines.findIndex(line => line.includes("end considering"));
-  assert.ok(from !== -1 && to > from, "the comparison is not where it was");
-  // the comparison lines themselves, run with no application addressed
-  const small = [
-    "on run argv",
-    "  set expected to rest of argv",
-    '  set seen to {"http://127.0.0.1:9/", "HTTP://X.example/Path"}',
-    ...lines.slice(from, to + 1),
-    "  return agreed as text",
-    "end run",
-  ].join("\n");
-  const answer: (rest: string[]) => Promise<string> = async rest => (await execFileAsync("osascript", ["-e", small, ...rest], { timeout: 20000 })).stdout.trim();
-  assert.equal(await answer(["77", "http://127.0.0.1:9/", "HTTP://X.example/Path"]), "true");
-  assert.equal(await answer(["77", "http://127.0.0.1:9/", "http://x.example/path"]), "false", "case was ignored");
-  assert.equal(await answer(["77", "HTTP://X.example/Path", "http://127.0.0.1:9/"]), "false", "order was ignored");
-  assert.equal(await answer(["77", "http://127.0.0.1:9/"]), "false", "a missing tab was ignored");
-  assert.equal(await answer(["77", "http://127.0.0.1:9/", "HTTP://X.example/Path", "http://z/"]), "false",
-    "an extra tab was ignored");
-  assert.equal(await answer(["77"]), "false", "no pages at all matched");
-});
-
 // --- side effects: the phone link, saved files, anything started ---------------
 
 test("the phone link is read through Tailscale's status commands only and left on", async () => {
@@ -1044,10 +792,10 @@ test("the phone link is read through Tailscale's status commands only and left o
     TCP: { 443: { HTTPS: true } },
     Web: { "box.example.ts.net:443": { Handlers: { "/": { Proxy: `http://127.0.0.1:${port + 1}` } } } },
   };
-  const run = await stop({ bridge: "REAL", serve: active, chrome: [[1, [boardAt(port)]]] });
+  const run = await stop({ bridge: "REAL", serve: active });
   assert.equal(run.ok, true, run.stderr);
   assert.deepEqual(run.said, [
-    "Board stopped.", "Window closed.", "A phone bridge is active. Turn it off with: facilitator bridge off",
+    "Board stopped.", "A phone bridge is active. Turn it off with: facilitator bridge off",
   ]);
   const calls = run.events.filter(e => e[0] === "run").map(e => e[1]);
   const tailscale = calls.filter(argv => argv[0] === "/fake/tailscale").map(argv => argv.slice(1).join(" "));
@@ -1061,13 +809,10 @@ test("the phone link is read through Tailscale's status commands only and left o
   assert.deepEqual(quiet.said, ["Board stopped."]);
 });
 
-test("a phone-link check that fails never fails the stop or holds up the windows", async () => {
-  const run = await stop({ bridge: "RAISES", chrome: [[1, [boardAt(port)]]] });
+test("a phone-link check that fails never fails the stop", async () => {
+  const run = await stop({ bridge: "RAISES" });
   assert.equal(run.ok, true, run.stderr);
-  assert.deepEqual(run.said, ["Board stopped.", "Window closed."]);
-  const order = kinds(run.events);
-  assert.ok(order.indexOf("bridge_note") > order.indexOf("close"),
-    "the phone link was looked at before the windows were closed");
+  assert.deepEqual(run.said, ["Board stopped."]);
 
   // the note is for a stop that stopped something
   const refused = await stop({ bridge: "NOTE", ignoresTerm: true });
@@ -1100,7 +845,7 @@ test("no saved file is opened, written or changed, and only the config, the lock
   const readers = ["run.config.json", "server.lock", "desktop-app.json"];
   const forbidden = /write|touch|unlink|rename|replace|mkdir|rmdir/;
   for (const options of [
-    { trap: true, chrome: [[1, [boardAt(port)]]] },
+    { trap: true },
     { trap: true, listen: { [-20]: [4242], [-19]: [4242] }, lockOffset: -20 },
   ] as CliStopOptions[]) {
     const run = await stop(options, ["stop"], { dir, cli: trapCli });
@@ -1122,24 +867,23 @@ test("stop starts nothing, opens nothing and speaks to no tmux or lane", async (
   const body = source.slice(source.indexOf("def stop_target("), source.indexOf("def cmd_status("))
     .replace(/"""[\s\S]*?"""/g, "").replace(/#[^\n]*/g, "");
   assert.ok(body.includes("def cmd_stop("), "the stop code is not where it was");
-  for (const word of ["Popen", "ensure_server", "start_server", "open_app", "chrome_tabs", "send_tab", "tmux",
+  for (const word of ["Popen", "ensure_server", "start_server", "open_desktop_app", "osascript", "Chrome", "tmux",
     "send-keys", "write_text", "write_bytes", "os.remove", "unlink", "rmtree", "tailscale serve"]) {
     assert.ok(!body.includes(word), `the stop code reaches ${word}`);
   }
-  const run = await stop({ chrome: [[1, [boardAt(port)]]] });
+  const run = await stop();
   assert.equal(run.ok, true, run.stderr);
-  assert.equal(kinds(run.events).filter(k => k === "run" || k === "popen" || k === "open_app" || k === "chrome_tabs").length, 0);
+  assert.equal(kinds(run.events).filter(k => k === "run" || k === "popen").length, 0);
 });
 
 // ---------------------------------------------------------------------------
 // The real thing: a board of its own on an ephemeral pair of ports, stopped
 // through the CLI's own command, with the real kernel identity reader and the
-// real signals. Only Chrome and the phone link are stubbed. Every pid touched
-// is one this file started, from a throwaway copy of the site files, and the
-// whole fixture, including the folders the server makes beside itself, lives
-// under one temporary folder that goes at the end whether or not the
-// assertions passed. No window is involved: Chrome is addressed by name, so a
-// real window cannot be isolated from the person's own. The board is locked as
+// real signals. Only the phone link is stubbed. Every pid touched is one this
+// file started, from a throwaway copy of the site files, and the whole
+// fixture, including the folders the server makes beside itself, lives under
+// one temporary folder that goes at the end whether or not the assertions
+// passed. The board is locked as
 // a real one is, so the command's own calls to it carry the agent key, and so
 // do this file's.
 
@@ -1212,21 +956,15 @@ async function startLive(live: CliStopLive) {
 
 async function runLiveStop(live: CliStopLive, flags: string[]) {
   const done = await liveProbe(live, [
-    "asked = []",
-    "def windows():",
-    "    asked.append(True)",
-    "    return []",
-    "cli.chrome_windows = windows",
     "cli.bridge_note = lambda port: None",
     "try:",
     `    cli.cmd_stop(${JSON.stringify(["stop", ...flags])})`,
     "finally:",
-    "    print('CHROME_ASKED ' + str(len(asked)))",
+    "    print('STOP_DONE')",
   ].join("\n")).then(ok => ({ ok: true, ...ok }), error => ({ ok: false, ...error }));
   const lines = String(done.stdout || "").trim().split("\n");
-  const marker = lines.at(-1) || "";
-  assert.match(marker, /^CHROME_ASKED \d+$/, `no marker in ${done.stdout}`);
-  return { ...done, said: lines.slice(0, -1), asked: Number(marker.split(" ")[1]) };
+  assert.equal(lines.at(-1), "STOP_DONE", `no marker in ${done.stdout}`);
+  return { ...done, said: lines.slice(0, -1) };
 }
 
 const running: (pid: number) => boolean = pid => {
@@ -1263,7 +1001,6 @@ test("a real stop: the server goes, both ports free, the lock is released, the s
     const stopped = await runLiveStop(live, []);
     assert.equal(stopped.ok, true, stopped.stderr);
     assert.deepEqual(stopped.said, ["Board stopped."]);
-    assert.equal(stopped.asked, 1, "Chrome was asked once, after the server was gone");
     await assertGone(live, pid, "after the stop");
     owned.delete(pid);
 
@@ -1286,7 +1023,6 @@ test("a real stop of a server that ignores SIGTERM: left alone, then ended outri
     assert.match(polite.stderr,
       /stop: the server on \d+ had not let go 10s after SIGTERM and is still the same process; it was left alone\. Nothing was closed\. Try again, or use: facilitator stop --force/,
       polite.stderr);
-    assert.equal(polite.asked, 0, "Chrome was asked after a stop that failed");
     assert.equal(running(pid), true, "the polite stop ended the server by itself");
     const answered = await fetch(`http://127.0.0.1:${live.port}/state`).then(() => true, () => false);
     assert.equal(answered, true, "the board stopped answering after a refused stop");
@@ -1294,7 +1030,6 @@ test("a real stop of a server that ignores SIGTERM: left alone, then ended outri
     const forced = await runLiveStop(live, ["--force"]);
     assert.equal(forced.ok, true, forced.stderr);
     assert.deepEqual(forced.said, ["Board stopped."]);
-    assert.equal(forced.asked, 1);
     await assertGone(live, pid, "after --force");
     owned.delete(pid);
   });

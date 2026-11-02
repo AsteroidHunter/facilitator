@@ -1,7 +1,7 @@
 """The board guard's cases G1 to G20 (root plan, Testing Strategy), G21 to G28 for
 what the board learned since: its folder layout, a stop someone asked for, a board
 on another pair, its own log folder and level, and the phone link; G29 for the
-fixture's own promise that nothing in it opens or asks Chrome; and G30 to G38 for
+fixture's own promise that nothing in it opens Chrome or the app; and G30 to G38 for
 the app owning the board (--own-board, --may-move): adoption and a stop at Quit,
 the app's death, restart and stop through signals, the record, and moves.
 
@@ -82,16 +82,6 @@ def wait_until(check, timeout, step=0.1):
             return value
         time.sleep(step)
     return check()
-
-
-def window_log(info, name):
-    """The lines of one of the fixture's window stand-ins' logs (window/), each the
-    JSON list of a call's arguments; none when the stand-in was never called."""
-    try:
-        text = (Path(info["fixture"]) / "window" / name).read_text()
-    except OSError:
-        return []
-    return [json.loads(line) for line in text.splitlines() if line]
 
 
 def get_state(port, timeout=2.0, info=None):
@@ -591,20 +581,9 @@ class BoardGuardCases(Case):
         self.assertIn("Phone bridge component bridge_gate.py is missing", refused["text"])
 
     def test_g11_cli_restart_while_owned(self):
-        # the board has let a window in (one kept hash), so a restart that cannot
-        # read Chrome's tabs opens nothing
-        self.restart_while_owned(kept=True, opened=[])
-
-    def test_g11b_cli_restart_while_owned_no_window_kept(self):
-        # no window was ever let in: a restart that cannot read Chrome's tabs
-        # opens one app window
-        self.restart_while_owned(kept=False, opened=[False])
-
-    def restart_while_owned(self, kept, opened):
+        # a restart from the command on a board the guard started, with no app
+        # installed: the guard starts nothing, and the command opens nothing
         info = self.fixture()
-        if kept:
-            (Path(info["board"]) / "data" / "window-keys.json").write_text(
-                json.dumps({"keys": [{"hash": "a" * 64, "made": "2026-11-01T00:00:00Z"}]}) + "\n")
         run, pid = self.owned(info)
         cli = self.cli(info)
         before = len(run.names())
@@ -615,11 +594,8 @@ class BoardGuardCases(Case):
             "spec = importlib.util.spec_from_loader(loader.name, loader)",
             "cli = importlib.util.module_from_spec(spec)",
             "loader.exec_module(cli)",
-            "cli.chrome_tabs = lambda: None",
-            "opened = []",
-            "cli.open_app = lambda cfg, dry: opened.append(dry)",
             "cli.cmd_restart(['restart'])",
-            "print(json.dumps({'opened': opened}))",
+            "print(json.dumps({'restarted': True}))",
         ])
         restart = subprocess.Popen([python_of(info), "-c", code],
                                    cwd=str(Path(info["board"]) / "app"), env=fixtures.server_env(info),
@@ -632,7 +608,8 @@ class BoardGuardCases(Case):
             time.sleep(0.1)
         out, err = restart.communicate(timeout=30)
         self.assertEqual(restart.returncode, 0, err)
-        self.assertEqual(json.loads(out.strip().splitlines()[-1])["opened"], opened)
+        self.assertEqual(json.loads(out.strip().splitlines()[-1]), {"restarted": True})
+        self.assertFalse((Path(info["fixture"]) / "open-log.txt").exists(), "the restart opened something")
         i_lost, _ = run.wait_event("lost", 10, after=before, mode="owned")
         _, ready = run.wait_event("ready", FREE_BEFORE_START + START_WAIT, after=i_lost, mode="attached")
         self.assertTrue(ready["verified"])
@@ -871,8 +848,6 @@ class BoardGuardCases(Case):
         run, pid = self.owned(info)
         before = len(run.names())
         said = self.run_cli(info, [
-            "cli.chrome_windows = lambda: None",
-            "cli.close_board_windows = lambda cfg, port: []",
             "cli.cmd_stop(['stop'])",
             "print(json.dumps({'stopped': True}))",
         ])
@@ -1035,9 +1010,13 @@ class BoardGuardCases(Case):
 
     def test_g29_fixture_never_opens_chrome(self):
         # the fixture's own safety, not the guard's: the board's Open in browser
-        # writes to the run's open log, and fails without one; the command neither
-        # opens a Chrome window nor asks Chrome which pages it shows
+        # writes to the run's open log, and fails without one; the command and
+        # the server name no osascript, and the command no Chrome, at all
         info = self.fixture()
+        for name, words in fixtures.NEVER_NAMED.items():
+            text = (Path(info["board"]) / name).read_text()
+            for word in words:
+                self.assertNotIn(word, text, f"{name} names {word}")
         server = fixtures.start_server(info)
         self.popens.append(server)
         origin = f"http://127.0.0.1:{info['port']}"
@@ -1047,24 +1026,8 @@ class BoardGuardCases(Case):
             self.assertEqual(got.status, 200)
         open_log = Path(info["fixture"]) / "open-log.txt"
         self.assertEqual(open_log.read_text().splitlines(), ["https://example.com/fixture-open"])
-        # the board opens its own window: its address, with a launch code only that
-        # window sees, goes to the stand-in open, and nothing else is run
-        said = self.run_cli(info, [
-            f"cli.open_app({{'port': {info['port']}}}, False)",
-            "print(json.dumps({'tabs': cli.chrome_tabs(), 'windows': cli.chrome_windows()}))",
-        ])
-        self.assertEqual(said, {"tabs": None, "windows": None})
-        opened = window_log(info, "opened.jsonl")
-        self.assertEqual(len(opened), 1)
-        self.assertEqual(opened[0][:3], ["-na", "Google Chrome", "--args"])
-        self.assertRegex(opened[0][3], rf"^--app=http://127\.0\.0\.1:{info['port']}/\?launch=[A-Za-z0-9_-]+$")
-        self.assertEqual(window_log(info, "send-argv.jsonl"), [])
-        # the command's own fallback, for a board that does not answer, is written
-        # to the open log
         self.assertTrue(fixtures.stop_server(server, info["port"]))
-        self.run_cli(info, [f"cli.open_app({{'port': {info['port']}}}, False)", "print('{}')"])
-        self.assertEqual(open_log.read_text().splitlines()[-1], f"--app={origin}")
-        # nor does it open the Facilitator app: that is written to the open log too
+        # nor does the command open the Facilitator app: that is written to the open log too
         self.run_cli(info, ["cli.open_desktop_app('/nonexistent/Facilitator.app', False)", "print('{}')"])
         self.assertEqual(open_log.read_text().splitlines()[-1], "desktop-app=/nonexistent/Facilitator.app")
         self.run_cli(info, ["cli.open_desktop_app('/nonexistent/Facilitator.app', False, background=True)", "print('{}')"])

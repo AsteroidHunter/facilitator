@@ -15,14 +15,12 @@ A fixture is <system temp>/facilitator-app-fixture-XXXXXXXX/ and holds:
                             app/facilitator pointed at a path that does not exist,
                             the board's Open in browser writing to the open log
                             instead of opening Chrome, the command never opening
-                            or asking Chrome nor opening the Facilitator app (its
-                            opening written to the open log too), and data/ beside app/ holding a
+                            the Facilitator app (its opening written to the open
+                            log too), and data/ beside app/ holding a
                             synthetic run.config.json,
                             seed.json and profile.json, and .venv linked to the
                             worktree's own data/.venv; with --app-source also the
                             app's own source under desktop/ (add_app_source)
-    window/                 the stand-in open and osascript the board's own window rule runs
-                            (app/server.py's OPEN_PROGRAM and OSASCRIPT_PROGRAM) and their logs
     fakebin/tailscale       the fake of app/tests/resp-harness.cjs, which also notes each call
     home/                   a fake home; home/projects/picked is the folder the tour picks
                             in the board's own folder picker
@@ -50,7 +48,6 @@ import json
 import os
 import pwd
 import random
-import re
 import shutil
 import signal
 import socket
@@ -87,53 +84,17 @@ TS_PATCH = 'TAILSCALE_APP = os.environ.get("FACILITATOR_FAKE_TAILSCALE_APP", "/n
 # no fixture ever opens or asks Chrome. the board's Open in browser (the link menu,
 # the magic box's open-the-site square) writes its address to the run's open log
 # instead, as the apps' own open outside does, and fails when there is no such log;
-# the fixture's command never starts a Chrome window nor asks Chrome which it shows
+# and a fixture is not made when the command or the server names osascript, or the
+# command names Chrome, since nothing here patches those away
+NEVER_NAMED = {"app/server.py": ("osascript",), "app/facilitator": ("osascript", "Google Chrome")}
 OPEN_ANCHOR = '["/usr/bin/open", "-na", "Google Chrome", "--args",'
 OPEN_PATCH = ('["/bin/sh", "-c", \'printf "%s\\\\n" "$3" >> "$FACILITATOR_APP_OPEN_LOG"\', '
               '"open-in-browser", "--args",')
-APP_ANCHOR = 'command = ["open", "-na", "Google Chrome", "--args", f"--app={url}"]'
-APP_PATCH = ('command = ["/bin/sh", "-c", \'printf "%s\\\\n" "$2" >> "$FACILITATOR_APP_OPEN_LOG"\', '
-             '"open-app", "--args", f"--app={url}"]')
-ASK_ANCHOR = 'osascript = shutil.which("osascript")'
-ASK_PATCH = 'osascript = None   # a fixture never asks Chrome'
 # nor opens the Facilitator app: the command's opening of it is written to the run's
 # open log as well
 DESKTOP_ANCHOR = 'command = ["open", "-g", "-a", str(bundle)] if background else ["open", "-a", str(bundle)]'
 DESKTOP_PATCH = ('command = ["/bin/sh", "-c", \'printf "%s\\\\n" "$2" >> "$FACILITATOR_APP_OPEN_LOG"\', '
                  '"open-desktop-app", "-a", ("desktop-app-background=" if background else "desktop-app=") + str(bundle)]')
-# the board opens its own window and sends its tabs on through two programs named in
-# app/server.py by their full paths. Every fixture gets stand-ins for both in
-# <fixture>/window/ (kept off PATH), and the two lines naming the real ones are
-# replaced; a fixture is not made when either line is missing. The stand-in open
-# logs its arguments to opened.jsonl and fails, saying what open-fails holds, when
-# that file is there; the stand-in osascript logs its arguments to send-argv.jsonl,
-# reads the script on its standard input, logs the tab, its place, the page it must
-# still show and the address it is sent to to sent.jsonl, and answers what
-# send-answer holds, or SENT. (The same stand-ins as app/tests/fixture-auth.cts.)
-WINDOW_PROGRAMS = ("OPEN_PROGRAM", "OSASCRIPT_PROGRAM")
-STAND_IN = """#!/usr/bin/env python3
-import json, os, re, sys
-here = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(here, {log!r}), "a") as f:
-    f.write(json.dumps(sys.argv[1:]) + "\\n")
-{after}
-"""
-OPEN_AFTER = """fails = os.path.join(here, "open-fails")
-if os.path.exists(fails):
-    sys.stderr.write(open(fails).read())
-    sys.exit(1)"""
-SEND_AFTER = """script = sys.stdin.read()
-def value(name):
-    found = re.search(r'^\\s*set ' + name + r' to (\\d+|"(?:[^"\\\\]|\\\\.)*")$', script, re.M)
-    if not found:
-        return None
-    text = found.group(1)
-    return text if text[0] != '"' else re.sub(r'\\\\(.)', r'\\1', text[1:-1])
-with open(os.path.join(here, "sent.jsonl"), "a") as f:
-    f.write(json.dumps([value(n) for n in ("wanted", "place", "expected", "goal")]) + "\\n")
-answer = os.path.join(here, "send-answer")
-print(open(answer).read().strip() if os.path.exists(answer) else "SENT")"""
-
 # with --app-source, the app's own source beside the board's, as a checkout carries
 # it, for a run that builds the app from the fixture's checkout (facilitator restart)
 APP_SOURCE = ("desktop/electron/package.json", "desktop/electron/package-lock.json", "desktop/electron/src/",
@@ -301,37 +262,6 @@ def patch_once(text, anchor, patch, what):
     return patched
 
 
-def patch_all(text, anchor, patch, what):
-    """Every occurrence of the anchor, which must be there at least once."""
-    if anchor not in text:
-        raise FixtureError(f"{what}: the anchor {anchor!r} moved; the fixture cannot be made safely")
-    patched = text.replace(anchor, patch)
-    if anchor in patched:
-        raise FixtureError(f"{what}: the patch did not take")
-    return patched
-
-
-def stand_in_window(board, window):
-    """The window stand-ins in window/ and app/server.py with its two lines naming
-    the real open and osascript replaced by them. Not made when either line is
-    missing."""
-    server = board / "app" / "server.py"
-    text = server.read_text()
-    window.mkdir()
-    stands = {"OPEN_PROGRAM": ("opened.jsonl", OPEN_AFTER, "open"),
-              "OSASCRIPT_PROGRAM": ("send-argv.jsonl", SEND_AFTER, "osascript")}
-    for name in WINDOW_PROGRAMS:
-        log, after, program = stands[name]
-        line = re.compile(rf'^{name} = "/usr/bin/[a-z]+"$', re.M)
-        if not line.search(text):
-            raise FixtureError(f"app/server.py names no {name} to stand in for; the fixture cannot be made safely")
-        stand = window / program
-        stand.write_text(STAND_IN.format(log=log, after=after))
-        stand.chmod(0o755)
-        text = line.sub(lambda _: f"{name} = {json.dumps(str(stand))}", text, count=1)
-    server.write_text(text)
-
-
 def build(port=None, app_source=False, lock=True):
     """Make one fixture and return its description (the printed JSON). Its env.json
     has the board ask for the agent key or a window cookie (FACILITATOR_TEST_LOCK=1),
@@ -365,15 +295,17 @@ def _fill(root, port, venv, lock=True):
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
 
+    for name, words in NEVER_NAMED.items():
+        named = [word for word in words if word in (board / name).read_text()]
+        if named:
+            raise FixtureError(f"{name} names {named[0]}, which nothing here stands in for; "
+                               "the fixture cannot be made safely")
     server = board / "app" / "server.py"
     text = patch_once(server.read_text(), TS_ANCHOR, TS_PATCH, "app/server.py")
     server.write_text(patch_once(text, OPEN_ANCHOR, OPEN_PATCH, "app/server.py"))
-    stand_in_window(board, root / "window")
     cli = board / "app" / "facilitator"
     text = patch_once(cli.read_text(), TS_ANCHOR, TS_PATCH, "app/facilitator")
-    text = patch_once(text, APP_ANCHOR, APP_PATCH, "app/facilitator")
-    text = patch_once(text, DESKTOP_ANCHOR, DESKTOP_PATCH, "app/facilitator")
-    cli.write_text(patch_all(text, ASK_ANCHOR, ASK_PATCH, "app/facilitator"))
+    cli.write_text(patch_once(text, DESKTOP_ANCHOR, DESKTOP_PATCH, "app/facilitator"))
     # data/ is private to this account, as the server makes it (app/server.py)
     data = board / "data"
     data.mkdir(mode=0o700)

@@ -19,17 +19,12 @@ interface CliTestsBoundNetServer extends CliTestsNetServer {
 // ---- cli-quiet.test.cts ------------------------------------------------------------
 
 // what one stood-in run of cmd_run is given (run): the run.config.json (an object
-// written as JSON), what the port answers (a key of the test's states), what open
-// prints when it fails ("ok" when it opens), whether the board is still starting, what
-// the board says when asked to open its window ("ok", what open printed there, or null
-// for a board from before it opened its own) and macOS's answer to controlling Chrome
+// written as JSON), what the port answers (a key of the test's states) and whether the
+// board is still starting
 interface CliQuietRunOptions {
   config?: object;
   board?: string;
-  open?: string;
   booting?: boolean;
-  opens?: string | null;
-  allowed?: boolean;
 }
 
 // ---- client-error-reports.test.cts -------------------------------------------------
@@ -70,12 +65,11 @@ type ClientErrorMutation = (r: Record<string, any>) => void;
 
 // ---- cli-stop.test.cts -------------------------------------------------------------
 
-// how the model of a process table, a listing, a clock and Chrome is set up for one
-// stop (harness, stop; DEFAULTS gives each its default): the pids listening on each
-// port offset, what the table says they are, the listing's answers, how the server
-// behaves when signalled, what an answering board names as its folder, the offsets a
-// bind cannot take, Chrome's windows as [id, tab urls] (null for unknown) and its close
-// answers, the config, the lock's port offset and file, the phone link, the fake
+// how the model of a process table, a listing and a clock is set up for one stop
+// (harness, stop; DEFAULTS gives each its default): the pids listening on each port
+// offset, what the table says they are, the listing's answers, how the server behaves
+// when signalled, what an answering board names as its folder, the offsets a bind
+// cannot take, the config, the lock's port offset and file, the phone link, the fake
 // tailscale's Serve config, and whether every file the CLI opens is recorded
 interface CliStopOptions {
   listen?: Record<number, number[]>;
@@ -97,8 +91,6 @@ interface CliStopOptions {
   driftAt?: number | null;
   statePwd?: string;
   bindBlocked?: number[];
-  chrome?: [number, string[]][] | null;
-  closeAnswers?: Record<string, string | null>;
   config?: Record<string, unknown> | null;
   lockOffset?: number | null;
   lockFile?: string;
@@ -123,12 +115,6 @@ interface CliStopRun extends CliStopEvents {
   stdout: string;
   stderr: string;
 }
-// what the two Chrome functions answered (chromeCases): each case's answer and the
-// osascript runs it made as [argv, timeout], and the close script itself
-interface CliStopChromeCases {
-  results: { got: any; runs: [string[], number | null][] }[];
-  script: string;
-}
 // a throwaway board of the real-stop tests (buildLive): its folder, its code folder,
 // its port and its server.py
 interface CliStopLive {
@@ -145,11 +131,8 @@ interface CliStopLive {
 // listing's answers, how the server behaves when signalled, what poll() says of the
 // launched child (null while it runs), whether the port answers after the launch and
 // with what shape, which pid ends up on the port (null for none) and whether it reads
-// back as this folder's, the urls Chrome shows (null for unknown), whether open_app is
-// stood in for ("STUB") or real, what open prints when it fails, what the board says
-// Chrome answered to a tab sent on and to opening its window (null for no answer),
-// macOS's answer to scripting Chrome, whether the board keeps a window's cookie, and
-// whether the board started the update
+// back as this folder's, whether the app is installed (and not running), whether the
+// board keeps a window's cookie, and whether the board started the update
 interface CliRestartOptions {
   listeners?: number[];
   command?: string;
@@ -166,12 +149,7 @@ interface CliRestartOptions {
   stateShape?: string;
   newListener?: number | null;
   newListenerOurs?: boolean;
-  chrome?: string[] | null;
-  openApp?: string;
-  openFails?: string | null;
-  send?: string | null;
-  boardOpens?: string | null;
-  allowed?: boolean;
+  app?: boolean;
   keyKept?: boolean;
   fromBoard?: boolean;
 }
@@ -191,27 +169,6 @@ interface CliRestartRun extends CliRestartEvents {
   stdout: string;
   stderr: string;
 }
-// the window from before the lock at one moment (oldWindowThrough's before and after):
-// what opening the board showed (its status, or "loop" for a redirect loop, the address
-// it ended on, whether it is the board and whether the lock's page), the board page's
-// own read of /state, and whether the window holds a cookie
-interface CliRestartWindowView {
-  page: { status: number | string; url: string; board: boolean; locked: boolean };
-  read: number;
-  cookie: boolean;
-}
-// one path through the window from before the lock (oldWindowThrough): the window
-// before and after, every step the window model saw as [kind, ...], the pid now on
-// the port, whether the board kept a window's cookie, and the lines the path printed
-interface CliRestartOldWindowResult {
-  before: CliRestartWindowView;
-  after: CliRestartWindowView;
-  seen: any[][];
-  pid: number | null;
-  keys: boolean;
-  said: string[];
-}
-
 // ---- cli-update.test.cts -----------------------------------------------------------
 
 // what a command run to its end gave (run): its exit code (1 for a failure that

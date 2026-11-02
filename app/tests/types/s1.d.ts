@@ -23,18 +23,6 @@ interface AgentRoutesSavedCard {
   pending: { mid: number; text: string; ts: number }[];
 }
 
-// what chrome-acceleration.test's withChrome hands each case: the install sandbox,
-// the fake Chrome folder and its Local State file, that file's first text, a reader
-// of the file as it is now, and where the installer's backup of it would go
-interface ChromeAccelerationRun {
-  f: Awaited<ReturnType<import("../installer-sandbox.cts").Api["sandbox"]>>;
-  folder: string;
-  file: string;
-  original: string;
-  read: () => Promise<string>;
-  backup: string;
-}
-
 // a card as the board's state.json keeps it, as bin-server.test reads it (saved):
 // its id, when it last changed, and the rest of its record, compared whole
 interface BinServerSavedCard {

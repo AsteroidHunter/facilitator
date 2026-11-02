@@ -6,7 +6,7 @@
 //
 // Every board here is a sandbox copy on ports the operating system handed out,
 // Tailscale is tests/fixtures/fake-tailscale.py, first on PATH, and the CLI is
-// driven through its own functions with the window and Chrome stubbed out, so
+// driven through its own functions with the app's opening stubbed out, so
 // nothing real is signalled, opened or served.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
@@ -103,8 +103,8 @@ async function board(name: string, { password = true, serve = {}, status, contro
   return { place, port };
 }
 
-// the CLI loaded as a module in a sandbox, with the window and Chrome stubbed:
-// every page it would open is recorded instead. change_bridge is watched: each
+// the CLI loaded as a module in a sandbox, with the app's opening stubbed:
+// every app it would open is recorded instead. change_bridge is watched: each
 // Serve change is written down with whether the board answered at that moment
 async function cli(place: BoardSandbox, port: number, lines: string[], extra: Record<string, string> = {}): Promise<CliBridgeFollowsRun> {
   const code = [
@@ -115,8 +115,7 @@ async function cli(place: BoardSandbox, port: number, lines: string[], extra: Re
     "loader.exec_module(cli)",
     "WINDOWS = []",
     "SEEN = []",
-    "cli.open_app = lambda cfg, dry: WINDOWS.append(cli.window_url(cfg))",
-    "cli.chrome_windows = lambda: []",
+    "cli.open_desktop_app = lambda bundle, dry, background=False: WINDOWS.append(str(bundle))",
     "_change = cli.change_bridge",
     "def _watched(ts, command, action):",
     "    SEEN.append([action, cli.state(PORT) is not None])",
@@ -169,7 +168,7 @@ test("run leaves the phone link on once the board answers, and says nothing more
     const first = await run(place, port);
     assert.equal(first.code, 0, first.stderr);
     assert.deepEqual(first.said, up(port), "run printed more than it always has (a code, a line)");
-    assert.deepEqual(first.windows, [`http://127.0.0.1:${port}`]);
+    assert.deepEqual(first.windows, [], "something was opened with no app installed");
     assert.equal(rootTarget(place), `http://127.0.0.1:${port + 1}`);
     assert.deepEqual(first.seen, [["on", true]], "the link was changed before the board answered");
     assert.equal(mutations(place).length, 1);

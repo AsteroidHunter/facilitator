@@ -41,7 +41,6 @@ async function drive(argv: string[], state?: object) {
     "cli.subprocess = types.SimpleNamespace(run=nope, Popen=nope, DEVNULL=subprocess.DEVNULL,",
     "    STDOUT=subprocess.STDOUT, PIPE=subprocess.PIPE, SubprocessError=subprocess.SubprocessError)",
     "cli.cmd_run = lambda args: CALLS.append('run')",
-    "cli.board_window = lambda *a, **k: CALLS.append('window')",
     `STATE = json.loads(${JSON.stringify(JSON.stringify(state || {}))})`,
     "cli.state = lambda port, timeout=2: STATE",
     `sys.argv = ["facilitator"] + ${JSON.stringify(argv)}`,

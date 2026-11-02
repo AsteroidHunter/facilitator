@@ -256,7 +256,7 @@ test("a new copy that fails to open leaves the board running, and the command sa
     Object.assign(out, { before, after: { app: appPid(), board: boardPid() }, cli: done.value, said: done.said,
                          misses: watch.misses, state: state.status, record: record(info) });
     assert.equal(typeof done.value.exit, "string", JSON.stringify(done.value));
-    assert.match(done.value.exit, /^The new Facilitator did not open within 40 s, so no app shows the board; the board keeps running on port \d+\. Open Facilitator \(.*Facilitator\.app\) to try again, or see the board in Chrome with: facilitator run --chrome$/);
+    assert.match(done.value.exit, /^The new Facilitator did not open within 40 s, so no app shows the board; the board keeps running on port \d+\. Open Facilitator \(.*Facilitator\.app\) to try again\.$/);
     assert.equal(out.after.board, before.board, "the board's pid changed");
     assert.equal(state.status, 200);
     assert.deepEqual(watch.misses, []);

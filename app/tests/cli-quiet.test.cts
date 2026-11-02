@@ -1,13 +1,13 @@
 // What `facilitator run` prints. A real run says the board is up and is live,
-// two lines, and names no lane; nothing about the window unless it failed to
-// open; --dry-run keeps its longer account. It never types into or starts an
+// two lines, and names no lane; --dry-run keeps its longer account. It never
+// opens a window when no app is installed. It never types into or starts an
 // agent's session, and a lane's tmux, instruction and prompt, left from older
 // versions, are not read. A broken run.config.json is one plain line naming
 // the file, for every command that reads it.
 //
-// The CLI is driven in-process with stand-ins for the board's answer, the
-// browser launcher and Popen, so no server starts, no window opens and no port
-// is used. The config-file cases run the real command and end before anything
+// The CLI is driven in-process with stand-ins for the board's answer, every
+// program it runs and Popen, so no server starts, nothing opens and no port is
+// used. The config-file cases run the real command and end before anything
 // is started.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
@@ -66,14 +66,10 @@ function loadCli() {
 
 // One run of cmd_run with everything outside the CLI stood in for. `board` is
 // what the port answers (null for nothing yet, then a board once the launch
-// has been made), `open` is "ok" or the message `open` prints when it fails.
-// `opens` is what the board answers when asked to open its window: "ok", the
-// message open printed there, or null for a board from before it opened its
-// own window, which leaves the command to open it. `allowed` is macOS's answer
-// to whether this app may control Chrome without asking, false unless a test
-// says, so no run here depends on the Mac's own.
+// has been made); every program run is written down and answers that it
+// worked.
 async function run(args: string[], { config = { port: PORT, lanes: LANES }, board = "uncovered",
-                          open = "ok", booting = false, opens = "ok", allowed = false }: CliQuietRunOptions = {}) {
+                          booting = false }: CliQuietRunOptions = {}) {
   await writeConfig(config);
   const states: Record<string, object> = {
     uncovered: { boxes: [], queued: 0, listening: { facilitator: false, example: false }, busy: {}, listenerGap: { facilitator: 99999, example: 99999 } },
@@ -84,14 +80,10 @@ async function run(args: string[], { config = { port: PORT, lanes: LANES }, boar
   const { code, stdout, stderr } = await execFileAsync("python3", ["-c", [
     loadCli(),
     `STATE = json.loads(${JSON.stringify(JSON.stringify(states[board]))})`,
-    `OPEN = ${JSON.stringify(open)}`,
     "CALLS = []",
     "def fake_run(argv, **kw):",
     "    CALLS.append(list(argv))",
-    "    ok = types.SimpleNamespace(returncode=0, stdout='', stderr='')",
-    "    if argv[0] == 'open' and OPEN != 'ok':",
-    "        return types.SimpleNamespace(returncode=1, stdout='', stderr=OPEN + '\\n')",
-    "    return ok",
+    "    return types.SimpleNamespace(returncode=0, stdout='', stderr='')",
     "class Child:",
     "    def __init__(self, argv, **kw):",
     "        CALLS.append(['popen'] + list(argv))",
@@ -106,14 +98,6 @@ async function run(args: string[], { config = { port: PORT, lanes: LANES }, boar
     "def fake_state(port, timeout=2):",
     "    return ANSWERS.pop(0) if ANSWERS else STATE",
     "cli.state = fake_state",
-    `OPENS = ${opens === null ? "None" : JSON.stringify(opens)}`,
-    "def fake_board_window(port, route, body, timeout):",
-    "    CALLS.append(['board', port, route, body.decode()])",
-    "    if OPENS is None:",
-    "        return None",
-    "    return (200, {'opened': True}) if OPENS == 'ok' else (502, {'error': 'could not open Chrome', 'said': OPENS})",
-    "cli.board_window = fake_board_window",
-    `cli.chrome_allowed = lambda: ${allowed ? "True" : "False"}`,
     `cli.cmd_run(${JSON.stringify(args)})`,
     "sys.stdout.flush()",
     "print('CALLS ' + json.dumps(CALLS))",
@@ -128,20 +112,14 @@ async function run(args: string[], { config = { port: PORT, lanes: LANES }, boar
   };
 }
 
-const opened: (calls: any[][]) => any[][] = calls => calls.filter(c => c[0] === "open");
-const asked: (calls: any[][]) => any[][] = calls => calls.filter(c => c[0] === "board");
+// every program the run ran, which with no app installed is none
+const ran: (calls: any[][]) => any[][] = calls => calls.filter(c => c[0] !== "popen");
 
 test("a run with every lane covered says the board is up and nothing else", async () => {
   const done = await run(["run"], { board: "covered", config: { port: PORT, lanes: [LANES[0]] } });
   assert.deepEqual(done.said, UP, done.stderr);
-  // the board opens its own window, and the command runs nothing for it
-  assert.deepEqual(asked(done.calls), [["board", PORT, "/window/open", BOARD]]);
-  assert.deepEqual(opened(done.calls), []);
+  assert.deepEqual(ran(done.calls), [], "a run with no app installed ran something");
   assert.equal(done.stderr, "");
-  // a board from before it opened its own window: the command opens it, as it always did
-  const older = await run(["run"], { board: "covered", opens: null, config: { port: PORT, lanes: [LANES[0]] } });
-  assert.deepEqual(older.said, UP, older.stderr);
-  assert.deepEqual(opened(older.calls), [["open", "-na", "Google Chrome", "--args", `--app=${BOARD}`]]);
 });
 
 test("a run that has to start the board says the same two lines", async () => {
@@ -159,98 +137,24 @@ test("a run says the same two lines whatever the lanes are doing, and names no l
   }
 });
 
-test("an app_url in the config changes the window, not the address the board is said to be on", async () => {
+test("an app_url in the config changes neither the address the board is said to be on nor what is opened", async () => {
   const done = await run(["run"], { board: "covered", config: { port: PORT, app_url: "http://127.0.0.1:9/", lanes: [LANES[0]] } });
   assert.deepEqual(done.said, UP);
-  assert.deepEqual(opened(done.calls), [["open", "-na", "Google Chrome", "--args", "--app=http://127.0.0.1:9/"]]);
-  assert.deepEqual(asked(done.calls), [], "the board was asked to open a page not its own");
-});
-
-test("app_fullscreen true starts the window in full screen, and no other value changes the launch", async () => {
-  // the board reads app_fullscreen itself (board-lock.test.cjs), so the command's ask is the same either way
-  const board = await run(["run"], { board: "covered", config: { port: PORT, app_fullscreen: true, lanes: [LANES[0]] } });
-  assert.deepEqual(asked(board.calls), [["board", PORT, "/window/open", BOARD]]);
-  assert.deepEqual(opened(board.calls), []);
-  // and a board from before it did opens it here, full screen as it always did
-  const full = await run(["run"], { board: "covered", opens: null,
-                                    config: { port: PORT, app_fullscreen: true, lanes: [LANES[0]] } });
-  assert.deepEqual(full.said, UP, full.stderr);
-  assert.deepEqual(opened(full.calls), [["open", "-na", "Google Chrome", "--args", `--app=${BOARD}`, "--start-fullscreen"]]);
-  for (const value of [false, "true", 1, null]) {
-    const same = await run(["run"], { board: "covered", opens: null,
-                                      config: { port: PORT, app_fullscreen: value, lanes: [LANES[0]] } });
-    assert.deepEqual(opened(same.calls), [["open", "-na", "Google Chrome", "--args", `--app=${BOARD}`]],
-      `app_fullscreen ${JSON.stringify(value)} changed the launch`);
-  }
-});
-
-test("a dry run says when the window would be full screen", async () => {
-  const full = await run(["run", "--dry-run"], { board: "covered", config: { port: PORT, app_fullscreen: true, lanes: [LANES[0]] } });
-  assert.ok(full.said.includes(`window: would open ${BOARD} as a chromeless full-screen app window`), full.said.join("\n"));
-  assert.deepEqual(opened(full.calls), [], "a dry run opened a window");
-  assert.deepEqual(asked(full.calls), [], "a dry run asked the board to open a window");
-});
-
-test("a window that fails to open is one plain line, and is never reported as opened", async () => {
-  // what open said comes back from the board, and from open run here for a board from before
-  const failed = "Unable to find application named 'Google Chrome'";
-  for (const options of [{ opens: failed }, { opens: null, open: failed }]) {
-    const done = await run(["run"], { board: "covered", config: { port: PORT, lanes: [LANES[0]] }, ...options });
-    assert.deepEqual(done.said, [
-      ...UP,
-      `could not open Chrome (Unable to find application named 'Google Chrome'); open Chrome, then run facilitator run`,
-    ], JSON.stringify(options));
-    assert.ok(!done.said.some(line => /opened/.test(line)), "a window that failed was called opened");
-  }
-  // a board that could say nothing of what open printed is still the one line
-  const bare = await run(["run"], { board: "covered", opens: "", config: { port: PORT, lanes: [LANES[0]] } });
-  assert.deepEqual(bare.said, [...UP, `could not open Chrome; open Chrome, then run facilitator run`]);
-});
-
-// after the board says it opened its window, the command brings Chrome to the
-// front from the app it runs in: AppleScript's activate, no address, no code
-const FORWARD = ["/usr/bin/osascript", "-e",
-  'if application "Google Chrome" is running then\n  tell application "Google Chrome" to activate\nend if'];
-const forwarded: (calls: any[][]) => any[][] = calls => calls.filter(c => c[0].endsWith("osascript"));
-
-test("Chrome is brought forward once after the board opens its window, and never after a failure", async () => {
-  const lanes = { port: PORT, lanes: [LANES[0]] };
-  const done = await run(["run"], { board: "covered", allowed: true, config: lanes });
-  assert.deepEqual(done.said, UP, done.stderr);
-  assert.deepEqual(forwarded(done.calls), [FORWARD]);
-  assert.deepEqual(opened(done.calls), [], "a window was opened besides the board's");
-  const order = done.calls.filter(c => c[0] === "board" || c[0].endsWith("osascript")).map(c => c[0]);
-  assert.deepEqual(order, ["board", "/usr/bin/osascript"], "Chrome was brought forward before the board answered");
-  // the board could not open Chrome: the same one line, and Chrome is left alone
-  const failed = await run(["run"], { board: "covered", allowed: true, config: lanes,
-                                      opens: "Unable to find application named 'Google Chrome'" });
-  assert.deepEqual(failed.said, [...UP,
-    `could not open Chrome (Unable to find application named 'Google Chrome'); open Chrome, then run facilitator run`]);
-  assert.deepEqual(forwarded(failed.calls), []);
-  // a dry run, a board from before (the command's own open comes forward as it
-  // always did), and a Mac that would have to ask first: nothing is activated
-  for (const [what, args, options] of [["a dry run", ["run", "--dry-run"], {}],
-                                       ["an older board", ["run"], { opens: null }],
-                                       ["macOS would ask", ["run"], { allowed: false }]] as [string, string[], CliQuietRunOptions][]) {
-    const other = await run(args, { board: "covered", allowed: true, config: lanes, ...options });
-    assert.deepEqual(forwarded(other.calls), [], `${what}: Chrome was brought forward`);
-  }
+  assert.deepEqual(ran(done.calls), []);
 });
 
 test("--dry-run keeps its own account, line for line, and names no lane", async () => {
   const idle = await run(["run", "--dry-run"], { board: "uncovered", config: { port: PORT, lanes: LANES }, booting: true });
   assert.deepEqual(idle.said, [
     `server: would start ${path.join(fixtureDir, "server.py")}`,
-    `window: would open ${BOARD} as a chromeless app window`,
   ]);
-  assert.deepEqual(opened(idle.calls), [], "a dry run opened a window");
+  assert.deepEqual(ran(idle.calls), [], "a dry run ran something");
   assert.equal(idle.calls.filter(c => c[0] === "popen").length, 0, "a dry run started the board");
 
   for (const board of ["covered", "partial", "uncovered", "midclaim"]) {
     const up = await run(["run", "--dry-run"], { board });
     assert.deepEqual(up.said, [
       `server: already up on ${PORT}`,
-      `window: would open ${BOARD} as a chromeless app window`,
     ], `${board}: ${up.stderr}`);
   }
 });

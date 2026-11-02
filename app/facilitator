@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """facilitator: board CLI.
 
-  facilitator run [--dry-run] [--chrome]
+  facilitator run [--dry-run]
       on a Mac with this checkout's Facilitator app installed (facilitator app
       install), open the app, which starts the board or takes over the one
       running, and wait up to 40 s for the board wherever the app put it; no
-      Chrome window, no server of run's own. --chrome, or no app, keeps the
-      way below. Otherwise:
-      start the server and the app window. That is all it touches:
+      server of run's own. Otherwise:
+      start the server. That is all it touches:
       it says the board is up and nothing more. The board listens on the port
       in run.config.json and the one above it; when something else holds that
       pair, run moves the board to the next free pair, writes the new port
@@ -35,13 +34,6 @@
       process is stopped: the one holding the listening socket, read back as
       this folder's server.py first, by SIGTERM and never by SIGKILL, and the
       port is polled until it is really free before the replacement starts.
-      Every Chrome tab already showing the board then loads it again, in the
-      tab it is in, and while the board has let no window in yet, as after an
-      update from before its lock, it does so on a launch link, so a window
-      from before the lock is let in too. A new chromeless app window is
-      opened only when nothing is showing the board. When Chrome cannot be
-      asked, a window is opened only if the board has let no window in yet,
-      and nothing is said.
       Touches no lane, no tmux session and no bridge, and never moves the
       board to another port. --dry-run says what it would do and does nothing.
   facilitator stop [--dry-run] [--force]
@@ -50,19 +42,15 @@
       asking something is said, and an app that quit leaving the board up is
       followed by the stop below. Refused in the app's own terminal, which
       Quit would end. Otherwise:
-      end this board's server and close the board's own Chrome window. The
-      server is found and stopped the way restart does it: the one process
-      holding the listening socket, read back as this folder's server.py
-      first, asked to quit with SIGTERM, and both of its ports polled until
-      they are really free. Only then does Chrome come into it: a window is
-      closed only when every tab in it is the board's own page, by its window
-      id and after its tabs are read again, and a board tab sharing a window
-      with other tabs is left open and said so. Chrome is never started, and
-      when it cannot be asked one line says so. A server still there after
-      10 seconds is left alone and reported; --force then ends it outright
-      with one SIGKILL to that same process, read a third time first. Once
-      the server is gone (or was not running), and a phone password has been
-      set, the phone bridge is taken off as `facilitator bridge off` does it:
+      end this board's server. The server is found and stopped the way
+      restart does it: the one process holding the listening socket, read
+      back as this folder's server.py first, asked to quit with SIGTERM, and
+      both of its ports polled until they are really free. A server still
+      there after 10 seconds is left alone and reported; --force then ends
+      it outright with one SIGKILL to that same process, read a third time
+      first. Once the server is gone (or was not running), and a phone
+      password has been set, the phone bridge is taken off as
+      `facilitator bridge off` does it:
       only this board's root handler goes, every other Serve path, port,
       Funnel route and Service stays. It says nothing when the bridge is off
       already or goes off, and one line when it cannot be taken off; a stop
@@ -70,8 +58,8 @@
       password set it only notes an active bridge. Touches no lane, no tmux
       session and no saved file. --dry-run says what it would do and does
       nothing. The board also starts this command itself after three days
-      with no activity, with the from-board mark, and that stop asks Chrome
-      nothing and prints nothing anyone reads; the next run or status says
+      with no activity, with the from-board mark, and that stop prints
+      nothing anyone reads; the next run or status says
       "The board stopped itself after three days unused." once. That
       three-day timer is a temporary fix for the Chrome-window version and
       will not be in the native Mac app.
@@ -233,7 +221,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -264,9 +251,8 @@ LOG_KEEP = 30   # dated bridge files kept, oldest deleted
 # set by the board on an update it starts when the person says yes to its
 # pop-up (server.py, the update): the update then writes the stage it has
 # reached on lines of their own for the page's progress bar, and its restart
-# asks Chrome only when macOS lets it without asking the person (cmd_restart).
-# The board sets it too on the stop it starts after three days unused
-# (server.py, the idle stop), which then asks Chrome nothing (cmd_stop)
+# opens the app only as cmd_restart says. The board sets it too on the stop
+# it starts after three days unused (server.py, the idle stop)
 FROM_BOARD_VARIABLE = "FACILITATOR_UPDATE_FROM_BOARD"
 FROM_BOARD = os.environ.get(FROM_BOARD_VARIABLE) == "1"
 # the idle mark: set beside the from-board mark on the stop the board starts
@@ -840,86 +826,6 @@ def moved_line(old, new, linked, cfg):
     return line
 
 
-def window_url(cfg):
-    """The page the app window shows: the configured one, or this board's own
-    root on loopback. One place, so the window that is opened and the window
-    that is looked for can never be two different pages."""
-    return cfg.get("app_url") or f"http://127.0.0.1:{cfg['port']}"
-
-
-def board_window(port, route, body, timeout):
-    """One of the board's window routes, asked with the agent key: (status,
-    answer) for any answer the board gives, None when no board answered. The
-    board opens its window and sends its tabs on itself, with the launch code
-    inside, and its answer never holds one."""
-    try:
-        with LOCAL.open(local_request(port, route, body, "POST"), timeout=timeout) as answer:
-            status, raw = answer.status, answer.read()
-    except urllib.error.HTTPError as refused:
-        status, raw = refused.code, refused.read()
-    except (OSError, ValueError, http.client.HTTPException):
-        return None
-    try:
-        said = json.loads(raw)
-    except ValueError:
-        said = None
-    return status, said if isinstance(said, dict) else {}
-
-
-def open_app(cfg, dry):
-    url = window_url(cfg)
-    # a config without the app_fullscreen key launches exactly as it always did
-    full = cfg.get("app_fullscreen") is True
-    if dry:
-        kind = "a chromeless full-screen app window" if full else "a chromeless app window"
-        print(f"window: would open {url} as {kind}")
-        return
-    if same_board_page(url, f"http://127.0.0.1:{cfg['port']}"):
-        # this board's own page: the board opens it in Chrome itself, with
-        # the window's launch code inside, full screen as the config says,
-        # and says whether Chrome opened. A board from before it did that
-        # answers 404, and the window is opened here as it always was
-        answer = board_window(cfg["port"], "/window/open", url.encode(), 45)
-        if answer is not None and answer[0] == 200:
-            bring_chrome_forward()
-            return
-        if answer is not None and answer[0] == 502:
-            print(chrome_failed(str(answer[1].get("said") or "").strip()))
-            return
-    command = ["open", "-na", "Google Chrome", "--args", f"--app={url}"]
-    if full:
-        command.append("--start-fullscreen")
-    opened = subprocess.run(command, capture_output=True, text=True, check=False)
-    if opened.returncode != 0:
-        said = (opened.stderr or "").strip().splitlines()
-        print(chrome_failed(said[0] if said else ""))
-
-
-def chrome_failed(said):
-    """The one line a window that did not open gets: that Chrome could not be
-    opened, with the first line open printed, and what to do. No address: the
-    board's plain address shows only its lock page, and a launch code printed
-    here would reach whatever ran the command."""
-    return f"could not open Chrome{f' ({said})' if said else ''}; open Chrome, then run facilitator run"
-
-
-# Chrome brought to the front, and nothing more, once the board has opened its
-# window: no address, no code, no window. The board's open of Chrome is asked
-# for by the app that started the board, and since macOS 14 that app may not
-# be let bring Chrome in front of the one being typed in; this is asked from
-# the app this command runs in, as the command's own open was. Not `open -a`:
-# on a running Chrome that is a click on its Dock icon, which leaves app
-# windows such as the board's out, so Chrome opens a new ordinary window, or
-# lifts its other windows over the board's (and `open -na` with no page opens
-# a new window outright). AppleScript's activate is not that reopen and opens
-# nothing, and the script never starts Chrome.
-CHROME_FORWARD_SCRIPT = "\n".join([
-    'if application "Google Chrome" is running then',
-    '  tell application "Google Chrome" to activate',
-    'end if',
-])
-
-
 # --- the Facilitator app: the Mac app that owns the board while it runs ------
 #
 # On a Mac where this checkout's app is installed (facilitator app install), the
@@ -1268,27 +1174,9 @@ def bring_in_new_copy(app, port, dry, always=False):
     board = "the board keeps running" if this_board(board_state(port)) else "the board is not running"
     if now is None:
         sys.exit(f"The new Facilitator did not open within {APP_WAIT:.0f} s, so no app shows the board; "
-                 f"{board} on port {port}. Open Facilitator ({bundle}) to try again, or see the board "
-                 "in Chrome with: facilitator run --chrome")
+                 f"{board} on port {port}. Open Facilitator ({bundle}) to try again.")
     print("app: Facilitator " + ("rebuilt and " if changed else "") + "opened again; it took the running board over.")
     return now
-
-
-def bring_chrome_forward():
-    """Bring Chrome to the front after the board has opened its window. Only
-    when macOS already lets this app control Chrome without asking
-    (chrome_allowed), so it never brings up a question of its own; otherwise,
-    and on any failure, nothing is done and nothing is said."""
-    if not chrome_allowed():
-        return
-    osascript = shutil.which("osascript")
-    if not osascript:
-        return
-    try:
-        subprocess.run([osascript, "-e", CHROME_FORWARD_SCRIPT],
-                       capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        pass
 
 
 # --- restart: finding, stopping and starting this board's own server -------
@@ -1305,8 +1193,6 @@ def bring_chrome_forward():
 STOP_WAIT = 10.0        # seconds the old server gets to let go of the port
 START_WAIT = 20.0       # seconds the replacement gets to answer on it
 POLL_EVERY = 0.1        # how often both waits look again
-LOOPBACK_NAMES = frozenset({"localhost", "::1", "ip6-localhost"})
-DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 def listener_pids(port):
@@ -1921,207 +1807,12 @@ def start_and_confirm(port, wait=START_WAIT):
         time.sleep(POLL_EVERY)
 
 
-# --- restart: Chrome's tabs, read here and sent on by the board ---------------
-# After a restart every Chrome tab showing the board is sent, where it is, to
-# its own page again, with a launch code only while the board has let no
-# window in yet (relaunch_board_tabs). The command reads the tabs with the
-# script below and hands the board the ones showing it; the board sends each
-# one on itself, with the same kind of script, so any code goes from the
-# board to Chrome and never through this command. The script asks Chrome
-# alone: whether Chrome is running is read by AppleScript itself, which
-# neither starts Chrome nor asks System Events, so the one permission it can
-# ever need is the one to control Chrome. macOS asks that for the app at
-# the head of the process chain, and the board sending the tabs on is the one
-# this same restart has just started, so its sends use the permission this
-# reading has just used. Chrome opens each address in its tab as one typed
-# there: the window is not brought to the front.
-CHROME_TABS_SCRIPT = "\n".join([
-    'if not (application "Google Chrome" is running) then return "NOTRUNNING"',
-    # inside Chrome's block the bare word tab means Chrome's tab class, so the
-    # separator is made out here
-    'set sep to character id 9',
-    'set listed to {}',
-    'tell application "Google Chrome"',
-    '  repeat with w in every window',
-    '    set entry to ((id of w) as text)',
-    '    repeat with t in every tab of w',
-    '      set entry to entry & sep & (URL of t as text)',
-    '    end repeat',
-    '    set end of listed to entry',
-    '  end repeat',
-    'end tell',
-    "set AppleScript's text item delimiters to linefeed",
-    'return listed as text',
-])
-def chrome_tabs():
-    """Every Chrome window as (id, [tab URLs]), ordinary windows and chromeless
-    app windows alike, or None when that could not be established. An empty
-    list is a real absence: Chrome is not running, which is read without
-    starting it. A refusal (no automation permission) is None, an unknown and
-    not an absence. This only reads."""
-    osascript = shutil.which("osascript")
-    if not osascript:
-        return None
-    try:
-        seen = subprocess.run([osascript, "-e", CHROME_TABS_SCRIPT],
-                              capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if seen.returncode != 0:
-        return None
-    out = seen.stdout.strip()
-    if out == "NOTRUNNING":
-        return []
-    windows = []
-    for line in out.splitlines():
-        first, *urls = line.strip("\r\n").split("\t")
-        if first.strip().isdigit():
-            windows.append((int(first), [u.strip() for u in urls]))
-    return windows
-
-
-def loopback_host(host):
-    """Whether that host name is a spelling of this machine's own loopback."""
-    host = host.strip("[]").lower()
-    if host in LOOPBACK_NAMES:
-        return True
-    parts = host.split(".")
-    return (len(parts) == 4 and parts[0] == "127"
-            and all(p.isdigit() and int(p) < 256 for p in parts))
-
-
-def page_identity(url):
-    """A page reduced to what decides whether it is this board: the scheme,
-    the host with every loopback spelling read as one host, the port with a
-    missing one read as the scheme's default, and the path with a bare host
-    and a trailing slash both read as "/". Query and fragment are dropped on
-    purpose: that is where the selected card lives, and the board showing
-    another card is still the board. None for anything that is not an http or
-    https page, so a file:// or chrome:// page can never match."""
-    try:
-        bits = urlparse((url or "").strip())
-        host = (bits.hostname or "").lower()
-        port = bits.port
-    except ValueError:
-        return None
-    if bits.scheme not in DEFAULT_PORTS or not host:
-        return None
-    path = bits.path or "/"
-    if not path.startswith("/"):
-        path = "/" + path
-    path = path.rstrip("/") or "/"
-    return (bits.scheme, "loopback" if loopback_host(host) else host,
-            port or DEFAULT_PORTS[bits.scheme], path)
-
-
-def same_board_page(url, board):
-    """True when that URL is this board's page under the rule above. Another
-    port on the same loopback is a different board and does not match."""
-    here = page_identity(board)
-    there = page_identity(url)
-    return here is not None and here == there
-
-
-def board_tabs(cfg, windows):
-    """Every tab of those windows that shows this board, as (window id, place
-    counted from 1, URL)."""
-    boards = board_addresses(cfg, cfg["port"])
-    return [(wid, place, url) for wid, urls in windows for place, url in enumerate(urls, 1)
-            if any(same_board_page(url, board) for board in boards)]
-
-
-def relaunch_board_tabs(cfg):
-    """After a restart, have the board send every Chrome tab showing it to
-    its own page again, which is the reload a restart needs. A window the
-    board opened before its lock came in (v0.3.37) carries no window cookie,
-    and the board started again refuses it; while the board has let no window
-    in yet, as on the first restart after an update from before the lock, the
-    board puts a launch code of its own in each tab's page, and the window
-    gets the cookie that way, the way a window the board opens for
-    facilitator run gets it. Once any window has been let in, the board makes
-    no code for a tab. The tabs are read here and sent on by the board, so no
-    code ever comes back to this command. Returns how many board tabs there
-    were, or None when Chrome could not be asked, or the board could not send
-    any of them."""
-    windows = chrome_tabs()
-    if windows is None:
-        return None
-    tabs = board_tabs(cfg, windows)
-    if not tabs:
-        return 0
-    body = json.dumps({"tabs": [[wid, place, url] for wid, place, url in tabs]}).encode()
-    answer = board_window(cfg["port"], "/window/relaunch", body, 15 + 12 * len(tabs))
-    sent = answer[1].get("sent") if answer is not None and answer[0] == 200 else None
-    if not isinstance(sent, list) or not any(isinstance(one, str) for one in sent):
-        return None
-    return len(tabs)
-
-
-# macOS's own check of whether one app may send another Apple Events, asked
-# with asking turned off: the numbers and the bundle id it takes
-CHROME_BUNDLE = "com.google.Chrome"
-AE_BUNDLE_TYPE = int.from_bytes(b"bund", "big")   # typeApplicationBundleID
-AE_ANY = int.from_bytes(b"****", "big")           # typeWildCard: every event
-CHROME_ALLOWED_WAIT = 2.0   # seconds macOS gets to answer whether Chrome may be scripted
-
-
-def chrome_allowed():
-    """True when this command may script Chrome without macOS asking the
-    person first: Chrome is running and the app this command runs under was
-    already allowed to control it. macOS answers for the app at the head of
-    the process chain, so for an update the board started that is the app
-    that started the board (Terminal, for a board facilitator run started
-    there). Nothing is sent to Chrome and nothing comes up on the screen.
-    False for every other answer (not allowed, never asked, Chrome not
-    running) and when the check cannot be made."""
-    if sys.platform != "darwin":
-        return False
-    try:
-        services = ctypes.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
-        create, dispose = services.AECreateDesc, services.AEDisposeDesc
-        check = services.AEDeterminePermissionToAutomateTarget
-    except (OSError, AttributeError):
-        return False
-
-    class Desc(ctypes.Structure):
-        _fields_ = [("descriptorType", ctypes.c_uint32), ("dataHandle", ctypes.c_void_p)]
-
-    create.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_long, ctypes.POINTER(Desc)]
-    create.restype = ctypes.c_int16
-    dispose.argtypes = [ctypes.POINTER(Desc)]
-    dispose.restype = ctypes.c_int16
-    check.argtypes = [ctypes.POINTER(Desc), ctypes.c_uint32, ctypes.c_uint32, ctypes.c_bool]
-    check.restype = ctypes.c_int32
-    answer = []
-
-    def ask():
-        target = Desc()
-        bundle = CHROME_BUNDLE.encode()
-        try:
-            if create(AE_BUNDLE_TYPE, bundle, len(bundle), ctypes.byref(target)) != 0:
-                return
-            try:
-                answer.append(check(ctypes.byref(target), AE_ANY, AE_ANY, False) == 0)
-            finally:
-                dispose(ctypes.byref(target))
-        except (OSError, ValueError, ctypes.ArgumentError):
-            pass
-
-    # macOS can leave this check waiting for good on a Chrome that is still
-    # starting, the one the board's own open has just started; a check that
-    # has not answered in time is not allowed, and its thread is left behind
-    asking = threading.Thread(target=ask, daemon=True)
-    asking.start()
-    asking.join(CHROME_ALLOWED_WAIT)
-    return answer == [True]
-
-
 # the hashes of the window cookies the board keeps (server.py, _lock_up), read
 # as the server reads them
 WINDOW_KEYS = DATA / "window-keys.json"
 WINDOW_HASH_SHAPE = re.compile(r"[0-9a-f]{64}")
 WINDOW_KEYS_KEPT = 16   # server.py's: window cookies the board keeps, the oldest let go past these
-WINDOW_KEYS_LOCK_WAIT = 2.0   # server.py's: seconds a writer of the file waits for the other one
+WINDOW_KEYS_LOCK_WAIT = 2.0   # seconds a writer of the file waits for another one
 
 
 def read_window_keys():
@@ -2147,11 +1838,11 @@ def window_key_kept():
 
 def window_keys_locked(write):
     """write() run while this process alone writes data/window-keys.json: the
-    server and the board guard (through this command) both add to it, so each
-    holds an exclusive lock on the data folder itself while it reads the file
-    and writes it again (server.py, _window_keys_locked). Tried every 10 ms
-    for WINDOW_KEYS_LOCK_WAIT seconds, then an OSError. A reader takes no
-    lock, since each write is a whole file moved into place."""
+    board guard adds to it through this command, which holds an exclusive lock
+    on the data folder itself while it reads the file and writes it again, so
+    two writes never cross. Tried every 10 ms for WINDOW_KEYS_LOCK_WAIT
+    seconds, then an OSError. A reader takes no lock, since each write is a
+    whole file moved into place."""
     fd = os.open(DATA, os.O_RDONLY)
     try:
         deadline = time.monotonic() + WINDOW_KEYS_LOCK_WAIT
@@ -2173,9 +1864,8 @@ def new_window_pass(drop=None):
     board guard asks for one (board_guard.py, the pass command) and handed to
     the app on the guard's pipe alone: no route answers with it, no program
     has it in its arguments, and this command never prints it. Its hash goes
-    into data/window-keys.json as the board adds a window's (server.py,
-    _new_window_key): the file read fresh, the entry whose hash is drop (the
-    cookie the app held before) let go, the new one added, the newest
+    into data/window-keys.json: the file read fresh, the entry whose hash is
+    drop (the cookie the app held before) let go, the new one added, the newest
     WINDOW_KEYS_KEPT kept, and the file written whole for this account alone.
     The board reads the file again when a cookie it does not hold arrives
     (server.py, _windowed). OSError when the file could not be written."""
@@ -2196,151 +1886,6 @@ def new_window_pass(drop=None):
             raise
     window_keys_locked(write)
     return value
-
-
-# --- stop: closing the board's own window ------------------------------------
-# Chrome is one process, so one window can only be closed through its own
-# scripting. The id and the pages the window must still show go in as
-# arguments, never as script text.
-CLOSE_WINDOW_SCRIPT = "\n".join([
-    'on run argv',
-    '  if (count of argv) < 2 then return "BADARGS"',
-    '  set wanted to (item 1 of argv) as integer',
-    '  set expected to rest of argv',
-    '  tell application "System Events"',
-    '    if not (exists process "Google Chrome") then return "GONE"',
-    '  end tell',
-    '  tell application "Google Chrome"',
-    '    set candidates to (every window whose id is wanted)',
-    '    if (count of candidates) is not 1 then return "GONE"',
-    '    set win to item 1 of candidates',
-    '    set seen to {}',
-    '    repeat with t in every tab of win',
-    '      set end of seen to (URL of t as text)',
-    '    end repeat',
-    '    set agreed to false',
-    '    considering case',
-    '      set agreed to (seen = expected)',
-    '    end considering',
-    '    if not agreed then return "CHANGED"',
-    '    close win',
-    '  end tell',
-    '  return "CLOSED"',
-    'end run',
-])
-
-
-def chrome_windows():
-    """Every Chrome window as (id, [tab URLs]), or None when that could not be
-    established. An empty list is a real absence: Chrome is not running, which
-    System Events is asked first so that Chrome is never started to find out.
-    A refusal (no automation permission) is None, an unknown and not an
-    absence. This only reads; nothing is activated, navigated or closed."""
-    osascript = shutil.which("osascript")
-    if not osascript:
-        return None
-    script = "\n".join([
-        'tell application "System Events"',
-        '  if not (exists process "Google Chrome") then return "NOTRUNNING"',
-        'end tell',
-        # inside Chrome's block the bare word tab means Chrome's tab class, so
-        # the separator is made out here
-        'set sep to character id 9',
-        'set listed to {}',
-        'tell application "Google Chrome"',
-        '  repeat with w in every window',
-        '    set entry to ((id of w) as text)',
-        '    repeat with t in every tab of w',
-        '      set entry to entry & sep & (URL of t as text)',
-        '    end repeat',
-        '    set end of listed to entry',
-        '  end repeat',
-        'end tell',
-        "set AppleScript's text item delimiters to linefeed",
-        'return listed as text',
-    ])
-    try:
-        seen = subprocess.run([osascript, "-e", script],
-                              capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if seen.returncode != 0:
-        return None
-    out = seen.stdout.strip()
-    if out == "NOTRUNNING":
-        return []
-    windows = []
-    for line in out.splitlines():
-        first, *urls = line.strip("\r\n").split("\t")
-        if first.strip().isdigit():
-            windows.append((int(first), [u.strip() for u in urls]))
-    return windows
-
-
-def close_chrome_window(wid, urls):
-    """Ask Chrome to close one window by its id: "CLOSED" when it did, "GONE"
-    when no such window (or no Chrome) is there any more, "CHANGED" when the
-    window no longer shows exactly those pages and was left alone, None when
-    Chrome could not be asked. The id and the pages go in as arguments."""
-    osascript = shutil.which("osascript")
-    if not osascript:
-        return None
-    try:
-        done = subprocess.run([osascript, "-e", CLOSE_WINDOW_SCRIPT, str(wid), *urls],
-                              capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if done.returncode != 0:
-        return None
-    answer = done.stdout.strip()
-    return answer if answer in ("CLOSED", "GONE", "CHANGED") else None
-
-
-def board_addresses(cfg, port):
-    """Every address a window of the board that ran on this port can show: the
-    one the window was opened with, and this port on loopback."""
-    return [window_url({**cfg, "port": port}), f"http://127.0.0.1:{port}"]
-
-
-def sort_board_windows(windows, boards):
-    """(the windows whose every tab is the board's own page, how many other
-    windows hold a board tab among other tabs). A window with no tab at all is
-    not the board's: every tab of nothing matching is not a reason to close."""
-    only, mixed = [], 0
-    for wid, urls in windows:
-        hits = [any(same_board_page(url, board) for board in boards) for url in urls]
-        if hits and all(hits):
-            only.append((wid, urls))
-        elif any(hits):
-            mixed += 1
-    return only, mixed
-
-
-def close_board_windows(cfg, port):
-    """Close the windows that show nothing but the board that ran on this port
-    and return the lines to say about it: nothing when Chrome is not running
-    or shows no board page, one line for what was closed, and one for each
-    thing left for the person to do."""
-    windows = chrome_windows()
-    if windows is None:
-        return ["Could not ask Chrome; close the board window yourself."]
-    only, mixed = sort_board_windows(windows, board_addresses(cfg, port))
-    closed, refused = 0, False
-    for wid, urls in only:
-        answer = close_chrome_window(wid, urls)
-        if answer == "CLOSED":
-            closed += 1
-        elif answer is None:
-            refused = True
-    lines = []
-    if closed:
-        lines.append("Window closed." if closed == 1 else f"{closed} windows closed.")
-    if mixed:
-        lines.append("A board tab is still open in a window with other tabs; "
-                     "close it yourself.")
-    if refused:
-        lines.append("Could not ask Chrome; close the board window yourself.")
-    return lines
 
 
 # --- the idle stop: TEMPORARY, the Chrome-window version only ---------------
@@ -2365,7 +1910,7 @@ def idle_stop_note():
 
 
 def cmd_run(args):
-    """Server and window, and nothing about any lane or agent. A real run says
+    """The app, or the server, and nothing about any lane or agent. A real run says
     the board is up and nothing more; --dry-run keeps its longer account. A
     board that had to move to a free pair gets one line more saying so, and
     the phone's link is pointed at the new pair with it. On a checkout with a
@@ -2380,15 +1925,14 @@ def cmd_run(args):
         said = idle_stop_note()
         if said:
             print(said)
-    # on a Mac with this checkout's app installed, the app runs the board; --chrome
-    # keeps the old way, for an app that will not start
-    if "--chrome" not in args:
-        app = desktop_app()
-        if app["installed"]:
-            run_through_app(cfg, app, dry)
-            return
-        if app["bundle"]:
-            print(f"The Facilitator app is not at {app['bundle']} any more; the board opens in Chrome.")
+    # on a Mac with this checkout's app installed, the app runs the board, and it is
+    # the only window the board has on the Mac
+    app = desktop_app()
+    if app["installed"]:
+        run_through_app(cfg, app, dry)
+        return
+    if app["bundle"]:
+        print(f"The Facilitator app is not at {app['bundle']} any more.")
     port, moved_from = place_board(int(cfg["port"]), dry)
     link_said = False
     if not dry:
@@ -2400,8 +1944,6 @@ def cmd_run(args):
                 link_said = True
         print(f"Board up on http://127.0.0.1:{port}")
         print("Facilitator is live!")
-    cfg = {**cfg, "port": port}
-    open_app(cfg, dry)
     if bridge_set_up():
         if dry:
             print("bridge: would leave the phone link on, as facilitator bridge on does; "
@@ -2414,7 +1956,7 @@ def cmd_run(args):
 
 def run_through_app(cfg, app, dry):
     """run on a Mac with the app: open it (a launch, or its window), with no
-    Chrome window and no server of run's own, and wait for this folder's board,
+    server of run's own, and wait for this folder's board,
     wherever the app put it. A fresh launch's guard leaves the phone link on
     itself, and two at once race on tailscale serve, so run does that only for
     an app already running."""
@@ -2445,19 +1987,15 @@ def run_through_app(cfg, app, dry):
                 print(said)
 
 
-# set once a restart has sent the board's own tabs on (cmd_restart), so an
-# update's last lines do not ask for a reload that has already happened
-tabs_reloaded = False
 # set once restart has looked at the app's own code (bring_in_new_copy), so the
 # update, which looks after its own restart, does not look twice
 app_looked_at = False
 
 
 def cmd_restart(args):
-    """Stop this board's server, start it again, and load the board again in
-    every Chrome tab showing it (relaunch_board_tabs). Nothing here touches a
-    lane, a tmux session or the bridge: restart is about the server, the
-    board's own tabs and, at most, one new window. Unknown words are refused
+    """Stop this board's server and start it again, through the app while it
+    runs. Nothing here touches a lane, a tmux session or the bridge: restart is
+    about the server and, at most, opening the app. Unknown words are refused
     rather than ignored, so a flag meant for another command, such as stop's
     --force, cannot quietly pass as part of a restart."""
     global app_looked_at
@@ -2467,12 +2005,10 @@ def cmd_restart(args):
     cfg = load_config()
     port = cfg["port"]
     dry = "--dry-run" in args
-    url = window_url(cfg)
 
     # a change to the app's own code first: the new copy takes the board over as it
     # runs, and nothing happens when the app did not change. then, while the app
-    # runs, its guard restarts the board, which comes back as the app's own; Chrome
-    # is never asked, since it does not show the board
+    # runs, its guard restarts the board, which comes back as the app's own
     app = desktop_app()
     if app["installed"]:
         app_looked_at = True
@@ -2500,17 +2036,8 @@ def cmd_restart(args):
             print(f"restart: would SIGTERM pid {owner[0]} on {port}, wait up to "
                   f"{STOP_WAIT:.0f}s for the port to be free, then start "
                   f"{HERE / 'server.py'} again")
-        windows = chrome_tabs()
-        tabs = None if windows is None else board_tabs(cfg, windows)
-        if tabs is None:
-            print("window: cannot read Chrome's tabs, so a real run would open "
-                  + ("nothing" if window_key_kept()
-                     else "one app window, since the board has let no window in yet"))
-        elif tabs:
-            print(f"window: {url} is open; would load it again"
-                  + ("" if window_key_kept() else " on a launch link") + ", in the tab it is in")
-        else:
-            print(f"window: nothing is showing {url}; would open one app window")
+        if app["installed"] and opens_app_after_restart():
+            open_desktop_app(app["bundle"], True)
         return
 
     def stop_here(sentence):
@@ -2537,28 +2064,19 @@ def cmd_restart(args):
         stop_here(refusal)
     print("Board restarted." if owner is not None else "Board started.")
 
-    # every tab showing the board loads it again, on a launch link while the
-    # board has let no window in yet, so a window from before the lock is let
-    # in and needs nothing from the person. An update the board started asks
-    # Chrome only when macOS lets it without asking the person, who is at the
-    # board and not here
-    global tabs_reloaded
-    if FROM_BOARD and not chrome_allowed():
-        found = None
-    else:
-        found = relaunch_board_tabs(cfg)
-    tabs_reloaded = bool(found)
-    # a window opens when Chrome shows the board nowhere, and, when no tab
-    # could be reached, only if the board has let no window in yet: then every
-    # window open on it is one it refuses. An update the board started opens
-    # one only in that second case, since the page that said yes is open
-    # somewhere, in Chrome or not
-    if (found == 0 and not FROM_BOARD) or (not found and not window_key_kept()):
+    if opens_app_after_restart():
         app = desktop_app()
         if app["installed"]:
             open_desktop_app(app["bundle"], False)
-        else:
-            open_app(cfg, False)
+
+
+def opens_app_after_restart():
+    """Whether a restart the app did not make opens the installed app: on the
+    Mac only the app shows the board, and it is not running here (a running one
+    restarts the board itself). An update the board started opens it only while
+    the board keeps no window cookie at all, since the page that said yes is
+    open somewhere."""
+    return not FROM_BOARD or not window_key_kept()
 
 
 def restart_through_app(app, port, dry):
@@ -2627,21 +2145,11 @@ def stop_board(owner, port, force):
 
 def stop_dry_run(cfg, port, owner, force):
     """What a real stop would do, read from the same places and changing
-    nothing. Chrome is read, as the window step reads it, and never driven."""
-    windows = chrome_windows()
-    only, mixed = ([], 0) if windows is None else sort_board_windows(
-        windows, board_addresses(cfg, port))
-    closing = ("close no window" if not only else "close 1 window" if len(only) == 1
-               else f"close {len(only)} windows")
-    unknown = "Chrome cannot be asked, so a window may be left open"
+    nothing."""
     if owner is not None:
-        head = f"stop (dry run): would stop the board on port {port} (pid {owner[0]})"
-        print(f"{head}; {unknown}." if windows is None else f"{head} and {closing}.")
+        print(f"stop (dry run): would stop the board on port {port} (pid {owner[0]}).")
     else:
-        head = f"stop (dry run): the board is not running on port {port}"
-        print(f"{head}; {unknown}." if windows is None else f"{head}; would {closing}.")
-    if mixed:
-        print("stop (dry run): a board tab in a window with other tabs would be left open.")
+        print(f"stop (dry run): the board is not running on port {port}.")
     if force and owner is not None:
         print("stop (dry run): with --force the server would be ended outright if it "
               f"is still there after {STOP_WAIT:.0f}s.")
@@ -2651,15 +2159,13 @@ def stop_dry_run(cfg, port, owner, force):
 
 
 def cmd_stop(args):
-    """End this board's server, then close the windows that show nothing but
-    the board. The server goes first: if it is refused or will not go, no
-    window is touched, and a Chrome permission prompt cannot delay the stop.
-    Nothing here touches a lane, a tmux session or a saved file. On a checkout
-    with a phone password the phone link is taken off last, once the server is
-    gone, and left alone when the stop was refused. The stop the board starts
-    itself after three days unused, with the from-board mark, asks Chrome
-    nothing and leaves out the phone-link note, which nobody would read.
-    Unknown words are refused rather than ignored."""
+    """End this board's server, through the app while it runs. Nothing here
+    touches a lane, a tmux session or a saved file. On a checkout with a phone
+    password the phone link is taken off last, once the server is gone, and
+    left alone when the stop was refused. The stop the board starts itself
+    after three days unused, with the from-board mark, leaves out the
+    phone-link note, which nobody would read. Unknown words are refused rather
+    than ignored."""
     extra = [a for a in args[1:] if a not in ("--dry-run", "--force")]
     if extra:
         sys.exit("stop takes --dry-run, --force and nothing else; got " + " ".join(extra))
@@ -2719,8 +2225,8 @@ def stop_through_app(app, port):
 
 
 def stop_directly(cfg, args):
-    """The stop of a board no app holds: found, stopped, its windows closed and
-    the phone link taken off, as below."""
+    """The stop of a board no app holds: found, stopped and the phone link taken
+    off, as below."""
     port, owner, refusal = stop_target(int(cfg["port"]))
     if refusal:
         sys.exit(f"stop: {refusal}")
@@ -2735,12 +2241,6 @@ def stop_directly(cfg, args):
         if refusal:
             sys.exit(f"stop: {refusal}")
         print("Board stopped.")
-    # the board's own stop after three days unused asks Chrome nothing: a
-    # board window still open would have kept the board in use, and nobody is
-    # at the Mac to answer a permission prompt
-    if not FROM_BOARD:
-        for line in close_board_windows(cfg, port):
-            print(line)
     # last, because it can be slow, and it must never change the outcome
     if bridge_set_up():
         said = follow_bridge("off", port)
@@ -5155,10 +4655,7 @@ def cmd_update_steps(args):
         print(f"{green} Facilitator updated.\n")
         print(f"Old version: {old_version or 'unknown'}")
         print(f"New version: {new_version}\n")
-        if tabs_reloaded:
-            print("The board has reloaded in Chrome. Reopen the phone app.\n")
-        else:
-            print("Reload the board in your browser and reopen the phone app.\n")
+        print("Reload the board in your browser and reopen the phone app.\n")
     else:
         print(f"{green} Already up to date ({new_version}).\n")
     if not restarted or not app_brought_in:
@@ -5182,156 +4679,6 @@ def bring_in_app_after_pull(pulled):
         print(stop.code if isinstance(stop.code, str) else "", file=sys.stderr)
         return False
     return True
-
-
-# Chrome keeps "Use graphics acceleration when available" in the Local State
-# file of its user data folder, as hardware_acceleration_mode.enabled; when the
-# key is not there it is on. Chrome reads it once at launch and writes its own
-# copy back while it runs and as it quits, so it is changed only with Chrome
-# fully quit. The board opens in the main Chrome, so that folder is the one.
-CHROME_DATA = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
-
-
-def chrome_accel_state(local_state):
-    """True when the toggle is on (the key true or absent, or no Local State yet),
-    False when it is clearly off, None when the file cannot be read, so nothing
-    is said or changed."""
-    try:
-        data = json.loads(local_state.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return True
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    mode = data.get("hardware_acceleration_mode")
-    if not isinstance(mode, dict) or "enabled" not in mode:
-        return True
-    return mode["enabled"] if isinstance(mode["enabled"], bool) else None
-
-
-def chrome_pid(folder):
-    """The pid of the Chrome running on that user data folder, or None. Chrome
-    holds a SingletonLock link there, to host-pid, for as long as it runs; one
-    left behind by a crash names a process that is gone."""
-    try:
-        pid = int(os.readlink(folder / "SingletonLock").rsplit("-", 1)[1])
-    except (OSError, ValueError, IndexError):
-        return None
-    return pid if pid_alive(pid) else None
-
-
-def read_key(valid):
-    """One key from the terminal, unechoed, as the installer's other questions
-    take it: a key that is not an answer, Enter too, is ignored. None comes back
-    when the input ends. The terminal is put back whatever ends it."""
-    import termios
-    import tty
-    fd = sys.stdin.fileno()
-    saved = termios.tcgetattr(fd)
-    try:
-        tty.setcbreak(fd)
-        while True:
-            key = os.read(fd, 1).decode("utf-8", "replace").lower()
-            if not key:
-                return None
-            if key in valid:
-                return key
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
-
-
-def ask_accel(choices, valid):
-    """The installer's two-option layout, under what was just printed: the
-    choices, then "answer: " on one key. None when the input ends."""
-    for choice in choices:
-        print(f"  {choice}")
-    print()
-    print("answer: ", end="", flush=True)
-    answer = read_key(valid)
-    print(answer or "")
-    return answer
-
-
-def write_accel_on(local_state):
-    """Back Local State up beside itself as Local State.facilitator-backup, set
-    the toggle on, and read it back. On any failure the file is as it was and
-    the reason comes back; None means it was written."""
-    try:
-        original = local_state.read_bytes()
-        data = json.loads(original.decode("utf-8"))
-        if not isinstance(data, dict):
-            return "Local State is not what Chrome writes"
-        mode = data.get("hardware_acceleration_mode")
-        data["hardware_acceleration_mode"] = dict(mode if isinstance(mode, dict) else {}, enabled=True)
-        shutil.copy2(local_state, local_state.with_name(local_state.name + ".facilitator-backup"))
-    except (OSError, ValueError) as error:
-        return str(error)
-
-    def replace_with(content):
-        fd, tmp = tempfile.mkstemp(dir=local_state.parent, prefix=".Local State.")
-        try:
-            with os.fdopen(fd, "wb") as out:
-                out.write(content)
-                out.flush()
-                os.fsync(out.fileno())
-            os.chmod(tmp, local_state.stat().st_mode & 0o7777)
-            os.replace(tmp, local_state)
-        except BaseException:
-            os.unlink(tmp)
-            raise
-
-    try:
-        replace_with(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-        if json.loads(local_state.read_text(encoding="utf-8")) != data:
-            raise ValueError("it did not read back as written")
-    except (OSError, ValueError) as error:
-        try:
-            if local_state.read_bytes() != original:
-                replace_with(original)
-        except OSError:
-            return f"{error}, and Local State could not be put back: copy Local State.facilitator-backup over it"
-        return str(error)
-    return None
-
-
-def cmd_chrome_acceleration(folder=CHROME_DATA):
-    """Chrome's graphics acceleration, in the main Chrome. On: one line says so.
-    Off with Chrome closed: asks to turn it on and does. Off with Chrome open:
-    shows where to turn it on in Chrome and asks when that is done. Asks only on
-    a terminal; never quits Chrome and never waits for it."""
-    local_state = folder / "Local State"
-    state = chrome_accel_state(local_state)
-    if state is None:
-        return
-    section("5. Chrome graphics")
-    if state:
-        ok("Chrome graphics acceleration is on.")
-        return
-    if not sys.stdin.isatty():
-        skipped("Left Chrome's graphics acceleration off: there is no interactive terminal.")
-        return
-    if chrome_pid(folder):
-        print("Turn on graphics acceleration in Chrome:")
-        print()
-        print('Settings -> System -> turn on "Use graphics acceleration when available"')
-        print()
-        answer = ask_accel(["y - I turned gpu acceleration on", "l - I will do it later"], "yl")
-        if answer == "y":
-            print()
-            print("Quit and reopen Chrome for graphics acceleration to take place.")
-        return
-    print("Turn on Chrome graphics acceleration?")
-    print()
-    answer = ask_accel(["y - yes (recommended)", "n - no"], "yn")
-    if answer != "y":
-        return
-    print()
-    failed = write_accel_on(local_state)
-    if failed:
-        print(f"⚠ Could not turn on graphics acceleration ({failed}). Chrome's settings were left as they were.")
-    else:
-        ok("Chrome graphics acceleration is on.")
 
 
 def installer_step(step, *args, **kwargs):
@@ -5393,8 +4740,6 @@ def main():
         installer_step(cmd_password, args, installer=True)
     elif cmd == "_install" and os.environ.get("FACILITATOR_INTERNAL_INSTALL") == "1":
         installer_step(cmd_install, args)
-    elif cmd == "_chrome-acceleration" and os.environ.get("FACILITATOR_INTERNAL_INSTALL") == "1":
-        installer_step(cmd_chrome_acceleration)
     elif cmd == "uninstall":
         cmd_uninstall(args)
     elif cmd == "app":

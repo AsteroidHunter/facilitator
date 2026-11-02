@@ -295,10 +295,6 @@ FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install ${DEV_FLAG:+--
 
 mobile_app
 
-# Says Chrome's graphics acceleration is on, or when it is off offers to turn
-# it on. Leaving it as it is never stops the install.
-FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _chrome-acceleration || true
-
 printf '\n'
 if out="$("$PY" "$REPO/shell_integration.py" install --quiet 2>&1)"; then
   ok 'facilitator command and agent skill installed'
