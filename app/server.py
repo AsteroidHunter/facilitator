@@ -2294,6 +2294,7 @@ def _client_batch(page: str, reports: list, who: dict) -> tuple:
     now = time.time()
     written = 0
     lost = {}
+    deaths = []
     with _client_lock:
         if len(_client_seen) > CLIENT_KEYS_KEPT:   # a page inventing keys cannot grow this forever
             for stale in [k for k, w in _client_seen.items() if now - w[0] >= CLIENT_WINDOW]:
@@ -2323,12 +2324,101 @@ def _client_batch(page: str, reports: list, who: dict) -> tuple:
                 _client_event(report["kind"], str(report.get("box") or "")[:64], page=page, **who, **fields)
             window[1] += 1
             written += 1
+            if _is_page_death(report):
+                deaths.append(report)
     for count, sample in lost.values():
         _client_event("dropped", str(sample.get("box") or "")[:64], page=page, **who,
                       report=sample["kind"], message=_safe_words(sample.get("message"), CLIENT_MAX_CHARS),
                       line=sample.get("line") if isinstance(sample.get("line"), int) else None,
                       dropped=count)
+    for report in deaths:
+        _chrome_log_start(now, report.get("late"))
     return written, sum(count for count, _ in lost.values())
+
+
+# the macOS log's own lines about Chrome, kept when the board's page says it
+# stopped without closing. One bounded query per death, run beside the request,
+# written next to the client log. No process runs between deaths. The tool and
+# its time limit can be moved by the environment, which is how the tests stub it.
+CHROME_LOG_TOOL = os.environ.get("FACILITATOR_LOG_SHOW") or "/usr/bin/log"
+CHROME_LOG_SECONDS = float(os.environ.get("FACILITATOR_LOG_SHOW_SECONDS") or 8)
+CHROME_LOG_BYTES = 256 * 1024   # the most one file keeps
+CHROME_LOG_FILES = 20           # files kept; the oldest go
+CHROME_LOG_BEFORE = 5           # seconds before the page's last note
+CHROME_LOG_SPAN = 90            # seconds after the last note when the page came back late
+# Chrome's own lines about ending, crashing or memory, the lines other processes
+# write when a client of theirs exits (that is where a renderer's end shows), the
+# kernel's memory kills and a crash report being made
+CHROME_LOG_PREDICATE = (
+    '(process BEGINSWITH "Google Chrome" AND (eventMessage CONTAINS[c] "exit" '
+    'OR eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "crash" '
+    'OR eventMessage CONTAINS[c] "renderer" OR eventMessage CONTAINS[c] "kill" '
+    'OR eventMessage CONTAINS[c] "memory")) '
+    'OR (eventMessage CONTAINS "client process (pid" AND eventMessage CONTAINS "exited") '
+    'OR (process == "kernel" AND eventMessage CONTAINS[c] "memorystatus") '
+    'OR process == "ReportCrash"')
+
+
+def _is_page_death(report: dict) -> bool:
+    """The board page's note of a page that ended without closing."""
+    return (report.get("kind") == "error"
+            and str(report.get("message") or "").startswith("the page stopped without closing"))
+
+
+def _chrome_log_window(now: float, ago) -> tuple:
+    """When to ask the macOS log about: from just before the page's last note
+    to the load that found the death, and no wider than a minute and a half
+    after the note when the page came back late."""
+    ago = float(ago) / 1000 if isinstance(ago, (int, float)) and not isinstance(ago, bool) and ago >= 0 else 60.0
+    noted = now - ago
+    start = noted - CHROME_LOG_BEFORE
+    end = min(now + 2, noted + CHROME_LOG_SPAN) if ago > CHROME_LOG_SPAN else now + 2
+    return start, end
+
+
+def _chrome_log_start(now: float, ago) -> None:
+    threading.Thread(target=_chrome_log_save, args=(now, ago), daemon=True,
+                     name="chrome-log").start()
+
+
+def _chrome_log_save(now: float, ago) -> str:
+    """One bounded `log show` for the window, saved as chromelog-DATE-TIME.log
+    beside the client log. Skipped, and said in the server log, when the tool
+    is missing, slow, or says nothing. Returns the file's name or ''."""
+    start, end = _chrome_log_window(now, ago)
+    stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    cmd = [CHROME_LOG_TOOL, "show", "--style", "compact", "--start", stamp(start),
+           "--end", stamp(end), "--predicate", CHROME_LOG_PREDICATE]
+    try:
+        done = subprocess.run(cmd, capture_output=True, timeout=CHROME_LOG_SECONDS, stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        _info("chromelog_skipped", reason="no log tool")
+        return ""
+    except subprocess.TimeoutExpired:
+        _info("chromelog_skipped", reason="too slow", seconds=CHROME_LOG_SECONDS)
+        return ""
+    except OSError as e:
+        _info("chromelog_skipped", reason="could not run", error=type(e).__name__)
+        return ""
+    if done.returncode != 0:
+        _info("chromelog_skipped", reason="tool failed", code=done.returncode)
+        return ""
+    body = done.stdout[:CHROME_LOG_BYTES]
+    name = "chromelog-" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + ".log"
+    head = (f"macOS log for Chrome, {stamp(start)} to {stamp(end)} local, asked at "
+            f"{stamp(now)}" + (", cut at the size cap" if len(done.stdout) > CHROME_LOG_BYTES else "") + "\n").encode()
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        fd = os.open(LOG_DIR / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(head + body)
+        for old in sorted(LOG_DIR.glob("chromelog-*.log"))[:-CHROME_LOG_FILES]:
+            old.unlink(missing_ok=True)
+    except OSError as e:
+        _info("chromelog_skipped", reason="could not write", error=type(e).__name__)
+        return ""
+    _info("chromelog_saved", file=name, bytes=len(body))
+    return name
 
 
 class SaveFailed(RuntimeError):
@@ -8673,7 +8763,7 @@ PRIVATE_FILES = ("state.json", "state.json.bak-*", "state.tmp", "transcript.json
                  "search-index.sqlite", "search-index.sqlite-wal", "search-index.sqlite-shm",
                  "server.lock", "agent.key", "agent.key.tmp", "agent.curl", "agent.curl.tmp",
                  "window-keys.json", "window-keys.json.tmp")
-PRIVATE_LOGS = ("server-*.log", "client-*.jsonl", "bridge-*.log")
+PRIVATE_LOGS = ("server-*.log", "client-*.jsonl", "bridge-*.log", "chromelog-*.log")
 
 
 def _tighten_private_files() -> None:
