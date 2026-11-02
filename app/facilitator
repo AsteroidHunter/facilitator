@@ -1008,15 +1008,18 @@ def signal_app_guard(app, sig):
 
 def open_desktop_app(bundle, dry, background=False):
     """Open the app: a launch, or its window shown when it runs already. In the
-    background (-g), the app is not made the active one."""
+    background (-g), the app is not made the active one. False when macOS would
+    not open it (said in one line), True otherwise."""
     if dry:
         print(f"app: would open the Facilitator app at {bundle}")
-        return
+        return True
     command = ["open", "-g", "-a", str(bundle)] if background else ["open", "-a", str(bundle)]
     opened = subprocess.run(command, capture_output=True, text=True, check=False)
     if opened.returncode != 0:
         said = (opened.stderr or "").strip().splitlines()
         print(f"could not open the Facilitator app{' (' + said[0] + ')' if said else ''}")
+        return False
+    return True
 
 
 def app_board_port(wait):
@@ -2409,13 +2412,20 @@ def run_through_app(cfg, app, dry):
     itself, and two at once race on tailscale serve, so run does that only for
     an app already running."""
     was_running = app["running"]
-    open_desktop_app(app["bundle"], dry)
+    # macOS would not open the app: run ends here, at once, after open_desktop_app's
+    # own line, rather than waiting out APP_WAIT for a board nothing is bringing up
+    if open_desktop_app(app["bundle"], dry) is False:
+        sys.exit(1)
     if dry:
         port = int(cfg["port"])
     else:
         port = app_board_port(APP_WAIT)
         if port is None:
             sys.exit(f"The Facilitator app did not bring the board up within {APP_WAIT:.0f} s; see its window.")
+        # the app's guard moved the board to a free pair (the config now names it):
+        # the line cmd_run gives a move; the guard looks after the phone link itself
+        if port != int(cfg["port"]):
+            print(moved_line(int(cfg["port"]), port, False, cfg))
         print(f"Board up on http://127.0.0.1:{port}")
         print("Facilitator is live!")
     if was_running and bridge_set_up():

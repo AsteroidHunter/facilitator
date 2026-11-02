@@ -296,6 +296,38 @@ test("run times out with its sentence when the app brings no board up", { skip: 
   assert.deepEqual(said.opened, [bundle]);
 });
 
+test("run ends at once when macOS will not open the app, and names no address", { skip: !DARWIN }, async () => {
+  await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+  const started = Date.now();
+  const got = await py(command("cli.APP_WAIT = 30.0\n"
+    + "    cli.open_desktop_app = lambda bundle, dry, background=False: (print('could not open the Facilitator app (stand-in)'), False)[1]\n"
+    + "    cli.cmd_run(['run'])"));
+  const said = lastJson(got.out);
+  assert.equal(said.exit, 1, got.out + got.err);
+  assert.match(got.out, /^could not open the Facilitator app \(stand-in\)$/m);
+  assert.ok(Date.now() - started < 15000, "run waited for the app's board");
+  assert.doesNotMatch(got.out, /see its window|http:\/\/127/);
+});
+
+test("run says what cmd_run says when the app moved the board to another pair", { skip: !DARWIN }, async () => {
+  await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+  const moved = await freePair();
+  // the app's guard moved the board: the config names the new pair when run looks again
+  const board = spawnTracked(["python3", path.join(clone, "app", "server.py")], { STANDIN_PORT: String(moved) });
+  const got = await py(command("def _opener(bundle, dry, background=False):\n"
+    + "        OPENED.append(str(bundle))\n"
+    + `        pathlib.Path('data/run.config.json').write_text(json.dumps({'port': ${moved}, 'lanes': []}))\n`
+    + "        return True\n"
+    + "    cli.open_desktop_app = _opener\n"
+    + "    cli.cmd_run(['run'])"));
+  await writeFile(path.join(clone, "data", "run.config.json"), JSON.stringify({ port, lanes: [] }));   // for the cases after
+  assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
+  assert.match(got.out, new RegExp(`^Board moved to port ${moved}: something else is using ${port} or ${port + 1}\\. `
+                                   + `It stays on ${moved}, and run\\.config\\.json now says so\\.$`, "m"));
+  assert.match(got.out, new RegExp(`Board up on http://127\\.0\\.0\\.1:${moved}`));
+  assert.ok(alive(board.pid!));
+});
+
 test("restart signals the app's guard, reports the new server, and never asks Chrome", { skip: !DARWIN }, async () => {
   const running = await appRunning();
   assert.equal(running.seen.running, true, JSON.stringify(running.seen));
