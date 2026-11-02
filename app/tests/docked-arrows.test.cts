@@ -1,19 +1,19 @@
 // Source geometry and real handlers in a VM. No browser or live board.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const vm: typeof import("node:vm") = require('node:vm');
 const ROOT = process.env.DOCKED_ARROW_SOURCE || path.resolve(__dirname, '..');
-const source = name => readFileSync(path.join(ROOT, name), 'utf8');
+const source: (name: string) => string = name => readFileSync(path.join(ROOT, name), 'utf8');
 const html = source('m.html'), css = source('card-tokens.css');
 const views = ['todo', 'docked', 'deferred', 'done'];
-function between(text, start, end) {
+function between(text: string, start: string, end: string) {
   const a = text.indexOf(start), b = text.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, `source anchors: ${start}, ${end}`);
   return text.slice(a, b);
 }
-function rule(text, selector) {
+function rule(text: string, selector: string): Record<string, string> {
   const body = between(text, selector + '{', '}').slice(selector.length + 1);
   return Object.fromEntries(body.split(';').filter(s => s.includes(':')).map(s => {
     const at = s.indexOf(':'); return [s.slice(0, at).trim(), s.slice(at + 1).trim()];
@@ -22,20 +22,20 @@ function rule(text, selector) {
 // Resolve the layout declarations against several viewport widths and pixel
 // densities. This compares the arrow vertices with the actual ticket border
 // boxes, not merely with right:0 on a wider ancestor. It is not a browser layout.
-const parsedStyles = new Map();
-function declarations(text, selector) {
+const parsedStyles = new Map<string, RegExpExecArray[]>();
+function declarations(text: string, selector: string) {
   if (!parsedStyles.has(text)) {
     const styles = text.includes('<style')
       ? [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join('\n') : text;
     parsedStyles.set(text, [...styles.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]);
   }
-  const out = {};
-  for (const match of parsedStyles.get(text)) {
+  const out: Record<string, string> = {};
+  for (const match of parsedStyles.get(text)!) {
     if (match[1].split(',').map(s => s.trim()).includes(selector)) Object.assign(out, rule(selector + '{' + match[2] + '}', selector));
   }
   return out;
 }
-function terms(value) {
+function terms(value: string) {
   const result = []; let term = '', depth = 0;
   for (const char of value) {
     if (/\s/.test(char) && depth === 0) { if (term) result.push(term); term = ''; }
@@ -49,7 +49,7 @@ function sides(value = '0') {
   return [v[0], v[1] || v[0], v[2] || v[0], v[3] || v[1] || v[0]];
 }
 const cssMath = vm.createContext({ max: Math.max });
-function length(value, vars, viewport, percent = 0) {
+function length(value: string, vars: Record<string, string>, viewport: number, percent = 0): number {
   let expr = value.replace(/var\((--[\w-]+)\)/g, (_, key) => {
     assert.ok(key in vars, 'missing length token: ' + key);
     return '(' + length(vars[key], vars, viewport, percent) + ')';
@@ -58,7 +58,7 @@ function length(value, vars, viewport, percent = 0) {
   assert.match(expr, /^[\d\s.+*/(),-]+$|^max\([\d\s.+*/(),-]+\)$/);
   return vm.runInContext(expr, cssMath);
 }
-function geometry(page, viewport, width, edge) {
+function geometry(page: string, viewport: number, width: number, edge: number) {
   const pageSource = source(page);
   const holder = declarations(pageSource, page === 'index.html' ? 'body.focus #tickets' : '#tickets');
   const vars = { '--u': page === 'index.html' ? '1px' : '.985px', '--ch': '900px',
@@ -67,7 +67,7 @@ function geometry(page, viewport, width, edge) {
     ...Object.fromEntries(Object.entries(holder).filter(([key]) => key.startsWith('--'))),
     ...Object.fromEntries(Object.entries(declarations(pageSource, '#tiklist')).filter(([key]) => key.startsWith('--'))),
   };
-  const px = (v, pct = width) => length(v, vars, viewport, pct);
+  const px = (v: string, pct = width) => length(v, vars, viewport, pct);
   const list = sides(declarations(pageSource, '#tiklist').margin).map(v => px(v));
   const pane = sides(declarations(pageSource, '.tikpane').padding).map(v => px(v));
   const row = { left: list[3] + pane[3], right: width - list[1] - pane[1] };
@@ -94,7 +94,7 @@ function geometry(page, viewport, width, edge) {
   return { row, left, right, w, h, square, lean, centre, nameCentre: topPad + nameHeight / 2,
     names: { left: headLeft + nameMargin[3], right: headRight - nameMargin[1] } };
 }
-function element() {
+function element(): DockedArrowsElement {
   const classes = new Set(), attrs = new Map(), listeners = new Map();
   return { style: { setProperty(k, v) { this[k] = v; } }, animations: [], dataset: {}, inert: false,
     offsetLeft: 10, offsetWidth: 290, clientHeight: 800,
@@ -108,7 +108,7 @@ function element() {
     querySelector: () => null,
   };
 }
-function header(page) {
+function header(page: string): DockedArrowsHeader {
   const nodes = Object.fromEntries([...views.map(v => 'tv-' + v), 'tik-page', 'tik-page-back', 'tiklabels', 'tiksheet', 'tickets'].map(id => [id, element()]));
   nodes.tickets.classList.add('open', 'drawer-settled');
   for (const match of source(page).matchAll(/<button id="(tik-page(?:-back)?)"([^>]*)>/g)) {
@@ -117,7 +117,7 @@ function header(page) {
       if (attr[1] === 'class') nodes[match[1]].classList.add(...attr[2].split(' '));
     }
   }
-  const stored = new Map(), timers = new Map(), calls = []; let now = 0, serial = 0;
+  const stored = new Map<string, string>(), timers = new Map<number, DockedArrowsTimer>(), calls: string[] = []; let now = 0, serial = 0;
   const ctx = vm.createContext({
     document: { getElementById: id => nodes[id] }, window: {},
     tickets: nodes.tickets, drawerOpen: () => nodes.tickets.classList.contains('open'),
@@ -126,7 +126,7 @@ function header(page) {
     clearTimeout: id => timers.delete(id), activeOwner: 'one', selectedId: 'card', lastState: {},
     apply: () => calls.push('apply'), renderTickets: () => calls.push('render'),
     cancelAutoNext: () => calls.push('cancel-next'), dropResponseScroll: () => calls.push('stop-scroll'),
-  });
+  } satisfies DockedArrowsHeaderSandbox);
   const logic = source('card-logic.js');
   vm.runInContext(between(logic, 'function chipOff(', '// the sun, built'), ctx);
   vm.runInContext(between(logic, 'const TICKET_VIEWS =', '// the doing, docked, deferred and done sections filter'), ctx);
@@ -144,7 +144,7 @@ function header(page) {
 }
 
 for (const page of ['index.html', 'm.html']) {
-  for (const direction of ['right', 'left']) test(`${page}: the ${direction} arrow tip meets the ticket box edge and its whole triangle stays inside`, () => {
+  for (const direction of ['right', 'left'] as const) test(`${page}: the ${direction} arrow tip meets the ticket box edge and its whole triangle stays inside`, () => {
     for (const viewport of [320, 390, 640, 1024, 1440, 2560]) {
       for (const width of [100, 180, 289, 390]) for (const edge of [1, .5, 2 / 3]) {
         const g = geometry(page, viewport, width, edge);
@@ -174,7 +174,7 @@ for (const page of ['index.html', 'm.html']) {
     const f = header(page);
     for (const target of [0, 1, 0, 1]) {
       if (target !== f.page()) f.click(target ? 'right' : 'left');
-      for (const [id, off] of [['tik-page-back', target === 0], ['tik-page', target === 1]]) {
+      for (const [id, off] of [['tik-page-back', target === 0], ['tik-page', target === 1]] as const) {
         const arrow = f.nodes[id];
         assert.equal(arrow.getAttribute('aria-disabled') === 'true', off);
         assert.equal(arrow.tabIndex, off ? -1 : 0);
@@ -281,7 +281,7 @@ for (const page of ['index.html', 'm.html']) {
 
 test('inactive arrows reuse the sun fade and cursor, with no hover or press feedback', () => {
   const off = rule(css, '#tikhead .tik-page[aria-disabled="true"]');
-  assert.equal(Number(/--chipoff:([\d.]+);/.exec(css)[1]), .28);
+  assert.equal(Number(/--chipoff:([\d.]+);/.exec(css)![1]), .28);
   for (const [page, selector] of [
     ['index.html', 'body.focus .box.sel :is(.sunbtn, .dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]'],
     ['m.html', '.box :is(.sunbtn, .dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]'],
@@ -319,20 +319,20 @@ test('the arrow is a native-free square of --bar-sq with a mark-sized triangle t
   const back = rule(css, '#tikhead .tik-page.back');
   assert.equal(back.left, 'calc((var(--bar-mark) - var(--bar-sq)) / 2)'); assert.equal(back.right, 'auto');
   assert.equal(back.transform, 'translateY(-50%) scaleX(-1)');
-  const mark = Number(/--bar-mark:([\d.]+)px/.exec(css)[1]); assert.equal(mark, 10);
+  const mark = Number(/--bar-mark:([\d.]+)px/.exec(css)![1]); assert.equal(mark, 10);
   assert.match(source('index.html'), /svg\{width:calc\(var\(--bar-mark\) \* var\(--chip-scale\)\); height:calc\(var\(--bar-mark\) \* var\(--chip-scale\)\)\}/);
   assert.match(html, /--full-bar-mark:var\(--bar-mark\)/);
   assert.match(html, /#page, #projmenu\{[^}]*--bar-mark:calc\(var\(--full-bar-mark\) \* var\(--rest\)\)/);
   assert.match(html, /svg\{width:calc\(var\(--bar-mark\) \* var\(--chip-scale\)\); height:calc\(var\(--bar-mark\) \* var\(--chip-scale\)\)\}/);
   assert.match(between(html, '<div id="page">', '<div id="tikhead">'), /<div id="tikwin"><aside id="tickets"/);
-  assert.equal(mark * (1 - Number(/--sink:([\d.]+)/.exec(html)[1])), 9.85);
+  assert.equal(mark * (1 - Number(/--sink:([\d.]+)/.exec(html)![1])), 9.85);
   assert.doesNotMatch(between(css, '#tiknames{', '/* ---- the owner'), /--accent|432BFF/);
 });
 
 function drawer() {
   const nodes = Object.fromEntries(['page', 'pane', 'tickets', 'tikwin', 'settings', 'scrim', 'tikbtn', 'tikadd', 'setbtn', 'setpage', 'setsrc', 'tik-page', 'tik-page-back'].map(id => [id, element()]));
   nodes.tickets.dataset.side = 'left'; nodes.settings.dataset.side = 'right';
-  const document = element(); document.body = element(); document.documentElement = element();
+  const document: DockedArrowsDocument = element(); document.body = element(); document.documentElement = element();
   document.getElementById = id => nodes[id];
   const ctx = vm.createContext({ document, macHost: null, homeOpen: false, lastState: null, lastTicketTap: null, innerWidth: 390,
     addEventListener() {}, getComputedStyle: () => ({ getPropertyValue: () => '.015' }),
@@ -342,13 +342,13 @@ function drawer() {
   vm.runInContext(between(html, 'const page = document.getElementById("page");', "// the list's fades, the board's own:"), ctx);
   return { nodes, document, ctx, open: () => nodes.tikbtn.fire('click'), close: () => ctx.closeDrawer(),
     settled: () => nodes.tickets.classList.contains('drawer-settled'),
-    move(x) { document.fire('mousedown', { button: 0, clientX: 200, clientY: 200, timeStamp: 100 });
+    move(x: number) { document.fire('mousedown', { button: 0, clientX: 200, clientY: 200, timeStamp: 100 });
       document.fire('mousemove', { clientX: x, clientY: 200, timeStamp: 200 }); },
   };
 }
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
-function moving(el) {
-  let resolve, reject;
+function moving(el: DockedArrowsElement) {
+  let resolve: (value?: unknown) => void, reject: (reason?: unknown) => void;
   const animation = { transitionProperty: 'transform', finished: new Promise((yes, no) => { resolve = yes; reject = no; }) };
   el.animations = [animation];
   return { finish() { el.animations = []; resolve(); }, cancel() { el.animations = []; reject(new Error('cancelled')); } };
@@ -393,7 +393,7 @@ test('both arrow strengths follow the actual painted drawer fraction in either d
   // the list hands them nothing to inherit
   assert.equal(declarations(html, '#tickets')['--drawer-arrow-v'], undefined);
   const off = rule(html, '.box :is(.sunbtn, .dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]').opacity;
-  const vars = { '--chipoff': /--chipoff:([\d.]+);/.exec(css)[1] };
+  const vars: Record<string, string> = { '--chipoff': /--chipoff:([\d.]+);/.exec(css)![1] };
   for (const fraction of [0, .125, .25, .5, .875, 1, .875, .5, .25, .125, 0]) {
     f.ctx.paintMenu(f.nodes.tickets, fraction);
     vars['--list-v'] = f.nodes['tik-page'].style['--list-v'];
@@ -419,7 +419,7 @@ test("the arrows' own fade has the drawer transform clock for taps, keys, releas
       depth += c === '(' ? 1 : c === ')' ? -1 : 0;
       entries[entries.length - 1] += c;
     }
-    const clock = property => entries.find(t => t.trim().startsWith(property + ' ')).trim().slice(property.length + 1);
+    const clock: (property: string) => string = property => entries.find(t => t.trim().startsWith(property + ' '))!.trim().slice(property.length + 1);
     assert.equal(declarations(html, mode + '#tickets #tikhead .tik-page').transition, '--list-v ' + clock('transform'));
     for (const id of ['tikwin', 'pane']) assert.ok(declarations(html, mode + '#' + id).transition.includes('transform ' + clock('transform')));
   }

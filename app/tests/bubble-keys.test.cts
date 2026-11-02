@@ -7,19 +7,19 @@
 // its own run (openAnswered, in its no-motion flip), and the keys go through
 // each page's real handlers (hotkey-pages.cjs). Control + S alone is still the
 // response scroll, and Control + Shift + S never scrolls. No browser.
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const { macPage, phonePage } = require("./hotkey-pages.cts");
-const { dispatch } = require("./page-event-model.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const { macPage, phonePage }: import("./hotkey-pages.cts").Api = require("./hotkey-pages.cts");
+const { dispatch }: import("./page-event-model.cts").Api = require("./page-event-model.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const DOCS = fs.readFileSync(path.join(ROOT, "..", "docs", "board.md"), "utf8");
 
-function event(key, modifiers = {}) {
+function event(key: string, modifiers = {}) {
   return { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
     defaultPrevented: false, isComposing: false, repeat: false, ...modifiers };
 }
@@ -27,7 +27,7 @@ function recognizer() {
   const context = vm.createContext({ Date, setTimeout, clearTimeout, setInterval, clearInterval });
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   const resolve = vm.runInContext("cardShortcut", context);
-  return (e, scope) => { const s = resolve(e, scope); return s && { action: s.action, value: s.value }; };
+  return (e: object, scope?: string) => { const s = resolve(e, scope); return s && { action: s.action, value: s.value }; };
 }
 
 // ---- recognition ------------------------------------------------------------
@@ -45,7 +45,7 @@ test("control shift W names the top bubble and control shift S the bottom one", 
     assert.equal(resolve(event(key, { ...CHORD, code }), "mini"), null, `the small card took ${key}`);
   }
   // a layout whose ; or ' key types the letter keeps that key for the list's sections
-  for (const [code, key, value] of [["Semicolon", "S", -1], ["Quote", "W", 1]])
+  for (const [code, key, value] of [["Semicolon", "S", -1], ["Quote", "W", 1]] as [string, string, number][])
     assert.deepEqual(resolve(event(key, { ...CHORD, code })), { action: "drawerSection", value }, `${code} typing ${key}`);
   // control W alone is nothing, and control S alone is still only the scroll
   assert.equal(resolve(event("w", { ctrlKey: true, code: "KeyW" })), null);
@@ -64,12 +64,12 @@ test("control shift W names the top bubble and control shift S the bottom one", 
 // small DOM parses no markup, so the cut, the column and the arrow's strip the
 // panel writes as markup are put in by hand, with the style calls the fold
 // makes on them. a batch taller than its preview (more) has an arrow
-function seat(f, el, { top = true, bottom = 1, whole = false } = {}) {
+function seat(f: HotkeyPagesTestPage, el: any, { top = true, bottom = 1, whole = false } = {}) {
   const { ctx, doc } = f;
   ctx.getComputedStyle = () => ({ opacity: "1" });
   ctx.boxHasSelection = () => false;
   const style = () => ({ removeProperty() {}, setProperty() {}, getPropertyValue: () => "" });
-  const dress = panel => {
+  const dress: (panel: any) => any = panel => {
     panel.classList.add("answered");
     if (!whole) panel.classList.add("more");
     const clip = doc.make("div", panel, { cls: "answclip" });
@@ -85,9 +85,9 @@ function seat(f, el, { top = true, bottom = 1, whole = false } = {}) {
   el.sent = sent.at(-1) || null;
   return { top: el.answ, bottom: el.sent, sent };
 }
-const open = panel => !!panel && panel.classList.contains("open");
+const open: (panel: any) => boolean = panel => !!panel && panel.classList.contains("open");
 const PAGES = { mac: macPage, phone: phonePage };
-const BARE = { mac: "board", phone: "card" };
+const BARE: Record<string, string> = { mac: "board", phone: "card" };
 
 for (const [where, make] of Object.entries(PAGES)) {
   for (const place of [BARE[where], "composer", "title"]) {
@@ -129,7 +129,7 @@ for (const [where, make] of Object.entries(PAGES)) {
     for (const [layout, key, why] of [[{ top: false }, "ctrl+shift+w", "no top bubble"],
                                       [{ bottom: 0 }, "ctrl+shift+s", "no bottom bubble"],
                                       [{ whole: true }, "ctrl+shift+w", "a top bubble shown whole"],
-                                      [{ whole: true }, "ctrl+shift+s", "a bottom bubble shown whole"]]) {
+                                      [{ whole: true }, "ctrl+shift+s", "a bottom bubble shown whole"]] as [{ top?: boolean; bottom?: number; whole?: boolean }, string, string][]) {
       const f = make();
       const { top, bottom } = seat(f, f.a.el, layout);
       const { e, calls } = f.press(BARE[where], key);

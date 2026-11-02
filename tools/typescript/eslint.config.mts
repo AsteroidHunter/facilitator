@@ -43,8 +43,8 @@ export default defineConfig(
   // the board page's script for the music sign-in's window keeps its own var
   { files: ["app/ts/pages/board/3-spotify-return.ts"], rules: { "no-var": "off" } },
   // tests type their fakes, sandboxes and page callbacks with any; and the names their
-  // code leaves unused and its own `const self = this` are rules only a change to a
-  // test's code could satisfy
+  // code leaves unused, its own `const self = this` and its fakes' `a && a()` calls are
+  // rules only a change to a test's code could satisfy
   { files: TESTS, rules: { "@typescript-eslint/no-explicit-any": "off", "@typescript-eslint/no-unused-vars": "off",
-                           "@typescript-eslint/no-this-alias": "off" } },
+                           "@typescript-eslint/no-this-alias": "off", "@typescript-eslint/no-unused-expressions": "off" } },
 );

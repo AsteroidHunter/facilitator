@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 // The copy button on a fenced block, on a phone. A touch screen has no hover to
 // bring it up, so the shared sheet hides it at rest there and shows it, at a size
@@ -17,12 +17,12 @@ const MARKDOWN = readFileSync(path.join(ROOT, "card-markdown.js"), "utf8");
 const PHONE = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const BUTTON = ".cardmd .codeblockwrap .copybtn";
 
-function declarations(body) {
+function declarations(body: string) {
   return Object.fromEntries(body.split(";").map(d => d.split(/:(.*)/s)).filter(d => d[1] !== undefined)
     .map(([name, value]) => [name.trim(), value.trim()]));
 }
 // the rules for one selector that sit at the top of the sheet, outside any @media
-function plainRules(selector) {
+function plainRules(selector: string) {
   const outside = SHEET.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
   return [...outside.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .filter(([, sel]) => sel.trim() === selector).map(([, , body]) => declarations(body));
@@ -84,11 +84,11 @@ test("the button is raised above the code that scrolls, and no higher than its b
 // card-markdown.js run in a context of its own, with the page objects the copy
 // reaches for. Each test says what the clipboard API does.
 const COPY = '<svg class="copy"></svg>';
-function page({ clipboard, execCommand = () => true }) {
-  const timers = [], events = [];
+function page({ clipboard, execCommand = () => true }: CodeBlockCopyPageOptions) {
+  const timers: [() => void, number][] = [], events: unknown[] = [];
   const code = { textContent: "const a = 1;\nconst b = 2;" };
-  const button = { innerHTML: COPY, parentElement: { querySelector: sel => sel === "code" ? code : null } };
-  const selection = {
+  const button: { innerHTML: string; parentElement: { querySelector: (sel: string) => typeof code | null } } = { innerHTML: COPY, parentElement: { querySelector: sel => sel === "code" ? code : null } };
+  const selection: { removeAllRanges: () => number; addRange: (range: CodeBlockCopyRange) => number } = {
     removeAllRanges: () => events.push("clear"), addRange: range => events.push(["select", range.of]),
   };
   const context = vm.createContext({
@@ -99,15 +99,15 @@ function page({ clipboard, execCommand = () => true }) {
     },
     getSelection: () => selection,
     setTimeout: (fn, ms) => { timers.push([fn, ms]); },
-  });
+  } satisfies CodeBlockCopySandbox);
   vm.runInContext(MARKDOWN, context);
   const api = vm.runInContext("CardMarkdown", context);
   return { api, button, code, timers, events };
 }
-const ticked = button => /M4 12\.5 10 18\.5 20 6/.test(button.innerHTML);
+const ticked: (button: { innerHTML: string }) => boolean = button => /M4 12\.5 10 18\.5 20 6/.test(button.innerHTML);
 
 test("the clipboard API gets the block's text and the button shows a tick, then the icon again", async () => {
-  const written = [];
+  const written: string[] = [];
   const p = page({ clipboard: { writeText: text => { written.push(text); return Promise.resolve(); } } });
   assert.ok(typeof p.api.copyCodeBlock === "function");
   await p.api.copyCodeBlock(p.button);
@@ -151,11 +151,11 @@ test("the phone page copies when a copy button is tapped and ignores every other
   const start = PHONE.indexOf(first);
   assert.ok(start >= 0 && PHONE.indexOf(first, start + 1) < 0, "the phone's copy handler moved");
   const source = PHONE.slice(start, PHONE.indexOf("\n});\n", start) + 5);
-  const handlers = [], copied = [];
+  const handlers: [string, (event: CodeBlockCopyTap) => void][] = [], copied: object[] = [];
   vm.runInNewContext(source, {
     document: { addEventListener: (type, fn) => handlers.push([type, fn]) },
     CardMarkdown: { copyCodeBlock: button => copied.push(button) },
-  });
+  } satisfies CodeBlockCopyPhoneSandbox);
   assert.deepEqual(handlers.map(h => h[0]), ["click"]);
   const button = { name: "copy" };
   handlers[0][1]({ target: { closest: sel => sel === ".copybtn" ? button : null } });

@@ -1,12 +1,12 @@
 // The four sections and the two-page ticket header, without a browser or board.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const vm: typeof import("node:vm") = require('node:vm');
 const ROOT = path.resolve(__dirname, '..');
-const source = name => readFileSync(path.join(ROOT, name), 'utf8');
-function node() {
+const source: (name: string) => string = name => readFileSync(path.join(ROOT, name), 'utf8');
+function node(): DockedSectionsNode {
   const classes = new Set(), attrs = new Map();
   return { style: {}, dataset: {}, hidden: false, listeners: {},
     classList: { contains: c => classes.has(c), add: (...cs) => cs.forEach(c => classes.add(c)),
@@ -19,7 +19,7 @@ function node() {
 }
 function world() {
   const nodes = Object.fromEntries(['tv-todo', 'tv-docked', 'tv-deferred', 'tv-done', 'tik-page', 'tik-page-back', 'tiklabels', 'tiksheet'].map(k => [k, node()]));
-  const requests = [], store = new Map(), timers = new Map(); let timer = 0;
+  const requests: string[] = [], store = new Map<string, string>(), timers = new Map<number, () => void>(); let timer = 0;
   const ctx = vm.createContext({ Date, console, AbortSignal: { timeout: () => undefined },
     setTimeout: fn => { timers.set(++timer, fn); return timer; }, clearTimeout: id => timers.delete(id),
     setInterval: () => 1, clearInterval() {},
@@ -28,7 +28,7 @@ function world() {
     window: {}, matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ transform: 'matrix(1, 0, 0, 1, 0, 0)' }),
     els: {}, lastState: { boxes: [], now: Date.now()/1000, fetchedAt: Date.now() }, activeOwner: 'lane', selectedId: null,
     fetch: url => { requests.push(url); return new Promise(() => {}); }, poll() {}, select() {}, deselect() {},
-  });
+  } satisfies DockedSectionsSandbox) as DockedSectionsContext;
   vm.runInContext(source('card-logic.js'), ctx);
   ctx.apply = state => { for (const b of state.boxes) {
     const el = ctx.els[b.id]; if (!el) continue;
@@ -38,9 +38,9 @@ function world() {
   } };
   return { ctx, nodes, requests, store };
 }
-const box = extra => ({ id: 'a', owner: 'lane', bucket: 'meta', state: 'yours', replies: 1, agentTs: 1,
+const box: (extra?: Partial<DockedSectionsBox>) => DockedSectionsBox = extra => ({ id: 'a', owner: 'lane', bucket: 'meta', state: 'yours', replies: 1, agentTs: 1,
   ts: 1, ball: 'you', done: false, parked: false, docked: false, pending: 0, ...extra });
-const plain = v => JSON.parse(JSON.stringify(v));
+const plain: (v: unknown) => any = v => JSON.parse(JSON.stringify(v));
 
 test('four sections partition every card, with Done then Deferred taking precedence over Docked', () => {
   const { ctx } = world();
@@ -103,7 +103,7 @@ for (const page of ['index.html', 'm.html']) {
 }
 
 test('the slide redirects from its live position and reduced motion cancels traversal', () => {
-  const { ctx, nodes } = world(); let frames, options, cancelled = 0;
+  const { ctx, nodes } = world(); let frames!: Keyframe[], options!: KeyframeAnimationOptions, cancelled = 0;
   nodes.tiksheet.animate = (f, o) => { frames = f; options = o; return { cancel() { cancelled++; }, addEventListener() {} }; };
   ctx.getComputedStyle = () => ({ transform: 'matrix(1, 0, 0, 1, -450, 0)' });
   ctx.moveTicketSheet('done', true);
@@ -198,12 +198,12 @@ test('optimistic docking and undocking preserve server work states absent from t
 
 test('deferring a selected Docked card picks its Docked neighbour, then the next section when empty', () => {
   for (const hasNeighbour of [true, false]) {
-    const { ctx } = world(); const picked = [];
+    const { ctx } = world(); const picked: [string, boolean][] = [];
     ctx.lastState.boxes = [box({ id: 'doing' }), box({ id: 'a', docked: true, dockedTs: 3 }),
       ...(hasNeighbour ? [box({ id: 'b', docked: true, dockedTs: 2 })] : []),
       box({ id: 'later', parked: true, state: 'parked', parkedTs: 1 }), box({ id: 'done', done: true, state: 'done' })];
     ctx.els.a = { box: node() }; ctx.apply(ctx.lastState);
-    ctx.selectedId = 'a'; ctx.setTicketViewOf('lane', 'docked'); ctx.select = (id, opts) => picked.push([id, opts.hop]);
+    ctx.selectedId = 'a'; ctx.setTicketViewOf('lane', 'docked'); ctx.select = (id: string, opts: { hop: boolean }) => picked.push([id, opts.hop]);
     ctx.setCardDestination('a', 'deferred');
     assert.deepEqual(picked, [[hasNeighbour ? 'b' : 'later', true]]);
     assert.equal(ctx.curView(), hasNeighbour ? 'docked' : 'deferred');
@@ -212,12 +212,12 @@ test('deferring a selected Docked card picks its Docked neighbour, then the next
 });
 
 test('a Doing departure keeps its previous neighbour before crossing to Docked; all sections skip standing cards', () => {
-  const { ctx } = world(); const picked = [];
+  const { ctx } = world(); const picked: [string, boolean][] = [];
   ctx.lastState.boxes = [box({ id: 'first' }), box({ id: 'a', agentTs: 2 }),
     box({ id: '0', docked: true }), box({ id: 't0', docked: true }), box({ id: 'dock', docked: true })];
-  ctx.selectedId = 'a'; ctx.select = (id, opts) => picked.push([id, opts.hop]);
+  ctx.selectedId = 'a'; ctx.select = (id: string, opts: { hop: boolean }) => picked.push([id, opts.hop]);
   const departure = ctx.cardDeparture(ctx.lastState, 'a');
-  ctx.lastState.boxes.find(b => b.id === 'a').docked = true;
+  ctx.lastState.boxes.find(b => b.id === 'a')!.docked = true;
   ctx.selectNextCard('a', departure.order, departure.section);
   assert.deepEqual(picked, [['first', true]]); assert.equal(ctx.curView(), 'todo');
   ctx.lastState.boxes = ctx.lastState.boxes.filter(b => b.id !== 'first'); picked.length = 0;

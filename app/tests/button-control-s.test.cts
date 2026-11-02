@@ -6,20 +6,20 @@
 // a focused element that is not a field as the page, unless it sits in the sent
 // box, the answered panel, another card or a panel the page names (keyPanels).
 // The pages' real handlers run in a VM (hotkey-pages.cjs); no browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const { macPage, phonePage } = require("./hotkey-pages.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const { macPage, phonePage }: import("./hotkey-pages.cts").Api = require("./hotkey-pages.cts");
 
 // focus a node as a click or Tab leaves it, press Control + S there
-function controlS(f, node) {
+function controlS(f: HotkeyPagesTestPage, node: Parameters<HotkeyPagesTestPage["send"]>[0]) {
   node.focus();
   return f.send(node, "ctrl+s");
 }
-const scrolled = f => vm.runInContext("responseScrolling && responseScrolling.el", f.ctx);
+const scrolled: (f: HotkeyPagesTestPage) => unknown = f => vm.runInContext("responseScrolling && responseScrolling.el", f.ctx);
 
 test("Mac: a focused button on the card takes Control + S, as the page does", () => {
-  for (const name of ["sun", "dock", "arc", "x", "histUp"]) {
+  for (const name of ["sun", "dock", "arc", "x", "histUp"] as const) {
     const f = macPage();
     const { e, calls } = controlS(f, f.a.parts[name]);
     assert.deepEqual(calls, ["scroll"], name);
@@ -38,7 +38,7 @@ test("Mac: a focused button outside the card takes it too: project tab, section 
 });
 
 test("phone: a card button reached by Tab takes Control + S", () => {
-  for (const name of ["sun", "dock", "arc", "x", "histUp"]) {
+  for (const name of ["sun", "dock", "arc", "x", "histUp"] as const) {
     const f = phonePage();
     const { e, calls } = controlS(f, f.a.parts[name]);
     assert.deepEqual(calls, ["scroll"], name);
@@ -81,7 +81,7 @@ test("Mac: a file navigator row, like the panels' fields, keeps the chord", () =
 });
 
 test("Mac: a button under the settings page, a page menu, the delete question or Home does not reach the card", () => {
-  const blockers = {
+  const blockers: Record<string, (f: HotkeyPagesTestPage) => void> = {
     settings: f => { f.ctx.setOpen = true; },
     "page menu": f => { f.ctx.pageMenu = {}; },
     "delete question": f => { f.ctx.pageWarn = {}; },

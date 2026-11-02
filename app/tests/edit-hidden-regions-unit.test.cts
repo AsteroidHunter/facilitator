@@ -18,15 +18,15 @@
 //     reveal, and a data-driven file navigator all still resolve correctly.
 //
 // Every lane/owner name here is invented, never a configured project name.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const HTML = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 
 // pull a run of bytes between two stable anchors, failing loudly if either moves
-function between(startAnchor, endMark) {
+function between(startAnchor: string, endMark: string) {
   const start = HTML.indexOf(startAnchor);
   assert.ok(start >= 0, "anchor not found: " + startAnchor);
   const end = HTML.indexOf(endMark, start);
@@ -35,7 +35,7 @@ function between(startAnchor, endMark) {
 }
 
 // a function body by brace matching, so a nested block cannot cut it short
-function fnSource(signature) {
+function fnSource(signature: string) {
   const start = HTML.indexOf(signature);
   assert.ok(start >= 0, "function not found: " + signature);
   let depth = 0, i = HTML.indexOf("{", start);
@@ -80,7 +80,7 @@ test("the restore-cross styling and its show affordance are gone from source", (
 // ---- trackHandles: removed boxes wear no handles and no cross ---------------
 
 // a minimal element: just what trackHandles reads off it
-function fakeRegion(off) {
+function fakeRegion(off: boolean): EditHiddenRegionsRegion {
   const cls = new Set(off ? ["region-off"] : []);
   return {
     classList: {
@@ -92,7 +92,7 @@ function fakeRegion(off) {
     getBoundingClientRect: () => ({ x: 100, y: 80, width: 200, height: 150 }),
   };
 }
-function fakeControl() { return { style: {}, title: "" }; }
+function fakeControl(): EditHiddenRegionsControl { return { style: {}, title: "" }; }
 
 function buildTrack() {
   const preamble = `
@@ -112,13 +112,13 @@ function buildTrack() {
     ctl.frame = () => trackHandles();
     ctl.rafCount = () => rafCount;
   `;
-  const ctl = {};
+  const ctl = {} as EditHiddenRegionsTrack;
   new Function("ctl", preamble + "\n" + TRACK + "\n" + tail)(ctl);
   return ctl;
 }
 
 // build 8 handle items + 1 cross item for a region, matching buildHandles' shape
-function itemsFor(region) {
+function itemsFor(region: EditHiddenRegionsRegion) {
   const dirs = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
   const handles = dirs.map(dir => ({ el: region, dir, hd: fakeControl() }));
   const kill = { el: region, kill: fakeControl() };
@@ -171,7 +171,7 @@ test("hiding a visible box removes the box's handles and cross on the next frame
 
 // ---- regionHidden / toggleRegionHidden: state without a browser -------------
 
-function buildRegions(seed) {
+function buildRegions(seed?: Record<string, string>) {
   const preamble = `
     let activeOwner = "facilitator";
     let FILENAV_MOUNTS = {};
@@ -196,7 +196,7 @@ function buildRegions(seed) {
     ctl.applyCalls = () => applyCalls;
     ctl.defaultHidden = DEFAULT_HIDDEN_REGIONS;
   `;
-  const ctl = {};
+  const ctl = {} as EditHiddenRegionsRegions;
   new Function("ctl",
     preamble + "\n" + HIDDEN_SET + "\n" + REGION_HIDDEN + "\n" + TOGGLE + "\n" + tail)(ctl);
   return ctl;

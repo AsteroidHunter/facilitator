@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 // the board's page note (index.html), run in a bare vm with the real reporter
 // (card-report.js) beside it. No browser, server or network: sessionStorage is
@@ -22,48 +22,48 @@ const T0 = 1800000000000;
 
 // one load of the page in one tab. Loads made from the same store are the same
 // tab loading again, as a reload after the page's process ended is
-function page(store, { clock = { now: T0 }, heap = { used: 300 * MB }, nav = "reload",
-                       discarded = false, memory = true } = {}) {
-  const windowEvents = {}, documentEvents = {}, beacons = [], fetched = [], timers = new Map();
+function page(store: Map<string, string>, { clock = { now: T0 }, heap = { used: 300 * MB }, nav = "reload",
+                       discarded = false, memory = true } = {}): BoardPageNoteLoad {
+  const windowEvents: BoardPageNoteListeners = {}, documentEvents: BoardPageNoteListeners = {}, beacons: Blob[] = [], fetched: any[] = [], timers = new Map<number, BoardPageNoteTimer>();
   let writes = 0, serial = 0;
-  const listen = events => (name, fn) => (events[name] ||= []).push(fn);
-  const fire = (events, name, event = {}) => { for (const fn of events[name] || []) fn(event); };
-  const document = {
+  const listen: (events: BoardPageNoteListeners) => (name: string, fn: (event: object) => void) => number = events => (name, fn) => (events[name] ||= []).push(fn);
+  const fire = (events: BoardPageNoteListeners, name: string, event: object = {}) => { for (const fn of events[name] || []) fn(event); };
+  const document: BoardPageNoteDocument = {
     hidden: false, wasDiscarded: discarded, addEventListener: listen(documentEvents),
     getElementById: id => (id === "npversion" ? { textContent: "v0.3.59" } : null),
   };
-  const performance = {
+  const performance: BoardPageNotePerformance = {
     now: () => clock.now - T0,
     getEntriesByType: type => (type === "navigation" ? [{ type: nav }] : []),
   };
   if (memory) Object.defineProperty(performance, "memory", { get: () => ({ usedJSHeapSize: heap.used }) });
   class FakeDate extends Date {
-    constructor(...args) { super(...(args.length ? args : [clock.now])); }
-    static now() { return clock.now; }
+    constructor(...args: [] | [number]) { super(...(args.length ? args : [clock.now]) as [number]); }
+    static override now() { return clock.now; }
   }
   const context = vm.createContext({
     Blob, URL, console, document, performance, Date: FakeDate,
     navigator: { onLine: true, userAgent: "Mozilla/5.0 (Macintosh) Chrome/156.0.0.0 Safari/537.36",
-                 sendBeacon: (url, body) => { beacons.push(body); return true; } },
+                 sendBeacon: (url: string, body: Blob) => { beacons.push(body); return true; } },
     location: { href: "http://127.0.0.1:8877/" },
     setTimeout: () => 0, clearTimeout() {},
-    setInterval(fn, ms) { timers.set(++serial, { fn, ms }); return serial; },
-    clearInterval(id) { timers.delete(id); },
+    setInterval(fn: () => void, ms: number) { timers.set(++serial, { fn, ms }); return serial; },
+    clearInterval(id: number) { timers.delete(id); },
     addEventListener: listen(windowEvents),
     // what the page sends at once, through the reporter's immediate path
-    fetch: async (url, init) => { fetched.push({ url, ...JSON.parse(init.body) }); return { ok: true, status: 200 }; },
+    fetch: async (url: string, init: { body: string }) => { fetched.push({ url, ...JSON.parse(init.body) }); return { ok: true, status: 200 }; },
     sessionStorage: {
       getItem: key => (store.has(key) ? store.get(key) : null),
       setItem(key, value) { writes++; store.set(key, String(value)); },
       removeItem: key => store.delete(key),
-    },
+    } satisfies BoardPageNoteStore,
   });
   context.window = context;
   vm.runInContext(report, context);
   context.startReporter("board");
   vm.runInContext('let selectedId = "m1200";', context);
   vm.runInContext(block, context);
-  const record = () => (store.has(KEY) ? JSON.parse(store.get(KEY)) : null);
+  const record = () => (store.has(KEY) ? JSON.parse(store.get(KEY)!) : null);
   return {
     context, document, record, writes: () => writes, heap,
     // the minute timer; the reporter's own one second watchdog is not it
@@ -85,7 +85,7 @@ function page(store, { clock = { now: T0 }, heap = { used: 300 * MB }, nav = "re
     show() { document.hidden = false; fire(documentEvents, "visibilitychange"); },
     pagehide: (event = { persisted: false }) => fire(windowEvents, "pagehide", event),
     pageshow: event => fire(windowEvents, "pageshow", event),
-    windowEvent: (name, event) => fire(windowEvents, name, event),
+    windowEvent: (name: string, event: object) => fire(windowEvents, name, event),
     // what the page sends as it goes away: page note lines only
     async atHide() {
       fire(windowEvents, "pagehide", { persisted: false });

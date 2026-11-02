@@ -7,15 +7,15 @@
 // snapCard runs out of index.html over a small fake card whose answer lines are
 // rectangles at fixed places, so every number here is exact.
 // No browser, layout engine, server or live board is involved.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const HTML = readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 
-function fnSource(signature) {
+function fnSource(signature: string) {
   const start = HTML.indexOf(signature);
   assert.ok(start >= 0, "function not found: " + signature);
   let depth = 0, i = HTML.indexOf("{", start);
@@ -35,9 +35,9 @@ const CLEAR = 3.5;          // the answer's own clear air over the bar
 const PANEL_BOTTOM = 344, MARK_ROOM = 17, SEAT_STEP = 8.55;
 const SEAT_BOTTOM = PANEL_BOTTOM + MARK_ROOM + SEAT_STEP;
 
-function card(lineCount) {
-  const style = () => ({});
-  const rect = r => () => ({ ...r, height: r.bottom - r.top });
+function card(lineCount: number) {
+  const style = (): Record<string, string> => ({});
+  const rect: (r: { top: number; bottom: number }) => () => { top: number; bottom: number; height: number } = r => () => ({ ...r, height: r.bottom - r.top });
   const lines = Array.from({ length: lineCount }, (_, i) => {
     const top = SEAT_BOTTOM + i * LINE + HALF_LEADING;
     return { top, bottom: top + 23.4, height: 23.4 };
@@ -50,14 +50,14 @@ function card(lineCount) {
   const answwrap = { getBoundingClientRect: rect({ top: 230, bottom: SEAT_BOTTOM }) };
   const pendwrap = { getBoundingClientRect: rect({ top: BAR_TOP, bottom: VIEW.bottom }) };
   const head = { style: style() };
-  const box = { classList: { contains: c => c === "sel" }, querySelector: () => head };
+  const box: { classList: { contains: (c: string) => boolean }; querySelector: () => typeof head } = { classList: { contains: c => c === "sel" }, querySelector: () => head };
   const el = { box, reply, replyview: view, answ, answwrap, pendwrap, sentwrap: null, titleEl: { style: style() } };
-  const computed = new Map([
+  const computed = new Map<object, Record<string, string>>([
     [reply, { lineHeight: LINE + "px", font: "18px sans-serif" }],
     [view, { marginBottom: CLEAR + "px", paddingTop: "0px" }],
     [answ, { marginBottom: MARK_ROOM + "px" }],
   ]);
-  const context = {
+  const context: AnswerGapSnapSandbox = {
     FOCUS: true, selectedId: "c1", els: { c1: el },
     fitTitle() {}, tiltTitleAir() {},
     boxBand: () => Math.round(VIEW.bottom - BAR_TOP + CLEAR),
@@ -66,7 +66,7 @@ function card(lineCount) {
     document: {
       createElement: () => ({ getContext: () => ({ measureText: () => ({
         fontBoundingBoxAscent: ASCENT, actualBoundingBoxAscent: INK_ASCENT, actualBoundingBoxDescent: INK_DESCENT }) }) }),
-      createRange: () => { let node; return { selectNodeContents(n) { node = n; }, getClientRects: () => node.rects }; },
+      createRange: () => { let node: AnswerGapSnapRects; return { selectNodeContents(n) { node = n; }, getClientRects: () => node.rects }; },
       createTreeWalker: root => { let done = false; return { nextNode: () => (done ? null : (done = true, root.text)) }; },
     },
   };

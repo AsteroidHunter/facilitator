@@ -1,5 +1,5 @@
 // Browser-free pin for the layout the owner set in the 2026-10-20 layout mock
-// (m1330) as the board's starting layout: the clock, the ticket list and the
+// as the board's starting layout: the clock, the ticket list and the
 // card at these places and sizes (stage points, the stage being 1440 by 900),
 // every other box put away at its own starting place, and the card's magic box
 // at the size and gap set there. It reads the numbers out of the real
@@ -21,12 +21,12 @@
 //   - the settings change that gives an existing project this same layout, in the
 //     board's own key names and units, is accepted by the store and is what a new
 //     project then inherits, with the same three boxes shown.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { create, isSetting } = require("../board-settings.js");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { create, isSetting }: BoardSettingsModule = require("../board-settings.js");
 
 const ROOT = path.join(__dirname, "..");
 const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
@@ -34,7 +34,7 @@ const ONBOARDING = fs.readFileSync(path.join(ROOT, "onboarding.html"), "utf8");
 
 const STAGE_W = 1440, STAGE_H = 900;
 // the owner's layout, as saved by the layout mock (stage points)
-const LAYOUT = {
+const LAYOUT: Record<string, DefaultLayoutBox> = {
   main: { x: 460.8, y: 51.84, w: 518.4, h: 766.08, hidden: false },
   tickets: { x: 40.32, y: 172.8, w: 362.88, h: 512.64, hidden: false },
   clockbox: { x: 28.8, y: 28.8, w: 218.88, h: 103.68, hidden: false },
@@ -51,23 +51,23 @@ const SHOWN = Object.keys(LAYOUT).filter(id => !LAYOUT[id].hidden);
 const HIDDEN = Object.keys(LAYOUT).filter(id => LAYOUT[id].hidden);
 const CHOSEN = Object.fromEntries(SHOWN.map(id => [id, LAYOUT[id]]));
 const IDS = ["main", "clockbox", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"];
-const near = (a, b, label, by = 1e-6) => assert.ok(Math.abs(a - b) < by, `${label}: ${a} is not ${b}`);
+const near = (a: number, b: number, label: string, by = 1e-6) => assert.ok(Math.abs(a - b) < by, `${label}: ${a} is not ${b}`);
 
 // the line that starts with this, so a GRID inside a function further up is
 // not taken for the board's
-function line(start) {
+function line(start: string) {
   const at = HTML.indexOf("\n" + start);
   assert.ok(at >= 0, "found: " + start);
   return HTML.slice(at + 1, HTML.indexOf("\n", at + 1));
 }
-function between(startAnchor, endMark) {
+function between(startAnchor: string, endMark: string) {
   const start = HTML.indexOf(startAnchor);
   assert.ok(start >= 0, "anchor not found: " + startAnchor);
   const end = HTML.indexOf(endMark, start);
   assert.ok(end > start, "end mark not found: " + endMark);
   return HTML.slice(start, end + endMark.length);
 }
-function fnSource(signature) {
+function fnSource(signature: string) {
   const start = HTML.indexOf(signature);
   assert.ok(start >= 0, "function not found: " + signature);
   let depth = 0, i = HTML.indexOf("{", start);
@@ -81,20 +81,20 @@ function fnSource(signature) {
 const STEP = vm.runInNewContext(line("const GRID = ") + "\nGRID");
 
 // a fraction the stylesheet declares once, as --name:0.123 (or inside calc)
-function frac(source, name) {
+function frac(source: string, name: string) {
   const hits = [...source.matchAll(new RegExp("--" + name + ":(?:calc\\((?:var\\(--ox\\) \\+ )?var\\(--cw\\)\\*)?([0-9.]+)", "g"))];
   assert.equal(hits.length, 1, "--" + name + " is declared once");
   return Number(hits[0][1]);
 }
-function rectFromSheet(source, prefix) {
+function rectFromSheet(source: string, prefix: string) {
   return { x: frac(source, prefix + "-x") * STAGE_W, y: frac(source, prefix + "-y") * STAGE_H,
     w: frac(source, prefix + "-w") * STAGE_W, h: frac(source, prefix + "-h") * STAGE_H };
 }
-function sameRect(got, want, label) {
-  for (const k of ["x", "y", "w", "h"]) near(got[k], want[k], label + " " + k);
+function sameRect(got: DefaultLayoutRect, want: DefaultLayoutRect, label: string) {
+  for (const k of ["x", "y", "w", "h"] as const) near(got[k], want[k], label + " " + k);
 }
 // each box's starting rectangle, from the tokens its own rule reads
-function startOf(id) {
+function startOf(id: string) {
   if (id === "main") return rectFromSheet(HTML, "frame");
   if (id === "tickets") return rectFromSheet(HTML, "tik");
   if (id === "clockbox") return rectFromSheet(HTML, "clock");
@@ -127,7 +127,7 @@ test("the stylesheet's starting places and sizes are the owner's layout, all nin
 
 test("every starting edge of the three boxes on screen is on a star line and every size is whole steps", () => {
   near(STEP, 5.76, "the edit step");
-  const whole = (v, label) => { const n = v / STEP; near(n, Math.round(n), label + " " + v + " in steps"); };
+  const whole = (v: number, label: string) => { const n = v / STEP; near(n, Math.round(n), label + " " + v + " in steps"); };
   for (const [id, r] of Object.entries(CHOSEN)) {
     whole(r.x, id); whole(r.y, id); whole(r.x + r.w, id); whole(r.y + r.h, id);
     whole(r.w, id); whole(r.h, id);
@@ -142,14 +142,14 @@ test("onboarding.html copies the same list and card places as the board", () => 
 
 // ---- the card's magic box beside the starting card -----------------------------
 
-function magicBox() {
+function magicBox(): MagicBoxApi {
   const scope = vm.createContext({});
   vm.runInContext(fs.readFileSync(path.join(ROOT, "magic-box.js"), "utf8"), scope);
   return scope.MagicBox;
 }
 // the workspace in a window w wide, as magicPlace hands it over (the magic box
 // tests' own model): the frame's inner right edge 6.5 in from the window's side
-const fitAt = w => ({ scale: 1, tx: Math.max(0, (w - 1440) / 2), right: w - 6.5, clear: 16 });
+const fitAt: (w: number) => MagicFit = w => ({ scale: 1, tx: Math.max(0, (w - 1440) / 2), right: w - 6.5, clear: 16 });
 
 test("the card's magic box is the owner's size and stands where it was set, in the laptop's window and wider", () => {
   const { place } = magicBox();
@@ -181,16 +181,16 @@ const SOURCE = [
 ].join("\n");
 
 // the board's real settings store over an empty or planted seed, as a page gets it
-function board(values) {
-  const store = create({ seed: { rev: 0, values }, local: { getItem: () => null, setItem() {}, removeItem() {}, length: 0, key: () => null },
+function board(values: Record<string, string>): DefaultLayoutPage {
+  const store = create({ seed: { rev: 0, values }, local: { getItem: () => null, setItem() {}, removeItem() {}, length: 0, key: () => null } as unknown as Storage,
     fetch: () => new Promise(() => {}), later: () => {} });
-  const off = {};
+  const off: Record<string, boolean> = {};
   const els = IDS.map(id => ({
     id: id === "main" ? "" : id, tagName: id === "main" ? "MAIN" : "DIV",
     style: { left: "", top: "", width: "", height: "", setProperty() {} },
-    classList: { toggle: (name, on) => { if (name === "region-off") off[id] = !!on; }, add() {} },
+    classList: { toggle: (name: string, on: boolean) => { if (name === "region-off") off[id] = !!on; }, add() {} },
   }));
-  const sandbox = {
+  const sandbox: any = {
     document: { body: { dataset: {}, classList: { add() {} } }, querySelectorAll: () => els },
     settingsStore: store, FILENAV_MOUNTS: {}, fileNavBoxes: () => false, buildHandles() {}, seatPagePill() {},
   };
@@ -198,7 +198,7 @@ function board(values) {
   vm.runInContext("let ownerReady = true, editMode = false, dragEnabled = true, activeOwner = '';\n" + SOURCE, sandbox);
   return { sandbox, els, off, byId: id => els[IDS.indexOf(id)], store };
 }
-function shownIds(off) { return IDS.filter(id => off[id] === false); }
+function shownIds(off: Record<string, boolean>) { return IDS.filter(id => off[id] === false); }
 
 test("a fresh install shows the clock, the list and the card from the stylesheet, nothing saved", () => {
   const b = board({});
@@ -218,7 +218,7 @@ test("a new project with nothing saved starts the same way", () => {
 });
 
 test("the settings change for the facilitator project is valid and what a new project inherits", () => {
-  const change = {};
+  const change: Record<string, string> = {};
   for (const [id, r] of Object.entries(CHOSEN)) {
     change["pos.facilitator." + id] = JSON.stringify({ x: r.x, y: r.y });
     change["size.facilitator." + id] = JSON.stringify({ w: r.w, h: r.h });

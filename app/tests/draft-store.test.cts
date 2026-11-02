@@ -2,18 +2,18 @@
 // kept in this browser's localStorage with the files that finished uploading
 // for it. Loaded in a sandbox with DOM stubs and a real localStorage map, so
 // the store and the tray paths that write it run under node without a browser.
-const assert = require("node:assert/strict");
-const { test, beforeEach } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test, beforeEach }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const APP = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(APP, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(APP, name), "utf8");
 const noop = () => {};
-const el = tag => {
-  const node = { tagName: String(tag || "div").toUpperCase(), style: {}, className: "", children: [],
-    textContent: "", dataset: {}, parentNode: null, attributes: {} };
+const el: (tag?: string) => DraftStoreElement = tag => {
+  const node = { tagName: String(tag || "div").toUpperCase(), style: {}, className: "", children: [] as DraftStoreElement[],
+    textContent: "", dataset: {}, parentNode: null, attributes: {} } as DraftStoreElement;
   const names = () => node.className.split(/\s+/).filter(Boolean);
   node.classList = {
     add: (...added) => { node.className = [...new Set([...names(), ...added])].join(" "); },
@@ -42,9 +42,9 @@ const el = tag => {
   return node;
 };
 
-const store = new Map();
-const sandbox = {
-  document: { createElement: el, createElementNS: (ns, tag) => el(tag), getElementById: () => null,
+const store = new Map<string, string>();
+const sandbox: DraftStoreSandbox = {
+  document: { createElement: el, createElementNS: (ns: string, tag: string) => el(tag), getElementById: () => null,
     querySelector: () => null, querySelectorAll: () => [], addEventListener: noop, body: el() },
   setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
   requestAnimationFrame: noop, console, navigator: {}, location: {},
@@ -67,17 +67,17 @@ const PIC = { url: "/uploads/ab12/pic.png", name: "pic.png", kind: "image", ext:
 const DOC = { url: "/uploads/cd34/notes.pdf", name: "notes.pdf", kind: "document", ext: "PDF", total: 9000 };
 
 // a card as both pages build it, as far as the store reads one
-function card(id, value = ""){
+function card(id: string, value = ""){
   const c = { ta: { value, selectionStart: 0, selectionEnd: 0,
     setSelectionRange(start, end){ this.selectionStart = start; this.selectionEnd = end; } },
-    tray: el("div"), trayItems: [], trayHold: null, ticks: 0 };
+    tray: el("div"), trayItems: [] as DraftStoreTrayItem[], trayHold: null, ticks: 0 } as DraftStoreCard;
   c.tick = () => { c.ticks++; };
   S.els[id] = c;
   return c;
 }
 const kept = () => JSON.parse(store.get("composedrafts") || "{}");
 // the sandbox has arrays of its own, so its values are compared as plain data
-const plain = value => JSON.parse(JSON.stringify(value));
+const plain: (value: unknown) => any = value => JSON.parse(JSON.stringify(value));
 
 // the sent panel's own passes, which a check may stub for itself
 const REAL = { sentHeldOut: S.sentHeldOut, syncSent: S.syncSent };

@@ -10,11 +10,11 @@
 // board itself is not started here (board-line-browser.test.cjs and
 // tests/test_events_stream.py do that), no browser is opened, and port 8877 is
 // never touched.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const LINE = fs.readFileSync(path.join(ROOT, "board-line.js"), "utf8");
@@ -24,9 +24,9 @@ const PHONE = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
 const HOST = fs.readFileSync(path.join(ROOT, "mac-phone-view.js"), "utf8");
 
 // a message made in the vm, as plain data, to compare with one made here
-const plain = v => JSON.parse(JSON.stringify(v));
+const plain: (v: unknown) => any = v => JSON.parse(JSON.stringify(v));
 
-function block(html, from, to, name){
+function block(html: string, from: string, to: string, name: string){
   const at = html.indexOf(from), end = html.indexOf(to, at);
   assert.ok(at >= 0 && end > at, `${name}: the block from ${from} was not found`);
   return html.slice(at, end);
@@ -36,32 +36,37 @@ const PAGE_LINE = block(PAGE, "// ---- the board's live line ----", "// ---- the
 
 // a clock and timers of the test's own, an EventSource and a SharedWorker it
 // drives, and a document that is on screen unless hidden says otherwise
-function world({ hidden = false, worker = null, line = LINE } = {}){
+function world({ hidden = false, worker = null, line = LINE }: BoardLineTestWorldOptions = {}){
   let t = 1_000_000;
-  const timers = new Map();
+  const timers = new Map<number, BoardLineTestTimer>();
   let seq = 0;
-  const sources = [], listeners = {}, docListeners = {}, problems = [];
+  const sources: FakeEventSource[] = [], listeners: BoardLineTestListeners = {}, docListeners: BoardLineTestListeners = {}, problems: string[] = [];
   class FakeEventSource {
-    constructor(url){ this.url = url; this.readyState = 0; this.closed = false; sources.push(this); }
+    declare url: string;
+    declare readyState: number;
+    declare closed: boolean;
+    declare onmessage?: (event: { data: string }) => void;
+    declare onerror?: (event: object) => void;
+    constructor(url: string){ this.url = url; this.readyState = 0; this.closed = false; sources.push(this); }
     close(){ this.readyState = 2; this.closed = true; }
-    say(line){ this.readyState = 1; this.onmessage && this.onmessage({ data: JSON.stringify(line) }); }
+    say(line: { rev: number; quiet: string }){ this.readyState = 1; this.onmessage && this.onmessage({ data: JSON.stringify(line) }); }
     fail(closed = false){ this.readyState = closed ? 2 : 0; this.onerror && this.onerror({}); }
   }
   const document = {
     hidden,
-    body: { classList: new Set() },
-    addEventListener(type, fn){ (docListeners[type] ||= []).push(fn); },
+    body: { classList: new Set<string>() },
+    addEventListener(type: string, fn: (event: object) => void){ (docListeners[type] ||= []).push(fn); },
   };
-  const ctx = {
+  const ctx: any = {
     console, Promise, JSON, Number, Object, Math, Set, Map, Array, Error,
     Date: { now: () => t },
-    setTimeout(fn, ms = 0){ const id = ++seq; timers.set(id, { at: t + Math.max(0, +ms || 0), fn, every: 0 }); return id; },
-    clearTimeout(id){ timers.delete(id); },
-    setInterval(fn, ms){ const id = ++seq; timers.set(id, { at: t + ms, fn, every: ms }); return id; },
-    clearInterval(id){ timers.delete(id); },
+    setTimeout(fn: () => void, ms = 0){ const id = ++seq; timers.set(id, { at: t + Math.max(0, +ms || 0), fn, every: 0 }); return id; },
+    clearTimeout(id: number){ timers.delete(id); },
+    setInterval(fn: () => void, ms: number){ const id = ++seq; timers.set(id, { at: t + ms, fn, every: ms }); return id; },
+    clearInterval(id: number){ timers.delete(id); },
     EventSource: FakeEventSource,
-    addEventListener(type, fn){ (listeners[type] ||= []).push(fn); },
-    reportProblem(kind, e){ problems.push(kind + ": " + (e && e.message)); },
+    addEventListener(type: string, fn: (event: object) => void){ (listeners[type] ||= []).push(fn); },
+    reportProblem(kind: string, e: Error){ problems.push(kind + ": " + (e && e.message)); },
     document,
   };
   if (worker) ctx.SharedWorker = worker;
@@ -72,18 +77,18 @@ function world({ hidden = false, worker = null, line = LINE } = {}){
     ctx, sources, problems, document,
     get now(){ return t; },
     intervals: () => [...timers.values()].filter(x => x.every),
-    fire(type, e = {}){ for (const fn of listeners[type] || []) fn(e); },
-    fireDoc(type){ for (const fn of docListeners[type] || []) fn({}); },
+    fire(type: string, e: object = {}){ for (const fn of listeners[type] || []) fn(e); },
+    fireDoc(type: string){ for (const fn of docListeners[type] || []) fn({}); },
     flush,
     // the clock moves on by ms, running each timer that falls due on the way
-    async advance(ms){
+    async advance(ms: number){
       const end = t + ms;
       for (;;){
         let next = null, id = null;
         for (const [k, v] of timers) if (v.at <= end && (!next || v.at < next.at)){ next = v; id = k; }
         if (!next) break;
         t = next.at;
-        if (next.every) next.at += next.every; else timers.delete(id);
+        if (next.every) next.at += next.every; else timers.delete(id!);
         next.fn();
         await flush();
       }
@@ -97,19 +102,19 @@ function world({ hidden = false, worker = null, line = LINE } = {}){
 // drawClock as fakes. Each reading is held until the test answers it with the
 // revision the board would have sent (answer), as a reading that took that
 // long; deskHeld and lastState are then what a reading leaves
-function desk(opts = {}){
+function desk(opts: BoardLineTestWorldOptions = {}): ReturnType<typeof world> & BoardLineTestDesk{
   const w = world(opts);
-  const polls = [], clocks = [];
+  const polls: BoardLineTestPoll[] = [], clocks: { state: BoardLineTestReading; gone: number }[] = [];
   let moving = false;
   Object.assign(w.ctx, {
-    poll(timed){
-      const call = { timed: timed === true, at: w.now };
+    poll(timed?: boolean){
+      const call = { timed: timed === true, at: w.now } as BoardLineTestPoll;
       call.promise = new Promise(done => { call.done = done; });
       polls.push(call);
       return call.promise;
     },
     cardsMoving: () => moving,
-    drawClock(state, gone){
+    drawClock(state: BoardLineTestReading, gone: number){
       clocks.push({ state, gone });
       // as drawListeners does: no lane quiet, so the banner comes down
       w.document.body.classList.delete("offline");
@@ -123,9 +128,9 @@ function desk(opts = {}){
   const p = w.ctx.probe;
   return {
     ...w, polls, clocks, probe: p,
-    set moving(v){ moving = v; },
+    set moving(v: boolean){ moving = v; },
     // the reading out now answered: the page then holds rev
-    async answer(rev, { failed = false } = {}){
+    async answer(rev: number, { failed = false } = {}){
       const call = polls.find(c => !c.answered);
       assert.ok(call, "no reading was out to answer");
       call.answered = true;
@@ -139,7 +144,7 @@ function desk(opts = {}){
 
 // the page loaded, its first reading answered at rev 5, and the first line
 // heard and read: the line is up and the page holds 5
-async function upAt5(d){
+async function upAt5(d: ReturnType<typeof desk>){
   await d.answer(5);
   d.sources[0].say({ rev: 5, quiet: "q1" });
   await d.advance(1000);
@@ -240,7 +245,7 @@ test("a burst of rings gives at most two readings, the last of what is current",
   }
   const reads = d.polls.length - before;
   assert.ok(reads >= 1 && reads <= 2, `a burst of ten rings gave ${reads} readings`);
-  assert.equal(d.polls.at(-1).at - d.polls[before].at >= 1000 || reads === 1, true, "two ring readings started within a second");
+  assert.equal(d.polls.at(-1)!.at - d.polls[before].at >= 1000 || reads === 1, true, "two ring readings started within a second");
   // and a slow reading: rings while it is out read once more after it
   const slow = d.polls.length;
   d.sources[0].say({ rev: ++said, quiet: "q1" });
@@ -394,21 +399,27 @@ test("a page kept in the back and forward cache holds no line, and on coming bac
 
 // a SharedWorker made by the page, whose port the test plays the worker's side of
 function fakeWorker(){
-  const made = [];
+  const made: FakeSharedWorker[] = [];
   class FakeSharedWorker {
-    constructor(url, opts){
+    declare url: string;
+    declare opts: { name: string };
+    declare sent: unknown[];
+    declare port: BoardLineTestWorkerPort;
+    declare closed?: boolean;
+    declare onerror?: () => void;
+    constructor(url: string, opts: { name: string }){
       this.url = url; this.opts = opts; this.sent = [];
       const self = this;
       this.port = { postMessage(m){ self.sent.push(m); }, close(){ self.closed = true; }, onmessage: null };
       made.push(this);
     }
-    tell(m){ this.port.onmessage && this.port.onmessage({ data: m }); }
+    tell(m: BoardLineMessage){ this.port.onmessage && this.port.onmessage({ data: m }); }
   }
   return { made, FakeSharedWorker };
 }
 
 test("the worker's name carries a mark of the line's code, so other code never joins a worker left running", () => {
-  const named = line => { const fw = fakeWorker(); desk({ worker: fw.FakeSharedWorker, line }); return fw.made[0].opts.name; };
+  const named: (line: string) => string = line => { const fw = fakeWorker(); desk({ worker: fw.FakeSharedWorker, line }); return fw.made[0].opts.name; };
   const first = named(LINE);
   assert.equal(named(LINE), first, "the same code gave another name");
   const changed = LINE.replace("const DEAD_MS = 40000;", "const DEAD_MS = 41000;");
@@ -441,7 +452,7 @@ test("a page with a SharedWorker joins the one line it holds and opens none of i
 test("a page whose worker does not load holds its own line", async () => {
   const fw = fakeWorker();
   const d = desk({ worker: fw.FakeSharedWorker });
-  fw.made[0].onerror();
+  fw.made[0].onerror!();
   assert.equal(d.sources.length, 1, "no line of its own after the worker failed to load");
   await d.answer(5);
   d.sources[0].say({ rev: 5, quiet: "q1" });
@@ -451,11 +462,11 @@ test("a page whose worker does not load holds its own line", async () => {
 test("a worker that can hold no line says so, and the page holds its own", async () => {
   const w = world();
   delete w.ctx.EventSource;
-  let connect = null;
-  w.ctx.BoardLine.worker({ addEventListener(type, fn){ if (type === "connect") connect = fn; } });
-  const port = { got: [], postMessage(m){ this.got.push(m); }, close(){}, onmessage: null };
-  connect({ ports: [port] });
-  port.onmessage({ data: { type: "hello" } });
+  let connect: BoardLineTestConnect | null = null;
+  w.ctx.BoardLine.worker({ addEventListener(type: string, fn: BoardLineTestConnect){ if (type === "connect") connect = fn; } });
+  const port: BoardLineTestWindowPort = { got: [], postMessage(m){ this.got.push(m); }, close(){}, onmessage: null };
+  connect!({ ports: [port] });
+  port.onmessage!({ data: { type: "hello" } });
   assert.deepEqual(plain(port.got), [{ type: "none" }]);
   const fw = fakeWorker();
   const d = desk({ worker: fw.FakeSharedWorker });
@@ -486,30 +497,30 @@ test("a page that hears nothing from its worker for 45 s joins it again", async 
 
 test("the worker holds one line for every window, tells each one, and closes it when the last says bye", () => {
   const w = world();
-  let connect = null;
-  const scope = { addEventListener(type, fn){ if (type === "connect") connect = fn; } };
+  let connect: BoardLineTestConnect | null = null;
+  const scope = { addEventListener(type: string, fn: BoardLineTestConnect){ if (type === "connect") connect = fn; } };
   w.ctx.BoardLine.worker(scope);
-  const port = () => ({ got: [], postMessage(m){ this.got.push(m); }, close(){ this.closed = true; }, onmessage: null });
+  const port = (): BoardLineTestWindowPort => ({ got: [], postMessage(m){ this.got.push(m); }, close(){ this.closed = true; }, onmessage: null });
   const a = port(), b = port();
-  connect({ ports: [a] });
-  a.onmessage({ data: { type: "hello" } });
+  connect!({ ports: [a] });
+  a.onmessage!({ data: { type: "hello" } });
   assert.deepEqual(plain(a.got), [{ type: "down" }], "a window joining before any line was not told it is down");
   assert.equal(w.sources.length, 1);
   w.sources[0].say({ rev: 3, quiet: "m" });
-  connect({ ports: [b] });
-  b.onmessage({ data: { type: "hello" } });
+  connect!({ ports: [b] });
+  b.onmessage!({ data: { type: "hello" } });
   assert.equal(w.sources.length, 1, "a second window made a second line");
   assert.deepEqual(plain(b.got), [{ type: "line", rev: 3, quiet: "m" }], "a window joining was not told the line as it stands");
   w.sources[0].say({ rev: 4, quiet: "m" });
   assert.deepEqual(plain(a.got.at(-1)), { type: "line", rev: 4, quiet: "m" });
   assert.deepEqual(plain(b.got.at(-1)), { type: "line", rev: 4, quiet: "m" });
-  a.onmessage({ data: { type: "bye" } });
+  a.onmessage!({ data: { type: "bye" } });
   assert.equal(w.sources[0].closed, false, "the line closed with a window still on it");
-  b.onmessage({ data: { type: "bye" } });
+  b.onmessage!({ data: { type: "bye" } });
   assert.equal(w.sources[0].closed, true, "the line stayed open with no window left");
   const c = port();
-  connect({ ports: [c] });
-  c.onmessage({ data: { type: "hello" } });
+  connect!({ ports: [c] });
+  c.onmessage!({ data: { type: "hello" } });
   assert.equal(w.sources.length, 2, "a window after all had gone did not open the line again");
 });
 
@@ -577,18 +588,18 @@ test("the narrow view reads on the timer only while the line is down, a reading 
 });
 
 // page.html's block, as index.html's, with its own poll and apply
-function page(opts = {}){
+function page(opts: BoardLineTestWorldOptions = {}){
   const w = world(opts);
-  const polls = [], applied = [];
+  const polls: BoardLineTestPagePoll[] = [], applied: BoardLineTestReading[] = [];
   Object.assign(w.ctx, {
     MOCK: false, docMockBoot(){},
     poll(){
-      const call = { at: w.now, args: arguments.length };
+      const call = { at: w.now, args: arguments.length } as BoardLineTestPagePoll;
       call.promise = new Promise(done => { call.done = done; });
       polls.push(call);
       return call.promise;
     },
-    apply(state){ applied.push(state); },
+    apply(state: BoardLineTestReading){ applied.push(state); },
   });
   vm.runInContext(
     "let lastState = null, pollFails = 0;\n" + PAGE_LINE +
@@ -613,7 +624,7 @@ test("the /page view reads whole on every ring, runs today's timer while the lin
   assert.equal(p.polls[1].args, 0, "a ring on the /page view did not read the plain whole board");
   p.polls[1].done(); await p.flush();
   // the board's beat every 15 s, which reads nothing and keeps the line alive
-  const beats = async ms => {
+  const beats: (ms: number) => Promise<void> = async ms => {
     for (let left = ms; left > 0; left -= 15000){
       await p.advance(Math.min(15000, left));
       p.sources[0].say({ rev: 5, quiet: "q" });

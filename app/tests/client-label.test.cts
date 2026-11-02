@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 // what the pages tell /clientlog about themselves, read off the batch they
 // send: the kind of window, worked out from the user agent, and one id per
@@ -39,20 +39,20 @@ const AGENTS = {
   ],
 };
 
-function fixture(agent, page = "board", touchPoints = 0) {
-  const windowEvents = {}, documentEvents = {}, sent = [];
-  const listen = store => (name, fn) => (store[name] ||= []).push(fn);
-  const fire = (store, name, value = {}) => { for (const fn of store[name] || []) fn(value); };
+function fixture(agent: string | undefined, page = "board", touchPoints = 0) {
+  const windowEvents: ClientLabelListeners = {}, documentEvents: ClientLabelListeners = {}, sent: Blob[] = [];
+  const listen: (store: ClientLabelListeners) => (name: string, fn: (event: object) => void) => number = store => (name, fn) => (store[name] ||= []).push(fn);
+  const fire = (store: ClientLabelListeners, name: string, value = {}) => { for (const fn of store[name] || []) fn(value); };
   const body = { classList: { contains: () => false } };
   const document = { hidden: false, addEventListener: listen(documentEvents), body, activeElement: body };
   const context = vm.createContext({
     Blob, AbortController, URL, Promise, console, document,
     navigator: { userAgent: agent, maxTouchPoints: touchPoints, onLine: true,
-      sendBeacon: (url, blob) => { sent.push(blob); return true; } },
+      sendBeacon: (url: string, blob: Blob) => { sent.push(blob); return true; } },
     location: { href: "https://fixture.invalid/" },
     performance: { now: () => 0 }, Date: { now: () => 1800000000000 },
     // a zero wait runs at once; the longer ones (a save's timeout, the recovery window) never come
-    setTimeout(fn, ms = 0) { if (!ms) Promise.resolve().then(fn); return 1; }, clearTimeout() {},
+    setTimeout(fn: () => void, ms = 0) { if (!ms) Promise.resolve().then(fn); return 1; }, clearTimeout() {},
     setInterval() {}, addEventListener: listen(windowEvents),
     fetch: async () => ({ ok: true }),
   });
@@ -62,7 +62,7 @@ function fixture(agent, page = "board", touchPoints = 0) {
   return {
     context,
     // what the page sends as it goes away, after throwing once
-    async batches(message = "a fixture throw") {
+    async batches(message = "a fixture throw"): Promise<ClientLabelBatch[]> {
       fire(windowEvents, "error", { message, filename: "", lineno: 3, colno: 4 });
       fire(windowEvents, "pagehide");
       const out = [];
@@ -91,12 +91,12 @@ test("an iPad, which reports a Mac user agent but has a touch screen, is a phone
 
 test("every window kind is one the server accepts, and the user agent itself is never sent", async () => {
   const server = readFileSync(path.join(__dirname, "..", "server.py"), "utf8");
-  const listed = /CLIENT_NAMES = \(([^)]*)\)/.exec(server)[1].match(/"([a-z]+)"/g).map(word => word.slice(1, -1));
+  const listed = /CLIENT_NAMES = \(([^)]*)\)/.exec(server)![1].match(/"([a-z]+)"/g)!.map(word => word.slice(1, -1));
   for (const [name, agents] of Object.entries(AGENTS)) {
     assert.ok(listed.includes(name), `the server does not know ${name}`);
     for (const agent of agents.filter(Boolean)) {
       const [batch] = await fixture(agent).batches();
-      assert.ok(!JSON.stringify(batch).includes(agent), "the raw user agent was sent");
+      assert.ok(!JSON.stringify(batch).includes(agent!), "the raw user agent was sent");
       assert.deepEqual(Object.keys(batch).sort(), ["client", "page", "reports", "window"]);
     }
   }
@@ -131,7 +131,7 @@ test("the phone's incident history goes out under the same window id as its sess
   assert.ok(incident, `no incident was sent: ${JSON.stringify(sent).slice(0, 200)}`);
   assert.equal(incident.batch.page, "phone");
   assert.equal(incident.batch.client, "phone");
-  assert.match(incident.report.session, /^[a-f0-9]{16}$/);
+  assert.match(incident.report.session!, /^[a-f0-9]{16}$/);
   assert.equal(incident.batch.window, incident.report.session);
   for (const batch of sent) assert.equal(batch.window, incident.report.session, "a phone batch had another id");
 });

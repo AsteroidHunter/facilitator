@@ -4,16 +4,16 @@
 // is filtered once the pool is read, so the pool is a binding that can be written:
 // a const there threw "Assignment to constant variable" whenever the row was asked
 // for. each page's own function is run, with its two helpers stood in for
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 
 // the page's own carouselRow, cut out of it whole
-function carouselRowOf(page) {
+function carouselRowOf(page: string) {
   const html = readFileSync(path.join(ROOT, page), "utf8");
   const start = html.indexOf("function carouselRow(state){");
   assert.ok(start >= 0, page + " has no carouselRow");

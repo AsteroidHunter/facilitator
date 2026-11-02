@@ -3,9 +3,9 @@
 // board's other keys stay off there, and the settings page, the page menus and
 // the delete question keep even the project keys. The board's real keydown
 // listener runs in a VM (hotkey-pages.cjs); no browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { macPage } = require("./hotkey-pages.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { macPage }: import("./hotkey-pages.cts").Api = require("./hotkey-pages.cts");
 
 const PAGES = ["blank", "new project"];
 const CARD_KEYS = ["cmd+t", "ctrl+shift+right", "right", "ctrl+shift+up", "escape", "enter", "ctrl+shift+enter", "ctrl+enter",
@@ -62,7 +62,7 @@ test("Home is as it was: the project keys and nothing else", () => {
 });
 
 test("the board with cards keeps every key it had", () => {
-  for (const [key, want] of [["cmd+2", ["tab two"]], ["cmd+t", ["create one"]], ["ctrl+r", ["random c2"]]]) {
+  for (const [key, want] of [["cmd+2", ["tab two"]], ["cmd+t", ["create one"]], ["ctrl+r", ["random c2"]]] as [string, string[]][]) {
     const f = macPage();
     assert.deepEqual(f.press("board", key).calls, want, key);
   }

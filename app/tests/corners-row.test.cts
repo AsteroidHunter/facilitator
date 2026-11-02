@@ -4,16 +4,16 @@
 // line, and the row stands 1px lower so the paper above it and below it are
 // as even as the screen can draw them. Source checks only: nothing starts a
 // browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const html = readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 const tokens = readFileSync(path.join(__dirname, "..", "card-tokens.css"), "utf8");
 const sheet = html.replace(/\/\*[^]*?\*\//g, "");
 // every declaration block written for exactly this selector, joined
-const rules = selector => {
+const rules: (selector: string) => string = selector => {
   const found = []; let at = -1;
   while ((at = sheet.indexOf(selector + "{", at + 1)) >= 0) {
     if (at > 0 && !/[\s}]/.test(sheet[at - 1])) continue;   // a longer selector that ends the same way
@@ -22,7 +22,7 @@ const rules = selector => {
   assert.ok(found.length, selector + " has no rule");
   return found.join(";");
 };
-const decl = (block, property) => {
+const decl = (block: string, property: string) => {
   const m = block.match(new RegExp("(?:^|[;\\s])" + property + ":([^;]+)"));
   return m && m[1].trim().replace(/\s+/g, " ");
 };
@@ -52,10 +52,10 @@ test("the house, magnifier, speaker and squid are glass circles, and the pill a 
 });
 
 test("the row stands 1px lower under the same 40px bar, so the paper above and below it is even", () => {
-  const inset = parseFloat(tokens.match(/--app-inset:\s*([\d.]+)px/)[1]);
-  const barH = parseFloat(sheet.match(/--bar-h:\s*([\d.]+)px/)[1]);
+  const inset = parseFloat(tokens.match(/--app-inset:\s*([\d.]+)px/)![1]);
+  const barH = parseFloat(sheet.match(/--bar-h:\s*([\d.]+)px/)![1]);
   const bar = rules("body.focus .bar");
-  const [top, , foot] = decl(bar, "padding").split(" ").map(parseFloat);
+  const [top, , foot] = decl(bar, "padding")!.split(" ").map(parseFloat);
   assert.equal(decl(bar, "padding"), "1px 0 6px");
   assert.equal(decl(bar, "height"), "40px");
   // the padding is shared out, not grown: the row's own 32px and the bar's height are what they were
@@ -74,7 +74,7 @@ test("the row stands 1px lower under the same 40px bar, so the paper above and b
   // the paper above the row (window top to its top) and below it (its foot to
   // the pane's top line) on the Mac's 1x and 2x screens: one device pixel apart
   // at most, the two adding to an odd number of device pixels on both
-  const edgeDrawn = { 1: 1, 2: .5 };
+  const edgeDrawn: Record<number, number> = { 1: 1, 2: .5 };
   for (const dpr of [1, 2]) {
     assert.equal(((inset + barH - 1 - edgeDrawn[dpr]) - 32) * dpr % 2, 1, `${dpr}x: the two gaps add to an odd number of device pixels`);
     const rowTop = inset + top, rowFoot = rowTop + 32, paneTop = inset + barH - 1 - edgeDrawn[dpr];

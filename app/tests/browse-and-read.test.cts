@@ -7,19 +7,19 @@
 // card-logic.js; they are run here on their own, and each surface's wiring of
 // them is read off its page. nothing here renders a pixel: how the browsed
 // ticket and the settled card look is only checked as the stylesheet states it.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const HTML = { desktop: read("index.html"), phone: read("m.html") };
 const LOGIC = read("card-logic.js");
 
 // the text from start up to (not including) end, both found in order
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const from = source.indexOf(start);
   assert.ok(from >= 0, `start marker missing: ${start}`);
   const to = source.indexOf(end, from + start.length);
@@ -27,10 +27,10 @@ function between(source, start, end) {
   return source.slice(from, to);
 }
 // one top level function or block, up to its own closing brace at the margin
-const block = (source, start) => between(source, start, "\n}\n") + "\n}\n";
+const block = (source: string, start: string) => between(source, start, "\n}\n") + "\n}\n";
 
 // ---- a small document ---------------------------------------------------------------
-function classes(initial = []) {
+function classes(initial: string[] = []): BrowseAndReadClassList {
   const set = new Set(initial);
   return {
     add: (...names) => names.forEach(n => set.add(n)),
@@ -45,7 +45,7 @@ function classes(initial = []) {
   };
 }
 // enough of a selector to answer closest(): tags, #id, .class and [attr]
-function matches(node, selector) {
+function matches(node: Node, selector: string) {
   return selector.split(",").map(s => s.trim()).some(one => {
     const attr = /^\[([\w-]+)(?:=['"]?([^'"\]]*)['"]?)?\]$/.exec(one);
     if (attr) return attr[1] in node.attrs && (attr[2] === undefined || node.attrs[attr[1]] === attr[2]);
@@ -58,7 +58,26 @@ function matches(node, selector) {
 // a box a test may set, listeners of its own, and focus. focus says focus on
 // the element and focusin to the document, as a browser does
 class Node {
-  constructor(doc, tag, { id = "", cls = [], attrs = {}, parent = null } = {}) {
+  declare doc: BrowseAndReadNodeDoc<Node>;
+  declare tagName: string;
+  declare id: string;
+  declare classList: BrowseAndReadClassList;
+  declare attrs: Record<string, string>;
+  declare parentNode: Node | null;
+  declare children: Node[];
+  declare dataset: Record<string, string>;
+  declare listeners: Record<string, BrowseAndReadListener[]>;
+  declare focusCalls: (FocusOptions | undefined)[];
+  declare style: BrowseAndReadStyle;
+  declare rect: { left: number; top: number; right: number; bottom: number } | null;
+  declare scrollTop: number;
+  declare scrollHeight: number;
+  declare clientHeight: number;
+  declare _value: string;
+  declare selectionStart: number;
+  declare selectionEnd: number;
+  declare selectionDirection: string;
+  constructor(doc: BrowseAndReadNodeDoc<Node>, tag: string, { id = "", cls = [], attrs = {}, parent = null }: { id?: string; cls?: string[]; attrs?: Record<string, string>; parent?: Node | null } = {}) {
     this.doc = doc;
     this.tagName = String(tag).toUpperCase();
     this.id = id;
@@ -82,17 +101,17 @@ class Node {
     this._value = v == null ? "" : String(v);
     this.selectionStart = this.selectionEnd = this._value.length;
   }
-  setSelectionRange(a, b, dir) { this.selectionStart = a; this.selectionEnd = b ?? a; this.selectionDirection = dir || "forward"; }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
-  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
-  removeAttribute(k) { delete this.attrs[k]; }
-  appendChild(child) {
+  setSelectionRange(a: number, b?: number, dir?: string) { this.selectionStart = a; this.selectionEnd = b ?? a; this.selectionDirection = dir || "forward"; }
+  setAttribute(k: string, v: unknown) { this.attrs[k] = String(v); }
+  getAttribute(k: string) { return k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k: string) { delete this.attrs[k]; }
+  appendChild(child: Node) {
     child.remove();
     child.parentNode = this;
     this.children.push(child);
     return child;
   }
-  append(...nodes) { for (const n of nodes) this.appendChild(n); }
+  append(...nodes: Node[]) { for (const n of nodes) this.appendChild(n); }
   remove() {
     if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(c => c !== this);
     this.parentNode = null;
@@ -102,18 +121,18 @@ class Node {
     const r = this.rect || { left: 0, top: 0, right: 0, bottom: 0 };
     return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top };
   }
-  closest(selector) {
-    for (let n = this; n; n = n.parentNode) if (matches(n, selector)) return n;
+  closest(selector: string) {
+    for (let n: Node | null = this; n; n = n.parentNode) if (matches(n, selector)) return n;
     return null;
   }
-  contains(other) {
+  contains(other: Node | null) {
     for (let n = other; n; n = n.parentNode) if (n === this) return true;
     return false;
   }
-  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
-  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); }
-  fire(type, event = {}) { for (const fn of this.listeners[type] || []) fn({ target: this, ...event }); }
-  focus(opts) {
+  addEventListener(type: string, fn: BrowseAndReadListener) { (this.listeners[type] ||= []).push(fn); }
+  removeEventListener(type: string, fn: BrowseAndReadListener) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); }
+  fire(type: string, event: object = {}) { for (const fn of this.listeners[type] || []) fn({ target: this, ...event }); }
+  focus(opts?: FocusOptions) {
     this.focusCalls.push(opts);
     if (this.doc.activeElement === this) return;
     this.doc.activeElement = this;
@@ -127,16 +146,16 @@ class Node {
 
 // ---- the desktop board ------------------------------------------------------------------
 const CARDS = ["a", "b", "c"];
-function card(id, extra) {
+function card(id: string, extra?: Partial<BrowseAndReadCard>): BrowseAndReadCard {
   return { id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
            replies: 1, seen: 0, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, ...extra };
 }
 
 // the board with its three cards drawn and none shown yet. every read mark the
 // page sends is recorded, as the board would receive it
-function desktop() {
-  const seen = [];
-  const doc = { visibilityState: "visible", hasFocus: () => true, listeners: {} };
+function desktop(): BrowseAndReadDesktop<Node> {
+  const seen: Record<string, number>[] = [];
+  const doc = { visibilityState: "visible", hasFocus: () => true, listeners: {} } as BrowseAndReadDoc<Node>;
   // what the page hangs on the document, and an event sent there
   doc.addEventListener = (type, fn) => (doc.listeners[type] ||= []).push(fn);
   doc.fire = (type, target, event = {}) => {
@@ -153,10 +172,10 @@ function desktop() {
   const main = new Node(doc, "main", { parent: stage });
   const sections = new Node(doc, "div", { id: "sections", parent: main });
   const list = new Node(doc, "div", { id: "tiklist", parent: body });
-  const els = {}, rows = [];
+  const els: Record<string, BrowseAndReadCardEls<Node>> = {}, rows: Node[] = [];
   // a card as makeBox builds its parts: the reply, the bar with its row and a
   // chip, and the row's formatter handle, here wearing its plain face
-  const addCard = (id, parent = sections) => {
+  const addCard = (id: string, parent = sections) => {
     const box = new Node(doc, "div", { cls: ["box"], parent });
     const reply = new Node(doc, "div", { cls: ["replyview"], parent: box });
     const chip = new Node(doc, "button", { cls: ["xbtn"], parent: box });
@@ -171,7 +190,7 @@ function desktop() {
     return els[id];
   };
   for (const id of CARDS) addCard(id);
-  const all = node => node.children.flatMap(c => [c, ...all(c)]);
+  const all: (node: Node) => Node[] = node => node.children.flatMap(c => [c, ...all(c)]);
   doc.querySelector = selector => {
     if (selector === "main") return main;
     if (selector === "#tiklist .trow.on") return rows.find(r => r.classList.contains("on")) || null;
@@ -180,12 +199,12 @@ function desktop() {
   doc.querySelectorAll = selector => (selector === "#tiklist .trow" ? rows : []);
   doc.getElementById = id => all(body).find(n => n.id === id) || null;
   doc.createElement = tag => new Node(doc, tag);
-  const store = new Map();
+  const store = new Map<string, string>();
   const state = { boxes: CARDS.map(id => card(id)) };
   const noop = () => {};
   // what the page hangs on the window: the board's own keydown listener among them
-  const win = {};
-  const sandbox = {
+  const win: Record<string, BrowseAndReadListener[]> = {};
+  const sandbox: BrowseAndReadSandbox = {
     console, Date, Promise, setTimeout, clearTimeout, setInterval, clearInterval,
     document: doc, requestAnimationFrame: noop, scrollTo: noop,
     addEventListener: (type, fn) => (win[type] ||= []).push(fn),
@@ -219,7 +238,7 @@ function desktop() {
   const parts = [
     // the home page, the board's key guard and the board's key listener
     between(html, "// ---- the home page ----", "// ---- the project's pages ----"),
-    /^function boardKeysLive\(\)\{.*\}$/m.exec(html)[0],
+    /^function boardKeysLive\(\)\{.*\}$/m.exec(html)![0],
     between(html, "// a press anywhere on the large card, or the keyboard's focus landing in it,", "\n// browsing: the card on screen"),
     between(html, "function setBrowsing(on){", "\nfunction updatePwd("),
     between(html, "function nav(dx, dy, opts){", "\n// keep a valid selection"),
@@ -232,10 +251,10 @@ function desktop() {
   ];
   for (const part of parts) vm.runInContext(part, sandbox, { filename: "index.html" });
   sandbox.seenSync(state);
-  const get = name => vm.runInContext(name, sandbox);
+  const get: (name: string) => any = name => vm.runInContext(name, sandbox);
   assert.equal((win.keydown || []).length, 1, "the board's key listener was not the one hung");
   // a key pressed on the page, through the board's own listener
-  const press = (key, { target = body, ...extra } = {}) => {
+  const press = (key: string, { target = body, ...extra }: BrowseAndReadKeyOptions<Node> = {}) => {
     const e = { key, target, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
                 repeat: false, isComposing: false, defaultPrevented: false, ...extra,
                 preventDefault() { e.defaultPrevented = true; } };
@@ -283,8 +302,8 @@ test("the arrow keys browse: the ticket is marked, nothing is selected and nothi
     assert.equal(d.shown(), want);
     assert.equal(d.browsing(), true, `${key} selected the card it passed`);
     assert.ok(d.body.classList.contains("browsing"));
-    assert.ok(d.row(want).classList.contains("on"), "the browsed ticket is not marked");
-    assert.ok(!d.row(want).classList.contains("seen"), "the browsed ticket was drawn read");
+    assert.ok(d.row(want)!.classList.contains("on"), "the browsed ticket is not marked");
+    assert.ok(!d.row(want)!.classList.contains("seen"), "the browsed ticket was drawn read");
     assert.ok(d.els[want].box.classList.contains("sel"), "the browsed card is not shown");
     assert.equal(d.els[want].ta.focusCalls.length, 0, "browsing put the caret in the composer");
   }
@@ -299,7 +318,7 @@ test("the arrow keys browse: the ticket is marked, nothing is selected and nothi
 
 test("the big card is flat only once lowered; the ticket on screen is lifted either way, as the sheet states it", () => {
   const css = HTML.desktop;
-  const rule = selector => {
+  const rule: (selector: string) => string = selector => {
     const at = css.indexOf(selector + "{");
     assert.ok(at >= 0, `no rule for ${selector}`);
     return css.slice(at, css.indexOf("}", at));
@@ -336,7 +355,7 @@ test("Enter selects the browsed card where it stands, reads it and puts the care
   assert.equal(d.browsing(), false, "Enter left the card browsed");
   assert.ok(!d.body.classList.contains("browsing"), "the card did not take its drop shadow back");
   assert.deepEqual(d.seen, [{ b: 1 }], "Enter did not mark the card read");
-  assert.ok(d.row("b").classList.contains("seen"), "the ticket is not drawn read at once");
+  assert.ok(d.row("b")!.classList.contains("seen"), "the ticket is not drawn read at once");
   assert.equal(d.doc.activeElement, d.els.b.ta, "the caret is not in the composer");
   assert.equal(JSON.stringify(d.els.b.ta.focusCalls), JSON.stringify([{ preventScroll: true }]));
 });
@@ -344,7 +363,7 @@ test("Enter selects the browsed card where it stands, reads it and puts the care
 test("Enter is left alone on a button, while typing, in the small card or with a modifier", () => {
   const d = loaded();
   d.press("ArrowRight");
-  const cases = [
+  const cases: [string, () => unknown][] = [
     ["on a button in the card", () => d.press("Enter", { target: d.els.b.chip })],
     ["in the composer", () => d.press("Enter", { target: d.els.b.ta })],
     ["with shift", () => d.press("Enter", { shiftKey: true })],
@@ -379,7 +398,7 @@ test("Escape: the first leaves the composer, the next unselects, and the card st
   assert.ok(d.body.classList.contains("browsing"));
   assert.equal(d.shown(), "b");
   assert.ok(d.els.b.box.classList.contains("sel"), "unselecting took the card off the screen");
-  assert.ok(d.row("b").classList.contains("on"), "unselecting took the mark off the ticket");
+  assert.ok(d.row("b")!.classList.contains("on"), "unselecting took the mark off the ticket");
   // a third changes nothing, and Enter selects it again
   d.press("Escape");
   assert.equal(d.browsing(), true);
@@ -392,7 +411,7 @@ test("Escape: the first leaves the composer, the next unselects, and the card st
 test("Escape leaves the card selected when something else answered it or holds the keys", () => {
   const d = loaded();
   d.press("Enter");
-  const holders = [
+  const holders: [string, () => unknown][] = [
     ["answered first (a menu, a picture, the quick note)", () => d.press("Escape", { defaultPrevented: true })],
     ["held down", () => d.press("Escape", { repeat: true })],
     ["with the small card holding the keys", () => { d.sandbox.miniFocused = true; d.press("Escape"); d.sandbox.miniFocused = false; }],
@@ -415,7 +434,7 @@ test("Escape leaves the card selected when something else answered it or holds t
 test("unselecting lets go of a button in the card, so Enter selects rather than presses it", () => {
   const d = loaded();
   d.press("Enter");
-  d.els.a.chip.focus();
+  d.els.a.chip!.focus();
   d.press("Escape", { target: d.els.a.chip });
   assert.equal(d.browsing(), true);
   assert.equal(d.doc.activeElement, d.body, "the button kept the focus");
@@ -428,7 +447,7 @@ test("a click on a ticket, or a press or the focus in the large card, selects an
   const d = loaded();
   d.press("ArrowRight");
   // anywhere on the card: its reply, its frame
-  d.pressOn(d.els.b.reply);
+  d.pressOn(d.els.b.reply!);
   assert.equal(d.browsing(), false, "a press in the card left it browsed");
   assert.deepEqual(d.seen, [{ b: 1 }]);
   d.press("Escape");
@@ -436,16 +455,16 @@ test("a click on a ticket, or a press or the focus in the large card, selects an
   assert.equal(d.browsing(), false, "a press on the card's frame left it browsed");
   // the keyboard's focus landing in it
   d.press("Escape");
-  d.els.b.chip.focus();
+  d.els.b.chip!.focus();
   assert.equal(d.browsing(), false, "the focus landing in the card left it browsed");
   // in edit mode a press is a drag
   d.press("Escape");
   d.sandbox.editMode = true;
-  d.pressOn(d.els.b.reply);
+  d.pressOn(d.els.b.reply!);
   assert.equal(d.browsing(), true, "a drag in edit mode selected the card");
   d.sandbox.editMode = false;
   // and a press anywhere else on the board is no press on the card
-  d.pressOn(d.row("a"));
+  d.pressOn(d.row("a")!);
   d.pressOn(d.body);
   assert.equal(d.browsing(), true, "a press off the card selected it");
   // a ticket's click is select(), as it always was
@@ -453,7 +472,7 @@ test("a click on a ticket, or a press or the focus in the large card, selects an
   assert.equal(d.shown(), "c");
   assert.equal(d.browsing(), false);
   assert.deepEqual(d.seen, [{ b: 1 }, { c: 1 }]);
-  assert.ok(d.row("c").classList.contains("seen"));
+  assert.ok(d.row("c")!.classList.contains("seen"));
 });
 
 test("a press in a card that is already selected reads the reply that came while the window was behind", () => {
@@ -469,32 +488,32 @@ test("a press in a card that is already selected reads the reply that came while
   d.doc.hasFocus = () => true;
   assert.equal(d.browsing(), false, "the card was unselected on the way");
   // back in front, a press in the card, or the focus landing in it, is using it
-  d.pressOn(d.els.a.reply);
+  d.pressOn(d.els.a.reply!);
   assert.deepEqual(d.seen, [{ a: 2 }], "a press in the selected card did not read it");
   land("a", 3);
   d.seen.length = 0;
   d.doc.hasFocus = () => false;
   land("a", 4);
   d.doc.hasFocus = () => true;
-  d.els.a.chip.focus();
+  d.els.a.chip!.focus();
   assert.deepEqual(d.seen, [{ a: 4 }], "the focus landing in the selected card did not read it");
   // a press on the paper, a ticket or a panel is not the card
   d.doc.hasFocus = () => false;
   land("a", 5);
   d.doc.hasFocus = () => true;
   d.seen.length = 0;
-  d.pressOn(d.row("a"));
+  d.pressOn(d.row("a")!);
   assert.deepEqual(d.seen, [], "a press on a ticket read the card on screen");
 });
 
 test("a double click on the empty board lowers the card, which stays on screen; one click does nothing", () => {
   const d = loaded();
-  const stage = d.doc.getElementById("stage");
+  const stage = d.doc.getElementById("stage")!;
   const lowered = () => d.body.classList.contains("lowered");
   // the arrows mark the ticket of the card on screen, as select() does
   d.press("ArrowRight");
   d.press("ArrowLeft");
-  assert.ok(d.row("a").classList.contains("on"));
+  assert.ok(d.row("a")!.classList.contains("on"));
   // one click, or just the press of one, on the paper does nothing to the card
   d.press("Enter");
   d.seen.length = 0;
@@ -515,7 +534,7 @@ test("a double click on the empty board lowers the card, which stays on screen; 
     assert.ok(d.body.classList.contains("browsing"));
     assert.equal(d.shown(), "a", "lowering took the card off the screen");
     assert.ok(d.els.a.box.classList.contains("sel"));
-    assert.ok(d.row("a").classList.contains("on"), "lowering took the mark off the ticket");
+    assert.ok(d.row("a")!.classList.contains("on"), "lowering took the mark off the ticket");
     assert.equal(d.doc.activeElement, d.body, "the caret stayed in the card");
     assert.deepEqual(d.seen, [], "lowering read the card");
     // and whatever selects the card raises it again
@@ -523,7 +542,7 @@ test("a double click on the empty board lowers the card, which stays on screen; 
     assert.equal(lowered(), false, "Enter left the card lowered");
   }
   // not the paper: the card, a ticket, a button
-  for (const node of [d.els.a.reply, d.main, d.row("a"), d.homeico]) {
+  for (const node of [d.els.a.reply!, d.main, d.row("a")!, d.homeico]) {
     d.press("Enter");
     d.dblclickOn(node);
     assert.equal(lowered(), false, `a double click on ${node.tagName}#${node.id} lowered the card`);
@@ -561,16 +580,16 @@ test("a double click on the ticket list, a gap in it or a ticket does not lower 
   const inner = new Node(d.doc, "div", { cls: ["trowin"], parent: d.row("b") });
   d.press("ArrowRight");
   d.press("ArrowLeft");
-  for (const node of [pane, sheet, d.doc.getElementById("tiklist"), d.row("b"), inner]) {
+  for (const node of [pane, sheet, d.doc.getElementById("tiklist")!, d.row("b")!, inner]) {
     d.press("Enter");
     assert.equal(d.browsing(), false, "Enter did not select the card");
     d.dblclickOn(node);
     assert.equal(d.body.classList.contains("lowered"), false, `a double click on ${node.className || node.id} lowered the card`);
     assert.equal(d.browsing(), false, `a double click on ${node.className || node.id} let go of the card`);
-    assert.ok(d.row("a").classList.contains("on"));
+    assert.ok(d.row("a")!.classList.contains("on"));
   }
   // a ticket's click is select(), as it always was, and it raises a lowered card
-  d.dblclickOn(d.doc.getElementById("stage"));
+  d.dblclickOn(d.doc.getElementById("stage")!);
   assert.equal(d.body.classList.contains("lowered"), true);
   d.get("select")("c");
   assert.equal(d.shown(), "c");
@@ -580,7 +599,7 @@ test("a double click on the ticket list, a gap in it or a ticket does not lower 
 
 // a click on a project's row in the Mac pill's list, or on its faint name
 // beside the pill: the page's own chooseProject, with the list's shutting stubbed
-function chooser(d) {
+function chooser(d: BrowseAndReadDesktop<Node>): (ow: string) => unknown {
   vm.runInContext(between(HTML.desktop, "function chooseProject(ow){", "function projOpen(){") +
     "\ncloseProjMenu = () => {};", d.sandbox);
   return ow => vm.runInContext("chooseProject", d.sandbox)(ow);
@@ -590,7 +609,7 @@ test("a click on the open project's row unselects the card on screen; another pr
   const d = loaded();
   const choose = chooser(d);
   const handler = () => choose("lane");
-  const tabs = [];
+  const tabs: string[] = [];
   vm.runInContext("setTab = owner => { tabsSet.push(owner); }", Object.assign(d.sandbox, { tabsSet: tabs }));
   d.press("Enter");
   assert.equal(d.browsing(), false);
@@ -657,7 +676,7 @@ test("the step that carries the caret selects, a tab switch browses, and the hop
   // last read
   d.press("Enter");
   assert.equal(d.browsing(), false);
-  d.state.boxes.find(x => x.id === "b").replies = 2;
+  d.state.boxes.find(x => x.id === "b")!.replies = 2;
   d.sandbox.seenSync(d.state);
   d.seen.length = 0;
   d.sandbox.selectNextCard("c", order);
@@ -682,8 +701,8 @@ test("the keys that act on the card act on the browsed one", () => {
   const src = between(HTML.desktop, "const boardShortcutActions = {", "\n};");
   assert.match(src, /unfold\(e\)\{\n    if \(!miniFocused\) unfoldSelected\(e, selectedId, selectedId && els\[selectedId\]\);/);
   assert.match(src, /sectionChord\(e, shortcut\)\{\n    const el = selectedId && els\[selectedId\];/);
-  const unfolds = [];
-  d.sandbox.unfoldSelected = (e, id) => unfolds.push(id);
+  const unfolds: string[] = [];
+  d.sandbox.unfoldSelected = (e: unknown, id: string) => unfolds.push(id);
   d.press("u", { ctrlKey: true });
   assert.deepEqual(unfolds, ["b"]);
   assert.equal(d.browsing(), true, "control+u selected the card");
@@ -694,11 +713,11 @@ test("the keys that act on the card act on the browsed one", () => {
 // page's own home block runs here: the house, setHome, and a tab leaving home
 
 // the page's own arrival line from apply(), run in the page with a card's parts
-function arrivalOf(d) {
-  const line = /\n    (readOnArrival\(el, b, [^\n]*\);)\n/.exec(between(HTML.desktop, "function apply(state){", "\n// ---- the clock"))[1];
+function arrivalOf(d: BrowseAndReadDesktop<Node>) {
+  const line = /\n    (readOnArrival\(el, b, [^\n]*\);)\n/.exec(between(HTML.desktop, "function apply(state){", "\n// ---- the clock"))![1];
   const arrive = vm.runInContext(`(el, b) => { ${line} }`, d.sandbox);
-  return (id, replies) => {
-    const b = d.state.boxes.find(x => x.id === id);
+  return (id: string, replies: number) => {
+    const b = d.state.boxes.find(x => x.id === id)!;
     b.replies = replies;
     d.sandbox.seenSync(d.state);
     arrive(d.els[id], b);
@@ -726,8 +745,8 @@ test("going home unselects the card, and nothing on the board is selected or rea
   assert.equal(d.browsing(), true, "Enter selected a card under the home page");
   // and should anything reach the card or its composer, it neither selects
   // nor reads: a press, the focus, the composer's own use
-  d.pressOn(d.els.a.reply);
-  d.els.a.chip.focus();
+  d.pressOn(d.els.a.reply!);
+  d.els.a.chip!.focus();
   d.get("useCard")("a");
   assert.equal(d.browsing(), true, "the card was selected under the home page");
   assert.deepEqual(d.seen, [], "the card was read under the home page");
@@ -737,7 +756,7 @@ test("leaving home through a tab shows the card browsed, and it is read when sel
   const d = loaded();
   d.press("Enter");
   d.homeico.click();
-  d.state.boxes.find(x => x.id === "a").replies = 2;
+  d.state.boxes.find(x => x.id === "a")!.replies = 2;
   d.sandbox.seenSync(d.state);
   d.seen.length = 0;
   // back through the same tab, as through another: browsed, nothing read
@@ -776,7 +795,7 @@ test("the lowered look is drawn only on the board, which the home page hides", (
     ["body.focus.lowered main{", "body.lowered :is(#magicbox, #pipebox).on{",
      "body.lowered #mbline.on > g{", "body.lowered #pipeline.on > g{"]);
   // all of it stands on the stage, and home hides the stage
-  const at = marker => { const i = css.indexOf(marker); assert.ok(i >= 0, marker); return i; };
+  const at: (marker: string) => number = marker => { const i = css.indexOf(marker); assert.ok(i >= 0, marker); return i; };
   assert.ok(at('<div id="stage">') < at('<div id="tickets">') && at('<div id="tickets">') < at("\n<main>"));
   for (const id of ["magicbox", "mbline", "pipebox", "pipeline"])
     assert.ok(at('<div id="stage">') < at(` id="${id}"`) && at(` id="${id}"`) < at("\n<main>"), `#${id} is off the stage`);
@@ -788,16 +807,16 @@ test("the lowered look is drawn only on the board, which the home page hides", (
 // the card on screen stands raised whenever it is open, read or only browsed.
 // body.lowered is the one thing that takes the shadow off, a double click on
 // the empty board sets it, and every showing or choosing of a card clears it
-const lowered = d => d.body.classList.contains("lowered");
+const lowered: (d: BrowseAndReadDesktop<Node>) => boolean = d => d.body.classList.contains("lowered");
 // is the large card drawn raised? the sheet's own rules that take its shadow
 // off, read against the classes the body wears
-function drawnRaised(d) {
+function drawnRaised(d: BrowseAndReadDesktop<Node>) {
   const flat = [...HTML.desktop.matchAll(/^\s*body\.focus((?:\.[\w-]+)+) main\{box-shadow:none\}/gm)]
     .map(m => m[1].split(".").filter(Boolean));
   assert.ok(flat.length > 0, "the sheet has no rule that takes the card's shadow off");
   return !flat.some(names => names.every(name => d.body.classList.contains(name)));
 }
-function withOtherLane(d) {
+function withOtherLane(d: BrowseAndReadDesktop<Node>) {
   d.state.boxes.push(card("o1", { owner: "other" }));
   d.els.o1 = { box: new Node(d.doc, "div"), ta: new Node(d.doc, "textarea"), toc: { classList: classes() }, tick() {},
     field: { formatted: () => false, want: () => false, focused: () => false } };
@@ -835,14 +854,14 @@ test("the card is raised on load, after switching projects and back, and after h
   assert.equal(d.browsing(), true);
   assert.equal(drawnRaised(d), true, "Escape drew the card flat");
   // and lowered once a double click says so, which the same reading sees
-  d.dblclickOn(d.doc.getElementById("stage"));
+  d.dblclickOn(d.doc.getElementById("stage")!);
   assert.equal(drawnRaised(d), false, "a double click on the empty board did not draw the card flat");
 });
 
 test("a lowered card is raised again by a project switch, home, a ticket, the arrows, Enter and a click into it", () => {
   const d = loaded();
   withOtherLane(d);
-  const stage = d.doc.getElementById("stage");
+  const stage = d.doc.getElementById("stage")!;
   const lower = () => { d.dblclickOn(stage); assert.equal(lowered(d), true, "the double click did not lower the card"); };
   lower();
   d.get("setTab")("other");
@@ -860,11 +879,11 @@ test("a lowered card is raised again by a project switch, home, a ticket, the ar
   assert.equal(lowered(d), false, "Enter left the card lowered");
   d.press("Escape", { target: d.els.b.ta });
   lower();
-  d.pressOn(d.els.b.reply);
+  d.pressOn(d.els.b.reply!);
   assert.equal(lowered(d), false, "a press into the card left it lowered");
   assert.equal(d.browsing(), false);
   lower();
-  d.els.b.chip.focus();
+  d.els.b.chip!.focus();
   assert.equal(lowered(d), false, "the focus landing in the card left it lowered");
   lower();
   d.get("select")("c");
@@ -897,7 +916,7 @@ test("Escape lets go of the caret and the card but does not lower it; the open p
 
 test("one click, however many, does nothing to the card; only a dblclick on the paper lowers it", () => {
   const d = loaded();
-  const stage = d.doc.getElementById("stage");
+  const stage = d.doc.getElementById("stage")!;
   d.press("Enter");
   for (let i = 0; i < 4; i++) d.clickOn(stage);
   assert.equal(lowered(d), false, "clicks on the empty board lowered the card");
@@ -909,10 +928,10 @@ test("one click, however many, does nothing to the card; only a dblclick on the 
 });
 
 // ---- the two read rules, shared by every surface --------------------------------------
-function logic({ visible = true, front = true } = {}) {
-  const seen = [];
+function logic({ visible = true, front = true }: { visible?: boolean; front?: boolean } = {}) {
+  const seen: Record<string, number>[] = [];
   const doc = { visibilityState: visible ? "visible" : "hidden", hasFocus: () => front, activeElement: null, fire() {} };
-  const sandbox = {
+  const sandbox: BrowseAndReadSandbox = {
     console, Date, Promise, setTimeout, clearTimeout, setInterval, clearInterval,
     document: doc,
     ComposeFormat: { focused: ta => doc.activeElement === ta },
@@ -931,7 +950,7 @@ function logic({ visible = true, front = true } = {}) {
 test("clicking into a composer or typing there reads the card; the formatter's own input does not", () => {
   const l = logic();
   l.sandbox.seenSync({ boxes: [card("m1", { replies: 2 })] });
-  l.sandbox.readOnCompose(l.ta, "m1");
+  l.sandbox.readOnCompose!(l.ta, "m1");
   // the formatter puts its editor on every row at load and says input: the
   // caret is nowhere near, so nothing is read
   l.ta.fire("input");
@@ -944,9 +963,9 @@ test("clicking into a composer or typing there reads the card; the formatter's o
   l.ta.fire("input");
   assert.deepEqual(l.seen, [{ m1: 2 }, { m1: 3 }]);
   // a page that does more with it hands its own
-  const used = [];
+  const used: string[] = [];
   const m = logic();
-  m.sandbox.readOnCompose(m.ta, "m2", id => used.push(id));
+  m.sandbox.readOnCompose!(m.ta, "m2", id => used.push(id));
   m.ta.focus();
   m.ta.fire("input");
   assert.deepEqual(used, ["m2", "m2"]);
@@ -955,14 +974,14 @@ test("clicking into a composer or typing there reads the card; the formatter's o
 test("a desktop composer used on a browsed card selects it where it stands", () => {
   const d = loaded();
   d.press("ArrowRight");
-  d.sandbox.readOnCompose(d.els.b.ta, "b", d.get("useCard"));
+  d.sandbox.readOnCompose!(d.els.b.ta, "b", d.get("useCard"));
   d.els.b.ta.focus();
   assert.equal(d.browsing(), false, "a click into the composer left the card browsed");
   assert.deepEqual(d.seen, [{ b: 1 }]);
 });
 
 test("a reply landing on the card in use is read at once while the window is in front, and only then", () => {
-  const land = (l, el, b, inUse) => {
+  const land = (l: ReturnType<typeof logic>, el: { ta: Node }, b: BrowseAndReadCard, inUse: boolean) => {
     l.sandbox.seenSync({ boxes: [b] });   // the poll takes the counts in first
     return l.sandbox.readOnArrival(el, b, inUse);
   };
@@ -1063,9 +1082,9 @@ test("every surface asks the arrival rule for the card it is using, after the co
 
 test("Enter is recognized only bare, and only the two full pages answer it", () => {
   const l = logic();
-  const key = (k, extra) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
+  const key = (k: string, extra?: Record<string, boolean>) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
                                repeat: false, isComposing: false, defaultPrevented: false, ...extra });
-  const resolve = (e, scope) => { const s = l.sandbox.cardShortcut(e, scope); return s && s.action; };
+  const resolve = (e: ReturnType<typeof key>, scope?: string) => { const s = l.sandbox.cardShortcut(e, scope); return s && s.action; };
   assert.equal(resolve(key("Enter")), "enter");
   for (const m of ["metaKey", "shiftKey", "altKey", "repeat", "isComposing", "defaultPrevented"])
     assert.equal(resolve(key("Enter", { [m]: true })), null, `Enter with ${m}`);

@@ -1,7 +1,7 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
 
 // The Mac board and the phone draw a code block by one set of rules. On a one
 // line block with no language the copy button's centre sits on the line's centre;
@@ -13,22 +13,22 @@ const { test } = require("node:test");
 // view does not load the sheet and repeats the rules. No browser: the sheets are
 // read as text and the offsets are worked out from their numbers.
 const ROOT = path.join(__dirname, "..");
-const strip = text => text.replace(/\/\*[\s\S]*?\*\//g, "");
+const strip: (text: string) => string = text => text.replace(/\/\*[\s\S]*?\*\//g, "");
 const SHEET = strip(readFileSync(path.join(ROOT, "card-tokens.css"), "utf8"));
 const PAGE = strip(readFileSync(path.join(ROOT, "page.html"), "utf8"));
 const BOARD = strip(readFileSync(path.join(ROOT, "index.html"), "utf8"));
-const { render } = require(path.join(ROOT, "card-markdown.js"));
+const { render }: CardMarkdownApi = require(path.join(ROOT, "card-markdown.js"));
 
 const MEDIA = /@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g;
 const TOUCH = [...SHEET.matchAll(/@media\s*\(\s*hover\s*:\s*none\s*\)\s*\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}/g)].map(m => m[1]).join("\n");
 const PLAIN = SHEET.replace(MEDIA, "");
-const rule = (css, selector) => {
+const rule = (css: string, selector: string) => {
   const found = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === selector);
   assert.ok(found, `no rule for ${selector}`);
   return Object.fromEntries(found[2].split(";").map(d => d.split(/:(.*)/s)).filter(d => d[1] !== undefined).map(([k, v]) => [k.trim(), v.trim()]));
 };
 // "calc(14.65 * var(--u))" with a unit of u real pixels
-const px = (value, u) => {
+const px = (value: string, u: number) => {
   const m = value.match(/^calc\(\s*([\d.]+)\s*\*\s*var\(--u\)\s*\)$/);
   assert.ok(m, `not a calc of units: ${value}`);
   return parseFloat(m[1]) * u;

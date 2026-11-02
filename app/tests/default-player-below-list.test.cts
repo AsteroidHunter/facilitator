@@ -16,11 +16,11 @@
 //   - a saved place or size for the player is applied as it was saved and is
 //     never rewritten, and a tab with nothing saved falls through to the
 //     stylesheet's default.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.join(__dirname, "..");
 const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
@@ -30,16 +30,16 @@ const STAGE_H = 900;
 // the drawing's star pitch, which the default layout is placed on. the board's
 // edit step is half of it, so every one of these lines is a star line there too
 const PITCH = 1440 * 0.008;
-const near = (a, b, label) => assert.ok(Math.abs(a - b) < 1e-6, `${label}: ${a} is not ${b}`);
+const near = (a: number, b: number, label: string) => assert.ok(Math.abs(a - b) < 1e-6, `${label}: ${a} is not ${b}`);
 
 // a fraction the stylesheet declares once, as --name:0.123 (or inside calc)
-function frac(name){
+function frac(name: string){
   const hits = [...HTML.matchAll(new RegExp("--" + name + ":(?:calc\\((?:var\\(--ox\\) \\+ )?var\\(--cw\\)\\*)?([0-9.]+)", "g"))];
   assert.equal(hits.length, 1, "--" + name + " is declared once");
   return Number(hits[0][1]);
 }
 // a const written on one line, as in "const FRAME_CLEAR = 16;"
-function constant(name){
+function constant(name: string){
   const hit = new RegExp("\\b" + name + " = (\\d+)").exec(HTML);
   assert.ok(hit, name + " found");
   return Number(hit[1]);
@@ -55,12 +55,12 @@ test("the default player starts one star row below the default list", () => {
   assert.ok(playerTop > listBottom, `player top ${playerTop} is not below list bottom ${listBottom}`);
   near(playerTop - listBottom, PITCH, "the list-to-player gap");
   // the list's own scroll area runs a little past its box foot (--list-air)
-  const air = Number(/--list-air:(\d+)px/.exec(HTML)[1]);
+  const air = Number(/--list-air:(\d+)px/.exec(HTML)![1]);
   assert.ok(playerTop - listBottom > air, "the gap clears the list's overhang");
 });
 
 test("the default player is on star lines, whole rows tall, and keeps its width and left edge", () => {
-  const onStar = v => { const rows = (v - PITCH / 2) / PITCH; near(rows, Math.round(rows), v + " in star rows"); };
+  const onStar: (v: number) => void = v => { const rows = (v - PITCH / 2) / PITCH; near(rows, Math.round(rows), v + " in star rows"); };
   onStar(playerTop);
   onStar(playerBottom);
   near((playerBottom - playerTop) / PITCH, 11, "player height in rows");
@@ -73,8 +73,8 @@ test("the default player is on star lines, whole rows tall, and keeps its width 
 // fitStage fits the lowest visible region's foot inside the frame: the stage's
 // foot may sit no lower than the window's height less the frame's inset, its
 // border (at its widest, the careful side) and FRAME_CLEAR, with the bar above
-function roomAt(windowHeight){
-  const inset = Number(/--app-inset:(\d+)px/.exec(TOKENS)[1]);
+function roomAt(windowHeight: number){
+  const inset = Number(/--app-inset:(\d+)px/.exec(TOKENS)![1]);
   return windowHeight - inset - 1 - constant("FRAME_CLEAR") - constant("STAGE_BAR");
 }
 
@@ -88,7 +88,7 @@ test("the player's box stays inside any window the card's foot fits", () => {
   // frame's inset and border above the window's foot; the player may hang below
   // the card by no more than that, or its box (measured even while hidden)
   // would reach past the window
-  const slack = Number(/--app-inset:(\d+)px/.exec(TOKENS)[1]) + 1 + constant("FRAME_CLEAR");
+  const slack = Number(/--app-inset:(\d+)px/.exec(TOKENS)![1]) + 1 + constant("FRAME_CLEAR");
   assert.ok(playerBottom - cardBottom <= slack,
     `player foot ${playerBottom} is ${playerBottom - cardBottom} below the card's ${cardBottom}, over the ${slack} allowed`);
 });
@@ -102,12 +102,12 @@ test("the player's top and height are named only by its default and its own rule
 
 // the line that starts with this, so a GRID inside a function further up is
 // not taken for the board's
-function line(start){
+function line(start: string){
   const at = HTML.indexOf("\n" + start);
   assert.ok(at >= 0, "found: " + start);
   return HTML.slice(at + 1, HTML.indexOf("\n", at + 1));
 }
-function fnSource(signature){
+function fnSource(signature: string){
   const start = HTML.indexOf(signature);
   assert.ok(start >= 0, "function not found: " + signature);
   let depth = 0, i = HTML.indexOf("{", start);
@@ -126,15 +126,15 @@ const SOURCE = [
 
 const IDS = ["main", "clockbox", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"];
 
-function board(saved){
-  const writes = [], propertyCalls = [];
+function board(saved: Record<string, string>){
+  const writes: unknown[][] = [], propertyCalls: unknown[][] = [];
   const els = IDS.map(id => ({
     id: id === "main" ? "" : id, tagName: id === "main" ? "MAIN" : "DIV",
     style: { left: "", top: "", width: "", height: "",
-      setProperty: (...args) => propertyCalls.push(args) },
+      setProperty: (...args: unknown[]) => propertyCalls.push(args) },
     classList: { toggle: () => {}, add: () => {} },
   }));
-  const sandbox = {
+  const sandbox: DefaultPlayerSandbox = {
     document: { body: { dataset: {}, classList: { add: () => {} } }, querySelectorAll: () => els },
     settingsStore: { getItem: k => (k in saved ? saved[k] : null),
       setItem: (...a) => writes.push(a), removeItem: (...a) => writes.push(a) },

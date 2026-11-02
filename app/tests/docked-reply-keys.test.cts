@@ -1,25 +1,25 @@
 // Node-only regression: run the pages' send, delivery, list rendering and key
 // actions with shared card logic. Transport and DOM painting are inert doubles.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const fs: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const vm: typeof import("node:vm") = require('node:vm');
+const read: (name: string) => string = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
 const logic = read('card-logic.js');
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b);
 }
-const block = (source, start) => between(source, start, '\n}\n') + '\n}\n';
+const block = (source: string, start: string) => between(source, start, '\n}\n') + '\n}\n';
 const modes = ['Mac', 'narrow Mac', 'phone'];
-const card = (id, extra = {}) => ({ id, owner: 'one', ws: 'work', state: 'queued', ts: 10, ...extra });
-function fixture(mode, extra = []) {
+const card = (id: string, extra: Partial<DockedReplyKeysCard> = {}): DockedReplyKeysCard => ({ id, owner: 'one', ws: 'work', state: 'queued', ts: 10, ...extra });
+function fixture(mode: string, extra: DockedReplyKeysCard[] = []) {
   const desktop = mode === 'Mac', html = read(desktop ? 'index.html' : 'm.html');
-  const nodes = new Map(), stored = new Map(), timers = new Map(), panes = new Map(), keyListeners = [];
-  let timer = 0, item, op, resolveSend, drawer = false, scrolled = null;
-  function node() {
+  const nodes = new Map(), stored = new Map(), timers = new Map(), panes = new Map(), keyListeners: ((e: DockedReplyKeysKeyEvent) => void)[] = [];
+  let timer = 0, item: Record<string, any>, op: Record<string, unknown>, resolveSend: (value: string) => void, drawer = false, scrolled: string | null = null;
+  function node(): DockedReplyKeysNode {
     const classes = new Set();
     return { dataset: {}, style: {}, inert: false,
       classList: { toggle(k, on) { on ? classes.add(k) : classes.delete(k); }, contains: k => classes.has(k) },
@@ -32,16 +32,16 @@ function fixture(mode, extra = []) {
     const pane = node(); pane.rows = []; pane.querySelectorAll = () => pane.rows;
     panes.set(view, pane);
   }
-  const findPane = selector => panes.get(/data-view="([^"]+)"/.exec(selector)?.[1]) || null;
+  const findPane: (selector: string) => DockedReplyKeysNode | null = selector => panes.get(/data-view="([^"]+)"/.exec(selector)?.[1]) || null;
   if (!desktop) nodes.get('tiksheet').querySelector = findPane;
   const body = node(), composer = node(); composer.closest = () => composer;
   const ctx = vm.createContext({
     document: { getElementById: id => nodes.get(id), querySelector: findPane, body, activeElement: composer },
     window: {}, matchMedia: () => ({ matches: true }),
-    addEventListener(type, fn) { if (type === 'keydown') keyListeners.push(fn); },
+    addEventListener(type: string, fn: (e: DockedReplyKeysKeyEvent) => void) { if (type === 'keydown') keyListeners.push(fn); },
     homeOpen: false, drawerOpen: () => drawer, menuOut: () => drawer ? nodes.get('tiksheet') : null,
     localStorage: { getItem: k => stored.get(k), setItem: (k, v) => stored.set(k, v) },
-    setTimeout(fn, ms) { timers.set(++timer, { fn, ms }); return timer; }, clearTimeout: id => timers.delete(id),
+    setTimeout(fn: () => void, ms: number) { timers.set(++timer, { fn, ms }); return timer; }, clearTimeout: id => timers.delete(id),
     FOCUS: true, phoneDeveloperMode: false, macHost: mode === 'narrow Mac' ? {} : null, innerWidth: desktop ? 1440 : 390,
     selectedId: null, activeOwner: 'one', lastState: { boxes: [card('reply', { docked: true }), card('before', { ts: 30 }), card('after', { ts: 1 }), ...extra] },
     els: {}, hist: null, enterAgain: null, phoneEnterAgain: null, autoNext: null, AUTONEXT_MS: 0,
@@ -51,7 +51,7 @@ function fixture(mode, extra = []) {
     fitTicketList() {}, binCanFollow() {},
     // The page's real renderTickets supplies each section's ordered pool.
     // Only row painting is doubled; drawerRows reads these through the DOM.
-    paintPhonePane(pane, pool) {
+    paintPhonePane(pane: DockedReplyKeysNode, pool: DockedReplyKeysCard[]) {
       pane.rows = pool.map(b => {
         const row = node(); row.dataset.id = b.id;
         row.scrollIntoView = () => { scrolled = b.id; };
@@ -62,16 +62,16 @@ function fixture(mode, extra = []) {
     sentLaunch() { item = {}; return item; }, sentTry: () => new Promise(resolve => { resolveSend = resolve; }),
     sentLanded() {}, sentFailed() {}, poll() {}, drawSent() {},
     // the rail's own functions are the shared ones in card-logic.js, run on cards with an empty rail
-    ensureCard: id => ctx.els[id], mintOp: (kind, fields) => (op = { kind, ...fields }),
+    ensureCard: id => ctx.els[id], mintOp: (kind: string, fields: object) => (op = { kind, ...fields }),
     laneOf: () => 'send', runOps() {},
-    select(id) { ctx.selectedId = id; }, browse(id) { ctx.selectedId = id; },
-    focusBoxAtEnd(el) { ctx.document.activeElement = el.ta; }, boardMoveLive: () => true,
-  });
+    select(id: string) { ctx.selectedId = id; }, browse(id: string) { ctx.selectedId = id; },
+    focusBoxAtEnd(el: DockedReplyKeysEls) { ctx.document.activeElement = el.ta; }, boardMoveLive: () => true,
+  } satisfies DockedReplyKeysSandbox) as DockedReplyKeysContext;
   const doubles = Object.fromEntries(['sentLaunch', 'sentTry', 'sentLanded', 'sentFailed', 'syncSpinner', 'focusBoxAtEnd', 'h'].map(k => [k, ctx[k]]));
   vm.runInContext(logic, ctx);
   Object.assign(ctx, doubles);
   for (const b of ctx.lastState.boxes) {
-    const el = ctx.els[b.id] = { ta: { ...composer }, tick() {}, send: {}, sentItems: [], meta: { textContent: '' }, trayItems: [], trayHold: null };
+    const el: DockedReplyKeysEls = ctx.els[b.id] = { ta: { ...composer }, tick() {}, send: {}, sentItems: [], meta: { textContent: '' }, trayItems: [], trayHold: null };
     // the reply box's editor, which says whether the box holds the focus
     el.field = { focused: () => ctx.document.activeElement === el.ta };
   }
@@ -85,24 +85,24 @@ function fixture(mode, extra = []) {
     // Includes the actual menu keydown listener, not just its action table.
     vm.runInContext(between(html, 'function drawerPane(){', '\n// a tap anywhere on the card on screen'), ctx);
   }
-  const render = state => desktop ? ctx.renderCarousel(state) : ctx.renderTickets(state);
+  const render: (state: DockedReplyKeysState) => void = state => desktop ? ctx.renderCarousel(state) : ctx.renderTickets(state);
   ctx.setTicketViewOf('one', 'docked'); render(ctx.lastState);
   ctx.select('reply');
-  function snapshot(extraFlags = {}) {
+  function snapshot(extraFlags: Partial<DockedReplyKeysCard> = {}) {
     return { boxes: ctx.lastState.boxes.map(b => b.id === 'reply' ? { ...b, docked: false, ...extraFlags } : { ...b }) };
   }
   return { ctx, nodes, stored, timers, desktop, body, composer, render, snapshot,
     openDrawer() { drawer = true; render(ctx.lastState); },
     scrolled: () => scrolled,
-    menuKey(key, chord = false, typing = false) {
+    menuKey(key: string, chord = false, typing = false) {
       assert.equal(keyListeners.length, 1, 'the actual menu key listener was registered');
-      const e = { key, ctrlKey: chord, shiftKey: chord, target: typing ? composer : body,
+      const e: DockedReplyKeysKeyEvent = { key, ctrlKey: chord, shiftKey: chord, target: typing ? composer : body,
         preventDefault() { this.defaultPrevented = true; },
         stopImmediatePropagation() { this.stopped = true; } };
       keyListeners[0](e);
       return e;
     },
-    intent() {
+    intent(): DockedReplyKeysIntent {
       const value = { id: 'reply', source: 'enter', active: true, advance: false, deadline: Date.now() + 10000, view: desktop ? ctx.enterViewKey('reply') : ctx.phoneEnterViewKey('reply') };
       if (desktop) ctx.enterAgain = value; else ctx.phoneEnterAgain = value;
       return value;
@@ -111,7 +111,7 @@ function fixture(mode, extra = []) {
       assert.equal(desktop ? ctx.askEnterAdvance('reply') : ctx.askPhoneEnterAdvance('reply'), true);
       for (const [id, task] of [...timers]) if (task.ms === 0) { timers.delete(id); task.fn(); }
     },
-    async send({ confirmed = true, beforeLand = () => {}, intent = null } = {}) {
+    async send({ confirmed = true, beforeLand = () => {}, intent = null }: DockedReplyKeysSendOptions = {}) {
       ctx.els.reply.ta.value = 'Please continue';
       const pending = ctx.doSend('reply', { advance: false, enterIntent: intent });
       if (!desktop && intent) intent.op = op;
@@ -126,14 +126,14 @@ function fixture(mode, extra = []) {
       render(state);
       ctx.lastState = state;
     },
-    command(key, typing = false) {
+    command(key: string, typing = false) {
       // Control + R, and Control + Shift + Enter: Control + Enter alone is no command
-      const e = { key, ctrlKey: true, shiftKey: key === 'Enter', target: typing ? composer : body, preventDefault() { this.defaultPrevented = true; } };
+      const e: DockedReplyKeysKeyEvent = { key, ctrlKey: true, shiftKey: key === 'Enter', target: typing ? composer : body, preventDefault() { this.defaultPrevented = true; } };
       ctx.dispatchCardShortcut(e, vm.runInContext(desktop ? 'boardShortcutActions' : 'phoneShortcutActions', ctx));
       return e;
     },
-    key(dir, chord = true, typing = true) {
-      const e = { key: dir < 0 ? 'ArrowLeft' : 'ArrowRight', ctrlKey: chord, shiftKey: chord,
+    key(dir: number, chord = true, typing = true) {
+      const e: DockedReplyKeysKeyEvent = { key: dir < 0 ? 'ArrowLeft' : 'ArrowRight', ctrlKey: chord, shiftKey: chord,
         target: typing ? composer : body, preventDefault() { this.defaultPrevented = true; } };
       ctx.dispatchCardShortcut(e, vm.runInContext(desktop ? 'boardShortcutActions' : 'phoneShortcutActions', ctx));
       return e;
@@ -192,7 +192,7 @@ for (const mode of modes) {
     f.update(); f.key(1); assert.equal(f.ctx.selectedId, 'after');
   });
   test(`${mode}: a delayed confirmation cannot steal the chosen card, project or list`, async () => {
-    for (const change of [f => f.ctx.select('before'), f => { f.ctx.activeOwner = 'two'; }, f => f.ctx.setTicketViewOf('one', 'done'), f => { f.ctx.setTicketViewOf('one', 'done'); f.ctx.setTicketViewOf('one', 'docked'); }]) {
+    for (const change of [f => f.ctx.select('before'), f => { f.ctx.activeOwner = 'two'; }, f => f.ctx.setTicketViewOf('one', 'done'), f => { f.ctx.setTicketViewOf('one', 'done'); f.ctx.setTicketViewOf('one', 'docked'); }] as ((f: ReturnType<typeof fixture>) => unknown)[]) {
       const f = fixture(mode);
       await f.send({ beforeLand: () => change(f) });
       const selected = f.ctx.selectedId, owner = f.ctx.activeOwner, view = f.ctx.curView();
@@ -205,7 +205,7 @@ for (const mode of modes) {
     assert.equal(f.ctx.curView(), 'todo');
     assert.equal(intent.active, true);
     assert.equal(intent.view, f.desktop ? f.ctx.enterViewKey('reply') : f.ctx.phoneEnterViewKey('reply'));
-    Object.assign(f.ctx.lastState.boxes.find(b => b.id === 'after'), { state: 'yours', ball: 'you' });
+    Object.assign(f.ctx.lastState.boxes.find(b => b.id === 'after')!, { state: 'yours', ball: 'you' });
     f.advanceIntent(); assert.equal(f.ctx.selectedId, 'after');
   });
   test(`${mode}: state arriving before its confirmation follows immediately on acknowledgement`, async () => {
@@ -225,7 +225,7 @@ for (const mode of modes) {
   for (const key of ['r', 'Enter']) test(`${mode}: Control ${key === 'Enter' ? 'Shift Enter' : key} follows Doing after the reply`, async () => {
     const f = fixture(mode, [card('stay-docked', { docked: true, state: 'yours', ball: 'you' })]);
     await f.send(); f.update();
-    Object.assign(f.ctx.lastState.boxes.find(b => b.id === 'after'), { state: 'yours', ball: 'you' });
+    Object.assign(f.ctx.lastState.boxes.find(b => b.id === 'after')!, { state: 'yours', ball: 'you' });
     f.command(key); assert.equal(f.ctx.selectedId, 'after');
   });
   test(`${mode}: the name arrows and their thirty-second return do not change the followed list`, async () => {
@@ -264,14 +264,14 @@ for (const mode of ['narrow Mac', 'phone']) {
   for (const [key, chord, expected] of [
     ['ArrowUp', false, 'before'], ['ArrowDown', false, 'after'],
     ['ArrowLeft', true, 'before'], ['ArrowRight', true, 'after'],
-  ]) test(`${mode}: Docked reply with drawer open dispatches ${chord ? 'Control Shift ' : ''}${key} through the menu`, async () => {
+  ] as const) test(`${mode}: Docked reply with drawer open dispatches ${chord ? 'Control Shift ' : ''}${key} through the menu`, async () => {
     const f = fixture(mode); f.openDrawer();
-    assert.deepEqual(Array.from(f.ctx.drawerRows(), r => r.dataset.id), ['reply']);
+    assert.deepEqual(Array.from<DockedReplyKeysNode, string>(f.ctx.drawerRows(), r => r.dataset.id), ['reply']);
     await f.send(); f.update();
     const event = f.menuKey(key, chord);
     assert.equal(f.ctx.selectedId, expected);
     assert.equal(f.ctx.curView(), 'todo');
-    assert.deepEqual(Array.from(f.ctx.drawerRows(), r => r.dataset.id), ['before', 'reply', 'after']);
+    assert.deepEqual(Array.from<DockedReplyKeysNode, string>(f.ctx.drawerRows(), r => r.dataset.id), ['before', 'reply', 'after']);
     assert.equal(f.scrolled(), expected);
     assert.equal(event.defaultPrevented, true);
     assert.equal(event.stopped, true, 'the menu listener must prevent a second card-handler step');

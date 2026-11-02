@@ -3,15 +3,15 @@
 // close the board refuses puts the ticket back with the reason on the card. Run
 // against card-logic.js alone, with no browser or board: the list is what the
 // page would draw from the reading it holds.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
-const source = name => readFileSync(path.join(ROOT, name), "utf8");
+const source: (name: string) => string = name => readFileSync(path.join(ROOT, name), "utf8");
 
-function node() {
+function node(): CloseCardNode {
   const classes = new Set(), attrs = new Map();
   return { style: {}, dataset: {}, textContent: "",
     classList: { contains: c => classes.has(c), add: (...cs) => cs.forEach(c => classes.add(c)),
@@ -20,13 +20,13 @@ function node() {
     getAttribute: k => attrs.get(k), setAttribute: (k, v) => attrs.set(k, v), removeAttribute: k => attrs.delete(k),
     addEventListener() {}, getBoundingClientRect: () => ({ width: 300 }) };
 }
-const card = (id, extra) => ({ id, owner: "lane", bucket: "meta", state: "yours", replies: 1, agentTs: 1,
+const card = (id: string, extra: Partial<CloseCardBox>) => ({ id, owner: "lane", bucket: "meta", state: "yours", replies: 1, agentTs: 1,
   ts: 1, ball: "you", done: false, parked: false, docked: false, pending: 0, ...extra });
 
 // a page holding three Doing cards, listed a, b, c (the oldest turn first), with b on screen. every request is held until
 // the test answers it; drawn is the Doing list as the page last drew it
 function page() {
-  const requests = [], picked = [], store = new Map();
+  const requests: CloseCardRequest[] = [], picked: [string | null, boolean][] = [], store = new Map();
   const ctx = vm.createContext({ Date, console, AbortSignal: { timeout: () => undefined },
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     document: { getElementById: () => node(), createElement: node, body: node() },
@@ -36,7 +36,7 @@ function page() {
     lastState: { boxes: [card("a", { agentTs: 1 }), card("b", { agentTs: 2 }), card("c", { agentTs: 3 })],
                  now: Date.now() / 1000, fetchedAt: Date.now() },
     fetch: url => new Promise((resolve, reject) => requests.push({ url, resolve, reject })),
-  });
+  } satisfies Partial<CloseCardContext>) as CloseCardContext;
   vm.runInContext(source("card-logic.js"), ctx);
   for (const id of ["a", "b", "c"]) ctx.els[id] = { box: node(), metaNote: node() };
   ctx.apply = state => { ctx.drawn = ctx.viewPoolFor(state, "todo").map(b => b.id); ctx.shownOnly = vm.runInContext("tikShownOnly", ctx); };
@@ -44,11 +44,11 @@ function page() {
   ctx.select = (id, opts) => { picked.push([id, !!(opts && opts.hop)]); ctx.selectedId = id; };
   ctx.deselect = () => { picked.push([null, false]); ctx.selectedId = null; };
   ctx.apply(ctx.lastState);
-  const close = id => ctx.closeCardNow(id, cardId => ctx.fetch(ctx.closeCardUrl(cardId), { method: "POST" }));
+  const close: (id: string) => Promise<unknown> = id => ctx.closeCardNow(id, cardId => ctx.fetch(ctx.closeCardUrl(cardId), { method: "POST" }));
   return { ctx, requests, picked, close };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
-const answer = (status, body) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
+const answer = (status: number, body: object) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
 test("the cross takes the ticket out of the list in the same turn as the card, before the board answers", async () => {
   const { ctx, requests, picked, close } = page();
@@ -94,7 +94,7 @@ test("a close the board refuses puts the ticket back in the list with the reason
   await closing;
   await settle();
   assert.deepEqual([...ctx.drawn], ["a", "b", "c"], "the refused close left the ticket out of the list");
-  assert.equal(ctx.lastState.boxes.find(b => b.id === "b").done, false);
+  assert.equal(ctx.lastState.boxes.find(b => b.id === "b")!.done, false);
   assert.equal(ctx.els.b.box.classList.contains("done"), false);
   assert.match(ctx.els.b.metaNote.textContent, /done failed \(500\): try again/);
   assert.equal(vm.runInContext("Object.keys(flagHolds).length", ctx), 0);

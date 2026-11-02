@@ -3,16 +3,16 @@
 // the plus's 17px, 1.9 stroke, round caps and currentColor. The plus stays as
 // the new-card plus under the Mac ticket list and on the phone's new-card button.
 // Source reads only: no browser, no board, no network.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
-const read = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8");
 const MAC = read("index.html"), PHONE = read("m.html"), ONBOARDING = read("onboarding.html"), GATE = read("m-gate.html");
 
 const FEATHER_PATH = "M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48";
-const DRAWN = p => '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+const DRAWN: (p: string) => string = p => '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + p + '"></path></svg>';
 const PLUS_PATH = "M12 5v14M5 12h14";
 
@@ -30,7 +30,7 @@ for (const [name, text] of Object.entries(pages)) {
 
 test("the Mac board's new-card plus keeps its plus", () => {
   const line = MAC.split("\n").find(l => /^const PLUS_ICON = /.test(l));
-  assert.ok(line.includes("'" + DRAWN(PLUS_PATH) + "'"));
+  assert.ok(line!.includes("'" + DRAWN(PLUS_PATH) + "'"));
   assert.match(MAC, /tikNew\.innerHTML = PLUS_ICON;/);
 });
 

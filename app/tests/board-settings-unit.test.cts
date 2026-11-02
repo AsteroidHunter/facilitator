@@ -4,11 +4,11 @@
 // window's own write is held against an older reading, a key that is not a
 // setting stays in the browser, and a browser's one-time copy is offered only
 // to an empty store, once, and gives way to the board when it loses.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { create, isSetting, SETTINGS_HOLD, COPIED } = require("../board-settings.js");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { create, isSetting, SETTINGS_HOLD, COPIED }: BoardSettingsModule = require("../board-settings.js");
 
-function storage(initial = {}) {
+function storage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
   return {
     data,
@@ -17,30 +17,30 @@ function storage(initial = {}) {
     removeItem: k => { data.delete(k); },
     key: i => [...data.keys()][i] ?? null,
     get length() { return data.size; },
-  };
+  } as BoardSettingsUnitStorage;
 }
 
 // a board that answers like the server: merge by key, seed only when empty
-function board(values = {}) {
-  const b = { rev: values && Object.keys(values).length ? 1 : 0, values: { ...values }, calls: [], hold: null };
+function board(values: Record<string, string> = {}) {
+  const b = { rev: values && Object.keys(values).length ? 1 : 0, values: { ...values }, calls: [] as BoardSettingsUnitCall[], hold: null } as BoardSettingsUnitBoard;
   b.fetch = async (url, init = {}) => {
-    b.calls.push({ url, body: init.body ? JSON.parse(init.body) : null, keepalive: !!init.keepalive });
+    b.calls.push({ url, body: init.body ? JSON.parse(init.body as string) : null, keepalive: !!init.keepalive });
     if (b.hold) await b.hold;
-    if (!init.method) return { ok: true, json: async () => ({ rev: b.rev, values: { ...b.values } }) };
-    const body = JSON.parse(init.body);
+    if (!init.method) return { ok: true, json: async () => ({ rev: b.rev, values: { ...b.values } }) } as Response;
+    const body: Record<string, string | null> = JSON.parse(init.body as string);
     if (url.endsWith("?seed=1") && Object.keys(b.values).length)
-      return { ok: true, json: async () => ({ ok: true, seeded: false, rev: b.rev, values: { ...b.values } }) };
+      return { ok: true, json: async () => ({ ok: true, seeded: false, rev: b.rev, values: { ...b.values } }) } as Response;
     for (const [k, v] of Object.entries(body)) { if (v === null) delete b.values[k]; else b.values[k] = v; }
     b.rev += 1;
     return { ok: true, json: async () => ({ ok: true, ...(url.endsWith("?seed=1") ? { seeded: true } : {}),
-                                            rev: b.rev, values: { ...b.values } }) };
+                                            rev: b.rev, values: { ...b.values } }) } as Response;
   };
   return b;
 }
 
 // the clock and the timer queue are the test's
 function clock() {
-  const c = { t: 1000, queue: [] };
+  const c = { t: 1000, queue: [] as BoardSettingsUnitTimer[] } as BoardSettingsUnitClock;
   c.now = () => c.t;
   c.later = (fn, ms) => c.queue.push({ at: c.t + (ms || 0), fn });
   c.run = async (ms = 0) => {
@@ -96,7 +96,7 @@ test("one request at a time: a write made while one is out goes after it", async
   const b = board({ bgcolor: "#111111" });
   const c = clock();
   const s = create({ seed: { rev: 1, values: { ...b.values } }, local: storage(), fetch: b.fetch, now: c.now, later: c.later });
-  let release;
+  let release!: (value?: unknown) => void;
   b.hold = new Promise(resolve => { release = resolve; });
   s.setItem("bgcolor", "#222222");
   await c.run();
@@ -208,7 +208,7 @@ test("a write the board did not answer goes again; one it refused is let go; lea
   down = false;
   await c.run(2000);
   assert.equal(b.values.bgcolor, "#abcdef");
-  const refusing = { calls: 0, fetch: async () => { refusing.calls += 1; return { ok: false, status: 400 }; } };
+  const refusing = { calls: 0, fetch: async () => { refusing.calls += 1; return { ok: false, status: 400 } as Response; } };
   const r = create({ seed: { rev: 1, values: { tocw: "200" } }, local: storage(), fetch: refusing.fetch, now: c.now, later: c.later });
   r.setItem("bgcolor", "#abcdef");
   await c.run();
@@ -227,15 +227,15 @@ test("a reading that changes values hands the changed keys to the page once they
   const b = board({ bgcolor: "#111111", tocw: "200" });
   const c = clock();
   const s = create({ seed: { rev: 1, values: { ...b.values } }, local: storage(), fetch: b.fetch, now: c.now, later: c.later });
-  const heard = [];
+  const heard: BoardSettingsUnitHeard[] = [];
   s.onChange(keys => heard.push({ keys: [...keys].sort(), newlayout: s.getItem("newlayout") }));
   // another window turns the new layout on and changes nothing else
   b.values.newlayout = "1";
   b.rev += 1;
   s.notice(b.rev);
-  assert.deepEqual(heard, [], "the page was told before the values came");
+  assert.deepEqual<BoardSettingsUnitHeard[]>(heard, [], "the page was told before the values came");
   await c.run();
-  assert.deepEqual(heard, [{ keys: ["newlayout"], newlayout: "1" }]);
+  assert.deepEqual<BoardSettingsUnitHeard[]>(heard, [{ keys: ["newlayout"], newlayout: "1" }]);
   // a reading with nothing new tells the page nothing
   b.rev += 1;
   s.notice(b.rev);
@@ -258,5 +258,5 @@ test("a reading that changes values hands the changed keys to the page once they
   s.notice(b.rev);
   await c.run();
   assert.equal(s.getItem("tocw"), "300");
-  assert.deepEqual(heard.at(-1).keys, ["tocw"]);
+  assert.deepEqual(heard.at(-1)!.keys, ["tocw"]);
 });
