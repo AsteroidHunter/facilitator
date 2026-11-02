@@ -976,13 +976,15 @@ def desktop_app():
             "guard_pid": record.get("guard_pid") if running else None}
 
 
-def write_desktop_app(bundle):
-    """The record's half that outlives the app, {engine, bundle}, owner-only and
-    replaced whole, so run finds the app before its first launch."""
+def write_desktop_app(bundle, tools=None):
+    """The record's half that outlives the app, {engine, bundle} and the tools
+    the build was made with (node, npm and, when set, sign_identity), owner-only
+    and replaced whole, so run finds the app before its first launch and an
+    update the board starts, which has no node on its PATH, can build it again."""
     tmp = DESKTOP_APP.with_name(DESKTOP_APP.name + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
-        f.write(json.dumps({"engine": "electron", "bundle": str(bundle)}) + "\n")
+        f.write(json.dumps({"engine": "electron", "bundle": str(bundle), **(tools or {})}) + "\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, DESKTOP_APP)
 
@@ -1048,17 +1050,51 @@ def app_board_port(wait):
 APP_PROJECT = CLONE / "desktop" / "electron"
 
 
+def recorded_tool(name):
+    """A tool the install recorded in data/desktop-app.json (node, npm), when it
+    is still an executable file; else None."""
+    path = (read_desktop_app() or {}).get(name)
+    return path if isinstance(path, str) and os.path.isabs(path) and os.access(path, os.X_OK) else None
+
+
+def app_node():
+    """The node the app is built with: the recorded one first, then PATH's."""
+    return recorded_tool("node") or shutil.which("node")
+
+
+def app_npm():
+    """The npm the app is built with: the recorded one first, then PATH's (and
+    only with a node, as find_node_tools has it)."""
+    return recorded_tool("npm") or (find_node_tools() if app_node() else None)
+
+
+def app_tool_env():
+    """The environment for a build of the app: the recorded node's folder first
+    on PATH, since the build's scripts run node by name, and the recorded
+    signing identity when this shell names none. None when there is nothing to add."""
+    record = read_desktop_app() or {}
+    env = dict(os.environ)
+    node = recorded_tool("node")
+    if node:
+        env["PATH"] = os.path.dirname(node) + os.pathsep + env.get("PATH", "")
+    identity = record.get("sign_identity")
+    if isinstance(identity, str) and identity and not env.get("FACILITATOR_SIGN_IDENTITY"):
+        env["FACILITATOR_SIGN_IDENTITY"] = identity
+    return env
+
+
 def app_fingerprints_now():
     """(fingerprints, why not): this checkout's, read by the app's own
     source.mjs, or None and the reason."""
     script = APP_PROJECT / "scripts" / "source.mjs"
-    node = shutil.which("node")
+    node = app_node()
     if not script.is_file():
         return None, "this checkout has no desktop/electron"
     if not node:
         return None, "node was not found"
     try:
-        done = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=60, check=False)
+        done = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=60, check=False,
+                              env=app_tool_env())
         got = json.loads(done.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None, "the app's files could not be read"
@@ -1093,7 +1129,7 @@ def build_new_copy(packages_changed):
     install builds it, without installing it: npm ci and the Electron download
     first only when the app's packages changed or were never installed. None
     once built, else the lines that say why not."""
-    npm = find_node_tools()
+    npm = app_npm()
     if not npm:
         return ["node and npm were not found."]
     project = str(APP_PROJECT)
@@ -1104,7 +1140,7 @@ def build_new_copy(packages_changed):
     steps += [[npm, "--prefix", project, "run", "build:test"],
               [npm, "--prefix", project, "run", "build:owner", "--", "--checkout", str(CLONE)]]
     for argv in steps:
-        done = run_held(argv, CLONE)
+        done = run_held(argv, CLONE, app_tool_env())
         if done.returncode != 0:
             return held_lines("npm", done.stdout, done.stderr)
     return None
@@ -1113,10 +1149,10 @@ def build_new_copy(packages_changed):
 def app_install_step(verb, folder):
     """stage or switch (desktop/electron/scripts/build.mjs): None once done, else
     the lines that say why not."""
-    node = shutil.which("node")
+    node = app_node()
     if not node:
         return ["node was not found."]
-    done = run_held([node, str(APP_PROJECT / "scripts" / "build.mjs"), verb, str(folder)], CLONE)
+    done = run_held([node, str(APP_PROJECT / "scripts" / "build.mjs"), verb, str(folder)], CLONE, app_tool_env())
     return None if done.returncode == 0 else held_lines("build", done.stdout, done.stderr)
 
 
@@ -3687,13 +3723,13 @@ def make_data():
     DATA.mkdir(mode=0o700, exist_ok=True)
 
 
-def run_held(argv, cwd=DATA):
+def run_held(argv, cwd=DATA, env=None):
     """Run a command, in data/ by default, holding its output back, so an
     install says what it is doing in its own words and not in uv's or npm's.
     The result comes back for held_lines to show the end of it when it
     failed."""
     return subprocess.run(argv, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, errors="replace")
+                          text=True, errors="replace", env=env)
 
 
 def env_python():
@@ -3974,7 +4010,10 @@ def cmd_app(args):
             sys.exit(problem("The app could not be built.", *held_lines("npm", done.stdout, done.stderr),
                              "See the output above, then run facilitator app install again."))
     bundle = APP_FOLDER / "Facilitator.app"
-    write_desktop_app(bundle)
+    tools = {"node": shutil.which("node"), "npm": npm}
+    if os.environ.get("FACILITATOR_SIGN_IDENTITY"):
+        tools["sign_identity"] = os.environ["FACILITATOR_SIGN_IDENTITY"]
+    write_desktop_app(bundle, {k: v for k, v in tools.items() if v})
     ok(f"Facilitator is in {APP_FOLDER}.")
     print("Open it once: it takes over the board that runs now, and facilitator run opens it from now on.")
     left = [name for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME") if os.environ.get(name)]

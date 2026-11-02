@@ -1226,6 +1226,29 @@ class BoardGuardCases(Case):
         self.assertEqual(record["guard_pid"], guard_pid)
         self.assertFalse(pid_alive(guard_pid))
 
+    def test_g43_record_keeps_the_tools_the_install_recorded(self):
+        # facilitator app install records node, npm and a signing identity in the
+        # record; the guard rewrites the record whole while it runs and after it
+        # ends, and keeps them, so an update the board starts (no node on its
+        # PATH) can build the app again. Anything else in the file is not kept.
+        info = self.fixture()
+        bundle = str(Path(info["fixture"]) / "Facilitator.app")
+        path = Path(info["board"]) / "data" / guard_module.RECORD
+        path.write_text(json.dumps({"engine": "electron", "bundle": bundle, "node": "/opt/n/node",
+                                    "npm": "/opt/n/npm", "sign_identity": "Dev ID", "stray": 1}) + "\n")
+        run, pid = self.owned(info, flags=("--own-board", "--bundle", bundle))
+        record, mode = self.record(info)
+        self.assertEqual(mode, 0o600)
+        self.assertEqual((record["node"], record["npm"], record["sign_identity"]),
+                         ("/opt/n/node", "/opt/n/npm", "Dev ID"))
+        self.assertNotIn("stray", record)
+        self.assertEqual(record["guard_pid"], run.proc.pid)
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
+        record, _ = self.record(info)
+        self.assertEqual(record, {"engine": "electron", "bundle": bundle, "node": "/opt/n/node",
+                                  "npm": "/opt/n/npm", "sign_identity": "Dev ID"})
+
     def test_g37_moved_off_a_held_pair(self):
         # with --may-move, something else on the pair moves the board to the next
         # free pair, as facilitator run does: the config says so, the server answers

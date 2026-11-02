@@ -86,6 +86,7 @@ MOVE_TRIES = 3              # moves to a free pair at one launch or Try again, a
 # the verdicts that move a board with --may-move: the pair is held by something else
 MOVE_REASONS = ("port-foreign", "bridge-port-held", "other-board", "port-ambiguous")
 RECORD = "desktop-app.json" # in the board's data/: where the CLI finds the app
+RECORD_KEPT = ("node", "npm", "sign_identity")   # what the install recorded, kept when the guard rewrites it
 
 # what the board's facilitator module must offer (root S3)
 NEEDED = ("HERE", "CLONE", "DATA", "CONFIG", "LOG_DIR", "server_python", "listener_pids",
@@ -360,6 +361,14 @@ class Guard:
         if not self.own_board or self.cli is None:
             return
         record = {"engine": self.engine, "bundle": self.bundle}
+        # the tools the install recorded stay, so an update the board starts,
+        # which has no node on its PATH, can build the app again
+        try:
+            kept = json.loads((Path(self.cli.DATA) / RECORD).read_text())
+        except (OSError, ValueError):
+            kept = None
+        if isinstance(kept, dict):
+            record.update({k: kept[k] for k in RECORD_KEPT if isinstance(kept.get(k), str) and kept[k]})
         if running:
             started = getattr(self.cli, "process_started", None)
 

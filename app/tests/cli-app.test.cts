@@ -432,7 +432,11 @@ test("app install builds, installs and writes the record that run then honours",
     ["/usr/bin/npm-stand-in", "--prefix", project, "run", "build:test"],
     ["/usr/bin/npm-stand-in", "--prefix", project, "run", "build:owner", "--", "--checkout", clone, "--install", apps],
   ]);
-  assert.deepEqual(facts.record, { engine: "electron", bundle: path.join(apps, "Facilitator.app") });
+  assert.equal(facts.record.engine, "electron");
+  assert.equal(facts.record.bundle, path.join(apps, "Facilitator.app"));
+  assert.equal(facts.record.npm, "/usr/bin/npm-stand-in", "the npm of the build is recorded");
+  assert.match(facts.record.node, /\/node$/, "the node of the build is recorded");
+  assert.equal("sign_identity" in facts.record, false);
   assert.equal(facts.mode, 0o600);
   // the app is installed once its bundle is there, and run opens it
   await mkdir(path.join(apps, "Facilitator.app", "Contents", "MacOS"), { recursive: true });
@@ -443,6 +447,47 @@ test("app install builds, installs and writes the record that run then honours",
   assert.deepEqual(lastJson(run.out).opened, [path.join(apps, "Facilitator.app")]);
   await rm(path.join(clone, "desktop"), { recursive: true, force: true });
 });
+
+test("the app's rebuild finds the node the install recorded where the board's PATH has none",
+  { skip: !DARWIN }, async () => {
+    const tools = path.join(nest, "recorded-tools");
+    await mkdir(tools, { recursive: true });
+    await mkdir(path.join(clone, "desktop", "electron", "scripts"), { recursive: true });
+    await mkdir(path.join(clone, "desktop", "electron", "node_modules"), { recursive: true });
+    await writeFile(path.join(clone, "desktop", "electron", "scripts", "source.mjs"), "");
+    const node = path.join(tools, "node");
+    const npm = path.join(tools, "npm");
+    const calls = path.join(nest, "recorded-calls.txt");
+    await writeFile(node, '#!/bin/sh\necho "node $*" >> "$RECORDED_CALLS"\necho \'{"source":"s","packages":"p"}\'\n', { mode: 0o755 });
+    await writeFile(npm, '#!/bin/sh\necho "npm $* PATH=$PATH IDENTITY=$FACILITATOR_SIGN_IDENTITY" >> "$RECORDED_CALLS"\n', { mode: 0o755 });
+    await writeFile(path.join(clone, "data", "desktop-app.json"),
+      JSON.stringify({ engine: "electron", bundle, node, npm, sign_identity: "Local Identity" }));
+    const got = await py([
+      "import importlib.util",
+      `spec_ = importlib.util.spec_from_file_location('board_guard', ${JSON.stringify(path.join(ROOT, "..", "desktop", "shared", "board_guard.py"))})`,
+      "guard = importlib.util.module_from_spec(spec_)",
+      "spec_.loader.exec_module(guard)",
+      "os.environ['PATH'] = guard.FIXED_PATH",
+      "os.environ.pop('FACILITATOR_SIGN_IDENTITY', None)",
+      "import shutil",
+      "bare = shutil.which('node')",
+      "now = cli.app_fingerprints_now()",
+      "failed = cli.build_new_copy(False)",
+      "print(json.dumps({'bare': bare, 'now': now, 'failed': failed}))",
+    ].join("\n"), { RECORDED_CALLS: calls });
+    const facts = lastJson(got.out);
+    assert.equal(facts.bare, null, "this Mac has a node on the board's PATH, so the test proves nothing");
+    assert.deepEqual(facts.now, [{ source: "s", packages: "p" }, null]);
+    assert.equal(facts.failed, null);
+    const written = (await readFile(calls, "utf8")).trim().split("\n");
+    assert.match(written[0], /^node .*source\.mjs$/);
+    assert.equal(written.length, 3, written.join("\n"));
+    for (const line of written.slice(1)) {
+      assert.match(line, new RegExp(`PATH=${tools}:`), "the recorded node's folder leads PATH");
+      assert.match(line, /IDENTITY=Local Identity$/);
+    }
+    await rm(path.join(clone, "desktop"), { recursive: true, force: true });
+  });
 
 test("uninstall refuses while the app runs, and keeps an app built for another checkout", { skip: !DARWIN }, async () => {
   await appRunning();
