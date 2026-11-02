@@ -1331,8 +1331,8 @@ class BoardGuardCases(Case):
 
     def test_g45_key_turned_away(self):
         # this folder's own server, up, that turns the agent key away (data/agent.key
-        # removed after it started): refused at once as key-refused, in the CLI's own
-        # refused_line, not as "did not answer within N seconds"
+        # removed after it started): refused at once as key-refused, in the page's own
+        # sentence for it, not as "did not answer within N seconds"
         info = self.fixture(lock=True)
         pid = self.cli_launch(info)
         (Path(info["board"]) / "data" / "agent.key").unlink()
@@ -1340,9 +1340,9 @@ class BoardGuardCases(Case):
         started = time.monotonic()
         _, refused = run.wait_event("refused", START_WAIT, reason="key-refused")
         self.assertLess(time.monotonic() - started, START_WAIT / 2)
-        self.assertRegex(refused["text"], rf"^the board on port {info['port']} is running but turned away this "
-                                          r"folder's key \(.*agent\.key\), which was removed or changed while it ran; "
-                                          "facilitator restart gives it a new one$")
+        self.assertEqual(refused["text"], f"The board on port {info['port']} is running but turned away this "
+                                          "folder's key (data/agent.key), which was removed or changed while it ran. "
+                                          "Run facilitator restart to give it a new one.")
         self.assertNotIn("within", refused["text"])
         self.assertNotIn("starting", run.names())
         self.assertTrue(pid_alive(pid))

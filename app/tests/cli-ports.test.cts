@@ -111,7 +111,9 @@ async function stopBoard(place: BoardSandbox, port: number) {
   await box.waitFree(port);
 }
 
-const up: (port: number) => string[] = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!"];
+// run with no app installed: the board is up, and the line on how to see it
+const up: (port: number) => string[] = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!",
+  "To see the board on your Mac, install the Facilitator app: facilitator app install"];
 
 test("something else on the pair: run moves to the next free pair, writes it, says so once, and stays there", async () => {
   const base = await freeBlock(8);

@@ -154,8 +154,9 @@ there), `start-timeout`, `keeps-exiting`, `board-stopped` ("The board was stoppe
 this app looks for it. Run facilitator stop, then try again.") and
 `restart-unreadable` ("The board could not be restarted: this app cannot tell that
 the program on port N is this board.") and `key-refused` (this folder's own server is
-up and turns the agent key away; the text is the command's `refused_line`, as run and
-restart say it, and the refusal is at once, not after the start wait). Each `text` is a plain sentence for the error
+up and turns the agent key away: "The board on port N is running but turned away this
+folder's key (data/agent.key), which was removed or changed while it ran. Run facilitator
+restart to give it a new one.", at once, not after the start wait). Each `text` is a plain sentence for the error
 page; none is ever logged. After `server-exited` the guard tries again by itself
 (a look with `why: again`, which never moves the board) AGAIN_FIRST later, and twice
 as long after each of its own tries that fails, up to AGAIN_MAX; Try again and a

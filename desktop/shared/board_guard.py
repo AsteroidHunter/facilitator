@@ -118,6 +118,8 @@ TEXTS = {
                        "app looks for it. Run facilitator stop, then try again.",
     "restart-unreadable": "The board could not be restarted: this app cannot tell that the program on port "
                           "{port} is this board.",
+    "key-refused": "The board on port {port} is running but turned away this folder's key (data/agent.key), "
+                   "which was removed or changed while it ran. Run facilitator restart to give it a new one.",
 }
 STOP_REFUSED_TEXT = "The board server did not stop within {wait:.0f} seconds, so it was left running."
 
@@ -717,12 +719,6 @@ class Guard:
         self.state = "refused"
         self.watching = watch
         self.next_attach_poll = now + ATTACH_POLL
-        if text is None and reason == "key-refused":
-            # the CLI's own line for it (refused_line), as run and restart say it
-            try:
-                text = self.cli.refused_line(self.port)
-            except Exception:
-                text = None
         if text is None:
             text = TEXTS.get(reason, TEXTS["start-timeout"]).format(port=self.port, bridge=self.port + 1, wait=START_WAIT,
                                         limit=AUTO_START_LIMIT + 1, window=AUTO_START_WINDOW / 60,

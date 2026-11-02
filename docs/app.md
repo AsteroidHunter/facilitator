@@ -1,10 +1,11 @@
 # The Facilitator app for the Mac
 
-The Facilitator app shows the board in a Mac window of its own, with its own Dock icon, and owns the board the way an app with a background server owns it: opening the app brings the board up, closing the window keeps it running, and quitting the app stops it.
+The Facilitator app shows the board in a Mac window of its own, with its own Dock icon, and owns the board the way an app with a background server owns it: opening the app brings the board up, closing the window keeps it running, and quitting the app stops it. It is the only way to see the board on your Mac.
 
 ## What it does
 
 - **The board in its own window.** The window shows the same board as Chrome's, with every feature.
+- **No sign-in needed.** The board only answers your own account's windows and agents. When the app opens, its helper gives the window a cookie the board accepts, so the board just opens, also after it moves to another port or restarts. If the board ever turns the window away, the app gets a new cookie once and loads the board again; if that fails too, the window says "The board page did not load." with Try again.
 - **Kept running while closed.** Closing the window only hides it: the board, the phone link, agents listening on your projects and the agents on your servers keep working. Click the Dock icon, or the menu bar item's Open Facilitator, to bring the window back as you left it.
 - **Stopped at Quit.** Quit (Command + Q, the Dock, the menu bar item, or logging out, restarting or shutting down the Mac) stops the board. Before that it may ask: whether to end commands still running in its terminal; "Quit Facilitator?" when an agent listens on a project or holds a card, since Quit cuts them off (tick "Don't ask again" to stop being asked); and "Leave site?" when a file open in the file navigator has unsaved changes. Cancel keeps everything running. The phone link is left on; the phone says "Is the Facilitator server down?" until you open the app again.
 - **A crash keeps the board.** If the app crashes or is force quit, the board keeps running for your phone and agents, and the next time you open the app it takes the board over.
@@ -18,7 +19,7 @@ The first time the board's folder picker opens your Desktop, Documents or Downlo
 
 ## Installing it
 
-Run `facilitator app install` in the folder you cloned. It needs Node.js (`node` and `npm`); it builds the app from the folder's `desktop/electron`, checks it, and puts it in your Applications folder (`~/Applications`) as Facilitator. Then open Facilitator once: it takes over the board that runs now, if any. Close the board's Chrome window; the app shows the board from then on.
+Run `facilitator app install` in the folder you cloned. It needs Node.js (`node` and `npm`); it builds the app from the folder's `desktop/electron`, checks it, and puts it in your Applications folder (`~/Applications`) as Facilitator. Then open Facilitator once: it takes over the board that runs now, if any. On a new install, the app's first window opens full screen (`"app_fullscreen": true` in `run.config.json`); after that it opens where you left it. Close the board's Chrome window; the app shows the board from then on.
 
 Drafts you typed in Chrome stay in Chrome: send them, or copy them over, before you switch.
 

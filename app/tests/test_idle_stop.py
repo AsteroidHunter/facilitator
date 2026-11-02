@@ -3,8 +3,8 @@ _idle_rearm, IDLE_STOP_AFTER, IDLE_STOP_MARK), driven through the board's
 own routes with every file in a temporary folder and the stop's process
 stood in for, so nothing here starts or stops anything.
 
-TEMPORARY: the three-day timer is a temporary fix for the Chrome-window
-version and will not be in the native Mac app; these tests go with it.
+The three-day timer is only for a board the Facilitator app does not run;
+while the app runs the board, the stop is held (cli-app.test.cts).
 
   activity  a message, a reply, a card change, an agent taking a card, a
             page reading (the Mac board's and the phone's) and a page's live
@@ -525,21 +525,20 @@ class Wake(Idle):
 
 
 class Marks(unittest.TestCase):
-    SENTENCE = ("The three-day timer is a temporary fix for the Chrome-window version and will not be "
-                "in the native Mac app")
+    SENTENCE = "The three-day timer is only for a board the Facilitator app does not run"
 
     def test_the_timer_is_three_days(self):
         self.assertEqual(S.IDLE_STOP_AFTER, 3 * 86400)
         self.assertEqual(S.IDLE_STOP_MARK, S.DATA / "idle-stop.json")
 
-    def test_the_code_marks_the_timer_as_temporary_and_not_for_the_native_app(self):
+    def test_the_code_marks_the_timer_as_only_for_a_board_no_app_runs(self):
         source = (ROOT / "server.py").read_text()
         at = source.index("\nIDLE_STOP_AFTER = ")
         block = source[source.rindex("# ---- the idle stop", 0, at):at].splitlines()[1:]
         words = " ".join(line.removeprefix("#").strip() for line in block)
-        self.assertTrue(words.startswith("TEMPORARY. " + self.SENTENCE + "."), words[:200])
-        self.assertIn("Do not carry it into the native Mac app (the feat/mac-app-electron branch): there, "
-                      "quitting the app is how the board stops", words)
+        self.assertTrue(words.startswith(self.SENTENCE + "."), words[:200])
+        self.assertIn("While the app runs the board, `facilitator stop` holds the stop (IDLE_HELD) and the "
+                      "three days start again: there, quitting the app is how the board stops", words)
 
     def test_the_docs_say_the_same_under_stopping_the_board(self):
         install = (ROOT.parent / "docs" / "install.md").read_text()

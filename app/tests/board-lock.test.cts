@@ -2,8 +2,8 @@
 // nobody else: another account on the Mac, or a sandboxed program allowed to
 // connect out, reaches 127.0.0.1 as easily as the owner. A call with neither
 // the agent key nor the window's cookie is refused with a 401 before any route
-// sees it (a page open of / or /m gets the page saying to open the board with
-// facilitator run), whatever browser headers it makes up; /unread alone
+// sees it (a page open of / or /m gets the page saying to open the board in
+// the Facilitator app), whatever browser headers it makes up; /unread alone
 // answers. The key works, and so does a window's cookie, made as the
 // Facilitator app's helper makes it (its hash in data/window-keys.json). A
 // board page the lock refuses opens itself again once, so the board's own page
@@ -94,12 +94,13 @@ test("no key and no cookie is a 401 on every route, and the route never runs", a
   assert.equal(logged.includes(board.key()), false, "the key was written to the log");
 });
 
-test("a page open of / or /m without the cookie gets the page saying to open it with facilitator run", async () => {
+test("a page open of / or /m without the cookie gets the page saying to open it in the Facilitator app", async () => {
   for (const route of ["/", "/m", "/?code=abc"]) {
     const r = await raw("GET", route, { headers: OPEN });
     assert.equal(r.status, 401, route);
     assert.match(r.headers["content-type"]!, /^text\/html/);
-    assert.match(r.text, /Open the board with facilitator run/);
+    assert.match(r.text, /Open the board in the Facilitator app/);
+    assert.match(r.text, /On this Mac, the board only opens in the Facilitator app\. Open the app, or run <code>facilitator run<\/code> on your terminal\./);
     assert.doesNotMatch(r.text, /<script>/, "a page opened from this Mac opens itself again");
     assert.doesNotMatch(r.text, /Standing meta card|fixture board/, "the board's own page leaked");
     assert.equal(r.headers["x-frame-options"], "DENY");

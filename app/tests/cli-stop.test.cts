@@ -567,11 +567,11 @@ test("a stop is one SIGTERM and liveness probes, then both ports read, then the 
 test("a stop that succeeds needs the pid gone and both ports free; unreadable is never free", async () => {
   const cases: [string, CliStopOptions, RegExp][] = [
     ["the phone's port cannot be read", { unreadableAfterDeathOffset: 1 },
-      /stop: the board on \d+ has stopped, but port \d+, the one above it, could not be read\. Nothing was closed/],
+      /stop: the board on \d+ has stopped, but port \d+, the one above it, could not be read$/m],
     ["something else takes the phone's port", { phoneTaken: true },
-      /stop: the board on \d+ has stopped, but port \d+, the one above it, is still held by something\. Nothing was closed/],
+      /stop: the board on \d+ has stopped, but port \d+, the one above it, is still held by something$/m],
     ["the phone's port cannot be bound", { bindBlocked: [1] },
-      /stop: the board on \d+ has stopped, but port \d+, the one above it, is still held by something\. Nothing was closed/],
+      /stop: the board on \d+ has stopped, but port \d+, the one above it, is still held by something$/m],
   ];
   for (const [name, options, message] of cases) {
     const run = await stop(options);
@@ -588,7 +588,7 @@ test("a stop that succeeds needs the pid gone and both ports free; unreadable is
   const run = await stop({ unreadableAfterDeathOffset: 0 });
   assert.equal(run.ok, false);
   assert.match(run.stderr,
-    /stop: port \d+ could not be read 10s after the server was asked to stop\. Nothing was closed\. Try again, or use: facilitator stop --force/,
+    /stop: port \d+ could not be read 10s after the server was asked to stop\. Try again, or use: facilitator stop --force/,
     run.stderr);
   assert.deepEqual(sentTo(run.events), [[4242, TERM]], "an unreadable port led to a second signal");
   assert.equal(askedChrome(run.events), false);
@@ -597,12 +597,12 @@ test("a stop that succeeds needs the pid gone and both ports free; unreadable is
   const forced = await stop({ unreadableAfterDeathOffset: 0 }, ["stop", "--force"]);
   assert.equal(forced.ok, false);
   assert.deepEqual(sentTo(forced.events), [[4242, TERM]], "a process that had already gone was killed");
-  assert.match(forced.stderr, /it was not ended\. Nothing was closed/, forced.stderr);
+  assert.match(forced.stderr, /it was not ended$/m, forced.stderr);
 });
 
 // --- a server that will not go: the timeout names what was established -----
 
-const RETRY = /\. Nothing was closed\. Try again, or use: facilitator stop --force$/;
+const RETRY = /\. Try again, or use: facilitator stop --force$/;
 
 test("a stop that times out reports the condition it established, closes nothing and never escalates", async () => {
   const cases: [string, CliStopOptions, RegExp][] = [
@@ -683,7 +683,7 @@ test("--force sends no SIGKILL when the process is no longer the one that was as
     assert.equal(run.code, 1, name);
     assert.deepEqual(sentTo(run.events), [[4242, TERM]], `${name}: a SIGKILL was sent`);
     assert.match(run.stderr,
-      /stop: pid 4242 is no longer the process that was asked to stop, or can no longer be read; it was not ended\. Nothing was closed/,
+      /stop: pid 4242 is no longer the process that was asked to stop, or can no longer be read; it was not ended$/m,
       `${name}: ${run.stderr}`);
     assert.equal(askedChrome(run.events), false, `${name}: a window was touched`);
   }
@@ -695,13 +695,13 @@ test("--force that cannot end the server says so and closes nothing", async () =
   assert.equal(stuck.ok, false);
   assert.equal(stuck.code, 1);
   assert.match(stuck.stderr,
-    /stop: the server on \d+ was still there 10s after it was ended outright\. Nothing was closed/, stuck.stderr);
+    /stop: the server on \d+ was still there 10s after it was ended outright$/m, stuck.stderr);
   assert.deepEqual(sentTo(stuck.events), [[4242, TERM], [4242, KILL]], "the SIGKILL was repeated");
   assert.equal(askedChrome(stuck.events), false);
 
   const denied = await stop({ ignoresTerm: true, killDenied: true }, ["stop", "--force"]);
   assert.equal(denied.ok, false);
-  assert.match(denied.stderr, /stop: not allowed to end pid 4242; nothing was changed\. Nothing was closed/, denied.stderr);
+  assert.match(denied.stderr, /stop: not allowed to end pid 4242; nothing was changed$/m, denied.stderr);
   assert.equal(askedChrome(denied.events), false);
 
   const termDenied = await stop({ termDenied: true }, ["stop", "--force"]);
@@ -1021,7 +1021,7 @@ test("a real stop of a server that ignores SIGTERM: left alone, then ended outri
     assert.equal(polite.ok, false, "a server that ignores SIGTERM was called stopped");
     assert.equal(polite.code, 1);
     assert.match(polite.stderr,
-      /stop: the server on \d+ had not let go 10s after SIGTERM and is still the same process; it was left alone\. Nothing was closed\. Try again, or use: facilitator stop --force/,
+      /stop: the server on \d+ had not let go 10s after SIGTERM and is still the same process; it was left alone\. Try again, or use: facilitator stop --force/,
       polite.stderr);
     assert.equal(running(pid), true, "the polite stop ended the server by itself");
     const answered = await fetch(`http://127.0.0.1:${live.port}/state`).then(() => true, () => false);

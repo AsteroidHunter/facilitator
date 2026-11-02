@@ -281,6 +281,7 @@ test("run opens the app and waits for the board it brings up; no Chrome, no serv
     assert.deepEqual(said.opened, [bundle]);
     assert.match(got.out, new RegExp(`Board up on http://127\\.0\\.0\\.1:${port}`));
     assert.match(got.out, /Facilitator is live!/);
+    assert.doesNotMatch(got.out, /facilitator app install/, "run through the app said to install it");
     assert.ok(alive(board.pid!));
     // a dry run says what it would open, and opens nothing
     const dry = await py(command("cli.cmd_run(['run', '--dry-run'])"));
@@ -295,14 +296,14 @@ test("run times out with its sentence when the app brings no board up", { skip: 
   assert.deepEqual(said.opened, [bundle]);
 });
 
-test("run ends at once when macOS will not open the app, and names no address", { skip: !DARWIN }, async () => {
+test("run ends at once when macOS will not open the app, says to install it again, and names no address", { skip: !DARWIN }, async () => {
   await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
   const started = Date.now();
   const got = await py(command("cli.APP_WAIT = 30.0\n"
     + "    cli.open_desktop_app = lambda bundle, dry, background=False: (print('could not open the Facilitator app (stand-in)'), False)[1]\n"
     + "    cli.cmd_run(['run'])"));
   const said = lastJson(got.out);
-  assert.equal(said.exit, 1, got.out + got.err);
+  assert.equal(said.exit, "Try installing it again: facilitator app install", got.out + got.err);
   assert.match(got.out, /^could not open the Facilitator app \(stand-in\)$/m);
   assert.ok(Date.now() - started < 15000, "run waited for the app's board");
   assert.doesNotMatch(got.out, /see its window|http:\/\/127/);
@@ -346,11 +347,12 @@ test("restart signals the app's guard, reports the new server, and never asks Ch
   const running = await appRunning();
   assert.equal(running.seen.running, true, JSON.stringify(running.seen));
   const before = (await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])).stdout.trim();
-  const got = await py(command("cli.cmd_restart(['restart'])"));
+  const got = await py(command("cli.cmd_restart(['restart'])", "print('reloaded_in_app=' + str(cli.reloaded_in_app))"));
   const said = lastJson(got.out);
   assert.equal(said.exit, 0, got.out + got.err);
   assert.match(got.out, /Board restarted\./);
   assert.doesNotMatch(got.out, /Reload the board/);   // the app's window loads the board again itself
+  assert.match(got.out, /^reloaded_in_app=True$/m, "the update's last lines would still ask for a reload");
   assert.equal(got.out.split("\n").filter((l: string) => /^Board restarted\./.test(l)).length, 1);
   assert.deepEqual(said.opened, []);
   assert.deepEqual(await marks(running.marker), ["usr1"]);

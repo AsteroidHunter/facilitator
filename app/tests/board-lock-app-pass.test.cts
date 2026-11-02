@@ -111,7 +111,7 @@ test("a pass made after the board started opens it, and a made-up cookie or a pa
   const madeUp = randomBytes(32).toString("base64url");
   const refused = await raw("GET", "/", { headers: { ...OPEN, ...cookie(madeUp) } });
   assert.equal(refused.status, 401);
-  assert.match(refused.text, /Open the board with facilitator run/);
+  assert.match(refused.text, /Open the board in the Facilitator app/);
   assert.equal(refused.headers["set-cookie"], undefined);
   await sleep(WINDOW * 1000 + 300);
   assert.equal((await raw("GET", "/state", { headers: { ...page(), ...cookie(madeUp) } })).status, 401);

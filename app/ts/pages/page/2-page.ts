@@ -1671,7 +1671,7 @@ let queueFatCaret = () => {};
 // a 401 is the board's lock refusing this window, as on the board (index.html
 // lockRefused). It is no reading, so it is thrown rather than drawn, and the
 // window goes to / once: the board answers an open of / with its own page
-// saying to open the board with facilitator run, and an open of /page with
+// saying to open the board in the Facilitator app, and an open of /page with
 // the bare refusal, so this page is not opened again. The mark kept for this
 // tab stops a refused window from going round, and the next good reading lets
 // it go

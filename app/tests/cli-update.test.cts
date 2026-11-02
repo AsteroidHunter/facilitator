@@ -10,7 +10,9 @@ const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const dirs: string[] = [];
-const RELOAD_LINE = "Reload the board in your browser and reopen the phone app.";
+const RELOAD_LINE = "Reload the board in the app (Command + R) and reopen the phone app.";
+// after a restart through the running app, whose window loads the board again by itself
+const RELOADED_LINE = "The board has reloaded in the app. Reopen the phone app.";
 
 after(async () => {
   for (const dir of dirs) await rm(dir, { recursive: true, force: true });
@@ -499,18 +501,23 @@ cli.ensure_env = fake_env
 RUNNING = [True]
 cli.board_running = lambda port: RUNNING[0]
 REFUSE = [None]
+THROUGH_APP = [False]   # whether the restart went through the running app, as restart_through_app marks it
 def fake_restart(args):
     calls.append(args)
     if REFUSE[0]:
         raise SystemExit(REFUSE[0])
+    if THROUGH_APP[0]:
+        cli.reloaded_in_app = True
     print("Board restarted.")
 cli.cmd_restart = fake_restart
 
-def scenario(pulled, running, refuse=None, stopped=False):
+def scenario(pulled, running, refuse=None, stopped=False, through_app=False):
     del calls[:]
     RUNNING[0] = running
     REFUSE[0] = refuse
     STOPPED[0] = stopped
+    THROUGH_APP[0] = through_app
+    cli.reloaded_in_app = False
     cli.env_stopped_board = False
     out, err = io.StringIO(), io.StringIO()
     exit_code = None
@@ -523,6 +530,7 @@ def scenario(pulled, running, refuse=None, stopped=False):
 
 results = {
     "pulled_running": scenario(True, True),
+    "pulled_app": scenario(True, True, through_app=True),
     "pulled_down": scenario(True, False),
     "current_running": scenario(False, True),
     "refused": scenario(True, True, "restart: port 1 is still held by something; nothing new was started"),
@@ -544,6 +552,12 @@ print(json.dumps(results))
   assert.equal(r.pulled_running.out.split("Board restarted.").length - 1, 1,
     "the restart was announced more than once: " + r.pulled_running.out);
   assert.match(r.pulled_running.out, /Old version: v0\.2\.1\nNew version: v0\.2\.1\n/);
+  assert.ok(r.pulled_running.out.includes(RELOAD_LINE), r.pulled_running.out);
+  assert.ok(!r.pulled_running.out.includes(RELOADED_LINE), r.pulled_running.out);
+
+  assert.deepEqual(r.pulled_app.calls, ["env", ["restart"]]);
+  assert.ok(r.pulled_app.out.includes(RELOADED_LINE + "\n"), "a restart through the app still asked for a reload: " + r.pulled_app.out);
+  assert.ok(!r.pulled_app.out.includes(RELOAD_LINE), r.pulled_app.out);
 
   assert.deepEqual(r.pulled_down.calls, ["env"]);
   assert.match(r.pulled_down.out, /The board is not running on port \d+, so it was not started\./);

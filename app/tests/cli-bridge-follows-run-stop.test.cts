@@ -22,7 +22,9 @@ const execFileAsync = promisify(execFile);
 const PASS = "correct-horse-7!";
 const ROOT = box.ROOT;
 
-const up: (port: number) => string[] = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!"];
+// run with no app installed: the board is up, and the line on how to see it
+const up: (port: number) => string[] = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!",
+  "To see the board on your Mac, install the Facilitator app: facilitator app install"];
 const ON_LINE: (why: string) => string = why => `The phone link is off (${why}). Run facilitator bridge on when that is fixed.`;
 const OFF_LINE: (why: string) => string = why => `The phone link could not be taken off (${why}). Run facilitator bridge off when that is fixed.`;
 const NOTE = "A phone bridge is active. Turn it off with: facilitator bridge off";
@@ -375,7 +377,7 @@ test("stop says nothing about a link that is already off", async () => {
   const { place, port } = await board("follow-stop-off", { status: { ...box.CONNECTED, BackendState: "Stopped" } });
   try {
     const started = await run(place, port);
-    assert.equal(started.said.length, 3, "run did not say the link is off");
+    assert.equal(started.said.length, up(port).length + 1, "run did not say the link is off");
     box.setTailscale(place, {});
     const before = mutations(place).length;
 

@@ -16,8 +16,8 @@ app/, which holds this file and the pages; data_folder.py says what is there.
 A board left unused for three days stops itself, the same way `facilitator
 stop` stops it, and leaves data/idle-stop.json for the next `facilitator run`
 or `facilitator status` to say so once (the idle stop, below the board clock).
-The three-day timer is a temporary fix for the Chrome-window version and will
-not be in the native Mac app.
+The three-day timer is only for a board the Facilitator app does not run:
+while the app runs the board, quitting the app is how it stops.
 
 One page, one state file. The human types into per-item boxes; messages queue
 FIFO; the agent (Claude, in the terminal session that launched this) drains the
@@ -30,9 +30,9 @@ Accept-Encoding takes gzip; pictures go as they are.
 On the board's own port every request carries the agent key (data/agent.key,
 sent as a bearer key; data/agent.curl carries it for curl -K) or the board
 window's cookie, except GET /unread; any other is answered by BoardLock alone,
-a page open of / or /m with a page saying to open the board with facilitator
-run and anything else with a 401. The phone's port and the agent door ask as
-they always did.
+a page open of / or /m with a page saying to open the board in the
+Facilitator app and anything else with a 401. The phone's port and the agent
+door ask as they always did.
 
 Endpoints:
   GET  /                    -> index.html, the card board
@@ -2753,8 +2753,8 @@ LOCKED_PAGE = """<!doctype html>
   code { font: 15px ui-monospace, Menlo, monospace; background: #e9e7e2; padding: 1px 6px; border-radius: 5px; }
 </style>
 </head><body>@AGAIN@<main>
-<h1>Open the board with facilitator run</h1>
-<p>On this Mac the board opens in the window <code>facilitator run</code> opens. Run <code>facilitator run</code> in Terminal and the board comes up there.</p>
+<h1>Open the board in the Facilitator app</h1>
+<p>On this Mac, the board only opens in the Facilitator app. Open the app, or run <code>facilitator run</code> on your terminal.</p>
 </main></body></html>
 """
 # a page open another site set off, such as the Spotify sign-in coming back,
@@ -6073,23 +6073,24 @@ def _board_clock() -> None:
 
 
 # ---- the idle stop ----------------------------------------------------------------
-# TEMPORARY. The three-day timer is a temporary fix for the Chrome-window
-# version and will not be in the native Mac app. Do not carry it into the
-# native Mac app (the feat/mac-app-electron branch): there, quitting the app
-# is how the board stops, and quitting stays the person's own choice.
+# The three-day timer is only for a board the Facilitator app does not run.
+# While the app runs the board, `facilitator stop` holds the stop (IDLE_HELD)
+# and the three days start again: there, quitting the app is how the board
+# stops, and quitting stays the person's own choice.
 #
-# Why it is here: the board runs in a Chrome window, and closing that window
-# while Chrome stays open leaves the board running with nobody knowing. So a
-# board with no activity at all for IDLE_STOP_AFTER stops itself, the same way
-# `facilitator stop` stops it: the board starts that command in a session of
-# its own with the from-board mark, which then asks Chrome nothing (a board
-# window still open would have kept the board in use), sends this server one
-# SIGTERM, waits for both ports to be free and, with a phone password set,
-# takes the phone link off. Before it starts the stop, the board writes
-# IDLE_STOP_MARK, and the next `facilitator run` or `facilitator status`
-# says "The board stopped itself after three days unused." once and takes it
-# away. Every start of the board takes away one still there, so a board
-# started again by restart or update never has it said late.
+# Why it is here: a board no app runs (one `facilitator run` started for the
+# phone and agents with no app installed, or one left running after the app
+# crashed) has no window on the Mac to show it is up, so it can run on with
+# nobody knowing. So a board with no activity at all for IDLE_STOP_AFTER stops
+# itself, the same way `facilitator stop` stops it: the board starts that
+# command in a session of its own with the from-board and idle marks, which
+# sends this server one SIGTERM, waits for both ports to be free and, with a
+# phone password set, takes the phone link off. Before it starts the stop,
+# the board writes IDLE_STOP_MARK, and the next `facilitator run` or
+# `facilitator status` says "The board stopped itself after three days
+# unused." once and takes it away. Every start of the board takes away one
+# still there, so a board started again by restart or update never has it
+# said late.
 #
 # Activity, any of which starts the three days again: a save that lands (a
 # message, a reply, an agent taking a card, any card change; _save), a page
@@ -12999,7 +13000,7 @@ def main() -> None:
         threading.Thread(target=_update_clock, name="update-check", daemon=True).start()
         _start_card_search()
         threading.Thread(target=_bin_clock, name="bin-clock", daemon=True).start()
-        # TEMPORARY, the Chrome-window version only (the idle stop): a start
+        # the idle stop, for a board the app does not run: a start
         # is a fresh three days, and the marker of an earlier idle stop goes,
         # since `facilitator run` has read it before it starts the board
         _last_active = time.time()

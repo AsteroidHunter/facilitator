@@ -1,6 +1,5 @@
-// The idle stop on a real board of its own. TEMPORARY: the three-day timer is
-// a temporary fix for the Chrome-window version and will not be in the native
-// Mac app; this file goes with it.
+// The idle stop on a real board of its own. The three-day timer is only for a
+// board the Facilitator app does not run.
 //
 // Every board here is a sandbox copy (board-sandbox.cjs) on ports the
 // operating system handed out, with its three days shortened to IDLE seconds
@@ -14,7 +13,7 @@
 //     facilitator stop does: the server goes, both ports are free, the phone
 //     link is taken off, Chrome is asked nothing, one idlestop line is
 //     written and the marker is left. The next run says "The board stopped
-//     itself after three days unused." before its two lines and takes the
+//     itself after three days unused." before its own lines and takes the
 //     marker away, and the run after it says nothing of it. A page reading the
 //     board keeps it up past IDLE; once the page goes, the board stops itself
 //     again, and status says so once
@@ -34,7 +33,9 @@ const execFileAsync = promisify(execFile);
 const IDLE = 5;   // seconds with no activity before a sandbox board stops itself
 const LINE = "The board stopped itself after three days unused.";
 const PASS = "correct-horse-7!";
-const up: (port: number) => string[] = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!"];
+// run with no app installed: the board is up, and the line on how to see it
+const up: (port: number) => string[] = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!",
+  "To see the board on your Mac, install the Facilitator app: facilitator app install"];
 const sleep: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 const places: IdleStopPlace[] = [];
 

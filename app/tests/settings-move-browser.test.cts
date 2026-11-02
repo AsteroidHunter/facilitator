@@ -151,7 +151,8 @@ before(async () => {
     ],
   } });
   fs.cpSync(path.join(box.ROOT, "assets"), path.join(place.app, "assets"), { recursive: true });
-  assert.deepEqual(await cli(["cli.cmd_run(['run'])"]), [`Board up on http://127.0.0.1:${base}`, "Facilitator is live!"]);
+  assert.deepEqual(await cli(["cli.cmd_run(['run'])"]), [`Board up on http://127.0.0.1:${base}`, "Facilitator is live!",
+    "To see the board on your Mac, install the Facilitator app: facilitator app install"]);
   profile = fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-settings-move-profile-"));
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true, userDataDir: profile,
     args: ["--no-first-run", "--disable-background-networking", "--no-sandbox"] });
