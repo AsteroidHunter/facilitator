@@ -7603,7 +7603,7 @@ async function closeCardNow(id: string, send: (id: string) => Promise<Response>)
   try {
     const r = await Promise.race([going, new Promise<null>(done => { late = setTimeout(done, FLAG_DEADLINE_MS, null); })]);
     if (!r) lost = "timeout";
-    else { status = r.status; body = await r.json().catch(() => null); }
+    else { status = r.status; body = await r.json().catch((): null => null); }
   } catch (err){
     lost = "network";
   }
