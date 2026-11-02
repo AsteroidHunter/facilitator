@@ -1,9 +1,10 @@
 {
   "extends": "../../tools/typescript/tsconfig.base.json",
   "compilerOptions": {
-    "strictNullChecks": true,
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
     "noImplicitAny": true,
-    "noImplicitThis": true,
     "lib": ["es2025"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
