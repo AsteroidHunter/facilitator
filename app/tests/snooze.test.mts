@@ -2,7 +2,7 @@
 // Everything here is an invented local fixture: an invented board, invented
 // cards and an invented clock. Nothing runs against the real board.
 //
-//   node --test author/tests/
+//   node --test tests/snooze.test.mts   (from app/)
 //
 // The assertions are about what is on screen, which list the card is in, which
 // requests the board received and what state the board ends in. Where a
