@@ -18,7 +18,9 @@
 //
 // each run prints one JSON line. every tracked .js, .mjs or .cjs file and inline
 // script that is neither an output nor vendored is listed as not yet converted;
-// with "coverage": "strict" in the manifest each one is a problem
+// with "coverage": "strict" in the manifest each one is a problem, but for the files
+// the manifest names as pending (a conversion waiting on a step that cannot run yet).
+// a pending file that is converted or gone is a problem too, so the list only shrinks
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -33,6 +35,7 @@ export type Manifest = {
   pages: { page: string; regions: string[] }[];
   vendored: string[];
   coverage?: "report" | "strict";
+  pending?: { why: string; files: string[] };
 };
 
 export type Result = {
@@ -41,6 +44,7 @@ export type Result = {
   outputs: number;
   regions: number;
   notConverted: string[];
+  pending: number;
 };
 
 // a page's inline script elements in document order (a <script> with no src): the
@@ -180,9 +184,16 @@ export function build(root: string, manifest: Manifest, { write, files }: { writ
       for (let i = 1; i <= count; i++) notConverted.push(`${rel}#${i}`);
     }
   }
-  if (manifest.coverage === "strict")
-    for (const rel of notConverted) problems.push(`${rel}: javascript with no typescript source`);
-  return { problems, written, outputs: manifest.outputs.length, regions, notConverted };
+  const pending = new Set(manifest.pending?.files ?? []);
+  if (manifest.coverage === "strict") {
+    for (const rel of notConverted)
+      if (!pending.has(rel)) problems.push(`${rel}: javascript with no typescript source`);
+    if (files)
+      for (const rel of pending)
+        if (!notConverted.includes(rel)) problems.push(`${rel}: is pending in the manifest, but it is converted or gone; take it off the list`);
+  }
+  return { problems, written, outputs: manifest.outputs.length, regions, notConverted,
+           pending: notConverted.filter(rel => pending.has(rel)).length };
 }
 
 // a file as git holds it at a commit
@@ -246,7 +257,8 @@ function main(argv: string[]): number {
   const result = build(ROOT, readManifest(), { write, files: tracked(ROOT) });
   console.log(JSON.stringify({ build: write ? "write" : "check", ok: result.problems.length === 0, outputs: result.outputs,
                                regions: result.regions, written: result.written, problems: result.problems,
-                               not_yet_converted: result.notConverted.length, not_yet_converted_files: result.notConverted }));
+                               not_yet_converted: result.notConverted.length, pending: result.pending,
+                               not_yet_converted_files: result.notConverted }));
   return result.problems.length ? 1 : 0;
 }
 

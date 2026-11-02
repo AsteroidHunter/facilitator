@@ -126,6 +126,27 @@ test("the coverage report lists tracked javascript and inline scripts with no so
   assert.equal(strict.problems.length, 4);
 });
 
+test("strict coverage lets a pending file wait and nothing else, and a pending file converted or gone comes off the list", () => {
+  put("ts/a.ts", "const a = 1;\n");
+  put("src/a.js", "const a = 1;\n");
+  put("src/b.js", "const b = 1;\n");
+  put("tests/t.test.cjs", "\n");
+  const files = ["ts/a.ts", "src/a.js", "src/b.js", "tests/t.test.cjs"];
+  const m = manifest({ outputs: [{ source: "ts/a.ts", output: "src/a.js" }], coverage: "strict",
+                       pending: { why: "its step cannot run yet", files: ["tests/t.test.cjs"] } });
+  const got = build(root, m, { write: false, files });
+  assert.deepEqual(got.problems, ["src/b.js: javascript with no typescript source"]);
+  assert.equal(got.pending, 1);
+  const stale = build(root, { ...m, pending: { why: "", files: ["tests/t.test.cjs", "src/a.js", "tests/gone.test.cjs"] } },
+                      { write: false, files });
+  assert.deepEqual(stale.problems.slice(1), [
+    "src/a.js: is pending in the manifest, but it is converted or gone; take it off the list",
+    "tests/gone.test.cjs: is pending in the manifest, but it is converted or gone; take it off the list",
+  ]);
+  const report = build(root, { ...m, coverage: "report" }, { write: false, files });
+  assert.deepEqual(report.problems, [], "the pending list is read only with strict coverage");
+});
+
 test("--compare erases a source and compares it with a file or a page's inline script as git holds it", () => {
   put("ts/a.ts", "const a: number = 1;\n");
   put("ts/1-a.ts", "window.a = 1 as number;");

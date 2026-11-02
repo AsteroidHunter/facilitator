@@ -384,5 +384,39 @@
     "desktop/shared/terminal/vendor/addon-fit.js",
     "desktop/shared/terminal/vendor/xterm.js"
   ],
-  "coverage": "report"
+  "coverage": "strict",
+  "pending": {
+    "why": "the app's driver tests and their helpers, step 10.2 of the conversion: each is converted with a run of its suite, and the suites wait on the test fixture",
+    "files": [
+      "desktop/electron/tests/clipboard.test.cjs",
+      "desktop/electron/tests/electron-only.test.cjs",
+      "desktop/electron/tests/errors-log.test.cjs",
+      "desktop/electron/tests/floor-fit.test.cjs",
+      "desktop/electron/tests/helpers/app.cjs",
+      "desktop/electron/tests/helpers/board_cli.cjs",
+      "desktop/electron/tests/helpers/cards.cjs",
+      "desktop/electron/tests/helpers/fixture.cjs",
+      "desktop/electron/tests/helpers/hooked.cjs",
+      "desktop/electron/tests/helpers/isolation.cjs",
+      "desktop/electron/tests/keys.test.cjs",
+      "desktop/electron/tests/lifecycle-front.test.cjs",
+      "desktop/electron/tests/lifecycle-l13.test.cjs",
+      "desktop/electron/tests/lifecycle.test.cjs",
+      "desktop/electron/tests/onscreen.test.cjs",
+      "desktop/electron/tests/ownership.test.cjs",
+      "desktop/electron/tests/phone.test.cjs",
+      "desktop/electron/tests/roundtrip.test.cjs",
+      "desktop/electron/tests/routing.test.cjs",
+      "desktop/electron/tests/smoke.test.cjs",
+      "desktop/electron/tests/startup.test.cjs",
+      "desktop/electron/tests/swap.test.cjs",
+      "desktop/electron/tests/terminal.test.cjs",
+      "desktop/electron/tests/today.test.cjs",
+      "desktop/electron/tests/tour.test.cjs",
+      "desktop/electron/tests/unsaved.test.cjs",
+      "desktop/electron/tests/uploads.test.cjs",
+      "desktop/electron/tests/visibility.test.cjs",
+      "desktop/electron/tests/zoom.test.cjs"
+    ]
+  }
 }
