@@ -349,6 +349,7 @@ class Stop(Idle):
         self.assertEqual(argv[1:], [str(S.HERE / "facilitator"), "stop"])
         self.assertEqual(kw["cwd"], str(S.CLONE))
         self.assertEqual(kw["env"].get("FACILITATOR_UPDATE_FROM_BOARD"), "1")
+        self.assertEqual(kw["env"].get(S.IDLE_STOP_VARIABLE), "1", "the stop was not marked idle")
         self.assertTrue(kw["start_new_session"], "the stop would end with the board it stops")
         for stream in ("stdin", "stdout", "stderr"):
             self.assertEqual(kw[stream], subprocess.DEVNULL)
@@ -378,6 +379,32 @@ class Stop(Idle):
         self.assertEqual(self.idle_lines()[-1], ("error", {"outcome": "failed", "code": 1}))
         S._idle_tick()
         self.assertEqual(len(self.started), 1, "the stop was tried again at once")
+
+    def test_a_stop_the_app_held_is_logged_as_held_and_starts_the_three_days_again(self):
+        self.proc.code = S.IDLE_HELD
+        S._last_active = time.time() - S.IDLE_STOP_AFTER - 1
+        S._idle_tick()
+        self.assertTrue(S.IDLE_STOP_MARK.exists())
+        self.proc.release.set()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and S._idle_stopping:
+            time.sleep(0.02)
+        self.assertFalse(S._idle_stopping, "the held stop was never noticed")
+        self.assertFalse(S.IDLE_STOP_MARK.exists(), "a held stop left its marker for the next run")
+        self.assertGreater(S._last_active, time.time() - 60, "the three days did not start again")
+        self.assertEqual(self.idle_lines()[-1], ("info", {"outcome": "held"}))
+        self.assertNotIn("error", [level for level, _ in self.idle_lines()])
+        S._idle_tick()
+        self.assertEqual(len(self.started), 1, "the stop was tried again at once")
+        # three days later it is tried again
+        S._last_active = time.time() - S.IDLE_STOP_AFTER - 1
+        S._idle_tick()
+        self.assertEqual(len(self.started), 2)
+
+    def test_the_held_status_is_the_one_the_command_exits_with(self):
+        source = (ROOT / "facilitator").read_text()
+        self.assertIn(f"IDLE_HELD = {S.IDLE_HELD}\n", source)
+        self.assertIn(f'IDLE_STOP_VARIABLE = "{S.IDLE_STOP_VARIABLE}"', source)
 
     def test_a_stop_that_cannot_start_is_written_down_and_the_three_days_start_again(self):
         def refused(argv, **kw):

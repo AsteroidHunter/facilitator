@@ -266,6 +266,13 @@ LOG_KEEP = 30   # dated bridge files kept, oldest deleted
 # (server.py, the idle stop), which then asks Chrome nothing (cmd_stop)
 FROM_BOARD_VARIABLE = "FACILITATOR_UPDATE_FROM_BOARD"
 FROM_BOARD = os.environ.get(FROM_BOARD_VARIABLE) == "1"
+# the idle mark: set beside the from-board mark on the stop the board starts
+# after three days unused. While the app runs, that stop stops nothing and
+# exits IDLE_HELD (server.py, the idle stop, reads the status and starts the
+# three days again); a board no app holds is stopped as before
+IDLE_STOP_VARIABLE = "FACILITATOR_IDLE_STOP"
+IDLE_STOP = os.environ.get(IDLE_STOP_VARIABLE) == "1"
+IDLE_HELD = 75
 TAILSCALE_STATUS_TIMEOUT = 30
 TAILSCALE_CHANGE_TIMEOUT = 120
 BRIDGE_HELP = """usage: facilitator bridge [on|off] [--dry-run]
@@ -557,7 +564,7 @@ def start_server():
     because the server writes its own dated file and that file is the only
     place its output belongs. The mark of an update the board started stays
     with that update and is not handed to the board it starts."""
-    env = {k: v for k, v in os.environ.items() if k != FROM_BOARD_VARIABLE}
+    env = {k: v for k, v in os.environ.items() if k not in (FROM_BOARD_VARIABLE, IDLE_STOP_VARIABLE)}
     return subprocess.Popen([server_python(), str(HERE / "server.py")],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=True, env=env)
@@ -2525,6 +2532,8 @@ def cmd_stop(args):
     # app's own terminal that would end the very shell, so it says how instead
     app = desktop_app()
     if app["running"]:
+        if IDLE_STOP and FROM_BOARD:
+            sys.exit(IDLE_HELD)
         if os.environ.get("TERM_PROGRAM") == "Facilitator":
             sys.exit("This is Facilitator's own terminal: quit Facilitator (Command + Q) to stop the board.")
         if "--dry-run" in args:

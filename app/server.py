@@ -6312,6 +6312,8 @@ def _board_clock() -> None:
 
 IDLE_STOP_AFTER = 3 * 86400.0   # seconds with no activity before the board stops itself
 IDLE_STOP_MARK = DATA / "idle-stop.json"
+IDLE_STOP_VARIABLE = "FACILITATOR_IDLE_STOP"   # the idle mark, beside the from-board mark
+IDLE_HELD = 75                  # the stop's exit status when the app held it (app/facilitator)
 IDLE_WAKE_GAP = 60.0            # a longer gap between the board clock's passes is the Mac asleep
 IDLE_WAKE_GRACE = 120.0         # after waking, the least time before the stop
 # when the last activity was; None until main starts the timer, so a copy of
@@ -6370,7 +6372,8 @@ def _idle_stop() -> None:
         proc = subprocess.Popen(
             [_update_python(), str(HERE / "facilitator"), "stop"], cwd=str(CLONE),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True, env={**os.environ, "FACILITATOR_UPDATE_FROM_BOARD": "1"})
+            start_new_session=True, env={**os.environ, "FACILITATOR_UPDATE_FROM_BOARD": "1",
+                                 IDLE_STOP_VARIABLE: "1"})
     except OSError as e:
         _error("idlestop", outcome="notstarted", reason=e.strerror or type(e).__name__)
         _idle_rearm()
@@ -6380,12 +6383,17 @@ def _idle_stop() -> None:
 
 def _idle_stop_ended(proc) -> None:
     """Wait for the stop this board started. One that reached this server
-    has set the stop before it ends; one that ends with the board still
-    running failed, is written down, and the three days start again."""
+    has set the stop before it ends; one that ends with IDLE_HELD was held by
+    the app; one that ends with the board still running failed. Either way it
+    is written down and the three days start again."""
     code = proc.wait()
     if _STOPPING.is_set():
         return
-    _error("idlestop", outcome="failed", code=code)
+    if code == IDLE_HELD:
+        # the app runs, so the stop stopped nothing; quitting is the person's
+        _info("idlestop", outcome="held")
+    else:
+        _error("idlestop", outcome="failed", code=code)
     _idle_rearm()
 
 
