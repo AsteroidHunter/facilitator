@@ -985,3 +985,74 @@ test("an update from a version before the check installs this version unchecked,
   assert.equal(await world.head(), signed);
   assert.match(third.stdout, /New version: v0\.2\.4\n/);
 });
+
+// The app's own rebuild after a pull. The app is a stand-in: a bundle folder
+// whose baked fingerprints are the world's, a source.mjs that prints the
+// fingerprints of desktop/electron/fp.txt, and an npm and a build.mjs that
+// only write down what they were asked, so nothing is built or opened.
+const APP_SOURCE_MJS = 'import fs from "node:fs";\nimport path from "node:path";\nimport { fileURLToPath } from "node:url";\n'
+  + 'const here = path.dirname(fileURLToPath(import.meta.url));\n'
+  + 'const text = fs.readFileSync(path.join(here, "..", "fp.txt"), "utf8").trim();\n'
+  + 'process.stdout.write(JSON.stringify({ source: text, packages: "p" }));\n';
+const APP_BUILD_MJS = 'import fs from "node:fs";\n'
+  + 'fs.appendFileSync(process.env.APP_TEST_LOG, "build " + process.argv[2] + "\\n");\n';
+const APP_NPM = '#!/bin/sh\necho "npm $*" >> "$APP_TEST_LOG"\nexit 0\n';
+
+async function appWorld() {
+  const world = await makeWorld();
+  world.appLog = path.join(world.base, "app-calls.txt");
+  world.env.APP_TEST_LOG = world.appLog;
+  await writeFile(path.join(world.bin, "npm"), APP_NPM);
+  await chmod(path.join(world.bin, "npm"), 0o755);
+  const bundle = path.join(world.base, "Applications", "Facilitator.app");
+  await mkdir(path.join(bundle, "Contents", "MacOS"), { recursive: true });
+  await mkdir(path.join(bundle, "Contents", "Resources"), { recursive: true });
+  await writeFile(path.join(bundle, "Contents", "Resources", "facilitator-app.json"),
+    JSON.stringify({ source: "one", packages: "p" }));
+  await writeFile(path.join(world.user, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+  await world.push({
+    "desktop/electron/scripts/source.mjs": APP_SOURCE_MJS,
+    "desktop/electron/scripts/build.mjs": APP_BUILD_MJS,
+    "desktop/electron/fp.txt": "one\n",
+  });
+  await mkdir(path.join(world.user, "desktop", "electron", "node_modules"), { recursive: true });
+  world.appCalls = async () => (existsSync(world.appLog) ? (await readFile(world.appLog, "utf8")).trim().split("\n") : []);
+  return world;
+}
+
+test("an update that changes only the app's code rebuilds the app, with no restart due and the board down", async () => {
+  const world = await appWorld();
+  const first = await world.update();
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  assert.deepEqual(await world.appCalls(), [], "nothing changed, so nothing was rebuilt");
+
+  await world.push({ "desktop/electron/fp.txt": "two\n" });
+  const second = await world.update();
+  assert.equal(second.code, 0, second.stdout + second.stderr);
+  assert.match(second.stdout, /The board's own code did not change, so it was not restarted\./);
+  assert.match(second.stdout, /app: Facilitator rebuilt; the next time it opens, it is the new copy\./);
+  const project = path.join(world.user, "desktop", "electron");
+  assert.deepEqual(await world.appCalls(), [
+    `npm --prefix ${project} run build:test`,
+    `npm --prefix ${project} run build:owner -- --checkout ${world.user}`,
+    "build stage",
+    "build switch",
+  ]);
+
+  // the new copy carries the fingerprints it was built from
+  await writeFile(path.join(world.base, "Applications", "Facilitator.app", "Contents", "Resources", "facilitator-app.json"),
+    JSON.stringify({ source: "two", packages: "p" }));
+  await world.push({ "app/updates/0001-mark.sh": STEP_SH("sh") });
+  const third = await world.update();
+  assert.equal(third.code, 0, third.stdout + third.stderr);
+  assert.equal((await world.appCalls()).length, 4, "an update with no app change rebuilt the app");
+});
+
+test("an update with no app installed does not look at the app", async () => {
+  const world = await appWorld();
+  await rm(path.join(world.user, "data", "desktop-app.json"));
+  await world.push({ "desktop/electron/fp.txt": "two\n" });
+  const result = await world.update();
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.deepEqual(await world.appCalls(), []);
+});

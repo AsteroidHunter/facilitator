@@ -254,6 +254,8 @@ interface CliUpdateWorld {
   port: number;
   cli: string;
   appCli: string;
+  appLog: string;
+  appCalls(): Promise<string[]>;
   push(files: Record<string, string>, message?: string, options?: { key?: CliUpdateKey | null }): Promise<string>;
   head(): Promise<string>;
   update(extraEnv?: Record<string, string>, ...args: string[]): Promise<CliUpdateResult>;

@@ -2317,6 +2317,9 @@ def run_through_app(cfg, app, dry):
 # set once a restart has sent the board's own tabs on (cmd_restart), so an
 # update's last lines do not ask for a reload that has already happened
 tabs_reloaded = False
+# set once restart has looked at the app's own code (bring_in_new_copy), so the
+# update, which looks after its own restart, does not look twice
+app_looked_at = False
 
 
 def cmd_restart(args):
@@ -2326,6 +2329,7 @@ def cmd_restart(args):
     board's own tabs and, at most, one new window. Unknown words are refused
     rather than ignored, so a flag meant for another command, such as stop's
     --force, cannot quietly pass as part of a restart."""
+    global app_looked_at
     extra = [a for a in args[1:] if a != "--dry-run"]
     if extra:
         sys.exit("restart takes --dry-run and nothing else; got " + " ".join(extra))
@@ -2340,6 +2344,7 @@ def cmd_restart(args):
     # is never asked, since it does not show the board
     app = desktop_app()
     if app["installed"]:
+        app_looked_at = True
         app = bring_in_new_copy(app, int(port), dry)
     if app["running"]:
         restart_through_app(app, int(port), dry)
@@ -5004,6 +5009,7 @@ def cmd_update_steps(args):
         needed = restart_needed(changed_files(from_commit) if pulled else [], ran)
         restarted = restart_board(pulled, stopped, needed=needed)
     finish_move(moved)
+    app_brought_in = bring_in_app_after_pull(pulled)
 
     new_version = board_version()
     green = style("38;2;0;114;0", "✦")
@@ -5018,8 +5024,27 @@ def cmd_update_steps(args):
             print("Reload the board in your browser and reopen the phone app.\n")
     else:
         print(f"{green} Already up to date ({new_version}).\n")
-    if not restarted:
+    if not restarted or not app_brought_in:
         sys.exit(1)
+
+
+def bring_in_app_after_pull(pulled):
+    """The update's step for the app: after a pull, with the app installed,
+    its code is looked at even when no restart was due or the board is down
+    (a restart looks at it itself, and then it has been looked at already).
+    False when the app could not be brought in, with the sentence that says
+    why on standard error; the pull and the board's own steps stand either way."""
+    if not pulled or app_looked_at:
+        return True
+    app = desktop_app()
+    if not app["installed"]:
+        return True
+    try:
+        bring_in_new_copy(app, board_port(), False)
+    except SystemExit as stop:
+        print(stop.code if isinstance(stop.code, str) else "", file=sys.stderr)
+        return False
+    return True
 
 
 # Chrome keeps "Use graphics acceleration when available" in the Local State
