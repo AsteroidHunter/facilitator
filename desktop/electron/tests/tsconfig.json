@@ -9,7 +9,8 @@
     "allowImportingTsExtensions": true,
     "types": ["node"],
     "strict": false,
-    "noImplicitAny": false,
+    "noImplicitAny": true,
+    "noImplicitThis": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-tests.tsbuildinfo"
   },
   "include": ["unit/*.cts", "../ts/*.ts", "../ts/pure/*.ts", "../ts/types/app.d.ts", "../ts/types/main.d.ts",
