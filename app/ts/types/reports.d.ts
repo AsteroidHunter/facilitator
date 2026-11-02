@@ -218,6 +218,33 @@ interface PhoneHistory {
 // function of its own arguments, so a move called by a name the caller holds takes that
 // move's arguments and answers what it answers
 type PhoneHistoryMoves = { [M in keyof PhoneHistory]: (...what: Parameters<PhoneHistory[M]>) => ReturnType<PhoneHistory[M]> };
+// the phone's input trail (card-report.js, inputTrail), on the phone page only, guarded the
+// same way: m.html says which fields are the reply box and how tall the keyboard stands
+interface InputTrailHooks {
+  reply?: (el: HTMLElement) => boolean;
+  keyboard?: () => number;
+}
+interface InputTrail {
+  setEnabled(on: boolean): void;
+  configure(hooks: InputTrailHooks): void;
+  closed(): void;
+  row(why: string): void;
+  frameKey(kind: string, mods?: string): void;
+}
+type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrail[M]>) => ReturnType<InputTrail[M]> | undefined };
+// one entry the trail holds, as it is made (time is set when it is added), then held;
+// the keyboard's readings after a close are watched by a TrailWatch
+interface TrailInput {
+  e: string; k?: string; to?: string; from?: string; m?: string; n?: number; ms?: number; s?: string; why?: string;
+  h?: [number, number][]; time?: number; until?: number;
+}
+type TrailEntry = TrailInput & { time: number };
+interface TrailWatch {
+  entry: TrailInput & { h: [number, number][] };
+  began: number;
+  timer: number | null;
+  read: (last?: boolean | Event) => void;
+}
 // one of the live line's moments in a line report (lineCount): when, which, how long it
 // took and whether the phone was online, and for a line lost, why
 interface LineStreamItem {

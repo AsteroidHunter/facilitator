@@ -10,6 +10,7 @@
 interface PhoneDrawerHost {
   magicView: (el: MagicBoxElement, hooks?: MagicHooks) => MagicViewMade;
   cardPictureShown: CardPictureView | null;
+  trailPhone: <K extends keyof InputTrail>(action: K, ...args: Parameters<InputTrail[K]>) => ReturnType<InputTrail[K]> | undefined;
   tickets: HTMLElement;
   drawerOpen: () => boolean;
   homeOpen: boolean;
@@ -21,6 +22,9 @@ interface PhoneDrawerHost {
   reachCards: () => void;
   menuOut: () => HTMLElement | null;
   fitList: (now?: boolean | undefined) => void;
+  appliedObstruction: boolean | undefined;
+  appliedTop: number | null;
+  appliedVvHeight: number | null;
   CARD_PICTURE_MS: 300;
   CARD_PICTURE_EASE: "cubic-bezier(0.25, 1, 0.5, 1)";
   cardPictureStill: (win: Window) => boolean;
@@ -53,6 +57,8 @@ interface PhoneDrawerHost {
   openDrawer: () => void;
   listSlack: () => number;
   runMenu: (panel: HTMLElement, v: number, release: boolean | undefined, speed?: number) => void;
+  editing: () => boolean | undefined;
+  applyShell: (obstructed: boolean | undefined, top: number, height: number, base: number) => void;
   pullGoing: () => boolean;
   phoneShortcutActions: ShortcutActions;
   menuShortcutActions: ShortcutActions;

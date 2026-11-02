@@ -2,10 +2,11 @@
 // reporter a page starts once, the word for what it is doing, what the watchdog
 // knows, and a page's own reports. global, types only
 
-declare var startReporter: (name: string, options?: { phoneHistory?: boolean }) => void;
+declare var startReporter: (name: string, options?: { phoneHistory?: boolean; inputTrail?: boolean }) => void;
 declare var noteDoing: (what: unknown) => void;
 declare var reportWho: () => { window: string; doing: string };
 declare var reportPulse: () => ReportPulse;
 declare var reportNotice: (report: object) => void;
 declare var reportProblem: ReportProblem;
 declare var phoneHistory: PhoneHistoryMoves | undefined;
+declare var inputTrail: InputTrailMoves | null | undefined;

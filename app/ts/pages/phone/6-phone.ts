@@ -149,6 +149,10 @@ if (typeof noteDoing !== "function") window.noteDoing = () => {};
 function tracePhone<K extends keyof PhoneHistory>(action: K, ...args: Parameters<PhoneHistory[K]>): ReturnType<PhoneHistory[K]> | undefined{
   try { return window.phoneHistory?.[action](...args); } catch (_) {}
 }
+// the input trail, on the same terms
+function trailPhone<K extends keyof InputTrail>(action: K, ...args: Parameters<InputTrail[K]>): ReturnType<InputTrail[K]> | undefined{
+  try { return window.inputTrail?.[action](...args); } catch (_) {}
+}
 // The shared engine passes its existing position, never another layout read.
 function phoneKeyboardTiming(phase: string, run: ResponseScrollRun, frame?: number, computed?: number, callback?: number){
   tracePhone("keyboardScroll", phase, run.find === phoneDrawerScrollCard ? "list" : "reply",
@@ -4740,6 +4744,22 @@ let obstructionUp: boolean | undefined = false, appliedObstruction: boolean | un
 let appliedTop: number | null = null, appliedHeight: number | null = null, appliedVvHeight: number | null = null;
 let liftUntil = 0, liftTimer: number | null = null, closeRetry: number | null = null, shoveClears = 0;
 let dockBackAt = Infinity, dockBackTimer: number | null = null, keyboardSeen = false;
+// in developer mode the phone also keeps its input trail (card-report.js
+// inputTrail): where each key went, focus, the keyboard's height after a close
+// and the bottom row, sent to the board's client log by itself. Only the phone
+// app's own page keeps one; the Mac's phone view lets its go here, so nothing
+// later turns it on. What it needs from here: the reply box is a card's typing
+// field, and the keyboard's height is how far the viewport stands short of the
+// full screen the readings have learned
+if (macHost) window.inputTrail = null;
+trailPhone("setEnabled", phoneDeveloperMode);
+trailPhone("configure", {
+  reply: el => !!el.closest?.(".compose") && (el.matches("textarea") || el.isContentEditable),
+  keyboard: () => {
+    const vv = window.visualViewport;
+    return Math.max(0, (baseline || window.innerHeight) - (vv ? vv.height : window.innerHeight));
+  },
+});
 
 // Enter evidence stays in the existing private incident recorder. This reads
 // the classifier's remembered baseline without teaching it a new one. Roles,
@@ -4954,6 +4974,7 @@ function correctionPass(retry: boolean){
   if (el) snapBack(el);
 }
 function keyboardClosed(){
+  trailPhone("closed");
   if (closeRetry) clearTimeout(closeRetry);
   shoveClears = 0;
   correctionPass(false);
@@ -5019,7 +5040,12 @@ function dockHeld(){
   return now < liftUntil && now < dockBackAt;
 }
 function syncDock(obstructed: boolean | undefined, lifting: boolean, inset: number){
-  const away = obstructed || lifting || (touchScreen.matches && (dockEarly || typingFocus()));
+  const typing = touchScreen.matches && typingFocus();
+  const away = obstructed || lifting || (touchScreen.matches && dockEarly) || typing;
+  // what holds the row out, for the input trail: the keyboard, the close's
+  // settle window, a finger on the typing row, a typing field focused
+  trailPhone("row", [obstructed && "keyboard", lifting && "settle", touchScreen.matches && dockEarly && "touch",
+    typing && "field"].filter(Boolean).join("+"));
   if (away !== dockAway){
     dockAway = away;
     dockEl.classList.toggle("away", away);
@@ -5926,6 +5952,7 @@ document.getElementById("homeversion")!.addEventListener("click", () => {
   developerTaps = 0;
   phoneDeveloperMode = !phoneDeveloperMode;
   tracePhone("setEnabled", phoneDeveloperMode);
+  trailPhone("setEnabled", phoneDeveloperMode);
   responseScrollTiming = phoneDeveloperMode ? phoneKeyboardTiming : null;
   try { localStorage.setItem(PHONE_DEVELOPER_KEY, phoneDeveloperMode ? "on" : "off"); } catch (_) {}
   document.body.classList.toggle("phone-developer-mode", phoneDeveloperMode);

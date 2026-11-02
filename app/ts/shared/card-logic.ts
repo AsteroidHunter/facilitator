@@ -9845,6 +9845,12 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
           preventDefault(){} });
       }
     }
+    // and the kind of each key typed in the page with the modifier keys held,
+    // never the key, for the phone's input trail (MagicBox.pageDoc, PAGE_TRAIL)
+    else if (hooks.tall && e.data.startsWith(run.word + " trail ")){
+      const [kind, mods] = e.data.slice(run.word.length + 7).split(" ");
+      if (hooks.trail) hooks.trail(kind, mods || "");
+    }
     else if ((hooks.sized || hooks.tall) && e.data.startsWith(run.word + " ")){
       const tall = Math.ceil(+e.data.slice(run.word.length + 1));
       // a height said while the box is expanded is for that width alone, which

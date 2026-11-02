@@ -218,7 +218,10 @@ test("a late schema refusal cannot send a fallback history after off then on", a
   respond!({ ok: false, status: 400 }); await f.run();
   assert.equal((await pending).status, "disabled");
   assert.equal(f.calls.length, 1, "schema fallback uploaded discarded history");
-  f.hidden(true); f.fire("pagehide"); assert.equal(f.beacons.length, 0);
+  // the input trail, on again with developer mode, sends its own beacon; no history goes with it
+  f.hidden(true); f.fire("pagehide");
+  const kinds = await Promise.all(f.beacons.map(async b => JSON.parse(await b.body.text()).reports.map((r: { kind: string }) => r.kind)));
+  assert.deepEqual(kinds.flat().filter(kind => kind !== "inputtrail"), []);
 });
 
 test("disabled triggers record nothing and old trace tokens and frame callbacks stay discarded", async () => {

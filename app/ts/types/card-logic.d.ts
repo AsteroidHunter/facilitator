@@ -400,6 +400,8 @@ interface MagicHooks {
   expand?: (back?: Element | null) => boolean;
   // whether the person is at the box now, for a widget's message to be passed on
   atBox?: () => boolean;
+  // the kind of each key typed in a box page and the modifier keys held, for the phone's input trail
+  trail?: (kind: string, mods: string) => void;
 }
 // a magic box's view (magicView): its parts, what it shows, and its moves
 interface MagicView {

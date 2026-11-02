@@ -5,6 +5,7 @@
 // project knows it by (drawer-check.d.ts). pages only, global, types only
 declare var magicView: PhoneDrawerHost["magicView"];
 declare let cardPictureShown: PhoneDrawerHost["cardPictureShown"];
+declare var trailPhone: PhoneDrawerHost["trailPhone"];
 declare const tickets: PhoneDrawerHost["tickets"];
 declare var drawerOpen: PhoneDrawerHost["drawerOpen"];
 declare let homeOpen: PhoneDrawerHost["homeOpen"];
@@ -16,6 +17,9 @@ declare var nearbyCards: PhoneDrawerHost["nearbyCards"];
 declare var reachCards: PhoneDrawerHost["reachCards"];
 declare var menuOut: PhoneDrawerHost["menuOut"];
 declare var fitList: PhoneDrawerHost["fitList"];
+declare let appliedObstruction: PhoneDrawerHost["appliedObstruction"];
+declare let appliedTop: PhoneDrawerHost["appliedTop"];
+declare let appliedVvHeight: PhoneDrawerHost["appliedVvHeight"];
 declare const CARD_PICTURE_MS: PhoneDrawerHost["CARD_PICTURE_MS"];
 declare const CARD_PICTURE_EASE: PhoneDrawerHost["CARD_PICTURE_EASE"];
 declare const cardPictureStill: PhoneDrawerHost["cardPictureStill"];
@@ -48,6 +52,8 @@ declare var deselect: PhoneDrawerHost["deselect"];
 declare var openDrawer: PhoneDrawerHost["openDrawer"];
 declare let listSlack: PhoneDrawerHost["listSlack"];
 declare var runMenu: PhoneDrawerHost["runMenu"];
+declare var editing: PhoneDrawerHost["editing"];
+declare var applyShell: PhoneDrawerHost["applyShell"];
 declare var pullGoing: PhoneDrawerHost["pullGoing"];
 declare const phoneShortcutActions: PhoneDrawerHost["phoneShortcutActions"];
 declare const menuShortcutActions: PhoneDrawerHost["menuShortcutActions"];

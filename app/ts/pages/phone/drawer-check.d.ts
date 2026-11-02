@@ -7,6 +7,7 @@ declare const PB: PhoneMagicBox;
 type PhoneDrawerReal = {
   magicView: typeof magicView;
   cardPictureShown: typeof cardPictureShown;
+  trailPhone: typeof trailPhone;
   tickets: typeof tickets;
   drawerOpen: typeof drawerOpen;
   homeOpen: typeof homeOpen;
@@ -18,6 +19,9 @@ type PhoneDrawerReal = {
   reachCards: typeof reachCards;
   menuOut: typeof menuOut;
   fitList: typeof fitList;
+  appliedObstruction: typeof appliedObstruction;
+  appliedTop: typeof appliedTop;
+  appliedVvHeight: typeof appliedVvHeight;
   CARD_PICTURE_MS: typeof CARD_PICTURE_MS;
   CARD_PICTURE_EASE: typeof CARD_PICTURE_EASE;
   cardPictureStill: typeof cardPictureStill;
@@ -50,6 +54,8 @@ type PhoneDrawerReal = {
   openDrawer: typeof openDrawer;
   listSlack: typeof listSlack;
   runMenu: typeof runMenu;
+  editing: typeof editing;
+  applyShell: typeof applyShell;
   pullGoing: typeof pullGoing;
   phoneShortcutActions: typeof phoneShortcutActions;
   menuShortcutActions: typeof menuShortcutActions;
