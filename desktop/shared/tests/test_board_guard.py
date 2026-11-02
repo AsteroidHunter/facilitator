@@ -1017,6 +1017,9 @@ class BoardGuardCases(Case):
             text = (Path(info["board"]) / name).read_text()
             for word in words:
                 self.assertNotIn(word, text, f"{name} names {word}")
+        # and the server's Open in browser holds the real open of an address nowhere:
+        # it would open the person's default browser
+        self.assertNotIn("/usr/bin/open", (Path(info["board"]) / "app" / "server.py").read_text())
         server = fixtures.start_server(info)
         self.popens.append(server)
         origin = f"http://127.0.0.1:{info['port']}"

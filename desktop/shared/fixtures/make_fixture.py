@@ -81,15 +81,15 @@ TOKEN_DAYS = 30
 
 TS_ANCHOR = 'TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"'
 TS_PATCH = 'TAILSCALE_APP = os.environ.get("FACILITATOR_FAKE_TAILSCALE_APP", "/nonexistent/tailscale")'
-# no fixture ever opens or asks Chrome. the board's Open in browser (the link menu,
-# the magic box's open-the-site square) writes its address to the run's open log
+# no fixture ever opens a browser or asks Chrome. the board's Open in browser (the link
+# menu, the magic box's open-the-site square) writes its address to the run's open log
 # instead, as the apps' own open outside does, and fails when there is no such log;
 # and a fixture is not made when the command or the server names osascript, or the
-# command names Chrome, since nothing here patches those away
+# command names Chrome, since nothing here patches those away, or when the server is
+# left holding the real /usr/bin/open after the patch
 NEVER_NAMED = {"app/server.py": ("osascript",), "app/facilitator": ("osascript", "Google Chrome")}
-OPEN_ANCHOR = '["/usr/bin/open", "-na", "Google Chrome", "--args",'
-OPEN_PATCH = ('["/bin/sh", "-c", \'printf "%s\\\\n" "$3" >> "$FACILITATOR_APP_OPEN_LOG"\', '
-              '"open-in-browser", "--args",')
+OPEN_ANCHOR = '["/usr/bin/open", text]'
+OPEN_PATCH = '["/bin/sh", "-c", \'printf "%s\\\\n" "$1" >> "$FACILITATOR_APP_OPEN_LOG"\', "open-in-browser", text]'
 # nor opens the Facilitator app: the command's opening of it is written to the run's
 # open log as well
 DESKTOP_ANCHOR = 'command = ["open", "-g", "-a", str(bundle)] if background else ["open", "-a", str(bundle)]'
@@ -302,7 +302,11 @@ def _fill(root, port, venv, lock=True):
                                "the fixture cannot be made safely")
     server = board / "app" / "server.py"
     text = patch_once(server.read_text(), TS_ANCHOR, TS_PATCH, "app/server.py")
-    server.write_text(patch_once(text, OPEN_ANCHOR, OPEN_PATCH, "app/server.py"))
+    text = patch_once(text, OPEN_ANCHOR, OPEN_PATCH, "app/server.py")
+    if "/usr/bin/open" in text:
+        raise FixtureError("app/server.py still names /usr/bin/open after the patch, which nothing here "
+                           "stands in for; the fixture cannot be made safely")
+    server.write_text(text)
     cli = board / "app" / "facilitator"
     text = patch_once(cli.read_text(), TS_ANCHOR, TS_PATCH, "app/facilitator")
     cli.write_text(patch_once(text, DESKTOP_ANCHOR, DESKTOP_PATCH, "app/facilitator"))

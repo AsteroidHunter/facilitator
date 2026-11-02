@@ -28,11 +28,12 @@ q = Query()
 ${checks}
 `, root], { encoding: 'utf8' });
 }
-test('explicit Mac opening requests one normal Chrome window without app flags or a shell', () => {
+test('explicit Mac opening hands the address alone to the default browser, naming no application, flag or shell', () => {
   routeTest(`
 url = 'https://example.com/a?q=$(touch%20x)&title=hello#part'
 assert _post_open_in_browser(q, url) == (200, {'ok': True})
-assert calls == [(['/usr/bin/open', '-na', 'Google Chrome', '--args', '--new-window', url], {'capture_output': True, 'timeout': 10})]
+assert calls == [(['/usr/bin/open', url], {'capture_output': True, 'timeout': 10})]
+assert 'Chrome' not in ast.get_source_segment(source, route)
 `);
 });
 test('only same-origin local requests can launch; invalid and executable URLs cannot launch', () => {
@@ -53,11 +54,12 @@ assert _post_open_in_browser(q, 'https://example.com')[0] == 501
 assert calls == []
 sys.platform = 'darwin'
 subprocess.run = lambda *a, **k: types.SimpleNamespace(returncode=1)
-assert _post_open_in_browser(q, 'https://example.com')[0] == 502
+# the words are the page's own fallback for a failed opening
+assert _post_open_in_browser(q, 'https://example.com') == (502, {'error': 'Could not open the browser. Try Copy link.'})
 for error in [OSError(), TimeoutExpired()]:
     def fail(*a, **k): raise error
     subprocess.run = fail
-    assert _post_open_in_browser(q, 'https://example.com')[0] == 502
+    assert _post_open_in_browser(q, 'https://example.com') == (502, {'error': 'Could not open the browser. Try Copy link.'})
 `);
 });
 test('the opener is a capped POST route and the phone bridge refuses it', () => {

@@ -11456,14 +11456,14 @@ def _post_open_in_browser(q: Query, text: str):
     if sys.platform != "darwin":
         return 501, {"error": "Open in browser needs macOS. Try Copy link."}
     try:
-        # A fresh Chrome invocation forwards --new-window to the running
-        # browser. No --app flag: this requests a normal window outside the app.
-        result = subprocess.run(["/usr/bin/open", "-na", "Google Chrome", "--args",
-                                 "--new-window", text], capture_output=True, timeout=10)
+        # The address alone, which macOS opens in the person's default browser.
+        # The address is checked above to be an http or https one, so it cannot
+        # read as an option, and no application is named here.
+        result = subprocess.run(["/usr/bin/open", text], capture_output=True, timeout=10)
         if result.returncode:
-            return 502, {"error": "Could not open Chrome. Try Copy link."}
+            return 502, {"error": "Could not open the browser. Try Copy link."}
     except (OSError, subprocess.TimeoutExpired):
-        return 502, {"error": "Could not open Chrome. Try Copy link."}
+        return 502, {"error": "Could not open the browser. Try Copy link."}
     return 200, {"ok": True}
 
 
