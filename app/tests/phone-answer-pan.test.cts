@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 // A swipe on the answer that a busy page swallowed. On the phone a touch, mouse
 // or pointer listener that may cancel (one that is not passive) makes WebKit
@@ -14,7 +14,7 @@ const vm = require("node:vm");
 // Their blocks are cut out of m.html by their own first lines and run here
 // against a stand-in document: no browser and no layout.
 const HTML = readFileSync(path.join(__dirname, "..", "m.html"), "utf8");
-function block(first, next) {
+function block(first: string, next: string) {
   const start = HTML.indexOf(first), end = HTML.indexOf(next, start);
   assert.ok(start >= 0 && end > start && HTML.indexOf(first, start + 1) < 0, "the block moved: " + first);
   return HTML.slice(start, end);
@@ -25,33 +25,33 @@ const RECORDER = block("// Keep only the start, first intended move, and end of 
 const SWIPE = block("{\n  const EDGE = 28, START = 10, COMMIT = 0.22",
   "\n// the card whose response control+s may scroll");
 
-function classList() {
-  const set = new Set();
+function classList(): PhoneAnswerPanClassList {
+  const set = new Set<string>();
   return { set, add: (...c) => c.forEach(x => set.add(x)), remove: (...c) => c.forEach(x => set.delete(x)),
     contains: c => set.has(c), toggle: (c, on) => (on ? set.add(c) : set.delete(c)) };
 }
-function box(id) {
-  const props = {};
+function box(id: string): PhoneAnswerPanBox {
+  const props: Record<string, string> = {};
   return { id, classList: classList(), style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: k => { delete props[k]; } }, props };
 }
-function world() {
-  const listeners = [], calls = [], timers = [];
-  const on = where => (type, fn, options) => listeners.push({ where, type, fn, options });
+function world(): PhoneAnswerPanWorld {
+  const listeners: PhoneAnswerPanListener[] = [], calls: unknown[][] = [], timers: Array<() => void> = [];
+  const on: (where: string) => PhoneAnswerPanAdd = where => (type, fn, options) => listeners.push({ where, type, fn, options });
   const body = { classList: classList() };
-  const boxes = { m1: box("m1"), m2: box("m2") };
+  const boxes: Record<string, PhoneAnswerPanBox> = { m1: box("m1"), m2: box("m2") };
   const cards = { addEventListener: on("#cards"), clientWidth: 360 };
-  const panel = side => ({ dataset: { side } });
+  const panel: (side: string) => PhoneAnswerPanPanel = side => ({ dataset: { side } });
   const tickets = panel("left"), settings = panel("right");
   // This gesture fixture has no ticket panes, just like its document query below.
   tickets.querySelectorAll = () => [];
   tickets.addEventListener = () => {};   // the pick's end-of-slide listener; no slide runs here
-  const document = {
+  const document: PhoneAnswerPanDocument = {
     addEventListener: on("document"), body, activeElement: body,
     getElementById: id => id === "cards" ? cards : id === "pane" ? { classList: classList() } : null,
     querySelectorAll: selector => selector === ".box.cardswipe"
       ? Object.values(boxes).filter(b => b.classList.contains("cardswipe")) : [],
   };
-  const els = { m1: { box: boxes.m1 }, m2: { box: boxes.m2 } };
+  const els: Record<string, { box: PhoneAnswerPanBox }> = { m1: { box: boxes.m1 }, m2: { box: boxes.m2 } };
   const context = vm.createContext({
     phoneDeveloperMode: true, document, tickets, settings, innerWidth: 390, selectedId: "m1", hist: null,
     els,
@@ -82,17 +82,17 @@ function world() {
     // layout here there is no ResizeObserver, no list to fit and no slide to land
     window: {}, fitList() {}, listLandings: [],
     stopList() {},   // a pull takes the list from its own run; none is running here
-  });
+  } satisfies PhoneAnswerPanSandbox);
   for (const source of [DRAWER, RECORDER, SWIPE]) vm.runInContext(source, context);
   // a touch the way the page sees one: cancelable, and it says so if anyone
   // tries to cancel it
-  const touch = (x, y) => {
+  const touch = (x: number, y: number) => {
     const e = { touches: [{ clientX: x, clientY: y }], target: { closest: () => null }, cancelable: true,
       timeStamp: 0, prevented: 0, preventDefault() { e.prevented++; } };
     return e;
   };
-  const events = [];
-  const fire = (type, e) => {
+  const events: PhoneAnswerPanTouch[] = [];
+  const fire = (type: string, e: PhoneAnswerPanTouch) => {
     events.push(e);
     for (const l of listeners) if (l.type === type && (l.where === "document" || l.where === "#cards")) l.fn(e);
   };
@@ -100,7 +100,7 @@ function world() {
     down: (x, y) => fire("touchstart", touch(x, y)),
     move: (x, y) => fire("touchmove", touch(x, y)),
     up: () => fire("touchend", { touches: [], target: { closest: () => null } }),
-    flush() { while (timers.length) timers.shift()(); },
+    flush() { while (timers.length) timers.shift()!(); },
     prevented: () => events.reduce((n, e) => n + (e.prevented || 0), 0) };
 }
 
@@ -190,7 +190,7 @@ test("an upright drag over the card is left to the answer's own scroll", () => {
 const LOGIC = readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8");
 const SHEETS = readFileSync(path.join(__dirname, "..", "card-tokens.css"), "utf8") +
   [...HTML.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
-function scrollsUpright(body) {
+function scrollsUpright(body: string) {
   let y = null;
   for (const part of body.split(";")) {
     const [prop, ...rest] = part.split(":"), value = rest.join(":").trim().split(/\s+/);
@@ -206,7 +206,7 @@ test("nothing in the answered panel over the answer scrolls up and down on its o
   const names = ["answered", "answwrap", ...[...markup.matchAll(/class="([^"]+)"/g)].flatMap(m => m[1].split(/\s+/))];
   assert.ok(names.includes("answclip") && names.includes("answstack"));
   const css = SHEETS.replace(/\/\*[\s\S]*?\*\//g, "");
-  const riding = [], sent = [];
+  const riding: string[] = [], sent: string[] = [];
   for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!scrollsUpright(body)) continue;
     for (const part of selector.split(",").map(s => s.trim())) {

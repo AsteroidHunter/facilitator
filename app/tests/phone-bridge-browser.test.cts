@@ -10,17 +10,17 @@
 // same server still draws and sends. What only a phone can show, the tunnel,
 // the lock screen and a paired keyboard, is not here. Screenshots land under
 // /tmp/m552-bridge-shots.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { REST } = require("./phone-rest-geometry.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { REST }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -29,14 +29,14 @@ const SHOTS = "/tmp/m552-bridge-shots";
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const DESKTOP = { width: 1280, height: 800, deviceScaleFactor: 1 };
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PhoneBridgeBrowserServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -45,17 +45,17 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function boardState() {
+async function boardState(): Promise<PhoneBridgeBrowserState> {
   return (await fetch(origin + "/state")).json();
 }
 
-async function pendingOn(id) {
-  return (await boardState()).boxes.find(box => box.id === id).pendingTexts;
+async function pendingOn(id: string) {
+  return (await boardState()).boxes.find(box => box.id === id)!.pendingTexts;
 }
 
 function settle(ms = 250) {
@@ -68,9 +68,9 @@ function settle(ms = 250) {
 // lose the answer on the way back). Every request and every answer is written
 // down for the assertions. The service worker is bypassed so the page's own
 // requests are the ones intercepted
-async function openPhone(route, viewport = PHONE, seedOps = null, initialRule = null) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openPhone(route: string, viewport: import("puppeteer-core").Viewport = PHONE, seedOps: PhoneBridgeBrowserOp[] | null = null, initialRule: PhoneBridgeBrowserRule | null = null) {
+  const page = await browser.newPage() as PhoneBridgeBrowserPage;
+  const problems: string[] = [];
   // a store of operations left from before, written before the page's own
   // scripts run, the way a reload finds them
   // the script also runs on the blank document a fresh tab starts on, where
@@ -117,7 +117,7 @@ async function openPhone(route, viewport = PHONE, seedOps = null, initialRule = 
   });
   page.on("response", async response => {
     const url = new URL(response.url());
-    const entry = { path: url.pathname, search: url.search, status: response.status(), at: Date.now() };
+    const entry: PhoneBridgeBrowserAnswer = { path: url.pathname, search: url.search, status: response.status(), at: Date.now() };
     if (/json/.test(response.headers()["content-type"] || "")) {
       try { entry.body = await response.json(); } catch (error) {}
     }
@@ -129,30 +129,30 @@ async function openPhone(route, viewport = PHONE, seedOps = null, initialRule = 
   return { page, problems };
 }
 
-function rows(page) {
+function rows(page: PhoneBridgeBrowserPage) {
   return page.evaluate(() => ({
-    field: document.querySelector("article.box.sel textarea").value,
-    delivered: [...document.querySelectorAll("article.box.sel .sentwrap .answmsg:not([data-op])")].map(r => ({
-      text: r.dataset.text, badge: r.querySelector(".answmark")?.dataset.kind || "" })),
-    local: [...document.querySelectorAll("article.box.sel .sentwrap .answmsg[data-op]")].map(r => ({
-      text: r.dataset.text, op: r.dataset.op, badge: r.querySelector(".answmark")?.dataset.kind || "",
+    field: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
+    delivered: [...document.querySelectorAll<HTMLElement>("article.box.sel .sentwrap .answmsg:not([data-op])")].map(r => ({
+      text: r.dataset.text, badge: r.querySelector<HTMLElement>(".answmark")?.dataset.kind || "" })),
+    local: [...document.querySelectorAll<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op]")].map(r => ({
+      text: r.dataset.text, op: r.dataset.op, badge: r.querySelector<HTMLElement>(".answmark")?.dataset.kind || "",
       pending: r.classList.contains("pending"), failed: r.classList.contains("failed") })),
     stored: JSON.parse(localStorage.getItem("pendops") || "[]"),
   }));
 }
 
 // the turning ring in a sent row: the phone is trying again on its own
-function ringShown(page, timeout = 5000) {
+function ringShown(page: PhoneBridgeBrowserPage, timeout = 5000) {
   return page.waitForFunction(() =>
     !!document.querySelector("article.box.sel .sentwrap .answmsg[data-op] .answmark .tsqring"), { timeout });
 }
-function markShown(page, timeout = 6000) {
+function markShown(page: PhoneBridgeBrowserPage, timeout = 6000) {
   return page.waitForFunction(() =>
     !!document.querySelector("article.box.sel .sentwrap .answmsg[data-op] .answmark[data-kind=fail]"), { timeout });
 }
 // the words of a sent panel and nothing else: a failure sentence would show here
-function panelWords(page) {
-  return page.evaluate(() => document.querySelector("article.box.sel .sentwrap").innerText.replace(/\s+/g, " ").trim());
+function panelWords(page: PhoneBridgeBrowserPage) {
+  return page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap")!.innerText.replace(/\s+/g, " ").trim());
 }
 
 before(async () => {
@@ -227,13 +227,13 @@ test("the plus shows the card being made, and every press while it is on its way
     page.rule = r => r.path === "/create" ? { act: "hold", ms: 700 } : null;
     await page.evaluate(() => openDrawer());
     // three presses at once: two taps on the plus and the keyboard's own new-card key
-    await page.evaluate(() => { const plus = document.getElementById("tikadd"); plus.click(); plus.click(); });
+    await page.evaluate(() => { const plus = document.getElementById("tikadd")!; plus.click(); plus.click(); });
     await page.keyboard.down("Meta");
     await page.keyboard.press("t");
     await page.keyboard.up("Meta");
     const pending = await page.evaluate(() => ({
-      pending: document.getElementById("tikadd").classList.contains("pending"),
-      busy: document.getElementById("tikadd").getAttribute("aria-busy"),
+      pending: document.getElementById("tikadd")!.classList.contains("pending"),
+      busy: document.getElementById("tikadd")!.getAttribute("aria-busy"),
       stored: JSON.parse(localStorage.getItem("pendops") || "[]").length,
     }));
     assert.equal(pending.pending, true, "the plus does not show the card being made");
@@ -241,17 +241,17 @@ test("the plus shows the card being made, and every press while it is on its way
     assert.equal(pending.stored, 1, "a second press minted a second card");
     await page.screenshot({ path: path.join(SHOTS, "create-pending.png") });
 
-    await page.waitForFunction(() => document.querySelector("article.box.sel .title")?.isContentEditable, { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelector<HTMLElement>("article.box.sel .title")?.isContentEditable, { timeout: 5000 });
     const creates = page.seen.filter(r => r.path === "/create");
     assert.equal(creates.length, 1, `three presses made ${creates.length} requests`);
     const firstOp = new URLSearchParams(creates[0].search).get("op");
     assert.ok(firstOp && firstOp.length >= 8, "the create carried no operation id");
     assert.equal((await boardState()).boxes.length, before + 1, "three presses made more than one card");
     const landed = await page.evaluate(() => ({
-      pending: document.getElementById("tikadd").classList.contains("pending"),
+      pending: document.getElementById("tikadd")!.classList.contains("pending"),
       stored: JSON.parse(localStorage.getItem("pendops") || "[]").length,
-      drawerOpen: document.getElementById("tickets").classList.contains("open"),
-      title: document.querySelector("article.box.sel .title").textContent,
+      drawerOpen: document.getElementById("tickets")!.classList.contains("open"),
+      title: document.querySelector("article.box.sel .title")!.textContent,
     }));
     assert.equal(landed.pending, false, "the plus still breathes after the card landed");
     assert.equal(landed.stored, 0, "the landed card is still in the phone's store");
@@ -264,7 +264,7 @@ test("the plus shows the card being made, and every press while it is on its way
     // the card is there: the next press is a deliberate second card
     page.rule = () => null;
     await page.evaluate(() => openDrawer());
-    await page.evaluate(() => document.getElementById("tikadd").click());
+    await page.evaluate(() => document.getElementById("tikadd")!.click());
     await page.waitForFunction(count => lastState.boxes.length >= count, { timeout: 5000 }, before + 2);
     const again = page.seen.filter(r => r.path === "/create");
     assert.equal(again.length, 2);
@@ -293,7 +293,7 @@ test("a send shows faded at once, with no word, and lands once however many time
     assert.equal(now.local[0].pending, true);
     assert.equal(now.stored.length, 1);
     const onWay = await page.evaluate(() => {
-      const panel = document.querySelector("article.box.sel .sentwrap .answered");
+      const panel = document.querySelector<HTMLElement>("article.box.sel .sentwrap .answered")!;
       return { faded: panel.classList.contains("undelivered"), tag: panel.dataset.tag || "" };
     });
     assert.deepEqual(onWay, { faded: true, tag: "" }, "a send the board has not saved is not faded, or carries a mark");
@@ -308,7 +308,7 @@ test("a send shows faded at once, with no word, and lands once however many time
     assert.deepEqual(landed.delivered, [{ text: "Sent from the phone", badge: "" }]);
     assert.equal(landed.stored.length, 0);
     const saved = await page.evaluate(() => {
-      const panel = document.querySelector("article.box.sel .sentwrap .answered");
+      const panel = document.querySelector<HTMLElement>("article.box.sel .sentwrap .answered")!;
       return { faded: panel.classList.contains("undelivered"), tag: panel.dataset.tag || "" };
     });
     assert.deepEqual(saved, { faded: false, tag: "Delivered" }, "a send the board saved is not at full ink with Delivered");
@@ -341,7 +341,7 @@ test("a reply lost on the way is retried under the same id, and the message land
     const retrying = await rows(page);
     assert.equal(retrying.local[0].badge, "ring");
     const ringLook = await page.evaluate(() => {
-      const s = getComputedStyle(document.querySelector("article.box.sel .answmsg[data-op] .answmark .tsqring"));
+      const s = getComputedStyle(document.querySelector("article.box.sel .answmsg[data-op] .answmark .tsqring")!);
       return { opacity: s.opacity, position: s.position, animation: s.animationName, size: [s.width, s.height] };
     });
     const ringSize = ringLook.size.map(parseFloat);
@@ -403,7 +403,7 @@ test("with the board unreachable the words stay on the card, survive a reload, a
       !document.querySelector("article.box.sel .sentwrap .answmsg[data-op]"), { timeout: 10000 });
     assert.deepEqual(await pendingOn("0"), ["Kept through a reload"]);
     assert.equal((await rows(page)).stored.length, 0);
-    const sent = page.seen.filter(r => r.path === "/send" && r.at > (page.seen.find(r => r.path === "/m/state") || {}).at);
+    const sent = page.seen.filter(r => r.path === "/send" && r.at > (page.seen.find(r => r.path === "/m/state") || {}).at!);
     assert.ok(sent.every(r => new URLSearchParams(r.search).get("op") === op), "a retry after the reload used another id");
     assert.deepEqual(problems, []);
   } finally {
@@ -453,8 +453,8 @@ test("readings never overlap, name the revision, cost little unchanged, and a bo
     page.rule = r => r.path === "/m/state" ? { act: "hold", ms: 1500 } : null;
     const started = Date.now();
     let inFlight = 0, most = 0;
-    const onRequest = request => { if (new URL(request.url()).pathname === "/m/state") { inFlight++; most = Math.max(most, inFlight); } };
-    const onDone = response => { if (new URL(response.url()).pathname === "/m/state") inFlight--; };
+    const onRequest: (request: import("puppeteer-core").HTTPRequest) => void = request => { if (new URL(request.url()).pathname === "/m/state") { inFlight++; most = Math.max(most, inFlight); } };
+    const onDone: (response: import("puppeteer-core").HTTPResponse) => void = response => { if (new URL(response.url()).pathname === "/m/state") inFlight--; };
     page.on("request", onRequest);
     page.on("response", onDone);
     page.on("requestfailed", request => { if (new URL(request.url()).pathname === "/m/state") inFlight--; });
@@ -507,7 +507,7 @@ test("a bare text-plain 503 from the global cap is handled: the phone reconnects
     // covered
     await page.waitForFunction(() => pollFails >= 2, { timeout: 12000 });
     assert.equal(await page.evaluate(() => document.body.classList.contains("down")), false);
-    const rowText = await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op]").dataset.text);
+    const rowText = await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op]")!.dataset.text);
     assert.equal(rowText, "Sent into an overloaded board", "the words were lost under the 503");
 
     // the load clears: one wake, the message lands exactly once
@@ -527,7 +527,7 @@ test("a bare text-plain 503 from the global cap is handled: the phone reconnects
 });
 
 // fifty operations already kept on this phone, in the state the test names
-function fiftyKept(state) {
+function fiftyKept(state: string) {
   return Array.from({ length: 50 }, (_, n) => ({
     id: `kept-${state}-${String(n).padStart(2, "0")}`, kind: "send", box: "0", text: `kept ${n}`,
     ts: Date.now() - 60000, tries: 1, waiting: state === "pending", asked: 0, state,
@@ -546,8 +546,8 @@ for (const kept of ["pending", "failed"]) {
       await page.keyboard.press("Enter");
       // the page is still answering, the words are still in the row, nothing was minted
       const now = await page.evaluate(() => ({
-        field: document.querySelector("article.box.sel textarea").value,
-        note: document.querySelector("article.box.sel .meta").textContent,
+        field: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
+        note: document.querySelector("article.box.sel .meta")!.textContent,
         kept: ops.length,
         ids: ops.map(o => o.id),
         states: [...new Set(ops.map(o => o.state))],
@@ -563,10 +563,10 @@ for (const kept of ["pending", "failed"]) {
       await page.screenshot({ path: path.join(SHOTS, `held-${kept}.png`) });
       // taking one back makes room, and the held words then go on their own next Enter
       if (kept === "failed") {
-        await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op].failed .answcross").click());
+        await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op].failed .answcross")!.click());
         await page.waitForFunction(() => ops.length === 49, { timeout: 3000 });
-        assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .meta").textContent), "", "the held note did not clear once there was room");
-        await page.evaluate(() => { const ta = document.querySelector("article.box.sel textarea"); ta.value = "the fifty-first"; ta.dispatchEvent(new Event("input")); });
+        assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .meta")!.textContent), "", "the held note did not clear once there was room");
+        await page.evaluate(() => { const ta = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!; ta.value = "the fifty-first"; ta.dispatchEvent(new Event("input")); });
         await page.keyboard.press("Enter");
         assert.equal(await page.evaluate(() => ops.length), 50);
         assert.equal(await page.evaluate(() => ops.at(-1).text), "the fifty-first");
@@ -673,18 +673,18 @@ test("an unsure send the board has no receipt of is settled as not sent inside t
     // the cross on the one the board settled as not sent gives its words back
     // at once; on the one past the window it asks the board, which can say
     // nothing for certain, so nothing moves
-    await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op].failed .answcross").click());
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "Never reached the board");
-    await page.evaluate(() => { const ta = document.querySelector("article.box.sel textarea"); ta.value = ""; ta.dispatchEvent(new Event("input")); });
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op].failed .answcross")!.click());
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "Never reached the board");
+    await page.evaluate(() => { const ta = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!; ta.value = ""; ta.dispatchEvent(new Event("input")); });
     const asked = page.seen.filter(r => r.path === "/op").length;
-    await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op].unsure .answcross").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op].unsure .answcross")!.click());
     await settle(600);
     assert.equal(page.seen.filter(r => r.path === "/op").length, asked + 1, "the cross did not ask the board");
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "", "the words went back on a board that proved nothing");
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "", "the words went back on a board that proved nothing");
     assert.equal(await page.evaluate(() => ops.length), 1);
     // the arrow sends it again under the id it was minted with
     const keptId = await page.evaluate(() => ops[0].id);
-    await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op].unsure .answretry").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op].unsure .answretry")!.click());
     await ringShown(page);
     const again = page.seen.filter(r => r.path === "/send").slice(sendsSoFar);
     assert.ok(again.length >= 1 && again.every(r => new URLSearchParams(r.search).get("op") === keptId), "the arrow did not send under the same id");
@@ -706,7 +706,7 @@ test("with fifty unsure sends kept, the readings go round past the first batch, 
     // the one at the back is settled by its receipt within a few readings,
     // although the first reading can ask about only thirty-two
     await page.waitForFunction(() => !ops.some(o => o.id === "kept-unsure-45") &&
-      [...document.querySelectorAll("article.box.sel .sentwrap .answmsg:not([data-op])")].some(r => r.dataset.text === "kept 45"), { timeout: 8000 });
+      [...document.querySelectorAll<HTMLElement>("article.box.sel .sentwrap .answmsg:not([data-op])")].some(r => r.dataset.text === "kept 45"), { timeout: 8000 });
     // and every kept id has been asked about by then
     const askedAll = await page.evaluate(() => ops.every(o => o.asked > 0));
     assert.equal(askedAll, true, "an operation beyond the first batch was never asked about");
@@ -740,7 +740,7 @@ test("a record an earlier page marked failed for a timeout is loaded as unsure a
     // the timeout one is asked about and lands from the board's receipt; the
     // refused one is left exactly as the board decided
     await page.waitForFunction(() => !ops.some(o => o.id === "old-page-timeout-01") &&
-      [...document.querySelectorAll("article.box.sel .sentwrap .answmsg:not([data-op])")].some(r => r.dataset.text === "gave up too soon"), { timeout: 8000 });
+      [...document.querySelectorAll<HTMLElement>("article.box.sel .sentwrap .answmsg:not([data-op])")].some(r => r.dataset.text === "gave up too soon"), { timeout: 8000 });
     const left = await rows(page);
     assert.deepEqual(left.local.map(r => [r.text, r.badge, r.failed]), [["refused by the board", "fail", true]]);
     assert.equal(await panelWords(page), "gave up too soon refused by the board", "a refused row carries a reason");
@@ -756,7 +756,7 @@ test("a record an earlier page marked failed for a timeout is loaded as unsure a
 
 // a message sent while the board cannot be reached, then given up on by the
 // phone's own clock, so its row wears the red mark and its fate is unknown
-async function makeUnsure(page, words) {
+async function makeUnsure(page: PhoneBridgeBrowserPage, words: string) {
   await page.type("article.box.sel textarea", words);
   await page.keyboard.press("Enter");
   await ringShown(page);
@@ -768,10 +768,10 @@ async function makeUnsure(page, words) {
   });
   await markShown(page);
 }
-const markLook = page => page.evaluate(() => {
-  const row = document.querySelector("article.box.sel .sentwrap .answmsg[data-op]");
-  const arrow = row.querySelector(".answretry"), cross = row.querySelector(".answcross");
-  const box = node => { const r = node.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+const markLook: (page: PhoneBridgeBrowserPage) => Promise<PhoneBridgeBrowserMarkLook> = page => page.evaluate(() => {
+  const row = document.querySelector("article.box.sel .sentwrap .answmsg[data-op]")!;
+  const arrow = row.querySelector(".answretry")!, cross = row.querySelector(".answcross")!;
+  const box: (node: Element) => number[] = node => { const r = node.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
   const rowBox = row.getBoundingClientRect(), arrowBox = arrow.getBoundingClientRect();
   return {
     arrow: box(arrow), cross: box(cross),
@@ -817,7 +817,7 @@ test("the arrow sends a failed message again under its own id, and a reply lost 
       if (r.path === "/m/state" || r.path === "/op") return { act: "abort" };
       return (r.path === "/send" && lost++ === 0) ? { act: "lose" } : null;
     };
-    await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op] .answretry").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op] .answretry")!.click());
     await ringShown(page);
     assert.equal(await panelWords(page), "Arrow with a lost answer", "the retrying row carries a sentence");
     await page.screenshot({ path: path.join(SHOTS, "send-retrying-ring.png") });
@@ -850,14 +850,14 @@ test("a message the board refused shows the mark and no reason, its arrow does n
     assert.equal(await panelWords(page), "Refused outright", "a refused row shows a reason");
     await page.screenshot({ path: path.join(SHOTS, "send-refused-mark.png") });
     const sends = page.seen.filter(r => r.path === "/send").length;
-    await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op] .answretry").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op] .answretry")!.click());
     await settle(600);
     assert.equal(page.seen.filter(r => r.path === "/send").length, sends, "the arrow sent a refused message again");
     assert.equal((await rows(page)).local[0].badge, "fail");
     assert.equal(await panelWords(page), "Refused outright");
     const asked = page.seen.filter(r => r.path === "/op").length;
-    await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op] .answcross").click());
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "Refused outright");
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op] .answcross")!.click());
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "Refused outright");
     assert.equal(page.seen.filter(r => r.path === "/op").length, asked, "the cross asked about a refused message");
     assert.equal((await rows(page)).local.length, 0);
     assert.deepEqual(await pendingOn("0"), []);
@@ -884,20 +884,20 @@ test("the cross on a message whose fate is unknown does nothing until the board 
     assert.deepEqual(await pendingOn("0"), ["Landed and the answer lost"]);
     const sends = page.seen.filter(r => r.path === "/send").length;
     // the board cannot be reached: the cross does nothing
-    await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op] .answcross").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op] .answcross")!.click());
     await settle(600);
     assert.ok(page.seen.some(r => r.path === "/op"), "the cross did not try to ask the board");
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "", "the words went back with the board out of reach");
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "", "the words went back with the board out of reach");
     assert.equal(await page.evaluate(() => ops.length), 1);
     assert.equal(await panelWords(page), "Landed and the answer lost");
     // the board can be asked: it has the message, so the row is Delivered and nothing is taken back
     page.rule = r => (r.path === "/m/state" || r.path === "/send") ? { act: "abort" } : null;
-    await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op] .answcross").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op] .answcross")!.click());
     await page.waitForFunction(() =>
       !!document.querySelector("article.box.sel .sentwrap .answmsg:not([data-op])") &&
       !document.querySelector("article.box.sel .sentwrap .answmsg[data-op]"), { timeout: 5000 });
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "", "words came back for a message that landed");
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answered").dataset.tag), "Delivered");
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "", "words came back for a message that landed");
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answered")!.dataset.tag), "Delivered");
     assert.deepEqual(await pendingOn("0"), ["Landed and the answer lost"]);
     assert.equal(page.seen.filter(r => r.path === "/send").length, sends, "the cross sent something");
     assert.equal((await rows(page)).stored.length, 0);
@@ -908,8 +908,8 @@ test("the cross on a message whose fate is unknown does nothing until the board 
     page.rule = r => (r.path === "/send" || r.path === "/m/state" || r.path === "/op") ? { act: "abort" } : null;
     await makeUnsure(page, "Never landed");
     page.rule = r => (r.path === "/m/state" || r.path === "/send") ? { act: "abort" } : null;
-    await page.evaluate(() => document.querySelector("article.box.sel .sentwrap .answmsg[data-op] .answcross").click());
-    await page.waitForFunction(() => document.querySelector("article.box.sel textarea").value === "Never landed", { timeout: 5000 });
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sentwrap .answmsg[data-op] .answcross")!.click());
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value === "Never landed", { timeout: 5000 });
     assert.equal(await page.evaluate(() => ops.length), 0);
     assert.equal((await rows(page)).local.length, 0);
     assert.deepEqual(await pendingOn("0"), []);

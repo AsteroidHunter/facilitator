@@ -6,15 +6,15 @@
 // (its createGlide), ported below. No browser, layout, server or
 // live board; this proves the curve the page asks for, not the frames a phone
 // paints.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 // An old source copy can prove the regressions without changing the checkout.
 const HTML = readFileSync(process.env.PHONE_EASE_SOURCE || path.join(__dirname, "..", "m.html"), "utf8");
 
-function between(start, end) {
+function between(start: string, end: string) {
   const at = HTML.indexOf(start), to = HTML.indexOf(end, at + start.length);
   assert.ok(at >= 0 && to > at, `missing source between ${start} and ${end}`);
   return HTML.slice(at, to);
@@ -23,8 +23,8 @@ const MENUS = between('const page = document.getElementById("page");', "// the l
 const CSS = between("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
 
 // ---- the stylesheet, read the way the existing drawer tests read it ------------
-function rule(selector) {
-  const declarations = {};
+function rule(selector: string) {
+  const declarations: Record<string, string> = {};
   for (const [, selectors, body] of CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!selectors.split(",").some(s => s.trim() === selector)) continue;
     for (const part of body.split(";")) {
@@ -35,7 +35,7 @@ function rule(selector) {
   return declarations;
 }
 // a list's entries, split on the commas outside any brackets
-function topLevel(list) {
+function topLevel(list: string) {
   const out = [""];
   let depth = 0;
   for (const c of list) {
@@ -46,7 +46,7 @@ function topLevel(list) {
   return out.map(s => s.trim());
 }
 // var(), with fallbacks, the way a computed value substitutes it
-function resolve(text, lookup) {
+function resolve(text: string, lookup: (name: string) => string) {
   let out = "";
   for (let i = 0; i < text.length;) {
     if (!text.startsWith("var(", i)) { out += text[i++]; continue; }
@@ -60,20 +60,20 @@ function resolve(text, lookup) {
   return out;
 }
 const ROOT = Object.fromEntries(["--drawer-ms", "--drawer-tap", "--drawer-drag"].map(name =>
-  [name, CSS.match(new RegExp(name + ":([^;]+);"))[1].trim()]));
+  [name, CSS.match(new RegExp(name + ":([^;]+);"))![1].trim()]));
 
-function bezier(x1, y1, x2, y2) {
-  const at = (a, b, t) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
+function bezier(x1: number, y1: number, x2: number, y2: number): (x: number) => number {
+  const at = (a: number, b: number, t: number) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
   return x => {
     let lo = 0, hi = 1, t = x;
     for (let i = 0; i < 60; i++) { if (at(x1, x2, t) < x) lo = t; else hi = t; t = (lo + hi) / 2; }
     return at(y1, y2, t);
   };
 }
-function easing(text) {
+function easing(text: string): (x: number) => number {
   if (text === "linear") return x => x;
   let m = text.match(/^cubic-bezier\(([^)]*)\)$/);
-  if (m) return bezier(...m[1].split(",").map(Number));
+  if (m) return bezier(...m[1].split(",").map(Number) as [number, number, number, number]);
   m = text.match(/^linear\((.*)\)$/);
   assert.ok(m, "an easing this test can play: " + text);
   const stops = topLevel(m[1]).map(s => { const [y, x] = s.split(/\s+/); return { y: Number(y), x: x === undefined ? null : parseFloat(x) / 100 }; });
@@ -81,10 +81,10 @@ function easing(text) {
   if (stops[stops.length - 1].x === null) stops[stops.length - 1].x = 1;
   assert.ok(stops.every(s => s.x !== null), "every stop of the curve says where it falls");
   return x => {
-    if (x <= stops[0].x) return stops[0].y;
-    for (let i = 1; i < stops.length; i++) if (x <= stops[i].x) {
+    if (x <= stops[0].x!) return stops[0].y;
+    for (let i = 1; i < stops.length; i++) if (x <= stops[i].x!) {
       const a = stops[i - 1], b = stops[i];
-      return b.x > a.x ? a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x) : b.y;
+      return b.x! > a.x! ? a.y + (b.y - a.y) * (x - a.x!) / (b.x! - a.x!) : b.y;
     }
     return stops[stops.length - 1].y;
   };
@@ -93,10 +93,10 @@ function easing(text) {
 // ---- the reference app's glide, ported from its source --------------------------
 const GLIDE_MAX_SPEED = 25, GLIDE_SPRING_SCREENS = 3.0, GLIDE_DAMPING_RATIO = 1.02;
 const GLIDE_DT_MAX = 48, GLIDE_SNAP_SPEED = 0.05, GLIDE_VIEWPORT = 700;   // its own tests' chat height
-function createGlide(startMs, maxSpeed = GLIDE_MAX_SPEED) {
+function createGlide(startMs: number, maxSpeed = GLIDE_MAX_SPEED) {
   let lastMs = startMs, velocity = 0, landed = false;
   return {
-    step(nowMs, remaining, viewportHeight) {
+    step(nowMs: number, remaining: number, viewportHeight: number) {
       const dt = Math.min(Math.max(nowMs - lastMs, 0), GLIDE_DT_MAX);
       lastMs = nowMs;
       if (landed) return 0;
@@ -116,7 +116,7 @@ function createGlide(startMs, maxSpeed = GLIDE_MAX_SPEED) {
   };
 }
 // what the glide has left to go after each millisecond, from rest, over `px`
-function glideLeft(px) {
+function glideLeft(px: number) {
   const g = createGlide(0), left = [px];
   let remaining = px;
   for (let ms = 1; !g.done() && ms < 5000; ms++) { remaining -= g.step(ms, remaining, GLIDE_VIEWPORT); left.push(remaining); }
@@ -129,8 +129,8 @@ const TRAVEL = 300;                    // the list's travel across: offsetLeft 1
 
 // an animation as element.animate() hands it back, as far as the menu script
 // reads one; the test moves its clock and lands it
-function animation(el, keyframes, options) {
-  let settle, fail;
+function animation(el: PhoneDrawerEaseElement, keyframes: PhoneDrawerEaseKeyframe[], options: PhoneDrawerEaseAnimationOptions): PhoneDrawerEaseAnimation {
+  let settle: (animation: PhoneDrawerEaseAnimation) => void, fail: (error: Error) => void;
   const finished = new Promise((resolve, reject) => { settle = resolve; fail = reject; });
   finished.catch(() => {});
   return {
@@ -141,12 +141,12 @@ function animation(el, keyframes, options) {
 }
 
 // eased: the browser plays linear() curves; keyed: it has element.animate()
-function fixture({ eased = true, keyed = true, reduced = false } = {}) {
-  const log = [], nodes = {}, played = [], frames = [];
-  const body = { clientHeight: 800 };
-  function element(id) {
-    const classes = new Set(), props = new Map(), handlers = {};
-    const el = {
+function fixture({ eased = true, keyed = true, reduced = false } = {}): PhoneDrawerEaseFixture {
+  const log: PhoneDrawerEaseWrite[] = [], nodes: Record<string, PhoneDrawerEaseElement> = {}, played: PhoneDrawerEaseAnimation[] = [], frames: ((now: number) => void)[] = [];
+  const body = { clientHeight: 800 } as PhoneDrawerEaseBody;
+  function element(id: string) {
+    const classes = new Set<string>(), props = new Map<string, string>(), handlers: Record<string, PhoneDrawerEaseListener[]> = {};
+    const el: PhoneDrawerEaseElement = {
       id, dataset: {}, offsetLeft: 10, offsetWidth: 290, animations: [],
       classList: {
         add(...names) { names.forEach(n => classes.add(n)); },
@@ -178,7 +178,7 @@ function fixture({ eased = true, keyed = true, reduced = false } = {}) {
   Object.assign(body, element("body"), { clientHeight: 800 });
   const document = element("document");
   const timeline = { currentTime: 5000 };
-  Object.assign(document, { body, documentElement: element("html"), activeElement: null, getElementById: id => nodes[id], timeline });
+  Object.assign<PhoneDrawerEaseElement, PhoneDrawerEaseDocumentParts>(document, { body, documentElement: element("html"), activeElement: null, getElementById: id => nodes[id], timeline });
   const context = vm.createContext({
     document, innerWidth: 390, macHost: null, homeOpen: false, lastTicketTap: null, lastState: null,
     performance: { now: () => 0 },
@@ -189,9 +189,9 @@ function fixture({ eased = true, keyed = true, reduced = false } = {}) {
     addEventListener() {}, settingsPage: () => ({ reset() {} }),
     tracePhone() {}, endPhoneTrace() {}, traceFrameOpportunity() {},
     editing: () => false, closeProjects() {}, dropResponseScroll() {}, renderTickets() {},
-  });
+  } satisfies PhoneDrawerEaseSandbox);
   vm.runInContext(MENUS, context);
-  const fire = (type, x, t, y = 400) => {
+  const fire = (type: string, x: number, t: number, y = 400) => {
     const point = { clientX: x, clientY: y }, ended = type === "touchend";
     document.fire(type, { timeStamp: t, button: 0, ...point, target: body, touches: ended ? [] : [point], changedTouches: [point] });
   };
@@ -217,9 +217,9 @@ function fixture({ eased = true, keyed = true, reduced = false } = {}) {
 // the fraction of the list's travel a keyframe value stands for: the card and
 // the window go down by the drop, the list comes in across its travel as it
 // rises by the drop inside the window, and the fades are the fraction itself
-function fractionOf(id, property, value) {
+function fractionOf(id: string, property: string, value: string | number) {
   if (property !== "transform") return Number(value);
-  const [x, y] = String(value).match(/-?[\d.]+(?=px)/g).map(Number);
+  const [x, y] = String(value).match(/-?[\d.]+(?=px)/g)!.map(Number);
   if (id !== "tickets") return y / DROP;
   const v = -y / DROP;
   assert.ok(Math.abs(x - (v - 1) * TRAVEL) < 1e-2, `the list comes in across its travel as it rises: ${value}`);
@@ -229,13 +229,13 @@ function fractionOf(id, property, value) {
 // keyframes the script asked the part for, with straight lines between, or else
 // its transition from the stylesheet with the part's own values; and the
 // fraction it leaves from and goes to
-function played(f, id, property) {
+function played(f: PhoneDrawerEaseFixture, id: string, property: string): PhoneDrawerEaseRun {
   const keyed = f.played.filter(a => a.el === f.nodes[id] && a.playState === "running" && property in a.keyframes[0]).pop();
   if (keyed) {
     const points = keyed.keyframes.map(k => [k.offset, fractionOf(id, property, k[property])]);
     const ms = keyed.options.duration;
     assert.equal(keyed.options.easing, "linear", `${id} ${property} keeps straight lines between its points`);
-    const at = t => {
+    const at: (t: number) => number = t => {
       const x = Math.max(0, t) / ms;
       if (x >= 1) return points[points.length - 1][1];
       const i = points.findIndex(p => p[0] > x);
@@ -250,7 +250,7 @@ function played(f, id, property) {
   const order = cls.contains("menudrag") ? [`body.menudrag ${sel}`] : cls.contains("listkeys") ? [`body.listkeys ${sel}`]
     : cls.contains("menurelease") ? [`body.menurelease ${sel}`, sel] : [sel];
   const transition = order.map(s => rule(s).transition).find(Boolean);
-  const entry = topLevel(transition).find(s => s.split(/\s+/)[0] === property);
+  const entry = topLevel(transition!).find(s => s.split(/\s+/)[0] === property);
   const fractions = f.log.filter(w => w.id === id && w.name === "--list-v").map(w => Number(w.value));
   const to = fractions[fractions.length - 1], from = fractions.length > 1 ? fractions[fractions.length - 2] : 0;
   if (!entry) return { untimed: true, from, to };
@@ -264,7 +264,7 @@ function played(f, id, property) {
 const PARTS = [["pane", "transform"], ["tikwin", "transform"], ["tickets", "transform"], ["tickets", "opacity"],
   ["tik-page-back", "--list-v"], ["tik-page", "--list-v"]];
 // every part the list moves plays one run: one length, one curve, one start and end
-function shared(f) {
+function shared(f: PhoneDrawerEaseFixture) {
   const runs = PARTS.map(([id, property]) => ({ id, property, ...played(f, id, property) }));
   for (const r of runs.slice(1)) {
     assert.equal(r.timing, runs[0].timing, `${r.id} ${r.property} rides the card's curve`);
@@ -274,14 +274,14 @@ function shared(f) {
     assert.ok(Math.abs(r.from - runs[0].from) < near, `${r.id} ${r.property} leaves from the card's fraction`);
     assert.ok(Math.abs(r.to - runs[0].to) < near, `${r.id} ${r.property} goes where the card goes`);
   }
-  return runs[0];
+  return runs[0] as PhoneDrawerEaseTimedRun;
 }
 // the speed of a run, fraction per ms, over [t, t + 1]
-const rate = (run, t) => run.at(t + 1) - run.at(t);
+const rate = (run: PhoneDrawerEaseTimedRun, t: number) => run.at(t + 1) - run.at(t);
 // from half way in, the speed only falls until the reference's landing, the last
 // step from under a pixel out (and the played curve's quarter pixel); and before
 // that step it is down to a crawl
-function settles(run, label) {
+function settles(run: PhoneDrawerEaseTimedRun, label: string) {
   let prev = Infinity, t = Math.floor(run.ms / 2);
   for (; t < run.ms; t++) {
     const speed = Math.abs(rate(run, t));
@@ -296,7 +296,7 @@ function settles(run, label) {
 
 test("a tap opens and closes on the reference app's settling spring, every moving part on the one curve", t0 => {
   const f = fixture();
-  for (const [to, label] of [[1, "open"], [0, "close"]]) {
+  for (const [to, label] of [[1, "open"], [0, "close"]] as [number, string][]) {
     f.tap();
     const run = shared(f);
     assert.ok(run.animation, `${label} is played as keyframes`);
@@ -325,7 +325,7 @@ test("a release hands the finger's speed to the run with no jump and slows into 
     ["closing flick", true, 300, -2, 60],
     ["fast flick near the end", false, 8, 3, 80],
     ["slow deliberate opening", false, 8, .3, 500],
-  ]) {
+  ] as [string, boolean, number, number, number][]) {
     const f = fixture();
     if (open) f.tap();
     const x = f.drag(x0, speed, ms);

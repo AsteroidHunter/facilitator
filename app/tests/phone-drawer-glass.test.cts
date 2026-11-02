@@ -1,14 +1,14 @@
 // Real drawer handlers with measured DOM rectangles supplied by a fixture.
 // No browser or server. PHONE_GLASS_SOURCE runs the same checks on old HTML.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 const html = readFileSync(process.env.PHONE_GLASS_SOURCE || path.join(__dirname, "..", "m.html"), "utf8");
 const logic = readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8");
 
-function between(start, end, optional = false) {
+function between(start: string, end: string, optional = false) {
   const a = html.indexOf(start), b = html.indexOf(end, a + start.length);
   if (optional && a < 0) return "";
   assert.ok(a >= 0 && b > a, `missing source: ${start}`);
@@ -16,10 +16,10 @@ function between(start, end, optional = false) {
 }
 
 function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot = 17 } = {}) {
-  const mutations = [], observers = [], resize = [], keys = [], microtasks = [], windowEvents = {};
-  function node(classes = []) {
-    const set = new Set(classes), styles = new Map(), events = {};
-    const el = { dataset: {}, clientTop: 0, clientHeight: height, offsetHeight: 52, rows: [],
+  const mutations: PhoneDrawerGlassMutation[] = [], observers: PhoneDrawerGlassObserver[] = [], resize: PhoneDrawerGlassResizer[] = [], keys: PhoneDrawerGlassKeyListener[] = [], microtasks: (() => void)[] = [], windowEvents: Record<string, PhoneDrawerGlassKeyListener[]> = {};
+  function node(classes: string[] = []) {
+    const set = new Set(classes), styles = new Map<string, string>(), events: Record<string, PhoneDrawerGlassNodeListener[]> = {};
+    const el: PhoneDrawerGlassNode = { dataset: {}, clientTop: 0, clientHeight: height, offsetHeight: 52, rows: [],
       style: { getPropertyValue: n => styles.get(n) || "", setProperty: (n, v) => styles.set(n, v), removeProperty: n => styles.delete(n) },
       classList: {
         contains: n => set.has(n),
@@ -40,14 +40,14 @@ function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot =
     };
     return el;
   }
-  const body = node(), tickets = node(["open"]), panes = { todo: node(), deferred: node(), done: node() };
+  const body = node(), tickets = node(["open"]), panes: Record<string, PhoneDrawerGlassPane> = { todo: node() as PhoneDrawerGlassPane, deferred: node() as PhoneDrawerGlassPane, done: node() as PhoneDrawerGlassPane };
   let view = "todo", closes = 0;
   const pane = panes.todo;
   tickets.querySelectorAll = () => Object.values(panes);
-  const padding = (p, end) => parseFloat(p.style.getPropertyValue(`--pick-${end}`) || (end === "head" ? head : foot));
+  const padding = (p: PhoneDrawerGlassNode, end: string) => parseFloat(p.style.getPropertyValue(`--pick-${end}`) || (end === "head" ? head as unknown as string : foot as unknown as string));
   for (const p of Object.values(panes)) {
     let scroll = 0;
-    const clamp = value => Math.max(0, Math.min(value, Math.max(0, p.scrollHeight - p.clientHeight)));
+    const clamp: (value: number) => number = value => Math.max(0, Math.min(value, Math.max(0, p.scrollHeight - p.clientHeight)));
     Object.defineProperty(p, "scrollTop", {
       get: () => (scroll = clamp(scroll)), set: value => { scroll = clamp(value); },
     });
@@ -57,7 +57,7 @@ function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot =
         padding(p, "foot");
     } });
   }
-  function row(id, p) {
+  function row(id: string, p: PhoneDrawerGlassPane) {
     const r = node(["trow", ...(id === selected ? ["on"] : [])]);
     r.dataset.id = id;
     r.getBoundingClientRect = () => {
@@ -78,18 +78,18 @@ function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot =
   pane.rows = Array.from({ length: count }, (_, i) => row(`r${i}`, pane));
   tickets.querySelector = () => allRows().find(r => r.classList.contains("on"));
   const allRows = () => Object.values(panes).flatMap(p => p.rows);
-  const read = [], store = new Map(), els = Object.fromEntries(pane.rows.map(r => [r.dataset.id, { box: node() }]));
+  const read: string[] = [], store = new Map<string, string>(), els = Object.fromEntries(pane.rows.map(r => [r.dataset.id, { box: node() }]));
   const document = { body, activeElement: body,
-    addEventListener(type, fn) { if (type === "keydown") keys.push(fn); },
+    addEventListener(type: string, fn: PhoneDrawerGlassKeyListener) { if (type === "keydown") keys.push(fn); },
     querySelector: () => panes[view], querySelectorAll: allRows, getElementById: () => node(),
   };
-  const context = vm.createContext({ document, window: { ResizeObserver: true }, tickets, phoneDeveloperMode: false,
+  const context: PhoneDrawerGlassSandbox = vm.createContext({ document, window: { ResizeObserver: true }, tickets, phoneDeveloperMode: false,
     getComputedStyle: p => ({ paddingTop: padding(p, "head") + "px",
       getPropertyValue: name => name === "--drawer-pick-scale" ? String(p.pickScale || 1) : "" }),
     queueMicrotask: fn => microtasks.push(fn),
-    MutationObserver: class { constructor(fn) { this.fn = fn; } observe(target, options) { observers.push({ fn: this.fn, target, options }); } },
-    ResizeObserver: class { constructor(fn) { this.fn = fn; } observe(target) { resize.push({ fn: this.fn, target }); } },
-    addEventListener(type, fn) { (windowEvents[type] ||= []).push(fn); },
+    MutationObserver: class { constructor(fn: PhoneDrawerGlassObserver["fn"]) { (this as any).fn = fn; } observe(this: Pick<PhoneDrawerGlassObserver, "fn">, target: unknown, options: unknown) { observers.push({ fn: this.fn, target, options }); } },
+    ResizeObserver: class { constructor(fn: PhoneDrawerGlassResizer["fn"]) { (this as any).fn = fn; } observe(this: Pick<PhoneDrawerGlassResizer, "fn">, target: unknown) { resize.push({ fn: this.fn, target }); } },
+    addEventListener(type: string, fn: PhoneDrawerGlassKeyListener) { (windowEvents[type] ||= []).push(fn); },
     homeOpen: false, selectedId: selected, shownId: selected, browsing: true, els, lastSel: {}, hist: null,
     activeOwner: "project", lastState: { boxes: pane.rows.map(r => ({ id: r.dataset.id, owner: "project" })) },
     localStorage: { setItem: (k, v) => store.set(k, v) },
@@ -104,13 +104,13 @@ function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot =
     ensureCard: id => els[id], tracePhone() {}, endPhoneTrace() {}, cancelAutoNext() {},
     syncPhoneHistory() {}, wearEditor() {}, openAtHead() {}, seatScroll() {}, renderTabs() {}, reachLater() {},
     markSeen: id => read.push(id),
-  });
-  const run = source => vm.runInContext(source, context);
+  } satisfies PhoneDrawerGlassSandbox);
+  const run: (source: string) => any = source => vm.runInContext(source, context);
   run(logic);
   context.markSeen = id => read.push(id);
   context.curView = () => view;
   for (const name of ["setBrowsing", "select", "browse", "chooseShown", "showMenu"])
-    run(html.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0]);
+    run(html.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))![0]);
   run(between("function drawerPane(){", "// Tab walks the menu"));
   run(between("let drawerKeyboardUsed =", "// Keep only the start, first intended move", true));
   run(between('addEventListener("keydown", e => {\n  if (homeOpen || !menuOut())', "// a tap anywhere on the card on screen"));
@@ -129,24 +129,24 @@ function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot =
     ends: (p = pane) => [p.style.getPropertyValue("--pick-head"), p.style.getPropertyValue("--pick-foot")],
     open() { run("showMenu(tickets)"); flush(); },
     closes: () => closes,
-    key(key = "Shift", extra = {}) {
-      const e = { key, code: key === "Shift" ? "ShiftLeft" : key, isTrusted: true, keyCode: 0,
+    key(key = "Shift", extra: Partial<PhoneDrawerGlassKey> = {}) {
+      const e: PhoneDrawerGlassKey = { key, code: key === "Shift" ? "ShiftLeft" : key, isTrusted: true, keyCode: 0,
         target: body, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false, isComposing: false,
         defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...extra };
       for (const fn of [...keys, ...(windowEvents.keydown || [])]) { fn(e); if (e.stopped) break; }
-      while (microtasks.length) microtasks.shift()();
+      while (microtasks.length) microtasks.shift()!();
       flush(); return e;
     },
-    scroll(top) { pane.scrollTop = top; pane.fire("scroll"); flush(); },
+    scroll(top: number) { pane.scrollTop = top; pane.fire("scroll"); flush(); },
     // Put a content coordinate under the moving line. This inverse is also
     // useful at row gaps; expectations below do not call the production helper.
-    aim(index, offset = pane.rows[index].offsetHeight / 2) {
+    aim(index: number, offset = pane.rows[index].offsetHeight / 2) {
       const r = pane.rows[index], rect = r.getBoundingClientRect();
       const contentY = rect.top + pane.scrollTop - 100 + offset;
       this.scroll(contentY * Math.max(0, pane.scrollHeight - pane.clientHeight) / pane.scrollHeight);
     },
-    resize(h) { pane.clientHeight = h; for (const r of resize) if (r.target === pane) r.fn(); flush(); },
-    view(v) {
+    resize(h: number) { pane.clientHeight = h; for (const r of resize) if (r.target === pane) r.fn(); flush(); },
+    view(v: string) {
       view = v;
       mutations.push({ type: "attributes", target: node(["on"]), oldValue: "tvb" }); flush();
     },
@@ -168,7 +168,7 @@ test("the drawer has no end spacer CSS, sizing or scroll compensation", () => {
   // Resolve the side insets now shared with the header before comparing, so
   // this still catches any change in the drawer's actual spacing.
   const padding = cssValue(cssRule(html, ".tikpane"), "padding")
-    .replace(/var\((--tik-inset-[lr])\)/g, (_, name) => cssValue(cssRule(html, "#tickets"), name));
+    .replace(/var\((--tik-inset-[lr])\)/g, (_: string, name: string) => cssValue(cssRule(html, "#tickets"), name));
   assert.equal(padding,
     "calc(var(--edge-drawn) + 10 * var(--u)) calc(var(--list-side) + var(--edge-drawn)) " +
     "calc(var(--list-air) + var(--edge-drawn) + 10 * var(--u)) calc(var(--list-side) + var(--edge-drawn))");
@@ -302,7 +302,7 @@ test("the scroll rule picks every ticket in both directions, with the open row s
     for (const direction of [1, -1]) for (let step = 0; step <= 400; step++) {
       const scroll = max * (direction === 1 ? step : 400 - step) / 400;
       f.scroll(scroll);
-      const open = f.pane.rows.find(r => r.dataset.id === selected).getBoundingClientRect();
+      const open = f.pane.rows.find(r => r.dataset.id === selected)!.getBoundingClientRect();
       if (open.bottom > 100 && open.top < 400) { assert.deepEqual(f.picks(), []); continue; }
       // Convert the specified visible line to a content coordinate and find
       // the closest row independently of the production geometry loop.
@@ -381,7 +381,7 @@ test("empty sections and sections without the open ticket keep the old Enter pat
 });
 
 test("Enter opens the first ticket at the top and the last ticket at the bottom without spacers", () => {
-  for (const [index, selected] of [[0, "r19"], [19, "r0"]]) {
+  for (const [index, selected] of [[0, "r19"], [19, "r0"]] as [number, string][]) {
     const f = fixture({ selected }); f.key(); f.scroll(index === 0 ? 0 : f.pane.scrollHeight);
     assert.deepEqual(f.picks(), [`r${index}`]); assert.deepEqual(f.ends(), ["", ""]);
     assert.equal(f.key("Enter").defaultPrevented, true);
@@ -412,15 +412,15 @@ test("arrows still start at the open ticket, even with another ticket outlined",
 
 const tokens = readFileSync(process.env.PHONE_GLASS_TOKENS || path.join(__dirname, "..", "card-tokens.css"), "utf8");
 const mac = readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
-const compact = value => value.replace(/\s+/g, " ").trim();
-function cssRule(source, selector) {
+const compact: (value: string) => string = value => value.replace(/\s+/g, " ").trim();
+function cssRule(source: string, selector: string) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = new RegExp(`(?:^|[}\\n])\\s*${escaped}\\{`).exec(source);
   assert.ok(match, `missing CSS rule ${selector}`);
   const start = match.index + match[0].length;
   return source.slice(start, source.indexOf("}", start));
 }
-function cssValue(block, property) {
+function cssValue(block: string, property: string) {
   const value = block.match(new RegExp(`(?:^|;)\\s*${property}:([^;]+)`))?.[1];
   assert.ok(value, `missing CSS property ${property}`);
   return compact(value);
@@ -448,10 +448,10 @@ test("the clear edge is one pixel, with only a soft outside shadow", () => {
 
 // Evaluate the actual CSS arithmetic for several densities and row sizes.
 // This checks geometry only; no layout engine or rendered-pixel claim.
-function cssNumber(expression, { u = 1, edge = 1, percent = 0, scale = 1 } = {}) {
-  const math = expression.replace(/calc\(/g, "(").replace(/var\(--u\)/g, u)
-    .replace(/var\(--edge-drawn\)/g, edge).replace(/var\(--drawer-pick-scale\)/g, scale)
-    .replace(/([\d.]+)%/g, (_, n) => String(Number(n) * percent / 100)).replace(/px/g, "");
+function cssNumber(expression: string, { u = 1, edge = 1, percent = 0, scale = 1 } = {}) {
+  const math = expression.replace(/calc\(/g, "(").replace(/var\(--u\)/g, u as unknown as string)
+    .replace(/var\(--edge-drawn\)/g, edge as unknown as string).replace(/var\(--drawer-pick-scale\)/g, scale as unknown as string)
+    .replace(/([\d.]+)%/g, (_: string, n: string) => String(Number(n) * percent / 100)).replace(/px/g, "");
   assert.match(math, /^[\d.\s()+*/-]+$/);
   return vm.runInNewContext(math);
 }
@@ -535,7 +535,7 @@ test("a previously picked open row keeps the same visibility boundary while shri
 });
 
 test("the Mac material remains byte-for-byte identical after removing the phone selector", () => {
-  const { createHash } = require("node:crypto");
+  const { createHash }: typeof import("node:crypto") = require("node:crypto");
   const start = tokens.search(/\.qn-glass(?:, #tickets \.trow\.drawer-pick)?\{/);
   const material = tokens.slice(start, tokens.indexOf("/* the one warning", start)).replace(", #tickets .trow.drawer-pick", "");
   assert.equal(createHash("sha256").update(material).digest("hex"),

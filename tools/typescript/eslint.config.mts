@@ -44,9 +44,10 @@ export default defineConfig(
   { files: ["app/ts/pages/board/3-spotify-return.ts"], rules: { "no-var": "off" } },
   // tests type their fakes, sandboxes and page callbacks with any, and a fake's stored
   // listeners and callbacks with Function; and the names their
-  // code leaves unused, its own `const self = this` and its fakes' `a && a()` calls are
-  // rules only a change to a test's code could satisfy
+  // code leaves unused, its own `const self = this`, its fakes' `a && a()` calls and a
+  // wrapped page method handing on its `arguments` are rules only a change to a test's
+  // code could satisfy
   { files: TESTS, rules: { "@typescript-eslint/no-explicit-any": "off", "@typescript-eslint/no-unused-vars": "off",
                            "@typescript-eslint/no-this-alias": "off", "@typescript-eslint/no-unused-expressions": "off",
-                           "@typescript-eslint/no-unsafe-function-type": "off" } },
+                           "@typescript-eslint/no-unsafe-function-type": "off", "prefer-rest-params": "off" } },
 );

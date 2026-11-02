@@ -8,14 +8,14 @@
 // The page is m.html's own box setup (from PB to the cross's click) and its own
 // keepTabInMenu, run in a vm over a drawer that holds the box's cross. No
 // browser and no board.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const html = readFileSync(path.resolve(__dirname, "..", "m.html"), "utf8");
-const between = (from, to) => {
+const between = (from: string, to: string) => {
   const at = html.indexOf(from);
   assert.ok(at >= 0, `m.html has no ${from}`);
   return html.slice(at, html.indexOf(to, at));
@@ -25,10 +25,10 @@ const between = (from, to) => {
 // green button that expands the box are the only controls on show
 function page(){
   const body = { tagName: "BODY" };
-  const doc = { activeElement: body };
-  const closes = [];
+  const doc: PhoneBoxCrossKeysDocument = { activeElement: body };
+  const closes: number[] = [];
   const button = () => {
-    const b = {
+    const b: PhoneBoxCrossKeysButton = {
       tagName: "BUTTON", tabIndex: 0, disabled: false, hidden: false, listeners: {},
       getClientRects: () => [{}],
       focus(){ doc.activeElement = b; },
@@ -37,7 +37,7 @@ function page(){
     return b;
   };
   const cross = button(), grow = button();
-  const face = { querySelector: s => s === ".mbclose" ? cross : s === ".mbgrow" ? grow : null };
+  const face: { querySelector: (s: string) => PhoneBoxCrossKeysButton | null } = { querySelector: s => s === ".mbclose" ? cross : s === ".mbgrow" ? grow : null };
   const drawer = { querySelectorAll: () => [grow, cross] };
   doc.getElementById = id => id === "mbface" ? face : null;
   const ctx = vm.createContext({
@@ -48,7 +48,7 @@ function page(){
     between("const PB = {", "// the card the box belongs to, or null") +
     between("function keepTabInMenu(e){", "\naddEventListener(") +
     "\nglobalThis.probe = { keepTabInMenu };", ctx);
-  const tab = shiftKey => {
+  const tab: (shiftKey: boolean) => { shiftKey: boolean; prevented: boolean; preventDefault(): void } = shiftKey => {
     const e = { shiftKey, prevented: false, preventDefault(){ e.prevented = true; } };
     ctx.probe.keepTabInMenu(e);
     return e;

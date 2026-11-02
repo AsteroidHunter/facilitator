@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 // A code block wider than the reply scrolls sideways on its own. A swipe that
 // starts on one belongs to the code and never starts a card swipe; a block that
@@ -22,27 +22,27 @@ const start = HTML.indexOf(first), end = HTML.indexOf("\n// the card whose respo
 assert.ok(start >= 0 && end > start && HTML.indexOf(first, start + 1) < 0, "the card swipe moved");
 const SWIPE = HTML.slice(start, end);
 
-function classList() {
-  const set = new Set();
+function classList(): PhoneCodeSwipeClassList {
+  const set = new Set<string>();
   return { set, add: (...c) => c.forEach(x => set.add(x)), remove: (...c) => c.forEach(x => set.delete(x)),
     contains: c => set.has(c) };
 }
-function box(id) {
-  const props = {};
+function box(id: string): PhoneCodeSwipeBox {
+  const props: Record<string, string> = {};
   return { id, classList: classList(), style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: k => { delete props[k]; } }, props };
 }
-function world() {
-  const listeners = [], calls = [], timers = [];
+function world(): PhoneCodeSwipeWorld {
+  const listeners: { type: string; fn: (e: PhoneCodeSwipeTouch) => void }[] = [], calls: string[][] = [], timers: Array<() => void> = [];
   const body = { classList: classList() };
   const boxes = { m1: box("m1"), m2: box("m2") };
-  const cards = { addEventListener: (type, fn) => listeners.push({ type, fn }), clientWidth: 360 };
-  const document = {
+  const cards = { addEventListener: (type: string, fn: (e: PhoneCodeSwipeTouch) => void) => listeners.push({ type, fn }), clientWidth: 360 };
+  const document: PhoneCodeSwipeDocument = {
     body,
     getElementById: id => id === "cards" ? cards : id === "pane" ? { classList: classList() } : null,
     querySelectorAll: selector => selector === ".box.cardswipe"
       ? Object.values(boxes).filter(b => b.classList.contains("cardswipe")) : [],
   };
-  const els = { m1: { box: boxes.m1 }, m2: { box: boxes.m2 } };
+  const els: Record<string, { box: PhoneCodeSwipeBox }> = { m1: { box: boxes.m1 }, m2: { box: boxes.m2 } };
   const selection = { isCollapsed: true };
   vm.runInContext(SWIPE, vm.createContext({
     document, innerWidth: 390, selectedId: "m1", els, getSelection: () => selection,
@@ -52,18 +52,18 @@ function world() {
     cardStepTarget: dir => ({ id: dir > 0 ? "m2" : "m1" }),
     browse: id => calls.push(["browse", id]),
     wearEditor() {}, openAtHead() {}, seatScroll() {},
-  }));
-  const fire = (type, e) => { for (const l of listeners) if (l.type === type) l.fn(e); };
-  const touch = (x, y, target) => ({ touches: [{ clientX: x, clientY: y }], target });
+  } satisfies PhoneCodeSwipeSandbox));
+  const fire = (type: string, e: PhoneCodeSwipeTouch) => { for (const l of listeners) if (l.type === type) l.fn(e); };
+  const touch = (x: number, y: number, target: PhoneCodeSwipeTarget) => ({ touches: [{ clientX: x, clientY: y }], target });
   return { calls, body, boxes,
     picked: on => { selection.isCollapsed = !on; },
     down: (x, y, target) => fire("touchstart", touch(x, y, target)),
     move: (x, y) => fire("touchmove", touch(x, y, { closest: () => null })),
     up: () => fire("touchend", { touches: [] }),
-    flush() { while (timers.length) timers.shift()(); } };
+    flush() { while (timers.length) timers.shift()!(); } };
 }
 const plain = { closest: () => null };
-const onCode = (scrollWidth, clientWidth) => {
+const onCode: (scrollWidth: number, clientWidth: number) => PhoneCodeSwipeTarget = (scrollWidth, clientWidth) => {
   const block = { scrollWidth, clientWidth };
   return { closest: selector => selector === "pre.codeblock" ? block : null };
 };

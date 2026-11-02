@@ -15,16 +15,16 @@
 // CLI, on ports the OS picks, and every request is plain HTTP. The board page's
 // naming rule runs in node:vm against a stand-in tag. Nothing here opens a
 // browser or touches port 8877, and the board is invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const http = require("node:http");
-const { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const vm = require("node:vm");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const http: typeof import("node:http") = require("node:http");
+const { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PASS = "AppNameFixture7!";
@@ -36,19 +36,19 @@ const APP_NAME = "Facilitator";
 let outer = "";
 let app = "";
 let port = 0;
-let child = null;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable> | null = null;
 let output = "";
 
 // one request on its own socket: the board closes every connection with its
 // answer, so nothing here is pooled
-function request(onPort, route, headers = {}, method = "GET", body = null) {
+function request(onPort: number, route: string, headers: import("node:http").OutgoingHttpHeaders = {}, method = "GET", body: string | null = null): Promise<PhoneAppNameReply> {
   return new Promise((resolve, reject) => {
     const bytes = body == null ? null : Buffer.from(body);
     const req = http.request({
       host: "127.0.0.1", port: onPort, path: route, method, agent: false,
       headers: { ...(bytes ? { "content-length": bytes.length } : {}), ...headers },
     }, res => {
-      const parts = [];
+      const parts: Buffer[] = [];
       res.on("data", part => parts.push(part));
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
                                     text: Buffer.concat(parts).toString("utf8") }));
@@ -69,15 +69,15 @@ async function signIn() {
 }
 
 // the tag a page carries in its head, or null
-function headTag(html, pattern) {
+function headTag(html: string, pattern: RegExp) {
   const head = html.slice(0, html.indexOf("</head>"));
   const found = pattern.exec(head);
   return found ? found[1] : null;
 }
-const titleTagOf = html => headTag(html, /<meta name="apple-mobile-web-app-title" content="([^"]*)">/);
+const titleTagOf: (html: string) => string | null = html => headTag(html, /<meta name="apple-mobile-web-app-title" content="([^"]*)">/);
 
 // the name Safari's sheet suggests: the tag, else the manifest, else the title
-function suggestedName(titleTag, manifest, pageTitle) {
+function suggestedName(titleTag: string | null, manifest: { name?: string; short_name?: string } | null, pageTitle: string | null) {
   if (titleTag && titleTag.trim()) return titleTag;
   if (manifest && (manifest.name || manifest.short_name)) return manifest.name || manifest.short_name;
   return pageTitle;
@@ -139,9 +139,9 @@ after(async () => {
 });
 
 test("the board keeps its own lowercase title and lane", async () => {
-  const state = JSON.parse((await request(port, "/state")).text);
+  const state: { title: string; boxes: { id: string; owner: string }[] } = JSON.parse((await request(port, "/state")).text);
   assert.equal(state.title, "facilitator", "the fixture board is not the untitled default");
-  assert.equal(state.boxes.find(box => box.id === "0").owner, "facilitator");
+  assert.equal(state.boxes.find(box => box.id === "0")!.owner, "facilitator");
 });
 
 test("the manifest names the app Facilitator on the bridge, signed out and signed in", async () => {
@@ -188,7 +188,7 @@ test("an icon added from the gate is offered as Facilitator", async () => {
 
 // the board page's naming rule, taken from the served page and run against a
 // stand-in tag after a reading of the board
-function nameAfterReading(page, initial, title) {
+function nameAfterReading(page: string, initial: string | null, title: string) {
   const fnStart = page.indexOf("function appNameFor(title){");
   assert.ok(fnStart > 0, "the board page has no appNameFor");
   const fn = page.slice(fnStart, page.indexOf("\n}\n", fnStart) + 2);
@@ -201,7 +201,7 @@ function nameAfterReading(page, initial, title) {
     state: { title },
     document: { querySelector: selector =>
       (selector === 'meta[name="apple-mobile-web-app-title"]' ? tag : null) },
-  });
+  } satisfies PhoneAppNameSandbox);
   vm.runInContext(fn + "\n{\n" + rule + "\n}", context, { filename: "m.html naming rule" });
   return tag.content;
 }

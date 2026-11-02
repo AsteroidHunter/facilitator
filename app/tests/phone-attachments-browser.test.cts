@@ -5,27 +5,27 @@
 // refuses, a send pressed while a file is still on its way, and the plus
 // opening the picker on every tap. A copied server on a free port pair in a
 // temp folder, and an owned headless Chrome at 375 x 812, scale 3, touch on.
-const assert = require("node:assert/strict");
-const { before, after, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { REST } = require("./phone-rest-geometry.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { before, after, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { REST }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PHONE = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const PDF = "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
-let outer, uploads, origin, child, browser, cards = 0;
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+let outer: string, uploads: string, origin: string, child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>, browser: import("puppeteer-core").Browser, cards = 0;
+const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 // the page lays out at REST of a design length, so a design length of n stands n * REST wide
-const near = (actual, design, message, tolerance = 0.1) =>
+const near = (actual: number, design: number, message: string, tolerance = 0.1) =>
   assert.ok(Math.abs(actual - design * REST) <= tolerance, `${message}: ${actual} is not ${design} * ${REST}`);
 
 before(async () => {
@@ -73,9 +73,9 @@ after(async () => {
 
 // a fresh card on the phone page, with every request the page makes counted and
 // the uploads held back while `hold` is set
-async function openCard(title) {
+async function openCard(title?: string) {
   const id = (await (await fetch(origin + "/create?owner=facilitator", { method: "POST", body: title || "Tray card " + (++cards) })).json()).id;
-  const page = await browser.newPage();
+  const page = await browser.newPage() as PhoneAttachmentsBrowserPage;
   page.errors = [];
   page.requests = [];
   page.hold = null;
@@ -97,35 +97,35 @@ async function openCard(title) {
   await page.evaluate(() => { window.backoffMs = () => 60; });
   return { page, id };
 }
-async function closePage(page) {
+async function closePage(page: PhoneAttachmentsBrowserPage) {
   await page.close();
   assert.deepEqual(page.errors, [], "uncaught browser error");
 }
 // the files the page picks, made in the page and handed to the tray
-function add(page, id, files) {
+function add(page: PhoneAttachmentsBrowserPage, id: string, files: [string, string | number[], string][]) {
   return page.evaluate((id, files) => trayAdd(id, files.map(([name, text, type]) =>
     new File([typeof text === "string" ? text : new Uint8Array(text)], name, { type }))), id, files);
 }
-async function settled(page, id, count) {
+async function settled(page: PhoneAttachmentsBrowserPage, id: string, count: number): Promise<PhoneAttachmentsBrowserItem[]> {
   await page.waitForFunction((id, count) => els[id].trayItems.length === count &&
-    els[id].trayItems.every(it => !["up", "queued", "wait"].includes(it.state)), { timeout: 20000 }, id, count);
-  return page.evaluate(id => els[id].trayItems.map(it => ({ name: it.name, state: it.state, url: it.url || "", tries: it.tries })), id);
+    els[id].trayItems.every((it: any) => !["up", "queued", "wait"].includes(it.state)), { timeout: 20000 }, id, count);
+  return page.evaluate(id => els[id].trayItems.map((it: any) => ({ name: it.name, state: it.state, url: it.url || "", tries: it.tries })), id);
 }
 // cut the next n upload tries in the page: the connection drops before the board hears them
-function cutUploads(page, n) {
+function cutUploads(page: PhoneAttachmentsBrowserPage, n: number) {
   return page.evaluate(n => {
-    const open = XMLHttpRequest.prototype.open;
+    const open: (this: XMLHttpRequest, method: string, url: string | URL, ...rest: any[]) => void = XMLHttpRequest.prototype.open;
     let left = n;
-    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    XMLHttpRequest.prototype.open = function (method: string, url: string | URL, ...rest: any[]) {
       if (left > 0 && String(url).startsWith("/upload?")) { left--; url = "http://127.0.0.1:9/upload"; }
       return open.call(this, method, url, ...rest);
     };
   }, n);
 }
-const kept = async name => (await readdir(uploads)).filter(file => file.endsWith("-" + name));
+const kept: (name: string) => Promise<string[]> = async name => (await readdir(uploads)).filter(file => file.endsWith("-" + name));
 // words in the typing row, the way a keystroke leaves them: the row's own input
 // event runs, so the send square answers
-const words = (page, id, text) => page.evaluate((id, text) => {
+const words = (page: PhoneAttachmentsBrowserPage, id: string, text: string) => page.evaluate((id, text) => {
   els[id].ta.value = text;
   els[id].ta.dispatchEvent(new Event("input"));
 }, id, text);
@@ -133,15 +133,15 @@ const words = (page, id, text) => page.evaluate((id, text) => {
 // more than its kind (and size while it is idle) or the red mark, and the
 // squares' row stands 12px clear of the line above the typing row, with at least
 // 8px over the squares so the crosses on their corners are not clipped
-async function noStatusText(page, id) {
+async function noStatusText(page: PhoneAttachmentsBrowserPage, id: string) {
   const seen = await page.evaluate(id => {
-    const el = els[id], box = document.querySelector("#box-" + id);
+    const el = els[id], box = document.querySelector("#box-" + id)!;
     const stray = [];
     for (const node of el.tray.querySelectorAll("*")) {
       if (node.closest(".tsqkind, .tsqbang")) continue;
       for (const part of node.childNodes) if (part.nodeType === 3 && part.textContent.trim()) stray.push(part.textContent.trim());
     }
-    const tray = el.tray.getBoundingClientRect(), row = box.querySelector(".bottombar").getBoundingClientRect();
+    const tray = el.tray.getBoundingClientRect(), row = box.querySelector(".bottombar")!.getBoundingClientRect();
     const on = el.tray.classList.contains("on");
     const squares = [...el.tray.querySelectorAll(".tsq")].map(node => node.getBoundingClientRect());
     const crosses = [...el.tray.querySelectorAll(".tsqx")].map(node => node.getBoundingClientRect());
@@ -163,7 +163,7 @@ async function noStatusText(page, id) {
   assert.ok(seen.crossTop >= 0, "a cross hangs out over the tray's top edge");
 }
 // the squares' states, as the classes that dress them
-const squares = (page, id) => page.evaluate(id => els[id].trayItems.map(it => ({ name: it.name, state: it.state,
+const squares = (page: PhoneAttachmentsBrowserPage, id: string): Promise<PhoneAttachmentsBrowserSquare[]> => page.evaluate(id => els[id].trayItems.map((it: any) => ({ name: it.name, state: it.state,
   ring: getComputedStyle(it.sq.querySelector(".tsqring")).opacity, mark: getComputedStyle(it.sq.querySelector(".tsqbang")).display,
   tappable: it.sq.classList.contains("tappable") })), id);
 
@@ -226,7 +226,7 @@ test("the tray moves on one beat: a square slides in, one taken out shrinks whil
       // the seat moves at once; what the eye sees starts where it was
       return { leaving: [leaving.transform, String(leaving.opacity)], parked: a.sq.classList.contains("leaving"),
         slide, moved: seat - c.sq.offsetLeft, still: Math.round(c.sq.getBoundingClientRect().left - seen),
-        left: els[id].trayItems.map(it => it.name) };
+        left: els[id].trayItems.map((it: any) => it.name) };
     }, id);
     assert.deepEqual(removal.leaving, ["scale(0.8)", "0"]);
     assert.equal(removal.parked, true, "the leaving square kept its seat");
@@ -238,7 +238,7 @@ test("the tray moves on one beat: a square slides in, one taken out shrinks whil
     assert.deepEqual(removal.left, ["b.pdf", "c.pdf"]);
     await page.evaluate(id => { for (const it of [...els[id].trayItems]) it.sq.querySelector(".tsqx").click(); }, id);
     const closing = await page.evaluate(id => {
-      const run = els[id].tray.getAnimations().find(a => a.effect.getKeyframes().some(f => f.height));
+      const run = els[id].tray.getAnimations().find((a: any) => a.effect.getKeyframes().some((f: any) => f.height));
       return run ? [run.effect.getKeyframes().at(-1).height, run.effect.getTiming().duration] : null;
     }, id);
     assert.deepEqual(closing, ["0px", 400]);
@@ -249,7 +249,7 @@ test("the tray moves on one beat: a square slides in, one taken out shrinks whil
 test("while a file uploads, its ring says how far it has got and no words stand under the tray", async () => {
   const { page, id } = await openCard();
   try {
-    let release;
+    let release!: () => void;
     page.hold = new Promise(resolve => { release = resolve; });
     await add(page, id, [["Recording.mov", [0, 0, 0, 20, 102, 116, 121, 112, 113, 116, 32, 32], "video/quicktime"],
                          ["Waiting.pdf", PDF, "application/pdf"]]);
@@ -264,7 +264,7 @@ test("while a file uploads, its ring says how far it has got and no words stand 
     assert.equal(drawn.up, true);
     assert.equal(drawn.label, "Recording.mov: uploading");
     // the square being sent and the one waiting its turn both wear the ring, and neither the mark
-    await page.waitForFunction(id => els[id].trayItems.every(it => getComputedStyle(it.sq.querySelector(".tsqring")).opacity === "1"), {}, id);
+    await page.waitForFunction(id => els[id].trayItems.every((it: any) => getComputedStyle(it.sq.querySelector(".tsqring")).opacity === "1"), {}, id);
     assert.deepEqual((await squares(page, id)).map(s => [s.state, s.ring, s.mark]), [["up", "1", "none"], ["queued", "1", "none"]]);
     await noStatusText(page, id);
     const heightWhileUploading = await page.evaluate(id => els[id].tray.getBoundingClientRect().height, id);
@@ -302,7 +302,7 @@ test("a reply lost on the way is answered from the board's receipt, not by sendi
       // the board stores the first try, and its answer never reaches the phone
       const send = XMLHttpRequest.prototype.send;
       let lose = true;
-      XMLHttpRequest.prototype.send = function (body) {
+      XMLHttpRequest.prototype.send = function (this: any, body) {
         if (lose) { lose = false; this.onload = () => this.onerror(); }
         return send.call(this, body);
       };
@@ -370,8 +370,8 @@ test("a hostile file is refused with the red mark and no words, tried once, and 
     await page.tap(`#box-${id} .sendbtn`);
     assert.equal((await sent).status(), 200);
     await page.waitForFunction(id => els[id].trayItems.length === 2, {}, id);
-    const thread = await (await fetch(origin + "/thread?box=" + id)).json();
-    assert.equal(thread.messages.filter(m => m.kind === "user").at(-1).text, items[2].url + "\n\nOnly the clean one");
+    const thread: PhoneAttachmentsBrowserThread = await (await fetch(origin + "/thread?box=" + id)).json();
+    assert.equal(thread.messages.filter(m => m.kind === "user").at(-1)!.text, items[2].url + "\n\nOnly the clean one");
     await pause(450);   // the leaving square's exit is over
     assert.deepEqual((await squares(page, id)).map(s => [s.name, s.mark]), [["holiday.png", "block"], ["drawing.svg", "block"]]);
     await noStatusText(page, id);
@@ -381,7 +381,7 @@ test("a hostile file is refused with the red mark and no words, tried once, and 
 test("a send pressed while a file uploads waits in the row and goes with it", async () => {
   const { page, id } = await openCard();
   try {
-    let release;
+    let release!: () => void;
     page.hold = new Promise(resolve => { release = resolve; });
     await add(page, id, [["Photo one.png", [...PNG], "image/png"], ["Photo two.png", [...PNG], "image/png"],
                          ["notes.pdf", PDF, "application/pdf"]]);
@@ -399,7 +399,7 @@ test("a send pressed while a file uploads waits in the row and goes with it", as
     release();
     assert.equal((await sent).status(), 200);
     await page.waitForFunction(id => els[id].ta.value === "" && els[id].trayItems.length === 0, {}, id);
-    const text = (await (await fetch(origin + "/thread?box=" + id)).json()).messages.filter(m => m.kind === "user").at(-1).text;
+    const text = (await (await fetch(origin + "/thread?box=" + id)).json() as PhoneAttachmentsBrowserThread).messages.filter(m => m.kind === "user").at(-1)!.text;
     const [pics, doc, said] = text.split("\n\n");
     assert.match(pics, /^\/uploads\/\d+-Photo%20one\.png \/uploads\/\d+-Photo%20two\.png$/);
     assert.match(doc, /^\/uploads\/\d+-notes\.pdf$/);
@@ -439,9 +439,9 @@ test("every tap on the plus opens the picker, ten in a row choosing and cancelli
     const handBack = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
     const dimmed = () => page.evaluate(id => [document.body.classList.contains("picking"),
       getComputedStyle(els[id].clip).opacity === "0.28"], id);
-    const answer = async (chooser, choose) => {
+    const answer = async (chooser: import("puppeteer-core").FileChooser | null, choose: boolean) => {
       await pause(300);
-      if (choose) await chooser.accept([photo]); else await chooser.cancel();
+      if (choose) await chooser!.accept([photo]); else await chooser!.cancel();
     };
     for (let n = 1; n <= 10; n++) {
       const chooser = await tapPlus();
@@ -489,7 +489,7 @@ test("every tap on the plus opens the picker, ten in a row choosing and cancelli
 test("a held send whose file is refused stays in the row, and the square wears the mark", async () => {
   const { page, id } = await openCard();
   try {
-    let release;
+    let release!: () => void;
     page.hold = new Promise(resolve => { release = resolve; });
     await add(page, id, [["fake.mp4", "not a video at all", "video/mp4"]]);
     await words(page, id, "Words that wait");

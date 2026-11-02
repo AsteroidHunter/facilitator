@@ -9,17 +9,17 @@
 // to resume()) and its own phoneMagicClose, run in a vm with the drawing
 // stubbed out, reading the fixture board (phone-board-fixture.cjs) over real
 // sockets. No browser, and port 8877 is never touched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const http = require("node:http");
-const vm = require("node:vm");
-const { mkdtemp, readFile, rm } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { boardState, startBoard } = require("./phone-board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const http: typeof import("node:http") = require("node:http");
+const vm: typeof import("node:vm") = require("node:vm");
+const { mkdtemp, readFile, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { boardState, startBoard }: import("./phone-board-fixture.cts").Api = require("./phone-board-fixture.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-let outer, board, html, card, other;
+let outer: string, board: Awaited<ReturnType<typeof startBoard>>, html: string, card: string, other: string;
 
 before(async () => {
   outer = await mkdtemp(path.join(tmpdir(), "facilitator-box-close-"));
@@ -35,24 +35,24 @@ after(async () => {
   if (outer) await rm(outer, { recursive: true, force: true });
 });
 
-async function post(route, body = ""){
+async function post(route: string, body = ""){
   const r = await fetch(board.origin + route, { method: "POST", body });
   const answer = await r.json();
   assert.equal(r.status, 200, `${route}: ${JSON.stringify(answer)}`);
   return answer;
 }
 
-const boardMagic = async id => (await (await fetch(board.origin + "/m/state?since=")).json())
-  .boxes.find(b => b.id === id).magic;
+const boardMagic: (id: string) => Promise<PhoneBoxCloseReadingMagic> = async id => (await (await fetch(board.origin + "/m/state?since=")).json() as PhoneBoxCloseReadingState)
+  .boxes.find(b => b.id === id)!.magic;
 
 // the page's reading and its cross. lose: the cross's close never reaches the
 // board, as on a radio that dropped it
-function page(){
+function page(): PhoneBoxCloseReadingPage{
   const block = html.slice(html.indexOf("// ---- reading the board"), html.indexOf("// waking up: the phone was locked"));
   const close = html.slice(html.indexOf("function phoneMagicClose(){"));
   const flags = { add(){}, remove(){}, toggle(){}, contains: () => false };
   // whatever element the reading code reaches for: every method a no-op
-  const element = () => new Proxy(function(){}, {
+  const element: () => any = () => new Proxy(function(){}, {
     get: (_, k) => k === "classList" ? flags : element(), set: () => true, apply: () => element(),
   });
   const state = { lose: false };
@@ -73,12 +73,12 @@ function page(){
         if (state.lose) throw new TypeError("Load failed");
         return fetch(target, { method: "POST" });
       }
-      const res = await new Promise((resolve, reject) => http.get(target, resolve).on("error", reject));
+      const res = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => http.get(target, resolve).on("error", reject));
       const chunks = [];
       for await (const c of res) chunks.push(c);
       return new Response(Buffer.concat(chunks), { status: res.statusCode, headers: { "Content-Type": "application/json" } });
     },
-  });
+  } satisfies PhoneBoxCloseReadingSandbox);
   vm.runInContext(
     `let lastState = null, pollFails = 0, wantBox = null, validOwners = new Set(), activeOwner = "facilitator",` +
     ` selectedId = null, opsStarted = true;\nconst PB = { id: null };\n${block}\n` +
@@ -86,17 +86,17 @@ function page(){
     `globalThis.probe = { poll, phoneMagicClose, PB, settle: async () => { while (pollRun) await pollRun; },` +
     ` get lastState(){ return lastState; } };`,
     ctx);
-  const p = ctx.probe;
+  const p: PhoneBoxCloseReadingProbe = ctx.probe;
   return {
     state,
-    magic: id => JSON.parse(JSON.stringify(p.lastState.boxes.find(b => b.id === id).magic ?? null)),
+    magic: id => JSON.parse(JSON.stringify(p.lastState.boxes.find(b => b.id === id)!.magic ?? null)),
     async read(){ await p.poll(); await p.settle(); },
     // the cross on the box the phone has drawn, and the close it sends let land
     async cross(id){ p.PB.id = id; p.phoneMagicClose(); await new Promise(r => setTimeout(r, 300)); await p.settle(); },
   };
 }
 
-const fill = n => post(`/magic?box=${card}&kind=markdown&title=Runbook%20audit`, `# Runbook audit ${n}\n\n- one`);
+const fill: (n: number) => Promise<any> = n => post(`/magic?box=${card}&kind=markdown&title=Runbook%20audit`, `# Runbook audit ${n}\n\n- one`);
 
 test("the phone's cross with its close lost: the next reading brings the board's open box back", async () => {
   await fill(1);

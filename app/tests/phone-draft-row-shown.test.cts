@@ -11,16 +11,16 @@
 // character width, and a stand-in ResizeObserver the test delivers to, as a
 // browser delivers after layout. What a browser alone can say, the frames on
 // screen, is not claimed here. Every word is invented.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { test } = require("node:test");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { test }: typeof import("node:test") = require("node:test");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const PHONE = readFileSync(path.join(__dirname, "..", "m.html"), "utf8");
 
 // a top-level function of the page, from its name to its closing brace
-function fn(name) {
+function fn(name: string) {
   const from = PHONE.indexOf(`\nfunction ${name}(`);
   assert.ok(from >= 0, `m.html must ship ${name}`);
   const to = PHONE.indexOf("\n}\n", from);
@@ -29,29 +29,32 @@ function fn(name) {
 
 const LH = 25.5, PAD = 8, CHAR = 9;
 // lines a plain field lays these words on at this width
-function lines(text, width) {
+function lines(text: string, width: number) {
   if (!width) return 1;
   const per = Math.max(1, Math.floor(width / CHAR));
   return text.split("\n").reduce((n, para) => n + Math.max(1, Math.ceil(para.length / per)), 0);
 }
 
 // the row, its twin and the bar, as the page builds them; width 0 while hidden
-function card(value) {
+function card(value: string): PhoneDraftRowCard {
   const room = { width: 0 };
-  const ta = { value, style: {}, get clientWidth() { return room.width; } };
-  const twin = { value: "", style: {},
+  const ta: PhoneDraftRowField = { value, style: {}, get clientWidth() { return room.width; } };
+  const twin: PhoneDraftRowField = { value: "", style: {},
     get scrollHeight() { return lines(this.value, parseFloat(this.style.width) || 0) * LH + 2 * PAD; } };
   return { room, ta, twin, bottombar: { name: "bar" }, ticks: 0 };
 }
 
 function sandbox({ observer = true } = {}) {
-  const observers = [];
+  const observers: ResizeObserver[] = [];
   class ResizeObserver {
-    constructor(cb) { this.cb = cb; this.targets = []; this.gone = false; observers.push(this); }
-    observe(node) { this.targets.push(node); }
+    declare cb: PhoneDraftRowResizeCallback;
+    declare targets: object[];
+    declare gone: boolean;
+    constructor(cb: PhoneDraftRowResizeCallback) { this.cb = cb; this.targets = []; this.gone = false; observers.push(this); }
+    observe(node: object) { this.targets.push(node); }
     disconnect() { this.gone = true; this.targets = []; }
     // what a browser does after layout when an observed box has a new size
-    deliver(width, height = 44) {
+    deliver(width: number, height = 44) {
       if (this.gone) return;
       this.cb(this.targets.map(target => ({ target, contentRect: { width, height } })), this);
     }
@@ -68,7 +71,7 @@ function sandbox({ observer = true } = {}) {
 }
 
 // the card's own tick, reduced to the part this is about: the row fitted to its words
-function wire(ctx, el) {
+function wire(ctx: import("node:vm").Context, el: PhoneDraftRowCard) {
   el.tick = () => { el.ticks++; ctx.fitRow(el.ta, el.twin); };
   return el;
 }
@@ -80,7 +83,7 @@ test("a draft built while its card is hidden is fitted on the frame the card is 
   const { ctx, observers } = sandbox();
   const el = wire(ctx, card(DRAFT));
   // built hidden: the tick the card is built with measures nothing and writes nothing
-  el.tick();
+  el.tick!();
   assert.equal(el.ta.style.height, undefined, "a hidden row keeps the height it had");
   ctx.watchShown(el);
   assert.equal(observers.length, 1);
@@ -124,7 +127,7 @@ test("a card hidden and shown again is fitted again, for words given to it while
   el.room.width = 0;
   observers[0].deliver(0);
   el.ta.value = DRAFT;
-  el.tick();
+  el.tick!();
   assert.equal(el.ta.style.height, one, "the hidden row could not be fitted to the new words");
   el.room.width = 300;
   observers[0].deliver(360);
@@ -141,8 +144,8 @@ test("a page without ResizeObserver builds the card as before", () => {
 });
 
 test("a card taken down puts its draft on the shelf and lets its watch go", () => {
-  const disconnected = [];
-  const shelf = {}, els = {};
+  const disconnected: string[] = [];
+  const shelf: Record<string, { value: string }> = {}, els: Record<string, object> = {};
   const ctx = vm.createContext({
     els, shelf, arrivedCard: null, editorsWorn: new Set(["c1"]),
     omniSweepEnd() {}, turnEnd() {}, clearTimeout() {}, dropAnswered() {}, dropSent() {}, trayDrop() {},

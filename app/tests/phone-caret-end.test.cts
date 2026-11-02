@@ -9,16 +9,16 @@
 // focus move, gets the same: the caret after the last word, and drawn once the colour
 // returns, while a tap keeps the caret where it lands. A stand-in visual viewport stands
 // for the keyboard, as phone-typing-row.test.cjs does.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -27,14 +27,14 @@ const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, h
 const KEYBOARD = 336;
 const WORDS = "hello draft text";
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PhoneCaretEndBoundServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -43,7 +43,7 @@ async function freePort() {
   return port;
 }
 
-async function create(title) {
+async function create(title: string): Promise<string> {
   const response = await fetch(origin + "/create?owner=facilitator", { method: "POST", body: title });
   assert.equal(response.status, 200);
   return (await response.json()).id;
@@ -51,7 +51,7 @@ async function create(title) {
 
 function fakeViewport() {
   const vv = new EventTarget();
-  const geom = { height: null, offsetTop: 0 };
+  const geom: { height: number | null; offsetTop: number } = { height: null, offsetTop: 0 };
   Object.defineProperty(vv, "height", { get: () => geom.height ?? window.innerHeight });
   Object.defineProperty(vv, "width", { get: () => window.innerWidth });
   Object.defineProperty(vv, "offsetTop", { get: () => geom.offsetTop });
@@ -59,7 +59,7 @@ function fakeViewport() {
   Object.defineProperty(vv, "scale", { get: () => 1 });
   Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
   window.__keyboard = {
-    set(height, offsetTop = 0) {
+    set(height: number, offsetTop = 0) {
       geom.height = height; geom.offsetTop = offsetTop;
       vv.dispatchEvent(new Event("resize"));
       vv.dispatchEvent(new Event("scroll"));
@@ -67,9 +67,9 @@ function fakeViewport() {
   };
 }
 
-async function openPhone(route, { editor = false } = {}) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openPhone(route: string, { editor = false } = {}) {
+  const page: PhoneCaretEndPage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;
@@ -84,14 +84,14 @@ async function openPhone(route, { editor = false } = {}) {
   return { page, problems };
 }
 
-const settle = ms => new Promise(resolve => setTimeout(resolve, ms));
-const keyboard = (page, height) => page.evaluate(h => window.__keyboard.set(h, 0), height);
+const settle: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
+const keyboard = (page: import("puppeteer-core").Page, height: number) => page.evaluate(h => window.__keyboard.set(h, 0), height);
 
-async function tapField(page) {
-  const box = await (await page.$("article.box.sel .compose > textarea:not(.twin), article.box.sel .compose > .cffield")).boundingBox();
-  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+async function tapField(page: import("puppeteer-core").Page) {
+  const box = await (await page.$("article.box.sel .compose > textarea:not(.twin), article.box.sel .compose > .cffield"))!.boundingBox();
+  await page.touchscreen.tap(box!.x + box!.width / 2, box!.y + box!.height / 2);
 }
-async function chord(page, key) {
+async function chord(page: import("puppeteer-core").Page, key: import("puppeteer-core").KeyInput) {
   await page.keyboard.down("Control");
   await page.keyboard.down("Shift");
   await page.keyboard.press(key);
@@ -99,14 +99,14 @@ async function chord(page, key) {
   await page.keyboard.up("Control");
 }
 // Tab until the box has the focus: from the name it is the first press, from the stops before it a few more
-async function tabIntoBox(page, id) {
+async function tabIntoBox(page: import("puppeteer-core").Page, id: string) {
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press("Tab");
     await settle(30);
     if ((await where(page, id)).inBox) return;
   }
 }
-const where = (page, id) => page.evaluate(i => {
+const where = (page: import("puppeteer-core").Page, id: string) => page.evaluate(i => {
   const ta = els[i].ta, active = document.activeElement;
   return {
     start: ta.selectionStart, end: ta.selectionEnd, length: ta.value.length, value: ta.value,
@@ -118,12 +118,12 @@ const where = (page, id) => page.evaluate(i => {
 // the keyboard is up with the caret in the first card's box; one step went on to the next card,
 // where the words were typed if given and the caret left leftBy places from their end; one step
 // came back to the first card, so the next step goes into the next card's box
-async function prepare(editor, { words = "", leftBy = 0 } = {}) {
+async function prepare(editor: boolean, { words = "", leftBy = 0 } = {}) {
   const first = await create("Caret end first");
   await create("Caret end second");
   const { page, problems } = await openPhone(`/m?box=${first}`, { editor });
   await page.waitForSelector(`#box-${first}.sel`, { timeout: 5000 });
-  const next = await page.evaluate(() => cardStepTarget(1).id);
+  const next: string = await page.evaluate(() => cardStepTarget(1).id);
   if (editor) {
     await page.waitForFunction(ids => ids.every(i => els[i].field.formatted()), { timeout: 8000 }, [first, next]);
   }
@@ -149,7 +149,7 @@ async function prepare(editor, { words = "", leftBy = 0 } = {}) {
 
 // the keyboard is down with the first card's box holding the words, if any, and the caret left at their
 // start; the focus is on the card's title, so a Tab is the browser's own move into the box
-async function prepareTab(editor, words) {
+async function prepareTab(editor: boolean, words: string) {
   const first = await create("Caret tab");
   const { page, problems } = await openPhone(`/m?box=${first}`, { editor });
   await page.waitForSelector(`#box-${first}.sel`, { timeout: 5000 });
@@ -164,7 +164,7 @@ async function prepareTab(editor, words) {
     await page.keyboard.press("Home");
     await settle(200);
   }
-  await page.evaluate(() => document.activeElement.blur());
+  await page.evaluate(() => document.activeElement!.blur());
   await keyboard(page, PHONE.height);
   await settle(700);
   await page.evaluate(i => editTitle(i), first);
@@ -317,12 +317,12 @@ for (const editor of [false, true]) {
         new MutationObserver(() => { if (foot.classList.contains("nocaret")) window.__heldSeen = true; })
           .observe(foot, { attributes: true, attributeFilter: ["class"] });
         new MutationObserver(records => {
-          if (records.some(r => /translateZ/.test(r.target.style.transform))) window.__styled = true;
+          if (records.some<PhoneCaretEndStyleRecord>(r => /translateZ/.test(r.target.style.transform))) window.__styled = true;
         }).observe(foot, { attributes: true, attributeFilter: ["style"], subtree: true });
         const original = ta.setSelectionRange;
         Object.defineProperty(ta, "setSelectionRange", {
           configurable: true, writable: true,
-          value(...args) {
+          value(...args: Parameters<HTMLTextAreaElement["setSelectionRange"]>) {
             window.__moves.push({ from: args[0], to: args[1], back: window.__heldSeen && !foot.classList.contains("nocaret") });
             return original.apply(this, args);
           },
@@ -330,7 +330,7 @@ for (const editor of [false, true]) {
       }, next);
       await chord(page, "ArrowRight");
       await settle(900);
-      const moves = (await page.evaluate(() => window.__moves)).filter(m => m.back).map(m => [m.from, m.to]);
+      const moves = (await page.evaluate((): PhoneCaretEndMove[] => window.__moves)).filter(m => m.back).map(m => [m.from, m.to]);
       assert.deepEqual(moves.slice(0, 2), [[WORDS.length - 1, WORDS.length - 1], [WORDS.length, WORDS.length]],
         "the caret was not moved off its place and back once the colour returned");
       const landed = await where(page, next);
@@ -348,12 +348,12 @@ for (const editor of [false, true]) {
       await page.evaluate(i => {
         window.__transforms = [];
         new MutationObserver(records => {
-          for (const r of records) window.__transforms.push({ t: performance.now(), value: r.target.style.transform });
+          for (const r of records as PhoneCaretEndStyleRecord[]) window.__transforms.push({ t: performance.now(), value: r.target.style.transform });
         }).observe(els[i].bottombar, { attributes: true, attributeFilter: ["style"], subtree: true });
       }, next);
       await chord(page, "ArrowRight");
       await settle(900);
-      const seen = await page.evaluate(() => window.__transforms);
+      const seen = await page.evaluate((): PhoneCaretEndTransform[] => window.__transforms);
       const set = seen.find(s => /translateZ/.test(s.value));
       assert.ok(set, "no transform was applied to the empty box's field");
       const cleared = seen.find(s => s.t > set.t && s.value === "");
@@ -379,7 +379,7 @@ for (const editor of [false, true]) {
         const original = ta.setSelectionRange;
         Object.defineProperty(ta, "setSelectionRange", {
           configurable: true, writable: true,
-          value(...args) {
+          value(...args: Parameters<HTMLTextAreaElement["setSelectionRange"]>) {
             window.__moves.push({ from: args[0], to: args[1], back: window.__heldSeen && !foot.classList.contains("nocaret") });
             return original.apply(this, args);
           },
@@ -391,7 +391,7 @@ for (const editor of [false, true]) {
       const landed = await where(page, first);
       assert.equal(landed.inBox, true, "the Tab did not reach the box");
       assert.deepEqual([landed.start, landed.end, landed.length], [WORDS.length, WORDS.length, WORDS.length]);
-      const moves = (await page.evaluate(() => window.__moves)).filter(m => m.back).map(m => [m.from, m.to]);
+      const moves = (await page.evaluate((): PhoneCaretEndMove[] => window.__moves)).filter(m => m.back).map(m => [m.from, m.to]);
       assert.deepEqual(moves.slice(0, 2), [[WORDS.length - 1, WORDS.length - 1], [WORDS.length, WORDS.length]],
         "the caret was not moved off its place and back once the colour returned");
       assert.deepEqual(problems, []);
@@ -405,7 +405,7 @@ for (const editor of [false, true]) {
     try {
       await page.evaluate(i => {
         window.__focusCalls = [];
-        const focus = HTMLElement.prototype.focus;
+        const focus: Function = HTMLElement.prototype.focus;
         HTMLElement.prototype.focus = function (options) {
           const box = this.closest("article.box");
           window.__focusCalls.push({ box: box && box.id, preventScroll: !!(options && options.preventScroll) });
@@ -415,7 +415,7 @@ for (const editor of [false, true]) {
       await keyboard(page, PHONE.height - KEYBOARD);
       await page.keyboard.press("Tab");
       await settle(900);
-      const calls = (await page.evaluate(() => window.__focusCalls)).filter(c => c.box === "box-" + first);
+      const calls = (await page.evaluate((): PhoneCaretEndFocusCall[] => window.__focusCalls)).filter(c => c.box === "box-" + first);
       assert.deepEqual(calls, [{ box: "box-" + first, preventScroll: true }], "the box was not focused once, without scrolling");
       const landed = await where(page, first);
       assert.equal(landed.inBox, true, "the Tab did not reach the box");
@@ -430,7 +430,7 @@ for (const editor of [false, true]) {
     const { page, problems, first } = await prepareTab(editor, WORDS);
     try {
       await page.evaluate(i => els[i].bottombar.querySelector(".clipbtn").focus(), first);
-      assert.equal(await page.evaluate(() => document.activeElement.className), "clipbtn", "the paper clip did not take the focus");
+      assert.equal(await page.evaluate(() => document.activeElement!.className), "clipbtn", "the paper clip did not take the focus");
       await keyboard(page, PHONE.height - KEYBOARD);
       await page.keyboard.press("Tab");
       await settle(900);
@@ -449,13 +449,13 @@ for (const editor of [false, true]) {
       await page.evaluate(i => {
         window.__transforms = [];
         new MutationObserver(records => {
-          for (const r of records) window.__transforms.push({ t: performance.now(), value: r.target.style.transform });
+          for (const r of records as PhoneCaretEndStyleRecord[]) window.__transforms.push({ t: performance.now(), value: r.target.style.transform });
         }).observe(els[i].bottombar, { attributes: true, attributeFilter: ["style"], subtree: true });
       }, first);
       await keyboard(page, PHONE.height - KEYBOARD);
       await tabIntoBox(page, first);
       await settle(900);
-      const seen = await page.evaluate(() => window.__transforms);
+      const seen = await page.evaluate((): PhoneCaretEndTransform[] => window.__transforms);
       const set = seen.find(s => /translateZ/.test(s.value));
       assert.ok(set, "no transform was applied to the empty box's field");
       const cleared = seen.find(s => s.t > set.t && s.value === "");
@@ -473,9 +473,9 @@ for (const editor of [false, true]) {
     const { page, problems, first } = await prepareTab(editor, WORDS);
     try {
       await keyboard(page, PHONE.height - KEYBOARD);
-      await page.evaluate(() => document.activeElement.blur());
-      const box = await (await page.$("article.box.sel .compose > textarea:not(.twin), article.box.sel .compose > .cffield")).boundingBox();
-      await page.touchscreen.tap(box.x + 40, box.y + box.height / 2);
+      await page.evaluate(() => document.activeElement!.blur());
+      const box = await (await page.$("article.box.sel .compose > textarea:not(.twin), article.box.sel .compose > .cffield"))!.boundingBox();
+      await page.touchscreen.tap(box!.x + 40, box!.y + box!.height / 2);
       await settle(900);
       const landed = await where(page, first);
       assert.equal(landed.inBox, true, "the tap did not reach the box");
@@ -493,7 +493,7 @@ for (const editor of [false, true]) {
       await page.evaluate(i => {
         window.__focusCalls = [];
         window.__hold = [];
-        const focus = HTMLElement.prototype.focus;
+        const focus: Function = HTMLElement.prototype.focus;
         HTMLElement.prototype.focus = function (options) {
           const box = this.closest("article.box");
           window.__focusCalls.push({ t: performance.now(), preventScroll: !!(options && options.preventScroll), box: box && box.id });
@@ -505,7 +505,7 @@ for (const editor of [false, true]) {
       }, next);
       await chord(page, "ArrowRight");
       await settle(900);
-      const { calls, hold } = await page.evaluate(() => ({ calls: window.__focusCalls, hold: window.__hold }));
+      const { calls, hold } = await page.evaluate((): PhoneCaretEndFocusWatch => ({ calls: window.__focusCalls, hold: window.__hold }));
       const onNext = calls.filter(c => c.box === "box-" + next);
       assert.ok(onNext.length >= 1, "the next card's box was not focused");
       assert.ok(onNext.every(c => c.preventScroll), "a focus call on the next card's box allowed scrolling");

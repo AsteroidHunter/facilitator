@@ -1,20 +1,20 @@
 // The page's mode, settings builder and save handler with the real recorder.
 // No browser, phone, server or network is used. Old-source paths prove regressions.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { test } = require("node:test");
-const { fixture } = require("./phone-history-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { test }: typeof import("node:test") = require("node:test");
+const { fixture }: import("./phone-history-fixture.cts").Api = require("./phone-history-fixture.cts");
 const html = readFileSync(process.env.PHONE_DEVELOPER_SOURCE || path.join(__dirname, "..", "m.html"), "utf8");
 const logic = readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8");
-const between = (text, first, last) => {
+const between = (text: string, first: string, last: string) => {
   const start = text.indexOf(first), end = text.indexOf(last, start);
   assert.ok(start >= 0 && end > start, `missing ${first}`);
   return text.slice(start, end);
 };
-function element(tag = "div", classes = "", textContent = "") {
-  const names = new Set(classes.split(" ")), listeners = {};
+function element(tag = "div", classes = "", textContent = ""): PhoneDeveloperModeElement {
+  const names = new Set(classes.split(" ")), listeners: Record<string, (e?: unknown) => unknown> = {};
   return {
     tag, textContent, dataset: {}, childNodes: [], disabled: false,
     classList: { contains: name => names.has(name), add: name => names.add(name),
@@ -25,7 +25,7 @@ function element(tag = "div", classes = "", textContent = "") {
     addEventListener(name, fn) { listeners[name] = fn; }, click() { return listeners.click?.(); },
   };
 }
-function phone(store = new Map()) {
+function phone(store = new Map()): ReturnType<typeof fixture> & PhoneDeveloperModePhone {
   const nodes = Object.fromEntries(["homeversion", "savediagnostic", "diagnostictoast", "setpage"]
     .map(id => [id, element()]));
   nodes.savediagnostic.textContent = "Save diagnostic history";
@@ -35,7 +35,7 @@ function phone(store = new Map()) {
     return group;
   });
   const source = element(); source.querySelectorAll = () => groups;
-  const f = fixture("phone", { setup(context) {
+  const f = fixture("phone", { setup(context: PhoneDeveloperModeContext) {
     const body = element(); context.document.body = body; context.document.activeElement = body;
     context.document.getElementById = id => nodes[id];
     context.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
@@ -80,7 +80,7 @@ function phone(store = new Map()) {
     },
   };
 }
-const incidents = batches => batches.flatMap(b => b.reports).filter(r => r.kind === "incident");
+const incidents: (batches: PhoneDeveloperModeBatch[]) => PhoneDeveloperModeReport[] = batches => batches.flatMap(b => b.reports).filter(r => r.kind === "incident");
 
 test("off by default: no section, inert shortcut and direct save, no automatic history or upload", async () => {
   const f = phone(); f.history.capability(5);
@@ -92,7 +92,7 @@ test("off by default: no section, inert shortcut and direct save, no automatic h
   assert.equal(f.calls.length, 0); assert.equal(f.beacons.length, 0);
   f.hidden(false); f.taps();
   const pending = f.history.mark("settings"); f.at(51000); await f.run(); await pending;
-  assert.equal(incidents(f.calls)[0].events.some(e => e.event === "send"), false, "off-mode history survived");
+  assert.equal(incidents(f.calls)[0].events!.some(e => e.event === "send"), false, "off-mode history survived");
 });
 
 test("seven quick taps enable section, shortcut, button and automatic saves; seven more disable them", async () => {
@@ -148,7 +148,7 @@ test("turning off discards a held offline history and stops lifecycle beacons an
   assert.equal(f.nodes.savediagnostic.textContent, "Save diagnostic history");
   f.at(45000); await f.run();
   assert.equal(incidents(f.calls).length, 1);
-  assert.ok(incidents(f.calls)[0].marked > 1800000022000, "old retry was revived");
+  assert.ok(incidents(f.calls)[0].marked! > 1800000022000, "old retry was revived");
 });
 
 test("turning off cancels recovery collections without overwriting the mode toast or a new save", async () => {
@@ -163,10 +163,10 @@ test("turning off cancels recovery collections without overwriting the mode toas
 test("ordinary page errors and notification lines remain enabled while histories are off", async () => {
   const f = phone();
   f.context.reportProblem("render", new Error("fixture error")); f.fire("pagehide");
-  const batch = JSON.parse(await f.beacons[0].body.text());
+  const batch: PhoneDeveloperModeBatch = JSON.parse(await f.beacons[0].body.text());
   assert.equal(batch.reports[0].kind, "render"); assert.equal(incidents([batch]).length, 0);
   f.context.reportNotice({ kind: "notifycheck", source: "start", perm: "granted", reg: true, sub: "yes" }); await f.run();
-  assert.ok(f.calls.some(b => b.reports.some(r => r.kind === "notifycheck")));
+  assert.ok(f.calls.some<PhoneDeveloperModeBatch>(b => b.reports.some(r => r.kind === "notifycheck")));
 });
 
 test("disabling before a scheduled upload cancels it and resolves the caller", async () => {
@@ -189,7 +189,7 @@ test("an active upload is aborted and queued saves cannot revive after re-enabli
   const first = f.history.mark("settings"); await f.run();
   const queued = f.history.mark("shortcut");
   assert.equal(f.calls.length, 1);
-  f.taps(); assert.equal(oldSignal.aborted, true);
+  f.taps(); assert.equal(oldSignal!.aborted, true);
   f.taps(); await f.run();
   assert.equal((await first).status, "disabled");
   assert.equal((await queued).status, "disabled");
@@ -197,11 +197,11 @@ test("an active upload is aborted and queued saves cannot revive after re-enabli
   let newResolve;
   f.answer(() => new Promise(resolve => { newResolve = resolve; }));
   const fresh = f.history.mark("settings"); await f.run();
-  oldResolve({ ok: false, status: 400 }); await f.run();
+  oldResolve!({ ok: false, status: 400 }); await f.run();
   const next = f.history.mark("shortcut"); await f.run();
   assert.equal(f.calls.length, 2, "old completion cleared the new upload's busy flag");
   f.answer("saved");
-  newResolve({ ok: true, json: async () => ({ ok: true, written: 1, dropped: 0 }) });
+  newResolve!({ ok: true, json: async () => ({ ok: true, written: 1, dropped: 0 }) });
   await f.run();
   assert.equal((await fresh).status, "saved");
   assert.equal((await next).status, "saved");
@@ -215,7 +215,7 @@ test("a late schema refusal cannot send a fallback history after off then on", a
   const pending = f.history.mark("settings"); f.at(22000); await f.run();
   assert.equal(f.calls.length, 1);
   f.taps(); f.taps();
-  respond({ ok: false, status: 400 }); await f.run();
+  respond!({ ok: false, status: 400 }); await f.run();
   assert.equal((await pending).status, "disabled");
   assert.equal(f.calls.length, 1, "schema fallback uploaded discarded history");
   f.hidden(true); f.fire("pagehide"); assert.equal(f.beacons.length, 0);
@@ -240,8 +240,8 @@ test("disabled triggers record nothing and old trace tokens and frame callbacks 
   const pending = f.history.mark("settings"); f.at(30000); await f.run(); await pending;
   assert.equal(f.calls.length, 1); const report = incidents(f.calls)[0];
   assert.equal(report.reason, "manual");
-  assert.equal(report.events.some(e => e.box === "m13" || ["request", "frame", "timer", "viewport"].includes(e.event) || e.part === "observer"), false);
-  assert.ok(report.events.some(e => e.event === "send" && e.box === "m12"));
+  assert.equal(report.events!.some(e => e.box === "m13" || ["request", "frame", "timer", "viewport"].includes(e.event) || e.part === "observer"), false);
+  assert.ok(report.events!.some(e => e.event === "send" && e.box === "m12"));
 });
 
 for (const name of ["board", "page"]) {
@@ -251,7 +251,7 @@ for (const name of ["board", "page"]) {
     f.context.reportProblem("render", new Error("fixture render"));
     await assert.rejects(f.context.fetch("/broken"), /fixture request failure/);
     f.fire("pagehide");
-    const batch = JSON.parse(await f.beacons[0].body.text());
+    const batch: PhoneDeveloperModeBatch = JSON.parse(await f.beacons[0].body.text());
     assert.equal(batch.page, name);
     assert.deepEqual(batch.reports.map(r => r.kind), ["render", "fetch"]);
     f.context.reportNotice({ kind: "notifytap", outcome: "opened" }); await f.run();
@@ -262,14 +262,16 @@ for (const name of ["board", "page"]) {
 
 test("disabling drops page-side create and gesture samples and stale frame notes", async () => {
   const f = phone(); f.history.capability(5);
-  let reads = 0; const observers = [];
-  const scroller = {
+  let reads = 0; const observers: { fn: (...records: unknown[]) => void; disconnected: boolean }[] = [];
+  const scroller: PhoneDeveloperModeScroller = {
     get scrollTop() { reads++; return 400; }, clientHeight: 500, scrollHeight: 1500,
     isConnected: true, querySelector: () => ({}),
     closest: selector => selector === ".box.sel .replyview" || selector === ".box.sel" ? scroller : null,
   };
   Object.assign(f.context, { hist: null, MutationObserver: class {
-    constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.disconnected = true; }
+    declare fn: (...records: unknown[]) => void;
+    declare disconnected: boolean;
+    constructor(fn: (...records: unknown[]) => void) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.disconnected = true; }
   } });
   const down = () => f.fireDocument("touchstart", { touches: [{ clientX: 200, clientY: 600 }], target: scroller });
   down(); assert.equal(reads, 0, "off-mode gestures still measured diagnostic geometry");
@@ -284,5 +286,5 @@ test("disabling drops page-side create and gesture samples and stale frame notes
   f.fireDocument("touchend", { type: "touchend" });
   const pending = f.history.mark("settings"); f.at(25000); await f.run(); await pending;
   const report = incidents(f.calls)[0];
-  assert.equal(report.events.some(e => ["frame-one", "frame-two", "reply-swap", "touch", "touch-end"].includes(e.part)), false);
+  assert.equal(report.events!.some(e => ["frame-one", "frame-two", "reply-swap", "touch", "touch-end"].includes(e.part)), false);
 });

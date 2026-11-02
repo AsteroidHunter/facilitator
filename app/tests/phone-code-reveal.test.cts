@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 // On the phone a code block's copy button is hidden at rest. It shows (the sheet
 // fades it, the page sets copyshown on the block) while the block is scrolled
@@ -21,20 +21,20 @@ const SOURCE = HTML.slice(start, HTML.indexOf("\n}\n", start) + 3);
 const TICK = '<svg><path d="M4 12.5 10 18.5 20 6"/></svg>';
 const ICON = "<svg><rect/></svg>";
 
-function world() {
-  const listeners = [], pending = new Map();
+function world(): PhoneCodeRevealWorld {
+  const listeners: PhoneCodeRevealListener[] = [], pending = new Map<number, { fn: () => void; at: number }>();
   let now = 0, nextTimer = 1;
-  const classes = () => {
-    const set = new Set();
+  const classes: () => PhoneCodeRevealClassList = () => {
+    const set = new Set<string>();
     return { add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c) };
   };
-  const wrapOf = () => {
+  const wrapOf: () => PhoneCodeRevealWrap = () => {
     const button = { innerHTML: ICON };
     return { classList: classes(), querySelector: sel => sel === ".copybtn" ? button : null, button };
   };
-  const wraps = { long: wrapOf(), short: wrapOf() };
+  const wraps: Record<string, PhoneCodeRevealWrap> = { long: wrapOf(), short: wrapOf() };
   // a stand-in element: finds its wrap by .codeblockwrap, and is pre.codeblock when it is the code
-  const part = (wrap, isCode = false) => ({
+  const part: (wrap: PhoneCodeRevealWrap, isCode?: boolean) => PhoneCodeRevealPart = (wrap, isCode = false) => ({
     matches: sel => isCode && sel === "pre.codeblock",
     closest: sel => sel === ".codeblockwrap" ? wrap : null,
   });
@@ -43,9 +43,9 @@ function world() {
     document: { addEventListener: (type, fn, options) => listeners.push({ type, fn, options }) },
     setTimeout: (fn, ms) => { const id = nextTimer++; pending.set(id, { fn, at: now + ms }); return id; },
     clearTimeout: id => { pending.delete(id); },
-  });
+  } satisfies PhoneCodeRevealSandbox);
   vm.runInContext(SOURCE, context);
-  const fire = (type, target) => {
+  const fire = (type: string, target: object) => {
     const event = {
       target, defaultPrevented: false,
       preventDefault() { this.defaultPrevented = true; },
@@ -55,7 +55,7 @@ function world() {
     for (const l of listeners) if (l.type === type) l.fn(event);
     return event;
   };
-  const wait = ms => {
+  const wait: (ms: number) => void = ms => {
     const until = now + ms;
     for (;;) {
       const due = [...pending].filter(([, t]) => t.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
@@ -66,7 +66,7 @@ function world() {
     }
     now = until;
   };
-  const shown = name => wraps[name].classList.contains("copyshown");
+  const shown: (name: string) => boolean = name => wraps[name].classList.contains("copyshown");
   return { listeners, wraps, shown, wait, fire,
     code: name => part(wraps[name], true), inside: name => part(wraps[name]), outside };
 }

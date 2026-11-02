@@ -1,10 +1,10 @@
 // Run the phone's real drawer listeners with event clocks and coordinates.
 // No browser, layout, server or live board is involved.
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const { test } = require('node:test');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const { test }: typeof import("node:test") = require('node:test');
+const vm: typeof import("node:vm") = require('node:vm');
 const html = readFileSync(process.env.DRAWER_FLICK_SOURCE || path.join(__dirname, '..', 'm.html'), 'utf8');
 const start = html.indexOf('{\n  const EDGE = 28;    // how far in from an edge a pull may begin');
 const finish = html.indexOf("\n// the list's fades, the board's own:", start);
@@ -16,14 +16,14 @@ const clickStart = html.indexOf('// a tap on the card with the list out');
 const clickEnd = html.indexOf('// the two circles at the ends', clickStart);
 assert.ok(clickStart > 0 && clickEnd > clickStart, 'card tap listener is present');
 
-function fixture({ open = null, width = 300, mouse = false } = {}) {
-  const listeners = new Map(), pageListeners = new Map(), paints = [], runs = [], classes = new Set();
+function fixture({ open = null, width = 300, mouse = false }: { open?: string | null; width?: number; mouse?: boolean } = {}) {
+  const listeners = new Map<string, { fn: PhoneDrawerFlickListener; options: { passive?: boolean } }>(), pageListeners = new Map<string, PhoneDrawerFlickListener>(), paints: { side: string; at: number }[] = [], runs: { side: string; at: number; release?: boolean }[] = [], classes = new Set<string>();
   const tickets = { dataset: { side: 'left' } }, settings = { dataset: { side: 'right' } };
-  const page = { addEventListener: (type, fn) => pageListeners.set(type, fn) };
+  const page = { addEventListener: (type: string, fn: PhoneDrawerFlickListener) => pageListeners.set(type, fn) };
   const cardPane = { getBoundingClientRect: () => ({ left: 30, right: 360, top: 300, bottom: 800 }) };
   let shown = open === 'left' ? tickets : open === 'right' ? settings : null;
-  let x = 0, y = 400, target = null;
-  const runMenu = (p, at, release) => {
+  let x = 0, y = 400, target: unknown = null;
+  const runMenu = (p: PhoneDrawerFlickMenu, at: number, release?: boolean) => {
     runs.push({ side: p.dataset.side, at, release });
     shown = at ? p : null;
     classes.delete('menudrag');
@@ -32,8 +32,8 @@ function fixture({ open = null, width = 300, mouse = false } = {}) {
     tickets, settings, page, cardPane, innerWidth: 390, homeOpen: false,
     performance: { now: () => 10000 }, // delivery time is deliberately unrelated to event time
     document: {
-      addEventListener: (type, fn, options) => listeners.set(type, { fn, options }),
-      body: { classList: { add: (...names) => names.forEach(c => classes.add(c)), remove: (...names) => names.forEach(c => classes.delete(c)) } },
+      addEventListener: (type: string, fn: PhoneDrawerFlickListener, options: { passive?: boolean }) => listeners.set(type, { fn, options }),
+      body: { classList: { add: (...names: string[]) => names.forEach(c => classes.add(c)), remove: (...names: string[]) => names.forEach(c => classes.delete(c)) } },
     },
     menuOut: () => shown,
     drawerOpen: () => shown === tickets,
@@ -41,22 +41,22 @@ function fixture({ open = null, width = 300, mouse = false } = {}) {
     menuTravel: () => width,
     menuSign: p => p.dataset.side === 'right' ? -1 : 1,
     dismissEditor() {}, closeProjects() {}, tracePhone() {}, stopList() {},
-    paintMenu: (p, at) => paints.push({ side: p.dataset.side, at }),
+    paintMenu: (p: PhoneDrawerFlickMenu, at: number) => paints.push({ side: p.dataset.side, at }),
     runMenu,
-  });
+  } satisfies PhoneDrawerFlickSandbox);
   vm.runInContext(html.slice(policyStart, policyEnd) + '\n' + html.slice(clickStart, clickEnd) + '\n' + html.slice(start, finish), context);
-  function fire(kind, t, px = x, py = y, extra = {}) {
+  function fire(kind: "start" | "move" | "end" | "cancel", t: number, px = x, py = y, extra: Record<string, unknown> = {}) {
     x = px; y = py;
     if (Object.hasOwn(extra, 'target')) target = extra.target;
     const type = mouse ? { start: 'mousedown', move: 'mousemove', end: 'mouseup', cancel: 'touchcancel' }[kind]
       : { start: 'touchstart', move: 'touchmove', end: 'touchend', cancel: 'touchcancel' }[kind];
     const point = { clientX: x, clientY: y };
-    listeners.get(type).fn({ type, timeStamp: t, ...point, button: 0, target,
+    listeners.get(type)!.fn({ type, timeStamp: t, ...point, button: 0, target,
       touches: kind === 'end' || kind === 'cancel' ? [] : [point],
       changedTouches: [point], ...extra });
   }
-  function click(t, extra = {}) {
-    pageListeners.get('click')({ type: 'click', timeStamp: t, target: page,
+  function click(t: number, extra = {}) {
+    pageListeners.get('click')!({ type: 'click', timeStamp: t, target: page,
       preventDefault() {}, stopPropagation() {}, ...extra });
   }
   return { fire, click, page, tickets, cardPane, listeners, paints, runs, classes, shown: () => shown?.dataset.side || null };
@@ -229,7 +229,7 @@ test('all drawer touch and mouse listeners remain passive', () => {
 });
 
 test('the flick needs both 18px of recent travel and 0.4px/ms', () => {
-  for (const [dx, ms, expected] of [[18, 45, 'left'], [17, 40, null], [18, 46, null]]) {
+  for (const [dx, ms, expected] of [[18, 45, 'left'], [17, 40, null], [18, 46, null]] as [number, number, string | null][]) {
     const f = fixture();
     f.fire('start', 1000, 8);
     f.fire('move', 1000 + ms, 8 + dx);
@@ -248,7 +248,7 @@ test('a sparse slow move does not turn into a flick at the window boundary', () 
 
 for (const mouse of [false, true]) {
   const input = mouse ? 'mouse' : 'touch';
-  const cardStart = (f, t = 1000, x = 200, y = 500) => f.fire('start', t, x, y, { target: f.page });
+  const cardStart = (f: ReturnType<typeof fixture>, t = 1000, x = 200, y = 500) => f.fire('start', t, x, y, { target: f.page });
 
   test(`an upward ${input} flick on the visible card closes the left drawer`, () => {
     const f = fixture({ mouse, open: 'left' });
@@ -311,7 +311,7 @@ for (const mouse of [false, true]) {
   });
 
   test(`the upward ${input} card flick requires 18px and 0.4px/ms`, () => {
-    for (const [distance, ms, expected] of [[18, 45, null], [17, 40, 'left'], [18, 46, 'left']]) {
+    for (const [distance, ms, expected] of [[18, 45, null], [17, 40, 'left'], [18, 46, 'left']] as [number, number, string | null][]) {
       const f = fixture({ mouse, open: 'left' });
       cardStart(f);
       f.fire('move', 1000 + ms, 200, 500 - distance);
@@ -386,7 +386,7 @@ for (const mouse of [false, true]) {
       ['above', 200, 299, 'page'], ['below', 200, 801, 'page'],
       ['left', 29, 500, 'page'], ['right', 361, 500, 'page'],
       ['ticket', 200, 500, 'tickets'], ['control', 200, 500, 'control'],
-    ]) {
+    ] as [string, number, number, "page" | "tickets" | "control"][]) {
       const f = fixture({ mouse, open: 'left' });
       f.fire('start', 1000, x, y, { target: target === 'control' ? {} : f[target] });
       f.fire('move', 1040, x, y - 30);
@@ -434,8 +434,8 @@ test('compatibility mouse events after a slow touch drag cannot restore tap dism
   f.fire('start', 1000, 200, 500, { target: f.page });
   f.fire('move', 1300, 200, 470);
   f.fire('end', 1310);
-  for (const [type, timeStamp] of [['mousedown', 1320], ['mouseup', 1330]]) {
-    f.listeners.get(type).fn({ type, timeStamp, target: f.page, button: 0, clientX: 200, clientY: 470 });
+  for (const [type, timeStamp] of [['mousedown', 1320], ['mouseup', 1330]] as [string, number][]) {
+    f.listeners.get(type)!.fn({ type, timeStamp, target: f.page, button: 0, clientX: 200, clientY: 470 });
   }
   f.click(1331);
   assert.equal(f.shown(), 'left');

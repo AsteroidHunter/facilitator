@@ -6,14 +6,14 @@
 // script asks for. No browser, layout engine or server: this proves the drop
 // the page asks for and when, not the frames a phone paints.
 // PHONE_FIT_SOURCE runs the same checks on an old copy of m.html.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 const HTML = readFileSync(process.env.PHONE_FIT_SOURCE || path.join(__dirname, "..", "m.html"), "utf8");
 
-function between(start, end, optional = false) {
+function between(start: string, end: string, optional = false) {
   const at = HTML.indexOf(start), to = HTML.indexOf(end, at + start.length);
   if (optional && at < 0) return "";
   assert.ok(at >= 0 && to > at, `missing source between ${start} and ${end}`);
@@ -21,10 +21,10 @@ function between(start, end, optional = false) {
 }
 const MENUS = between('const page = document.getElementById("page");', "// the list's fades, the board's own");
 const FIT = between("// what the section on show leaves spare", "// The keyboard pick belongs only to this drawer", true);
-const PANE = HTML.match(/function drawerPane\(\)\{[\s\S]*?\n\}/)[0];
+const PANE = HTML.match(/function drawerPane\(\)\{[\s\S]*?\n\}/)![0];
 const CSS = between("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
-function rule(selector) {
-  const declarations = {};
+function rule(selector: string) {
+  const declarations: Record<string, string> = {};
   for (const [, selectors, body] of CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!selectors.split(",").some(s => s.trim() === selector)) continue;
     for (const part of body.split(";")) {
@@ -43,14 +43,14 @@ const PAD_TOP = 11, PAD_FOOT = 18, ROW = 52, GAP = 6, NOTE = 33;
 const TRAVEL = 300;              // the list's travel across: offsetLeft 10 + offsetWidth 290
 const VIEWS = ["todo", "docked", "deferred", "done"];
 // a section's own height: its rows, the gaps between them and its padding, or its empty note
-const rowsHeight = n => PAD_TOP + (n ? n * ROW + (n - 1) * GAP : NOTE) + PAD_FOOT;
+const rowsHeight: (n: number) => number = n => PAD_TOP + (n ? n * ROW + (n - 1) * GAP : NOTE) + PAD_FOOT;
 
-function fixture({ reduced = false, rows = { todo: 2, docked: 0, deferred: 12, done: 30 } } = {}) {
-  const played = [], frames = [], observers = [], resizers = [], records = [], nodes = {}, clock = { now: 0 };
+function fixture({ reduced = false, rows = { todo: 2, docked: 0, deferred: 12, done: 30 } }: { reduced?: boolean; rows?: Record<string, number> } = {}) {
+  const played: PhoneDrawerFitAnimation[] = [], frames: ((t: number) => void)[] = [], observers: PhoneDrawerFitWatch[] = [], resizers: ((entries: unknown[]) => void)[] = [], records: PhoneDrawerFitRecord[] = [], nodes: Record<string, PhoneDrawerFitElement> = {}, clock = { now: 0 };
   let view = "todo";
-  function element(id, parent = null) {
-    const classes = new Set(), props = new Map(), handlers = {};
-    const el = {
+  function element(id: string, parent: PhoneDrawerFitElement | null = null) {
+    const classes = new Set<string>(), props = new Map<string, string>(), handlers: Record<string, ((e: any) => void)[]> = {};
+    const el: PhoneDrawerFitElement = {
       id, dataset: {}, parentNode: parent, offsetLeft: 10, offsetWidth: 290,
       classList: {
         add(...names) { names.forEach(n => el.classList.toggle(n, true)); },
@@ -73,10 +73,10 @@ function fixture({ reduced = false, rows = { todo: 2, docked: 0, deferred: 12, d
       getAnimations: () => played.filter(a => a.el === el && a.playState === "running"),
       querySelector: () => null, querySelectorAll: () => [], closest: () => null,
       animate(keyframes, options) {
-        let settle, fail;
+        let settle: (a: PhoneDrawerFitAnimation) => void, fail: (e: Error) => void;
         const finished = new Promise((resolve, reject) => { settle = resolve; fail = reject; });
         finished.catch(() => {});
-        const a = { el, keyframes, options, id: options.id, playState: "running", currentTime: 0, startTime: null, finished,
+        const a: PhoneDrawerFitAnimation = { el, keyframes, options, id: options.id, playState: "running", currentTime: 0, startTime: null, finished,
           cancel() { if (a.playState === "running") { a.playState = "idle"; fail(new Error("cancelled")); } },
           land() { if (a.playState === "running") { a.playState = "finished"; settle(a); } } };
         played.push(a);
@@ -97,13 +97,13 @@ function fixture({ reduced = false, rows = { todo: 2, docked: 0, deferred: 12, d
   const room = () => parseFloat(nodes.page.style.getPropertyValue("--list-room") || nodes.page.style.getPropertyValue("--list-drop")) || 0;
   const sheet = element("tiksheet", nodes.tickets);
   Object.defineProperty(sheet, "clientHeight", { get: () => Math.max(0, Math.round(room() * SHARE) - HEAD + AIR) });
-  const panes = {};
+  const panes: Record<string, PhoneDrawerFitElement> = {};
   for (const name of VIEWS) {
     const pane = panes[name] = element(name, sheet);
     pane.parentElement = sheet;
     pane.rows = rows[name];
     // as tall as its own rows and never taller than the list
-    Object.defineProperty(pane, "offsetHeight", { configurable: true, get: () => Math.min(rowsHeight(pane.rows), sheet.clientHeight) });
+    Object.defineProperty(pane, "offsetHeight", { configurable: true, get: () => Math.min(rowsHeight(pane.rows!), sheet.clientHeight!) });
   }
   const body = element("body");
   body.clientHeight = BODY;
@@ -111,10 +111,10 @@ function fixture({ reduced = false, rows = { todo: 2, docked: 0, deferred: 12, d
   const document = element("document");
   Object.assign(document, { body, documentElement: element("html"), activeElement: null, timeline,
     getElementById: id => nodes[id],
-    querySelector: selector => panes[/data-view="([^"]+)"/.exec(selector)?.[1]] || null,
-    querySelectorAll: selector => selector === ".tikpane" ? Object.values(panes) : [] });
-  class ResizeObserver { constructor(fn) { resizers.push(fn); } observe() {} }
-  class MutationObserver { constructor(fn) { this.fn = fn; } observe(target, options) { observers.push({ fn: this.fn, target, options }); } }
+    querySelector: selector => panes[/data-view="([^"]+)"/.exec(selector)?.[1] as string] || null,
+    querySelectorAll: selector => selector === ".tikpane" ? Object.values(panes) : [] } satisfies PhoneDrawerFitDocumentParts);
+  class ResizeObserver { constructor(fn: (entries: unknown[]) => void) { resizers.push(fn); } observe() {} }
+  class MutationObserver { constructor(fn: (records: PhoneDrawerFitRecord[]) => void) { (this as any).fn = fn; } observe(this: any, target: PhoneDrawerFitElement, options: MutationObserverInit) { observers.push({ fn: this.fn, target, options }); } }
   const context = vm.createContext({
     document, window: { ResizeObserver }, ResizeObserver, MutationObserver,
     innerWidth: 390, macHost: null, homeOpen: false, lastTicketTap: null, lastState: null,
@@ -127,9 +127,9 @@ function fixture({ reduced = false, rows = { todo: 2, docked: 0, deferred: 12, d
     tracePhone() {}, endPhoneTrace() {}, traceFrameOpportunity() {},
     editing: () => false, closeProjects() {}, dropResponseScroll() {}, renderTickets() {},
     curView: () => view,
-  });
+  } satisfies PhoneDrawerFitContext);
   vm.runInContext(MENUS + "\n" + PANE + "\n" + FIT, context);
-  const within = (el, target, deep) => el === target || deep && !!el.parentNode && within(el.parentNode, target, deep);
+  const within = (el: PhoneDrawerFitElement, target: PhoneDrawerFitElement, deep: boolean | undefined): boolean | undefined => el === target || deep && !!el.parentNode && within(el.parentNode, target, deep);
   // what the browser delivers between tasks: promise callbacks, then each
   // mutation observer's records, until nothing is left
   async function settle() {
@@ -144,11 +144,11 @@ function fixture({ reduced = false, rows = { todo: 2, docked: 0, deferred: 12, d
     }
     assert.fail("the observers loop");
   }
-  const point = (type, x, t) => {
+  const point = (type: string, x: number, t: number) => {
     const at = { clientX: x, clientY: 400 }, ended = type === "touchend";
     document.fire(type, { timeStamp: t, button: 0, ...at, target: body, touches: ended ? [] : [at], changedTouches: [at] });
   };
-  const f = {
+  const f: PhoneDrawerFitFixture = {
     nodes, panes, played, timeline, body, run: source => vm.runInContext(source, context), point,
     tap: () => nodes.tikbtn.fire("click"),
     frame(ms = 16) { clock.now += ms; timeline.currentTime += ms; for (const fn of frames.splice(0)) fn(timeline.currentTime); },
@@ -159,7 +159,7 @@ function fixture({ reduced = false, rows = { todo: 2, docked: 0, deferred: 12, d
     // to the card's top edge with the list out (the box stands 5% of the room
     // down from the page's top, the names over the section)
     drop: () => parseFloat(nodes.pane.style.getPropertyValue("--list-drop") || nodes.page.style.getPropertyValue("--list-drop")),
-    paperUnder: () => f.drop() - (room() * (1 - SHARE) / 2 + HEAD + panes[view].offsetHeight),
+    paperUnder: () => f.drop() - (room() * (1 - SHARE) / 2 + HEAD + panes[view].offsetHeight!),
     // a section named, as paintViewTabs marks it, and a section's rows changed,
     // which its ResizeObserver reports
     show(name) { view = name; for (const v of VIEWS) nodes["tv-" + v].classList.toggle("on", v === name); },
@@ -170,8 +170,8 @@ function fixture({ reduced = false, rows = { todo: 2, docked: 0, deferred: 12, d
   };
   return f;
 }
-const of = (f, id, property) => f.playing().find(a => a.el === f.nodes[id] && property in a.keyframes[0]);
-const px = value => String(value).match(/-?[\d.]+(?=px)/g).map(Number);
+const of = (f: PhoneDrawerFitFixture, id: string, property: string) => f.playing().find(a => a.el === f.nodes[id] && property in a.keyframes[0])!;
+const px: (value: unknown) => number[] = value => String(value).match(/-?[\d.]+(?=px)/g)!.map(Number);
 // the full paper under a section that fills the room: the room's 5% under the
 // box, less the air the list reaches past the box's foot
 const FULL_PAPER = ROOM * (1 - SHARE) / 2 - AIR;
@@ -206,7 +206,7 @@ test("two tickets: the card stops as far under the last ticket as under a full s
   f.tap(); f.frame(); f.frame(); f.land(); await f.settle();
   f.tap();
   const card = of(f, "pane", "transform");
-  assert.equal(px(card.keyframes.at(-1).transform)[1], want);
+  assert.equal(px(card.keyframes.at(-1)!.transform)[1], want);
 });
 
 test("more tickets than fit: the whole room, never more; a section that just fits opens the whole room too", async () => {
@@ -239,14 +239,14 @@ test("an empty section still opens onto its names, its arrows and its empty note
 
 test("the open run is the same spring over the fitted drop: half way and nine tenths at the same times", async () => {
   // where the card's keyframes pass a share of their run, in ms from the run's start
-  const when = (card, share) => {
-    const ms = card.options.duration, drop = px(card.keyframes.at(-1).transform)[1];
+  const when = (card: PhoneDrawerFitAnimation, share: number) => {
+    const ms = card.options.duration, drop = px(card.keyframes.at(-1)!.transform)[1];
     const pts = card.keyframes.map(k => [k.offset * ms, px(k.transform)[1] / drop]);
     const i = pts.findIndex(p => p[1] >= share);
     const [t0, v0] = pts[i - 1], [t1, v1] = pts[i];
     return t0 + (t1 - t0) * (share - v0) / (v1 - v0);
   };
-  const runs = [];
+  const runs: Record<string, number>[] = [];
   for (const n of [2, 30]) {
     const f = fixture({ rows: { todo: n, docked: 0, deferred: 0, done: 0 } });
     f.tap();
@@ -278,7 +278,7 @@ test("a ticket that comes while the list is out and at rest glides the card down
   assert.ok(run.every(a => a.options.id === "list-run" && a.options.easing === "linear"));
   assert.ok(!run.some(a => "opacity" in a.keyframes[0] || "--list-v" in a.keyframes[0]), "no fade and no arrows: the list stays out");
   const card = of(f, "pane", "transform"), win = of(f, "tikwin", "transform"), list = of(f, "tickets", "transform");
-  const spring = f.run(`listSpring(0, 1, 0, ${want - was})`);
+  const spring: { ms: number; points: number[][] } = f.run(`listSpring(0, 1, 0, ${want - was})`);
   assert.equal(card.options.duration, spring.ms, "the spring's own length over the change");
   assert.deepEqual(card.keyframes.map(k => k.offset), spring.points.map(p => p[0]), "and the spring's own points");
   card.keyframes.forEach((k, i) => {
@@ -288,10 +288,10 @@ test("a ticket that comes while the list is out and at rest glides the card down
     assert.deepEqual(px(list.keyframes[i].transform).slice(0, 2).map(n => n + 0), [0, -y], "the list holds still, all the way out");
   });
   assert.equal(px(card.keyframes[0].transform)[1], was);
-  assert.equal(px(card.keyframes.at(-1).transform)[1], want);
+  assert.equal(px(card.keyframes.at(-1)!.transform)[1], want);
   // held on its first place until its first frame is drawn, as a tap's run is
   const asked = f.timeline.currentTime;
-  assert.ok(run.every(a => a.startTime >= asked + 1000 && a.options.fill === "backwards"));
+  assert.ok(run.every(a => a.startTime! >= asked + 1000 && a.options.fill === "backwards"));
   f.frame(); f.frame();
   assert.ok(run.every(a => a.startTime === f.timeline.currentTime));
   assert.equal(f.body.classList.contains("listkeys"), true, "the stylesheet runs nothing of its own under it");
@@ -304,7 +304,7 @@ test("a ticket that comes while the list is out and at rest glides the card down
 test("a ticket that goes, or another section named, glides it up or down the same way, to the whole room at most", async () => {
   const f = fixture();
   await f.open();
-  const steps = [
+  const steps: [string, () => void, number][] = [
     ["a ticket goes", () => f.rows("todo", 1), ROOM - (Math.round(ROOM * SHARE) - HEAD + AIR - rowsHeight(1))],
     ["a full section", () => f.show("done"), ROOM],
     ["an empty one", () => f.show("docked"), ROOM - (Math.round(ROOM * SHARE) - HEAD + AIR - rowsHeight(0))],
@@ -317,7 +317,7 @@ test("a ticket that goes, or another section named, glides it up or down the sam
     const card = of(f, "pane", "transform");
     assert.ok(card, `${label}: a glide`);
     assert.equal(px(card.keyframes[0].transform)[1], was, `${label}: from where the card stands`);
-    assert.equal(px(card.keyframes.at(-1).transform)[1], want, `${label}: to the section's drop`);
+    assert.equal(px(card.keyframes.at(-1)!.transform)[1], want, `${label}: to the section's drop`);
     f.frame(); f.frame(); f.land(); await f.settle();
     assert.equal(f.drop(), want);
     assert.ok(Math.abs(f.paperUnder() - FULL_PAPER) < 1e-9, label);
@@ -336,7 +336,7 @@ test("a change while the list moves waits until it is at rest, then glides from 
   assert.ok(card, "the glide once the list has come to rest");
   const was = ROOM - (Math.round(ROOM * SHARE) - HEAD + AIR - rowsHeight(2));
   assert.equal(px(card.keyframes[0].transform)[1], was);
-  assert.equal(px(card.keyframes.at(-1).transform)[1], was + 2 * (ROW + GAP));
+  assert.equal(px(card.keyframes.at(-1)!.transform)[1], was + 2 * (ROW + GAP));
   // and a section named during a glide waits for that glide to land
   f.frame(); f.frame();
   const glide = f.playing();
@@ -344,7 +344,7 @@ test("a change while the list moves waits until it is at rest, then glides from 
   await f.settle();
   assert.deepEqual(f.playing(), glide, "one glide at a time");
   f.land(); await f.settle();
-  assert.equal(px(of(f, "pane", "transform").keyframes.at(-1).transform)[1], ROOM, "then on to the full section");
+  assert.equal(px(of(f, "pane", "transform").keyframes.at(-1)!.transform)[1], ROOM, "then on to the full section");
 });
 
 test("a close or a finger during a glide leaves from where the card stands", async () => {
@@ -365,7 +365,7 @@ test("a close or a finger during a glide leaves from where the card stands", asy
     if (by === "tap") {
       const card = of(f, "pane", "transform");
       assert.ok(Math.abs(px(card.keyframes[0].transform)[1] - shown) < .01, "the close leaves from where the card stands");
-      assert.equal(px(card.keyframes.at(-1).transform)[1], 0);
+      assert.equal(px(card.keyframes.at(-1)!.transform)[1], 0);
     }
   }
 });
@@ -394,5 +394,5 @@ test("a shut list does not move for a change; it opens onto the section's drop n
   assert.equal(f.drop(), shut, "nothing is written");
   f.tap();
   const card = of(f, "pane", "transform");
-  assert.equal(px(card.keyframes.at(-1).transform)[1], ROOM - (Math.round(ROOM * SHARE) - HEAD + AIR - rowsHeight(0)));
+  assert.equal(px(card.keyframes.at(-1)!.transform)[1], ROOM - (Math.round(ROOM * SHARE) - HEAD + AIR - rowsHeight(0)));
 });

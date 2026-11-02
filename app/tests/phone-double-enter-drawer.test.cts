@@ -9,23 +9,23 @@
 // card-logic.js are cut out of the pages and run here with everything around
 // them stubbed. The board's own double Enter is cut out of index.html the same
 // way. No browser, layout, server or live board is involved.
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const { test } = require('node:test');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const { test }: typeof import("node:test") = require('node:test');
+const vm: typeof import("node:vm") = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const phone = readFileSync(path.join(ROOT, 'm.html'), 'utf8');
 const board = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const logic = readFileSync(path.join(ROOT, 'card-logic.js'), 'utf8');
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b);
 }
-const block = (source, start) => between(source, start, '\n}\n') + '\n}\n';
-const later = ms => new Promise(resolve => setTimeout(resolve, ms));
+const block = (source: string, start: string) => between(source, start, '\n}\n') + '\n}\n';
+const later: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const HANDLER = between(phone, 'ta.addEventListener("keydown", e => {', '\n  // fitted again once the web faces');
 const TIMING = between(phone, 'const AUTONEXT_MS = 0;', 'let phoneEnterAgain = null;');
@@ -36,11 +36,11 @@ const SECTIONS = between(logic, 'const TICKET_VIEWS = ', 'function ticketPageOf(
 
 // a phone page with one card on screen in the given section. `calls` is the
 // log of what the page was asked to do, in order
-function phonePage({ view = 'todo' } = {}) {
-  const calls = [], sent = [];
-  const ta = { value: '', listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } };
+function phonePage({ view = 'todo' } = {}): PhoneDoubleEnterDrawerPage {
+  const calls: string[] = [], sent: string[] = [];
+  const ta: PhoneDoubleEnterDrawerBox = { value: '', listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } };
   const b = { id: 'card' };
-  const store = {};
+  const store: Record<string, string> = {};
   const ctx = vm.createContext({
     ta, b, calls, sent, setTimeout, clearTimeout, Date,
     localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
@@ -56,13 +56,13 @@ function phonePage({ view = 'todo' } = {}) {
     undone() {}, drawerNote() {}, endPhoneTrace() {},
     sentCursesRead() {},   // the next send's saved words, tested in curse-words-switch.test.cjs
     navigationPool: state => state.boxes,
-    jumpNextYellow: (id) => { calls.push('jump'); return null; },
+    jumpNextYellow: (id: string) => { calls.push('jump'); return null; },
     focusBoxAtEnd() {},
     renderTickets() { calls.push('render'); },
     paintViewTabs() {}, chooseTicketNames() {},
     openDrawer() { calls.push('open:' + ctx.curView()); },
     // the board taking the words: the row empties and one operation is minted
-    doSend: (id, opts) => {
+    doSend: (id: string, opts: { advance?: boolean }) => {
       if (ta.refuse) return null;
       const op = { id: 'op' + (sent.length + 1), kind: 'send', box: id, advance: opts.advance !== false, state: 'pending' };
       sent.push(ta.value);
@@ -70,7 +70,7 @@ function phonePage({ view = 'todo' } = {}) {
       ctx.ops.push(op);
       return op;
     },
-  });
+  } satisfies PhoneDoubleEnterDrawerContext);
   vm.runInContext(SECTIONS + TIMING + 'let phoneEnterAgain = null;\n' +
     block(phone, 'function phoneEnterViewKey(') + block(phone, 'function clearPhoneEnterAgain(') +
     block(phone, 'function cancelAutoNext(') + block(phone, 'function schedulePhoneAdvance(') +
@@ -291,11 +291,11 @@ test('an Enter on an empty box with nothing sent opens nothing', async () => {
 // ---- the wide Mac board's double Enter is unchanged --------------------------------
 
 test('the board\'s double Enter still jumps and has no card list to open', async () => {
-  const calls = [];
+  const calls: (string | [string, string, boolean | undefined])[] = [];
   const ctx = vm.createContext({
     calls, setTimeout, clearTimeout, Date, FOCUS: true, selectedId: 'card', activeOwner: 'one',
     lastState: { boxes: [] }, els: {}, curView: () => 'todo', curWs: () => ({ id: 'work' }),
-    jumpNextYellow: (id, opts) => { calls.push(['jump', id, opts && opts.focus]); },
+    jumpNextYellow: (id: string, opts?: { focus?: boolean }) => { calls.push(['jump', id, opts && opts.focus]); },
     openDrawer() { calls.push('open'); }, phoneOpenDrawer() { calls.push('open'); },
   });
   vm.runInContext(between(board, 'const AUTONEXT_MS = 0;', 'let enterAgain = null;') + 'let enterAgain = null;\n' +

@@ -3,16 +3,16 @@
 // reading changes only the rows that differ. Each check compares the rows on
 // screen with a list drawn from scratch out of the same reading. Screenshots
 // land under FACILITATOR_TEST_SHOTS, or /tmp/phone-card-list-rows-shots.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -21,14 +21,14 @@ const CHROME = process.env.CHROME_PATH ||
 const SHOTS = process.env.FACILITATOR_TEST_SHOTS || "/tmp/phone-card-list-rows-shots";
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PhoneCardListRowsServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -37,12 +37,12 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title) {
+async function create(title: string): Promise<string> {
   const result = await api("/create?owner=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
@@ -53,8 +53,8 @@ async function settle(ms = 250) {
 }
 
 async function openPhone() {
-  const page = await browser.newPage();
-  const problems = [];
+  const page: PhoneCardListRowsPage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;   // the sandbox has no web fonts
@@ -69,37 +69,37 @@ async function openPhone() {
 }
 
 // a finger pulled in from the left edge
-async function pull(page) {
+async function pull(page: import("puppeteer-core").Page) {
   await page.touchscreen.touchStart(6, 500);
   for (let x = 30; x <= 300; x += 30) await page.touchscreen.touchMove(x, 500);
   await page.touchscreen.touchEnd();
-  await page.waitForFunction(() => document.getElementById("tickets").classList.contains("open"), { timeout: 3000 });
+  await page.waitForFunction(() => document.getElementById("tickets")!.classList.contains("open"), { timeout: 3000 });
   await settle(300);
 }
 
 // the ids on screen in one section, top to bottom
-const idsOf = (page, view) => page.evaluate(v =>
-  [...document.querySelectorAll(`.tikpane[data-view="${v}"] .trow`)].map(r => r.dataset.id), view);
+const idsOf = (page: import("puppeteer-core").Page, view: string) => page.evaluate(v =>
+  [...document.querySelectorAll<HTMLElement>(`.tikpane[data-view="${v}"] .trow`)].map(r => r.dataset.id), view);
 
 // what the page's own reading says each section should hold
-const wantedIds = (page, view) => page.evaluate(v => viewPoolFor(lastState, v).map(b => b.id), view);
+const wantedIds = (page: import("puppeteer-core").Page, view: string) => page.evaluate(v => viewPoolFor(lastState, v).map(b => b.id), view);
 
 // differences between the list on screen and one drawn from scratch out of the
 // same reading, row by row: classes, title, age, engine, art and element count
 function compareWithFreshDraw() {
-  const bad = [];
-  const sheet = document.getElementById("tiksheet");
-  const norm = pane => [...pane.children].map(r => {
+  const bad: string[] = [];
+  const sheet = document.getElementById("tiksheet")!;
+  const norm: (pane: PhoneCardListRowsPane) => string[] = pane => [...pane.children].map(r => {
     if (!r.classList.contains("trow")) return "EMPTY:" + r.textContent;
     const art = r.querySelector(".omni-art");
     const working = r.classList.contains("working");
     return [r.dataset.id, [...r.classList].filter(c => c !== "on").sort().join(" "),
-            r.querySelector(".ttl").textContent, working ? "*" : r.querySelector(".tage").textContent,
-            r.querySelector(".teng").textContent, art ? art.getAttribute("src") : "-",
+            r.querySelector(".ttl")!.textContent, working ? "*" : r.querySelector(".tage")!.textContent,
+            r.querySelector(".teng")!.textContent, art ? art.getAttribute("src") : "-",
             r.querySelector(".omni-sweep") ? "sweep" : "-", r.querySelectorAll("*").length].join("|");
   });
-  const fresh = name => {
-    const pane = document.createElement("div");
+  const fresh: (name: string) => PhoneCardListRowsPane = name => {
+    const pane = document.createElement("div") as PhoneCardListRowsPane;
     for (const b of viewPoolFor(lastState, name)) {
       const s = queueState(b);
       const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
@@ -125,7 +125,7 @@ function compareWithFreshDraw() {
     return pane;
   };
   for (const name of TICKET_VIEWS) {
-    const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
+    const pane = sheet.querySelector<PhoneCardListRowsPane>('.tikpane[data-view="' + name + '"]')!;
     const got = norm(pane), want = norm(fresh(name));
     if (got.length !== want.length) bad.push(`${name}: ${got.length} rows drawn, ${want.length} expected`);
     for (let i = 0; i < Math.min(got.length, want.length); i++) {
@@ -135,10 +135,10 @@ function compareWithFreshDraw() {
   return bad;
 }
 
-const sameAsFreshDraw = async page => assert.deepEqual(await page.evaluate(compareWithFreshDraw), []);
+const sameAsFreshDraw: (page: import("puppeteer-core").Page) => Promise<void> = async page => assert.deepEqual(await page.evaluate(compareWithFreshDraw), []);
 
 // the page's next reading has come and gone
-const nextReading = page => page.evaluate(() => new Promise(resolve => {
+const nextReading: (page: import("puppeteer-core").Page) => Promise<void> = page => page.evaluate(() => new Promise<void>(resolve => {
   const was = lastState.fetchedAt;
   const timer = setInterval(() => { if (lastState.fetchedAt !== was) { clearInterval(timer); resolve(); } }, 50);
 }));
@@ -255,9 +255,9 @@ test("an open card list changes only the rows that changed, and shows every chan
     await settle(400);
     await sameAsFreshDraw(page);
     // every drawn row is tagged, so a row that was rebuilt shows as untagged
-    await page.evaluate(() => { for (const row of document.querySelectorAll("#tiksheet .trow")) row.dataset.kept = "1"; });
-    const kept = id => page.evaluate(i => {
-      const row = document.querySelector(`#tiksheet .trow[data-id="${i}"]`);
+    await page.evaluate(() => { for (const row of document.querySelectorAll<HTMLElement>("#tiksheet .trow")) row.dataset.kept = "1"; });
+    const kept: (id: string) => Promise<boolean> = id => page.evaluate(i => {
+      const row = document.querySelector<HTMLElement>(`#tiksheet .trow[data-id="${i}"]`);
       return !!row && row.dataset.kept === "1" && row.isConnected;
     }, id);
 
@@ -265,7 +265,7 @@ test("an open card list changes only the rows that changed, and shows every chan
     const quiet = await page.evaluate(() => new Promise(resolve => {
       let records = 0;
       const watch = new MutationObserver(list => { records += list.length; });
-      watch.observe(document.getElementById("tiksheet"), { subtree: true, childList: true, attributes: true, characterData: true });
+      watch.observe(document.getElementById("tiksheet")!, { subtree: true, childList: true, attributes: true, characterData: true });
       const was = lastState.fetchedAt;
       const timer = setInterval(() => {
         if (lastState.fetchedAt === was) return;
@@ -278,7 +278,7 @@ test("an open card list changes only the rows that changed, and shows every chan
     // a new card
     const fresh = await create("Brand new card");
     await page.waitForFunction(id => !!document.querySelector(`#tiksheet .trow[data-id="${id}"]`), { timeout: 6000 }, fresh);
-    const afterNew = await page.evaluate(() => document.querySelector('.tikpane[data-view="todo"] .trow').dataset.id);
+    const afterNew = await page.evaluate(() => document.querySelector<HTMLElement>('.tikpane[data-view="todo"] .trow')!.dataset.id);
     assert.equal(afterNew, fresh, "a card nobody has answered goes first");
     for (const id of [first, second, third, fourth]) assert.ok(await kept(id), `row ${id} was rebuilt for a new card`);
     await sameAsFreshDraw(page);
@@ -310,10 +310,10 @@ test("an open card list changes only the rows that changed, and shows every chan
     await sameAsFreshDraw(page);
 
     // minutes ago move in the same rows as time passes
-    const before = await page.evaluate(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`).textContent, second);
+    const before = await page.evaluate(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)!.textContent, second);
     assert.equal(before, "now");
     await page.evaluate(() => { window.__realNow = Date.now; Date.now = () => window.__realNow() + 3 * 60 * 1000; });
-    await page.waitForFunction(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`).textContent === "3m", { timeout: 6000 }, second);
+    await page.waitForFunction(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)!.textContent === "3m", { timeout: 6000 }, second);
     assert.ok(await kept(second), "the age was written by rebuilding the row");
     await sameAsFreshDraw(page);
     await page.evaluate(() => { Date.now = window.__realNow; });
@@ -336,9 +336,9 @@ test("a working card shows the spinner in its row, and a list that was away catc
     await settle(400);
     await api(`/working?box=${job}&v=1`);
     await page.waitForFunction(id => document.querySelector(`#tiksheet .trow[data-id="${id}"]`)?.classList.contains("working"), { timeout: 6000 }, job);
-    const frames = new Set();
+    const frames = new Set<string | null>();
     for (let i = 0; i < 8; i++) {
-      frames.add(await page.evaluate(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`).textContent, job));
+      frames.add(await page.evaluate(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)!.textContent, job));
       await settle(120);
     }
     assert.ok(frames.size > 1, `the spinner did not turn (${[...frames]})`);
@@ -357,9 +357,9 @@ test("a working card shows the spinner in its row, and a list that was away catc
       "a closed list drew a new card");
     await page.evaluate(() => openDrawer());
     await settle(400);
-    assert.equal(await page.evaluate(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .ttl`).textContent, idle),
+    assert.equal(await page.evaluate(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .ttl`)!.textContent, idle),
       "Retitled while the list was away");
-    assert.equal(await page.evaluate(id => document.querySelector(`#tiksheet .trow[data-id="${id}"]`).classList.contains("working"), job), false,
+    assert.equal(await page.evaluate(id => document.querySelector(`#tiksheet .trow[data-id="${id}"]`)!.classList.contains("working"), job), false,
       "a card that stopped working still shows green");
     assert.deepEqual(await idsOf(page, "todo"), await wantedIds(page, "todo"));
     await sameAsFreshDraw(page);
@@ -370,7 +370,7 @@ test("a working card shows the spinner in its row, and a list that was away catc
 });
 
 test("a long list keeps its place when rows arrive, and a tap on a row opens that card", async () => {
-  const ids = [];
+  const ids: string[] = [];
   for (let i = 0; i < 36; i++) {
     const id = await create(`List card number ${i + 1}`);
     await api(`/reply?box=${id}`, `Reply ${i + 1}`);
@@ -381,7 +381,7 @@ test("a long list keeps its place when rows arrive, and a tap on a row opens tha
     await pull(page);
     await sameAsFreshDraw(page);
     const scrolled = await page.evaluate(() => {
-      const pane = document.querySelector('.tikpane[data-view="todo"]');
+      const pane = document.querySelector('.tikpane[data-view="todo"]')!;
       pane.scrollTop = 500;
       return { top: pane.scrollTop, room: pane.scrollHeight - pane.clientHeight };
     });
@@ -392,35 +392,35 @@ test("a long list keeps its place when rows arrive, and a tap on a row opens tha
     await api(`/reply?box=${ids[0]}`, "Another reply while scrolled");
     await page.waitForFunction(id => !!document.querySelector(`#tiksheet .trow[data-id="${id}"]`), { timeout: 6000 }, arrival);
     await settle(300);
-    const after = await page.evaluate(() => document.querySelector('.tikpane[data-view="todo"]').scrollTop);
+    const after = await page.evaluate(() => document.querySelector('.tikpane[data-view="todo"]')!.scrollTop);
     assert.equal(after, scrolled.top, "the list moved while it was scrolled");
     await sameAsFreshDraw(page);
 
     const target = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll('.tikpane[data-view="todo"] .trow')];
+      const rows = [...document.querySelectorAll<HTMLElement>('.tikpane[data-view="todo"] .trow')];
       const row = rows[rows.length - 3];
       row.scrollIntoView({ block: "center" });
-      return { id: row.dataset.id, title: row.querySelector(".ttl").textContent };
+      return { id: row.dataset.id, title: row.querySelector(".ttl")!.textContent };
     });
     const point = await page.evaluate(id => {
-      const box = document.querySelector(`#tiksheet .trow[data-id="${id}"] .ttl`).getBoundingClientRect();
+      const box = document.querySelector(`#tiksheet .trow[data-id="${id}"] .ttl`)!.getBoundingClientRect();
       return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
     }, target.id);
     await page.touchscreen.tap(point.x, point.y);
     await page.waitForFunction(id => selectedId === id, { timeout: 3000 }, target.id);
     await settle(800);
-    assert.equal(await page.evaluate(() => document.getElementById("tickets").classList.contains("open")), true,
+    assert.equal(await page.evaluate(() => document.getElementById("tickets")!.classList.contains("open")), true,
       "a tap on a row shut the list");
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .title").textContent), target.title);
+    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .title")!.textContent), target.title);
     await page.screenshot({ path: path.join(SHOTS, "5-picked.png") });
 
     // the row of the card now on show wears the mark at once, and again when the list is next opened
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#tiksheet .trow.on")].map(r => r.dataset.id)), [target.id]);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#tiksheet .trow.on")].map(r => r.dataset.id)), [target.id]);
     await page.evaluate(() => closeDrawer());
     await settle(800);
     await page.evaluate(() => openDrawer());
     await settle(400);
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#tiksheet .trow.on")].map(r => r.dataset.id)), [target.id]);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#tiksheet .trow.on")].map(r => r.dataset.id)), [target.id]);
     await sameAsFreshDraw(page);
     assert.deepEqual(problems, []);
   } finally {

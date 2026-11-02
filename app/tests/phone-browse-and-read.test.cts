@@ -4,23 +4,23 @@
 // typing) is selected and read. the card wears the drop shadow either way, and
 // only a double tap on the empty page lowers it (raised-by-default.test.cjs).
 // the desktop board's own version of this is in browse-and-read.test.cjs.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "../data/.venv/bin/python3");
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const SHOTS = process.env.PHONE_BROWSE_SHOTS || "";
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // one card per test that reads, so what a test reads never reaches another
 const CARDS = [
@@ -30,11 +30,11 @@ const CARDS = [
 ];
 const SELECTED_SHADOW = "rgba(60, 45, 20, 0.18) 0px 2px 18px 0px, rgba(60, 45, 20, 0.1) 0px 1px 3px 0px";
 
-let browser, child, fixture, origin;
+let browser: import("puppeteer-core").Browser, child: import("node:child_process").ChildProcess, fixture: string, origin: string;
 
-async function post(route, body = ""){ return fetch(origin + route, { method: "POST", body }); }
-async function answer(id, n){
-  const owner = CARDS.find(c => c[0] === id)[1];
+async function post(route: string, body = ""){ return fetch(origin + route, { method: "POST", body }); }
+async function answer(id: string, n: number){
+  const owner = CARDS.find(c => c[0] === id)![1];
   assert.equal((await post(`/send?box=${id}`, "a question")).status, 200);
   const claim = await (await fetch(`${origin}/wait?owner=${owner}&timeout=5`)).json();
   assert.equal(claim.box, id);
@@ -44,8 +44,8 @@ async function answer(id, n){
     "The tools belong on the low shelf beside the gate. Put the watering can near the tap and leave the hand fork within reach.";
   assert.equal((await post(`/reply?box=${id}&ctx=Invented+fixture`, reply)).status, 200);
 }
-async function seenOf(id){ return (await (await fetch(origin + "/state")).json()).boxes.find(b => b.id === id).seen || 0; }
-async function until(check, ms = 6000){
+async function seenOf(id: string){ return (await (await fetch(origin + "/state")).json() as PhoneBrowseAndReadState).boxes.find(b => b.id === id)!.seen || 0; }
+async function until(check: () => Promise<unknown>, ms = 6000){
   const deadline = Date.now() + ms;
   let last;
   while (Date.now() < deadline){
@@ -91,10 +91,10 @@ after(async () => {
 });
 
 // the phone page in a browsing context of its own, so storage never carries over
-async function openPhone(storage){
+async function openPhone(storage?: Record<string, string>){
   const context = await browser.createBrowserContext();
-  const page = await context.newPage();
-  const problems = [];
+  const page: PhoneBrowseAndReadPage = await context.newPage();
+  const problems: string[] = [];
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
   if (storage) await page.evaluateOnNewDocument(items => {
     if (location.protocol !== "http:") return;
@@ -110,10 +110,10 @@ async function openPhone(storage){
 }
 
 // what the page shows now: the card, whether it is selected, what its pane wears
-const look = p => p.page.evaluate(() => {
+const look: (p: PhoneBrowseAndReadPhone) => Promise<PhoneBrowseAndReadLook> = p => p.page.evaluate(() => {
   const box = document.querySelector("#cards .box.sel");
   const ta = box && box.querySelector("textarea");
-  const shadow = getComputedStyle(document.getElementById("pane")).boxShadow;
+  const shadow = getComputedStyle(document.getElementById("pane")!).boxShadow;
   return {
     shown: box ? box.id.replace(/^box-/, "") : null, selected: selectedId,
     browsing, bodyBrowsing: document.body.classList.contains("browsing"), lowered: document.body.classList.contains("lowered"),
@@ -121,7 +121,7 @@ const look = p => p.page.evaluate(() => {
     read: Object.keys(seenTotals).filter(id => seenTotals[id] > 0 && (seenReplies[id] || 0) >= seenTotals[id]).sort(),
   };
 });
-function assertBrowsed(state, id, why){
+function assertBrowsed(state: PhoneBrowseAndReadLook, id: string, why: string){
   assert.equal(state.shown, id, why + ": card on screen");
   assert.equal(state.browsing, true, why + ": not browsing");
   assert.equal(state.bodyBrowsing, true, why + ": body not marked browsing");
@@ -129,17 +129,17 @@ function assertBrowsed(state, id, why){
   assert.equal(state.shadow, SELECTED_SHADOW, why + ": the card has no drop shadow");
   assert.ok(!state.read.includes(id), why + ": the card was marked read");
 }
-function assertSelected(state, id, why){
+function assertSelected(state: PhoneBrowseAndReadLook, id: string, why: string){
   assert.equal(state.shown, id, why + ": card on screen");
   assert.equal(state.browsing, false, why + ": still browsing");
   assert.equal(state.shadow, SELECTED_SHADOW, why + ": the card has no drop shadow");
   assert.ok(state.read.includes(id), why + ": the card is not read");
 }
 
-async function touch(p, type, x, y){
+async function touch(p: PhoneBrowseAndReadPhone, type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", x: number, y: number){
   await p.cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" || type === "touchCancel" ? [] : [{ x, y }] });
 }
-async function swipe(p, dir, { hold = false } = {}){
+async function swipe(p: PhoneBrowseAndReadPhone, dir: number, { hold = false } = {}){
   const at = await p.page.$eval("article.box.sel .head", el => ({ x: innerWidth / 2, y: el.getBoundingClientRect().top + 12 }));
   await touch(p, "touchStart", at.x, at.y);
   await touch(p, "touchMove", at.x + dir * 130, at.y);
@@ -148,20 +148,20 @@ async function swipe(p, dir, { hold = false } = {}){
   await pause(450);
   return at;
 }
-async function chord(p, mods, key){
+async function chord(p: PhoneBrowseAndReadPhone, mods: import("puppeteer-core").KeyInput[], key: import("puppeteer-core").KeyInput){
   for (const m of mods) await p.page.keyboard.down(m);
   await p.page.keyboard.press(key);
   for (const m of [...mods].reverse()) await p.page.keyboard.up(m);
   await pause(400);
 }
-async function tap(p, selector){
+async function tap(p: PhoneBrowseAndReadPhone, selector: string){
   const at = await p.page.$eval(selector, el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 40) }; });
   await p.page.touchscreen.tap(at.x, at.y);
   await pause(400);
 }
 // a project chosen in the list the capsule in the row of buttons opens, the
 // way the tab row across the top used to be tapped
-async function pick(p, owner){
+async function pick(p: PhoneBrowseAndReadPhone, owner: string){
   await tap(p, "#projbtn");
   await tap(p, `#projlist .projrow[data-owner="${owner}"]`);
 }
@@ -172,14 +172,14 @@ test("arriving at a card only browses it: nothing is read and the card stands ra
   // opening the app on the lane's own pick, and on a card the last visit left
   let p = await openPhone();
   const first = (await look(p)).shown;
-  assertBrowsed(await look(p), first, "app open");
+  assertBrowsed(await look(p), first!, "app open");
   assert.deepEqual(p.problems, []);
   await p.close();
   p = await openPhone({ selbox: "1.2" });
   assertBrowsed(await look(p), "1.2", "app open on a saved card");
   await p.close();
   // a swipe either way, each key that only moves between cards, a tab switch
-  const walks = [
+  const walks: [string, (p: PhoneBrowseAndReadPhone) => Promise<unknown>][] = [
     ["swipe to the next card", p => swipe(p, -1)],
     ["swipe to the previous card", p => swipe(p, 1)],
     ["Control+Shift+Right", p => chord(p, ["Control", "Shift"], "ArrowRight")],
@@ -193,7 +193,7 @@ test("arriving at a card only browses it: nothing is read and the card stands ra
     await go(p);
     const now = await look(p);
     assert.notEqual(now.shown, from, name + ": the card did not change");
-    assertBrowsed(now, now.shown, name);
+    assertBrowsed(now, now.shown!, name);
     assert.equal(now.typing, false, name + ": the reply box took the caret");
     await p.close();
   }
@@ -284,7 +284,7 @@ test("a row tapped in the drawer is chosen, not browsed", async () => {
   assertBrowsed(await look(p), "1.4", "before");
   await p.page.evaluate(() => openDrawer());
   await pause(500);
-  await p.page.evaluate(() => document.querySelector('#tiklist .trow[data-id="1.5"]').click());
+  await p.page.evaluate(() => document.querySelector<HTMLElement>('#tiklist .trow[data-id="1.5"]')!.click());
   await pause(500);
   assertSelected(await look(p), "1.5", "after the row tap");
   await until(async () => (await seenOf("1.5")) === 1);
@@ -339,7 +339,7 @@ test("a reply that lands is read at once on the selected card while the window i
   await p.page.waitForFunction(() => seenTotals["1.5"] >= 2, { timeout: 15000 });
   await pause(1500);
   assert.equal(await seenOf("1.5"), 1, "a reply landing while the window was behind was read");
-  await p.page.evaluate(() => { delete document.hasFocus; });
+  await p.page.evaluate(() => { delete (document as any).hasFocus; });
   await tap(p, READING);
   await until(async () => (await seenOf("1.5")) === 2);
   await p.close();
@@ -380,12 +380,12 @@ test("choosing the open project in the list unselects the card and leaves it on 
 
 test("the ticket of the card on screen is lifted in the drawer, browsed or selected, and the unread title stays darker", async () => {
   const p = await openPhone({ selbox: "1.4" });
-  const rows = () => p.page.evaluate(() => [...document.querySelectorAll('#tiklist .tikpane[data-view="todo"] .trow')].map(r => {
-    const cs = getComputedStyle(r), ttl = getComputedStyle(r.querySelector(".ttl"));
+  const rows = () => p.page.evaluate(() => [...document.querySelectorAll<HTMLElement>('#tiklist .tikpane[data-view="todo"] .trow')].map(r => {
+    const cs = getComputedStyle(r), ttl = getComputedStyle(r.querySelector(".ttl")!);
     return { id: r.dataset.id, on: r.classList.contains("on"), seen: r.classList.contains("seen"), shadow: cs.boxShadow, filter: cs.filter, transform: cs.transform,
       weight: ttl.fontWeight, colour: ttl.color, outline: cs.outlineStyle };
   }));
-  const lifted = r => /0\.18/.test(r.shadow + r.filter) && /matrix\(1, 0, 0, 1, 0, -1\)/.test(r.transform);
+  const lifted: (r: { shadow: string; filter: string; transform: string }) => boolean = r => /0\.18/.test(r.shadow + r.filter) && /matrix\(1, 0, 0, 1, 0, -1\)/.test(r.transform);
   await p.page.evaluate(() => openDrawer());
   await pause(600);
   assertBrowsed(await look(p), "1.4", "the drawer pulled out");
@@ -393,20 +393,20 @@ test("the ticket of the card on screen is lifted in the drawer, browsed or selec
   assert.deepEqual(all.filter(lifted).map(r => r.id), ["1.4"], "the browsed card's ticket is not the only one lifted");
   // the lift leaves the title alone: an unread title on the lifted ticket is the
   // same as one on a flat ticket, and both stay darker than a read one
-  const on = all.find(r => r.on), off = all.find(r => !r.on && !r.seen), read = all.find(r => !r.on && r.seen);
+  const on = all.find(r => r.on)!, off = all.find(r => !r.on && !r.seen), read = all.find(r => !r.on && r.seen);
   assert.ok(!on.seen && off && read, "the fixture needs an unread lifted ticket, an unread flat one and a read one");
   assert.equal(on.weight, off.weight, "the lift changed the title's weight");
   assert.equal(on.colour, off.colour, "the lift changed the unread title's colour");
   assert.notEqual(on.colour, read.colour, "the unread title is no darker than a read one");
   for (const r of all) assert.equal(r.outline, "none", "a ticket has an outline");
-  await p.page.evaluate(() => document.querySelector('#tiklist .trow[data-id="1.4"]').click());
+  await p.page.evaluate(() => document.querySelector<HTMLElement>('#tiklist .trow[data-id="1.4"]')!.click());
   await pause(500);
   assertSelected(await look(p), "1.4", "the ticket tapped");
   await p.page.evaluate(() => openDrawer());
   await pause(600);
   all = await rows();
   assert.deepEqual(all.filter(lifted).map(r => r.id), ["1.4"], "the selected card's ticket is not the only one lifted");
-  assert.equal(all.find(r => r.on).seen, true, "the selected card's ticket is still drawn unread");
+  assert.equal(all.find(r => r.on)!.seen, true, "the selected card's ticket is still drawn unread");
   await p.close();
 });
 
@@ -429,7 +429,7 @@ test("the card swiped away and the card swiped to both carry the drop shadow, br
   const faces = () => p.page.evaluate(() => [...document.querySelectorAll(".box.cardswipe")].map(el => ({
     incoming: el.classList.contains("cardswipe-in"), shadow: getComputedStyle(el).boxShadow,
   })));
-  const pane = () => p.page.evaluate(() => getComputedStyle(document.getElementById("pane")).boxShadow);
+  const pane = () => p.page.evaluate(() => getComputedStyle(document.getElementById("pane")!).boxShadow);
   // browsed: both faces stand raised
   await swipe(p, -1, { hold: true });
   let now = await faces();
@@ -443,8 +443,8 @@ test("the card swiped away and the card swiped to both carry the drop shadow, br
   await swipe(p, -1, { hold: true });
   now = await faces();
   assert.equal(now.length, 2);
-  assert.equal(now.find(f => !f.incoming).shadow, SELECTED_SHADOW, "the face leaving lost its shadow");
-  assert.equal(now.find(f => f.incoming).shadow, SELECTED_SHADOW, "the face arriving is flat");
+  assert.equal(now.find(f => !f.incoming)!.shadow, SELECTED_SHADOW, "the face leaving lost its shadow");
+  assert.equal(now.find(f => f.incoming)!.shadow, SELECTED_SHADOW, "the face arriving is flat");
   assert.equal(await pane(), "none", "the pane's own shadow shows between the faces");
   if (SHOTS){ await mkdir(SHOTS, { recursive: true }); await p.page.screenshot({ path: path.join(SHOTS, "swipe-from-selected.png") }); }
   await touch(p, "touchEnd", 0, 0);
