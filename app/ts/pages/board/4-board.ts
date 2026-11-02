@@ -238,14 +238,77 @@ for (const type of ["click", "pointerdown", "keydown", "submit"]){
 // writes it again. a page that starts and finds a note still there follows a page
 // that ended without closing, and sends what the note held to the board's log at
 // once, as one line. a key press costs one time in memory: what was typed, card
-// text and messages are never read
+// text and messages are never read.
+// the last five key presses also keep their work steps (pageStep): each step's
+// name, when it started and when it ended, in ms after the key. a step is written
+// to the note as it starts, so a page that ends inside one leaves it with no end.
+// beside them the note holds the composer's text length (a number, never its
+// text), the page's element and iframe counts and the heap. no key's letter is kept
 const PAGE_NOTE_KEY = "facilitator-page-note", PAGE_NOTE_EVERY = 60000, PAGE_NOTE_HEAPS = 5;
 const pageNoteStarted = Date.now();
 const pageNoteVersion = String(document.getElementById("npversion")?.textContent || "")
   .replace(/[^A-Za-z0-9.-]/g, "").slice(0, 20);
 const pageNoteHeaps: number[] = [];
 let pageNoteTimer = 0, pageNoteKey = 0, pageNotePeak = 0;
-document.addEventListener("keydown", () => { pageNoteKey = Date.now(); }, { capture: true, passive: true });
+const PAGE_NOTE_KEYS = 5;
+const pageNoteKeys: PageNoteKey[] = [];
+let pageNoteLast: PageNote | null = null, pageNoteLen = -1, pageNoteCounts = { els: 0, frames: 0, at: 0 };
+function pageNoteNewKey(){
+  const rec = { t: Date.now(), s: [] };
+  pageNoteKeys.push(rec);
+  if (pageNoteKeys.length > PAGE_NOTE_KEYS) pageNoteKeys.shift();
+  return rec;
+}
+// the counts walk the document, so a key press asks for them at most every ten seconds
+function pageNoteCount(force: boolean){
+  const now = Date.now();
+  if (force || now - pageNoteCounts.at > 10000){
+    try {
+      pageNoteCounts = { els: document.getElementsByTagName("*").length,
+        frames: document.getElementsByTagName("iframe").length, at: now };
+    } catch (_) {}
+  }
+  return pageNoteCounts;
+}
+// the length of the text in the field being typed in; the text itself is not read
+function pageNoteField(){
+  try {
+    const el = document.activeElement as HTMLInputElement | null;
+    return el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT") && typeof el.value === "string"
+      ? el.value.length : -1;
+  } catch (_) { return -1; }
+}
+// the one place the note is written
+function pageNoteStore(note: PageNote){ sessionStorage.setItem(PAGE_NOTE_KEY, JSON.stringify(note)); }
+// the note as last written, with only the key trail brought up to date
+function pageNoteKeySave(){
+  try {
+    if (!pageNoteLast) { pageNoteWrite(); return; }
+    pageNoteLast.keys = pageNoteKeys.map(k => [k.t, k.s]);
+    pageNoteLast.len = pageNoteLen;
+    pageNoteLast.at = Date.now();
+    pageNoteStore(pageNoteLast);
+  } catch (_) {}
+}
+// runs one piece of work a key press sets going, and notes when it started and
+// ended. what fn returns and throws passes through
+function pageStep<T>(name: string, fn: () => T): T{
+  let step: PageNoteStep | null = null, rec: PageNoteKey | null | undefined = null;
+  try {
+    const t = Date.now();
+    rec = pageNoteKeys[pageNoteKeys.length - 1];
+    if (!rec || t - rec.t > 2000) rec = pageNoteNewKey();
+    if (rec.s.length < 12) { step = [name, t - rec.t, -1]; rec.s.push(step); pageNoteKeySave(); }
+  } catch (_) {}
+  try { return fn(); }
+  finally { if (step){ step[2] = Date.now() - rec!.t; pageNoteKeySave(); } }
+}
+document.addEventListener("keydown", () => {
+  pageNoteKey = Date.now();
+  pageNoteLen = pageNoteField();
+  pageNoteNewKey();
+  pageNoteCount(false);
+}, { capture: true, passive: true });
 // the JS heap in MB. Chrome alone has it; -1 elsewhere (the Tauri app's WebKit)
 function pageNoteHeap(){
   try { return performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1; }
@@ -266,8 +329,12 @@ function pageNoteWrite(){
       heaps: pageNoteHeaps, peak: pageNotePeak, late: pulse.late, lateMax: pulse.lateMax,
       version: pageNoteVersion };
     if (pageNoteKey) note.key = pageNoteKey;
+    const counts = pageNoteCount(true);
+    note.els = counts.els; note.frames = counts.frames; note.len = pageNoteLen;
+    note.keys = pageNoteKeys.map(k => [k.t, k.s]);
+    pageNoteLast = note;
     if (pulse.error) note.err = { file: pulse.error.file, line: pulse.error.line, at: pulse.error.at };
-    sessionStorage.setItem(PAGE_NOTE_KEY, JSON.stringify(note));
+    pageNoteStore(note);
   } catch (_) {}
 }
 function pageNoteStart(){
@@ -326,6 +393,30 @@ function pageNoteFind(){
     // at once, not at the next hide: this page may end the same way
     if (typeof reportNotice === "function") reportNotice(report);
     else if (typeof reportProblem === "function") reportProblem("error", new Error(message), report);
+    // the last key presses' steps, as a line of their own: this one is cut at 500
+    // characters, so the newest keys are kept and the oldest dropped. times are the
+    // key's clock time in UTC, then each step as start-end in ms after the key,
+    // "open" for one that had not ended when the note was last written
+    const keys = Array.isArray(found.keys) ? found.keys : [];
+    const clock: (at: number) => string = at => new Date(at).toISOString().slice(11, 23);
+    const head = "the page last keys: composer " + said(found.len >= 0 ? found.len : null, "chars") + ", "
+      + said(found.els, "elements") + ", " + said(found.frames, "iframes") + ", heap "
+      + (heaps.length ? heaps[heaps.length - 1] + " MB" : "unknown");
+    const lines = [];
+    for (const k of keys.slice(-5).reverse()){
+      if (!Array.isArray(k) || whole(k[0]) === null || !Array.isArray(k[1])) continue;
+      const steps = k[1].slice(0, 12).map(st => Array.isArray(st)
+        ? String(st[0] || "").replace(/[^A-Za-z]/g, "").slice(0, 16) + " " + (whole(st[1]) ?? 0) + "-"
+          + (whole(st[2]) !== null && st[2] >= 0 ? whole(st[2]) : "open") : "").filter(Boolean);
+      lines.unshift("key " + clock(k[0]) + (steps.length ? ": " + steps.join(", ") : ": no steps"));
+      if ((head + "; " + lines.join("; ")).length > 470) { lines.shift(); break; }
+    }
+    const trail = (head + (lines.length ? "; " + lines.join("; ") : "; no keys noted"))
+      .replace(/[^A-Za-z0-9 ,.:;()\/-]/g, "").slice(0, 500);
+    const second = { kind: "error", message: trail, file: "", line: 0, box, late: ago,
+      doing: String(found.doing || "idle").slice(0, 40), count: 1 };
+    if (typeof reportNotice === "function") reportNotice(second);
+    else if (typeof reportProblem === "function") reportProblem("error", new Error(trail), second);
   } catch (_) {}
 }
 pageNoteFind();
@@ -2948,7 +3039,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       if (!ta.offsetParent || !ta.clientHeight) return;
       ta.style.height = "auto";
       ta.style.height = ta.scrollHeight + "px";
-      pipeStep(b.id);   // past the cap, the row's second step and the response piped out
+      pageStep("pipeStep", () => pipeStep(b.id));   // past the cap, the row's second step and the response piped out
       // past the cap, words written at the end bring the row's foot with them,
       // as the phone's row does (revealCaret in m.html). the field's own reveal
       // stops at the caret's line and leaves the bottom padding out of sight,
@@ -2956,14 +3047,14 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       // a row at its foot, standing a padding above it
       if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
           ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
-      seatSquare(ta, send, stageScale || 1);
+      pageStep("seatSquare", () => seatSquare(ta, send, stageScale || 1));
       send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
-      riseBand(ta);
+      pageStep("riseBand", () => riseBand(ta));
     };
     ta.addEventListener("input", () => {
       cancelAutoNext();
       tick();
-      draftSave(b.id);   // kept on this Mac as it is typed (card-logic.js)
+      pageStep("draftSave", () => draftSave(b.id));   // kept on this Mac as it is typed (card-logic.js)
     });
     // a focus moves no scroll inside the field, so a caret put at the end of a
     // draft past the cap by the keys (Enter, Tab, the place keys, a draft just
@@ -11774,7 +11865,7 @@ addEventListener("keydown", e => {
       px = c.x; py = y;
     }
   }
-  const queue = () => { if (!raf) raf = requestAnimationFrame(place); };
+  const queue = () => { if (!raf) raf = requestAnimationFrame(() => pageStep("caret", place)); };
   queueFatCaret = queue;
 
   document.addEventListener<"focusin", Targeted<FocusEvent, CaretField>>("focusin", e => {

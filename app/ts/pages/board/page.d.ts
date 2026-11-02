@@ -667,7 +667,11 @@ type BoardCardId = string & {};
 // the page started and when the note was written, the card open, what the page was doing,
 // whether it was on screen, its JS heap in MB at the last writes and the most it has been,
 // how late its timer ran, the page's version, and when the last key was pressed and where
-// the last error was thrown
+// the last error was thrown; the last key presses with their work steps (keys: the key's
+// time, then each step's name, start and end in ms after it, -1 for one not ended), the
+// composer's text length (-1 when none), and the page's element and iframe counts
+type PageNoteStep = [name: string, start: number, end: number];
+type PageNoteKey = { t: number; s: PageNoteStep[] };
 interface PageNote {
   win: string;
   start: number;
@@ -681,6 +685,10 @@ interface PageNote {
   lateMax: number;
   version: string;
   key?: number;
+  els?: number;
+  frames?: number;
+  len?: number;
+  keys?: [number, PageNoteStep[]][];
   err?: { file: string; line: number; at: number };
 }
 // this browser's own store has none of the board store's onChange, which the board reads

@@ -732,6 +732,9 @@ interface BoardPageNoteDocument {
   wasDiscarded: boolean;
   addEventListener(name: string, fn: (event: object) => void): number;
   getElementById(id: string): { textContent: string } | null;
+  // the key-trail tests set these on it
+  activeElement?: { tagName: string; value: string };
+  getElementsByTagName?: (tag: string) => { length: number };
 }
 
 // the stand-in performance (board-page-note.test.cts): the clock and the navigation

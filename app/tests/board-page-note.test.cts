@@ -163,7 +163,7 @@ test("the note holds the timer's lateness and where the last error was thrown, n
   assert.ok(!text.includes(secret) && !text.includes("KeyQ"), "no typed, card or error text in the note");
   assert.ok(text.length < 500, "note is " + text.length + " bytes");
   // and the listener never reads the event
-  assert.match(block, /document\.addEventListener\("keydown", \(\) => \{ pageNoteKey = Date\.now\(\); \}, \{ capture: true, passive: true \}\)/);
+  assert.match(block, /document\.addEventListener\("keydown", \(\) => \{\n  pageNoteKey = Date\.now\(\);/);
 });
 
 test("hiding the page keeps the note; a normal close clears it and stops the timer", () => {
@@ -280,4 +280,60 @@ test("the block is one timer and nothing that runs per frame or per keystroke be
   assert.equal((block.match(/setInterval\(/g) || []).length, 1);
   assert.ok(!/requestAnimationFrame|setTimeout|MutationObserver|localStorage/.test(block));
   assert.equal((block.match(/sessionStorage\.setItem\(/g) || []).length, 1, "one place writes the note");
+});
+
+// ---- the last key presses' steps ------------------------------------------------
+test("a key press keeps its steps in the note, with the field's length and never its text", () => {
+  const clock = { now: T0 }, store = new Map();
+  const f = page(store, { clock });
+  f.document.activeElement = { tagName: "TEXTAREA", value: "my secret sentence" };
+  f.document.getElementsByTagName = (tag: string) => ({ length: tag === "iframe" ? 3 : 1234 });
+  const before = f.writes();
+  clock.now += 5000;
+  f.key({ key: "q" });
+  assert.equal(f.writes(), before, "the key itself adds no write");
+  assert.equal(f.run('pageStep("pipeStep", () => { return 7; })'), 7, "what the step returns passes through");
+  // a step that throws still ends and the throw passes
+  assert.throws(() => f.run('pageStep("draftSave", () => { throw new Error("x"); })'), /x/);
+  const note = f.record();
+  const raw = store.get(KEY);
+  assert.equal(note.keys.length, 1);
+  const [t, steps] = note.keys[0];
+  assert.equal(t, T0 + 5000);
+  assert.deepEqual(steps.map((s: [string, number, number]) => s[0]), ["pipeStep", "draftSave"]);
+  assert.ok(steps.every((s: [string, number, number]) => s[2] >= 0), "both ended");
+  assert.equal(note.len, "my secret sentence".length);
+  assert.doesNotMatch(raw, /secret|"q"/, "no text and no key letter");
+  f.tick();
+  const minute = f.record();
+  assert.equal(minute.els, 1234);
+  assert.equal(minute.frames, 3);
+  assert.equal(minute.keys.length, 1, "the minute write keeps the trail");
+});
+
+test("a page that ends inside a step leaves it open, and only the last five keys are kept", async () => {
+  const clock = { now: T0 }, store = new Map();
+  const f = page(store, { clock });
+  for (let i = 0; i < 7; i++) { clock.now += 3000; f.key({ key: "a" }); f.run('pageStep("riseBand", () => 0)'); }
+  clock.now += 3000;
+  f.key({ key: "b" });
+  f.run('pageStep("seatSquare", () => { globalThis.stuck = JSON.parse(sessionStorage.getItem("facilitator-page-note")); })');
+  const during = f.run("stuck");
+  assert.equal(during.keys.length, 5);
+  const last = during.keys[4][1];
+  assert.deepEqual(JSON.parse(JSON.stringify(last.map((s: [string, number, number]) => [s[0], s[2]]))), [["seatSquare", -1]], "open while it runs");
+  // the page comes back and tells what the note held
+  clock.now += 40000;
+  const next = page(store, { clock });
+  const lines = next.sentNow().map(one => one.line.message);
+  for (let i = 0; i < 20 && lines.length < 2; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+    lines.push(...next.sentNow().map(one => one.line.message));
+  }
+  assert.equal(lines.length, 2, "the death line and the keys line");
+  assert.match(lines[0], /^the page stopped without closing/);
+  assert.match(lines[1], /^the page last keys: composer/);
+  assert.match(lines[1], /seatSquare \d+-\d+|seatSquare \d+-open/);
+  assert.ok(lines[1].length <= 500);
+  assert.doesNotMatch(lines[1], /secret/);
 });
