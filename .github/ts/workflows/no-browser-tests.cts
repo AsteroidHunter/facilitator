@@ -10,14 +10,14 @@
 // is made from what each file contains, so a new test is picked up, or left
 // out, without anyone editing a list.
 
-const fs = require("node:fs");
-const path = require("node:path");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 
 const TOP = path.join(__dirname, "..", "..");
 const TESTS = path.join(TOP, "app", "tests");
 const BROWSER = /require\(\s*["']puppeteer-core["']\s*\)|from\s*["']puppeteer-core["']|import\(\s*["']puppeteer-core["']\s*\)|\b9222\b/;
 const LOCAL = /(?:require\(|import\(|from)\s*["']\.\/([^"']+)["']/g;
-const KINDS = {
+const KINDS: Record<string, (name: string) => boolean> = {
   node: (name) => /\.test\.(cjs|mjs|cts|mts)$/.test(name),
   python: (name) => /^test_.*\.py$/.test(name),
 };
@@ -32,14 +32,14 @@ const files = new Set(fs.readdirSync(TESTS).filter((name) => /\.(cjs|mjs|cts|mts
 const text = new Map([...files].map((name) => [name, fs.readFileSync(path.join(TESTS, name), "utf8")]));
 // the helpers each file loads with require("./x"), import("./x") or from "./x"
 const loads = new Map([...files].map((name) => [name,
-  [...text.get(name).matchAll(LOCAL)]
+  [...text.get(name)!.matchAll(LOCAL)]
     .map((match) => [match[1], `${match[1]}.cjs`, `${match[1]}.js`, `${match[1]}.mjs`, `${match[1]}.cts`, `${match[1]}.mts`]
       .find((n) => files.has(n)))
-    .filter(Boolean)]));
+    .filter(Boolean) as string[]]));
 
 // Start from the files that use a browser themselves, then add every file that
 // loads one of them until nothing more is added.
-const browser = new Set([...files].filter((name) => BROWSER.test(text.get(name))));
+const browser = new Set([...files].filter((name) => BROWSER.test(text.get(name)!)));
 for (let grew = true; grew;) {
   grew = false;
   for (const [name, helpers] of loads) {
