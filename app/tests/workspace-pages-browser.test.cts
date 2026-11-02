@@ -4,15 +4,15 @@
 // with the card exactly as it was left, the right-click menu, the question a
 // deletion has to answer, and what the keyboard can and cannot do while a blank
 // page or that question is on screen.
-const assert = require("node:assert/strict");
-const { after, before, beforeEach, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, beforeEach, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -21,15 +21,15 @@ const CHROME = process.env.CHROME_PATH ||
 // for; the narrow case gets its own test below
 const DESK = { width: 1440, height: 1000 };
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
-let port;
+let browser: import("puppeteer-core").Browser;
+let child: OwnBoardCopyChild;
+let fixtureDir: string;
+let origin: string;
+let port: number;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as OwnBoardCopyPortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -40,20 +40,20 @@ async function freePort() {
 
 const settle = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function post(route, body) {
+async function post(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function state() {
+async function state(): Promise<WorkspacePagesBoardState> {
   return (await fetch(origin + "/state")).json();
 }
 
-async function pagesOf(owner) {
+async function pagesOf(owner: string) {
   return (await state()).pages[owner];
 }
 
-async function until(check, ms = 4000) {
+async function until(check: () => Promise<unknown>, ms = 4000) {
   const deadline = Date.now() + ms;
   let last;
   while (Date.now() < deadline) {
@@ -66,10 +66,10 @@ async function until(check, ms = 4000) {
 
 // its own browsing context each time, so what one test leaves in storage is
 // never what the next one starts from
-async function openBoard(storage, { revealPill = true } = {}) {
+async function openBoard(storage?: Record<string, string>, { revealPill = true }: { revealPill?: boolean } = {}) {
   const context = await browser.createBrowserContext();
-  const page = await context.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await context.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;
@@ -98,9 +98,9 @@ async function openBoard(storage, { revealPill = true } = {}) {
 }
 
 // what the pill is showing right now
-function pillShape(page) {
+function pillShape(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
-    const pill = document.getElementById("pagepill");
+    const pill = document.getElementById("pagepill")!;
     const box = pill.getBoundingClientRect();
     return {
       off: pill.classList.contains("off"),
@@ -114,26 +114,26 @@ function pillShape(page) {
         current: d.getAttribute("aria-current"),
       })),
       centre: Math.round(box.left + box.width / 2),
-      frameMid: (() => { const f = document.getElementById("appframe").getBoundingClientRect(); return f.left + f.width / 2; })(),
+      frameMid: (() => { const f = document.getElementById("appframe")!.getBoundingClientRect(); return f.left + f.width / 2; })(),
       blank: document.body.classList.contains("pageblank"),
-      stage: getComputedStyle(document.getElementById("stage")).visibility,
+      stage: getComputedStyle(document.getElementById("stage")!).visibility,
     };
   });
 }
 
-async function clickPlus(page) {
+async function clickPlus(page: import("puppeteer-core").Page) {
   await page.click("#pagepill .pageadd");
   await settle(500);
 }
 
-async function clickDot(page, index) {
+async function clickDot(page: import("puppeteer-core").Page, index: number) {
   const dots = await page.$$("#pagepill .pdot");
   await dots[index].click();
   await settle(350);
 }
 
 // the right-click that opens a dot's menu
-async function openMenu(page, index) {
+async function openMenu(page: import("puppeteer-core").Page, index: number) {
   const spot = await page.$$eval("#pagepill .pdot", (dots, i) => {
     const r = dots[i].getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -210,7 +210,7 @@ before(async () => {
   }));
   await startServer();
   browser = await puppeteer.launch({
-    executablePath: CHROME, headless: "new",
+    executablePath: CHROME, headless: "new" as unknown as true,
     args: ["--no-first-run", "--no-default-browser-check"],
   });
 });
@@ -239,17 +239,17 @@ test("the desktop hides the mounted page switcher without reserving card room", 
   const { page, problems, context } = await openBoard(undefined, { revealPill: false });
   try {
     const state = await page.evaluate(() => ({
-      display: getComputedStyle(document.getElementById("pagepill")).display,
+      display: getComputedStyle(document.getElementById("pagepill")!).display,
       add: !!document.querySelector("#pagepill .pageadd"),
       dots: document.querySelectorAll("#pagepill .pdot").length,
-      maxHeight: document.querySelector("main").style.maxHeight,
+      maxHeight: document.querySelector("main")!.style.maxHeight,
     }));
     assert.deepEqual(state, { display: "none", add: true, dots: 1, maxHeight: "" });
     await page.setViewport({ width: 1280, height: 800 });
     await settle(300);
     const short = await page.evaluate(() => ({
-      display: getComputedStyle(document.getElementById("pagepill")).display,
-      maxHeight: document.querySelector("main").style.maxHeight,
+      display: getComputedStyle(document.getElementById("pagepill")!).display,
+      maxHeight: document.querySelector("main")!.style.maxHeight,
     }));
     assert.deepEqual(short, { display: "none", maxHeight: "" });
     assert.deepEqual(problems, []);
@@ -265,7 +265,7 @@ test("the retained page controls open on one page, with the plus on the pill's l
     assert.equal(shape.dots.length, 1, "a fresh project shows more than its board page");
     assert.equal(shape.dots[0].on, true, "the one page is not marked as the one being looked at");
     assert.equal(shape.dots[0].current, "page");
-    assert.ok(shape.firstLeft < shape.dots[0].left, "the plus is not to the left of the dot");
+    assert.ok(shape.firstLeft! < shape.dots[0].left, "the plus is not to the left of the dot");
     assert.ok(Math.abs(shape.centre - shape.frameMid) <= 2, "the pill is not centred");
     assert.equal(shape.blank, false);
     assert.equal(shape.stage, "visible", "the board is not showing on the board page");
@@ -317,11 +317,11 @@ test("the plus is one button all along: pressed twice, and worked without a mous
   const idle = () => until(async () => (await page.evaluate(() => pageBusy)) === false);
   try {
     const plus = await page.$("#pagepill .pageadd");
-    await plus.click();
+    await plus!.click();
     await until(async () => (await pagesOf("facilitator")).length === 2);
     await idle();
     // the same handle as before the row was rebuilt under it
-    await plus.click();
+    await plus!.click();
     await until(async () => (await pagesOf("facilitator")).length === 3);
     await idle();
     await settle(300);
@@ -332,7 +332,7 @@ test("the plus is one button all along: pressed twice, and worked without a mous
     await until(async () => (await pagesOf("facilitator")).length === 4);
     await idle();
     await settle(300);
-    assert.equal(await page.evaluate(() => document.activeElement.className), "pageadd",
+    assert.equal(await page.evaluate(() => document.activeElement!.className), "pageadd",
       "the plus lost the keys when the row was rebuilt under it");
     assert.equal((await pillShape(page)).dots.length, 4);
     assert.deepEqual(problems, []);
@@ -343,7 +343,7 @@ test("the dot goes back to the board, with the card and the list as they were", 
   const { page, problems, context } = await openBoard();
   try {
     const before = await page.evaluate(() => ({
-      card: document.querySelector(".box.sel .title").textContent,
+      card: document.querySelector(".box.sel .title")!.textContent,
       selected: selectedId,
       rows: [...document.querySelectorAll("#tiklist .trow")].length,
       // the chosen view is one per project now, read through curView() rather
@@ -354,11 +354,11 @@ test("the dot goes back to the board, with the card and the list as they were", 
     assert.equal((await pillShape(page)).blank, true);
     await clickDot(page, 0);
     const after = await page.evaluate(() => ({
-      card: document.querySelector(".box.sel .title").textContent,
+      card: document.querySelector(".box.sel .title")!.textContent,
       selected: selectedId,
       rows: [...document.querySelectorAll("#tiklist .trow")].length,
       view: curView(),
-      stage: getComputedStyle(document.getElementById("stage")).visibility,
+      stage: getComputedStyle(document.getElementById("stage")!).visibility,
     }));
     assert.equal(after.stage, "visible", "the board did not come back");
     assert.deepEqual({ card: after.card, selected: after.selected, rows: after.rows, view: after.view },
@@ -421,10 +421,10 @@ test("a right-click on a dot opens one menu, and a press elsewhere or Escape shu
     await clickPlus(page);
     await openMenu(page, 0);
     const menu = await page.evaluate(() => {
-      const el = document.getElementById("pagemenu");
+      const el = document.getElementById("pagemenu")!;
       const items = [...el.querySelectorAll("button")].map(b => b.textContent);
       return { on: el.classList.contains("on"), items,
-               focused: document.activeElement.className,
+               focused: document.activeElement!.className,
                inside: el.getBoundingClientRect().right <= innerWidth &&
                        el.getBoundingClientRect().bottom <= innerHeight };
     });
@@ -435,13 +435,13 @@ test("a right-click on a dot opens one menu, and a press elsewhere or Escape shu
 
     await page.keyboard.press("Escape");
     await settle(150);
-    assert.equal(await page.evaluate(() => document.getElementById("pagemenu").classList.contains("on")),
+    assert.equal(await page.evaluate(() => document.getElementById("pagemenu")!.classList.contains("on")),
       false, "Escape left the menu open");
 
     await openMenu(page, 1);
     await page.mouse.click(400, 300);
     await settle(150);
-    assert.equal(await page.evaluate(() => document.getElementById("pagemenu").classList.contains("on")),
+    assert.equal(await page.evaluate(() => document.getElementById("pagemenu")!.classList.contains("on")),
       false, "a press elsewhere left the menu open");
     // and the press that shut it changed nothing else
     assert.equal((await pillShape(page)).dots.length, 2);
@@ -459,12 +459,12 @@ test("the menu asks before anything goes, in those words, and cancel changes not
     await settle(250);
     const asked = await page.evaluate(() => ({
       up: document.body.classList.contains("pagewarn"),
-      question: document.getElementById("pagewarnq").textContent,
-      kept: document.getElementById("pagewarnkept").textContent,
+      question: document.getElementById("pagewarnq")!.textContent,
+      kept: document.getElementById("pagewarnkept")!.textContent,
       buttons: [...document.querySelectorAll("#pagewarnrow button")].map(b => b.textContent),
-      focused: document.activeElement.id,
+      focused: document.activeElement!.id,
       covers: (() => {
-        const r = document.getElementById("pagewarn").getBoundingClientRect();
+        const r = document.getElementById("pagewarn")!.getBoundingClientRect();
         return r.width === innerWidth && r.height === innerHeight;
       })(),
     }));
@@ -494,14 +494,14 @@ test("Escape is cancel too, and Tab cannot leave the two buttons", async () => {
     const walked = [];
     for (let step = 0; step < 3; step++) {
       await page.keyboard.press("Tab");
-      walked.push(await page.evaluate(() => document.activeElement.id));
+      walked.push(await page.evaluate(() => document.activeElement!.id));
     }
     assert.deepEqual(walked, ["pagewarnyes", "pagewarnno", "pagewarnyes"],
       "Tab wandered out of the question");
     await page.keyboard.down("Shift");
     await page.keyboard.press("Tab");
     await page.keyboard.up("Shift");
-    assert.equal(await page.evaluate(() => document.activeElement.id), "pagewarnno");
+    assert.equal(await page.evaluate(() => document.activeElement!.id), "pagewarnno");
 
     await page.keyboard.press("Escape");
     await settle(250);
@@ -510,8 +510,8 @@ test("Escape is cancel too, and Tab cannot leave the two buttons", async () => {
     assert.equal((await pagesOf("facilitator")).length, 2, "Escape removed a page");
     // the keys go back where they came from: the dot that opened the menu
     const back = await page.evaluate(() => ({
-      dot: document.activeElement.classList.contains("pdot"),
-      id: document.activeElement.dataset.page,
+      dot: document.activeElement!.classList.contains("pdot"),
+      id: document.activeElement!.dataset.page,
     }));
     assert.equal(back.dot, true, "the keys did not go back to the pill");
     assert.equal(back.id, (await pillShape(page)).dots[0].id);
@@ -634,8 +634,8 @@ test("a deletion takes no card, no message and no workspace with it", async () =
     const after = await state();
     assert.deepEqual(after.boxes.map(b => b.id), before.boxes.map(b => b.id),
       "a card went with the page");
-    assert.deepEqual(after.boxes.find(b => b.id === "m40").pendingTexts,
-      before.boxes.find(b => b.id === "m40").pendingTexts, "a message went with the page");
+    assert.deepEqual(after.boxes.find(b => b.id === "m40")!.pendingTexts,
+      before.boxes.find(b => b.id === "m40")!.pendingTexts, "a message went with the page");
     assert.deepEqual(after.workspaces, before.workspaces, "a workspace went with the page");
     assert.deepEqual(problems, []);
   } finally { await context.close(); }
@@ -694,11 +694,11 @@ test("the pill keeps its seat, clear of the rail, at a normal and a narrow windo
       await page.setViewport(size);
       await settle(400);
       const seat = await page.evaluate(() => {
-        const pill = document.getElementById("pagepill").getBoundingClientRect();
-        const rail = document.getElementById("rail").getBoundingClientRect();
-        const card = document.querySelector("main").getBoundingClientRect();
-        const frame = document.getElementById("appframe").getBoundingClientRect();
-        const overlaps = other => pill.right > other.left && pill.left < other.right &&
+        const pill = document.getElementById("pagepill")!.getBoundingClientRect();
+        const rail = document.getElementById("rail")!.getBoundingClientRect();
+        const card = document.querySelector("main")!.getBoundingClientRect();
+        const frame = document.getElementById("appframe")!.getBoundingClientRect();
+        const overlaps: (other: DOMRect) => boolean = other => pill.right > other.left && pill.left < other.right &&
                                   pill.bottom > other.top && pill.top < other.bottom;
         return {
           onScreen: pill.top >= 0 && pill.bottom <= innerHeight &&
@@ -724,8 +724,8 @@ test("the pill keeps its seat, clear of the rail, at a normal and a narrow windo
 // never reads the board between making it and another window removing it. That
 // is the one ordering the hold on a just-made page has to survive, and holding
 // the answers rather than racing them is what makes it the same every run.
-async function holdReadings(page) {
-  const held = [];
+async function holdReadings(page: import("puppeteer-core").Page) {
+  const held: import("puppeteer-core").HTTPRequest[] = [];
   let holding = false;
   await page.setRequestInterception(true);
   page.on("request", request => {

@@ -5,16 +5,16 @@
 // pin is what the page does with the events it is handed. The on-screen
 // keyboard is played by a window that shrinks with it, the way the phone
 // reports a keyboard that resizes the window.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -25,14 +25,14 @@ const KEYBOARD = 336;   // an iPhone keyboard with its accessory bar, in css px
 const SEL = "article.box.sel textarea";
 const HISTORY_SHOTS = process.env.DESKTOP_HISTORY_SHOTS || "";
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: OwnBoardCopyChild;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as OwnBoardCopyPortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -41,32 +41,32 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title, owner = "facilitator") {
+async function create(title: string, owner = "facilitator"): Promise<string> {
   const result = await api("/create?owner=" + encodeURIComponent(owner), title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
 
-async function savedBox(id) {
-  const state = await (await fetch(origin + "/state")).json();
-  return state.boxes.find(box => box.id === id);
+async function savedBox(id: string) {
+  const state: BoardState = await (await fetch(origin + "/state")).json();
+  return state.boxes.find(box => box.id === id)!;
 }
 
 // every card a test before left is put out of the doing view, so each test
 // walks only the cards it made itself
 async function clearLane() {
-  const state = await (await fetch(origin + "/state")).json();
+  const state: BoardState = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
     if (box.owner === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
 }
 
-async function openPhone(route) {
+async function openPhone(route: string) {
   return openCardPage(route, PHONE);
 }
 
@@ -74,9 +74,9 @@ async function openDesktop(route = "/") {
   return openCardPage(route, DESKTOP);
 }
 
-async function openCardPage(route, viewport) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openCardPage(route: string, viewport: import("puppeteer-core").Viewport) {
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;   // the sandbox has no web fonts
@@ -96,20 +96,20 @@ async function settle(ms = 250) {
   await new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function historyShot(page, name) {
+async function historyShot(page: import("puppeteer-core").Page, name: string) {
   if (!HISTORY_SHOTS) return;
   await mkdir(HISTORY_SHOTS, { recursive: true });
   await page.screenshot({ path: path.join(HISTORY_SHOTS, name + ".png") });
 }
 
 // one chord: the modifiers held, the key pressed, the modifiers let go
-async function chord(page, key, ...mods) {
+async function chord(page: import("puppeteer-core").Page, key: import("puppeteer-core").KeyInput, ...mods: import("puppeteer-core").KeyInput[]) {
   for (const mod of mods) await page.keyboard.down(mod);
   await page.keyboard.press(key);
   for (const mod of [...mods].reverse()) await page.keyboard.up(mod);
 }
 
-function shownId(page) {
+function shownId(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const box = document.querySelector("article.box.sel");
     return box ? box.id.replace(/^box-/, "") : null;
@@ -121,9 +121,9 @@ function shownId(page) {
 // up here as a canceled event, or as no event at all where a handler stopped it.
 // A field that keeps its own stop against the board is watched on the field, its
 // barrier left exactly as it was, and what got past the stop watched separately.
-function watchUndoKeys(page, selector) {
+function watchUndoKeys(page: import("puppeteer-core").Page, selector?: string) {
   return page.evaluate(sel => {
-    const note = list => event => {
+    const note: (list: SharedShortcutsUndoKey[]) => (event: KeyboardEvent) => void = list => event => {
       if (event.key === "z" || event.key === "Z")
         list.push({
           key: event.key, meta: event.metaKey, ctrl: event.ctrlKey,
@@ -134,22 +134,22 @@ function watchUndoKeys(page, selector) {
     window.__undoKeysBeyond = [];
     const field = sel ? document.querySelector(sel) : null;
     if (sel && !field) throw new Error("nothing to watch at " + sel);
-    (field || window).addEventListener("keydown", note(window.__undoKeys));
+    (field || window).addEventListener("keydown", note(window.__undoKeys) as EventListener);
     if (field) addEventListener("keydown", note(window.__undoKeysBeyond));
   }, selector || null);
 }
 
-function undoKeysSeen(page) {
+function undoKeysSeen(page: import("puppeteer-core").Page): Promise<SharedShortcutsUndoKey[]> {
   return page.evaluate(() => window.__undoKeys.splice(0));
 }
 
-function undoKeysBeyond(page) {
+function undoKeysBeyond(page: import("puppeteer-core").Page): Promise<SharedShortcutsUndoKey[]> {
   return page.evaluate(() => window.__undoKeysBeyond.splice(0));
 }
 
 // the keys named, as they reach the end of the page's own handling, and whether
 // anything canceled them. Added last, so a canceled chord shows here as canceled
-function watchKeys(page, keys) {
+function watchKeys(page: import("puppeteer-core").Page, keys: string[]) {
   return page.evaluate(names => {
     window.__keysSeen = [];
     addEventListener("keydown", event => {
@@ -158,13 +158,13 @@ function watchKeys(page, keys) {
   }, keys);
 }
 
-function keysSeen(page) {
+function keysSeen(page: import("puppeteer-core").Page): Promise<SharedShortcutsKeySeen[]> {
   return page.evaluate(() => window.__keysSeen.splice(0));
 }
 
 // every card on the page, with what it shows and which are selected: a key that
 // moves, closes or hops a card would change one of these
-function cardsLook(page) {
+function cardsLook(page: import("puppeteer-core").Page) {
   return page.evaluate(() => ({
     shown: (document.querySelector("article.box.sel") || {}).id || null,
     boxes: [...document.querySelectorAll("article.box")].map(box => box.id + ":" + box.className).sort(),
@@ -173,8 +173,8 @@ function cardsLook(page) {
 
 // both keyboards' undo, both cases a caps lock or a shifted key delivers, and
 // the shifted redo beside each
-async function pressUndoChords(page) {
-  for (const modifiers of [["Meta"], ["Control"], ["Meta", "Shift"], ["Control", "Shift"]]) {
+async function pressUndoChords(page: import("puppeteer-core").Page) {
+  for (const modifiers of [["Meta"], ["Control"], ["Meta", "Shift"], ["Control", "Shift"]] as const) {
     await chord(page, "z", ...modifiers);
     await chord(page, "Z", ...modifiers);
   }
@@ -188,7 +188,7 @@ async function pressUndoChords(page) {
 // reached the end of the page's own handling and that nothing took one the
 // editor does not bind. The card assertion beside each call is what proves the
 // board itself stayed where it was.
-function assertLeftToTheField(seen, where) {
+function assertLeftToTheField(seen: SharedShortcutsUndoKey[], where: string) {
   assert.equal(seen.length, 8, `${where}: an undo chord never reached the end of the page's own handling`);
   assert.deepEqual([...new Set(seen.map(entry => entry.key))].sort(), ["Z", "z"], `${where}: both cases were not pressed`);
   assert.equal(seen.filter(entry => entry.meta && !entry.ctrl).length, 4, `${where}: command z did not arrive four times`);
@@ -197,7 +197,7 @@ function assertLeftToTheField(seen, where) {
     `${where}: something canceled a chord no editor on this keyboard binds`);
 }
 
-function assertLeftToTheEditor(seen, where) {
+function assertLeftToTheEditor(seen: SharedShortcutsUndoKey[], where: string) {
   assert.equal(seen.length, 8, `${where}: an undo chord never reached the end of the page's own handling`);
   assert.deepEqual(seen.filter(entry => entry.prevented), [], `${where}: the page canceled an undo chord`);
   assert.deepEqual([...new Set(seen.map(entry => entry.key))].sort(), ["Z", "z"], `${where}: both cases were not pressed`);
@@ -208,7 +208,7 @@ function assertLeftToTheEditor(seen, where) {
 // the field's own undo, run the way a browser menu runs it, since a driven
 // browser is handed the chord without the system edit command behind it. A page
 // that broke editing undo cannot pass this by merely ignoring the keys.
-async function editorUndoRedo(page, selector) {
+async function editorUndoRedo(page: import("puppeteer-core").Page, selector: string) {
   const read = () => page.$eval(selector, el => (el.value === undefined ? el.textContent : el.value));
   await page.focus(selector);
   const before = await read();
@@ -236,7 +236,7 @@ async function editorUndoRedo(page, selector) {
   return { before, undone, redone };
 }
 
-function assertUndoStackIntact(stack, where) {
+function assertUndoStackIntact(stack: { before: string; undone: string; redone: string }, where: string) {
   assert.ok(stack.before.length > 0, `${where}: nothing was typed to undo`);
   assert.ok(stack.undone.length < stack.before.length, `${where}: the field's own undo took nothing back`);
   assert.ok(stack.before.startsWith(stack.undone), `${where}: the field's undo changed words it had not typed`);
@@ -247,7 +247,7 @@ function assertUndoStackIntact(stack, where) {
 // the walking keys have to keep. the sheet draws all three sections at once, so
 // the shown cards are the current section's pane. the phone draws its list only
 // while the drawer is on show, so the drawer is opened for the reading and shut
-function listOrder(page) {
+function listOrder(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const opened = typeof openDrawer === "function" && typeof drawerOpen === "function" && !drawerOpen();
     if (opened) openDrawer();
@@ -260,7 +260,7 @@ function listOrder(page) {
   });
 }
 
-function activeElement(page) {
+function activeElement(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const el = document.activeElement;
     const box = el && el.closest ? el.closest("article.box") : null;
@@ -272,7 +272,7 @@ function activeElement(page) {
 // editor the typed-formatting setting puts in its place. Both are the row, so
 // what the walking keys are asked is whether the caret is in a row and which
 // card's row it is, not which element the row happens to be made of.
-function activeRow(page) {
+function activeRow(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const el = document.activeElement;
     const box = el && el.closest ? el.closest("article.box") : null;
@@ -283,14 +283,14 @@ function activeRow(page) {
   });
 }
 
-async function selectDesktop(page, id) {
+async function selectDesktop(page: import("puppeteer-core").Page, id: string) {
   await page.waitForFunction(cardId => !!els[cardId], { timeout: 5000 }, id);
   await page.evaluate(cardId => select(cardId), id);
   await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
 }
 
-function createRequests(page) {
-  const requests = [];
+function createRequests(page: import("puppeteer-core").Page) {
+  const requests: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/create") requests.push(request.url());
   });
@@ -408,7 +408,7 @@ test("control shift left and right walk the cards the list shows, and the caret 
 
     // and from anywhere else the selection moves alone: a key that only walks
     // the cards must never raise the phone's own keyboard
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await chord(page, "ArrowRight", "Control", "Shift");
     assert.equal((await activeElement(page)).tag, "BODY", "a walk with no caret in a row focused one anyway");
     assert.deepEqual(problems, []);
@@ -456,22 +456,22 @@ test("control shift up and down step the card's older replies and come back to l
   try {
     await page.waitForSelector(`#box-${id}.sel.hashist`, { timeout: 5000 });
     await chord(page, "ArrowUp", "Control", "Shift");
-    await page.waitForFunction(() => document.querySelector("article.box.sel .histpos").textContent === "1 of 2", { timeout: 3000 });
+    await page.waitForFunction(() => document.querySelector("article.box.sel .histpos")!.textContent === "1 of 2", { timeout: 3000 });
     const older = await page.evaluate(() => ({
-      text: document.querySelector("article.box.sel .reply").textContent,
-      dim: document.querySelector("article.box.sel").classList.contains("histview"),
+      text: document.querySelector("article.box.sel .reply")!.textContent,
+      dim: document.querySelector("article.box.sel")!.classList.contains("histview"),
     }));
     assert.equal(older.text, "First reply.");
     assert.equal(older.dim, true, "the older reply is not shown as one");
     await chord(page, "ArrowDown", "Control", "Shift");
-    await page.waitForFunction(() => document.querySelector("article.box.sel .reply").textContent === "Second reply, the live one.", { timeout: 3000 });
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel").classList.contains("histview")), false,
+    await page.waitForFunction(() => document.querySelector("article.box.sel .reply")!.textContent === "Second reply, the live one.", { timeout: 3000 });
+    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel")!.classList.contains("histview")), false,
       "the step back toward live left the card in the past");
 
     // the pair works with the caret in the row, and leaves it there
     await page.focus(SEL);
     await chord(page, "ArrowUp", "Control", "Shift");
-    await page.waitForFunction(() => document.querySelector("article.box.sel .histpos").textContent === "1 of 2", { timeout: 3000 });
+    await page.waitForFunction(() => document.querySelector("article.box.sel .histpos")!.textContent === "1 of 2", { timeout: 3000 });
     assert.equal((await activeRow(page)).row, true, "the step took the caret out of the row");
     assert.deepEqual(problems, []);
   } finally {
@@ -487,7 +487,7 @@ test("command and a number jumps to that project, counted along the project list
     assert.deepEqual(bar, ["facilitator", "pastureland"], "the list is not the two lanes this fixture seeds");
     await chord(page, "2", "Meta");
     await page.waitForFunction(() => activeOwner === "pastureland", { timeout: 3000 });
-    assert.equal(await page.evaluate(() => document.querySelector("#projlist .projrow.on").dataset.owner), "pastureland",
+    assert.equal(await page.evaluate(() => document.querySelector("#projlist .projrow.on")!.dataset.owner), "pastureland",
       "the list did not check the project the number jumped to");
     await chord(page, "1", "Meta");
     await page.waitForFunction(() => activeOwner === "facilitator", { timeout: 3000 });
@@ -508,7 +508,7 @@ test("command t makes a card in the lane on show, with its name ready to be type
     const created = page.waitForResponse(response => new URL(response.url()).pathname === "/create");
     await chord(page, "t", "Meta");
     const madeId = (await (await created).json()).id;
-    await page.waitForFunction(id => document.querySelector(`#box-${id}.sel .title`)?.isContentEditable, { timeout: 3000 }, madeId);
+    await page.waitForFunction(id => document.querySelector<HTMLElement>(`#box-${id}.sel .title`)?.isContentEditable, { timeout: 3000 }, madeId);
     assert.equal((await savedBox(madeId)).owner, "facilitator", "the card did not land in the lane on show");
     await page.keyboard.type("Named from the keyboard");
     await page.keyboard.press("Enter");
@@ -532,7 +532,7 @@ test("desktop command t shows the new card at once, with its name ready to be ty
     const created = page.waitForResponse(response => new URL(response.url()).pathname === "/create");
     await chord(page, "t", "Meta");
     const madeId = (await (await created).json()).id;
-    await page.waitForFunction(id => selectedId === id && document.querySelector(`#box-${id}.sel .title`)?.isContentEditable,
+    await page.waitForFunction(id => selectedId === id && document.querySelector<HTMLElement>(`#box-${id}.sel .title`)?.isContentEditable,
       { timeout: 3000 }, madeId);
     assert.equal(await shownId(page), madeId, "the new card is not the one on show");
     await page.keyboard.type("Named from the desktop keyboard");
@@ -569,7 +569,7 @@ test("desktop command t lands on the new card when a reading draws it before the
     assert.notEqual(await page.evaluate(() => selectedId), madeId,
       "the card was landed on before the create answer, so this run did not meet the order it is for");
     await page.evaluate(() => window.__answerNow());
-    await page.waitForFunction(id => selectedId === id && document.querySelector(`#box-${id}.sel .title`)?.isContentEditable,
+    await page.waitForFunction(id => selectedId === id && document.querySelector<HTMLElement>(`#box-${id}.sel .title`)?.isContentEditable,
       { timeout: 3000 }, madeId);
     assert.equal(await shownId(page), madeId, "the new card is not the one on show");
     assert.equal(await page.evaluate(() => localStorage.getItem("focusbox")), null,
@@ -602,7 +602,7 @@ test("desktop command t keeps the new card when a reading asked before it arrive
     const created = page.waitForResponse(response => new URL(response.url()).pathname === "/create");
     await chord(page, "t", "Meta");
     const madeId = (await (await created).json()).id;
-    await page.waitForFunction(id => selectedId === id && document.querySelector(`#box-${id}.sel .title`)?.isContentEditable,
+    await page.waitForFunction(id => selectedId === id && document.querySelector<HTMLElement>(`#box-${id}.sel .title`)?.isContentEditable,
       { timeout: 3000 }, madeId);
     await page.evaluate(() => window.__letGo());
     await settle(600);
@@ -646,26 +646,26 @@ test("a card with no name shows a name to click, and its title can be typed into
   }
 });
 
-const PASTED_LINE = "Pre-pub: Clean up install, update and uninstall so existing settings survive.";
+const PASTED_LINE = "Tidy up: Clean up setup, upgrade and removal so your saved settings stay put.";
 const PASTED_MARKUP = "<meta charset='utf-8'><span style=\"color: rgb(20, 20, 20); font-family: Georgia, serif; font-size: 13px; font-style: italic; background-color: rgb(255, 255, 200);\">"
   + PASTED_LINE + "</span>";
 
 // a real paste; the clipboard may be the machine's, so what was on it is put back
-async function pasteFromClipboard(page, parts) {
+async function pasteFromClipboard(page: import("puppeteer-core").Page, parts: Record<string, string>) {
   await browser.defaultBrowserContext().overridePermissions(origin,
     ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]);
   const held = await page.evaluate(async () => {
     const kept = [];
     try {
       for (const item of await navigator.clipboard.read()) {
-        const texts = {};
+        const texts: Record<string, string> = {};
         for (const type of item.types) if (type.startsWith("text/")) texts[type] = await (await item.getType(type)).text();
         if (Object.keys(texts).length) kept.push(texts);
       }
     } catch (error) {}
     return kept;
   });
-  const put = items => page.evaluate(async list => {
+  const put: (items: Record<string, string>[]) => Promise<void> = items => page.evaluate(async list => {
     await navigator.clipboard.write(list.map(texts => new ClipboardItem(
       Object.fromEntries(Object.entries(texts).map(([type, text]) => [type, new Blob([text], { type })])))));
   }, items);
@@ -682,17 +682,17 @@ async function pasteFromClipboard(page, parts) {
 }
 
 // the words before the title's caret, and whether the board's caret bar stands on the last letter
-function titleCaret(page, id) {
+function titleCaret(page: import("puppeteer-core").Page, id: string) {
   return page.evaluate(cardId => {
     const title = els[cardId].titleEl;
-    const selection = getSelection();
+    const selection = getSelection()!;
     const range = selection.rangeCount ? selection.getRangeAt(0) : null;
     if (!range || !range.collapsed || !title.contains(range.startContainer)) return { inTitle: false };
     const before = document.createRange();
     before.selectNodeContents(title);
     before.setEnd(range.startContainer, range.startOffset);
     let last = null;
-    const walk = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
+    const walk = document.createTreeWalker(title, NodeFilter.SHOW_TEXT) as SharedShortcutsTextWalker;
     for (let node = walk.nextNode(); node; node = walk.nextNode()) if (/\S/.test(node.data)) last = node;
     let letter = null;
     if (last) {
@@ -703,7 +703,7 @@ function titleCaret(page, id) {
       glyph.setEnd(last, end);
       letter = glyph.getBoundingClientRect();
     }
-    const bar = document.getElementById("fatcaret");
+    const bar = document.getElementById("fatcaret")!;
     const drawn = bar.getBoundingClientRect();
     return {
       inTitle: true,
@@ -715,7 +715,7 @@ function titleCaret(page, id) {
   }, id);
 }
 
-function titleLook(page, id) {
+function titleLook(page: import("puppeteer-core").Page, id: string) {
   return page.evaluate(cardId => {
     const title = els[cardId].titleEl;
     const style = getComputedStyle(title);
@@ -728,7 +728,7 @@ function titleLook(page, id) {
   }, id);
 }
 
-async function assertCaretAfter(page, id, words, where) {
+async function assertCaretAfter(page: import("puppeteer-core").Page, id: string, words: string, where: string) {
   const caret = await titleCaret(page, id);
   assert.equal(caret.inTitle, true, `${where}: the caret is not in the title`);
   assert.equal(caret.wordsBefore, words, `${where}: the caret is not after the last pasted letter`);
@@ -739,7 +739,7 @@ async function assertCaretAfter(page, id, words, where) {
 // a copied line ends in a break, and a page copied from brings its own font
 test("a line pasted into a new card's title is plain, and the caret and typing carry on after it", async () => {
   await clearLane();
-  const cases = [
+  const cases: { name: string; click: boolean; typed: string; parts: Record<string, string> }[] = [
     { name: "a copied line with its markup", click: false, typed: "", parts: { "text/html": PASTED_MARKUP + "<br>", "text/plain": PASTED_LINE + "\n" } },
     { name: "a copied line after a click into the title", click: true, typed: "", parts: { "text/plain": PASTED_LINE + "\n" } },
     { name: "plain words with no break", click: true, typed: "", parts: { "text/plain": PASTED_LINE } },
@@ -751,7 +751,7 @@ test("a line pasted into a new card's title is plain, and the caret and typing c
       const created = page.waitForResponse(response => new URL(response.url()).pathname === "/create");
       await chord(page, "t", "Meta");
       const madeId = (await (await created).json()).id;
-      await page.waitForFunction(id => selectedId === id && document.querySelector(`#box-${id}.sel .title`)?.isContentEditable,
+      await page.waitForFunction(id => selectedId === id && document.querySelector<HTMLElement>(`#box-${id}.sel .title`)?.isContentEditable,
         { timeout: 3000 }, madeId);
       if (c.click) await page.click(`#box-${madeId}.sel .title`);
       if (c.typed) await page.keyboard.type(c.typed);
@@ -821,8 +821,8 @@ test("escape puts the caret out of the row and leaves the words in it", async ()
     await page.keyboard.press("Escape");
     await settle(120);
     const after = await page.evaluate(() => ({
-      tag: document.activeElement.tagName,
-      text: document.querySelector("article.box.sel textarea").value,
+      tag: document.activeElement!.tagName,
+      text: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
       sent: document.querySelectorAll("article.box.sel .sentwrap .answmsg").length,
     }));
     assert.equal(after.tag, "BODY", "escape did not let go of the row");
@@ -841,7 +841,7 @@ test("backspace and delete close no card, in the row or out of it", async () => 
   const keep = await create("Left standing beside it");
   await api(`/reply?box=${keep}`, "Another reply.");
   const { page, problems } = await openPhone(`/m?box=${id}`);
-  const closes = [];
+  const closes: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/close") closes.push(request.url());
   });
@@ -853,7 +853,7 @@ test("backspace and delete close no card, in the row or out of it", async () => 
     await page.keyboard.type("ab");
     await page.keyboard.press("Backspace");
     await settle(200);
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "a",
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "a",
       "the key in the row did not rub out a letter");
     assert.equal((await savedBox(id)).done, false, "a backspace in the row closed the card");
     // the row edits its own text and may cancel the key for that, which is its
@@ -861,7 +861,7 @@ test("backspace and delete close no card, in the row or out of it", async () => 
     await keysSeen(page);
 
     await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.value = "";
       row.blur();
     });
@@ -875,7 +875,7 @@ test("backspace and delete close no card, in the row or out of it", async () => 
     await page.waitForFunction(() => activeOwner === "pastureland", { timeout: 3000 });
     await page.evaluate(() => {
       openDrawer();
-      [...document.querySelectorAll("#tiklist .trow")].find(row => row.dataset.id === "1.1").click();
+      [...document.querySelectorAll<HTMLElement>("#tiklist .trow")].find(row => row.dataset.id === "1.1")!.click();
     });
     await settle(150);
     assert.equal(await shownId(page), "1.1");
@@ -924,9 +924,9 @@ for (const surface of ["phone", "desktop"]) {
       assert.equal(await page.evaluate(cardId => els[cardId].titleEl.textContent, id), "snl",
         "the title did not receive the letters");
       assert.equal(requests.length, 0, "typing in the title changed card state");
-      await page.evaluate(() => document.activeElement.blur());
+      await page.evaluate(() => document.activeElement!.blur());
       // the old plain letters are no command now
-      for (const key of ["s", "n", "l", "S", "N", "L"]) await page.keyboard.press(key);
+      for (const key of ["s", "n", "l", "S", "N", "L"] as const) await page.keyboard.press(key);
       await settle(120);
       assert.equal(requests.length, 0, "a plain letter changed card state");
       await page.evaluate(() => {
@@ -949,12 +949,12 @@ for (const surface of ["phone", "desktop"]) {
         ["Doing", async () => {}],
         ["Deferred", () => api(`/park?box=${id}&v=1`)],
         ["Done", () => api(`/done?box=${id}&v=1`)],
-      ]) {
+      ] as const) {
         await put();
         await page.evaluate(() => poll());
         await settle(250);
         await page.evaluate(cardId => select(cardId), id);
-        await page.evaluate(() => document.activeElement.blur());
+        await page.evaluate(() => document.activeElement!.blur());
         assert.equal(await page.evaluate(() => selectedId), id, `the ${section} card was not the selected one`);
         const before = await savedBox(id);
         await chord(page, "l", "Control");
@@ -996,7 +996,7 @@ for (const { surface, route } of [
         return url.pathname === "/park" && url.searchParams.get("box") === deferred &&
           url.searchParams.get("v") === "1";
       });
-      await page.evaluate(id => document.getElementById("box-" + id).querySelector(".arcbtn").click(), deferred);
+      await page.evaluate(id => document.getElementById("box-" + id)!.querySelector<HTMLElement>(".arcbtn")!.click(), deferred);
       assert.equal((await response).status(), 200);
       await page.waitForFunction(id => selectedId === id, { timeout: 5000 }, next);
       assert.equal(await shownId(page), next);
@@ -1007,12 +1007,12 @@ for (const { surface, route } of [
       // reverse the park in place. the document page never shows its cards and
       // keeps its moon's old toggle
       await page.evaluate(id => {
-        document.getElementById("tv-deferred").click();
+        document.getElementById("tv-deferred")!.click();
         select(id);
       }, deferred);
       await settle(100);
       assert.equal(await shownId(page), deferred);
-      await page.evaluate(({ id, wake }) => document.getElementById("box-" + id).querySelector(wake).click(),
+      await page.evaluate(({ id, wake }) => document.getElementById("box-" + id)!.querySelector<HTMLElement>(wake)!.click(),
         { id: deferred, wake: route === "/page" ? ".arcbtn" : ".sunbtn" });
       await page.waitForFunction(id => !els[id].box.classList.contains("parked"), { timeout: 5000 }, deferred);
       assert.equal(await shownId(page), deferred);
@@ -1031,7 +1031,7 @@ test("Snooze uses Done's empty-Doing fallback and keeps project selection local"
   try {
     await selectDesktop(page, last);
     const atTap = await page.evaluate(id => {
-      document.getElementById("box-" + id).querySelector(".arcbtn").click();
+      document.getElementById("box-" + id)!.querySelector<HTMLElement>(".arcbtn")!.click();
       return selectedId;
     }, last);
     assert.equal(atTap, null, "the last Doing card did not use Done's deselection fallback");
@@ -1060,7 +1060,7 @@ test("phone Snooze clears the last Doing card from the screen", async () => {
   try {
     await page.waitForSelector(`#box-${last}.sel`, { timeout: 5000 });
     const atTap = await page.evaluate(id => {
-      document.getElementById("box-" + id).querySelector(".arcbtn").click();
+      document.getElementById("box-" + id)!.querySelector<HTMLElement>(".arcbtn")!.click();
       return selectedId;
     }, last);
     assert.equal(atTap, null);
@@ -1077,7 +1077,7 @@ test("letters and destination keys stay in the desktop file navigator", async ()
   await clearLane();
   const id = await create("file navigator destination keys");
   const { page, problems } = await openDesktop();
-  const flags = [];
+  const flags: string[] = [];
   page.on("request", request => {
     const route = new URL(request.url()).pathname;
     if (route === "/park" || route === "/done") flags.push(route);
@@ -1116,7 +1116,7 @@ test("after the phone send's move, command z and control z move no card and stay
   await clearLane();
   const from = await create("Sent from here");
   await api(`/reply?box=${from}`, "A reply to answer.");
-  const waiting = await create("Waiting on him");
+  const waiting = await create("Waiting on the reader");
   await api(`/reply?box=${waiting}`, "Another reply, still waiting.");
   const { page, problems } = await openPhone(`/m?box=${from}`);
   try {
@@ -1144,7 +1144,7 @@ test("after the phone send's move, command z and control z move no card and stay
       "the row's redo did not leave the words it started with");
 
     // with the caret out of the row it is still nobody's card command
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     assertLeftToTheEditor(await pressUndoChords(page), "the phone with no caret in a row");
     assert.equal(await shownId(page), waiting, "an undo chord walked the cards with no caret in a row");
     assert.deepEqual(problems, []);
@@ -1160,7 +1160,7 @@ test("enter sends and shift enter makes a line, and the return key still makes a
   const waiting = await create("Waiting after one Enter");
   await api(`/reply?box=${waiting}`, "A second reply to leave waiting.");
   const { page, problems } = await openPhone(`/m?box=${id}`);
-  const sends = [];
+  const sends: number[] = [];
   page.on("response", response => { if (new URL(response.url()).pathname === "/send") sends.push(response.status()); });
   try {
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
@@ -1178,7 +1178,7 @@ test("enter sends and shift enter makes a line, and the return key still makes a
     await chord(page, "Enter", "Shift");
     await page.keyboard.type("second line");
     await settle(150);
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "first line\nsecond line",
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "first line\nsecond line",
       "shift and return did not make a new line");
     assert.deepEqual(sends, [], "shift and return sent the message");
 
@@ -1187,7 +1187,7 @@ test("enter sends and shift enter makes a line, and the return key still makes a
     assert.equal((await sent).status(), 200);
     await settle(800);
     assert.deepEqual((await savedBox(id)).pendingTexts, ["first line\nsecond line"], "the return key did not send both lines");
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "",
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "",
       "the send did not empty the row");
     assert.equal(await shownId(page), id, "one Enter moved away from the sent card");
 
@@ -1200,7 +1200,7 @@ test("enter sends and shift enter makes a line, and the return key still makes a
     await page.keyboard.press("Enter");
     await page.keyboard.type("a second line");
     await settle(250);
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel textarea").value), "by thumb\na second line",
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value), "by thumb\na second line",
       "the return key did not make a line while the on-screen keyboard was up");
     assert.equal(sends.length, 1, "the return key sent while the on-screen keyboard was up");
     assert.deepEqual(problems, []);
@@ -1223,7 +1223,7 @@ test("phone double Enter waits for delivery, rejects held repeats, and cancels o
       window.__nativeFetch = window.fetch;
       window.__sendReplies = [];
       window.__enterRepeats = [];
-      document.querySelector("article.box.sel textarea").addEventListener("keydown", event => {
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.addEventListener("keydown", event => {
         if (event.key === "Enter") window.__enterRepeats.push(event.repeat);
       });
       window.fetch = (...args) => {
@@ -1332,8 +1332,8 @@ test("phone send arrow sends once, preserves focus, and moves only on a quick se
     await page.tap("article.box.sel .sendbtn");
     await page.waitForFunction(() => window.__sendReplies.length === 1);
     assert.deepEqual(await page.evaluate(() => ({
-      text: document.querySelector("article.box.sel textarea").value,
-      shown: document.querySelector("article.box.sel .sendbtn").classList.contains("show"),
+      text: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
+      shown: document.querySelector("article.box.sel .sendbtn")!.classList.contains("show"),
       focused: ComposeFormat.focused(document.querySelector("article.box.sel textarea")),
       keyboard: document.body.classList.contains("kb"),
       advance: localSends(selectedId)[0].advance,
@@ -1348,7 +1348,7 @@ test("phone send arrow sends once, preserves focus, and moves only on a quick se
     await settle(500);
     await page.focus(SEL);
     await page.keyboard.type("arrow with closed keyboard");
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await page.tap("article.box.sel .sendbtn");
     await page.waitForFunction(() => window.__sendReplies.length === 1);
     assert.equal(await page.evaluate(() => ComposeFormat.focused(document.querySelector("article.box.sel textarea"))), false,
@@ -1368,8 +1368,8 @@ test("phone send arrow sends once, preserves focus, and moves only on a quick se
     await page.waitForFunction(id => localSends(id).some(op => op.state === "failed"), { timeout: 3000 }, from);
     assert.equal(await shownId(page), from, "a refused arrow send moved away from its failure");
     const refusedArrow = await page.evaluate(() => ({
-      shown: document.querySelector("article.box.sel .sendbtn").classList.contains("show"),
-      text: document.querySelector("article.box.sel textarea").value,
+      shown: document.querySelector("article.box.sel .sendbtn")!.classList.contains("show"),
+      text: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
       armed: !!phoneArrowAgainFor(selectedId),
     }));
     assert.equal(refusedArrow.armed, false, "a refused send left navigation armed");
@@ -1456,8 +1456,8 @@ test("desktop double Enter waits for delivery and failed sends restore their tex
     assert.equal(await page.evaluate(() => !!document.querySelector("article.box.sel .answmark .answretry")), true,
       "a failed send did not stay in the sent messages with its mark");
     // the cross asks the board, which has no record of it, and the words go back after the draft
-    await page.evaluate(() => document.querySelector("article.box.sel .answmark .answcross").click());
-    await page.waitForFunction(() => document.querySelector("article.box.sel textarea").value ===
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .answmark .answcross")!.click());
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value ===
       "newer draft\n\ndesktop failure remains visible", { timeout: 3000 });
     assert.equal(await page.evaluate(id => (els[id].sentHeld || []).length, from), 0);
 
@@ -1465,12 +1465,12 @@ test("desktop double Enter waits for delivery and failed sends restore their tex
       field.value = "the first send arrow stays";
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sendbtn")!.click());
     await page.waitForFunction(() => window.__sendReplies.length === 1);
     assert.equal(await page.$eval(SEL, field => field.value), "");
     assert.equal(await shownId(page), from);
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").classList.contains("show")), true);
-    await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").click());
+    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .sendbtn")!.classList.contains("show")), true);
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sendbtn")!.click());
     assert.equal(await page.evaluate(() => window.__sendReplies.length), 1,
       "the second arrow sent the message again");
     assert.equal(await shownId(page), from, "the send button moved before delivery");
@@ -1479,8 +1479,8 @@ test("desktop double Enter waits for delivery and failed sends restore their tex
     await selectDesktop(page, from);
     await page.focus(SEL);
     await page.keyboard.type("failed arrow message");
-    await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").click());
-    await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sendbtn")!.click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sendbtn")!.click());
     await page.waitForFunction(() => window.__sendReplies.length === 1);
     await page.evaluate(() => window.__sendReplies.shift()(500));
     await page.waitForFunction(id => (els[id].sentHeld || []).length === 1, { timeout: 3000 }, from);
@@ -1491,10 +1491,10 @@ test("desktop double Enter waits for delivery and failed sends restore their tex
       field.value = "arrow expires on this card";
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sendbtn")!.click());
     await page.waitForFunction(() => window.__sendReplies.length === 1);
     await settle(800);
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").classList.contains("show")), false);
+    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .sendbtn")!.classList.contains("show")), false);
     await page.evaluate(() => window.__sendReplies.shift()());
     await settle(80);
     assert.equal(await shownId(page), from, "an expired arrow intent moved after delivery");
@@ -1518,27 +1518,27 @@ test("phone plain arrows keep editor cursors and walk cards only without modifie
     await page.keyboard.press("ArrowLeft");
     await settle(120);
     const typed = await page.evaluate(() => ({
-      caret: document.querySelector("article.box.sel textarea").selectionStart,
-      id: document.querySelector("article.box.sel").id,
+      caret: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.selectionStart,
+      id: document.querySelector("article.box.sel")!.id,
     }));
     assert.equal(typed.caret, 3, "the arrow did not move the caret in the row");
-    assert.equal(typed.id, `box-${first}`, "a plain arrow walked the cards while he was typing");
+    assert.equal(typed.id, `box-${first}`, "a plain arrow walked the cards while the reader was typing");
 
     const order = await page.evaluate(() => navigationPool(lastState).map(box => box.id));
     const start = order.indexOf(first);
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await page.keyboard.press("ArrowRight");
     await settle(120);
     const next = order[(start + 1) % order.length];
     assert.equal(await shownId(page), next, "a bare arrow did not walk the cards");
 
-    for (const modifier of ["Alt", "Control", "Meta", "Shift"]){
+    for (const modifier of ["Alt", "Control", "Meta", "Shift"] as const){
       await chord(page, "ArrowLeft", modifier);
       assert.equal(await shownId(page), next, `${modifier} and arrow was mistaken for a plain arrow`);
     }
 
     const descendant = await page.evaluate(() => {
-      const title = document.querySelector("article.box.sel .title");
+      const title = document.querySelector("article.box.sel .title")!;
       title.setAttribute("contenteditable", "true");
       const child = document.createElement("span");
       child.textContent = "nested editor target";
@@ -1590,14 +1590,14 @@ test("desktop aliases walk the visible cards and preserve their focus rules", as
       "a plain arrow did not remain native in the composer");
     assert.equal(await shownId(page), ids[0]);
 
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await page.keyboard.press("ArrowRight");
     const plainDestination = order[(start + 1) % order.length];
     assert.equal(await shownId(page), plainDestination,
       "the desktop-only plain-arrow fallback stopped walking cards");
     assert.equal((await activeElement(page)).tag, "BODY",
       "the desktop fallback unexpectedly focused a composer");
-    for (const modifier of ["Alt", "Control", "Meta", "Shift"]){
+    for (const modifier of ["Alt", "Control", "Meta", "Shift"] as const){
       await chord(page, "ArrowLeft", modifier);
       assert.equal(await shownId(page), plainDestination,
         `${modifier} and arrow was mistaken for a desktop plain arrow`);
@@ -1666,7 +1666,7 @@ test("desktop history controls appear for a prior reply and share keyboard histo
     await page.evaluate(() => poll());
     await page.waitForFunction(cardId =>
       lastState.boxes.find(box => box.id === cardId)?.replies === 1, { timeout: 5000 }, id);
-    const firstThread = await (await fetch(origin + `/thread?box=${id}&n=200`)).json();
+    const firstThread: ThreadAnswer = await (await fetch(origin + `/thread?box=${id}&n=200`)).json();
     assert.deepEqual(firstThread.messages.map(message => message.kind), ["user", "agent"]);
     assert.deepEqual(await page.evaluate(cardId => histList(cardId), id), [],
       "the card unexpectedly had an older agent reply");
@@ -1690,7 +1690,7 @@ test("desktop history controls appear for a prior reply and share keyboard histo
     // reply, selection change, cache edit, or reload.
     let historyRequests = 0;
     const historyProblemStart = problems.length;
-    const interceptHistory = request => {
+    const interceptHistory: (request: import("puppeteer-core").HTTPRequest) => void = request => {
       const url = new URL(request.url());
       if (url.pathname === "/history" && url.searchParams.get("box") === id){
         historyRequests += 1;
@@ -1742,8 +1742,8 @@ test("desktop history controls appear for a prior reply and share keyboard histo
     const shown = await page.evaluate(cardId => {
       const el = els[cardId], style = getComputedStyle(el.histctl);
       const bar = el.topbar.getBoundingClientRect();
-      const arrowMatrix = button => {
-        const transform = getComputedStyle(button.querySelector("svg")).transform;
+      const arrowMatrix: (button: HTMLElement) => number[] = button => {
+        const transform = getComputedStyle(button.querySelector("svg")!).transform;
         const matrix = new DOMMatrix(transform === "none" ? undefined : transform);
         return [matrix.a, matrix.b, matrix.c, matrix.d].map(n => Math.round(n));
       };
@@ -1778,7 +1778,7 @@ test("desktop history controls appear for a prior reply and share keyboard histo
     assert.deepEqual(shown.labels, ["older reply", "newer reply"]);
     assert.deepEqual(shown.arrowTransforms, [[1, 0, 0, 1], [-1, 0, 0, -1]],
       "the older and newer arrows did not point up and down");
-    for (const key of ["top", "height", "arcLeft", "closeLeft"])
+    for (const key of ["top", "height", "arcLeft", "closeLeft"] as const)
       assert.ok(Math.abs(hidden.geometry[key] - shown.geometry[key]) < 0.5,
         `${key} moved when reply history appeared`);
     const layout = await page.evaluate(cardId => {
@@ -1796,7 +1796,7 @@ test("desktop history controls appear for a prior reply and share keyboard histo
       getComputedStyle(el.histctl).opacity;
       return { withoutMarks, withMarks: read() };
     }, id);
-    for (const key of Object.keys(layout.withoutMarks))
+    for (const key of Object.keys(layout.withoutMarks) as (keyof typeof layout.withoutMarks)[])
       assert.ok(Math.abs(layout.withoutMarks[key] - layout.withMarks[key]) < 0.5,
         `${key} moved when only the history marks changed`);
     await settle(300);
@@ -1813,7 +1813,7 @@ test("desktop history controls appear for a prior reply and share keyboard histo
     await historyShot(page, "after-older-reply");
 
     await page.click(`#box-${id} .histbtn.newer`);
-    await page.waitForFunction(() => !document.querySelector("article.box.sel").classList.contains("histview"));
+    await page.waitForFunction(() => !document.querySelector("article.box.sel")!.classList.contains("histview"));
     assert.equal(await page.$eval("article.box.sel .reply", el => el.textContent), "Second desktop reply.");
 
     // The established keyboard path remains the same and keeps the composer caret.
@@ -1828,7 +1828,7 @@ test("desktop history controls appear for a prior reply and share keyboard histo
     assert.equal(await page.evaluate(() => hist.step), 1,
       "history stepped beyond its oldest reply");
     await chord(page, "ArrowDown", "Control", "Shift");
-    await page.waitForFunction(() => !document.querySelector("article.box.sel").classList.contains("histview"));
+    await page.waitForFunction(() => !document.querySelector("article.box.sel")!.classList.contains("histview"));
     assert.equal((await activeRow(page)).row, true);
     assert.deepEqual(problems, []);
   } finally {
@@ -1920,7 +1920,7 @@ test("after the desktop send's move, command z and control z move no card and st
       "the composer's redo did not leave the draft it started with");
 
     // out of the composer the board hears the chord and still does nothing
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     assertLeftToTheEditor(await pressUndoChords(page), "the desktop with no caret in a composer");
     assert.equal(await shownId(page), waiting, "an undo chord moved the board with no caret in a composer");
     assert.deepEqual(problems, []);
@@ -1988,7 +1988,7 @@ test("desktop mini capture keeps its subset ahead of typing and the board", asyn
       settingsStore.setItem("show.facilitator.magic2", "1");
       applySavedLayout();
     });
-    await page.waitForFunction(() => !document.getElementById("magic2").classList.contains("region-off"));
+    await page.waitForFunction(() => !document.getElementById("magic2")!.classList.contains("region-off"));
     await page.click("#magic2 .mbox:not(.off) textarea");
     const mainBefore = await shownId(page);
     await chord(page, "ArrowRight", "Control", "Shift");
@@ -1998,13 +1998,13 @@ test("desktop mini capture keeps its subset ahead of typing and the board", asyn
     assert.equal(await page.evaluate(() => ComposeFormat.focused(miniEls[miniId].ta)), true,
       "mini stepping from typing did not carry its caret");
 
-    const flags = [];
+    const flags: string[] = [];
     page.on("request", request => {
       const route = new URL(request.url()).pathname;
       if (route === "/park" || route === "/done") flags.push(route);
     });
     await page.evaluate(() => {
-      document.activeElement.blur();
+      document.activeElement!.blur();
       dispatchEvent(new KeyboardEvent("keydown", { key: "l", ctrlKey: true, bubbles: true }));
       dispatchEvent(new KeyboardEvent("keydown", { key: "n", ctrlKey: true, bubbles: true }));
     });
@@ -2035,7 +2035,7 @@ test("desktop mini capture keeps its subset ahead of typing and the board", asyn
     await chord(page, "]", "Meta", "Shift");
     assert.equal(await shownId(page), blockedAt,
       "a mini textarea let a command shift bracket reach the board");
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await chord(page, "]", "Meta", "Shift");
     assert.equal(await shownId(page), blockedAt,
       "a command shift bracket outside mini typing walked the board");
@@ -2089,7 +2089,7 @@ test("desktop capture and component barriers retain keyboard priority", async ()
     await page.focus(`#box-${current} textarea`);
     await page.keyboard.type("picture draft");
     await page.evaluate(async () => {
-      const host = document.getElementById("magic3");
+      const host: SharedShortcutsPictureSeat = document.getElementById("magic3")!;
       host.textContent = "";
       host.classList.add("filled");
       const img = document.createElement("img");
@@ -2174,7 +2174,7 @@ test("control shift comma is the phone's card list key and the board's nothing; 
     await desktop.page.keyboard.type("draft");
     await watchKeys(desktop.page, [",", "<", ".", ">"]);
     for (const [key, mods] of [[",", ["Control", "Shift"]], [",", ["Meta", "Shift"]],
-                               [".", ["Control", "Shift"]], [".", ["Meta", "Shift"]]]) {
+                               [".", ["Control", "Shift"]], [".", ["Meta", "Shift"]]] as const) {
       await chord(desktop.page, key, ...mods);
     }
     await settle(150);
@@ -2193,10 +2193,10 @@ test("control shift comma is the phone's card list key and the board's nothing; 
     await phone.page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
     await settle(300);
     const opened = () => phone.page.evaluate(() => ({
-      drawer: document.getElementById("tickets").classList.contains("open"),
-      settings: document.getElementById("settings").classList.contains("open"),
+      drawer: document.getElementById("tickets")!.classList.contains("open"),
+      settings: document.getElementById("settings")!.classList.contains("open"),
     }));
-    for (const [key, mods] of [[",", ["Meta", "Shift"]], [".", ["Meta", "Shift"]], [".", ["Control", "Shift"]]]) {
+    for (const [key, mods] of [[",", ["Meta", "Shift"]], [".", ["Meta", "Shift"]], [".", ["Control", "Shift"]]] as const) {
       await chord(phone.page, key, ...mods);
       await settle(500);
       assert.deepEqual(await opened(), { drawer: false, settings: false }, mods.join("+") + "+" + key + " opened a drawer");

@@ -10,16 +10,16 @@
 // Target.createTarget, never brings it forward, closes only that window,
 // clears what the board copy's page kept for its own origin and leaves the
 // browser running. Port 8877 is never touched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const puppeteer = require("puppeteer-core");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const CDP_URL = process.env.CHROME_CDP_URL || "http://127.0.0.1:9222";
 const EXTRA = ["board-settings.js", "mac-phone-view.js", "board-line.js", "board-line-worker.js", "magic-box.js",
   "hover-labels.js", "home-widgets.js"];
-let browser, session, board, targetId, page;
-const errors = [];
+let browser: UpdateOverSettingsBrowser, session: import("puppeteer-core").CDPSession, board: BoardFixture, targetId: string, page: BrowserFixturePage;
+const errors: string[] = [];
 
 before(async () => {
   try {
@@ -31,7 +31,7 @@ before(async () => {
   board = await startBoard({ extra: EXTRA });
   ({ targetId } = await session.send("Target.createTarget", { url: "about:blank", newWindow: true, background: true }));
   const target = await browser.waitForTarget(t => t._targetId === targetId);
-  page = await target.page();
+  page = await target.page() as BrowserFixturePage;
   const cdp = await page.createCDPSession();
   // drawn as the window in front, without being brought forward
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -63,9 +63,9 @@ test("with Settings open, the update's pop-up over it keeps the keyboard", async
   await page.click("#setbtn");
   await page.waitForFunction(() => document.querySelector(".sp-veil.open"));
   // the reader switches Check for updates back on, in Improvements
-  await page.evaluate(() => [...document.querySelectorAll(".sp-veil.open button")]
-    .find(b => b.textContent.trim() === "Improvements").click());
-  await page.waitForFunction(() => document.getElementById("setupdates").offsetParent);
+  await page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>(".sp-veil.open button")]
+    .find(b => b.textContent.trim() === "Improvements")!.click());
+  await page.waitForFunction(() => document.getElementById("setupdates")!.offsetParent);
   await page.click("#setupdates");
   await page.click("#setupdates");
   const before = await focus();

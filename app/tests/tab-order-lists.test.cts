@@ -4,21 +4,21 @@
 // driven in a real browser against a copy of the board server: the Mac board at
 // 1512 by 982 and the phone at 390 by 844. The arrows and the phone's swipe walk the
 // same order the lists show.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // ---- both pages, in a browser -----------------------------------------------------
 const CARDS = ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11"];
@@ -26,9 +26,9 @@ const DEFERRED_IN_ORDER = ["1.2", "1.4", "1.1"];   // the order they are deferre
 const DONE_IN_ORDER = ["1.5", "1.3", "1.6"];       // the order they are marked done in
 const DOCKED_IN_ORDER = ["1.9", "1.11", "1.10"];
 const SHOWN = { docked: ["1.10", "1.11", "1.9"], deferred: ["1.1", "1.4", "1.2"], done: ["1.6", "1.3", "1.5"] };
-let browser, child, fixture, origin;
+let browser: import("puppeteer-core").Browser, child: import("node:child_process").ChildProcess, fixture: string, origin: string;
 
-const post = async (route, body = "") => {
+const post = async (route: string, body = "") => {
   const response = await fetch(origin + route, { method: "POST", body });
   assert.equal(response.status, 200, route);
 };
@@ -74,11 +74,11 @@ after(async () => {
 });
 
 // what the page holds for each section, and what its lists show for it
-const pooled = (page, view) => page.evaluate(v => viewPoolFor(lastState, v).map(b => b.id), view);
-const rows = (page, view) => page.evaluate(v =>
+const pooled = (page: import("puppeteer-core").Page, view: string) => page.evaluate(v => viewPoolFor(lastState, v).map(b => b.id), view);
+const rows = (page: import("puppeteer-core").Page, view: string) => page.evaluate(v =>
   [...document.querySelectorAll(`.tikpane[data-view="${v}"] .trow`)].map(r => r.dataset.id), view);
 
-async function listsShow(page, view, want, what) {
+async function listsShow(page: import("puppeteer-core").Page, view: string, want: string[], what: string) {
   await page.waitForFunction((v, ids) =>
     viewPoolFor(lastState, v).map(b => b.id).join() === ids &&
     [...document.querySelectorAll(`.tikpane[data-view="${v}"] .trow`)].map(r => r.dataset.id).join() === ids,
@@ -102,13 +102,13 @@ const SURFACES = {
       return { page, context };
     },
     async showTabs() {},
-    async chooseView(page, view) {
-      await page.evaluate(v => document.getElementById("tv-" + v).click(), view);
+    async chooseView(page: import("puppeteer-core").Page, view: string) {
+      await page.evaluate(v => document.getElementById("tv-" + v)!.click(), view);
       await page.waitForFunction(v => curView() === v, { timeout: 5000 }, view);
       await pause(450);
     },
     // an arrow key, as the board takes it
-    async step(page, dir) { await page.keyboard.press(dir > 0 ? "ArrowRight" : "ArrowLeft"); await pause(200); },
+    async step(page: import("puppeteer-core").Page, dir: number) { await page.keyboard.press(dir > 0 ? "ArrowRight" : "ArrowLeft"); await pause(200); },
   },
   "phone": {
     viewport: { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
@@ -123,18 +123,18 @@ const SURFACES = {
       return { page, context };
     },
     // the lists are drawn only while the drawer is out
-    async showTabs(page) {
+    async showTabs(page: import("puppeteer-core").Page) {
       await page.evaluate(() => openDrawer());
       await page.waitForFunction(() => ticketsShown(), { timeout: 5000 });
       await page.evaluate(() => renderTickets(lastState));
     },
-    async chooseView(page, view) {
-      await page.evaluate(v => document.getElementById("tv-" + v).click(), view);
+    async chooseView(page: import("puppeteer-core").Page, view: string) {
+      await page.evaluate(v => document.getElementById("tv-" + v)!.click(), view);
       await page.waitForFunction(v => curView() === v, { timeout: 5000 }, view);
       await pause(450);
     },
     // a swipe across the card: left shows the next one, right the one before
-    async step(page, dir) {
+    async step(page: import("puppeteer-core").Page, dir: number) {
       await page.evaluate(() => { if (menuOut()) closeDrawer(); });
       await page.waitForFunction(() => !menuOut(), { timeout: 5000 });
       await pause(800);
@@ -195,7 +195,7 @@ for (const [name, surface] of Object.entries(SURFACES)) {
     const p = await surface.open();
     try {
       await surface.showTabs(p.page);
-      for (const view of ["docked", "deferred", "done"]) {
+      for (const view of ["docked", "deferred", "done"] as const) {
         await listsShow(p.page, view, SHOWN[view], `${name}, as arranged`);
         await surface.chooseView(p.page, view);
         const want = SHOWN[view];
@@ -226,7 +226,7 @@ test("a card deferred on the phone's own page takes the top of Deferred there", 
     await p.page.evaluate(() => { toggleFlag("1.7", "park"); });
     await p.page.waitForFunction(() => viewPoolFor(lastState, "deferred")[0]?.id === "1.7", { timeout: 10000 });
     await listsShow(p.page, "deferred", ["1.7", ...SHOWN.deferred], "phone, 1.7 deferred on the page");
-    assert.ok((await (await fetch(origin + "/m/state?since=")).json()).boxes.find(b => b.id === "1.7").parkedTs > 0,
+    assert.ok((await (await fetch(origin + "/m/state?since=")).json() as PhoneState).boxes!.find(b => b.id === "1.7")!.parkedTs > 0,
       "the board did not stamp the card the page deferred");
   } finally {
     await p.context.close();

@@ -4,21 +4,21 @@
 // Spotify's sign-in comes back to it, still work. The other site is a second
 // local server reached as localhost, which Chrome counts as a different site
 // from 127.0.0.1.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { createServer } = require("node:http");
-const { mkdtemp, rm } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { freePortPair } = require("./fixture-auth.cts");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { mkdtemp, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
-let board, other, otherPort, otherOrigin, browser, profile;
+let board: BoardFixture, other: import("node:http").Server, otherPort: number, otherOrigin: string, browser: import("puppeteer-core").Browser, profile: string;
 
-const attackPage = origin => `<!doctype html><meta charset="utf-8"><title>another site</title><script>
+const attackPage: (origin: string) => string = origin => `<!doctype html><meta charset="utf-8"><title>another site</title><script>
 const board = ${JSON.stringify(origin)};
 const tries = [
   () => fetch(board + "/send?box=0", { method: "POST", mode: "no-cors", body: "attack-phrase-one" }),
@@ -50,7 +50,7 @@ before(async () => {
     if (req.url === "/hop") res.end(`<script>location.href = ${JSON.stringify(board.origin + "/?code=abc&state=xyz")};</script>`);
     else res.end(attackPage(board.origin));
   });
-  await new Promise(resolve => other.listen(otherPort, "127.0.0.1", resolve));
+  await new Promise<void>(resolve => other.listen(otherPort, "127.0.0.1", resolve));
   profile = await mkdtemp(path.join(tmpdir(), "facilitator-site-guard-profile-"));
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true, userDataDir: profile,
     args: ["--no-first-run", "--no-default-browser-check", "--disable-background-networking",
@@ -66,23 +66,23 @@ after(async () => {
 
 // keep the page off the real network (fonts), and report every header the
 // browser really put on each request
-async function watch(page) {
+async function watch(page: import("puppeteer-core").Page) {
   await page.setRequestInterception(true);
   page.on("request", request => {
     const host = new URL(request.url()).hostname;
     if (["127.0.0.1", "localhost", "evil.test"].includes(host) || /^(data|blob):/.test(request.url())) request.continue();
     else request.abort();
   });
-  const urls = new Map();
-  const headers = new Map();
+  const urls = new Map<string, string>();
+  const headers = new Map<string, Record<string, string>>();
   const client = await page.createCDPSession();
   await client.send("Network.enable");
   client.on("Network.requestWillBeSent", event => urls.set(event.requestId, event.request.url));
   client.on("Network.requestWillBeSentExtraInfo", event => headers.set(event.requestId,
     Object.fromEntries(Object.entries(event.headers).map(([k, v]) => [k.toLowerCase(), v]))));
   return {
-    sent(prefix) {
-      return [...urls].filter(([, url]) => url.startsWith(prefix)).map(([id]) => headers.get(id)).filter(Boolean);
+    sent(prefix: string) {
+      return [...urls].filter(([, url]) => url.startsWith(prefix)).map(([id]) => headers.get(id)).filter(Boolean) as Record<string, string>[];
     },
   };
 }
@@ -112,8 +112,8 @@ test("a page from another website cannot make the board do anything", async () =
 });
 
 test("the board's own page in the same browser still loads, reads and writes", async () => {
-  const page = await browser.newPage();
-  const errors = [];
+  const page: BrowserFixturePage = await browser.newPage();
+  const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   const seen = await watch(page);
   await page.goto(board.origin + "/", { waitUntil: "domcontentloaded" });
@@ -128,7 +128,7 @@ test("the board's own page in the same browser still loads, reads and writes", a
   await page.close();
 });
 
-async function opensFromHop(page) {
+async function opensFromHop(page: import("puppeteer-core").Page) {
   await page.goto(otherOrigin + "/hop", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(origin => location.origin === origin && typeof lastState !== "undefined"
     && lastState !== null, { timeout: 20000 }, board.origin);
@@ -163,9 +163,9 @@ test("the same return opens the page when the board's own service worker is inst
 test("a name pointed at this Mac is not the board: its page is not served under it", async () => {
   const page = await browser.newPage();
   const response = await page.goto(`http://evil.test:${board.port}/`, { waitUntil: "domcontentloaded" });
-  assert.equal(response.status(), 403);
+  assert.equal(response!.status(), 403);
   assert.equal(await page.evaluate(() => typeof lastState), "undefined");
   const api = await page.goto(`http://evil.test:${board.port}/state`, { waitUntil: "domcontentloaded" });
-  assert.equal(api.status(), 403);
+  assert.equal(api!.status(), 403);
   await page.close();
 });

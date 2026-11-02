@@ -1,11 +1,11 @@
 // A height-bound fit must keep the lowest visible region clear of the rounded
 // app frame's inner bottom. Use a populated player below the conversation to
 // distinguish real frame clearance from mere viewport containment.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
 
-let fx;
+let fx: RespHarness;
 
 const ALBUM = "data:image/svg+xml," + encodeURIComponent(
   "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><rect width='120' height='120' fill='#413a49'/></svg>");
@@ -13,13 +13,13 @@ const ALBUM = "data:image/svg+xml," + encodeURIComponent(
 // Build the active (connected) player surface the way spotBuild does, with no
 // network: the .filled class carries the box geometry and the drop shadow a
 // skeleton player never has.
-function fillPlayer(page, album) {
+function fillPlayer(page: BrowserFixturePage, album: string) {
   return page.evaluate(albumUri => {
-    const host = document.getElementById("magic1");
+    const host = document.getElementById("magic1")!;
     host.textContent = "";
     host.classList.add("filled");
     host.classList.remove("empty");
-    const h = (t, c, html) => { const e = document.createElement(t); if (c) e.className = c; if (html != null) e.innerHTML = html; return e; };
+    const h = (t: string, c?: string, html?: string) => { const e = document.createElement(t); if (c) e.className = c; if (html != null) e.innerHTML = html; return e; };
     const cover = h("div", "spcover");
     const art = document.createElement("img"); art.className = "spart on"; art.src = albumUri;
     cover.append(art, h("div", "spflash"));
@@ -36,19 +36,19 @@ function fillPlayer(page, album) {
   }, album);
 }
 
-async function geometry(page) {
+async function geometry(page: BrowserFixturePage) {
   return page.evaluate(() => {
-    const frame = document.getElementById("appframe");
+    const frame = document.getElementById("appframe")!;
     const fr = frame.getBoundingClientRect();
     const bB = parseFloat(getComputedStyle(frame).borderBottomWidth) || 0;
     const frameInnerBottom = fr.bottom - bB;
-    const box = id => { const el = document.querySelector(id === "main" ? "main" : "#" + id); const r = el.getBoundingClientRect(); return { bottom: +r.bottom.toFixed(1) }; };
-    const scale = Number(getComputedStyle(document.getElementById("stage")).transform.replace(/^matrix\(/, "").split(",")[0]);
+    const box: (id: string) => { bottom: number } = id => { const el = document.querySelector(id === "main" ? "main" : "#" + id)!; const r = el.getBoundingClientRect(); return { bottom: +r.bottom.toFixed(1) }; };
+    const scale = Number(getComputedStyle(document.getElementById("stage")!).transform.replace(/^matrix\(/, "").split(",")[0]);
     return {
       frameInnerBottom: +frameInnerBottom.toFixed(1),
       frameShown: getComputedStyle(frame).display !== "none" && fr.height > 1,
       player: box("magic1"), main: box("main"), ih: innerHeight, scale,
-      stageLeft: document.getElementById("stage").getBoundingClientRect().left,
+      stageLeft: document.getElementById("stage")!.getBoundingClientRect().left,
     };
   });
 }

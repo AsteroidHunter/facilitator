@@ -4,15 +4,15 @@
 // outside change lands on the next poll, a tab carried on the phone reaches
 // the desktop, opening a card marks it read for every device, and the
 // one-time carry-over out of one browser's own storage happens once only.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -20,14 +20,14 @@ const CHROME = process.env.CHROME_PATH ||
 const DESK = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: OwnBoardCopyChild;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as OwnBoardCopyPortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -38,12 +38,12 @@ async function freePort() {
 
 const settle = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function post(route, body) {
+async function post(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function state() {
+async function state(): Promise<BoardState> {
   return (await fetch(origin + "/state")).json();
 }
 
@@ -51,17 +51,17 @@ async function tabs() {
   return (await state()).tabs;
 }
 
-async function seenOf(id) {
-  return (await state()).boxes.find(box => box.id === id).seen;
+async function seenOf(id: string) {
+  return (await state()).boxes.find(box => box.id === id)!.seen;
 }
 
 // the board's own record, put back the way each test wants to start
-async function setTabs(order, closed) {
+async function setTabs(order: string[], closed: string[]) {
   const written = await post("/tabs", JSON.stringify({ order, closed }));
   assert.equal(written.status, 200);
 }
 
-async function until(check, ms = 4000) {
+async function until(check: () => Promise<unknown>, ms = 4000) {
   const deadline = Date.now() + ms;
   let last;
   while (Date.now() < deadline) {
@@ -73,10 +73,10 @@ async function until(check, ms = 4000) {
 }
 
 // a desktop board, optionally with keys already in this browser's storage, the
-// way his own browser carries them from before the records moved to the board.
+// way the reader's own browser carries them from before the records moved to the board.
 // each one gets its own browsing context, so what one test leaves in storage
 // is never what the next test starts from
-async function openBoard(storage) {
+async function openBoard(storage?: Record<string, string>) {
   return openPage("/", DESK, storage);
 }
 
@@ -85,10 +85,10 @@ async function openPhone() {
   return openPage("/m", PHONE, null);
 }
 
-async function openPage(route, viewport, storage) {
+async function openPage(route: string, viewport: import("puppeteer-core").Viewport, storage: Record<string, string> | null | undefined) {
   const context = await browser.createBrowserContext();
-  const page = await context.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await context.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;
@@ -112,15 +112,15 @@ async function openPage(route, viewport, storage) {
 // the phone's own reorder: the project list opened from the capsule in the row
 // of buttons, a press held on a project's row, then the finger carries it past
 // the row beside it, then the finger lifts
-async function carryTab(page, owner, pastOwner) {
+async function carryTab(page: import("puppeteer-core").Page, owner: string, pastOwner: string) {
   await page.tap("#projbtn");
   await settle(400);
   const spots = await page.$$eval("#projlist .projrow", rows => rows.map(t => {
     const r = t.getBoundingClientRect();
     return { owner: t.dataset.owner, x: r.x, y: r.y, w: r.width, h: r.height };
   }));
-  const held = spots.find(s => s.owner === owner);
-  const past = spots.find(s => s.owner === pastOwner);
+  const held = spots.find(s => s.owner === owner)!;
+  const past = spots.find(s => s.owner === pastOwner)!;
   const from = held.y + held.h / 2;
   const to = past.y < held.y ? past.y + 2 : past.y + past.h - 2;
   const x = held.x + held.w / 2;
@@ -134,9 +134,9 @@ async function carryTab(page, owner, pastOwner) {
   await settle(400);
 }
 
-const barOrder = page => page.$$eval("#tabbar .ptab:not(.draft)", tabs => tabs.map(t => t.dataset.owner));
-const listOrder = page => page.$$eval("#projlist .projrow", rows => rows.map(t => t.dataset.owner));
-const barShown = page => page.$$eval("#tabbar .ptab:not(.draft)",
+const barOrder: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#tabbar .ptab:not(.draft)", tabs => tabs.map(t => t.dataset.owner));
+const listOrder: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#projlist .projrow", rows => rows.map(t => t.dataset.owner));
+const barShown: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#tabbar .ptab:not(.draft)",
   tabs => tabs.filter(t => t.getBoundingClientRect().width > 0).map(t => t.dataset.owner));
 
 before(async () => {
@@ -188,7 +188,7 @@ before(async () => {
 
   // one answered card in each lane, so the read marks have something to mark.
   // the claim is taken and confirmed the way a real agent takes it, or the
-  // message stays queued and the card never turns to his turn
+  // message stays queued and the card never turns to the reader's turn
   for (const [box, owner] of [["0", "facilitator"], ["1.1", "pastureland"]]) {
     await post(`/send?box=${box}`, "a question");
     const claim = await (await fetch(`${origin}/wait?owner=${owner}&timeout=5`)).json();
@@ -240,7 +240,7 @@ test("a tab dragged along the bar is written back to the board", async () => {
       tabs.map(t => { const r = t.getBoundingClientRect(); return { owner: t.dataset.owner, x: r.x, y: r.y, w: r.width, h: r.height }; }));
     const [first, second] = boxes;
     await page.mouse.move(first.x + first.w / 2, first.y + first.h / 2);
-    await page.waitForFunction(ow => document.querySelector(`#tabbar .ptab[data-owner="${ow}"]`).classList.contains("armed"), {}, first.owner);
+    await page.waitForFunction(ow => document.querySelector(`#tabbar .ptab[data-owner="${ow}"]`)!.classList.contains("armed"), {}, first.owner);
     await page.mouse.down();
     // The visible cross at press latches the desktop's reorder gesture.
     for (let step = 1; step <= 8; step++) {
@@ -263,7 +263,7 @@ test("a tab closed on the board is written back to it", async () => {
   const { page, problems, context } = await openBoard();
   try {
     await page.evaluate(() =>
-      document.querySelector('#tabbar .ptab[data-owner="pastureland"] .ptabx').click());
+      document.querySelector<HTMLElement>('#tabbar .ptab[data-owner="pastureland"] .ptabx')!.click());
     await settle(400);
     assert.deepEqual((await tabs()).closed, ["pastureland"]);
     assert.deepEqual(await barShown(page), ["facilitator"]);
@@ -324,7 +324,7 @@ test("opening a card marks its replies read on the board", async () => {
   const { page, problems, context } = await openBoard();
   try {
     assert.equal(await seenOf("0"), 0);
-    await page.evaluate(() => document.querySelector('#tiklist .trow[data-id="0"]').click());
+    await page.evaluate(() => document.querySelector<HTMLElement>('#tiklist .trow[data-id="0"]')!.click());
     await until(async () => (await seenOf("0")) === 1);
     // and a read mark made elsewhere reaches this page too
     await post("/seen", JSON.stringify({ "1.1": 1 }));
@@ -340,7 +340,7 @@ test("the browser's own arrangement and read marks carry over once, then never a
   // browser that has one opens it
   await post("/tabs", JSON.stringify({ order: [], closed: [] }));
   await post("/seen", JSON.stringify({ "0": 0, "1.1": 0 }));
-  const answered = (await state()).boxes.find(box => box.id === "1.1").agentTs;
+  const answered = (await state()).boxes.find(box => box.id === "1.1")!.agentTs;
   const { page, problems, context } = await openBoard({
     taborder: JSON.stringify(["pastureland", "facilitator"]),
     "tabhide.pastureland": "1",
