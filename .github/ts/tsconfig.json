@@ -1,6 +1,7 @@
 {
   "extends": "../../tools/typescript/tsconfig.base.json",
   "compilerOptions": {
+    "strictNullChecks": true,
     "noImplicitAny": true,
     "noImplicitThis": true,
     "lib": ["es2025"],
