@@ -11,13 +11,13 @@
 // Played in a background tab of a browser that is already running
 // (box-typing-fixture.cjs), on both faces of the row.
 "use strict";
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const F = require("./box-typing-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const F: import("./box-typing-fixture.cts").Api = require("./box-typing-fixture.cts");
 const { settle } = F;
 
 const ROW = "article.box.sel textarea:not(.twin)";
-let plain, formatted;
+let plain: BoxTypingBoard, formatted: BoxTypingBoard;
 before(async () => {
   plain = await F.start({ formatted: false });
   formatted = await F.start({ formatted: true });
@@ -29,10 +29,10 @@ after(async () => {
 
 // the row's scroll, and the middle of the line holding the caret against the
 // middle of the send square, read off what is drawn
-function measure(page) {
+function measure(page: import("puppeteer-core").Page) {
   return page.evaluate(sel => {
-    const box = document.querySelector("article.box.sel");
-    const ta = box.querySelector(sel.replace("article.box.sel ", ""));
+    const box = document.querySelector("article.box.sel")!;
+    const ta = box.querySelector<HTMLTextAreaElement>(sel.replace("article.box.sel ", ""))!;
     const f = ComposeFormat.fieldOf(ta);
     const scroller = f && f.view ? f.view.scrollDOM : ta;
     const r = scroller.getBoundingClientRect();
@@ -49,7 +49,7 @@ function measure(page) {
       const top = r.top + pt + (lines - 1) * lh - ta.scrollTop;
       line = { top, bottom: top + lh };
     }
-    const send = box.querySelector(".sendbtn").getBoundingClientRect();
+    const send = box.querySelector(".sendbtn")!.getBoundingClientRect();
     return {
       foot: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
       capped: scroller.scrollHeight > scroller.clientHeight + 1,
@@ -59,7 +59,7 @@ function measure(page) {
   }, ROW);
 }
 
-async function walk(fx) {
+async function walk(fx: BoxTypingBoard) {
   const id = await fx.card("Cap " + Date.now().toString(36));
   const { page, problems } = await fx.open("/", F.DESKTOP);
   try {
@@ -67,7 +67,7 @@ async function walk(fx) {
     if (fx === formatted) await F.editorOn(page);
     await F.focusRow(page);
     await page.keyboard.type("first line");
-    const seen = [];
+    const seen: Awaited<ReturnType<typeof measure>>[] = [];
     for (let i = 0; i < 14; i++) {
       await page.keyboard.down("Shift"); await page.keyboard.press("Enter"); await page.keyboard.up("Shift");
       await page.keyboard.type("line " + i);
@@ -88,7 +88,7 @@ async function walk(fx) {
     await page.keyboard.type("x");
     await settle(200);
     const top = await page.evaluate(sel => {
-      const ta = document.querySelector(sel), f = ComposeFormat.fieldOf(ta);
+      const ta = document.querySelector<HTMLTextAreaElement>(sel)!, f = ComposeFormat.fieldOf(ta);
       return (f && f.view ? f.view.scrollDOM : ta).scrollTop;
     }, ROW);
     assert.ok(top < 12, "typing at the head of a capped row scrolled away from it: " + top);

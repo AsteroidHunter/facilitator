@@ -13,13 +13,13 @@
 // running (box-typing-fixture.cjs): a real composition through CDP, and the
 // WebKit order as a raw key with keyCode 229 and no composition open.
 "use strict";
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const F = require("./box-typing-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const F: import("./box-typing-fixture.cts").Api = require("./box-typing-fixture.cts");
 const { settle } = F;
 
 const ROW = "article.box.sel textarea:not(.twin)";
-let plain, formatted;
+let plain: BoxTypingBoard, formatted: BoxTypingBoard;
 
 before(async () => {
   plain = await F.start({ formatted: false });
@@ -32,14 +32,14 @@ after(async () => {
 
 // the two Enters an input method can hand a row, typed into whatever holds the
 // caret: one inside an open composition, and WebKit's, after it has ended
-async function imeEnters(page) {
+async function imeEnters(page: BoxImeEnterPage) {
   const cdp = await page.target().createCDPSession();
   await cdp.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
   await settle(60);
   await page.keyboard.press("Enter");
   await cdp.send("Input.insertText", { text: "日本" });
   await settle(60);
-  const seen = [];
+  const seen: BoxImeEnterKey[] = [];
   await page.exposeFunction("__keySeen", e => seen.push(e)).catch(() => {});
   await page.evaluate(() => {
     if (window.__keyWatch) return;
@@ -55,7 +55,7 @@ async function imeEnters(page) {
   return seen;
 }
 
-async function walk(fx, surface) {
+async function walk(fx: BoxTypingBoard, surface: string) {
   const id = await fx.card("IME " + surface + " " + Date.now().toString(36));
   const phone = surface === "phone";
   const { page, problems } = await fx.open(phone ? `/m?box=${id}` : "/", phone ? F.PHONE : F.DESKTOP,
@@ -80,7 +80,7 @@ async function walk(fx, surface) {
   } finally { await fx.close(page); }
 }
 
-for (const [label, pick] of [["plain", () => plain], ["formatted", () => formatted]]) {
+for (const [label, pick] of [["plain", () => plain], ["formatted", () => formatted]] as const) {
   test(`${label}: the Mac board's row sends nothing on an input method's Enter`, () => walk(pick(), "mac"));
   test(`${label}: the phone's row on a paired keyboard sends nothing on an input method's Enter`, () => walk(pick(), "phone"));
 }
@@ -88,9 +88,9 @@ for (const [label, pick] of [["plain", () => plain], ["formatted", () => formatt
 // the feedback box keeps the card's Enter rule, and its Enter starts the send's
 // count down. it wakes only for a profile with a name and an email, so the
 // scratch board's profile is given an invented one
-async function feedbackWalk(surface) {
+async function feedbackWalk(surface: string) {
   const fx = formatted;
-  const fs = require("node:fs"), path = require("node:path");
+  const fs: typeof import("node:fs") = require("node:fs"), path: typeof import("node:path") = require("node:path");
   const file = path.join(fx.board.data, "profile.json");
   const profile = JSON.parse(fs.readFileSync(file, "utf8"));
   fs.writeFileSync(file, JSON.stringify({ ...profile, email: "owner@example.invalid", email_yes: false }));
@@ -108,22 +108,22 @@ async function feedbackWalk(surface) {
       await F.pickPhone(page, id);
       await page.evaluate(() => {
         showMenu(settings);
-        document.querySelector('#setpage .sp-item[data-section="improvements"]')?.click();
+        document.querySelector<HTMLElement>('#setpage .sp-item[data-section="improvements"]')?.click();
       });
     } else {
       await F.pickDesktop(page, id);
-      await page.evaluate(() => document.getElementById("feedbackbtn").click());
+      await page.evaluate(() => document.getElementById("feedbackbtn")!.click());
     }
-    await F.until(page, () => document.getElementById("fbbox").dataset.state === "idle", "the feedback box awake", 10000);
+    await F.until(page, () => document.getElementById("fbbox")!.dataset.state === "idle", "the feedback box awake", 10000);
     await F.until(page, () => {
-      const ta = document.getElementById("fbta");
+      const ta = document.getElementById("fbta")!;
       if (document.activeElement !== ta) ta.focus();
       return document.activeElement === ta;
     }, "the feedback box focused", 8000);
     await page.keyboard.type("feedback ");
     await imeEnters(page);
-    const state = await page.evaluate(() => ({ state: document.getElementById("fbbox").dataset.state,
-      value: document.getElementById("fbta").value }));
+    const state = await page.evaluate(() => ({ state: document.getElementById("fbbox")!.dataset.state,
+      value: document.getElementById<HTMLTextAreaElement>("fbta")!.value }));
     assert.equal(state.state, "idle", surface + ": an input method's Enter started the feedback send");
     assert.ok(state.value.startsWith("feedback ") && state.value.includes("日本"), surface + ": " + state.value);
     assert.deepEqual(problems, []);
@@ -141,7 +141,7 @@ test("the Mac board's small card sends nothing on an input method's Enter", asyn
     // the small card is off the board until it is arranged onto it
     await F.until(page, cardId => !!miniEls[cardId], "the small card built", 10000, id);
     await page.evaluate(cardId => {
-      document.getElementById("magic2").classList.remove("region-off");
+      document.getElementById("magic2")!.classList.remove("region-off");
       miniGo(cardId);
       renderMiniCards(lastState);
     }, id);

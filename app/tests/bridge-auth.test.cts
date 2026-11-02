@@ -1,15 +1,15 @@
 // The two real sockets, in a disposable checkout with a fake Tailscale CLI.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { spawn, execFile } = require('node:child_process');
-const { once } = require('node:events');
-const http = require('node:http');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
-const { promisify } = require('node:util');
-const puppeteer = require('puppeteer-core');
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const { spawn, execFile }: typeof import("node:child_process") = require('node:child_process');
+const { once }: typeof import("node:events") = require('node:events');
+const http: typeof import("node:http") = require('node:http');
+const fs: typeof import("node:fs/promises") = require('node:fs/promises');
+const os: typeof import("node:os") = require('node:os');
+const path: typeof import("node:path") = require('node:path');
+const { promisify }: typeof import("node:util") = require('node:util');
+const puppeteer: typeof import("puppeteer-core") = require('puppeteer-core');
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const run = promisify(execFile);
 const ROOT = path.resolve(__dirname, '..');
@@ -18,7 +18,7 @@ const PASS = 'ExampleBridge7!';
 
 async function freePair() {
   for (;;) {
-    const first = http.createServer();
+    const first = http.createServer() as FreePortProbe;
     await new Promise((resolve, reject) => first.listen(0, '127.0.0.1').once('listening', resolve).once('error', reject));
     const port = first.address().port;
     const second = http.createServer();
@@ -32,12 +32,12 @@ async function freePair() {
   }
 }
 
-function request(port, route, method = 'GET', body = null, headers = {}) {
+function request(port: number, route: string, method = 'GET', body: string | null = null, headers: Record<string, string> = {}): Promise<BridgeAuthResponse> {
   return new Promise((resolve, reject) => {
     const bytes = body == null ? null : Buffer.from(body);
     const req = http.request({ hostname: '127.0.0.1', port, path: route, method,
       headers: { ...(bytes ? { 'content-length': bytes.length } : {}), ...headers } }, res => {
-      const parts = [];
+      const parts: Buffer[] = [];
       res.on('data', part => parts.push(part));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers,
         text: Buffer.concat(parts).toString() }));
@@ -47,7 +47,7 @@ function request(port, route, method = 'GET', body = null, headers = {}) {
   });
 }
 
-async function waitFor(port, child) {
+async function waitFor(port: number, child: BridgeAuthChild) {
   for (let i = 0; i < 100; i++) {
     if (child.exitCode !== null) throw new Error(`fixture exited: ${child.output()}`);
     try { if ((await request(port, '/auth/check')).status === 200) return; } catch {}
@@ -61,7 +61,7 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
   const app = path.join(outer, 'app');
   const bin = path.join(outer, 'bin');
   const port = await freePair();
-  let child;
+  let child: BridgeAuthChild | null | undefined;
   let browser;
   try {
     await fs.mkdir(app); await fs.mkdir(bin);
@@ -89,7 +89,7 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
       '    else: raise AssertionError(repr(value))',
     ].join('\n')],{cwd:app,env});
     const start = () => {
-      const proc = spawn(PYTHON, [path.join(app,'server.py')], { cwd:app, env, stdio:['ignore','pipe','pipe'] });
+      const proc = spawn(PYTHON, [path.join(app,'server.py')], { cwd:app, env, stdio:['ignore','pipe','pipe'] }) as BridgeAuthChild;
       let output = '';
       proc.stdout.on('data', data => { output += data; });
       proc.stderr.on('data', data => { output += data; });
@@ -102,7 +102,7 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
       child = start();
       await once(child,'exit');
       assert.match(child.output(),new RegExp(`Phone bridge component ${name.replace('.', '\\.')} is missing`));
-      await assert.rejects(request(port,'/state'),undefined,`local port opened without ${name}`);
+      await assert.rejects(request(port,'/state'),undefined as unknown as import("node:assert").AssertPredicate,`local port opened without ${name}`);
       await fs.copyFile(path.join(ROOT,name),path.join(app,name));
     }
     await fs.writeFile(path.join(outer,'serve.json'), JSON.stringify({ Web:{ 'fixture.ts.net:443':{ Handlers:{ '/':{ Proxy:`http://127.0.0.1:${port}` } } } } }));
@@ -148,8 +148,8 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
     assert.equal((await request(port+1,'/auth/login','POST',JSON.stringify({password:'bad'}),origin)).status,401);
     const login = await request(port+1,'/auth/login','POST',JSON.stringify({password:PASS}),origin);
     assert.equal(login.status,200,login.text);
-    const cookie = login.headers['set-cookie'][0].split(';')[0];
-    assert.match(login.headers['set-cookie'][0],/Secure; HttpOnly; SameSite=Lax/);
+    const cookie = login.headers['set-cookie']![0].split(';')[0];
+    assert.match(login.headers['set-cookie']![0],/Secure; HttpOnly; SameSite=Lax/);
     const auth = { Cookie:cookie };
     assert.equal((await request(port+1,'/state','GET',null,auth)).status,200);
     assert.match((await request(port+1,'/m','GET',null,auth)).text,/<aside id="settings"/);
@@ -159,12 +159,12 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
     assert.equal((await request(port+1,'/push/subscribe','POST',JSON.stringify({endpoint,keys:{}}),
       {...origin,...auth})).status,200);
     const pushSession = JSON.parse(await fs.readFile(path.join(dataOf(app),'state.json'),'utf8'))
-      .push_subs.find(item => item.endpoint === endpoint).session;
+      .push_subs.find((item: any) => item.endpoint === endpoint).session;
     assert.match(pushSession,/^[0-9a-f]{64}$/);
     assert.equal((await request(port+1,'/push/unsubscribe','POST',JSON.stringify({endpoint}),
       {...origin,...auth})).status,200);
     assert.equal(JSON.parse(await fs.readFile(path.join(dataOf(app),'state.json'),'utf8')).push_subs
-      .some(item => item.endpoint === endpoint),false);
+      .some((item: any) => item.endpoint === endpoint),false);
 
     // Open the real phone page in its own Chrome profile, at an iPhone size.
     browser = await puppeteer.launch({ executablePath:process.env.CHROME_PATH ||
@@ -184,7 +184,7 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
     assert.equal(first[0],true);
     assert.equal(first[4],false);
     await page.waitForFunction(() => document.querySelectorAll('.step.shown').length === 5 &&
-      document.querySelector('.browser-link').classList.contains('shown'));
+      document.querySelector('.browser-link')!.classList.contains('shown'));
     await new Promise(resolve => setTimeout(resolve,350));
     if (shots) await page.screenshot({path:path.join(shots,'onboarding.png')});
     const standalone = await browser.newPage();
@@ -197,7 +197,7 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
     await page.click('#use-browser');
     await page.type('#password','wrong');
     await page.click('.connect');
-    await page.waitForFunction(() => document.querySelector('.login-face').classList.contains('bad'));
+    await page.waitForFunction(() => document.querySelector('.login-face')!.classList.contains('bad'));
     if (shots) await page.screenshot({path:path.join(shots,'wrong-password.png')});
     await page.$eval('#password',el => { el.value=''; });
     await page.type('#password',PASS);
@@ -217,7 +217,7 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
     await new Promise(resolve => setTimeout(resolve,650));
     if (shots) await reopened.screenshot({path:path.join(shots,'signed-in-drawer.png')});
     // the turn off mark asks first: Cancel keeps the session, Log Out ends it
-    const asking = shown => reopened.waitForFunction(want => document.getElementById('signoutask').hidden !== want, {}, shown);
+    const asking: (shown: boolean) => Promise<unknown> = shown => reopened.waitForFunction(want => document.getElementById('signoutask')!.hidden !== want, {}, shown);
     await reopened.click('#signout');
     await asking(true);
     await reopened.click('#signoutno');
@@ -231,8 +231,8 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
     assert.equal(await reopened.evaluate(async () => (await (await fetch('/auth/check')).json()).authenticated),false);
     await reopened.waitForFunction(() =>
       document.querySelectorAll('.step.shown').length === 5 &&
-      Number(getComputedStyle(document.querySelector('.browser-link')).opacity) >= .99 &&
-      Number(getComputedStyle(document.querySelector('.install-face .card')).opacity) >= .99);
+      Number(getComputedStyle(document.querySelector('.browser-link')!).opacity) >= .99 &&
+      Number(getComputedStyle(document.querySelector('.install-face .card')!).opacity) >= .99);
     assert.equal(await reopened.$eval('.install-face', el => getComputedStyle(el).display !== 'none'),true);
     if (shots) await reopened.screenshot({path:path.join(shots,'signed-out.png')});
     await browser.close(); browser = null;
@@ -246,7 +246,7 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
       `import bridge_auth; print(bridge_auth.has_session_digest(${JSON.stringify(pushSession)}))`],{cwd:app,env});
     assert.equal(pushVerdict.stdout.trim(),'False','sign-out left a push session active');
     const again = await request(port+1,'/auth/login','POST',JSON.stringify({password:PASS}),origin);
-    const againCookie = again.headers['set-cookie'][0].split(';')[0];
+    const againCookie = again.headers['set-cookie']![0].split(';')[0];
     await run(PYTHON,['-c',`import bridge_auth; bridge_auth.set_password('ReplacementBridge8!')`],{ cwd:app, env });
     assert.equal((await request(port+1,'/state','GET',null,{Cookie:againCookie})).status,401);
     for (let n=0;n<5;n++) await request(port+1,'/auth/login','POST',JSON.stringify({password:'wrong'}),origin);

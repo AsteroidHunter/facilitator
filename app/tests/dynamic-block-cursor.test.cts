@@ -1,23 +1,23 @@
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const { createServer } = require("node:http");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { createServer }: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
-let browser;
-let server;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let server: FreePortProbe;
+let origin: string;
 
 before(async () => {
   server = createServer(async (req, res) => {
     try {
-      const pathname = new URL(req.url, "http://127.0.0.1").pathname;
-      const files = {
+      const pathname = new URL(req.url!, "http://127.0.0.1").pathname;
+      const files: Record<string, string> = {
         "/": "index.html",
         "/index.html": "index.html",
         "/page.html": "page.html",
@@ -45,8 +45,8 @@ before(async () => {
       res.statusCode = 500;
       res.end(String(error));
     }
-  });
-  await new Promise((resolve, reject) => {
+  }) as FreePortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -63,9 +63,9 @@ after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
 });
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const sleep: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function fixture(pageName, options = {}) {
+async function fixture(pageName: string, options: { disableSegmenter?: boolean } = {}) {
   const page = await browser.newPage();
   await page.evaluateOnNewDocument(disableSegmenter => {
     if (disableSegmenter)
@@ -126,9 +126,9 @@ async function fixture(pageName, options = {}) {
   return page;
 }
 
-async function fieldReading(page, selector, value, offset, options = {}) {
+async function fieldReading(page: import("puppeteer-core").Page, selector: string, value: string, offset: number, options: { fontFamily?: string; zoom?: string } = {}) {
   return page.evaluate(async ({ selector, value, offset, options }) => {
-    const el = document.querySelector(selector);
+    const el = document.querySelector<HTMLTextAreaElement | HTMLInputElement>(selector)!;
     if (options.fontFamily) el.style.fontFamily = options.fontFamily;
     if (options.zoom) el.style.zoom = options.zoom;
     el.value = value;
@@ -141,7 +141,7 @@ async function fieldReading(page, selector, value, offset, options = {}) {
     const probe = document.createElement("span");
     for (const prop of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch",
       "fontVariant", "fontKerning", "fontFeatureSettings", "fontVariationSettings",
-      "fontOpticalSizing", "letterSpacing", "wordSpacing", "textTransform", "tabSize", "zoom"])
+      "fontOpticalSizing", "letterSpacing", "wordSpacing", "textTransform", "tabSize", "zoom"] as const)
       probe.style[prop] = cs[prop];
     probe.style.cssText += ";position:fixed;left:-8000px;top:0;visibility:hidden;white-space:pre";
     probe.textContent = value;
@@ -150,18 +150,18 @@ async function fieldReading(page, selector, value, offset, options = {}) {
     let grapheme = "";
     if (offset < value.length && value[offset] !== "\n" && value[offset] !== "\r") {
       grapheme = new Intl.Segmenter(undefined, { granularity: "grapheme" })
-        .segment(value.slice(offset))[Symbol.iterator]().next().value.segment;
+        .segment(value.slice(offset))[Symbol.iterator]().next().value!.segment;
     }
     let expected = null;
     if (grapheme) {
       const range = document.createRange();
-      range.setStart(probe.firstChild, offset);
-      range.setEnd(probe.firstChild, offset + grapheme.length);
+      range.setStart(probe.firstChild!, offset);
+      range.setEnd(probe.firstChild!, offset + grapheme.length);
       expected = range.getBoundingClientRect().width;
     }
     probe.remove();
 
-    const caret = document.getElementById("fatcaret").getBoundingClientRect();
+    const caret = document.getElementById("fatcaret")!.getBoundingClientRect();
     const lift = document.getElementById("fatcaretlift")?.getBoundingClientRect() || null;
     const field = el.getBoundingClientRect();
     return {
@@ -178,15 +178,15 @@ async function fieldReading(page, selector, value, offset, options = {}) {
   }, { selector, value, offset, options });
 }
 
-async function editableReading(page, value, offset, knownLength = null) {
+async function editableReading(page: import("puppeteer-core").Page, value: string, offset: number, knownLength: number | null = null) {
   return page.evaluate(async ({ value, offset, knownLength }) => {
-    const el = document.getElementById("cursor-test-editable");
+    const el = document.getElementById("cursor-test-editable")!;
     el.textContent = value;
     el.focus();
     const caretRange = document.createRange();
-    caretRange.setStart(el.firstChild, offset);
+    caretRange.setStart(el.firstChild!, offset);
     caretRange.collapse(true);
-    const selection = getSelection();
+    const selection = getSelection()!;
     selection.removeAllRanges();
     selection.addRange(caretRange);
     window.__cursorRangeEnds = [];
@@ -196,13 +196,13 @@ async function editableReading(page, value, offset, knownLength = null) {
 
     const grapheme = knownLength == null
       ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-        .segment(value.slice(offset))[Symbol.iterator]().next().value.segment
+        .segment(value.slice(offset))[Symbol.iterator]().next().value!.segment
       : value.slice(offset, offset + knownLength);
     const measured = document.createRange();
-    measured.setStart(el.firstChild, offset);
-    measured.setEnd(el.firstChild, offset + grapheme.length);
+    measured.setStart(el.firstChild!, offset);
+    measured.setEnd(el.firstChild!, offset + grapheme.length);
     const expected = measured.getBoundingClientRect().width;
-    const caret = document.getElementById("fatcaret").getBoundingClientRect();
+    const caret = document.getElementById("fatcaret")!.getBoundingClientRect();
     return {
       grapheme,
       expected,
@@ -212,35 +212,35 @@ async function editableReading(page, value, offset, knownLength = null) {
   }, { value, offset, knownLength });
 }
 
-async function editableInteriorReading(page, value, offset) {
+async function editableInteriorReading(page: import("puppeteer-core").Page, value: string, offset: number) {
   return page.evaluate(async ({ value, offset }) => {
-    const el = document.getElementById("cursor-test-editable");
+    const el = document.getElementById("cursor-test-editable")!;
     el.textContent = value;
     el.focus();
     const range = document.createRange();
-    range.setStart(el.firstChild, offset);
+    range.setStart(el.firstChild!, offset);
     range.collapse(true);
-    const selection = getSelection();
+    const selection = getSelection()!;
     selection.removeAllRanges();
     selection.addRange(range);
     window.__cursorRangeEnds = [];
     document.dispatchEvent(new Event("selectionchange"));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const caret = document.getElementById("fatcaret").getBoundingClientRect();
+    const caret = document.getElementById("fatcaret")!.getBoundingClientRect();
     return { width: caret.width, fallback: parseFloat(getComputedStyle(el).fontSize) * 0.5,
       cursorRangeEnds: window.__cursorRangeEnds.slice() };
   }, { value, offset });
 }
 
-function assertAdvance(reading, label, tolerance = 0.8) {
-  assert.ok(reading.expected > 0, `${label} has no rendered advance`);
-  assert.ok(reading.caret.width >= reading.expected - tolerance,
+function assertAdvance(reading: DynamicBlockCursorAdvance, label: string, tolerance = 0.8) {
+  assert.ok(reading.expected! > 0, `${label} has no rendered advance`);
+  assert.ok(reading.caret.width >= reading.expected! - tolerance,
     `${label} cursor ${reading.caret.width} does not cover ${reading.expected}`);
-  assert.ok(reading.caret.right <= reading.caret.left + reading.expected + tolerance,
+  assert.ok(reading.caret.right <= reading.caret.left + reading.expected! + tolerance,
     `${label} cursor ${reading.caret.width} reaches into the next glyph`);
 }
 
-const boardState = boxes => ({
+const boardState: (boxes: ReturnType<typeof boardCard>[]) => { boxes: ReturnType<typeof boardCard>[]; [field: string]: unknown } = boxes => ({
   boxes,
   pwd: "/tmp/lane", pwds: { facilitator: "/tmp/lane" },
   projects: [], busy: { facilitator: null }, queued: 0,
@@ -250,7 +250,7 @@ const boardState = boxes => ({
   agents: { facilitator: { name: "claude", alive: false, away: false } },
 });
 
-const boardCard = (id, title) => ({
+const boardCard = (id: string, title: string) => ({
   id, bucket: "meta", title, reply: "", done: false, replies: 0,
   ball: "me", parked: false, ts: 1, context: "", owner: "facilitator",
   pending: 0, pendingTexts: [], pendingStamps: [], ws: null, task: null,
@@ -263,8 +263,8 @@ for (const pageName of ["index.html", "page.html"]) {
     const page = await fixture(pageName);
     try {
       const baseline = await page.evaluate(() => {
-        const rect = id => {
-          const r = document.getElementById(id).getBoundingClientRect();
+        const rect: (id: string) => { left: number; top: number; width: number; height: number } = id => {
+          const r = document.getElementById(id)!.getBoundingClientRect();
           return { left: r.left, top: r.top, width: r.width, height: r.height };
         };
         return { host: rect("cursor-test-host"), textarea: rect("cursor-test-textarea"),
@@ -298,7 +298,7 @@ for (const pageName of ["index.html", "page.html"]) {
       assert.ok(zoomed.caret.width > arial.caret.width * 1.3,
         `${pageName} did not use the field's rendered zoom`);
       await page.evaluate(() => {
-        document.getElementById("cursor-test-textarea").style.zoom = "";
+        document.getElementById("cursor-test-textarea")!.style.zoom = "";
         window.dispatchEvent(new Event("resize"));
       });
 
@@ -326,8 +326,8 @@ for (const pageName of ["index.html", "page.html"]) {
       }
 
       const after = await page.evaluate(() => {
-        const rect = id => {
-          const r = document.getElementById(id).getBoundingClientRect();
+        const rect: (id: string) => { left: number; top: number; width: number; height: number } = id => {
+          const r = document.getElementById(id)!.getBoundingClientRect();
           return { left: r.left, top: r.top, width: r.width, height: r.height };
         };
         return { host: rect("cursor-test-host"), textarea: rect("cursor-test-textarea"),
@@ -365,7 +365,7 @@ for (const pageName of ["index.html", "page.html"]) {
         "a programmatic interior position measured only part of a keycap grapheme");
       assert.ok(!interior.cursorRangeEnds.includes(2),
         "the cursor range stopped inside the keycap grapheme");
-      for (const [value, offset, label] of [["\nX", 0, "newline"], ["X", 1, "end of line"]]) {
+      for (const [value, offset, label] of [["\nX", 0, "newline"], ["X", 1, "end of line"]] as const) {
         const reading = await editableInteriorReading(page, value, offset);
         assert.ok(Math.abs(reading.width - reading.fallback) < 0.8,
           `${pageName} contenteditable ${label} did not keep the fallback cell`);
@@ -395,7 +395,7 @@ test("focused cursor has no continuous animation loop", async () => {
     await fieldReading(page, "#cursor-test-textarea", "Wi", 0);
     const burstFrames = await page.evaluate(() => {
       window.__rafCalls = 0;
-      const field = document.getElementById("cursor-test-textarea");
+      const field = document.getElementById("cursor-test-textarea")!;
       for (let i = 0; i < 200; i++) field.dispatchEvent(new Event("input", { bubbles: true }));
       return window.__rafCalls;
     });
@@ -412,7 +412,7 @@ test("focused cursor has no continuous animation loop", async () => {
   }
 });
 
-async function codeMirrorFixture(source) {
+async function codeMirrorFixture(source: string) {
   const page = await browser.newPage();
   // the panel's block is only drawn while the editor content holds focus, and
   // a background page's element does not reliably take or keep focus in
@@ -472,7 +472,7 @@ test("CodeMirror cursor measures its next rendered grapheme", async () => {
     const result = await page.evaluate(async () => {
       const source = fileNavView.state.sliceDoc();
 
-      const read = async position => {
+      const read: (position: number) => Promise<DynamicBlockCursorGlyphRead> = async position => {
         // headless chrome intermittently drops the editor's focus between
         // pages, and the block is only drawn for a focused editor; re-establish
         // it before reading so the case tests the caret, not the environment's
@@ -492,9 +492,9 @@ test("CodeMirror cursor measures its next rendered grapheme", async () => {
         }
         const start = fileNavView.coordsAtPos(position, position === 0 ? 1 : -1);
         const segment = new Intl.Segmenter(undefined, { granularity: "grapheme" })
-          .segment(source.slice(position))[Symbol.iterator]().next().value.segment;
+          .segment(source.slice(position))[Symbol.iterator]().next().value!.segment;
         const end = fileNavView.coordsAtPos(position + segment.length, -1);
-        const caret = document.getElementById("fatcaret").getBoundingClientRect();
+        const caret = document.getElementById("fatcaret")!.getBoundingClientRect();
         return { segment, expected: end.left - start.left,
           caret: { left: caret.left, right: caret.right, width: caret.width } };
       };
@@ -546,13 +546,13 @@ test("a new card's empty title matches the placeholder's first letter", async ()
         document.dispatchEvent(new Event("selectionchange"));
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       }
-      const caret = document.getElementById("fatcaret").getBoundingClientRect();
+      const caret = document.getElementById("fatcaret")!.getBoundingClientRect();
       return {
         selected: els.m2.box.classList.contains("sel"),
         editing: t.isContentEditable && document.activeElement === t,
         text: t.textContent,
         placeholder: getComputedStyle(t, "::before").content,
-        caretOn: document.getElementById("fatcaret").classList.contains("on"),
+        caretOn: document.getElementById("fatcaret")!.classList.contains("on"),
         caretLeft: caret.left,
         caretWidth: caret.width,
       };
@@ -573,16 +573,16 @@ test("a new card's empty title matches the placeholder's first letter", async ()
       glyph.setStart(t.firstChild, 0);
       glyph.setEnd(t.firstChild, 1);
       const glyphRect = glyph.getBoundingClientRect();
-      const endCaret = document.getElementById("fatcaret").getBoundingClientRect();
+      const endCaret = document.getElementById("fatcaret")!.getBoundingClientRect();
       const before = document.createRange();
       before.setStart(t.firstChild, 0);
       before.collapse(true);
-      const selection = getSelection();
+      const selection = getSelection()!;
       selection.removeAllRanges();
       selection.addRange(before);
       document.dispatchEvent(new Event("selectionchange"));
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const beforeCaret = document.getElementById("fatcaret").getBoundingClientRect();
+      const beforeCaret = document.getElementById("fatcaret")!.getBoundingClientRect();
       return { text: t.textContent, firstCharLeft: glyphRect.left,
                firstCharWidth: glyphRect.width, endCaretLeft: endCaret.left,
                beforeCaretWidth: beforeCaret.width };
@@ -626,7 +626,7 @@ test("focus composer keeps fractional wrap geometry", async () => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }, boardState([boardCard("m1", "fixture")]));
 
-    const read = value => page.evaluate(async value => {
+    const read: (value: string) => Promise<DynamicBlockCursorWrapRead> = value => page.evaluate(async value => {
       const ta = els.m1.ta;
       ta.value = value;
       els.m1.tick();
@@ -654,7 +654,7 @@ test("focus composer keeps fractional wrap geometry", async () => {
         "fontOpticalSizing", "lineHeight", "letterSpacing", "wordSpacing", "textTransform",
         "textIndent", "textAlign", "direction", "tabSize", "paddingTop", "paddingRight",
         "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth",
-        "borderBottomWidth", "borderLeftWidth"])
+        "borderBottomWidth", "borderLeftWidth"] as const)
         reference.style[prop] = cs[prop];
       reference.style.cssText += ";position:fixed;left:-8000px;top:0;visibility:hidden;" +
         "box-sizing:border-box;border-style:solid;border-color:transparent;" +
@@ -663,21 +663,21 @@ test("focus composer keeps fractional wrap geometry", async () => {
       document.body.appendChild(reference);
       const referenceRect = reference.getBoundingClientRect();
       const last = document.createRange();
-      last.setStart(reference.firstChild, value.length - 1);
-      last.setEnd(reference.firstChild, value.length);
+      last.setStart(reference.firstChild!, value.length - 1);
+      last.setEnd(reference.firstChild!, value.length);
       const lastRect = last.getClientRects()[0] || last.getBoundingClientRect();
       const scale = field.width / boxWidth;
       const expectedLeft = field.left + (lastRect.right - referenceRect.left) * scale
         - ta.scrollLeft * scale;
       reference.remove();
 
-      const caret = document.getElementById("fatcaret").getBoundingClientRect();
-      const internalMirror = [...document.body.children].find(node =>
+      const caret = document.getElementById("fatcaret")!.getBoundingClientRect();
+      const internalMirror = [...document.body.children as HTMLCollectionOf<HTMLElement | SVGElement>].find(node =>
         node.style.position === "fixed" && node.style.left === "-9999px" &&
         node.style.visibility === "hidden");
       return {
         availableWidth,
-        mirrorWidth: parseFloat(internalMirror.style.width),
+        mirrorWidth: parseFloat(internalMirror!.style.width),
         expectedLeft,
         caret: { left: caret.left, top: caret.top, bottom: caret.bottom },
         field: { top: field.top, bottom: field.bottom },
@@ -731,7 +731,7 @@ test("the formatted composer keeps the block cursor on its caret", async () => {
     }, boardState([boardCard("m1", "fixture")]));
     await page.waitForFunction(() => !!document.querySelector("#box-m1 .cffield"), { timeout: 25000 });
 
-    const read = value => page.evaluate(async value => {
+    const read: (value: string) => Promise<DynamicBlockCursorFormattedRead> = value => page.evaluate(async value => {
       const ta = els.m1.ta;
       ta.value = value;
       els.m1.tick();
@@ -741,7 +741,7 @@ test("the formatted composer keeps the block cursor on its caret", async () => {
       const view = ComposeFormat.fieldOf(ta).view;
       const at = view.coordsAtPos(view.state.selection.main.head, -1);
       const box = view.scrollDOM.getBoundingClientRect();
-      const caret = document.getElementById("fatcaret").getBoundingClientRect();
+      const caret = document.getElementById("fatcaret")!.getBoundingClientRect();
       return {
         formatted: !!ComposeFormat.fieldOf(ta).formatted(),
         expectedLeft: at ? at.left : null, expectedTop: at ? at.top : null,
@@ -754,10 +754,10 @@ test("the formatted composer keeps the block cursor on its caret", async () => {
     const long = await read("hi that is a fairly long set of notes, maybe keep ones " +
       "that seem worth keeping (I think a few of these notes make the same point??)");
     assert.equal(long.formatted, true, "the row never put its editor on");
-    assert.ok(Math.abs(long.caret.left - long.expectedLeft) < 1.2,
-      `the block sat ${long.caret.left - long.expectedLeft}px off the caret`);
-    assert.ok(Math.abs(long.caret.top - long.expectedTop) < 2.5,
-      `the block sat ${long.caret.top - long.expectedTop}px off the caret's row`);
+    assert.ok(Math.abs(long.caret.left - long.expectedLeft!) < 1.2,
+      `the block sat ${long.caret.left - long.expectedLeft!}px off the caret`);
+    assert.ok(Math.abs(long.caret.top - long.expectedTop!) < 2.5,
+      `the block sat ${long.caret.top - long.expectedTop!}px off the caret's row`);
     assert.ok(long.caret.top >= long.field.top - 1 && long.caret.bottom <= long.field.bottom + 1,
       "the drawn cursor escaped the row it belongs to");
     assert.ok(long.caret.left >= long.field.left - 1 && long.caret.left <= long.field.right + 1,
@@ -765,7 +765,7 @@ test("the formatted composer keeps the block cursor on its caret", async () => {
 
     // the same words one character shorter, which is where the wrap turns over
     const edge = await read("hi that is a fairly long set of notes, maybe keep one s");
-    assert.ok(Math.abs(edge.caret.left - edge.expectedLeft) < 1.2,
+    assert.ok(Math.abs(edge.caret.left - edge.expectedLeft!) < 1.2,
       "the block left the caret at the wrap edge");
     assert.ok(edge.caret.top >= edge.field.top - 1 && edge.caret.bottom <= edge.field.bottom + 1,
       "the drawn cursor escaped the unscrolled row");
@@ -779,7 +779,7 @@ test("list traversal and dynamic CodeMirror widths coexist", async () => {
   const page = await codeMirrorFixture(source);
   try {
     const result = await page.evaluate(async positions => {
-      const read = async position => {
+      const read: (position: number) => Promise<DynamicBlockCursorListRead> = async position => {
         // headless chrome intermittently drops the editor's focus between
         // pages, and the block is only drawn for a focused editor; re-establish
         // it before reading so the case tests the caret, not the environment's
@@ -801,11 +801,11 @@ test("list traversal and dynamic CodeMirror widths coexist", async () => {
         const side = position === line.from ? 1 : -1;
         let start = fileNavView.coordsAtPos(position, side);
         if (!start || start.bottom <= start.top) start = fileNavView.coordsAtPos(position, -side);
-        const caret = document.getElementById("fatcaret").getBoundingClientRect();
+        const caret = document.getElementById("fatcaret")!.getBoundingClientRect();
         const text = fileNavView.state.sliceDoc();
         const segment = position < line.to
           ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-            .segment(line.text.slice(position - line.from))[Symbol.iterator]().next().value.segment
+            .segment(line.text.slice(position - line.from))[Symbol.iterator]().next().value!.segment
           : "";
         const end = segment ? fileNavView.coordsAtPos(position + segment.length, -1) : null;
         return {
@@ -844,9 +844,9 @@ test("list traversal and dynamic CodeMirror widths coexist", async () => {
     const [narrow, wide] = result.readings.slice(4);
     assert.equal(narrow.segment, "i");
     assert.equal(wide.segment, "W");
-    for (const [reading, label] of [[narrow, "list narrow glyph"], [wide, "list wide glyph"]]) {
-      assert.ok(reading.start.height > 0, `${label} did not use a full-height coordinate`);
-      assert.ok(Math.abs(reading.caret.left - reading.start.left) < 1.2,
+    for (const [reading, label] of [[narrow, "list narrow glyph"], [wide, "list wide glyph"]] as const) {
+      assert.ok(reading.start!.height > 0, `${label} did not use a full-height coordinate`);
+      assert.ok(Math.abs(reading.caret.left - reading.start!.left) < 1.2,
         `${label} mixed coordinates from different CodeMirror sides`);
       assertAdvance(reading, label, 1.2);
       assert.equal(reading.text, source);

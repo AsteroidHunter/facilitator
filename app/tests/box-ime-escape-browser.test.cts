@@ -11,12 +11,12 @@
 // Played in a background tab of a browser that is already running
 // (box-typing-fixture.cjs).
 "use strict";
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const F = require("./box-typing-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const F: import("./box-typing-fixture.cts").Api = require("./box-typing-fixture.cts");
 const { settle } = F;
 
-let plain, formatted;
+let plain: BoxTypingBoard, formatted: BoxTypingBoard;
 before(async () => {
   plain = await F.start({ formatted: false });
   formatted = await F.start({ formatted: true });
@@ -28,7 +28,7 @@ after(async () => {
 
 // an Escape inside an open composition, then one in WebKit's order, each
 // pressed on whatever holds the caret; answers whether it was still there
-async function imeEscapes(page, still) {
+async function imeEscapes(page: import("puppeteer-core").Page, still: () => boolean) {
   const cdp = await page.target().createCDPSession();
   try {
     await cdp.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
@@ -49,7 +49,7 @@ async function imeEscapes(page, still) {
 
 const rowFocused = () => ComposeFormat.focused(document.querySelector("article.box.sel textarea:not(.twin)"));
 
-async function rowWalk(fx, surface) {
+async function rowWalk(fx: BoxTypingBoard, surface: string) {
   const id = await fx.card("IME escape " + surface + " " + Date.now().toString(36));
   const phone = surface === "phone";
   const { page, problems } = await fx.open(phone ? `/m?box=${id}` : "/", phone ? F.PHONE : F.DESKTOP,
@@ -69,7 +69,7 @@ async function rowWalk(fx, surface) {
   } finally { await fx.close(page); }
 }
 
-for (const [label, pick] of [["plain", () => plain], ["formatted", () => formatted]]) {
+for (const [label, pick] of [["plain", () => plain], ["formatted", () => formatted]] as const) {
   test(`${label}: the Mac board's row keeps the caret on an input method's Escape`, () => rowWalk(pick(), "mac"));
   test(`${label}: the phone's row keeps the caret on an input method's Escape`, () => rowWalk(pick(), "phone"));
 }
@@ -77,7 +77,7 @@ for (const [label, pick] of [["plain", () => plain], ["formatted", () => formatt
 // the sheets the feedback box and the profile are typed in
 test("the Mac board's feedback sheet and Settings stay open on an input method's Escape", async () => {
   const fx = plain;
-  const fs = require("node:fs"), path = require("node:path");
+  const fs: typeof import("node:fs") = require("node:fs"), path: typeof import("node:path") = require("node:path");
   const file = path.join(fx.board.data, "profile.json");
   const profile = JSON.parse(fs.readFileSync(file, "utf8"));
   fs.writeFileSync(file, JSON.stringify({ ...profile, email: "owner@example.invalid", email_yes: false }));
@@ -85,10 +85,10 @@ test("the Mac board's feedback sheet and Settings stay open on an input method's
   const { page, problems } = await fx.open("/", F.DESKTOP);
   try {
     await F.pickDesktop(page, id);
-    await page.evaluate(() => document.getElementById("feedbackbtn").click());
-    await F.until(page, () => document.getElementById("fbbox").dataset.state === "idle", "the feedback box awake", 10000);
+    await page.evaluate(() => document.getElementById("feedbackbtn")!.click());
+    await F.until(page, () => document.getElementById("fbbox")!.dataset.state === "idle", "the feedback box awake", 10000);
     await F.until(page, () => {
-      const ta = document.getElementById("fbta");
+      const ta = document.getElementById("fbta")!;
       if (document.activeElement !== ta) ta.focus();
       return document.activeElement === ta;
     }, "the feedback box focused", 8000);
@@ -99,10 +99,10 @@ test("the Mac board's feedback sheet and Settings stay open on an input method's
     await settle(400);
     assert.equal(await page.evaluate(() => document.body.classList.contains("setopen")), false, "a plain Escape no longer closes the sheet");
     // Settings, typed in its name field
-    await page.evaluate(() => document.getElementById("setbtn").click());
+    await page.evaluate(() => document.getElementById("setbtn")!.click());
     await F.until(page, () => document.body.classList.contains("setopen"), "Settings open", 8000);
     await F.until(page, () => {
-      const field = document.getElementById("setname");
+      const field = document.getElementById("setname")!;
       if (document.activeElement !== field) field.focus();
       return document.activeElement === field;
     }, "the name field focused", 8000);

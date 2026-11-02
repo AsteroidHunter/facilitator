@@ -13,25 +13,25 @@
 // Played in a background tab of a browser that is already running
 // (box-typing-fixture.cjs); the failure is a send the tab is not let make.
 "use strict";
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const F = require("./box-typing-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const F: import("./box-typing-fixture.cts").Api = require("./box-typing-fixture.cts");
 const { settle } = F;
 
-let fx;
+let fx: BoxTypingBoard;
 before(async () => { fx = await F.start({ formatted: false }); });
 after(async () => { if (fx) await fx.stop(); });
 
-async function blockSends(page) {
+async function blockSends(page: import("puppeteer-core").Page) {
   await page.setRequestInterception(true);
-  const stop = req => {
+  const stop: (req: import("puppeteer-core").HTTPRequest) => void = req => {
     if (new URL(req.url()).pathname === "/send") req.abort("connectionrefused"); else req.continue();
   };
   page.on("request", stop);
   return async () => { page.off("request", stop); await page.setRequestInterception(false); };
 }
 
-async function backOn(page, id) {
+async function backOn(page: import("puppeteer-core").Page, id: string) {
   await fx.reload(page);
   await F.until(page, cardId => typeof els !== "undefined" && !!els[cardId], "the card back", 10000, id);
   if ((await page.evaluate(() => selectedId)) !== id) await F.pickDesktop(page, id);

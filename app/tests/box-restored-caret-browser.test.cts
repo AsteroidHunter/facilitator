@@ -12,14 +12,14 @@
 // Played in a background tab of a browser that is already running
 // (box-typing-fixture.cjs), on both faces of the row.
 "use strict";
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const F = require("./box-typing-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const F: import("./box-typing-fixture.cts").Api = require("./box-typing-fixture.cts");
 const { settle } = F;
 
 const ROW = "article.box.sel textarea:not(.twin)";
 const DRAFT = ["start", ...Array.from({ length: 14 }, (_, i) => "line " + i)].join("\n");
-let plain, formatted;
+let plain: BoxTypingBoard, formatted: BoxTypingBoard;
 before(async () => {
   plain = await F.start({ formatted: false });
   formatted = await F.start({ formatted: true });
@@ -29,9 +29,9 @@ after(async () => {
   if (formatted) await formatted.stop();
 });
 
-function view(page) {
+function view(page: import("puppeteer-core").Page) {
   return page.evaluate(sel => {
-    const ta = document.querySelector(sel), f = ComposeFormat.fieldOf(ta);
+    const ta = document.querySelector<HTMLTextAreaElement>(sel)!, f = ComposeFormat.fieldOf(ta);
     const s = f && f.view ? f.view.scrollDOM : ta;
     return { scrollTop: s.scrollTop, foot: s.scrollHeight - s.clientHeight - s.scrollTop,
       capped: s.scrollHeight > s.clientHeight + 1, start: ta.selectionStart, len: ta.value.length,
@@ -40,7 +40,7 @@ function view(page) {
 }
 
 // a card with a capped draft kept, opened afresh as a reload opens it
-async function restored(fx) {
+async function restored(fx: BoxTypingBoard) {
   const id = await fx.card("Restored " + Date.now().toString(36));
   const { page, problems } = await fx.open("/", F.DESKTOP);
   // the store is written once the page has settled: an editor that puts itself
@@ -59,7 +59,7 @@ async function restored(fx) {
   return { page, problems, id };
 }
 
-for (const [label, pick] of [["plain", () => plain], ["formatted", () => formatted]]) {
+for (const [label, pick] of [["plain", () => plain], ["formatted", () => formatted]] as const) {
   test(`${label}: Enter on the card shows the caret at the end of a restored draft`, async () => {
     const fx = pick();
     const { page, problems } = await restored(fx);
@@ -80,7 +80,7 @@ for (const [label, pick] of [["plain", () => plain], ["formatted", () => formatt
     try {
       // the second line from the top of the row, as it opened
       const at = await page.evaluate(sel => {
-        const ta = document.querySelector(sel), f = ComposeFormat.fieldOf(ta);
+        const ta = document.querySelector<HTMLTextAreaElement>(sel)!, f = ComposeFormat.fieldOf(ta);
         const r = (f && f.view ? f.view.scrollDOM : ta).getBoundingClientRect();
         const lh = parseFloat(getComputedStyle(ta).lineHeight), pt = parseFloat(getComputedStyle(ta).paddingTop);
         return { x: r.left + 20, y: r.top + pt + lh * 1.5 };
@@ -89,7 +89,7 @@ for (const [label, pick] of [["plain", () => plain], ["formatted", () => formatt
       await settle(300);
       const v = await view(page);
       const line = await page.evaluate(sel => {
-        const ta = document.querySelector(sel);
+        const ta = document.querySelector<HTMLTextAreaElement>(sel)!;
         return ta.value.slice(0, ta.selectionStart).split("\n").length;
       }, ROW);
       assert.ok(v.focused, "the click focused the row");

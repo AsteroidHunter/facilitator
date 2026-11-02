@@ -13,17 +13,17 @@
 // The board no longer takes progress notes, so the notes here are the ones a
 // board saved before then, written into its files while it is down
 // (saved-notes.cjs).
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
-const { saveNotes } = require("./saved-notes.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { saveNotes }: import("./saved-notes.cts").Api = require("./saved-notes.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -31,15 +31,15 @@ const CHROME = process.env.CHROME_PATH ||
 const DESKTOP = { width: 1440, height: 900 };
 const SHOTS = process.env.HISTORY_ARRIVAL_SHOTS || "";
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
-let port;
+let browser: import("puppeteer-core").Browser;
+let child: PipedServerChild;
+let fixtureDir: string;
+let origin: string;
+let port: number;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as FreePortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -48,20 +48,20 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title, owner = "facilitator") {
+async function create(title: string, owner = "facilitator") {
   const result = await api("/create?owner=" + encodeURIComponent(owner), title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
 
-async function boardBox(id) {
-  const state = await (await fetch(origin + "/state")).json();
-  return state.boxes.find(box => box.id === id);
+async function boardBox(id: string) {
+  const state: { boxes: DesktopHistoryArrivalBox[] } = await (await fetch(origin + "/state")).json();
+  return state.boxes.find(box => box.id === id)!;
 }
 
 // every card a test before left is put out of the doing view, so each test
@@ -88,7 +88,7 @@ function installSampler() {
     if (control) {
       const style = getComputedStyle(control);
       window.__histSamples.push({
-        id: box.id.replace(/^box-/, ""),
+        id: box!.id.replace(/^box-/, ""),
         opacity: Number(style.opacity),
         visibility: style.visibility,
         pointerEvents: style.pointerEvents,
@@ -99,11 +99,11 @@ function installSampler() {
   requestAnimationFrame(tick);
 }
 
-function sampleCount(page) {
+function sampleCount(page: import("puppeteer-core").Page) {
   return page.evaluate(() => window.__histSamples.length);
 }
 
-function samplesFor(page, id, from = 0) {
+function samplesFor(page: import("puppeteer-core").Page, id: string, from = 0) {
   return page.evaluate((cardId, start) =>
     window.__histSamples.slice(start).filter(sample => sample.id === cardId), id, from);
 }
@@ -112,25 +112,25 @@ function samplesFor(page, id, from = 0) {
 // exist loses no frame: it only makes sure a frame has been drawn at all
 // before the readings are read, on a machine where the card can appear
 // between two frames
-async function sampled(page, id, from = 0) {
+async function sampled(page: import("puppeteer-core").Page, id: string, from = 0): Promise<DesktopHistoryArrivalSample[]> {
   await page.waitForFunction((cardId, start) =>
     window.__histSamples.slice(start).some(sample => sample.id === cardId),
   { timeout: 5000 }, id, from);
   return samplesFor(page, id, from);
 }
 
-function describe(samples) {
+function describe(samples: DesktopHistoryArrivalSample[]) {
   return samples.map(sample => `${sample.opacity}/${sample.visibility}`).join(" ");
 }
 
-function assertShownThroughout(samples, what) {
+function assertShownThroughout(samples: DesktopHistoryArrivalSample[], what: string) {
   assert.ok(samples.length >= 1, `${what}: the card was never sampled on screen`);
   const dim = samples.filter(sample => sample.opacity < 1 || sample.visibility !== "visible");
   assert.equal(dim.length, 0,
     `${what}: the arrows were not already there in every frame (${describe(samples)})`);
 }
 
-function assertHiddenThroughout(samples, what) {
+function assertHiddenThroughout(samples: DesktopHistoryArrivalSample[], what: string) {
   assert.ok(samples.length >= 1, `${what}: the card was never sampled on screen`);
   const lit = samples.filter(sample => sample.opacity > 0 || sample.visibility !== "hidden");
   assert.equal(lit.length, 0,
@@ -140,7 +140,7 @@ function assertHiddenThroughout(samples, what) {
 // what the control reads as in the same breath as the change that shows it: a
 // fade that has just begun reads as its starting value here, a control that
 // was already there reads as fully there
-function readNow(page, id) {
+function readNow(page: import("puppeteer-core").Page, id: string) {
   return page.evaluate(cardId => {
     const element = els[cardId];
     const style = getComputedStyle(element.histctl);
@@ -154,15 +154,15 @@ function readNow(page, id) {
   }, id);
 }
 
-async function shot(page, name) {
+async function shot(page: import("puppeteer-core").Page, name: string) {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   await page.screenshot({ path: path.join(SHOTS, name + ".png") });
 }
 
-async function openDesktop(remember = {}) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openDesktop(remember: Record<string, string> = {}) {
+  const page: PageErrorWatchedPage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;   // the sandbox has no web fonts
@@ -217,7 +217,7 @@ async function stopServer() {
 
 // notes a board saved on a card before /note was removed, in the order it
 // wrote them: the board is stopped, they are written, and it starts again
-async function savedNotes(id, texts) {
+async function savedNotes(id: string, texts: string[]) {
   await stopServer();
   saveNotes(dataOf(fixtureDir), id, texts);
   await startServer();
@@ -271,7 +271,7 @@ after(async () => {
 
 // a card the board already holds several final replies for, the shape the
 // report was written about: two answers with an owner message between them
-async function cardWithHistory(title, replies, owner = "facilitator") {
+async function cardWithHistory(title: string, replies: number, owner = "facilitator") {
   const id = await create(title, owner);
   for (let i = 0; i < replies; i++) {
     assert.equal((await api(`/send?box=${id}`, `Owner message ${i + 1} on ${title}.`)).status, 200);
@@ -385,8 +385,8 @@ test("a slow history answer never delays the arrows of a card that has history",
   try {
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
     await page.setRequestInterception(true);
-    const held = [];
-    const hold = request => {
+    const held: import("puppeteer-core").HTTPRequest[] = [];
+    const hold: (request: import("puppeteer-core").HTTPRequest) => void = request => {
       if (new URL(request.url()).pathname === "/history") {
         held.push(request);
         setTimeout(() => request.continue().catch(() => {}), 900);
@@ -478,7 +478,7 @@ test("a long run of progress notes since the last answer keeps the arrows", asyn
   assert.equal((await boardBox(id)).olderReplies, 1);
   // the shape that made this hard: a window of the last 200 rows of this
   // card's conversation holds no answer at all
-  const window200 = await (await fetch(origin + `/thread?box=${id}&n=200`)).json();
+  const window200: { messages: { kind: string }[] } = await (await fetch(origin + `/thread?box=${id}&n=200`)).json();
   assert.equal(window200.messages.filter(message => message.kind === "agent").length, 0,
     "the fixture did not push the answer out of the plain thread window");
   const { page, problems } = await openDesktop({ selbox: id, activeproj: "facilitator" });
@@ -600,7 +600,7 @@ test("a history request that fails leaves the arrows the board vouches for stand
   try {
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
     let requests = 0;
-    const fail = request => {
+    const fail: (request: import("puppeteer-core").HTTPRequest) => void = request => {
       const url = new URL(request.url());
       if (url.pathname === "/history" && url.searchParams.get("box") === id) {
         requests += 1;

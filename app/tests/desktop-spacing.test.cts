@@ -1,30 +1,30 @@
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const SHOTS = process.env.DESKTOP_SPACING_SHOTS || "";
 const FONT_ASSETS = process.env.DESKTOP_SPACING_FONT_ASSETS || "";
-const MEASURES = [];
-let browser, child, fixtureDir, origin, cardId;
+const MEASURES: DesktopSpacingGeometry[] = [];
+let browser: import("puppeteer-core").Browser, child: PipedServerChild, fixtureDir: string, origin: string, cardId: string;
 
 async function freePort(){
-  const server = createServer();
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  const server = createServer() as FreePortProbe;
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const port = server.address().port;
   await new Promise(resolve => server.close(resolve));
   return port;
 }
-async function api(route, body){
+async function api(route: string, body: string){
   const response = await fetch(origin + route, { method:"POST", body });
   assert.equal(response.status, 200, `${route} returned ${response.status}`);
   return response.json();
@@ -93,12 +93,12 @@ after(async () => {
   if (fixtureDir) await rm(path.dirname(fixtureDir), { recursive:true, force:true });
 });
 
-async function open(width, height){
-  const page = await browser.newPage();
+async function open(width: number, height: number){
+  const page: DesktopSpacingPage = await browser.newPage();
   page._spacingFontResponses = [];
   page.on("response", response => {
     if (response.url().includes("/assets/") && response.url().endsWith(".woff2"))
-      page._spacingFontResponses.push({url:response.url(), status:response.status()});
+      page._spacingFontResponses!.push({url:response.url(), status:response.status()});
   });
   if (FONT_ASSETS) {
     await page.setRequestInterception(true);
@@ -130,13 +130,13 @@ async function open(width, height){
   return page;
 }
 
-async function geometry(page, label){
-  const result = await page.evaluate((id, label) => {
+async function geometry(page: DesktopSpacingPage, label: string){
+  const result: DesktopSpacingGeometry = await page.evaluate((id, label) => {
     const el = els[id];
     const first = [...el.reply.children].find(node => node.getBoundingClientRect().height > 2);
     const range = document.createRange();
     range.selectNodeContents(first);
-    const firstInk = [...range.getClientRects()].find(rect => rect.height > 2);
+    const firstInk = [...range.getClientRects()].find(rect => rect.height > 2)!;
     const answerBottom = el.answwrap.getBoundingClientRect().bottom;
     // the panel keeps the room its delivery mark is written in as a margin under
     // its foot, so the white the eye sees above the answer begins at the foot of
@@ -148,7 +148,7 @@ async function geometry(page, label){
     const topGap = firstInk.top - answerBottom;
     const bottomGap = parseFloat(cs.marginBottom);
     const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
+    const context = canvas.getContext("2d")!;
     context.font = cs.font;
     const metrics = context.measureText(first.textContent || "Invented response");
     const baseline = firstInk.top + metrics.fontBoundingBoxAscent;
@@ -161,7 +161,7 @@ async function geometry(page, label){
       textRects.push(...one.getClientRects());
     }
     const replyRect = el.reply.getBoundingClientRect();
-    const actualBottom = rect => rect.top + metrics.fontBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+    const actualBottom: (rect: DOMRect) => number = rect => rect.top + metrics.fontBoundingBoxAscent + metrics.actualBoundingBoxDescent;
     const lastLine = textRects.filter(rect => rect.height > 2 &&
       rect.bottom > replyRect.top && rect.top < replyRect.bottom && actualBottom(rect) <= pendingTop)
       .sort((a,b) => actualBottom(b) - actualBottom(a))[0];
@@ -196,14 +196,14 @@ async function geometry(page, label){
     assert.equal(result.fontProof.plexSans, true, JSON.stringify(result.fontProof));
     assert.equal(result.fontProof.plexMono, true, JSON.stringify(result.fontProof));
     assert.equal(result.fontProof.inter, true, JSON.stringify(result.fontProof));
-    assert.ok(result.fontResponses.length >= 3, JSON.stringify(result.fontResponses));
-    assert.ok(result.fontResponses.every(item => item.status === 200), JSON.stringify(result.fontResponses));
+    assert.ok(result.fontResponses!.length >= 3, JSON.stringify(result.fontResponses));
+    assert.ok(result.fontResponses!.every(item => item.status === 200), JSON.stringify(result.fontResponses));
   }
   MEASURES.push(result);
   return result;
 }
 
-async function showFormerSpacing(page){
+async function showFormerSpacing(page: import("puppeteer-core").Page){
   await page.evaluate(id => {
     // the snap now spends its upper share on the prose block's top margin and its
     // lower share on the scroller's own bottom margin. put the whole remainder
@@ -218,7 +218,7 @@ async function showFormerSpacing(page){
   }, cardId);
 }
 
-for (const [label, width, height] of [["desktop-1440",1440,900], ["desktop-1728",1728,1117], ["desktop-1200",1200,800]]) {
+for (const [label, width, height] of [["desktop-1440",1440,900], ["desktop-1728",1728,1117], ["desktop-1200",1200,800]] as const) {
   test(`${label}: upper and lower response gaps share the line-grid remainder`, async () => {
     const page = await open(width, height);
     const measured = await geometry(page, label);

@@ -1,14 +1,14 @@
-const assert = require("node:assert/strict");
-const { before, after, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer, request } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const markdown = require("../card-markdown.js");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { before, after, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer, request }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const markdown: CardMarkdownApi = require("../card-markdown.js");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -24,29 +24,29 @@ WAV.write("data", 36); WAV.writeUInt32LE(8000, 40); WAV.fill(128, 44);
 // the way a real file of its kind does
 const MP4 = Buffer.concat([Buffer.from("00000018", "hex"), Buffer.from("ftypmp42"), Buffer.from(" invented video")]);
 const DOCX = Buffer.concat([Buffer.from("504b0304", "hex"), Buffer.from(" invented document")]);
-const HEADS = { jpg: "ffd8ffe0", jpeg: "ffd8ffe0", webp: "52494646000000005745425056503820", svg: "3c737667",
+const HEADS: Record<string, string> = { jpg: "ffd8ffe0", jpeg: "ffd8ffe0", webp: "52494646000000005745425056503820", svg: "3c737667",
   mp4: "0000001866747970", m4v: "0000001866747970", mov: "0000001466747970", m4a: "0000001c66747970",
   webm: "1a45dfa3", weba: "1a45dfa3", ogv: "4f676753", ogg: "4f676753", oga: "4f676753", opus: "4f676753",
   mp3: "494433", aac: "fff1", pdf: "255044462d", doc: "d0cf11e0a1b11ae1", docx: "504b0304" };
-const fixtureBytes = ext => ext === "png" ? PNG : ext === "gif" ? GIF : ext === "wav" ? WAV
+const fixtureBytes: (ext: string) => Buffer<ArrayBuffer> = ext => ext === "png" ? PNG : ext === "gif" ? GIF : ext === "wav" ? WAV
   : Buffer.concat([Buffer.from(HEADS[ext], "hex"), Buffer.from(" fixture " + ext)]);
-const pdfOf = size => { const bytes = Buffer.alloc(size, 13); bytes.write("%PDF-"); return bytes; };
-let outer, app, origin, child, browser;
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pdfOf: (size: number) => Buffer<ArrayBuffer> = size => { const bytes = Buffer.alloc(size, 13); bytes.write("%PDF-"); return bytes; };
+let outer: string, app: string, origin: string, child: PipedServerChild, browser: import("puppeteer-core").Browser;
+const pause: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function post(route, body) {
+async function post(route: string, body: string | Buffer<ArrayBuffer>) {
   return fetch(origin + route, { method: "POST", body });
 }
-async function upload(name, bytes = PDF) {
+async function upload(name: string, bytes = PDF) {
   const response = await post("/upload?name=" + encodeURIComponent(name), bytes);
   assert.equal(response.status, 200, await response.clone().text());
   return (await response.json()).url;
 }
-async function createCard(title) {
+async function createCard(title: string) {
   return (await (await post("/create?owner=facilitator", title)).json()).id;
 }
-async function openPage(route, phone = false) {
-  const page = await browser.newPage();
+async function openPage(route: string, phone = false) {
+  const page = await browser.newPage() as AttachmentsPage;
   page.fixtureErrors = [];
   page.on("pageerror", error => page.fixtureErrors.push(error.message));
   await page.setViewport(phone ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1400, height: 1000 });
@@ -60,11 +60,11 @@ async function openPage(route, phone = false) {
   await page.waitForFunction(() => typeof lastState !== "undefined" && lastState !== null);
   return page;
 }
-async function closePage(page) {
+async function closePage(page: AttachmentsPage) {
   await page.close();
   assert.deepEqual(page.fixtureErrors, [], "uncaught browser error");
 }
-async function openCard(phone) {
+async function openCard(phone: boolean) {
   const id = await createCard("Attachment fixture " + (phone ? "phone" : "desktop"));
   const page = await openPage(phone ? "/m?box=" + id : "/", phone);
   await page.waitForFunction(id => !!els[id], {}, id);
@@ -72,7 +72,7 @@ async function openCard(phone) {
   await page.waitForFunction(id => !!els[id].field?.view, {}, id);
   return { page, id };
 }
-async function transfer(page, id, eventName, name, type, bytes = [1, 2, 3]) {
+async function transfer(page: import("puppeteer-core").Page, id: string | null, eventName: string, name: string, type: string, bytes = [1, 2, 3]) {
   await page.evaluate(({ id, eventName, name, type, bytes }) => {
     const data = new DataTransfer();
     data.items.add(new File([new Uint8Array(bytes)], name, { type }));
@@ -87,8 +87,8 @@ before(async () => {
   outer = await mkdtemp(path.join(tmpdir(), "facilitator-attachments-"));
   app = path.join(outer, "app");
   await mkdir(app);
-  const probe = createServer();
-  await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
+  const probe = createServer() as FreePortProbe;
+  await new Promise<void>(resolve => probe.listen(0, "127.0.0.1", resolve));
   const port = probe.address().port;
   await new Promise(resolve => probe.close(resolve));
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
@@ -160,7 +160,7 @@ test("every allowed type uploads and retrieves exact bytes with its declared con
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), info[1]);
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
-    assert.match(response.headers.get("content-disposition"), new RegExp("^" + (/^docx?$/.test(ext) ? "attachment" : "inline")));
+    assert.match(response.headers.get("content-disposition")!, new RegExp("^" + (/^docx?$/.test(ext) ? "attachment" : "inline")));
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
   }
 });
@@ -172,7 +172,7 @@ test("media byte ranges support seeking, and download links request attachment d
   assert.equal(response.headers.get("content-range"), `bytes 44-143/${WAV.length}`);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), WAV.subarray(44, 144));
   const download = await fetch(origin + url + "?download=1");
-  assert.match(download.headers.get("content-disposition"), /^attachment; filename="voice.wav"/);
+  assert.match(download.headers.get("content-disposition")!, /^attachment; filename="voice.wav"/);
 });
 
 test("server keeps the 100 MiB boundary and refuses unsupported, empty and escaped paths", async t => {
@@ -246,14 +246,14 @@ for (const phone of [false]) {
       await page.waitForFunction(id => els[id].ta.value.includes(".mp4"), {}, id);
       await transfer(page, id, "paste", "pasted.wav", "audio/wav", [...WAV]);
       await page.waitForFunction(id => els[id].ta.value.includes(".wav"), {}, id);
-      const raw = await page.evaluate(id => els[id].ta.value.trim(), id);
+      const raw: string = await page.evaluate(id => els[id].ta.value.trim(), id);
       const sent = page.waitForResponse(response => new URL(response.url()).pathname === "/send" && new URL(response.url()).searchParams.get("box") === id);
       await page.waitForFunction(id => els[id].send.classList.contains("show"), {}, id);
       await page.click(`#box-${id} .sendbtn`);
       assert.equal((await sent).status(), 200);
       await page.waitForFunction(id => els[id].ta.value === "", {}, id);
-      const thread = await (await fetch(origin + "/thread?box=" + id)).json();
-      assert.equal(thread.messages.filter(m => m.kind === "user").at(-1).text, raw);
+      const thread: { messages: { kind: string; text: string }[] } = await (await fetch(origin + "/thread?box=" + id)).json();
+      assert.equal(thread.messages.filter(m => m.kind === "user").at(-1)!.text, raw);
       assert.equal(raw.split("\n").filter(line => line.startsWith("/uploads/")).length, 3);
     } finally { await closePage(page); }
   });
@@ -303,16 +303,16 @@ for (const phone of [false]) {
 }
 
 // the tray's files, once none is still on its way
-async function trayLanded(page, id, count) {
+async function trayLanded(page: import("puppeteer-core").Page, id: string, count: number): Promise<{ name: string; state: string; url: string }[]> {
   await page.waitForFunction((id, count) => els[id].trayItems.length === count &&
-    els[id].trayItems.every(it => !["up", "queued", "wait"].includes(it.state)), { timeout: 20000 }, id, count);
-  return page.evaluate(id => els[id].trayItems.map(it => ({ name: it.name, state: it.state, url: it.url || "" })), id);
+    els[id].trayItems.every((it: any) => !["up", "queued", "wait"].includes(it.state)), { timeout: 20000 }, id, count);
+  return page.evaluate(id => els[id].trayItems.map((it: any) => ({ name: it.name, state: it.state, url: it.url || "" })), id);
 }
 // the phone's tray says nothing in words: no status line, and nothing in it
 // outside a square's kind label and its red mark
-async function assertNoTrayText(page, id) {
+async function assertNoTrayText(page: import("puppeteer-core").Page, id: string) {
   const seen = await page.evaluate(id => {
-    const tray = els[id].tray, stray = [];
+    const tray = els[id].tray, stray: string[] = [];
     for (const node of tray.querySelectorAll("*")) {
       if (node.closest(".tsqkind, .tsqbang")) continue;
       for (const part of node.childNodes) if (part.nodeType === 3 && part.textContent.trim()) stray.push(part.textContent.trim());
@@ -351,8 +351,8 @@ test("phone picker, paste and drop put files in the tray, keep the draft, and se
     await page.click(`#box-${id} .sendbtn`);
     assert.equal((await sent).status(), 200);
     await page.waitForFunction(id => els[id].ta.value === "" && els[id].trayItems.length === 0, {}, id);
-    const thread = await (await fetch(origin + "/thread?box=" + id)).json();
-    assert.equal(thread.messages.filter(m => m.kind === "user").at(-1).text,
+    const thread: { messages: { kind: string; text: string }[] } = await (await fetch(origin + "/thread?box=" + id)).json();
+    assert.equal(thread.messages.filter(m => m.kind === "user").at(-1)!.text,
       items.map(it => it.url).join("\n") + "\n\nKeep this draft");
   } finally { await closePage(page); }
 });
@@ -369,7 +369,7 @@ test("phone accepts 33 MiB and exactly 100 MiB in the tray without touching the 
         bytes.set([37, 80, 68, 70, 45]);   // %PDF-
         trayAdd(id, [new File([bytes], `accepted-${size}.pdf`, { type: "application/pdf" })]);
         const it = els[id].trayItems.at(-1);
-        await new Promise(resolve => { const t = setInterval(() => { if (!["up", "queued"].includes(it.state)) { clearInterval(t); resolve(); } }, 50); });
+        await new Promise<void>(resolve => { const t = setInterval(() => { if (!["up", "queued"].includes(it.state)) { clearInterval(t); resolve(); } }, 50); });
         return { state: it.state, url: it.url, text: ta.value, start: ta.selectionStart, end: ta.selectionEnd };
       }, { id, size });
       assert.equal(result.state, "done");
@@ -396,7 +396,7 @@ test("phone refuses unsupported, empty and oversized files in the tray before an
     await transfer(page, id, "drop", "empty.pdf", "application/pdf", []);
     await page.waitForFunction(id => els[id].trayItems.length === 2, {}, id);
     await page.evaluate(id => trayAdd(id, [new File([new Uint8Array(100 * 1024 * 1024 + 1)], "huge.pdf", { type: "application/pdf" })]), id);
-    assert.deepEqual(await page.evaluate(id => els[id].trayItems.map(it => it.state), id), ["refused", "refused", "refused"]);
+    assert.deepEqual(await page.evaluate(id => els[id].trayItems.map((it: any) => it.state), id), ["refused", "refused", "refused"]);
     // each one wears the red mark and nothing says why
     assert.deepEqual(await assertNoTrayText(page, id), ["block", "block", "block"]);
     assert.equal(await page.evaluate(id => els[id].ta.value, id), "Still here");
@@ -412,10 +412,10 @@ test("document and media markup is bounded, escaped and playable in the owned br
     const png = await upload("image.png", PNG), gif = await upload("animated.gif", GIF), pdf = await upload("report.pdf", PDF);
     const videoBytes = await page.evaluate(async () => {
       const canvas = document.createElement("canvas"); canvas.width = 32; canvas.height = 32;
-      const stream = canvas.captureStream(10), recorder = new MediaRecorder(stream, { mimeType: "video/webm" }), chunks = [];
+      const stream = canvas.captureStream(10), recorder = new MediaRecorder(stream, { mimeType: "video/webm" }), chunks: Blob[] = [];
       recorder.ondataavailable = e => chunks.push(e.data);
       const stopped = new Promise(resolve => { recorder.onstop = resolve; });
-      recorder.start(); canvas.getContext("2d").fillRect(0, 0, 32, 32);
+      recorder.start(); canvas.getContext("2d")!.fillRect(0, 0, 32, 32);
       await new Promise(resolve => setTimeout(resolve, 220)); recorder.stop(); await stopped;
       stream.getTracks().forEach(track => track.stop());
       return [...new Uint8Array(await new Blob(chunks).arrayBuffer())];
@@ -425,8 +425,8 @@ test("document and media markup is bounded, escaped and playable in the owned br
     const shape = await page.evaluate(async source => {
       const host = document.createElement("div"); host.className = "cardmd"; host.style.width = "280px";
       host.innerHTML = CardMarkdown.render(source); document.body.prepend(host);
-      const audio = host.querySelector("audio"), video = host.querySelector("video");
-      await Promise.all([audio, video].map(media => new Promise((resolve, reject) => {
+      const audio = host.querySelector("audio")!, video = host.querySelector("video")!;
+      await Promise.all([audio, video].map(media => new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("Media metadata timed out")), 8000);
         const ready = () => { clearTimeout(timer); resolve(); };
         if (media.readyState >= 1) ready();
@@ -475,18 +475,18 @@ test("chat stages mixed files and retries only incomplete uploads before sending
     assert.equal(await page.$$eval("#magic3 .c3thumb img", els => els.length), 1);
     assert.equal(await page.$$eval("#magic3 .c3filename", els => els.length), 2);
     const outcome = await page.evaluate(async () => {
-      const realFetch = window.fetch, attempts = [];
+      const realFetch = window.fetch, attempts: (string | null)[] = [];
       let failedOnce = false;
       window.fetch = async (url, options) => {
         if (String(url).startsWith("/upload?")) {
-          const name = new URL(url, location.href).searchParams.get("name"); attempts.push(name);
+          const name = new URL(url as string, location.href).searchParams.get("name"); attempts.push(name);
           if (name === "chat-report.pdf" && !failedOnce) {
             failedOnce = true; return new Response(JSON.stringify({ error: "Fixture interrupted upload" }), { status: 503 });
           }
         }
         return realFetch(url, options);
       };
-      document.querySelector("#magic3 textarea").value = "Keep the chat words";
+      document.querySelector<HTMLTextAreaElement>("#magic3 textarea")!.value = "Keep the chat words";
       await chatSend();
       const out = c3Out[0];
       const failed = out.failed, urlsAfterFailure = out.urls.slice();
@@ -498,8 +498,8 @@ test("chat stages mixed files and retries only incomplete uploads before sending
     assert.equal(outcome.failed, true); assert.equal(outcome.urlsAfterFailure.length, 1);
     assert.deepEqual(outcome.attempts, ["chat-video.mp4", "chat-report.pdf", "chat-report.pdf", "chat.gif"]);
     assert.ok(outcome.fileKinds.includes("VIDEO")); assert.equal(outcome.remaining, 0); assert.equal(outcome.notice, "");
-    const thread = await (await fetch(origin + "/thread?box=q")).json();
-    assert.equal(thread.messages.filter(m => m.kind === "user").at(-1).text, outcome.urls.concat("Keep the chat words").join("\n"));
+    const thread: { messages: { kind: string; text: string }[] } = await (await fetch(origin + "/thread?box=q")).json();
+    assert.equal(thread.messages.filter(m => m.kind === "user").at(-1)!.text, outcome.urls.concat("Keep the chat words").join("\n"));
   } finally { await closePage(page); }
 });
 
@@ -508,9 +508,9 @@ test("phone: an upload that did not get through keeps the draft and the file, an
   try {
     await page.evaluate(() => {
       // the first upload goes to a port nobody answers on: the connection drops
-      const open = XMLHttpRequest.prototype.open;
+      const open: (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) => void = XMLHttpRequest.prototype.open;
       let cut = false;
-      XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      XMLHttpRequest.prototype.open = function (method: string, url: string | URL, ...rest: unknown[]) {
         if (!cut && String(url).startsWith("/upload?")) { cut = true; url = "http://127.0.0.1:9/upload"; }
         return open.call(this, method, url, ...rest);
       };
@@ -569,7 +569,7 @@ test("a reloaded chat cannot silently send a file set that never finished upload
       const out = c3Out.find(o => o.id === "incomplete");
       await chatPost(out); window.fetch = realFetch;
       return { sent, failed: out.failed, text: out.text, missing: out.missingFiles,
-        notice: document.querySelector("#magic3 .attachment-status").textContent };
+        notice: document.querySelector("#magic3 .attachment-status")!.textContent };
     });
     assert.equal(result.missing, 1); assert.equal(result.sent, false);
     assert.equal(result.failed, true); assert.equal(result.text, "Keep the text");

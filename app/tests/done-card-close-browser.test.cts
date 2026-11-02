@@ -1,26 +1,26 @@
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: PipedServerChild;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as FreePortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -29,29 +29,29 @@ async function freePort() {
   return port;
 }
 
-async function api(route, options = {}) {
+async function api(route: string, options: RequestInit = {}) {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title) {
+async function create(title: string) {
   const result = await api("/create?owner=facilitator", { method: "POST", body: title });
   assert.equal(result.status, 200);
   return result.body.id;
 }
 
-async function savedBox(id) {
-  const result = await api("/state");
+async function savedBox(id: string) {
+  const result: { status: number; body: { boxes: { id: string; done: boolean; parked: boolean }[] } } = await api("/state");
   assert.equal(result.status, 200);
   return result.body.boxes.find(box => box.id === id);
 }
 
-async function transcriptFor(id) {
+async function transcriptFor(id: string) {
   const raw = await readFile(path.join(dataOf(fixtureDir), "transcript.jsonl"), "utf8");
-  return raw.trim().split("\n").filter(Boolean).map(JSON.parse).filter(event => event.box === id);
+  return raw.trim().split("\n").filter(Boolean).map(JSON.parse as (text: string) => any).filter(event => event.box === id);
 }
 
-async function openBoard(route) {
+async function openBoard(route: string) {
   const page = await browser.newPage();
   await page.goto(origin + route, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() =>
@@ -60,7 +60,7 @@ async function openBoard(route) {
   return page;
 }
 
-async function addEmptyBirth(page, title) {
+async function addEmptyBirth(page: import("puppeteer-core").Page, title: string) {
   const id = await create(title);
   await page.evaluate(() => poll());
   await page.waitForFunction(cardId => {
@@ -71,12 +71,12 @@ async function addEmptyBirth(page, title) {
   return id;
 }
 
-async function postFreshReply(id, text) {
+async function postFreshReply(id: string, text: string) {
   const result = await api(`/reply?box=${id}`, { method: "POST", body: text });
   assert.equal(result.status, 200);
 }
 
-async function expectDoneOnly(id) {
+async function expectDoneOnly(id: string) {
   const saved = await savedBox(id);
   assert.ok(saved, "the browser close deleted the card");
   assert.equal(saved.done, true);
@@ -151,7 +151,7 @@ after(async () => {
 for (const fixture of [
   { name: "index main", route: "/", selector: id => `#box-${id} .xbtn` },
   { name: "page main", route: "/page", selector: id => `#box-${id} .xbtn` },
-]) {
+] satisfies { name: string; route: string; selector: (id: string) => string }[]) {
   test(`${fixture.name} closes a freshly replied card without rebuilding its empty birth node`, async () => {
     const page = await openBoard(fixture.route);
     try {
@@ -159,13 +159,13 @@ for (const fixture of [
       const token = `${fixture.name}-${id}`;
       await page.evaluate(({ id: cardId, marker }) => {
         select(cardId);
-        document.querySelector(`#box-${cardId} .xbtn`).dataset.birthMarker = marker;
+        document.querySelector<HTMLElement>(`#box-${cardId} .xbtn`)!.dataset.birthMarker = marker;
       }, { id, marker: token });
 
       await postFreshReply(id, `Fresh reply for ${fixture.name}`);
       await page.evaluate(() => poll());
       const reconciled = await page.evaluate(({ id: cardId, marker }) => ({
-        sameNode: document.querySelector(`#box-${cardId} .xbtn`)?.dataset.birthMarker === marker,
+        sameNode: document.querySelector<HTMLElement>(`#box-${cardId} .xbtn`)?.dataset.birthMarker === marker,
         reply: lastState.boxes.find(item => item.id === cardId)?.reply,
         shown: els[cardId]?.reply?.dataset.raw,
       }), { id, marker: token });
@@ -177,7 +177,7 @@ for (const fixture of [
         const url = new URL(candidate.url());
         return url.pathname === "/close" && url.searchParams.get("box") === id;
       });
-      await page.evaluate(selector => document.querySelector(selector).click(), fixture.selector(id));
+      await page.evaluate(selector => document.querySelector<HTMLElement>(selector)!.click(), fixture.selector(id));
       assert.equal((await response).status(), 200);
       await expectDoneOnly(id);
     } finally {
@@ -236,7 +236,7 @@ test("index Delete and Backspace keys close nothing", async () => {
       select(cardId);
       document.activeElement?.blur();
     }, id);
-    const closeRequests = [];
+    const closeRequests: string[] = [];
     page.on("request", request => {
       if (new URL(request.url()).pathname === "/close") closeRequests.push(request.url());
     });
@@ -266,7 +266,7 @@ test("page Delete key remains inert in document view", async () => {
       select(cardId);
       document.activeElement?.blur();
     }, id);
-    const closeRequests = [];
+    const closeRequests: string[] = [];
     page.on("request", request => {
       if (new URL(request.url()).pathname === "/close") closeRequests.push(request.url());
     });

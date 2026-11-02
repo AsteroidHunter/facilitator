@@ -11,19 +11,19 @@
 // Played in a background tab of a browser that is already running
 // (box-typing-fixture.cjs), on the Mac board and the phone.
 "use strict";
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const F = require("./box-typing-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const F: import("./box-typing-fixture.cts").Api = require("./box-typing-fixture.cts");
 const { settle } = F;
 
-let fx;
+let fx: BoxTypingBoard;
 before(async () => { fx = await F.start({ formatted: false }); });
 after(async () => { if (fx) await fx.stop(); });
 
-const naming = id => ({ editing: els[id].titleEl.isContentEditable,
+const naming: (id: string) => { editing: boolean; focused: boolean; text: string | null } = id => ({ editing: els[id].titleEl.isContentEditable,
   focused: document.activeElement === els[id].titleEl, text: els[id].titleEl.textContent });
 
-async function walk(surface) {
+async function walk(surface: string) {
   const id = await fx.card("Named " + surface);
   const phone = surface === "phone";
   const { page, problems } = await fx.open(phone ? `/m?box=${id}` : "/", phone ? F.PHONE : F.DESKTOP,
@@ -37,7 +37,7 @@ async function walk(surface) {
     }, "the name being typed", 8000, id);
     await page.keyboard.press("End");
     await page.keyboard.type(" and");
-    for (const key of ["Enter", "Escape"]) {
+    for (const key of ["Enter", "Escape"] as const) {
       await cdp.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
       await settle(60);
       await page.keyboard.press(key);
@@ -58,7 +58,7 @@ async function walk(surface) {
     await page.keyboard.press("Enter");
     await F.until(page, cardId => !els[cardId].titleEl.isContentEditable, "the name saved", 5000, id);
     await settle(600);
-    const title = (await fx.state()).boxes.find(b => b.id === id).title;
+    const title = (await fx.state()).boxes.find(b => b.id === id)!.title;
     assert.equal(title, `Named ${surface} and日本日本`, surface + ": the saved name");
     assert.deepEqual(problems, []);
   } finally { await cdp.detach().catch(() => {}); await fx.close(page); }

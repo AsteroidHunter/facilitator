@@ -5,16 +5,16 @@
 // Control+R jumps to a random card in the list whose ticket is neither green
 // nor grey (queued).
 // Every landing is read against what a double Enter does on the same board.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -24,14 +24,14 @@ const DESKTOP = { width: 1440, height: 900 };
 const SEL = "article.box.sel textarea";
 const STANDING = ["0", "t0"];
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: PipedServerChild;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as FreePortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -40,12 +40,12 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title) {
+async function create(title: string) {
   const result = await api("/create?owner=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
@@ -69,9 +69,9 @@ async function clearLane() {
 // three cards the reader can answer or open, two that Control+R must skip. The
 // oldest turn is the one a move has to land on; the source is the newest, where
 // the reader types. Done cards are in the list's last section and never green.
-async function board(label) {
+async function board(label: string) {
   await clearLane();
-  const ids = {};
+  const ids: Record<string, string> = {};
   ids.oldest = await create(`${label} oldest waiting`);
   await api(`/reply?box=${ids.oldest}`, "Oldest reply.");
   ids.newer = await create(`${label} newer waiting`);
@@ -87,9 +87,9 @@ async function board(label) {
   return ids;
 }
 
-async function open(viewport) {
-  const page = await browser.newPage();
-  const problems = [];
+async function open(viewport: import("puppeteer-core").Viewport) {
+  const page: PageErrorWatchedPage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;
@@ -103,14 +103,14 @@ async function open(viewport) {
   return { page, problems };
 }
 
-async function chord(page, key, ...mods) {
+async function chord(page: import("puppeteer-core").Page, key: import("puppeteer-core").KeyInput, ...mods: import("puppeteer-core").KeyInput[]) {
   for (const mod of mods) await page.keyboard.down(mod);
   await page.keyboard.press(key);
   for (const mod of [...mods].reverse()) await page.keyboard.up(mod);
 }
 
-function watchSends(page) {
-  const sends = [];
+function watchSends(page: import("puppeteer-core").Page) {
+  const sends: { box: string | null; via: string | null; body: string | undefined }[] = [];
   page.on("request", request => {
     const url = new URL(request.url());
     if (url.pathname === "/send" && request.method() === "POST") {
@@ -122,7 +122,7 @@ function watchSends(page) {
 
 // the card on screen, whether it is selected or only browsed, and whether the
 // caret sits in a card's typing row (the plain field or the formatted editor)
-function landing(page) {
+function landing(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const el = document.activeElement;
     const box = el && el.closest ? el.closest("article.box") : null;
@@ -138,13 +138,13 @@ function landing(page) {
   });
 }
 
-async function setEditor(page, on) {
+async function setEditor(page: import("puppeteer-core").Page, on: boolean) {
   await page.evaluate(value => ComposeFormat.setEnabled(value), on);
   await page.evaluate(() => ComposeFormat.settled());
   await settle(150);
 }
 
-async function selectCard(page, id) {
+async function selectCard(page: import("puppeteer-core").Page, id: string) {
   // the phone builds a card when it is shown, so the board holding it is enough
   await page.waitForFunction(card => lastState.boxes.some(b => b.id === card), { timeout: 5000 }, id);
   await page.evaluate(card => select(card), id);
@@ -154,7 +154,7 @@ async function selectCard(page, id) {
 
 // a new card holding an answer to read, the newest turn on the board, becomes
 // the source, since the one just typed in is now waiting on the agent
-async function rearm(page, ids) {
+async function rearm(page: import("puppeteer-core").Page, ids: Record<string, string>) {
   ids.source = await create("another source");
   await api(`/reply?box=${ids.source}`, "Another reply.");
   await page.evaluate(() => poll());
@@ -165,18 +165,18 @@ async function rearm(page, ids) {
   await selectCard(page, ids.source);
 }
 
-async function type(page, words) {
+async function type(page: import("puppeteer-core").Page, words: string) {
   await page.focus(SEL);
   await page.keyboard.type(words);
 }
 
-async function noMoveFor(page, id, ms = 900) {
+async function noMoveFor(page: import("puppeteer-core").Page, id: string, ms = 900) {
   await settle(ms);
   assert.equal((await landing(page)).selected, id, "the card moved when it should have stayed");
 }
 
 // what double Enter does on this board, from the same source with the same words
-async function doubleEnterLanding(page, ids, words) {
+async function doubleEnterLanding(page: import("puppeteer-core").Page, ids: Record<string, string>, words: string) {
   await rearm(page, ids);
   await type(page, words);
   await page.keyboard.press("Enter");
@@ -370,7 +370,7 @@ for (const { name, viewport, caretFromOutside } of PAGES) {
       await selectCard(page, ids.source);
       await type(page, "nobody to move to");
       await chord(page, "Enter", "Control", "Shift");
-      await page.waitForFunction(() => document.querySelector("article.box.sel textarea").value === "", { timeout: 3000 });
+      await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value === "", { timeout: 3000 });
       await noMoveFor(page, ids.source);
       assert.equal(sends.length, 1);
       await rearm(page, ids);
@@ -450,7 +450,7 @@ for (const { name, viewport, caretFromOutside } of PAGES) {
       await selectCard(page, ids.source);
       await type(page, "by command");
       await chord(page, "Enter", "Meta");
-      await page.waitForFunction(() => document.querySelector("article.box.sel textarea").value === "", { timeout: 3000 });
+      await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value === "", { timeout: 3000 });
       await noMoveFor(page, ids.source);
       assert.deepEqual(sends.map(send => send.body), ["by command"], "command+enter did not send once");
 
@@ -465,7 +465,7 @@ for (const { name, viewport, caretFromOutside } of PAGES) {
       await rearm(page, ids);
       await type(page, "by enter");
       await page.keyboard.press("Enter");
-      await page.waitForFunction(() => document.querySelector("article.box.sel textarea").value === "", { timeout: 3000 });
+      await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value === "", { timeout: 3000 });
       await noMoveFor(page, ids.source);
       assert.deepEqual(sends.map(send => send.body).slice(1), ["by enter"]);
 
@@ -497,15 +497,15 @@ for (const { name, viewport, caretFromOutside } of PAGES) {
         assert.ok(pool.includes(ids.queued), "the queued card is not in the list, so skipping it proves nothing");
         assert.equal(await page.evaluate(card => queueState(lastState.boxes.find(b => b.id === card)), ids.queued), "queued");
         const allowed = [ids.oldest, ids.newer, ids.source];
-        const landed = [];
-        let before = ids.source;
+        const landed: (string | null)[] = [];
+        let before: string | null = ids.source;
         for (let press = 0; press < 10; press++) {
           if (press % 2) await page.focus(SEL);
           else await page.evaluate(() => document.activeElement && document.activeElement.blur());
           await chord(page, "r", "Control");
           const now = await landing(page);
           assert.notEqual(now.shown, before, `press ${press + 1} stayed on the card on screen`);
-          assert.ok(allowed.includes(now.shown), `press ${press + 1} landed on ${now.shown}, which is not an open card`);
+          assert.ok(allowed.includes(now.shown!), `press ${press + 1} landed on ${now.shown}, which is not an open card`);
           assert.equal(now.browsing, true, `press ${press + 1} selected the card instead of browsing it`);
           assert.equal(now.selected, now.shown);
           landed.push(now.shown);
@@ -560,12 +560,12 @@ for (const { name, viewport, caretFromOutside } of PAGES) {
 }
 
 // the small card is hidden in the default layout, so it is shown for this lane
-async function showMini(page) {
+async function showMini(page: import("puppeteer-core").Page) {
   await page.evaluate(() => {
     settingsStore.setItem("show.facilitator.magic2", "1");
     applySavedLayout();
   });
-  await page.waitForFunction(() => !document.getElementById("magic2").classList.contains("region-off"));
+  await page.waitForFunction(() => !document.getElementById("magic2")!.classList.contains("region-off"));
   await settle(200);
 }
 

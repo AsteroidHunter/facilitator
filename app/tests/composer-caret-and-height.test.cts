@@ -13,12 +13,12 @@
 // Hermetic: serves only repository static files on an ephemeral loopback port,
 // with a controllable slow font and a delayed /upload, and drives an owned
 // private headless Chrome. Synthetic drafts, disposable state.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { readFile, mkdir, writeFile } = require("node:fs/promises");
-const { createServer } = require("node:http");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { readFile, mkdir, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { createServer }: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -27,18 +27,18 @@ const SHOTS = process.env.COMPOSER_TEST_SHOTS || "";   // set to a dir to save s
 const UPLOAD_DELAY = 300;   // ms the server holds /upload so the switch wins
 const FONT_DELAY = 1200;    // ms the slow font is held, keeping fonts.ready pending
 
-const FILES = {
+const FILES: Record<string, string> = {
   "/": "index.html", "/index.html": "index.html", "/page.html": "page.html",
   "/cm-markdown.js": "cm-markdown.js", "/card-markdown.js": "card-markdown.js",
   "/card-tokens.css": "card-tokens.css", "/card-logic.js": "card-logic.js",
   "/card-report.js": "card-report.js", "/compose-format.js": "compose-format.js",
 };
 
-let browser, server, origin;
+let browser: import("puppeteer-core").Browser, server: FreePortProbe, origin: string;
 
 before(async () => {
   server = createServer(async (req, res) => {
-    const url = new URL(req.url, "http://127.0.0.1");
+    const url = new URL(req.url!, "http://127.0.0.1");
     // a slow font that never arrives keeps document.fonts.ready pending; it is
     // the only font in play because the page blocks the external Google Fonts
     if (url.pathname === "/slowfont.woff2") {
@@ -62,8 +62,8 @@ before(async () => {
         : name.endsWith(".css") ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
       res.end(await readFile(path.join(ROOT, name)));
     } catch (error) { res.statusCode = 500; res.end(String(error)); }
-  });
-  await new Promise((resolve, reject) => {
+  }) as FreePortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -79,13 +79,13 @@ after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
 });
 
-const boardCard = (id, title) => ({
+const boardCard = (id: string, title: string) => ({
   id, bucket: "meta", title, reply: "", done: false, replies: 0, ball: "me",
   parked: false, ts: 1, context: "", owner: "facilitator", pending: 0,
   pendingTexts: [], pendingStamps: [], ws: null, task: null, worktree: "",
   agentTs: 0, engine: "claude", writing: false, bg: false, state: "new", queuePos: 0,
 });
-const boardState = boxes => ({
+const boardState: (boxes: ReturnType<typeof boardCard>[]) => { boxes: ReturnType<typeof boardCard>[]; [field: string]: unknown } = boxes => ({
   boxes, pwd: "/tmp/lane", pwds: { facilitator: "/tmp/lane" }, projects: [],
   busy: { facilitator: null }, queued: 0,
   title: "facilitator", listening: { facilitator: false }, everListened: {},
@@ -94,7 +94,7 @@ const boardState = boxes => ({
 });
 const TWO = boardState([boardCard("m1", "card one"), boardCard("m2", "card two")]);
 
-const settle = (page, n = 3) => page.evaluate(count => new Promise(resolve => {
+const settle = (page: import("puppeteer-core").Page, n = 3) => page.evaluate(count => new Promise<void>(resolve => {
   let i = 0;
   const step = () => (++i >= count ? resolve() : requestAnimationFrame(step));
   requestAnimationFrame(step);
@@ -102,7 +102,7 @@ const settle = (page, n = 3) => page.evaluate(count => new Promise(resolve => {
 
 // what a composer row is showing, read through the field's public face so the
 // formatted editor's own scroller is what is measured, not the hidden textarea
-async function reading(page, id) {
+async function reading(page: import("puppeteer-core").Page, id: string) {
   return page.evaluate(cardId => {
     const el = els[cardId], ta = el.ta;
     const field = globalThis.ComposeFormat && globalThis.ComposeFormat.fieldOf(ta);
@@ -122,7 +122,7 @@ async function reading(page, id) {
   }, id);
 }
 
-async function shoot(page, name) {
+async function shoot(page: import("puppeteer-core").Page, name: string) {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   const clip = await page.$eval("#box-m1 .bottombar", node => {
@@ -136,7 +136,7 @@ async function shoot(page, name) {
 }
 
 // type a three-line draft the natural way, through the field's input path
-async function typeTallDraft(page) {
+async function typeTallDraft(page: import("puppeteer-core").Page) {
   await page.evaluate(() => els.m1.ta.focus());
   const lines = ["first draft line of a retained message", "second line", "third line"];
   for (let i = 0; i < lines.length; i++) {
@@ -149,7 +149,7 @@ async function typeTallDraft(page) {
   }
 }
 
-async function openBoard(page, { formatted, awaitFonts = true, slowFont = false }) {
+async function openBoard(page: import("puppeteer-core").Page, { formatted, awaitFonts = true, slowFont = false }: { formatted: boolean; awaitFonts?: boolean; slowFont?: boolean }) {
   await page.evaluateOnNewDocument((on, wantFont, base) => {
     try { localStorage.setItem("composeformat", on ? "1" : "0"); } catch (e) {}
     if (wantFont) {
@@ -273,7 +273,7 @@ for (const formatted of [false, true]) {
 // the composer at a known boundary the tests find from the editor's own layout.
 const WRAP_URL = "/uploads/1789973161883012000-Screenshot-2026-09-20-at-11.45.57PM-longenough.png";
 
-async function placeCaretAndRead(page, screenX, screenY) {
+async function placeCaretAndRead(page: import("puppeteer-core").Page, screenX: number, screenY: number) {
   await page.mouse.click(screenX, screenY);
   await settle(page, 2);
   return page.evaluate(() => {
@@ -282,8 +282,8 @@ async function placeCaretAndRead(page, screenX, screenY) {
     const pos = view.state.selection.main.head;
     const before = view.coordsAtPos(pos, -1);
     const after = view.coordsAtPos(pos, 1);
-    const fc = document.getElementById("fatcaret").getBoundingClientRect();
-    const lift = document.getElementById("fatcaretlift").getBoundingClientRect();
+    const fc = document.getElementById("fatcaret")!.getBoundingClientRect();
+    const lift = document.getElementById("fatcaretlift")!.getBoundingClientRect();
     const box = view.scrollDOM.getBoundingClientRect();
     return {
       pos, assoc: view.state.selection.main.assoc,
@@ -291,7 +291,7 @@ async function placeCaretAndRead(page, screenX, screenY) {
       after: after && { left: after.left, top: after.top, bottom: after.bottom },
       caret: { left: fc.left, top: fc.top, width: fc.width, height: fc.height },
       lift: { left: lift.left, top: lift.top, width: lift.width, height: lift.height },
-      caretOn: document.getElementById("fatcaret").classList.contains("on"),
+      caretOn: document.getElementById("fatcaret")!.classList.contains("on"),
       field: { top: box.top, bottom: box.bottom },
     };
   });
@@ -364,7 +364,7 @@ test("plain: the block already follows the pointer-selected wrapped row", async 
       const cs = getComputedStyle(ta);
       const probe = document.createElement("div");
       for (const p of ["fontFamily","fontSize","fontWeight","fontStyle","lineHeight",
-        "letterSpacing","wordSpacing","paddingLeft","paddingRight","borderLeftWidth","borderRightWidth"])
+        "letterSpacing","wordSpacing","paddingLeft","paddingRight","borderLeftWidth","borderRightWidth"] as const)
         probe.style[p] = cs[p];
       probe.style.cssText += ";position:fixed;left:-9999px;top:0;visibility:hidden;" +
         "white-space:pre-wrap;overflow-wrap:break-word;box-sizing:border-box";
@@ -379,10 +379,10 @@ test("plain: the block already follows the pointer-selected wrapped row", async 
     await settle(page, 2);
     const read = await page.evaluate(() => {
       const ta = els.m1.ta;
-      const fc = document.getElementById("fatcaret").getBoundingClientRect();
+      const fc = document.getElementById("fatcaret")!.getBoundingClientRect();
       const r = ta.getBoundingClientRect();
       const cs = getComputedStyle(ta);
-      return { caretTop: fc.top, caretOn: document.getElementById("fatcaret").classList.contains("on"),
+      return { caretTop: fc.top, caretOn: document.getElementById("fatcaret")!.classList.contains("on"),
         rowOneTop: r.top + parseFloat(cs.paddingTop), lh: parseFloat(cs.lineHeight) };
     });
     assert.ok(read.caretOn, "no block was drawn in the plain composer");
@@ -426,11 +426,11 @@ test("formatted: both cursor layers are clipped to the scroller when the caret r
     const clip = await page.evaluate(() => {
       const ta = els.m1.ta;
       const view = ComposeFormat.fieldOf(ta).view;
-      const fc = document.getElementById("fatcaret");
-      const lift = document.getElementById("fatcaretlift");
+      const fc = document.getElementById("fatcaret")!;
+      const lift = document.getElementById("fatcaretlift")!;
       const cr = fc.getBoundingClientRect();
       const box = view.scrollDOM.getBoundingClientRect();
-      const insetTop = css => {
+      const insetTop: (css: string) => number | null = css => {
         const m = /inset\(([-\d.]+)px/.exec(css);
         return m ? parseFloat(m[1]) : null;
       };
@@ -450,9 +450,9 @@ test("formatted: both cursor layers are clipped to the scroller when the caret r
       "the caret row was not scrolled above the top rule for this check");
     assert.ok(clip.fcClip.startsWith("inset("), `#fatcaret was not clipped: ${clip.fcClip}`);
     assert.equal(clip.liftClip, clip.fcClip, "the two layers were clipped differently");
-    assert.ok(clip.fcInsetTop > 0, `#fatcaret top inset was not positive: ${clip.fcInsetTop}`);
+    assert.ok(clip.fcInsetTop! > 0, `#fatcaret top inset was not positive: ${clip.fcInsetTop}`);
     // the clipped-away top equals the overhang above the field, within a pixel
-    assert.ok(Math.abs(clip.fcInsetTop - (clip.boxTop - clip.caretTop)) < 1.5,
+    assert.ok(Math.abs(clip.fcInsetTop! - (clip.boxTop - clip.caretTop)) < 1.5,
       `top inset ${clip.fcInsetTop} does not match the overhang ${clip.boxTop - clip.caretTop}`);
 
     // and a caret on a fully visible row keeps the block unclipped
@@ -468,8 +468,8 @@ test("formatted: both cursor layers are clipped to the scroller when the caret r
     assert.ok(unclipped);
     await settle(page, 3);
     const clean = await page.evaluate(() => ({
-      fcClip: document.getElementById("fatcaret").style.clipPath,
-      caretOn: document.getElementById("fatcaret").classList.contains("on"),
+      fcClip: document.getElementById("fatcaret")!.style.clipPath,
+      caretOn: document.getElementById("fatcaret")!.classList.contains("on"),
     }));
     assert.ok(clean.caretOn, "no block on the last visible row");
     assert.equal(clean.fcClip, "none", `a fully visible caret was clipped: ${clean.fcClip}`);
@@ -495,9 +495,9 @@ test("formatted: block height and vertical centering track the stage scale", asy
     // the responsive build scales #stage; the fixed overlay is drawn outside it
     // in viewport pixels, so its height and vertical centering must scale with
     // the glyph rather than staying a fixed layout-pixel height
-    const measure = async scale => {
+    const measure: (scale: number) => Promise<ComposerCaretScaleRead> = async scale => {
       await page.evaluate(s => {
-        const stage = document.getElementById("stage");
+        const stage = document.getElementById("stage")!;
         stage.style.transformOrigin = "top left";
         stage.style.transform = s === 1 ? "none" : "scale(" + s + ")";
         if (!ComposeFormat.fieldOf(els.m1.ta).view.hasFocus) els.m1.ta.focus();
@@ -506,7 +506,7 @@ test("formatted: block height and vertical centering track the stage scale", asy
       await settle(page, 3);
       // re-place if headless dropped focus so the block had not shown yet
       await page.evaluate(() => {
-        if (!document.getElementById("fatcaret").classList.contains("on")) {
+        if (!document.getElementById("fatcaret")!.classList.contains("on")) {
           els.m1.ta.focus();
           document.dispatchEvent(new Event("selectionchange"));
         }
@@ -516,10 +516,10 @@ test("formatted: block height and vertical centering track the stage scale", asy
         const view = ComposeFormat.fieldOf(els.m1.ta).view;
         const main = view.state.selection.main;
         const a = view.coordsAtPos(main.head, main.assoc || 1);
-        const fc = document.getElementById("fatcaret").getBoundingClientRect();
-        const lift = document.getElementById("fatcaretlift").getBoundingClientRect();
+        const fc = document.getElementById("fatcaret")!.getBoundingClientRect();
+        const lift = document.getElementById("fatcaretlift")!.getBoundingClientRect();
         return {
-          caretOn: document.getElementById("fatcaret").classList.contains("on"),
+          caretOn: document.getElementById("fatcaret")!.classList.contains("on"),
           glyphH: a.bottom - a.top, glyphMid: (a.top + a.bottom) / 2,
           blockH: fc.height, blockTop: fc.top, blockMid: fc.top + fc.height / 2,
           dx: fc.left - a.left,
@@ -529,7 +529,7 @@ test("formatted: block height and vertical centering track the stage scale", asy
       });
     };
 
-    const rows = {};
+    const rows: Record<number, ComposerCaretScaleRead> = {};
     for (const s of [1, 0.8, 0.5]) rows[s] = await measure(s);
 
     const baseRatio = rows[1].blockH / rows[1].glyphH;
@@ -574,9 +574,9 @@ test("plain: the block height tracks the stage scale and stays in the field", as
 
     // the plain textarea caret comes from the mirror path (fieldCaret), which
     // also has to scale its layout-pixel metrics under the stage transform
-    const measure = async scale => {
+    const measure: (scale: number) => Promise<ComposerCaretPlainScaleRead> = async scale => {
       await page.evaluate(s => {
-        const stage = document.getElementById("stage");
+        const stage = document.getElementById("stage")!;
         stage.style.transformOrigin = "top left";
         stage.style.transform = s === 1 ? "none" : "scale(" + s + ")";
         els.m1.ta.focus();
@@ -584,7 +584,7 @@ test("plain: the block height tracks the stage scale and stays in the field", as
       }, scale);
       await settle(page, 3);
       await page.evaluate(() => {
-        if (!document.getElementById("fatcaret").classList.contains("on")) {
+        if (!document.getElementById("fatcaret")!.classList.contains("on")) {
           els.m1.ta.focus();
           document.dispatchEvent(new Event("selectionchange"));
         }
@@ -592,9 +592,9 @@ test("plain: the block height tracks the stage scale and stays in the field", as
       await settle(page, 3);
       return page.evaluate(() => {
         const ta = els.m1.ta;
-        const fc = document.getElementById("fatcaret").getBoundingClientRect();
+        const fc = document.getElementById("fatcaret")!.getBoundingClientRect();
         const box = ta.getBoundingClientRect();
-        return { caretOn: document.getElementById("fatcaret").classList.contains("on"),
+        return { caretOn: document.getElementById("fatcaret")!.classList.contains("on"),
           blockH: fc.height, blockTop: fc.top, blockBottom: fc.bottom,
           fieldTop: box.top, fieldBottom: box.bottom,
           fontPx: parseFloat(getComputedStyle(ta).fontSize) };

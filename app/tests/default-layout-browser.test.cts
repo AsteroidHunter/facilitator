@@ -5,16 +5,16 @@
 // case starts the board's settings empty and plants what an older browser had
 // saved in that browser's own storage, which the one-time copy then hands to
 // the board, exactly as an existing browser's first load of this code does.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -39,11 +39,11 @@ const SAVED_SAME_AS_DEFAULT = {
   "hide.facilitator.magic1":"1", "hide.facilitator.magic2":"1", "hide.facilitator.magic3":"1",
   "hide.facilitator.rail":"1", "hide.facilitator.goalbox":"1",
 };
-let fixtureDir, origin, child, browser, firstProject;
+let fixtureDir: string, origin: string, child: PipedServerChild, browser: import("puppeteer-core").Browser, firstProject: string;
 
 async function freePort(){
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as FreePortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -51,13 +51,13 @@ async function freePort(){
   await new Promise(resolve => server.close(resolve));
   return port;
 }
-async function post(route, body){
+async function post(route: string, body: string){
   const response = await fetch(origin + route, { method:"POST", body });
   const result = await response.json();
   assert.equal(response.status, 200, `${route}: ${JSON.stringify(result)}`);
   return result;
 }
-async function makeProject(name){
+async function makeProject(name: string){
   const dir = path.join(fixtureDir, "projects", name);
   await mkdir(dir, { recursive:true });
   return (await post("/project?name=" + encodeURIComponent(name), dir)).id;
@@ -78,10 +78,10 @@ async function boardSettings(){
   return (await (await fetch(origin + "/settings")).json()).values;
 }
 // every setting this page wrote has been answered by the board
-async function settled(page){
-  await page.waitForFunction(() => !globalThis.boardSettings || !boardSettings.busy);
+async function settled(page: import("puppeteer-core").Page){
+  await page.waitForFunction(() => !globalThis.boardSettings || !(boardSettings as any).busy);
 }
-async function openBoard(storage, viewport){
+async function openBoard(storage?: Record<string, string> | null, viewport?: import("puppeteer-core").Viewport){
   await clearBoardSettings();
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
@@ -91,11 +91,11 @@ async function openBoard(storage, viewport){
   }, storage);
   await page.goto(origin + "/", { waitUntil:"domcontentloaded" });
   await page.waitForFunction(() => document.body.classList.contains("layout-ready") && lastState);
-  await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")).visibility === "visible");
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
   await settled(page);
   return { context, page };
 }
-async function visibleRegions(page){
+async function visibleRegions(page: import("puppeteer-core").Page){
   return page.evaluate(ids => ids.filter(id => {
     const el = document.querySelector(id === "main" ? "main" : "#" + id);
     if (!el) return false;
@@ -105,34 +105,34 @@ async function visibleRegions(page){
       rect.width > 0 && rect.height > 0;
   }), REGIONS);
 }
-async function stageRects(page){
+async function stageRects(page: import("puppeteer-core").Page){
   return page.evaluate(() => {
-    const stage = document.getElementById("stage").getBoundingClientRect();
+    const stage = document.getElementById("stage")!.getBoundingClientRect();
     const scale = stage.width / 1440;
-    const out = { scale };
+    const out: Record<string, any> = { scale };
     for (const id of ["clockbox", "tickets", "main"]){
-      const r = document.querySelector(id === "main" ? "main" : "#" + id).getBoundingClientRect();
+      const r = document.querySelector(id === "main" ? "main" : "#" + id)!.getBoundingClientRect();
       out[id] = { x:(r.x - stage.x) / scale, y:(r.y - stage.y) / scale, w:r.width / scale, h:r.height / scale };
     }
     return out;
   });
 }
-function assertRects(actual, expected, label){
+function assertRects(actual: Record<string, Record<string, number>>, expected: Record<string, Record<string, number>>, label: string){
   for (const id of Object.keys(expected))
     for (const k of ["x", "y", "w", "h"])
       assert.ok(Math.abs(actual[id][k] - expected[id][k]) < 0.1,
         `${label}: ${id}.${k} is ${actual[id][k]}, expected ${expected[id][k]}`);
 }
-async function assertVisible(page, expected){
+async function assertVisible(page: import("puppeteer-core").Page, expected: string[]){
   const actual = await visibleRegions(page);
   const details = await page.evaluate(() => ({
     classes:document.body.className, owner:activeOwner,
     page:localStorage.getItem("activepage." + activeOwner),
-    stage:getComputedStyle(document.getElementById("stage")).visibility,
+    stage:getComputedStyle(document.getElementById("stage")!).visibility,
   }));
   assert.deepEqual(actual, expected, JSON.stringify(details));
 }
-async function selectProject(page, id){
+async function selectProject(page: import("puppeteer-core").Page, id: string){
   await page.waitForSelector(`#tabbar .ptab[data-owner="${id}"]`);
   await page.click(`#tabbar .ptab[data-owner="${id}"]`);
   await page.waitForFunction(owner => activeOwner === owner, {}, id);
@@ -194,7 +194,7 @@ test("fresh and newly opened projects show three regions; a restored region pers
     // Edit mode now shows only the boxes that are on screen: a removed box is
     // not resurrected as a faint ghost, and the in-canvas restore cross was
     // removed along with the ghosts. A reveal is exercised through the same
-    // persisted show key the board writes; see the m797 report for the tradeoff.
+    // persisted show key the board writes.
     await page.evaluate(owner => {
       settingsStore.setItem("show." + owner + ".magic2", "1");
       applySavedLayout();
@@ -204,7 +204,7 @@ test("fresh and newly opened projects show three regions; a restored region pers
     assert.equal((await boardSettings())["show." + firstProject + ".magic2"], "1", "the reveal did not reach the board");
     await page.reload({ waitUntil:"domcontentloaded" });
     await page.waitForFunction(() => document.body.classList.contains("layout-ready") && lastState);
-    await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")).visibility === "visible");
+    await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
     await assertVisible(page, ["clockbox", "tickets", "magic2", "main"]);
     await selectProject(page, "facilitator");
     await assertVisible(page, THREE);
@@ -276,7 +276,7 @@ test("existing browser keeps visible regions while its future project gets the n
     await page.screenshot({ path:path.join(SHOTS, "legacy-new-project.png") });
     await page.reload({ waitUntil:"domcontentloaded" });
     await page.waitForFunction(() => document.body.classList.contains("layout-ready") && lastState);
-    await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")).visibility === "visible");
+    await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
     await assertVisible(page, THREE);
   } finally { await context.close(); }
 });
@@ -289,9 +289,9 @@ test("a browser that already ran the first visibility pass keeps magic box 1 whe
   });
   try {
     await assertVisible(page, ["clockbox", "tickets", "magic1", "main"]);
-    const rect = await page.evaluate(() => {
-      const stage = document.getElementById("stage").getBoundingClientRect();
-      const r = document.getElementById("magic1").getBoundingClientRect();
+    const rect: Record<string, number> = await page.evaluate(() => {
+      const stage = document.getElementById("stage")!.getBoundingClientRect();
+      const r = document.getElementById("magic1")!.getBoundingClientRect();
       const scale = stage.width / 1440;
       return { x:(r.x - stage.x) / scale, y:(r.y - stage.y) / scale, w:r.width / scale, h:r.height / scale };
     });

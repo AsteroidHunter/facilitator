@@ -9,16 +9,16 @@
 //
 // This launches its own headless Chrome. The fixture boards run on free ports and
 // never on 8877 or 8878.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "data", ".venv", "bin", "python3");
@@ -30,11 +30,11 @@ const COPIED = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json
                 "cm-markdown.js", "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js",
                 "card-tokens.css"];
 
-let baseDir, serverSource, browser, seq = 0;
-const running = [];
-const boards = {};
+let baseDir: string, serverSource: string, browser: import("puppeteer-core").Browser, seq = 0;
+const running: PipedServerChild[] = [];
+const boards: Record<string, { origin: string }> = {};
 
-async function startServer(config) {
+async function startServer(config: Record<string, unknown> | null) {
   // a checkout of its own beside the others: code in srv-N/app, its files in srv-N/data
   const dir = path.join(baseDir, "srv-" + (++seq), "app");
   await mkdir(dir, { recursive: true });
@@ -76,11 +76,11 @@ async function startServer(config) {
   return { origin };
 }
 
-async function paperOn(board, route) {
+async function paperOn(board: { origin: string }, route: string) {
   const context = await browser.createBrowserContext();
   try {
-    const page = await context.newPage();
-    const errors = [];
+    const page: PageErrorWatchedPage = await context.newPage();
+    const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.setViewport(MAC);
     await page.setRequestInterception(true);
@@ -94,7 +94,7 @@ async function paperOn(board, route) {
     const got = await page.evaluate(() => ({
       background: getComputedStyle(document.body).backgroundColor,
       inline: document.body.style.getPropertyValue("--paper"),
-      picker: document.getElementById("bgpick").value,
+      picker: document.getElementById<HTMLInputElement>("bgpick")!.value,
       stored: settingsStore.getItem("bgcolor"),
     }));
     assert.deepEqual(errors, [], route + " raised an error");
@@ -104,10 +104,10 @@ async function paperOn(board, route) {
   }
 }
 
-async function served(board) {
+async function served(board: { origin: string }) {
   const response = await fetch(board.origin + "/board-settings.js");
   assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type"), /javascript/);
+  assert.match(response.headers.get("content-type")!, /javascript/);
   return response.text();
 }
 
@@ -118,7 +118,7 @@ before(async () => {
   assert.notEqual(serverSource, source, "fixture server port was not patched");
 
   const example = JSON.parse(await readFile(path.join(ROOT, "run.config.example.json"), "utf8"));
-  const lanes = example.lanes.map((lane, n) => ({ ...lane, dir: path.join(baseDir, "lane-" + n) }));
+  const lanes = example.lanes.map((lane: Record<string, unknown>, n: number) => ({ ...lane, dir: path.join(baseDir, "lane-" + n) }));
   const shipped = { ...example, lanes };
   const noKey = { ...shipped };
   delete noKey.background_default;

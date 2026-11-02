@@ -1,26 +1,26 @@
-const assert = require("node:assert/strict");
-const { before, after, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { before, after, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const BOX = "q";
-let outer, origin, child, browser;
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+let outer: string, origin: string, child: PipedServerChild, browser: import("puppeteer-core").Browser;
+const pause: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 before(async () => {
   outer = await mkdtemp(path.join(tmpdir(), "facilitator-chat-mark-"));
   const app = path.join(outer, "app");
   await mkdir(app);
-  const probe = createServer();
-  await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
+  const probe = createServer() as FreePortProbe;
+  await new Promise<void>(resolve => probe.listen(0, "127.0.0.1", resolve));
   const port = probe.address().port;
   await new Promise(resolve => probe.close(resolve));
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
@@ -69,11 +69,11 @@ after(async () => {
 // each: down (no answer), lose (the board gets it, the answer is lost), refuse
 // (409) or stall (nothing until the try gives up). net.op is "down" while the
 // board's receipt lookup is out of reach
-async function wire(page) {
+async function wire(page: import("puppeteer-core").Page) {
   await page.evaluate(box => {
     chatOff = () => {};
     const real = window.fetch.bind(window);
-    const net = window.__net = { send: [], op: null, sends: [], asked: 0, replies: [] };
+    const net: ChatFailedMarkNet = window.__net = { send: [], op: null, sends: [], asked: 0, replies: [] };
     window.fetch = async (url, options) => {
       const text = String(url).replace(/^(\/(?:send|thread)\?box=)(&|$)/, "$1" + box + "$2");
       if (text.startsWith("/op?")) {
@@ -85,7 +85,7 @@ async function wire(page) {
       const how = net.send.shift() || "pass";
       if (how === "down") throw new TypeError("Failed to fetch");
       if (how === "refuse") return new Response(JSON.stringify({ error: "refused" }), { status: 409 });
-      if (how === "stall") await new Promise((_, no) => options.signal.addEventListener("abort", () => no(options.signal.reason)));
+      if (how === "stall") await new Promise((_, no) => options!.signal!.addEventListener("abort", () => no(options!.signal!.reason)));
       const response = await real(text, options);
       net.replies.push(await response.clone().json().catch(() => null));
       if (how === "lose") throw new TypeError("Failed to fetch");
@@ -94,7 +94,7 @@ async function wire(page) {
   }, BOX);
 }
 async function openThread() {
-  const page = await browser.newPage();
+  const page = await browser.newPage() as ChatFailedMarkPage;
   page.fixtureErrors = [];
   page.on("pageerror", error => page.fixtureErrors.push(error.message));
   await page.setViewport({ width: 1512, height: 982 });
@@ -112,32 +112,32 @@ async function openThread() {
   await mount(page);
   return page;
 }
-async function mount(page, keep) {
+async function mount(page: import("puppeteer-core").Page, keep?: boolean) {
   await page.evaluate(keep => {
     chatBuild();
     if (!keep) { c3Out = []; localStorage.removeItem("c3out"); }
     c3Msgs = []; c3Sig = ""; chatDraw(true);
   }, !!keep);
 }
-async function closePage(page) {
+async function closePage(page: ChatFailedMarkPage) {
   await page.evaluate(() => localStorage.removeItem("c3out")).catch(() => {});
   await page.close();
   assert.deepEqual(page.fixtureErrors, [], "uncaught browser error");
 }
-const send = (page, words, ...how) => page.evaluate((words, how) => {
+const send = (page: import("puppeteer-core").Page, words: string, ...how: string[]) => page.evaluate((words, how) => {
   __net.send.push(...how);
-  document.querySelector("#magic3 textarea").value = words;
+  document.querySelector<HTMLTextAreaElement>("#magic3 textarea")!.value = words;
   return chatSend();
 }, words, how);
-const press = (page, which) => page.click("#magic3 .c3evt.failed " + (which === "arrow" ? ".answretry" : ".answcross"));
-const marked = page => page.evaluate(() => !!document.querySelector("#magic3 .c3evt.failed .answmark"));
-const settled = page => page.waitForFunction(() => !document.querySelector("#magic3 .c3evt.failed") && c3Out.length === 0, { timeout: 8000, polling: 30 });
-const standing = (page, words) => page.waitForFunction(words => c3Msgs.some(m => m.kind === "user" && m.text === words), { timeout: 6000, polling: 30 }, words);
-const field = page => page.evaluate(() => document.querySelector("#magic3 textarea").value);
-const net = page => page.evaluate(() => ({ sends: __net.sends, asked: __net.asked, replies: __net.replies }));
-const opOf = text => new URL("http://x" + text).searchParams.get("op");
-async function copies(words) {
-  const thread = await (await fetch(`${origin}/thread?box=${BOX}&n=60`)).json();
+const press = (page: import("puppeteer-core").Page, which: string) => page.click("#magic3 .c3evt.failed " + (which === "arrow" ? ".answretry" : ".answcross"));
+const marked: (page: import("puppeteer-core").Page) => Promise<boolean> = page => page.evaluate(() => !!document.querySelector("#magic3 .c3evt.failed .answmark"));
+const settled: (page: import("puppeteer-core").Page) => Promise<unknown> = page => page.waitForFunction(() => !document.querySelector("#magic3 .c3evt.failed") && c3Out.length === 0, { timeout: 8000, polling: 30 });
+const standing = (page: import("puppeteer-core").Page, words: string) => page.waitForFunction(words => c3Msgs.some(m => m.kind === "user" && m.text === words), { timeout: 6000, polling: 30 }, words);
+const field: (page: import("puppeteer-core").Page) => Promise<string> = page => page.evaluate(() => document.querySelector<HTMLTextAreaElement>("#magic3 textarea")!.value);
+const net: (page: import("puppeteer-core").Page) => Promise<Pick<ChatFailedMarkNet, "sends" | "asked" | "replies">> = page => page.evaluate(() => ({ sends: __net.sends, asked: __net.asked, replies: __net.replies }));
+const opOf: (text: string) => string | null = text => new URL("http://x" + text).searchParams.get("op");
+async function copies(words: string) {
+  const thread: { messages: { kind: string; text: string }[] } = await (await fetch(`${origin}/thread?box=${BOX}&n=60`)).json();
   return thread.messages.filter(m => m.kind === "user" && m.text === words).length;
 }
 
@@ -148,19 +148,19 @@ test("a failed line wears the red round mark with a small cross and nothing else
     await send(page, words, "down");
     await pause(400);
     const look = await page.evaluate(() => {
-      const row = [...document.querySelectorAll("#magic3 .c3evt.failed .c3row.user")].pop();
-      const arrow = row.querySelector(".answretry"), cross = row.querySelector(".answcross"), mark = row.querySelector(".answmark");
-      const box = node => { const r = node.getBoundingClientRect(); return { w: r.width, h: r.height, left: r.left, right: r.right, mid: r.top + r.height / 2 }; };
+      const row = [...document.querySelectorAll("#magic3 .c3evt.failed .c3row.user")].pop()!;
+      const arrow = row.querySelector(".answretry")!, cross = row.querySelector(".answcross")!, mark = row.querySelector<HTMLElement>(".answmark")!;
+      const box: (node: Element) => { w: number; h: number; left: number; right: number; mid: number } = node => { const r = node.getBoundingClientRect(); return { w: r.width, h: r.height, left: r.left, right: r.right, mid: r.top + r.height / 2 }; };
       const probe = document.createElement("i");
       probe.style.background = "var(--accent)"; document.body.appendChild(probe);
       const accent = getComputedStyle(probe).backgroundColor; probe.remove();
-      const paint = node => { const s = getComputedStyle(node); return [s.backgroundColor, s.color, s.borderColor, s.boxShadow].join(" "); };
+      const paint: (node: Element) => string = node => { const s = getComputedStyle(node); return [s.backgroundColor, s.color, s.borderColor, s.boxShadow].join(" "); };
       return {
         row: box(row), arrow: box(arrow), cross: box(cross), colour: getComputedStyle(arrow).backgroundColor,
         padding: getComputedStyle(row).paddingRight, markText: mark.innerText.trim(), buttons: mark.querySelectorAll("button").length,
         glyph: !!arrow.querySelector("svg polyline") && !!arrow.querySelector("svg path"),
         oldMarks: document.querySelectorAll("#magic3 .c3badge, #magic3 .c3fail").length,
-        text: document.querySelector("#magic3").innerText.replace(/\s+/g, " ").trim(),
+        text: document.querySelector<HTMLElement>("#magic3")!.innerText.replace(/\s+/g, " ").trim(),
         purple: paint(arrow).includes(accent) || paint(cross).includes(accent) || paint(mark).includes(accent),
       };
     });
@@ -266,7 +266,7 @@ test("the cross puts the words after a draft, never over it, and gives picked fi
     await send(page, "Words with a file");
     assert.equal(await marked(page), true);
     assert.equal(await page.evaluate(() => c3Files.length), 0);
-    await page.evaluate(() => { document.querySelector("#magic3 textarea").value = "A draft in progress"; });
+    await page.evaluate(() => { document.querySelector<HTMLTextAreaElement>("#magic3 textarea")!.value = "A draft in progress"; });
     await press(page, "cross"); await settled(page);
     assert.equal(await field(page), "A draft in progress\n\nWords with a file");
     assert.deepEqual(await page.evaluate(() => c3Files.map(f => f.name)), ["back.pdf"]);
@@ -291,7 +291,7 @@ test("after a reload the failed line keeps its id and its refusal, and the arrow
   const page = await openThread();
   try {
     await send(page, "Kept across a reload", "down");
-    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("c3out")));
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("c3out")!));
     assert.equal(stored.length, 1);
     assert.ok(stored[0].op);
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -301,11 +301,11 @@ test("after a reload the failed line keeps its id and its refusal, and the arrow
     await press(page, "arrow");
     await settled(page); await standing(page, "Kept across a reload");
     const seen = await net(page);
-    assert.equal(opOf(seen.sends.at(-1)), stored[0].op);
+    assert.equal(opOf(seen.sends.at(-1)!), stored[0].op);
     assert.equal(await copies("Kept across a reload"), 1);
 
     await send(page, "Refused and kept", "refuse");
-    const refused = await page.evaluate(() => JSON.parse(localStorage.getItem("c3out")));
+    const refused = await page.evaluate(() => JSON.parse(localStorage.getItem("c3out")!));
     assert.equal(refused[0].refused, true);
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => typeof lastState !== "undefined" && lastState !== null);
