@@ -185,7 +185,7 @@ test("as Finder starts it: the terminal on the shown project, two tabs, a switch
       assert.deepEqual(out.listening.sockets, []);
       assert.ok(procs.some(p => st.sessions.some(s => s.pid === p.pid)), "the shells are the app's own children");
       for (const route of ["/terminal.html", "/terminal", "/pty", "/shell"]) {
-        const got = await fetch(info.origin + route, { signal: AbortSignal.timeout(5000) });
+        const got = await fetch(info.origin + route, { headers: h.keyHeaders(info), signal: AbortSignal.timeout(5000) });
         out[`board${route}`] = got.status;
         assert.equal(got.status, 404, route);
       }

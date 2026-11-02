@@ -164,7 +164,7 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
       const made = await h.api(info, "POST", "/create?owner=facilitator", "Magic box card");
       const magic = async (kind?, body?, title?) => {
         const got = await fetch(info.origin + `/magic?box=${encodeURIComponent(made.id)}&kind=${kind}&title=${title}`,
-                                { method: "POST", body, signal: AbortSignal.timeout(30000) });
+                                { method: "POST", body, headers: h.keyHeaders(info), signal: AbortSignal.timeout(30000) });
         return { status: got.status, body: await got.json().catch(() => null) };
       };
       const id = JSON.stringify(made.id);

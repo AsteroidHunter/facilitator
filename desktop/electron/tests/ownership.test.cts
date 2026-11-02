@@ -36,7 +36,7 @@ function processes() {
 const serverPids = info => processes().filter(p => p.args.endsWith(" " + path.join(info.board, "app", "server.py")))
   .map(p => p.pid);
 const pairFree = port => h.listenerPids(port).length === 0 && h.listenerPids(port + 1).length === 0;
-const get = (url, ms = 5000) => fetch(url, { signal: AbortSignal.timeout(ms) });
+const get = (url, ms = 5000, headers = {}) => fetch(url, { headers, signal: AbortSignal.timeout(ms) });
 
 function exited(proc?, timeoutMs?) {
   if (proc.exitCode !== null || proc.signalCode !== null)
@@ -72,7 +72,7 @@ async function settle(info?, launched?) {
 // an agent listening on a lane: its /wait held open until it is let go
 function listen(info?, lane = "facilitator") {
   const stop = new AbortController();
-  const answered = fetch(`${info.origin}/wait?owner=${lane}&timeout=120&agent=ownership`, { signal: stop.signal })
+  const answered = fetch(`${info.origin}/wait?owner=${lane}&timeout=120&agent=ownership`, { headers: h.keyHeaders(info), signal: stop.signal })
     .then(r => r.status, e => e.name);
   return { answered, release: () => stop.abort() };
 }
@@ -148,13 +148,13 @@ test("with the window closed the board, an agent's /wait and the phone port answ
       await hooked.command(info, { do: "close-window" });
       const closed = await h.waitFor(() => hooked.windowFacts(info), f => f.visible === false, 10000);
       await h.sleep(2000);
-      const state = await get(info.origin + "/state");
+      const state = await get(info.origin + "/state", 5000, h.keyHeaders(info));
       const phone = await get(`http://127.0.0.1:${info.port + 1}/auth/check`);
       const phoneBody = await phone.json();
       // an agent's round trip: its /wait is answered by a message sent to its card
       const card = await h.api(info, "POST", "/create?owner=facilitator", "Closed window card");
       const agent = fetch(`${info.origin}/wait?owner=facilitator&timeout=20&agent=ownership`,
-                          { signal: AbortSignal.timeout(30000) }).then(r => r.json());
+                          { headers: h.keyHeaders(info), signal: AbortSignal.timeout(30000) }).then(r => r.json());
       await listening(info);
       const t = Date.now();
       await h.api(info, "POST", "/send?box=" + encodeURIComponent(card.id), "Sent while the window is closed");
@@ -199,7 +199,7 @@ test("a start as macOS makes it at login shows no window, brings the board up, a
       await h.sleep(LOGIN_ACTIVATE_MS + 1000);
       const facts = await hooked.windowFacts(info);
       const login = await hooked.command(info, { do: "login" });
-      const state = await get(info.origin + "/state");
+      const state = await get(info.origin + "/state", 5000, h.keyHeaders(info));
       const loginLines = h.logLines(info).filter(l => l.kind === "login-item");
       out.hidden = { ready: ready.mode, visible: facts.visible, startedHidden: login.startedHidden, item: login.item,
                      state: state.status, loginLines };

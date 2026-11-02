@@ -264,9 +264,22 @@ async function probe(page?, name?, ms = 10000) {
   return within(page.evaluate(probeText(name)), ms, "the " + name + " probe");
 }
 
+// the board's agent key as the header its lock asks for (the fixture's board holds the
+// lock, as a person's does). read from the fixture's data/agent.key at each call, since
+// the board makes the file when it starts. the app's own window needs none of this: it
+// gets in with its cookie
+function keyHeaders(info?): Record<string, string> {
+  try {
+    const key = fs.readFileSync(path.join(info.board, "data", "agent.key"), "utf8").trim();
+    return key ? { Authorization: "Bearer " + key } : {};
+  } catch (e) {
+    return {};
+  }
+}
+
 // the fixture server's own routes, for the test's disposable clients
 async function api(info?, method?, route?, body?, timeoutMs = 30000) {
-  const got = await fetch(info.origin + route, { method, body, signal: AbortSignal.timeout(timeoutMs) });
+  const got = await fetch(info.origin + route, { method, body, headers: keyHeaders(info), signal: AbortSignal.timeout(timeoutMs) });
   const text = await got.text();
   let value = null;
   try { value = text ? JSON.parse(text) : null; } catch (e) { value = text; }
@@ -371,6 +384,6 @@ function focusSeen(app?) {
 
 module.exports = { DEV, BACKGROUND, FULL_SCREEN_SKIP, TEST_APP, DEV_APP, EVIDENCE, executable, bundle, launchApp, waitFor, boardPage, statusPage, statusView, logLines,
                    waitForLog, usable, capture, stopStrays, closeApp, evidenceDir, copyEvidence, ownerProfileWatch,
-                   listenerPids, alive, sleep, within, orNull, holdPort, probeText, probe, api, openLog, watchProblems,
+                   listenerPids, alive, sleep, within, orNull, holdPort, probeText, probe, keyHeaders, api, openLog, watchProblems,
                    secondLaunch, reopenWindow, windowFacts, sessionState, setFullScreen, background, focusSeen } satisfies Api;
-export type Api = { DEV: typeof DEV; BACKGROUND: typeof BACKGROUND; FULL_SCREEN_SKIP: typeof FULL_SCREEN_SKIP; TEST_APP: typeof TEST_APP; DEV_APP: typeof DEV_APP; EVIDENCE: typeof EVIDENCE; executable: typeof executable; bundle: typeof bundle; launchApp: typeof launchApp; waitFor: typeof waitFor; boardPage: typeof boardPage; statusPage: typeof statusPage; statusView: typeof statusView; logLines: typeof logLines; waitForLog: typeof waitForLog; usable: typeof usable; capture: typeof capture; stopStrays: typeof stopStrays; closeApp: typeof closeApp; evidenceDir: typeof evidenceDir; copyEvidence: typeof copyEvidence; ownerProfileWatch: typeof ownerProfileWatch; listenerPids: typeof listenerPids; alive: typeof alive; sleep: typeof sleep; within: typeof within; orNull: typeof orNull; holdPort: typeof holdPort; probeText: typeof probeText; probe: typeof probe; api: typeof api; openLog: typeof openLog; watchProblems: typeof watchProblems; secondLaunch: typeof secondLaunch; reopenWindow: typeof reopenWindow; windowFacts: typeof windowFacts; sessionState: typeof sessionState; setFullScreen: typeof setFullScreen; background: typeof background; focusSeen: typeof focusSeen };
+export type Api = { keyHeaders: typeof keyHeaders; DEV: typeof DEV; BACKGROUND: typeof BACKGROUND; FULL_SCREEN_SKIP: typeof FULL_SCREEN_SKIP; TEST_APP: typeof TEST_APP; DEV_APP: typeof DEV_APP; EVIDENCE: typeof EVIDENCE; executable: typeof executable; bundle: typeof bundle; launchApp: typeof launchApp; waitFor: typeof waitFor; boardPage: typeof boardPage; statusPage: typeof statusPage; statusView: typeof statusView; logLines: typeof logLines; waitForLog: typeof waitForLog; usable: typeof usable; capture: typeof capture; stopStrays: typeof stopStrays; closeApp: typeof closeApp; evidenceDir: typeof evidenceDir; copyEvidence: typeof copyEvidence; ownerProfileWatch: typeof ownerProfileWatch; listenerPids: typeof listenerPids; alive: typeof alive; sleep: typeof sleep; within: typeof within; orNull: typeof orNull; holdPort: typeof holdPort; probeText: typeof probeText; probe: typeof probe; api: typeof api; openLog: typeof openLog; watchProblems: typeof watchProblems; secondLaunch: typeof secondLaunch; reopenWindow: typeof reopenWindow; windowFacts: typeof windowFacts; sessionState: typeof sessionState; setFullScreen: typeof setFullScreen; background: typeof background; focusSeen: typeof focusSeen };

@@ -317,7 +317,7 @@ without starting a guard.
 
 ## Fixtures
 
-    <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py [--port N] [--app-source] [--lock]
+    <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py [--port N] [--app-source] [--no-lock]
     <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py --judging
     <worktree>/data/.venv/bin/python3 desktop/shared/fixtures/make_fixture.py --remove <fixture folder>
 
@@ -360,9 +360,10 @@ board). Inside it:
   `PATH`: `open` writes each call's arguments to `opened.jsonl` and fails, saying what
   `open-fails` holds, when that file is there; `osascript` writes its arguments to
   `send-argv.jsonl` and the tab it is sent to `sent.jsonl`, and answers what
-  `send-answer` holds, or `SENT`). `--lock` adds `FACILITATOR_TEST_LOCK=1` to
-  `env.json`, so the fixture's board asks for the agent key (`data/agent.key`) as a
-  bearer key; the fixture's helpers carry it;
+  `send-answer` holds, or `SENT`). `env.json` holds `FACILITATOR_TEST_LOCK=1`
+  (`--no-lock` leaves it out), so the fixture's board asks for the agent key
+  (`data/agent.key`) as a bearer key, or the window's cookie, as a person's board does;
+  the fixture's helpers carry the key;
 - `fakebin/tailscale` (the fake of `app/tests/resp-harness.cts`, which also writes one
   line per call to `tailscale-calls.txt`), `home/` (a fake home;
   `home/projects/picked` is the folder the tour picks in the board's own folder

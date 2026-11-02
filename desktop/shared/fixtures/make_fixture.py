@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a throwaway fixture board for one app run, the judging board, or remove one.
 
-    make_fixture.py [--port N] [--judging] [--app-source] [--lock]
+    make_fixture.py [--port N] [--judging] [--app-source] [--no-lock]
                                                  build one and print one JSON line:
                                                  {"fixture", "board", "profile", "env_file", "port"}
     make_fixture.py --remove <fixture folder>    delete one
@@ -332,10 +332,10 @@ def stand_in_window(board, window):
     server.write_text(text)
 
 
-def build(port=None, app_source=False, lock=False):
-    """Make one fixture and return its description (the printed JSON). With lock,
-    its env.json asks the board for the agent key or a window cookie
-    (FACILITATOR_TEST_LOCK=1); without it a fixture's board lets any caller in."""
+def build(port=None, app_source=False, lock=True):
+    """Make one fixture and return its description (the printed JSON). Its env.json
+    has the board ask for the agent key or a window cookie (FACILITATOR_TEST_LOCK=1),
+    as a person's board does; with lock=False a fixture's board lets any caller in."""
     venv = WORKTREE / "data" / ".venv"
     if not os.access(venv / "bin" / "python3", os.X_OK):
         raise FixtureError("the worktree has no data/.venv/bin/python3 to link into the fixture")
@@ -354,7 +354,7 @@ def build(port=None, app_source=False, lock=False):
         raise
 
 
-def _fill(root, port, venv, lock=False):
+def _fill(root, port, venv, lock=True):
     board = root / "board"
     board.mkdir()
     for name in product_files():
@@ -704,18 +704,18 @@ def main(argv=None):
     parser.add_argument("--port", type=int)
     parser.add_argument("--judging", action="store_true")
     parser.add_argument("--app-source", action="store_true")
-    parser.add_argument("--lock", action="store_true")
+    parser.add_argument("--no-lock", action="store_true")
     parser.add_argument("--remove", metavar="FOLDER")
     args = parser.parse_args(argv)
     try:
         if args.remove:
             out = remove(args.remove)
         elif args.judging:
-            if args.port or args.app_source or args.lock:
-                raise FixtureError("--judging takes none of --port, --app-source and --lock")
+            if args.port or args.app_source or args.no_lock:
+                raise FixtureError("--judging takes none of --port, --app-source and --no-lock")
             out = build_judging()
         else:
-            out = build(args.port, args.app_source, args.lock)
+            out = build(args.port, args.app_source, not args.no_lock)
     except (FixtureError, OSError, subprocess.CalledProcessError, urllib.error.URLError) as error:
         print(json.dumps({"error": str(error)}))
         return 1

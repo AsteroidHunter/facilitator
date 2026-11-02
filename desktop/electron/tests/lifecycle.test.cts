@@ -192,7 +192,7 @@ test("L5: SIGKILL to the app leaves the board running; the next launch adopts it
       // the guard reads the end of its input as the app gone, and goes alone
       await h.waitFor(() => guardPids(info), pids => pids.length === 0, 15000);
       await h.sleep(2000);
-      const state = await fetch(info.origin + "/state", { signal: AbortSignal.timeout(5000) });
+      const state = await fetch(info.origin + "/state", { headers: h.keyHeaders(info), signal: AbortSignal.timeout(5000) });
       const phone = await fetch(`http://127.0.0.1:${info.port + 1}/auth/check`, { signal: AbortSignal.timeout(5000) });
       out.killed = { server, listener: h.listenerPids(info.port), bridge: h.listenerPids(info.port + 1),
                      state: state.status, phone: phone.status, record: record(info),

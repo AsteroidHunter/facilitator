@@ -32,7 +32,7 @@ async function timeState(info?) {
   const samples: any[] = [];
   for (let i = 0; i < STATE_REQUESTS; i++) {
     const t = performance.now();
-    const got = await fetch(info.origin + "/state", { signal: AbortSignal.timeout(10000) });
+    const got = await fetch(info.origin + "/state", { headers: h.keyHeaders(info), signal: AbortSignal.timeout(10000) });
     await got.arrayBuffer();
     samples.push(performance.now() - t);
   }
@@ -58,7 +58,7 @@ async function timeWait(info?, box?, label?) {
   const samples: any[] = [];
   for (let i = 0; i < WAIT_ROUNDS; i++) {
     const waiting = fetch(info.origin + "/wait?owner=facilitator&timeout=20&agent=l13",
-                          { signal: AbortSignal.timeout(30000) }).then(r => r.json());
+                          { headers: h.keyHeaders(info), signal: AbortSignal.timeout(30000) }).then(r => r.json());
     await h.sleep(300);
     const t = performance.now();
     await h.api(info, "POST", "/send?box=" + encodeURIComponent(box), `${label} round ${i + 1}`);

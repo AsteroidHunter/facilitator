@@ -137,7 +137,7 @@ test("a pinch zooms a picture in the expanded magic box and an open picture, nev
     // a picture in a card's magic box, the box expanded over the dimmed board
     const boxed = await h.api(info, "POST", "/create?owner=facilitator", "Magic box picture card");
     const put = await fetch(info.origin + `/magic?box=${encodeURIComponent(boxed.id)}&kind=image&title=picture`,
-                            { method: "POST", body: boardCards.picture(320, 200), signal: AbortSignal.timeout(30000) });
+                            { method: "POST", body: boardCards.picture(320, 200), headers: h.keyHeaders(info), signal: AbortSignal.timeout(30000) });
     assert.equal(put.status, 200);
     await h.waitFor(() => board.evaluate(id => typeof els !== "undefined" && !!els[id], boxed.id), ok => ok, 15000);
     await board.evaluate(id => select(id), boxed.id);

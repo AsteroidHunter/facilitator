@@ -555,7 +555,7 @@ test("an expanded box's widget gets Control+Shift+Right, and the selected card d
       "addEventListener('keydown',e=>parent.postMessage({widgetHeard:{key:e.key,ctrl:e.ctrlKey,shift:e.shiftKey}},'*'));" +
       "document.body.focus();</script></body>";
     const put = await fetch(info.origin + `/magic?box=${encodeURIComponent(first.id)}&kind=html&title=flipper&widget=flipper`,
-                            { method: "POST", body: page, signal: AbortSignal.timeout(30000) });
+                            { method: "POST", body: page, headers: h.keyHeaders(info), signal: AbortSignal.timeout(30000) });
     assert.equal(put.status, 200, "the widget was refused");
     await boardCards.pick(board, first.id);
     await h.waitFor(() => pageValue(board, () => MB.el.classList.contains("on") && !!MB.view.body.querySelector("iframe")),

@@ -90,7 +90,7 @@ function watchBoard() {
     while (on) {
       const t = Date.now();
       for (const url of [info.origin + "/state", `http://127.0.0.1:${info.port + 1}/auth/check`]) {
-        const ok = await fetch(url, { signal: AbortSignal.timeout(3000) }).then(r => r.status === 200, () => false);
+        const ok = await fetch(url, { headers: url.endsWith("/state") ? h.keyHeaders(info) : {}, signal: AbortSignal.timeout(3000) }).then(r => r.status === 200, () => false);
         if (!ok) misses.push({ t, url: url.endsWith("/state") ? "state" : "auth" });
       }
       asks += 1;
@@ -144,7 +144,7 @@ test("facilitator restart brings in a change to the app; the board answers all t
     const since = h.logLines(info).length;
     // an agent listening through it all, answered only when the board restarts
     let listenEnded = null;
-    const agent = fetch(`${info.origin}/wait?owner=facilitator&timeout=120&agent=swap`)
+    const agent = fetch(`${info.origin}/wait?owner=facilitator&timeout=120&agent=swap`, { headers: h.keyHeaders(info) })
       .then(r => r.status, e => e.name).finally(() => { listenEnded = Date.now(); });
     await h.waitFor(() => h.api(info, "GET", "/state"), s => !!s.listening.facilitator, 15000);
     mark("restart");
@@ -209,7 +209,7 @@ test("facilitator app restart: the board keeps its pid, a held /wait is answered
     const out: any = (found.appRestart = {});
     const card = await h.api(info, "POST", "/create?owner=facilitator", "Swap card");
     const before = { app: appPid(), board: boardPid() };
-    const agent = fetch(`${info.origin}/wait?owner=facilitator&timeout=120&agent=swap`).then(r => r.json());
+    const agent = fetch(`${info.origin}/wait?owner=facilitator&timeout=120&agent=swap`, { headers: h.keyHeaders(info) }).then(r => r.json());
     await h.waitFor(() => h.api(info, "GET", "/state"), s => !!s.listening.facilitator, 15000);
     const since = h.logLines(info).length;
     mark("app-restart");
@@ -252,7 +252,7 @@ test("a new copy that fails to open leaves the board running, and the command sa
     const watch = watchBoard();
     const done = await cli(info, "app-restart", hidden).done;
     await watch.stop();
-    const state = await fetch(info.origin + "/state", { signal: AbortSignal.timeout(5000) });
+    const state = await fetch(info.origin + "/state", { headers: h.keyHeaders(info), signal: AbortSignal.timeout(5000) });
     Object.assign(out, { before, after: { app: appPid(), board: boardPid() }, cli: done.value, said: done.said,
                          misses: watch.misses, state: state.status, record: record(info) });
     assert.equal(typeof done.value.exit, "string", JSON.stringify(done.value));
