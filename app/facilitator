@@ -1032,8 +1032,15 @@ def app_board_port(wait):
             port = int(load_config()["port"])
         except (SystemExit, Exception):
             port = None
-        if port is not None and this_board(board_state(port)):
-            return port
+        if port is not None:
+            answer = state(port)
+            if this_board(board_shape(answer)):
+                return port
+            # up, and turning this folder's key away: waiting will not change that,
+            # and "did not bring the board up" would be untrue. said as run's own
+            # path says it (place_board)
+            if answer is REFUSED and server_process(port)[0] is not None:
+                sys.exit(refused_line(port))
         if time.monotonic() >= deadline:
             return None
         time.sleep(0.25)

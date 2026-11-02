@@ -1366,6 +1366,24 @@ class BoardGuardCases(Case):
             self.assertEqual(got.status, 200)
         self.assertTrue(fixtures.stop_server(server, info["port"]))
 
+    def test_g45_key_turned_away(self):
+        # this folder's own server, up, that turns the agent key away (data/agent.key
+        # removed after it started): refused at once as key-refused, in the CLI's own
+        # refused_line, not as "did not answer within N seconds"
+        info = self.fixture(lock=True)
+        pid = self.cli_launch(info)
+        (Path(info["board"]) / "data" / "agent.key").unlink()
+        run = self.guard(info)
+        started = time.monotonic()
+        _, refused = run.wait_event("refused", START_WAIT, reason="key-refused")
+        self.assertLess(time.monotonic() - started, START_WAIT / 2)
+        self.assertRegex(refused["text"], rf"^the board on port {info['port']} is running but turned away this "
+                                          r"folder's key \(.*agent\.key\), which was removed or changed while it ran; "
+                                          "facilitator restart gives it a new one$")
+        self.assertNotIn("within", refused["text"])
+        self.assertNotIn("starting", run.names())
+        self.assertTrue(pid_alive(pid))
+
     def test_g44_pass_for_the_app_window(self):
         # the app's way through the board's lock: `pass` has the board's command make a
         # window cookie's value, its hash added to data/window-keys.json, and the guard

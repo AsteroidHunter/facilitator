@@ -85,6 +85,11 @@ BODY = json.dumps({"boxes": [], "queued": 0, "listening": {}, "busy": {}, "liste
                    "pwd": checkout}).encode()
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
+        if os.environ.get("STANDIN_REFUSE"):   # a board that turns this folder's key away
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(BODY)))
@@ -309,6 +314,21 @@ test("run ends at once when macOS will not open the app, and names no address", 
   assert.doesNotMatch(got.out, /see its window|http:\/\/127/);
 });
 
+test("run says the key was turned away, at once, when the app's board refuses it", { skip: !DARWIN }, async () => {
+  await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+  const board = spawnTracked(["python3", path.join(clone, "app", "server.py")],
+                             { STANDIN_PORT: String(port), STANDIN_REFUSE: "1" });
+  const started = Date.now();
+  const got = await py(command("cli.APP_WAIT = 30.0\n    cli.cmd_run(['run'])"));
+  const said = lastJson(got.out);
+  assert.equal(typeof said.exit, "string", got.out + got.err);
+  assert.match(said.exit, new RegExp(`^the board on port ${port} is running but turned away this folder's key `
+                                     + `\\(.*agent\\.key\\), which was removed or changed while it ran; facilitator restart gives it a new one$`));
+  assert.ok(Date.now() - started < 15000, "run waited for the app's board");
+  assert.doesNotMatch(said.exit, /did not bring the board up|within/);
+  assert.ok(alive(board.pid!));
+});
+
 test("run says what cmd_run says when the app moved the board to another pair", { skip: !DARWIN }, async () => {
   await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
   const moved = await freePair();
@@ -337,7 +357,7 @@ test("restart signals the app's guard, reports the new server, and never asks Ch
   assert.equal(said.exit, 0, got.out + got.err);
   assert.match(got.out, /Board restarted\./);
   assert.doesNotMatch(got.out, /Reload the board/);   // the app's window loads the board again itself
-  assert.equal(got.out.split("\n").filter(l => /^Board restarted\./.test(l)).length, 1);
+  assert.equal(got.out.split("\n").filter((l: string) => /^Board restarted\./.test(l)).length, 1);
   assert.deepEqual(said.opened, []);
   assert.deepEqual(await marks(running.marker), ["usr1"]);
   const after = (await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])).stdout.trim();

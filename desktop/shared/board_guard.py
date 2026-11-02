@@ -487,6 +487,16 @@ class Guard:
         except Exception:
             return False
 
+    def key_turned_away(self):
+        """Whether the port answered /state with a 401 to this folder's agent key (the
+        CLI's REFUSED): a board that is up, so waiting longer will not bring it
+        up. False for a command too old to tell, and for any trouble reading."""
+        refused = getattr(self.cli, "REFUSED", None)
+        try:
+            return refused is not None and self.cli.state(self.port) is refused
+        except Exception:
+            return False
+
     def board_elsewhere(self):
         """The port this board answers on when it is not this guard's (the CLI's own
         board_elsewhere: the pair data/server.lock names, answering as this folder),
@@ -533,6 +543,8 @@ class Guard:
             if ours is not None:
                 if board:
                     return "attach", {"pid": pid, "verified": True, "bridge": bridge == {pid}, "owner": ours}
+                if self.key_turned_away():
+                    return "refuse", "key-refused"      # this board's server, up, and not letting us in
                 return "wait", "start-timeout"          # this board's server, still loading
             if not readable:
                 if board:
@@ -705,8 +717,14 @@ class Guard:
         self.state = "refused"
         self.watching = watch
         self.next_attach_poll = now + ATTACH_POLL
+        if text is None and reason == "key-refused":
+            # the CLI's own line for it (refused_line), as run and restart say it
+            try:
+                text = self.cli.refused_line(self.port)
+            except Exception:
+                text = None
         if text is None:
-            text = TEXTS[reason].format(port=self.port, bridge=self.port + 1, wait=START_WAIT,
+            text = TEXTS.get(reason, TEXTS["start-timeout"]).format(port=self.port, bridge=self.port + 1, wait=START_WAIT,
                                         limit=AUTO_START_LIMIT + 1, window=AUTO_START_WINDOW / 60,
                                         detail="", status="unknown")
         again_in = None

@@ -11,7 +11,7 @@ S17, the isolation rules, and the Testing Strategy).
 | --- | --- |
 | `board_guard.py` | the board guard: the small program each app starts, which finds, starts, joins, watches and stops the board's server |
 | `fixtures/make_fixture.py` | builds a throwaway fixture board for a test run, or the judging board, and removes it |
-| `tests/test_board_guard.py` | the guard's cases G1 to G41, G2b and G8b |
+| `tests/test_board_guard.py` | the guard's cases G1 to G45, G2b and G8b |
 | `probes/*.js` | the page probes and the scripted session |
 | `measure/*.py` | the measurement scripts for J2, J3, J4, J6, J9 and J11, their shared helpers, and the runner of step 7.2 |
 | `icon/make_icns.py` | builds the app icon from the board's mark into `build/facilitator.icns` |
@@ -153,7 +153,9 @@ there), `start-timeout`, `keeps-exiting`, `board-stopped` ("The board was stoppe
 `board-elsewhere` ("This board is already running on port N, not on port P, where
 this app looks for it. Run facilitator stop, then try again.") and
 `restart-unreadable` ("The board could not be restarted: this app cannot tell that
-the program on port N is this board."). Each `text` is a plain sentence for the error
+the program on port N is this board.") and `key-refused` (this folder's own server is
+up and turns the agent key away; the text is the command's `refused_line`, as run and
+restart say it, and the refusal is at once, not after the start wait). Each `text` is a plain sentence for the error
 page; none is ever logged. After `server-exited` the guard tries again by itself
 (a look with `why: again`, which never moves the board) AGAIN_FIRST later, and twice
 as long after each of its own tries that fails, up to AGAIN_MAX; Try again and a
