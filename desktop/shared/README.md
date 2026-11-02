@@ -66,7 +66,7 @@ board's config (no `FACILITATOR_APP_PORT`) and `--bundle` when it is packaged; w
 `--own-board` the guard behaves as it always has (the Tauri app's copy).
 
 It sets `sys.dont_write_bytecode`, then loads the board's own command,
-`app/facilitator`, as a module (as `app/tests/cli-launch.test.cjs` does) and uses its
+`app/facilitator`, as a module (as `app/tests/cli-launch.test.cts` does) and uses its
 `HERE`, `CLONE`, `DATA`, `CONFIG`, `LOG_DIR`, `server_python`, `listener_pids`,
 `process_identity`, `server_identity`, `board_state`, `port_binds`, `STOP_WAIT`,
 `START_WAIT` and `POLL_EVERY`, so the app and `facilitator restart` always agree
@@ -338,7 +338,7 @@ board). Inside it:
   fingerprints, as they are on disk, the shared `build/` folder, and links to the
   worktree's `node_modules` and Electron download), so a run can build the app from
   the fixture's checkout as `facilitator restart` does;
-- `fakebin/tailscale` (the fake of `app/tests/resp-harness.cjs`, which also writes one
+- `fakebin/tailscale` (the fake of `app/tests/resp-harness.cts`, which also writes one
   line per call to `tailscale-calls.txt`), `home/` (a fake home;
   `home/projects/picked` is the folder the tour picks in the board's own folder
   picker), `logs/`, `lanes/`, `tokens/`
@@ -428,7 +428,7 @@ global, `window.__facilitatorProbes`, install once, and return their readings on
 every call.
 
 - `usable.js`: exactly `true` or `false`: `layout-ready` on the body, `lastState`
-  set (`app/tests/resp-harness.cjs` waits for both), and the stage visible, or the home
+  set (`app/tests/resp-harness.cts` waits for both), and the stage visible, or the home
   page or a blank page open, which hide the stage. A page name that does not exist
   yet reads as false, because the apps run it from the commit.
 - `fit-probe.js`: `innerWidth`, `innerHeight`, `devicePixelRatio`, `stageScale`,

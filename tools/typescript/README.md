@@ -35,24 +35,27 @@ The versions are pinned in `package.json` and its lockfile:
 
 `app/tests/typescript-output.test.cts` runs the build's check with the board's own
 tests, so a source changed without its output, or an output changed without its
-source, fails there.
+source, fails there. The type checker never sees inside a string, so
+`desktop/electron/tests/unit/page-code.test.cts` checks that the page code the app
+holds as text (its refit and lane scripts, and the shared probes) parses.
 
 ## The commands
 
 | Command | What it does |
 | --- | --- |
 | `node tools/typescript/build.mts` | writes every output from its source, as `manifest.json` lists them |
-| `node tools/typescript/build.mts --check` | writes nothing; fails on every output that is not its source erased and every page whose inline scripts differ in number from the manifest; lists what is not yet converted |
+| `node tools/typescript/build.mts --check` | writes nothing; fails on every output that is not its source erased, every page whose inline scripts differ in number from the manifest, and every tracked JavaScript file or inline script with no source, but those the manifest lists as pending (below) |
 | `node tools/typescript/build.mts --compare <source> <commit>:<path>[#<n>]` | the source erased, against a file (or the n-th inline script of a page) as git holds it |
 | `node tools/typescript/build.mts --same-program <source> <commit>:<path>[#<n>]` | for the rare step that had to add parentheses: the source erased and that file are the same program once parentheses are unwrapped, and the lines that differ |
-| `node tools/typescript/check.mts` | the gate: the tools' tests, `build.mts --check`, `tsc -b tsconfig.json` with TypeScript 7, and ESLint, one JSON line each, then `{"ok": true}` |
+| `node tools/typescript/check.mts` | the gate: the tools' tests, `build.mts --check`, `tsc -b tsconfig.json` with TypeScript 7, and ESLint, where each explicit `any` in product code must be one `any-allowlist.json` names (below); one JSON line each, then `{"ok": true}` |
 | `node tools/typescript/check.mts --report` | a type-aware lint report about promises, for information; it never fails |
 | `node tools/typescript/port.mts --base <commit> --theirs <commit>` | carries the other side's changes to outputs and page scripts into their sources (below) |
 
 ## Where things are
 
 `manifest.json` lists every source with its output, every page with its inline
-script sources in order, and the vendored files, which are never converted.
+script sources in order, the vendored files, which are never converted, and the files
+still pending (below).
 
 | Source | Output |
 | --- | --- |
@@ -62,7 +65,11 @@ script sources in order, and the vendored files, which are never converted.
 | `desktop/electron/ts/**/*.ts` | `desktop/electron/src/**/*.js` |
 | `desktop/electron/ts/scripts/*.mts`, `ts/measure/hook.mts` | `desktop/electron/scripts/*.mjs`, `measure/hook.mjs` |
 | `desktop/shared/ts/terminal/*.ts`, `ts/probes/*.ts` | `desktop/shared/terminal/*.js`, `probes/*.js` |
+| `app/ts/tools/probe3.ts` | `app/probe3.js`, a manual tool that is never run here (it starts Chrome) |
+| `app/ts/parked/*.ts` | `app/parked/*.js`, and `right-toolbar-1.ts` the inline script of `app/parked/right-toolbar.html` |
+| `.github/ts/workflows/*.cts` | `.github/workflows/*.cjs` |
 | `*/types/*.d.ts` | (types only, no output) |
+| `app/tests/*.cts`, `*.mts`; `desktop/electron/tests/unit/*.cts` | (none: Node runs them as they are) |
 
 A page's inline script source holds exactly the text between the script's `>` and
 `</script>`: a block script starts with an empty line, so line N of the source is the
@@ -72,6 +79,23 @@ Each part of the code has its own project (`tsconfig.*.json`), and the solution
 `tsconfig.json` at the repository's top references them all. Electron's own types
 and its `@types/node` come from `desktop/electron/node_modules`; nothing is added to
 the app's `package.json`.
+
+## Every JavaScript file has a source
+
+`build.mts --check` fails on a tracked `.js`, `.mjs` or `.cjs` file, or a page's inline
+script, that is neither an output in `manifest.json` nor one of its vendored files. A
+new file gets a source and a manifest entry, and so does one that arrives with a merge
+(Porting, below). The manifest's `pending` list names the files whose conversion waits
+on a step that cannot run yet, with why: today the app's driver tests and their
+helpers. A pending file that is converted or removed must come off the list, or the
+check fails.
+
+## Explicit any
+
+Tests may type their fakes and sandboxes with `any`. In product code each explicit
+`any` must be one `any-allowlist.json` names: its file, a piece of its line, and why.
+The gate fails on an `any` the list does not name, on an entry nothing matches any
+more and on an entry with no reason (`allow-any.mts`).
 
 ## The conventions that make deleting the types give back the JavaScript
 
@@ -122,9 +146,10 @@ Each project sits at one of four levels, set in its `tsconfig`:
 | L2 | `strictNullChecks` |
 | L3 | `strict: true` with `useUnknownInCatchVariables: false`, and `noImplicitOverride` |
 
-Beside a project below L3 sits its `.next.json`, with the next level's flags; its
-errors are what the next step fixes. A project that includes another's files sits at
-that project's level or below.
+Every project is at L3. A new project starts at L0 with its `.next.json` beside it,
+holding the next level's flags, whose errors are what the next step fixes; it rises
+one level at a time, and the file goes at L3. A project that includes another's files
+sits at that project's level or below.
 
 ## Porting a change made to the JavaScript elsewhere
 

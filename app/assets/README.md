@@ -81,7 +81,7 @@ Check what the board actually serves with GET requests only, and compare the byt
 
 ## Tests
 
-From `app/`, run each file with `node --test tests/<name>.test.cjs`:
+From `app/`, run each file with `node --test tests/<name>.test.cts`:
 
 - `phone-inline-squid` pins the source's bounds (alpha above 2) and the phone button.
 - `phone-files-gzip`, `phone-worker-page-code`, `onboarding`.
