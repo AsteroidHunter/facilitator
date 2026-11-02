@@ -1360,3 +1360,72 @@ test("a uninstall with no app and nothing of it left says nothing about the app'
   assert.equal(existsNow(path.join(again, "..", "desktop", "electron", "out")), false, "the link stayed");
   assert.equal(existsNow(path.join(outside, "keep.txt")), true, "the build folder's target was followed");
 });
+
+// the app's settings folder is shared by every checkout's app, so what decides whether it goes
+// with deleted data is whether an app is still in ~/Applications at the end, not this checkout's
+// record: an app of a checkout with no record here keeps it, and an app that uninstall itself
+// removes does not
+async function homeApp(dir: string, { record, checkout }: { record: boolean; checkout: string }) {
+  const bundle = path.join(dir, "home", "Applications", "Facilitator.app");
+  await mkdir(path.join(bundle, "Contents", "MacOS"), { recursive: true });
+  await mkdir(path.join(bundle, "Contents", "Resources"), { recursive: true });
+  await writeFile(path.join(bundle, "Contents", "Resources", "facilitator-app.json"), JSON.stringify({ checkout }));
+  if (record) {
+    await mkdir(data(dir), { recursive: true });
+    await writeFile(path.join(data(dir), "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+  }
+  return bundle;
+}
+
+test("--delete-data with no record here keeps the app's settings while an app is in Applications", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  const bundle = await homeApp(dir, { record: false, checkout: path.join(dir, "..", "..", "another") });
+  const left = await appLeftovers(dir);
+  assert.equal(existsNow(path.join(data(dir), "desktop-app.json")), false, "the test needs no record");
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + answering("y\n") + "\n"
+    + snapshot("cli.cmd_uninstall(['uninstall', '--delete-data'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.ok(keptNone(res.files), JSON.stringify(res.files));
+  assert.equal(existsNow(path.join(left.profile, "app-settings.json")), true, "another checkout's app lost its settings");
+  assert.equal(existsNow(bundle), true, "an app with no record here was removed");
+  assert.doesNotMatch(res.out, /Application Support/, res.out);
+  for (const file of left.built) assert.equal(existsNow(file), false, `${file} stayed`);
+});
+
+test("--delete-data with no record here and no app in Applications takes the app's settings", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  // Applications is there and holds other apps, but not Facilitator
+  await mkdir(path.join(dir, "home", "Applications", "Other.app", "Contents", "MacOS"), { recursive: true });
+  const left = await appLeftovers(dir);
+  assert.equal(existsNow(path.join(data(dir), "desktop-app.json")), false, "the test needs no record");
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + answering("y\n") + "\n"
+    + snapshot("cli.cmd_uninstall(['uninstall', '--delete-data'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.ok(keptNone(res.files), JSON.stringify(res.files));
+  assert.equal(existsNow(left.profile), false, "the app's settings stayed with no app left");
+  assert.match(res.out, /Removed .*Library\/Application Support\/Facilitator\./, res.out);
+  assert.equal(existsNow(path.join(dir, "home", "Applications", "Other.app")), true, "another app was touched");
+});
+
+test("--delete-data takes the app's settings when uninstall removes this checkout's app from Applications", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  const bundle = await homeApp(dir, { record: true, checkout: path.dirname(dir) });
+  const left = await appLeftovers(dir);
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + answering("y\n") + "\n"
+    + snapshot("cli.cmd_uninstall(['uninstall', '--delete-data'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.ok(keptNone(res.files), JSON.stringify(res.files));
+  assert.equal(existsNow(bundle), false, "this checkout's app stayed");
+  assert.equal(existsNow(left.profile), false, "the app's settings stayed after its app was removed");
+  assert.match(res.out, /Removed the Facilitator app at .*Applications\/Facilitator\.app\./, res.out);
+  assert.match(res.out, /Removed .*Library\/Application Support\/Facilitator\./, res.out);
+});

@@ -3815,16 +3815,16 @@ def remove_desktop_app(app, keep_data=True, delete_profile=False):
     step takes it with the rest, and a data/ that is a link is left whole), and
     the app itself when it was built for this checkout and nothing runs from it;
     otherwise where it is is said. delete_profile, which is for deleted board
-    data, takes the app's stored settings too, unless an app is left in place
-    that may still use them. macOS keeps its own Login Items list, which only
-    the person changes."""
+    data, takes the app's stored settings too, unless an app is left in place,
+    this checkout's record or not, that may still use them. macOS keeps its own
+    Login Items list, which only the person changes."""
     bundle = app["bundle"]
     if keep_data and (DESKTOP_APP.exists() or DESKTOP_APP.is_symlink()):
         DESKTOP_APP.unlink()
         ok("Removed the Facilitator app's record.")
     if not bundle or not os.path.isdir(bundle):
         if delete_profile:
-            remove_app_profile()
+            remove_app_profile(bundle)
         return
     checkout = bundle_checkout(bundle)
     built_here = bool(checkout) and os.path.realpath(checkout) == os.path.realpath(CLONE)
@@ -3834,7 +3834,7 @@ def remove_desktop_app(app, keep_data=True, delete_profile=False):
         remove_path(Path(bundle))
         ok(f"Removed the Facilitator app at {bundle}.")
         if delete_profile:
-            remove_app_profile()
+            remove_app_profile(bundle)
     else:
         skipped(f"Kept the Facilitator app at {bundle}: "
                 + ("it is running." if running else "it was built for another checkout."))
@@ -3850,8 +3850,17 @@ def remove_app_build_files():
             ok(f"Removed desktop/electron/{name}.")
 
 
-def remove_app_profile():
-    """The folder the app stores its settings in; a link is unlinked, never followed."""
+def app_left_in_place(bundle):
+    """Whether an app is still there once uninstall has done with it, whichever
+    checkout built it: the one the record names, or the one in ~/Applications."""
+    return any(path and os.path.isdir(path) for path in (bundle, APP_FOLDER / "Facilitator.app"))
+
+
+def remove_app_profile(bundle):
+    """The folder the app stores its settings in, unless an app is left in place
+    (every checkout's app uses it); a link is unlinked, never followed."""
+    if app_left_in_place(bundle):
+        return
     if remove_path(APP_PROFILE):
         ok(f"Removed {APP_PROFILE}.")
 
