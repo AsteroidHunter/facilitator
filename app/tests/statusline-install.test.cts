@@ -4,18 +4,18 @@
 // before, the file after install, and the record it saves. Every run is on a
 // copy of the checkout files in a temp folder, with HOME (or CLAUDE_CONFIG_DIR)
 // inside it, so no real settings file is read or written.
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const { execFile, spawnSync } = require("node:child_process");
-const fs = require("node:fs/promises");
-const os = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const { execFile, spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs/promises") = require("node:fs/promises");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
 
 const exec = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
-const OLDER = require("./fixtures/older-statusline-installs.json");
-const folders = [];
+const OLDER: Record<string, StatuslineOlderInstall> = require("./fixtures/older-statusline-installs.json");
+const folders: string[] = [];
 after(async () => { for (const dir of folders) await fs.rm(dir, { recursive: true, force: true }); });
 
 // a copy of the checkout as the repository lays it out: the program in
@@ -32,23 +32,23 @@ async function fixture() {
   for (const file of ["facilitator", "shell_integration.py", "claude-statusline.py"])
     await fs.copyFile(path.join(ROOT, file), path.join(app, file));
   await fs.cp(path.join(ROOT, "..", ".agents"), path.join(repo, ".agents"), { recursive: true });
-  const env = { ...process.env, HOME: home, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin" };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin" };
   for (const name of ["ZDOTDIR", "BASH_ENV", "ENV", "CLAUDE_CONFIG_DIR"]) delete env[name];
   await fs.mkdir(path.join(home, ".claude"));
   return { dir, home, repo, app, env, settings: path.join(home, ".claude", "settings.json"),
     script: path.join(app, "claude-statusline.py"), record: path.join(repo, "data", ".facilitator-statusline.json") };
 }
 
-const run = (f, ...words) => exec("python3", [path.join(f.app, "shell_integration.py"), ...words], { env: f.env });
-const call = (f, code, env = f.env) => exec("python3", ["-c", `import shell_integration as s\n${code}`], { env, cwd: f.app });
-const take = (f, env) => call(f, "s.statusline_uninstall()", env);
-const exists = file => fs.access(file).then(() => true, () => false);
-const read = file => fs.readFile(file, "utf8");
+const run = (f: Awaited<ReturnType<typeof fixture>>, ...words: string[]) => exec("python3", [path.join(f.app, "shell_integration.py"), ...words], { env: f.env });
+const call = (f: Awaited<ReturnType<typeof fixture>>, code: string, env = f.env) => exec("python3", ["-c", `import shell_integration as s\n${code}`], { env, cwd: f.app });
+const take = (f: Awaited<ReturnType<typeof fixture>>, env?: NodeJS.ProcessEnv) => call(f, "s.statusline_uninstall()", env);
+const exists: (file: string) => Promise<boolean> = file => fs.access(file).then(() => true, () => false);
+const read: (file: string) => Promise<string> = file => fs.readFile(file, "utf8");
 
-const fill = (f, text, settings = f.settings) => text.split("@SCRIPT@").join(f.script).split("@SETTINGS@").join(settings);
+const fill = (f: Awaited<ReturnType<typeof fixture>>, text: string, settings = f.settings) => text.split("@SCRIPT@").join(f.script).split("@SETTINGS@").join(settings);
 
 // the files install leaves: the settings file as it is after, and the record
-async function older(f, name, settings = f.settings) {
+async function older(f: Awaited<ReturnType<typeof fixture>>, name: string, settings = f.settings) {
   const found = OLDER[name];
   assert.ok(found, name);
   await fs.mkdir(path.dirname(settings), { recursive: true });
@@ -179,7 +179,7 @@ test("a settings file that is not JSON is kept as it is, and the record stays", 
 });
 
 test("a record this checkout did not write is kept and never acted on", async () => {
-  const bad = [
+  const bad: [string, (f: Awaited<ReturnType<typeof fixture>>) => string][] = [
     ["not JSON", () => "{ not json"],
     ["another script", f => fill(f, OLDER["two spaces"].record).replace(f.script, "/elsewhere/claude-statusline.py")],
     ["another version", f => fill(f, OLDER["two spaces"].record).replace('"version": 1', '"version": 2')],
@@ -261,7 +261,7 @@ test("install with a missing settings file makes one holding only the status lin
 
 test("a status line the person already has is wrapped, keeps showing its own output, and the board still gets the limits", async () => {
   const f = await fixture();
-  await fs.writeFile(f.settings, OLDER.wrapped.before);
+  await fs.writeFile(f.settings, OLDER.wrapped.before!);
   await run(f, "install");
   const wrapped = JSON.parse(await read(f.settings));
   assert.equal(wrapped.statusLine.padding, 2, "the rest of the entry is kept");
@@ -280,7 +280,7 @@ test("with --quiet install still says it changed the Claude settings, and says n
 
 test("a status line that cannot be wrapped, or runs another script, is left as it is and install goes on", async () => {
   const other = '{\n  "statusLine": { "type": "command", "command": "python3 /elsewhere/claude-statusline.py" }\n}\n';
-  const cases = [
+  const cases: [string, string, RegExp][] = [
     ["a string", '{"statusLine":"echo hi"}', /is not a command that can be wrapped/],
     ["another type", '{"statusLine":{"type":"static","text":"hi"}}', /is not a command that can be wrapped/],
     ["an empty command", '{"statusLine":{"type":"command","command":"  "}}', /is not a command that can be wrapped/],
@@ -327,7 +327,7 @@ test("install goes by CLAUDE_CONFIG_DIR, and a record for another place is not a
 test("a link for the settings file is followed on install and stays a link", async () => {
   const f = await fixture();
   const target = path.join(f.dir, "dotfiles-settings.json");
-  await fs.writeFile(target, OLDER["two spaces"].before);
+  await fs.writeFile(target, OLDER["two spaces"].before!);
   await fs.symlink(target, f.settings);
   await run(f, "install");
   assert.equal((await fs.lstat(f.settings)).isSymbolicLink(), true, "the link stays a link");
@@ -336,7 +336,7 @@ test("a link for the settings file is followed on install and stays a link", asy
 
 test("there is no statusline operation and install.sh asks no Claude limits question", async () => {
   const f = await fixture();
-  await assert.rejects(run(f, "statusline"), error => /usage: shell_integration\.py preflight\|install \[--quiet\]\|uninstall/.test(error.stderr));
-  await assert.rejects(run(f, "uninstall", "--quiet"), error => /usage: shell_integration\.py/.test(error.stderr));
+  await assert.rejects(run(f, "statusline"), (error: { stderr: string }) => /usage: shell_integration\.py preflight\|install \[--quiet\]\|uninstall/.test(error.stderr));
+  await assert.rejects(run(f, "uninstall", "--quiet"), (error: { stderr: string }) => /usage: shell_integration\.py/.test(error.stderr));
   assert.doesNotMatch(await read(path.join(ROOT, "..", "install.sh")), /Claude limits|statusline/i);
 });

@@ -11,11 +11,11 @@
 // so its messages go out at once while a typed card beside it waits as ever.
 // read through a real fixture server on a free port; the suite never touches
 // port 8877. every card and message below is invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const HOLD_MS = 3500;   // TYPING_HOLD in server.py
 const LATE_MS = 500;    // how late the waiting listener may be told, at most
@@ -27,42 +27,42 @@ const SEED = { title: "typing hold board", items: [
   { id: "9", bucket: "now", title: "Card C, spoken to", owner: "facilitator" },
 ] };
 
-let board;
+let board: BoardFixture;
 before(async () => { board = await startBoard({ seed: SEED }); });
 after(async () => { if (board) await board.stop(); });
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const sleep: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function post(route, body = "") {
+async function post(route: string, body = "") {
   const response = await fetch(board.origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function get(route) {
+async function get<T = any>(route: string): Promise<{ status: number; body: T }> {
   const response = await fetch(board.origin + route);
   return { status: response.status, body: await response.json() };
 }
 
 // the agent's own calls, and its answer, so the lane is free again
-async function claim(timeout) {
+async function claim(timeout: number) {
   const started = Date.now();
   const said = await get(`/wait?owner=facilitator&timeout=${timeout}&agent=claude`);
   assert.equal(said.status, 200);
   return { ...said.body, at: Date.now(), took: Date.now() - started };
 }
-async function ack(handed) {
+async function ack(handed: { ack: string }) {
   assert.equal((await post(`/ack?owner=facilitator&token=${handed.ack}`)).status, 200);
 }
-async function reply(box, text = "an invented answer") {
+async function reply(box: string, text = "an invented answer") {
   assert.equal((await post(`/reply?box=${box}`, text)).status, 200);
 }
-async function answer(handed) {
+async function answer(handed: { ack: string; box: string }) {
   await ack(handed);
   await reply(handed.box);
 }
 // a listener opened now, whose answer is noted when it comes
-function listen(timeout) {
-  const waiting = { said: null };
+function listen(timeout: number) {
+  const waiting: { said: any; done?: Promise<any> } = { said: null };
   waiting.done = claim(timeout).then(said => { waiting.said = said; return said; });
   return waiting;
 }
@@ -70,26 +70,26 @@ function listen(timeout) {
 // the reader's two kinds of change, each answering when the board has it. a
 // message is sent as the board's page sends it, since one without the page's
 // headers is an agent's
-async function typing(box) {
+async function typing(box: string) {
   const said = await post(`/typing?box=${box}`);
   assert.deepEqual(said, { status: 200, body: { ok: true } });
   return Date.now();
 }
-async function send(box, text) {
+async function send(box: string, text: string) {
   assert.equal((await board.say(box, text)).status, 200);
   return Date.now();
 }
 // a message the reader spoke through the voice layer: via=voice under an
 // operation id; answers when the send started, since the claim it wakes may
 // come back before the send's own answer does
-async function speak(box, text) {
+async function speak(box: string, text: string) {
   const started = Date.now();
   assert.equal((await board.say(box, text, `&via=voice&op=voice-${started}${box}`)).status, 200);
   return started;
 }
 
-async function card(id) {
-  return (await get("/state")).body.boxes.find(b => b.id === id);
+async function card(id: string) {
+  return (await get<BoardState>("/state")).body.boxes.find(b => b.id === id)!;
 }
 async function files() {
   return {
@@ -100,7 +100,7 @@ async function files() {
   };
 }
 
-function onTime(t, since, what) {
+function onTime(t: import("node:test").TestContext, since: number, what: string) {
   t.diagnostic(`${what} came ${since} ms after the last change`);
   assert.ok(since >= HOLD_MS - 50 && since <= HOLD_MS + LATE_MS, `${what} came ${since} ms after the last change`);
 }
@@ -154,7 +154,7 @@ test("changes that keep coming keep the card held, and the lane's other card goe
   await send("7", "a message on A, typed on after");
   const sentB = await send("8", "a message on B, left alone");
   let last = await typing("7");
-  let second = null;
+  let second = null as ReturnType<typeof listen> | null;
   // one report on A every two seconds for twelve seconds: longer than the hold
   // itself, and going on while B is handed out and answered
   const typist = (async () => {
@@ -211,7 +211,7 @@ test("an agent holding the card gets its new messages from /fresh only 3.5 secon
   await reply("7");
   const after = await card("7");
   assert.deepEqual(after.pendingTexts, []);
-  assert.deepEqual(after.answered.map(m => m.text),
+  assert.deepEqual(after.answered!.map(m => m.text),
     ["the question the agent holds", "a first thought while the agent works", "and a second"]);
 });
 
@@ -230,7 +230,7 @@ test("a reply before the hold runs out leaves the message it was never handed qu
 
   // the reply answered what it was handed and nothing more
   const after = await card("7");
-  assert.deepEqual(after.answered.map(m => m.text), ["the question before the follow-up"]);
+  assert.deepEqual(after.answered!.map(m => m.text), ["the question before the follow-up"]);
   assert.deepEqual(after.pendingTexts, ["a follow-up typed while the agent works"]);
   assert.deepEqual(after.pendingStates, ["sent"]);
   assert.equal(after.state, "queued");
@@ -244,7 +244,7 @@ test("a reply before the hold runs out leaves the message it was never handed qu
   assert.deepEqual(said.messages, ["a follow-up typed while the agent works"]);
   onTime(t, said.at - last, "A");
   await answer(said);
-  assert.deepEqual((await card("7")).answered.map(m => m.text), ["a follow-up typed while the agent works"]);
+  assert.deepEqual((await card("7")).answered!.map(m => m.text), ["a follow-up typed while the agent works"]);
 });
 
 test("a spoken message goes out at once even with a typing report just before it, and the typed card beside it is still held 3.5 seconds", async t => {
@@ -292,6 +292,6 @@ test("an agent holding the voice card gets a second spoken message from /fresh a
   await reply("9");
   const after = await card("9");
   assert.deepEqual(after.pendingTexts, []);
-  assert.deepEqual(after.answered.map(m => m.text),
+  assert.deepEqual(after.answered!.map(m => m.text),
     ["the spoken question the agent holds", "a second thing said while the agent works"]);
 });

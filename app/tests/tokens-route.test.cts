@@ -19,21 +19,21 @@
 //              no folders at all is zeros
 //
 // nothing here reads a real log: HOME points into the fixture every time
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const { execFileSync, spawn } = require("node:child_process");
-const fs = require("node:fs");
-const { mkdtemp, rm } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const { execFileSync, spawn }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs") = require("node:fs");
+const { mkdtemp, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
 const wait = (ms = 25) => new Promise(resolve => setTimeout(resolve, ms));
 // a calendar day counted back from today in UTC, the zone most boards below run in
-const day = back => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
+const day: (back: number) => string = back => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
 const ROUND = 1_700_000_000;   // a stamp in whole seconds, which every layer reads back exactly
 
 // ---- invented log lines -----------------------------------------------------------
@@ -41,43 +41,43 @@ const ROUND = 1_700_000_000;   // a stamp in whole seconds, which every layer re
 // file's second line always starts past it; a short line keeps its numbers
 // inside the head, where a change to them is a rewrite
 const PAD = "invented words ".repeat(40);
-const claude = (id, stamp, [inp, cw, cr, out], text = PAD) => JSON.stringify({
+const claude = (id: string, stamp: string, [inp, cw, cr, out]: number[], text = PAD) => JSON.stringify({
   type: "assistant", timestamp: stamp,
   message: { id, role: "assistant", content: [{ type: "text", text }],
              usage: { input_tokens: inp, cache_creation_input_tokens: cw,
                       cache_read_input_tokens: cr, output_tokens: out } },
 });
-const record = (id, stamp, inp, cached, out) => JSON.stringify({
+const record = (id: string, stamp: string, inp: number, cached: number, out: number) => JSON.stringify({
   timestamp: stamp, type: "token_usage_record",
   payload: { response_id: id, usage: { input_tokens: inp, cached_input_tokens: cached, output_tokens: out,
                                        reasoning_output_tokens: 0, total_tokens: inp + out } },
 });
-const usage = ([inp, cached, out]) => ({ input_tokens: inp, cached_input_tokens: cached,
+const usage = ([inp, cached, out]: number[]) => ({ input_tokens: inp, cached_input_tokens: cached,
                                          output_tokens: out, total_tokens: inp + out });
-const meter = (stamp, last, total) => JSON.stringify({
+const meter = (stamp: string, last: number[] | null, total: number[] | null) => JSON.stringify({
   timestamp: stamp, type: "event_msg",
   payload: { type: "token_count",
-             info: last ? { last_token_usage: usage(last), total_token_usage: usage(total) } : null },
+             info: last ? { last_token_usage: usage(last), total_token_usage: usage(total!) } : null },
 });
-const meta = id => JSON.stringify({ timestamp: day(5) + "T00:00:00Z", type: "session_meta",
+const meta: (id: string) => string = id => JSON.stringify({ timestamp: day(5) + "T00:00:00Z", type: "session_meta",
                                     payload: { id, cwd: "/invented" } });
-function put(file, lines, end = "\n") {
+function put(file: string, lines: string[], end = "\n") {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, lines.join("\n") + end);
 }
-const append = (file, text) => fs.appendFileSync(file, text);
+const append = (file: string, text: string) => fs.appendFileSync(file, text);
 // the same bytes with one number swapped for another of the same width
-function swap(file, from, to) {
+function swap(file: string, from: string, to: string) {
   const text = fs.readFileSync(file, "utf8");
   assert.equal(from.length, to.length);
   assert.ok(text.includes(from), `${from} is not in the file`);
   fs.writeFileSync(file, text.replace(from, to));
 }
-const stamp = (file, seconds) => fs.utimesSync(file, seconds, seconds);
+const stamp = (file: string, seconds: number) => fs.utimesSync(file, seconds, seconds);
 
 // ---- a board of its own -----------------------------------------------------------
-const boards = [];
-async function board({ config } = {}) {
+const boards: TokensRouteBoard[] = [];
+async function board({ config }: { config?: Record<string, unknown> } = {}) {
   const dir = appFolder("facilitator-tokens-");
   const home = path.join(dir, "home");
   fs.mkdirSync(home);
@@ -101,11 +101,11 @@ async function board({ config } = {}) {
   }));
   if (config) fs.writeFileSync(path.join(dataOf(dir), "run.config.json"), JSON.stringify(config));
   const origin = `http://127.0.0.1:${await freePortPair()}`;
-  const b = {
+  const b: TokensRouteBoard = {
     dir, home, origin, child: null,
     cache: path.join(dataOf(dir), "tokens-cache.json"),
     async start(extra = {}) {
-      const env = { ...process.env, HOME: home, TZ: "UTC", PATH: bin, FACILITATOR_TEST_PORT: new URL(origin).port,
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, TZ: "UTC", PATH: bin, FACILITATOR_TEST_PORT: new URL(origin).port,
                     FACILITATOR_LOG_DIR: path.join(dir, "logs"), ...extra };
       for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) if (!(name in extra)) delete env[name];
       b.child = spawn(PYTHON, [path.join(dir, "server.py")], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -125,7 +125,7 @@ async function board({ config } = {}) {
     async stop() {
       if (!b.child || b.child.exitCode !== null) return;
       b.child.kill("SIGTERM");
-      await new Promise(resolve => b.child.once("exit", resolve));
+      await new Promise(resolve => b.child!.once("exit", resolve));
     },
     async get(route) {
       const response = await fetch(origin + route);
@@ -141,7 +141,7 @@ async function board({ config } = {}) {
   boards.push(b);
   return b;
 }
-const byDay = answer => Object.fromEntries(answer.days.map(d => [d.date, d]));
+const byDay: (answer: TokensDaily) => Record<string, TokenDay> = answer => Object.fromEntries(answer.days.map(d => [d.date, d]));
 
 after(async () => {
   for (const b of boards) {
@@ -220,10 +220,10 @@ test("each day is the four kinds added up, every message and response counted on
   assert.match(fs.readFileSync(path.join(ROOT, "..", ".gitignore"), "utf8"), /^\/tokens-cache\.json$/m);
 
   // and the board hands out the widgets that draw it, fetched when home opens
-  for (const [name, type] of [["home-widgets.js", /^application\/javascript/], ["home-widgets.css", /^text\/css/]]) {
+  for (const [name, type] of [["home-widgets.js", /^application\/javascript/], ["home-widgets.css", /^text\/css/]] as [string, RegExp][]) {
     const response = await fetch(b.origin + "/" + name);
     assert.equal(response.status, 200, name);
-    assert.match(response.headers.get("content-type"), type);
+    assert.match(response.headers.get("content-type")!, type);
     assert.equal(await response.text(), fs.readFileSync(path.join(ROOT, name), "utf8"));
   }
 });
@@ -374,7 +374,7 @@ test("the cache reads only what changed, keeps what has gone and outlives a rest
   stamp(s1, ROUND); stamp(s2, ROUND);
   await b.start();
   assert.equal(await b.total(), 1120);
-  const offsetOf = file => JSON.parse(fs.readFileSync(b.cache, "utf8")).files[file].offset;
+  const offsetOf: (file: string) => number = file => JSON.parse(fs.readFileSync(b.cache, "utf8")).files[file].offset;
   assert.equal(offsetOf(s1), fs.statSync(s1).size);
 
   // same size, same stamp: not opened, so the new number is not seen
@@ -428,7 +428,7 @@ test("a cache from before the board kept a yes or no per file keeps every count,
   assert.equal(await b.total(), 110);
   await b.stop();
   // the cache as the board before this one left it: version 2, no yes or no
-  const old = JSON.parse(fs.readFileSync(b.cache, "utf8"));
+  const old: TokensRouteCache = JSON.parse(fs.readFileSync(b.cache, "utf8"));
   assert.equal(old.version, 3);
   for (const rec of Object.values(old.files)) {
     assert.equal(rec.board, false);
@@ -444,7 +444,7 @@ test("a cache from before the board kept a yes or no per file keeps every count,
   // the next save writes the new version with every row kept and no answer guessed
   append(kept, claude("m3", at, [0, 0, 0, 5]) + "\n");
   assert.equal(await b.total(), 115);
-  const now = JSON.parse(fs.readFileSync(b.cache, "utf8"));
+  const now: TokensRouteCache = JSON.parse(fs.readFileSync(b.cache, "utf8"));
   assert.equal(now.version, 3);
   assert.deepEqual(Object.keys(now.files).sort(), [gone, kept].sort());
   assert.deepEqual(Object.values(now.files).map(rec => rec.board), [null, null]);

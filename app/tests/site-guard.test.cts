@@ -3,21 +3,21 @@
 // agent's curl sends no Origin and no fetch metadata); it refuses what a page
 // from another site, or a name another site pointed at this Mac, sent. One
 // fixture board on a free pair of ports; the suite never touches 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { request } = require("node:http");
-const { readFile, readdir } = require("node:fs/promises");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { request }: typeof import("node:http") = require("node:http");
+const { readFile, readdir }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
-let board;
+let board: BoardFixture;
 let own;
 
-function call(method, route, headers = {}, body, port = board.port) {
+function call(method: string, route: string, headers: import("node:http").OutgoingHttpHeaders = {}, body?: string, port = board.port): Promise<SiteGuardAnswer> {
   return new Promise((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port, method, path: route,
       headers: { Host: `127.0.0.1:${board.port}`, ...headers } }, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on("data", chunk => chunks.push(chunk));
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
         text: Buffer.concat(chunks).toString("utf8") }));
@@ -57,7 +57,7 @@ test("the board's own page and a call with no browser in it still get through", 
   const page = await call("GET", "/", { "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate",
     "Sec-Fetch-Dest": "document", "Sec-Fetch-User": "?1" });
   assert.equal(page.status, 200);
-  assert.match(page.headers["content-type"], /text\/html/);
+  assert.match(page.headers["content-type"]!, /text\/html/);
 
   assert.equal((await call("GET", "/state", SAME)).status, 200);
   const sent = await call("POST", "/send?box=0", SAME, "from the board's own page");
@@ -83,7 +83,7 @@ test("the push, notification-log, settings and script routes of the board's own 
   const script = { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "script" };
   const served = await call("GET", "/board-settings.js", script);
   assert.equal(served.status, 200);
-  assert.match(served.headers["content-type"], /javascript/);
+  assert.match(served.headers["content-type"]!, /javascript/);
   const stolen = await call("GET", "/board-settings.js", { ...script, "Sec-Fetch-Site": "cross-site" });
   assert.equal(stolen.status, 403, "another site's script tag cannot read the board's settings");
 
@@ -121,7 +121,7 @@ test("the push, notification-log, settings and script routes of the board's own 
 
 test("a page from another website is refused, whatever it asks for, and changes nothing", async () => {
   const phrase = "marmalade-quarry-4417";
-  const cases = [
+  const cases: [string, string, string, import("node:http").OutgoingHttpHeaders][] = [
     ["a fetch with CORS", "POST", "/send?box=0", evil()],
     ["a request that skips the CORS check", "POST", "/send?box=0", evil({ "Sec-Fetch-Mode": "no-cors" })],
     ["a form post", "POST", "/send?box=0", evil({ "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" })],
@@ -175,7 +175,7 @@ test("a name another site pointed at this Mac is not the board", async () => {
     // adding Serve's forwarding header does not turn it into the phone: the gate wants a sign-in
     const forwarded = await call("GET", "/state", { Host: host, "X-Forwarded-For": "100.64.0.9",
       "Sec-Fetch-Site": "same-origin" });
-    assert.ok([401, 403].includes(forwarded.status), `${host}: forwarded ${forwarded.status}`);
+    assert.ok([401, 403].includes(forwarded.status!), `${host}: forwarded ${forwarded.status}`);
   }
   assert.ok(!(await thread()).includes("rebound"));
 });
@@ -185,7 +185,7 @@ test("a link from another site may open the board's page, which is how Spotify c
     "Sec-Fetch-User": "?1" };
   const back = await call("GET", "/?code=abc&state=xyz", arrives);
   assert.equal(back.status, 200);
-  assert.match(back.headers["content-type"], /text\/html/);
+  assert.match(back.headers["content-type"]!, /text\/html/);
   assert.equal((await call("GET", "/m", arrives)).status, 200);
   // the board's own service worker hands the same opening on with an empty destination
   const handedOn = { ...arrives, "Sec-Fetch-Dest": "empty" };

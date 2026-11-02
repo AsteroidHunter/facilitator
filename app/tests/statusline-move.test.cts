@@ -4,18 +4,18 @@
 // program in a temp folder, with HOME inside it, so the real settings file is
 // never read or written. The settings files and records an older install left
 // come from tests/fixtures/older-statusline-installs.json.
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const { execFile, spawnSync } = require("node:child_process");
-const fs = require("node:fs/promises");
-const os = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const { execFile, spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs/promises") = require("node:fs/promises");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
 
 const exec = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
-const OLDER = require("./fixtures/older-statusline-installs.json");
-const folders = [];
+const OLDER: Record<string, StatuslineOlderInstall> = require("./fixtures/older-statusline-installs.json");
+const folders: string[] = [];
 after(async () => { for (const dir of folders) await fs.rm(dir, { recursive: true, force: true }); });
 
 async function fixture() {
@@ -29,7 +29,7 @@ async function fixture() {
   await fs.mkdir(app, { recursive: true });
   for (const file of ["facilitator", "shell_integration.py", "data_folder.py", "claude-statusline.py"])
     await fs.copyFile(path.join(ROOT, file), path.join(app, file));
-  const env = { ...process.env, HOME: home, PATH: "/usr/bin:/bin" };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: "/usr/bin:/bin" };
   for (const name of ["CLAUDE_CONFIG_DIR", "FACILITATOR_LOG_DIR"]) delete env[name];
   return { dir, home, repo, app, env, settings: path.join(home, ".claude", "settings.json"),
     old: path.join(repo, "claude-statusline.py"), now: path.join(app, "claude-statusline.py"),
@@ -45,15 +45,15 @@ module = importlib.util.module_from_spec(spec)
 loader.exec_module(module)
 module.statusline_fix()
 `;
-const fix = async (f, env = f.env) => (await exec("python3", ["-c", FIX, path.join(f.app, "facilitator")], { env, cwd: f.dir })).stdout;
-const uninstall = (f, env = f.env) => exec("python3", ["-c", "import shell_integration as s\ns.statusline_uninstall()"], { env, cwd: f.app });
-const read = file => fs.readFile(file, "utf8");
-const exists = file => fs.access(file).then(() => true, () => false);
-const backupsOf = async f => (await exists(f.backups)) ? await fs.readdir(f.backups) : [];
+const fix = async (f: Awaited<ReturnType<typeof fixture>>, env = f.env) => (await exec("python3", ["-c", FIX, path.join(f.app, "facilitator")], { env, cwd: f.dir })).stdout;
+const uninstall = (f: Awaited<ReturnType<typeof fixture>>, env = f.env) => exec("python3", ["-c", "import shell_integration as s\ns.statusline_uninstall()"], { env, cwd: f.app });
+const read: (file: string) => Promise<string> = file => fs.readFile(file, "utf8");
+const exists: (file: string) => Promise<boolean> = file => fs.access(file).then(() => true, () => false);
+const backupsOf: (f: Awaited<ReturnType<typeof fixture>>) => Promise<string[]> = async f => (await exists(f.backups)) ? await fs.readdir(f.backups) : [];
 
 // the old install's files, with the script named where it was before app/
-const fill = (f, text) => text.split("@SCRIPT@").join(f.old).split("@SETTINGS@").join(f.settings);
-async function older(f, name) {
+const fill = (f: Awaited<ReturnType<typeof fixture>>, text: string) => text.split("@SCRIPT@").join(f.old).split("@SETTINGS@").join(f.settings);
+async function older(f: Awaited<ReturnType<typeof fixture>>, name: string) {
   const found = OLDER[name];
   await fs.writeFile(f.settings, fill(f, found.after));
   await fs.writeFile(f.record, fill(f, found.record));
@@ -121,7 +121,7 @@ test("a path with a space, or spelled with escapes in the JSON, is rewritten too
 });
 
 test("a status line that does not run exactly this checkout's old script is left alone", async () => {
-  const other = f => [
+  const other: (f: Awaited<ReturnType<typeof fixture>>) => string[][] = f => [
     ["another command", "my-own-line --short"],
     ["another checkout", `python3 /elsewhere/facilitator/claude-statusline.py`],
     ["a path that ends with this one", `python3 /prefix${f.old}`],
@@ -134,7 +134,7 @@ test("a status line that does not run exactly this checkout's old script is left
   const probe = await fixture();
   for (const [name] of other(probe)) {
     const f = await fixture();
-    const text = JSON.stringify({ model: "opus", statusLine: { type: "command", command: other(f).find(([n]) => n === name)[1] } }, null, 2) + "\n";
+    const text = JSON.stringify({ model: "opus", statusLine: { type: "command", command: other(f).find(([n]) => n === name)![1] } }, null, 2) + "\n";
     await fs.writeFile(f.settings, text);
     assert.equal(await fix(f), "", name);
     assert.equal(await read(f.settings), text, name);

@@ -4,26 +4,26 @@
 // exists for is the one between a project that has never been migrated and a
 // project whose pages have all been deleted: the first is given its board
 // page, the second is left empty and stays empty across a restart.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { homedir, tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { homedir, tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
-let child;
-let fixtureDir;
-let logs;
-let origin;
-let port;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
+let fixtureDir: string;
+let logs: string;
+let origin: string;
+let port: number;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as TestPortProbeServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -34,20 +34,20 @@ async function freePort() {
 
 const settle = (ms = 25) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function api(route, options) {
+async function api(route: string, options: RequestInit) {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
 
-async function post(route) {
+async function post(route: string) {
   return api(route, { method: "POST" });
 }
 
-async function state() {
+async function state(): Promise<WorkspacePagesState> {
   return (await fetch(origin + "/state")).json();
 }
 
-async function pagesOf(owner) {
+async function pagesOf(owner: string) {
   return (await state()).pages[owner];
 }
 
@@ -127,7 +127,7 @@ test("every project is migrated onto one board page and nothing else", async () 
 
 test("the plus adds a blank page to that project alone", async () => {
   const others = (await state()).pages.pastureland;
-  const made = await post("/pages/new?owner=facilitator");
+  const made: { status: number; body: WorkspacePagesAdded } = await post("/pages/new?owner=facilitator");
   assert.equal(made.status, 200);
   assert.equal(made.body.ok, true);
   assert.match(made.body.id, /^pg\d+$/);
@@ -200,8 +200,8 @@ test("deleting a page keeps every card, every message and every workspace", asyn
   assert.equal((await post(`/pages/del?owner=pastureland&id=${extra}`)).status, 200);
   const after = await state();
   assert.deepEqual(after.boxes.map(b => b.id), before.boxes.map(b => b.id));
-  assert.deepEqual(after.boxes.find(b => b.id === "n1").pendingTexts,
-    before.boxes.find(b => b.id === "n1").pendingTexts);
+  assert.deepEqual(after.boxes.find(b => b.id === "n1")!.pendingTexts,
+    before.boxes.find(b => b.id === "n1")!.pendingTexts);
   assert.deepEqual(after.workspaces, before.workspaces);
   assert.deepEqual(after.projects, before.projects);
 });
@@ -214,7 +214,7 @@ test("the board page itself may go, and the project is then left with no pages",
     last = await post(`/pages/del?owner=facilitator&id=${id}`);
     assert.equal(last.status, 200, `${id} could not be removed`);
   }
-  assert.deepEqual(last.body.pages, []);
+  assert.deepEqual(last!.body.pages, []);
   assert.deepEqual(await pagesOf("facilitator"), []);
   assert.ok((await state()).boxes.some(b => b.owner === "facilitator"),
     "a project with no pages lost its cards");

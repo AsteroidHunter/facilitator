@@ -8,28 +8,28 @@
 // board is locked as a real one is: the local page is the board's window, with
 // the cookie `facilitator run` leaves in Chrome, and without it the route is
 // never reached.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const http = require("node:http");
-const path = require("node:path");
-const { execFileSync } = require("node:child_process");
-const box = require("./board-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const http: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const box: import("./board-sandbox.cts").Api = require("./board-sandbox.cts");
 
 const PASS = "correct-horse-7!";
 const NAME = "__Host-facilitator_session";
 const SIGN_IN = { access: "AT-secret-0001", refresh: "RT-secret-0002", expires: "1790000000000",
                   scopes: "user-read-playback-state" };
-let place, port, local, cookie, win;
+let place: BoardSandbox, port: number, local: { Origin: string }, cookie: { Cookie: string; Origin: string }, win: string;
 
-function request(onPort, route, method = "GET", body = null, headers = {}) {
+function request(onPort: number, route: string, method = "GET", body: string | null = null, headers: import("node:http").OutgoingHttpHeaders = {}): Promise<SpotifySessionAnswer> {
   return new Promise((resolve, reject) => {
     const bytes = body == null ? null : Buffer.from(body);
     // the board's own port is asked as its window asks it, with the window's cookie
     const windowed = onPort === port && win && !("Cookie" in headers) ? { Cookie: win } : {};
     const req = http.request({ hostname: "127.0.0.1", port: onPort, path: route, method,
       headers: { ...(bytes ? { "content-length": bytes.length } : {}), ...windowed, ...headers } }, res => {
-      const parts = [];
+      const parts: Buffer[] = [];
       res.on("data", part => parts.push(part));
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
         text: Buffer.concat(parts).toString() }));
@@ -50,7 +50,7 @@ before(async () => {
   const phoneOrigin = `http://127.0.0.1:${port + 1}`;
   const login = await request(port + 1, "/auth/login", "POST", JSON.stringify({ password: PASS }), { Origin: phoneOrigin });
   assert.equal(login.status, 200, login.text);
-  cookie = { Cookie: login.headers["set-cookie"][0].split(";")[0], Origin: phoneOrigin };
+  cookie = { Cookie: login.headers["set-cookie"]![0].split(";")[0], Origin: phoneOrigin };
   assert.ok(cookie.Cookie.startsWith(NAME + "="));
 });
 

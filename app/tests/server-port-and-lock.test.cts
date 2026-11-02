@@ -4,12 +4,12 @@
 // now move, the bind no longer stops a second server from the same folder: a
 // lock does, and it refuses that second server before it reads state.json.
 // Every port here comes from the operating system; nothing touches 8877.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const { once } = require("node:events");
-const box = require("./board-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { once }: typeof import("node:events") = require("node:events");
+const box: import("./board-sandbox.cts").Api = require("./board-sandbox.cts");
 
 test("the server binds the pair run.config.json names, and its lock says so", async () => {
   const source = fs.readFileSync(path.join(box.ROOT, "server.py"), "utf8");

@@ -5,30 +5,30 @@
 // idempotency boundary, restart persistence, and that a mark touches nothing else.
 // Also that the fold is ephemeral: a raised marker lowered by any path leaves the
 // card as it would be had it never been folded, in both snapshots and on disk.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 
-let child, fixtureDir, origin, port;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>, fixtureDir: string, origin: string, port: number;
 
-const { freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const { freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 const settle = (ms = 25) => new Promise(r => setTimeout(r, ms));
 
-async function post(route, body) {
+async function post(route: string, body?: string) {
   const r = await fetch(origin + route, { method: "POST", body: body ?? "" });
   let j = null; try { j = await r.json(); } catch {}
   return { status: r.status, body: j };
 }
-const state = async () => (await fetch(origin + "/state")).json();
-const mstate = async () => (await fetch(origin + "/m/state")).json();
-const boxOf = async id => (await state()).boxes.find(b => b.id === id);
+const state: () => Promise<BoardState> = async () => (await fetch(origin + "/state")).json();
+const mstate: () => Promise<PhoneWholeReading> = async () => (await fetch(origin + "/m/state")).json();
+const boxOf: (id: string) => Promise<BoardBox> = async id => (await state()).boxes.find(b => b.id === id)!;
 
 async function startServer() {
   child = spawn(PYTHON, [path.join(fixtureDir, "server.py")], {
@@ -53,7 +53,7 @@ async function stopServer() {
   await new Promise(r => child.once("exit", r));
 }
 // drive a fresh card to the reader's turn (a completed reply, no live job)
-async function makeYours(title) {
+async function makeYours(title: string) {
   const made = await post("/create?owner=facilitator", title);
   assert.equal(made.status, 200, "create");
   const id = made.body.id;
@@ -65,7 +65,7 @@ async function makeYours(title) {
 // claim queued cards the real way (the agent's long poll hands out the claim)
 // and answer them, draining older queued cards until the target is reached, so
 // its pending message is consumed and it returns to the reader's turn
-async function claimAndReply(id, text) {
+async function claimAndReply(id: string, text: string) {
   for (let i = 0; i < 12; i++) {
     const w = await fetch(origin + "/wait?owner=facilitator&timeout=3");
     const wj = await w.json();
@@ -103,7 +103,7 @@ after(async () => { await stopServer(); if (fixtureDir) await rm(path.dirname(fi
 test("existing cards default to not-testing in both snapshots", async () => {
   const b = await boxOf("0");
   assert.equal(b.testing, false);
-  const mb = (await mstate()).boxes.find(x => x.id === "0");
+  const mb = (await mstate()).boxes.find(x => x.id === "0")!;
   assert.equal(mb.testing, false);
 });
 
@@ -123,7 +123,7 @@ test("an awaiting-reader card can be marked, and both snapshots show it", async 
   assert.equal(r.status, 200);
   assert.equal(r.body.testing, true);
   assert.equal((await boxOf(id)).testing, true);
-  assert.equal((await mstate()).boxes.find(x => x.id === id).testing, true);
+  assert.equal((await mstate()).boxes.find(x => x.id === id)!.testing, true);
 });
 
 test("re-marking an already-marked card changes no revision", async () => {
@@ -141,7 +141,7 @@ test("a mark touches only the flag: no reply, seen, move or turn change", async 
   assert.equal((await post("/testing?box=" + id + "&v=1")).body.testing, true);
   const after = await boxOf(id);
   assert.equal(after.testing, true);
-  for (const k of ["replies", "seen", "ball", "state", "bucket", "done", "parked", "title", "pending"])
+  for (const k of ["replies", "seen", "ball", "state", "bucket", "done", "parked", "title", "pending"] as (keyof BoardBox)[])
     assert.deepEqual(after[k], before[k], `mark changed ${k}`);
 });
 
@@ -195,7 +195,7 @@ test("closing a marked card marks it done and clears the marker in both snapshot
   const closed = await boxOf(id);
   assert.equal(closed.done, true, "a card with a reply is marked done, not removed");
   assert.equal(closed.testing, false, "closing lowered the marker");
-  assert.equal((await mstate()).boxes.find(x => x.id === id).testing, false);
+  assert.equal((await mstate()).boxes.find(x => x.id === id)!.testing, false);
   await post("/done?box=" + id + "&v=0");   // back to doing, and still not marked
   assert.equal((await boxOf(id)).testing, false);
 });
@@ -228,7 +228,7 @@ test("the marker survives a server restart", async () => {
   const id = await makeYours("Persistent mark");
   await post("/testing?box=" + id + "&v=1");
   assert.equal((await boxOf(id)).testing, true);
-  const saved = JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
+  const saved: { boxes: any[] } = JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
   assert.equal(saved.boxes.find(b => b.id === id).testing, true, "written to disk");
   await stopServer();
   await startServer();
@@ -244,27 +244,27 @@ test("a shelved awaiting-reader card can be marked and survives restart", async 
   assert.equal((await post("/testing?box=" + id + "&v=1")).status, 200);
   const marked = await boxOf(id);
   assert.equal(marked.testing, true);
-  for (const key of ["parked", "state", "bucket", "turnTs", "replies", "seen"])
+  for (const key of ["parked", "state", "bucket", "turnTs", "replies", "seen"] as (keyof BoardBox)[])
     assert.deepEqual(marked[key], before[key], `mark changed ${key}`);
   await stopServer();
   await startServer();
   const restored = await boxOf(id);
   assert.equal(restored.parked, true);
   assert.equal(restored.testing, true);
-  assert.equal((await mstate()).boxes.find(b => b.id === id).testing, true);
+  assert.equal((await mstate()).boxes.find(b => b.id === id)!.testing, true);
 });
 
 // ---- the fold leaves nothing behind -------------------------------------------
 // the marker is the fold's whole state, so a card whose marker is lowered reads
 // as it would had the fold never gone up: the desktop snapshot, the phone's and
 // the saved card alike
-const both = async id => [await boxOf(id), (await mstate()).boxes.find(b => b.id === id)];
-const saved = async () => JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
-const onDisk = async id => (await saved()).boxes.find(b => b.id === id);
-const views = async id => [...(await both(id)), await onDisk(id)];
-const fieldsOf = async id => (await views(id)).map(b => Object.keys(b).sort());
+const both: (id: string) => Promise<(BoardBox | PhoneBox)[]> = async id => [await boxOf(id), (await mstate()).boxes.find(b => b.id === id)!];
+const saved: () => Promise<{ boxes: any[] }> = async () => JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
+const onDisk: (id: string) => Promise<any> = async id => (await saved()).boxes.find(b => b.id === id);
+const views: (id: string) => Promise<any[]> = async id => [...(await both(id)), await onDisk(id)];
+const fieldsOf: (id: string) => Promise<string[][]> = async id => (await views(id)).map(b => Object.keys(b).sort());
 // the fields that differ between two readings of one card
-const changed = (was, now) => Object.keys({ ...was, ...now })
+const changed = (was: Record<string, unknown>, now: Record<string, unknown>) => Object.keys({ ...was, ...now })
   .filter(k => JSON.stringify(was[k]) !== JSON.stringify(now[k])).sort();
 
 test("unfolding leaves the card exactly as it was before the fold went up", async () => {
@@ -292,7 +292,7 @@ test("feedback, done and close each lower the marker and leave nothing of the fo
   // each path taken twice, on a folded card and on one never folded: from
   // before the fold went up, the two must end with the same fields changed, in
   // both snapshots and on disk
-  const paths = {
+  const paths: Record<string, (id: string) => ReturnType<typeof post>> = {
     feedback: id => post("/send?box=" + id, "tried it, one more thing"),
     done: id => post("/done?box=" + id + "&v=1"),
     close: id => post("/close?box=" + id),

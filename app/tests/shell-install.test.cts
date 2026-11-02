@@ -1,11 +1,11 @@
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { execFile } = require('node:child_process');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
-const { promisify } = require('node:util');
-const { sandbox } = require('./installer-sandbox.cts');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const { execFile }: typeof import("node:child_process") = require('node:child_process');
+const fs: typeof import("node:fs/promises") = require('node:fs/promises');
+const os: typeof import("node:os") = require('node:os');
+const path: typeof import("node:path") = require('node:path');
+const { promisify }: typeof import("node:util") = require('node:util');
+const { sandbox }: import("./installer-sandbox.cts").Api = require('./installer-sandbox.cts');
 const exec = promisify(execFile);
 const root = path.resolve(__dirname, '..');
 
@@ -25,11 +25,11 @@ async function fixture() {
   for (const file of ['install.sh', 'facilitator'])
     await fs.copyFile(path.join(root, '..', file), path.join(repo, file));
   await fs.cp(path.join(root, '..', '.agents'), path.join(repo, '.agents'), { recursive: true });
-  const env = { ...process.env, HOME: home, SHELL: '/bin/zsh', PATH: '/usr/bin:/bin' };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, SHELL: '/bin/zsh', PATH: '/usr/bin:/bin' };
   for (const name of ['ZDOTDIR', 'BASH_ENV', 'ENV']) delete env[name];
   return { dir, home, repo, app, data, env, async clean() { await fs.rm(dir, { recursive: true, force: true }); } };
 }
-async function integration(f, op, env = f.env) {
+async function integration(f: Awaited<ReturnType<typeof fixture>>, op: string, env = f.env) {
   return exec('python3', [path.join(f.app, 'shell_integration.py'), op], { env });
 }
 
@@ -159,7 +159,7 @@ test('another checkout cannot claim or remove this checkout’s skill or shell s
     await fs.mkdir(path.join(other, 'app'), { recursive: true });
     await fs.copyFile(path.join(f.app, 'shell_integration.py'), path.join(other, 'app', 'shell_integration.py'));
     await fs.cp(path.join(f.repo, '.agents'), path.join(other, '.agents'), { recursive: true });
-    const otherIntegration = op => exec('python3', [path.join(other, 'app', 'shell_integration.py'), op], { env: f.env });
+    const otherIntegration: (op: string) => ReturnType<typeof integration> = op => exec('python3', [path.join(other, 'app', 'shell_integration.py'), op], { env: f.env });
     await assert.rejects(otherIntegration('preflight'));
     await otherIntegration('uninstall');
     assert.equal(await fs.readlink(path.join(f.home, '.claude/skills/facilitator')), path.join(f.repo, '.agents/skills/facilitator'));

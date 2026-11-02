@@ -2,16 +2,16 @@
 // has to be, and what a retry under the same operation id gets. A copied server
 // runs on a free port pair in a temp folder with its clocks shortened, and the
 // requests are raw so their pacing is the test's own.
-const assert = require("node:assert/strict");
-const { before, after, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const http = require("node:http");
-const { mkdtemp, mkdir, readFile, readdir, rm, stat, utimes, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { before, after, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const http: typeof import("node:http") = require("node:http");
+const { mkdtemp, mkdir, readFile, readdir, rm, stat, utimes, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
@@ -19,10 +19,10 @@ const STALL_S = 1.0;      // UPLOAD_STALL_TIMEOUT in this fixture
 const LIMIT_S = 3.0;      // UPLOAD_TIME_LIMIT in this fixture
 const BODY_S = 0.5;       // BODY_READ_TIMEOUT in this fixture, which uploads no longer answer to
 const OP = "0123456789abcdef0123456789abcdef";
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // the first bytes of a real file of each kind, padded so each is a few KiB
-const HEADS = {
+const HEADS: Record<string, Buffer> = {
   png: Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"),
   jpg: Buffer.from("ffd8ffe000104a464946", "hex"),
   jpeg: Buffer.from("ffd8ffe000104a464946", "hex"),
@@ -46,13 +46,13 @@ const HEADS = {
   doc: Buffer.from("d0cf11e0a1b11ae1", "hex"),
   docx: Buffer.from("504b0304", "hex"),
 };
-const fileOf = ext => ext === "svg" ? HEADS.svg : Buffer.concat([HEADS[ext], Buffer.alloc(4096, 7)]);
+const fileOf: (ext: string) => Buffer = ext => ext === "svg" ? HEADS.svg : Buffer.concat([HEADS[ext], Buffer.alloc(4096, 7)]);
 
-let outer, uploads, origin, port, child, output = "";
+let outer: string, uploads: string, origin: string, port: number, child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>, output = "";
 
 // one raw request: the body goes out in the pieces given, each after its own
 // wait, and the answer is read whole. cut ends the socket after the pieces
-function send(route, pieces, { method = "POST", cut = false, headers = {} } = {}) {
+function send(route: string, pieces: [number, Buffer][], { method = "POST", cut = false, headers = {} }: { method?: string; cut?: boolean; headers?: Record<string, string> } = {}): Promise<UploadRouteAnswer> {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: "127.0.0.1", port, path: route, method, headers }, res => {
       let body = "";
@@ -76,7 +76,7 @@ function send(route, pieces, { method = "POST", cut = false, headers = {} } = {}
     })();
   });
 }
-const upload = (name, bytes, extra = "") =>
+const upload = (name: string, bytes: Buffer, extra = "") =>
   send("/upload?name=" + encodeURIComponent(name) + extra, [[0, bytes]]);
 const stored = async () => (await readdir(uploads)).filter(name => !name.startsWith("."));
 const parts = async () => (await readdir(uploads)).filter(name => name.endsWith(".part"));
@@ -135,7 +135,7 @@ test("startup clears a part file older than an upload may take and keeps a young
 
 test("a steady upload that takes longer than the old body clock is stored whole and owner-only", async () => {
   const piece = Buffer.alloc(32 * 1024, 5);
-  const pieces = [[0, fileOf("mp4")]];
+  const pieces: [number, Buffer][] = [[0, fileOf("mp4")]];
   for (let i = 0; i < 5; i++) pieces.push([400, piece]);   // about 2 s: four times BODY_READ_TIMEOUT
   const started = Date.now();
   const answer = await send("/upload?name=" + encodeURIComponent("Slow clip.mp4"), pieces);
@@ -165,7 +165,7 @@ test("an upload that goes quiet is cut on the silence clock and leaves nothing b
 });
 
 test("an upload that keeps dripping past the whole limit is cut too", async () => {
-  const pieces = [[0, fileOf("mp4")]];
+  const pieces: [number, Buffer][] = [[0, fileOf("mp4")]];
   for (let i = 0; i < 10; i++) pieces.push([STALL_S * 500, Buffer.alloc(1024, 1)]);  // 5 s, never silent
   const answer = await send("/upload?name=drip.mp4", pieces);
   assert.equal(answer.status, 408);
@@ -188,7 +188,7 @@ test("every allowed kind is stored when its first bytes are that kind", async ()
 test("a file whose bytes are not what its name says is refused in plain words", async () => {
   const before = await stored();
   const page = Buffer.from("<!doctype html><html><body><script>parent.pwned = 1</script></body></html>");
-  const cases = [["holiday.png", page, /not a PNG picture/], ["clip.mp4", page, /not an MP4 video/],
+  const cases: [string, Buffer, RegExp][] = [["holiday.png", page, /not a PNG picture/], ["clip.mp4", page, /not an MP4 video/],
                  ["notes.pdf", Buffer.from("just text"), /not a PDF/], ["report.docx", page, /not a Word document/],
                  ["photo.jpg", fileOf("png"), /not a JPEG picture/]];
   for (const [name, bytes, words] of cases) {

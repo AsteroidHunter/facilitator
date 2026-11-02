@@ -1,22 +1,22 @@
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { execFile, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { copyBridgeFiles } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { execFile, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { appendFile, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { copyBridgeFiles }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const LEGACY_COMMIT = "3e69e18e";
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as TestPortProbeServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -25,7 +25,7 @@ async function freePort() {
   return port;
 }
 
-function withTestPort(source) {
+function withTestPort(source: string) {
   const patched = source.replace(
     "PORT = 8877",
     "PORT = int(os.environ['FACILITATOR_TEST_PORT'])",
@@ -36,7 +36,7 @@ function withTestPort(source) {
 
 // logs, when given, keeps every run's dated files in the sandbox: a legacy
 // server would otherwise write them beside its own folder
-function launch(file, cwd, port, logs) {
+function launch(file: string, cwd: string, port: number, logs?: string) {
   const run = {
     child: spawn("python3", [file], {
       cwd,
@@ -52,7 +52,7 @@ function launch(file, cwd, port, logs) {
   return run;
 }
 
-async function waitReady(run, origin) {
+async function waitReady(run: ReturnType<typeof launch>, origin: string) {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
     if (run.child.exitCode !== null)
@@ -65,7 +65,7 @@ async function waitReady(run, origin) {
   throw new Error(`fixture server did not become ready:\n${run.output}`);
 }
 
-async function waitExit(run) {
+async function waitExit(run: ReturnType<typeof launch>) {
   if (run.child.exitCode !== null) return run.child.exitCode;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(
@@ -77,14 +77,14 @@ async function waitExit(run) {
   });
 }
 
-async function stop(run) {
+async function stop(run: ReturnType<typeof launch> | undefined) {
   if (run && run.child.exitCode === null && run.child.signalCode === null) {
     run.child.kill("SIGTERM");
     await once(run.child, "exit");
   }
 }
 
-async function snapshot(file) {
+async function snapshot(file: string) {
   try {
     return { exists: true, bytes: await readFile(file) };
   } catch (error) {
@@ -163,13 +163,13 @@ test("a startup that loses the port cannot migrate under the running legacy serv
       + "    data_folder.move(clone, data_folder.plan(clone))\n", outer], { cwd: fixture });
     correctedRun = launch(correctedFile, fixture, port, logs);
     await waitReady(correctedRun, origin);
-    const state = await (await fetch(origin + "/state")).json();
-    const migrated = state.boxes.find(box => box.id === "m1");
+    const state: BoardState = await (await fetch(origin + "/state")).json();
+    const migrated = state.boxes.find(box => box.id === "m1")!;
     assert.equal(migrated.replyFull, "Late full");
     assert.equal(migrated.replyShort, "Late compact");
 
-    const thread = await (await fetch(origin + "/thread?box=m1&n=20")).json();
-    const latest = thread.messages.filter(message => message.kind === "agent").at(-1);
+    const thread: ThreadAnswer = await (await fetch(origin + "/thread?box=m1&n=20")).json();
+    const latest = thread.messages.filter(message => message.kind === "agent").at(-1)!;
     assert.equal(latest.text, "Late full");
     assert.equal(latest.replyFull, "Late full");
     assert.equal(latest.replyShort, "Late compact");
@@ -234,7 +234,7 @@ test("a truncated transcript tail stays separate from the durable schema boundar
     const laterText = "Later compact\n---\nLater full";
     await appendFile(transcriptPath,
       JSON.stringify({ kind: "agent", box: "m1", text: laterText }) + "\n");
-    const thread = await (await fetch(origin + "/thread?box=m1&n=20")).json();
+    const thread: ThreadAnswer = await (await fetch(origin + "/thread?box=m1&n=20")).json();
     const agents = thread.messages.filter(message => message.kind === "agent");
     assert.deepEqual([agents[0].replyShort, agents[0].replyFull],
       ["Old compact", "Old full"]);

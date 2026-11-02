@@ -4,24 +4,24 @@
 // take a browser's one-time copy only while the store is empty, survive a
 // restart, and never move the board's own revision, so a box dragged on the
 // desktop sends no phone a new board. One sandbox board on its own free pair.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const http = require("node:http");
-const path = require("node:path");
-const { once } = require("node:events");
-const box = require("./board-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const http: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const { once }: typeof import("node:events") = require("node:events");
+const box: import("./board-sandbox.cts").Api = require("./board-sandbox.cts");
 
-let place, port, run;
-const url = route => `http://127.0.0.1:${port}${route}`;
+let place: BoardSandbox, port: number, run: BoardSandboxRun;
+const url: (route: string) => string = route => `http://127.0.0.1:${port}${route}`;
 // Each call goes out on node:http, and its whole answer is read before it is
 // handed back. Node's own fetch can throw an error no test can catch when an
 // answer over 64 KiB is still arriving as the board closes the connection,
 // which the board does after every answer (undici issue 5360).
-function request(where, { method = "GET", headers = {}, body } = {}) {
+function request(where: string, { method = "GET", headers = {}, body }: SettingsStoreRequestInit = {}): Promise<SettingsStoreAnswer> {
   return new Promise((resolve, reject) => {
     const req = http.request(where, { method, headers }, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on("data", chunk => chunks.push(chunk));
       res.on("error", reject);
       res.on("end", () => {
@@ -34,9 +34,9 @@ function request(where, { method = "GET", headers = {}, body } = {}) {
   });
 }
 // the board is locked as a real one is, so each call carries its agent key
-const call = (where, init = {}) => request(where, { ...init, headers: { ...box.keyed(place), ...init.headers } });
+const call = (where: string, init: SettingsStoreRequestInit = {}) => request(where, { ...init, headers: { ...box.keyed(place), ...init.headers } });
 const read = async () => (await call(url("/settings"))).json();
-const write = (body, query = "") => call(url("/settings" + query), { method: "POST", body: JSON.stringify(body) });
+const write = (body: unknown, query = "") => call(url("/settings" + query), { method: "POST", body: JSON.stringify(body) });
 
 before(async () => {
   port = await box.freePortPair();

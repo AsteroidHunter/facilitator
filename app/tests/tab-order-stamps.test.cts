@@ -7,27 +7,27 @@
 // Cards saved before the board stamped them are filled once at start from the
 // latest dock, park or done row the transcript holds for the card, else from the
 // card's own ts, and a start never touches a stamp that is already there.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { appendFile, copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { appendFile, copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pause: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-let child, fixtureDir, origin, port, serverOutput = "";
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>, fixtureDir: string, origin: string, port: number, serverOutput = "";
 
-async function get(route) {
+async function get<T = any>(route: string): Promise<{ status: number; body: T }> {
   const response = await fetch(origin + route);
   return { status: response.status, body: await response.json() };
 }
 
-async function post(route, body = "") {
+async function post(route: string, body = "") {
   const response = await fetch(origin + route, { method: "POST", body });
   const answer = await response.json();
   assert.equal(response.status, 200, `${route}: ${JSON.stringify(answer)}`);
@@ -63,15 +63,15 @@ async function stopServer() {
 
 const statePath = () => path.join(dataOf(fixtureDir), "state.json");
 const transcriptPath = () => path.join(dataOf(fixtureDir), "transcript.jsonl");
-const readState = async () => JSON.parse(await readFile(statePath(), "utf8"));
-const writeState = state => writeFile(statePath(), JSON.stringify(state, null, 1));
+const readState: () => Promise<TabOrderStampsSavedBoard> = async () => JSON.parse(await readFile(statePath(), "utf8"));
+const writeState: (state: TabOrderStampsSavedBoard) => Promise<void> = state => writeFile(statePath(), JSON.stringify(state, null, 1));
 const readTranscript = async () =>
   (await readFile(transcriptPath(), "utf8")).trim().split("\n").map(line => JSON.parse(line));
 
-const make = async title => (await post("/create?owner=facilitator", title)).id;
-const desk = async id => (await get("/state")).body.boxes.find(b => b.id === id);
-const phone = async id => (await get("/m/state?since=")).body.boxes.find(b => b.id === id);
-const saved = async id => (await readState()).boxes.find(b => b.id === id);
+const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const desk: (id: string) => Promise<BoardBox> = async id => (await get<BoardState>("/state")).body.boxes.find(b => b.id === id)!;
+const phone: (id: string) => Promise<PhoneBox> = async id => (await get<PhoneWholeReading>("/m/state?since=")).body.boxes.find(b => b.id === id)!;
+const saved: (id: string) => Promise<any> = async id => (await readState()).boxes.find(b => b.id === id);
 
 before(async () => {
   fixtureDir = appFolder("facilitator-tab-stamps-");
@@ -239,9 +239,9 @@ test("the phone's lean reading carries the stamp of a card that changed", async 
   const held = (await get("/m/state?since=")).body;
   assert.ok(held.epoch, "the whole reading names its run");
   await post(`/park?box=${id}&v=1`);
-  const lean = (await get(`/m/state?since=${held.rev}&delta=${held.epoch}`)).body;
+  const lean: PhoneState = (await get(`/m/state?since=${held.rev}&delta=${held.epoch}`)).body;
   assert.equal(lean.delta, held.rev, "the reading was not lean");
-  const card = lean.boxes.find(b => b.id === id);
+  const card = lean.boxes!.find(b => b.id === id);
   assert.ok(card, "the changed card was not in the lean reading");
   assert.ok(card.parkedTs > 0, "the lean reading left out parkedTs");
   const parkedAt = card.parkedTs;
@@ -249,25 +249,25 @@ test("the phone's lean reading carries the stamp of a card that changed", async 
   const next = (await get(`/m/state?since=${lean.rev}`)).body;
   await post(`/park?box=${id}&v=0`);
   await post(`/done?box=${id}&v=1`);
-  const later = (await get(`/m/state?since=${next.rev}&delta=${next.epoch}`)).body;
-  const moved = later.boxes.find(b => b.id === id);
+  const later: PhoneState = (await get(`/m/state?since=${next.rev}&delta=${next.epoch}`)).body;
+  const moved = later.boxes!.find(b => b.id === id)!;
   assert.deepEqual([moved.parkedTs, moved.done], [0, true]);
   assert.ok(moved.doneTs >= parkedAt, "the lean reading left out doneTs");
 });
 
 // ---- cards saved before the board stamped them ----------------------------------------
 const STAMPS = ["docked_ts", "parked_ts", "done_ts"];
-const withoutStamps = state => {
+const withoutStamps: (state: TabOrderStampsSavedBoard) => TabOrderStampsSavedBoard = state => {
   const copy = JSON.parse(JSON.stringify(state));
   delete copy.rev;
   for (const box of copy.boxes) for (const key of STAMPS) delete box[key];
   return copy;
 };
-const withoutRev = state => { const copy = JSON.parse(JSON.stringify(state)); delete copy.rev; return copy; };
+const withoutRev: (state: TabOrderStampsSavedBoard) => TabOrderStampsSavedBoard = state => { const copy = JSON.parse(JSON.stringify(state)); delete copy.rev; return copy; };
 
 test("a board saved before the stamps is filled once from its transcript, and a start never moves a stamp", async () => {
   const names = ["P1", "P2", "D1", "D2", "PX", "DX", "C1", "C2", "O", "K1", "K2", "KX", "KC"];
-  const id = {};
+  const id: Record<string, string> = {};
   for (const name of names) id[name] = await make("Backfill " + name);
 
   // one start first, so the defaults the board adds to a new card on its next start are already
@@ -276,7 +276,7 @@ test("a board saved before the stamps is filled once from its transcript, and a 
   await startServer();
   await stopServer();
   const old = await readState();
-  const flags = {
+  const flags: Record<string, { parked?: boolean; done?: boolean; docked?: boolean }> = {
     P1: { parked: true }, P2: { parked: true }, D1: { done: true }, D2: { done: true },
     PX: { parked: true }, DX: { done: true }, C1: { parked: true }, C2: { done: true }, O: {},
     K1: { docked: true }, K2: { docked: true }, KX: { docked: true }, KC: { docked: true },
@@ -322,7 +322,7 @@ test("a board saved before the stamps is filled once from its transcript, and a 
 
   await startServer();
   const first = await readState();
-  const want = {
+  const want: Record<string, [string, number]> = {
     P1: ["parked_ts", 1000.25], P2: ["parked_ts", 3000.5], D1: ["done_ts", 4000], D2: ["done_ts", 6000.75],
     PX: ["parked_ts", 900.5 + 4], DX: ["done_ts", 900.5 + 5], C1: ["parked_ts", 900.5 + 6], C2: ["done_ts", 900.5 + 7],
     K1: ["docked_ts", 1200.5], K2: ["docked_ts", 1500.5], KX: ["docked_ts", 900.5 + 11], KC: ["docked_ts", 900.5 + 12],

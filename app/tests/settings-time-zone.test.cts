@@ -2,11 +2,11 @@
 // shown with the browser's own name for it and its offset now, never with
 // underscores and with no city. The function is read out of card-logic.js and run as it is.
 // No browser and no server.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 // the shared settings code, which the Mac page and the phone's drawer both draw it with
 const LOGIC = readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8");

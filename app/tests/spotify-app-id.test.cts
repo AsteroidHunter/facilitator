@@ -2,28 +2,28 @@
 // run.config.json and hands it to the page on /state, and the page it serves
 // carries no id of its own. Server side only: a scratch board on a free port,
 // no live board and no port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer, request: httpRequest } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer, request: httpRequest }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "data", ".venv", "bin", "python3");
 const INVENTED = "invented-spotify-app-id-31415926";
 
-let baseDir;
-let serverSource;
+let baseDir: string;
+let serverSource: string;
 let seq = 0;
-const running = [];
+const running: import("node:child_process").ChildProcess[] = [];
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as TestPortProbeServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -36,15 +36,15 @@ async function freePort() {
 // own fetch can throw an error no test can catch when an answer over 64 KiB,
 // such as the page, is still arriving as the board closes the connection,
 // which the board does after every answer (undici issue 5360).
-function request(where) {
+function request(where: string): Promise<{ ok: boolean; text: () => Promise<string>; json: () => Promise<any> }> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(where, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on("data", chunk => chunks.push(chunk));
       res.on("error", reject);
       res.on("end", () => {
         const text = Buffer.concat(chunks).toString("utf8");
-        resolve({ ok: res.statusCode >= 200 && res.statusCode < 300,
+        resolve({ ok: res.statusCode! >= 200 && res.statusCode! < 300,
                   text: async () => text, json: async () => JSON.parse(text) });
       });
     });
@@ -56,7 +56,7 @@ function request(where) {
 // A server of its own in a scratch directory, on a free port, given only the
 // config the case names. index.html is copied verbatim so the served page is
 // the one this repo ships.
-async function startServer(config) {
+async function startServer(config: Record<string, string>) {
   // a checkout of its own beside the others: code in srv-N/app, its files in srv-N/data
   const dir = path.join(baseDir, "srv-" + (++seq), "app");
   await mkdir(dir, { recursive: true });
