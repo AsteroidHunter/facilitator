@@ -30,30 +30,30 @@
 //   COMPOSE_WALK_PAGES  a comma list of mac-formatted, phone-formatted, mac-plain, phone-plain
 //   COMPOSE_WALK_TABS   background tabs each page's share of the matrix is split over (4)
 "use strict";
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const fixture = require("./compose-cdp-fixture.cts");
-const M = require("./compose-walk-model.cts");
-const W = require("./compose-walk-matrix.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const fixture: import("./compose-cdp-fixture.cts").Api = require("./compose-cdp-fixture.cts");
+const M: import("./compose-walk-model.cts").Api = require("./compose-walk-model.cts");
+const W: import("./compose-walk-matrix.cts").Api = require("./compose-walk-matrix.cts");
 
 const { DESKTOP, PHONE, ROW, settle, card, clearLane, open, pickDesktopCard, pickPhoneCard, editorOn, until } = fixture;
 const OUT = process.env.COMPOSE_WALK_OUT || "";
 const ONLY = process.env.COMPOSE_WALK_ONLY ? new RegExp(process.env.COMPOSE_WALK_ONLY) : null;
 const PAGES = (process.env.COMPOSE_WALK_PAGES || "mac-formatted,phone-formatted,mac-plain,phone-plain").split(",");
 const KEYBOARD = 336;   // the phone's on-screen keyboard, in the stand-in viewport
-const TABS = Math.max(1, +process.env.COMPOSE_WALK_TABS || 4);   // background tabs per page
+const TABS = Math.max(1, +process.env.COMPOSE_WALK_TABS! || 4);   // background tabs per page
 const C = M.loadEditor();
 
 // ---- keys --------------------------------------------------------------------------
 
-const NAMED = {
+const NAMED: Record<string, [number, string, string?]> = {
   Backspace: [8, "Backspace"], Delete: [46, "Delete"], Enter: [13, "Enter", "\r"], Tab: [9, "Tab"],
   ArrowLeft: [37, "ArrowLeft"], ArrowUp: [38, "ArrowUp"], ArrowRight: [39, "ArrowRight"],
   ArrowDown: [40, "ArrowDown"], Home: [36, "Home"], End: [35, "End"], z: [90, "KeyZ"],
 };
-function charKey(ch) {
+function charKey(ch: string): ComposeWalkBrowserKey | null {
   if (/^[a-z]$/.test(ch)) return { vk: ch.toUpperCase().charCodeAt(0), code: "Key" + ch.toUpperCase() };
   if (/^[0-9]$/.test(ch)) return { vk: 48 + +ch, code: "Digit" + ch };
   return {
@@ -61,10 +61,10 @@ function charKey(ch) {
     "*": { vk: 56, code: "Digit8", shift: true }, "#": { vk: 51, code: "Digit3", shift: true },
     ".": { vk: 190, code: "Period" }, ">": { vk: 190, code: "Period", shift: true },
     "`": { vk: 192, code: "Backquote" },
-  }[ch] || null;
+  }[ch as ComposeWalkBrowserKeyChar] || null;
 }
 // the edit commands a Mac sends with each key, as its key bindings give them
-const MAC = {
+const MAC: Record<string, string[]> = {
   "Backspace": ["deleteBackward"], "Shift+Backspace": ["deleteBackward"], "Delete": ["deleteForward"],
   "Alt+Backspace": ["deleteWordBackward"], "Alt+Delete": ["deleteWordForward"],
   "Meta+Backspace": ["deleteToBeginningOfLine"], "Meta+Delete": ["deleteToEndOfLine"],
@@ -87,18 +87,18 @@ const MAC = {
   "Shift+End": ["moveToEndOfDocumentAndModifySelection"],
   "Meta+z": ["undo"], "Shift+Meta+z": ["redo"],
 };
-const MODS = { Alt: [1, 18, "AltLeft"], Ctrl: [2, 17, "ControlLeft"], Meta: [4, 91, "MetaLeft"], Shift: [8, 16, "ShiftLeft"] };
+const MODS: Record<string, [number, number, string]> = { Alt: [1, 18, "AltLeft"], Ctrl: [2, 17, "ControlLeft"], Meta: [4, 91, "MetaLeft"], Shift: [8, 16, "ShiftLeft"] };
 
 // One key, down and up, with its modifiers held: the event carries them, which
 // is what the editor and the page read
-async function press(cdp, combo) {
+async function press(cdp: import("puppeteer-core").CDPSession, combo: string) {
   const parts = combo.split("+");
-  const name = parts.pop();
+  const name = parts.pop()!;
   let bits = 0;
   for (const m of parts) bits |= MODS[m][0];
   let vk, code, text;
   if (NAMED[name]) [vk, code, text] = NAMED[name];
-  else { const k = charKey(name); vk = k.vk; code = k.code; text = name; }
+  else { const k = charKey(name)!; vk = k.vk; code = k.code; text = name; }
   if (bits & (2 | 4)) text = undefined;
   const commands = (MAC[combo] || []).slice();
   await cdp.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", key: name, code,
@@ -108,7 +108,7 @@ async function press(cdp, combo) {
 
 // a character as the page's keyboard types it: a key with its text on the
 // Mac, the phone keyboard's own insertion on the phone
-async function typeChar(cdp, ch, phone) {
+async function typeChar(cdp: import("puppeteer-core").CDPSession, ch: string, phone: boolean) {
   const k = charKey(ch);
   if (phone || !k) { await cdp.send("Input.insertText", { text: ch }); return; }
   await press(cdp, (k.shift ? "Shift+" : "") + ch);
@@ -118,24 +118,24 @@ async function typeChar(cdp, ch, phone) {
 
 function installHelper() {
   const ROW = "article.box.sel textarea";
-  const row = () => document.querySelector(ROW);
+  const row = () => document.querySelector<HTMLTextAreaElement>(ROW)!;
   const view = () => { const f = ComposeFormat.fieldOf(row()); return f && f.view; };
   const STYLE = { "cf-em": "e", "cf-strong": "s", "cf-strike": "x", "cf-code": "c", "cf-link": "l" };
   // where a plain field's own rows wrap, read off a copy of it laid out the
   // same way
-  let mirror = null;
-  function plainRows(text) {
+  let mirror: HTMLDivElement | null = null;
+  function plainRows(text: string) {
     const ta = row();
     if (!mirror) { mirror = document.createElement("div"); document.body.appendChild(mirror); }
     const cs = getComputedStyle(ta);
     for (const p of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "paddingLeft",
-                     "paddingRight", "borderLeftWidth", "borderRightWidth", "boxSizing", "tabSize", "wordSpacing"])
+                     "paddingRight", "borderLeftWidth", "borderRightWidth", "boxSizing", "tabSize", "wordSpacing"] as const)
       mirror.style[p] = cs[p];
     Object.assign(mirror.style, { position: "absolute", left: "-9999px", top: "0", visibility: "hidden",
       whiteSpace: "pre-wrap", overflowWrap: "break-word", wordBreak: cs.wordBreak, width: ta.clientWidth + "px" });
     mirror.textContent = text + "\u200b";
-    const node = mirror.firstChild, range = document.createRange();
-    const tops = [];
+    const node = mirror.firstChild!, range = document.createRange();
+    const tops: (number | null)[] = [];
     for (let p = 0; p < text.length; p++) {
       range.setStart(node, p); range.setEnd(node, p + 1);
       const r = range.getClientRects()[0];
@@ -146,7 +146,7 @@ function installHelper() {
   // An untouched text field laid out as the row is, with nothing of the page's
   // listening on it: what the browser itself does with a key in a plain field,
   // which the row's plain face is held to
-  let reference = null;
+  let reference: HTMLTextAreaElement | null = null;
   function ref() {
     if (reference) return reference;
     const ta = row(), cs = getComputedStyle(ta);
@@ -154,7 +154,7 @@ function installHelper() {
     for (const p of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing", "wordSpacing",
                      "tabSize", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth",
                      "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "borderStyle", "boxSizing",
-                     "whiteSpace", "overflowWrap", "wordBreak", "textIndent"])
+                     "whiteSpace", "overflowWrap", "wordBreak", "textIndent"] as const)
       reference.style[p] = cs[p];
     Object.assign(reference.style, { position: "fixed", left: "0", top: "0", width: ta.offsetWidth + "px",
       height: Math.max(ta.offsetHeight, 200) + "px", opacity: "0", zIndex: "-1", resize: "none" });
@@ -162,7 +162,7 @@ function installHelper() {
     return reference;
   }
   window.__walk = {
-    refSet(doc, anchor, head) {
+    refSet(doc: string, anchor: number, head: number) {
       const r = ref();
       r.value = "\u2063";
       r.value = doc;
@@ -181,7 +181,7 @@ function installHelper() {
         channel.port2.postMessage(0);
       });
     },
-    set(doc, anchor, head, plain) {
+    set(doc: string, anchor: number, head: number, plain: boolean) {
       const r = row();
       r.value = "\u2063";
       r.value = doc;
@@ -193,16 +193,16 @@ function installHelper() {
     },
     // a task later, so a selection the browser itself moved (selectionchange
     // is a task of its own) has reached the editor first
-    read(lines) {
+    read(lines: boolean) {
       return new Promise(resolve => {
         const channel = new MessageChannel();
         channel.port1.onmessage = () => resolve(this.readNow(lines));
         channel.port2.postMessage(0);
       });
     },
-    readNow(lines) {
+    readNow(lines: boolean) {
       const r = row(), v = view();
-      const out = { doc: r.value, focused: ComposeFormat.focused(r), formatted: !!v };
+      const out: ComposeWalkBrowserRead = { doc: r.value, focused: ComposeFormat.focused(r), formatted: !!v };
       if (v) { out.anchor = v.state.selection.main.anchor; out.head = v.state.selection.main.head; }
       else {
         const back = r.selectionDirection === "backward";
@@ -211,16 +211,16 @@ function installHelper() {
       }
       if (lines && v) out.lines = [...v.contentDOM.querySelectorAll(".cm-line")].map(line => {
         let shown = "", last = "";
-        const runs = [];
-        const painted = new Set();   // a bullet's own marker character is painted over once
-        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        const runs: [string, string][] = [];
+        const painted = new Set<Element>();   // a bullet's own marker character is painted over once
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT) as TextWalker;
         for (let n; (n = walker.nextNode());) {
-          if (n.parentElement.closest(".cm-placeholder, [contenteditable=false]")) continue;
+          if (n.parentElement!.closest(".cm-placeholder, [contenteditable=false]")) continue;
           let style = "";
           for (let el = n.parentElement; el && el !== line; el = el.parentElement)
             for (const [cls, s] of Object.entries(STYLE)) if (el.classList.contains(cls)) style += s;
           style = [...new Set(style)].sort().join("");
-          const bullet = n.parentElement.closest(".cf-bullet");
+          const bullet = n.parentElement!.closest(".cf-bullet");
           let text = n.data;
           if (bullet && !painted.has(bullet) && /[-*+]/.test(text)) { text = text.replace(/[-*+]/, "•"); painted.add(bullet); }
           // a run is the characters on show next to each other in one style
@@ -237,8 +237,8 @@ function installHelper() {
       });
       return out;
     },
-    paste(plain, html) {
-      const t = document.activeElement;
+    paste(plain: string, html: string | null) {
+      const t = document.activeElement!;
       const data = new DataTransfer();
       data.setData("text/plain", plain);
       if (html) data.setData("text/html", html);
@@ -250,7 +250,7 @@ function installHelper() {
     // the visual rows of the document: for each line, the positions its rows start at
     rows() {
       const r = row(), v = view(), doc = r.value;
-      const out = [];
+      const out: ComposeWalkBrowserLineRows[] = [];
       let from = 0;
       const tops = v ? null : plainRows(doc);
       for (const text of doc.split("\n")) {
@@ -259,7 +259,7 @@ function installHelper() {
         for (let p = from; p < from + text.length; p++) {
           let top;
           if (v) { const c = v.coordsAtPos(p, 1); top = c ? Math.round(c.top) : null; }
-          else top = tops[p] == null ? null : Math.round(tops[p]);
+          else top = tops![p] == null ? null : Math.round(tops![p]!);
           if (top == null) continue;
           if (last != null && top > last + 2) starts.push(p);
           last = top;
@@ -274,7 +274,7 @@ function installHelper() {
 
 // ---- one page ------------------------------------------------------------------------
 
-async function openPage(name, tab) {
+async function openPage(name: string, tab: number) {
   const [surface, face] = name.split("-");
   // a card of its own for each tab, so no two tabs keep a draft for one card
   const id = await card(`Walk ${name} ${tab}`, "A reply to type under.");
@@ -287,23 +287,23 @@ async function openPage(name, tab) {
     opened = await open(`/m?box=${id}`, PHONE, { setting, fakeViewport: true });
     await pickPhoneCard(opened.page, id);
   }
-  return { ...opened, surface, face, name, id };
+  return { ...opened, surface, face, name, id } as ComposeWalkBrowserTab;
 }
 
 // Every tab of a face is opened before any of them is walked: opening a tab
 // clears the phone's storage, and a phone tab opened earlier would read the
 // board's default face back out of it. The face is then set in each tab
 // itself, and waited for.
-async function readyPage(P) {
+async function readyPage(P: ComposeWalkBrowserTab) {
   const { page, surface, face } = P;
   const on = face === "formatted";
   await page.evaluate(want => ComposeFormat.setEnabled(want), on);
-  await until(page, ([where, want]) => {
+  await until<[string, boolean]>(page, ([where, want]) => {
     const field = ComposeFormat.fieldOf(document.querySelector(where));
     return !!field && field.formatted() === want;
   }, "the row to wear its " + face + " face", 30000, [ROW, on]);
   await page.evaluate(installHelper);
-  await page.evaluate(where => document.querySelector(where).focus(), ROW);
+  await page.evaluate(where => document.querySelector<HTMLTextAreaElement>(where)!.focus(), ROW);
   P.sent = [];
   page.on("request", request => {
     if (request.method() === "POST" && new URL(request.url()).pathname === "/send") P.sent.push(request.postData());
@@ -317,7 +317,7 @@ async function readyPage(P) {
 }
 
 // the rows a position stands on, for the reference: its row's start and end
-function rowsOf(table) {
+function rowsOf(table: ComposeWalkBrowserLineRows[]): ComposeWalkRows {
   return pos => {
     const line = table.find(l => pos >= l.from && pos <= l.to) || table[table.length - 1];
     let start = line.from, end = line.to;
@@ -327,7 +327,7 @@ function rowsOf(table) {
     return { from: start, to: end };
   };
 }
-function rowIndex(table, pos) {
+function rowIndex(table: ComposeWalkBrowserLineRows[], pos: number) {
   let index = 0;
   for (const line of table) {
     if (pos >= line.from && pos <= line.to) {
@@ -340,18 +340,18 @@ function rowIndex(table, pos) {
   return index - 1;
 }
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const show = s => JSON.stringify(s.doc) + " @" + (s.anchor === s.head ? s.head : s.anchor + ".." + s.head);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const show: (s: ComposeWalkState) => string = s => JSON.stringify(s.doc) + " @" + (s.anchor === s.head ? s.head : s.anchor + ".." + s.head);
 
 // ---- one cell ----------------------------------------------------------------------------
 
 // The plain face's reference: the same steps in the untouched field, each
 // state it leaves, and where undo takes it. A new line goes in as the field's
 // own line break, and Tab, which the board answers, stops it.
-async function referenceRun(P, doc, at, edit) {
+async function referenceRun(P: ComposeWalkBrowserTab, doc: string, at: ComposeWalkPosition, edit: ComposeWalkMatrixEdit) {
   const { page, cdp, surface } = P;
   await page.evaluate((d, a, h) => window.__walk.refSet(d, a, h), doc, at.anchor, at.head);
-  const steps = [];
+  const steps: ComposeWalkState[] = [];
   let before = doc, base = null, changes = 0;
   for (const st of edit.steps) {
     if (st[0] === "key" && /Tab$/.test(st[1])) break;
@@ -378,7 +378,7 @@ async function referenceRun(P, doc, at, edit) {
   return { steps, undo, redo };
 }
 
-async function runCell(P, shape, doc, at, edit, table) {
+async function runCell(P: ComposeWalkBrowserTab, shape: string, doc: string, at: ComposeWalkPosition, edit: ComposeWalkMatrixEdit, table: ComposeWalkBrowserLineRows[]) {
   const { page, cdp, face, surface } = P;
   const phone = surface === "phone";
   const plain = face === "plain";
@@ -389,7 +389,7 @@ async function runCell(P, shape, doc, at, edit, table) {
   let base = null;           // the state the first change was made from, for undo
   let changes = 0;
   let blurred = false;
-  const fail = (aspect, expected, actual, rule) => ({
+  const fail = (aspect: string, expected: unknown, actual: unknown, rule: string | undefined) => ({
     page: P.name, shape, doc, at: at.label, anchor: at.anchor, head: at.head, edit: edit.name, aspect, rule,
     expected, actual,
   });
@@ -450,19 +450,19 @@ async function runCell(P, shape, doc, at, edit, table) {
       blurred = true;
       break;
     }
-    if (got.doc !== want.state.doc) return fail("words", show(want.state), show(now), want.rule);
-    if (got.anchor !== want.state.anchor || got.head !== want.state.head) return fail("caret", show(want.state), show(now), want.rule);
+    if (got.doc !== want.state!.doc) return fail("words", show(want.state!), show(now), want.rule);
+    if (got.anchor !== want.state!.anchor || got.head !== want.state!.head) return fail("caret", show(want.state!), show(now), want.rule);
     // the editor's history holds an edit from the first character typed or
     // pasted, even one that writes the words back as they were
     const edits = got.doc !== before.doc || (!plain && (st[0] === "type" || st[0] === "paste"));
     if (edits) { if (!base) base = before; changes++; }
-    model = want.state;
+    model = want.state!;
     if (last && !plain) {
       const expected = M.drawn(C, model.doc, [{ from: Math.min(model.anchor, model.head), to: Math.max(model.anchor, model.head) }]);
       const actual = got.lines;
       // an empty line hangs on an item's column or does not, and either way
       // there is nothing on it to see
-      const alike = (e, a) => !!a && same({ ...e, item: e.shown ? e.item : null }, { ...a, item: e.shown ? a.item : null });
+      const alike = (e: ComposeWalkDrawnLine, a: ComposeWalkDrawnLine | undefined) => !!a && same({ ...e, item: e.shown ? e.item : null }, { ...a, item: e.shown ? a.item : null });
       if (expected.length !== actual.length || expected.some((line, i) => !alike(line, actual[i]))) {
         const n = expected.findIndex((line, i) => !alike(line, actual[i]));
         return fail("drawing", { line: n + 1, ...expected[n] }, { line: n + 1, ...(actual[n] || null) }, "drawn");
@@ -496,9 +496,9 @@ async function runCell(P, shape, doc, at, edit, table) {
   return null;
 }
 
-async function sendCell(P, shape, doc, at) {
+async function sendCell(P: ComposeWalkBrowserTab, shape: string, doc: string, at: ComposeWalkPosition) {
   const { page, cdp, face } = P;
-  const fail = (aspect, expected, actual) => ({ page: P.name, shape, doc, at: at.label, anchor: at.anchor,
+  const fail = (aspect: string, expected: unknown, actual: unknown) => ({ page: P.name, shape, doc, at: at.label, anchor: at.anchor,
     head: at.head, edit: "Return sends", aspect, rule: "box: Return sends the words as typed", expected, actual });
   await page.evaluate((d, a, h, p) => window.__walk.set(d, a, h, p), doc, at.anchor, at.head, face === "plain");
   P.sent.length = 0;
@@ -515,14 +515,14 @@ async function sendCell(P, shape, doc, at) {
 
 // One tab's share of a page's matrix: every TABS-th position of every shape.
 // The tabs of a page have the one layout, so they read the same positions.
-async function walkTab(P, tab) {
+async function walkTab(P: ComposeWalkBrowserTab, tab: number) {
   const name = P.name;
-  const failures = [];
+  const failures: ComposeWalkBrowserFailure[] = [];
   let cells = 0, k = 0;
   try {
     for (const [shape, doc] of Object.entries(W.SHAPES)) {
       await P.page.evaluate((d) => window.__walk.set(d, 0, 0, false), doc);
-      const table = await P.page.evaluate(() => window.__walk.rows());
+      const table: ComposeWalkBrowserLineRows[] = await P.page.evaluate(() => window.__walk.rows());
       const wraps = new Set(table.flatMap(l => l.starts.slice(1)));
       for (const at of W.positions(doc, C, wraps, P.face)) {
         if (k++ % TABS !== tab) continue;
@@ -567,18 +567,18 @@ async function walkTab(P, tab) {
   return { cells, failures, problems: P.problems };
 }
 
-async function walkPage(tabs) {
+async function walkPage(tabs: ComposeWalkBrowserTab[]) {
   const parts = await Promise.all(tabs.map((P, tab) => walkTab(P, tab)));
   return { cells: parts.reduce((n, p) => n + p.cells, 0), failures: parts.flatMap(p => p.failures),
            problems: parts.flatMap(p => p.problems) };
 }
 
-function summarise(name, result) {
-  const groups = new Map();
+function summarise(name: string, result: ComposeWalkBrowserResult) {
+  const groups = new Map<string, ComposeWalkBrowserGroup>();
   for (const f of result.failures) {
     const key = `${f.edit} | ${f.aspect} | ${f.rule || ""}`;
     if (!groups.has(key)) groups.set(key, { key, count: 0, example: f });
-    groups.get(key).count++;
+    groups.get(key)!.count++;
   }
   const sorted = [...groups.values()].sort((a, b) => b.count - a.count);
   if (OUT) {
@@ -603,7 +603,7 @@ for (const face of ["formatted", "plain"]) {
   const names = PAGES.filter(name => name.endsWith("-" + face));
   if (!names.length) continue;
   test(`the typing walk with the formatting ${face === "formatted" ? "on" : "off"}`, { timeout: 4 * 60 * 60 * 1000 }, async t => {
-    const opened = [];
+    const opened: ComposeWalkBrowserTab[] = [];
     for (const name of names) for (let tab = 0; tab < TABS; tab++) opened.push(await openPage(name, tab));
     for (const P of opened) await readyPage(P);
     const results = await Promise.all(names.map(name => walkPage(opened.filter(P => P.name === name))));

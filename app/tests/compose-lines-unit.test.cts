@@ -5,14 +5,14 @@
 // restored, dropped for cards that are gone, and the pages wiring it to the card
 // typing boxes and nowhere else.
 // Loaded in a sandbox with DOM stubs so it runs under node without a browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const noop = () => {};
 const el = () => ({ style: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
   dataset: {}, children: [], appendChild: noop, setAttribute: noop, addEventListener: noop });
@@ -20,23 +20,23 @@ const CARD_LOGIC = read("card-logic.js");
 
 // one page load: a fresh sandbox over a storage map that outlives it, the way a
 // browser's localStorage outlives a reload
-function load(store = new Map(), { broken = false } = {}) {
-  const sandbox = {
+function load(store: Map<string, string> = new Map(), { broken = false } = {}) {
+  const sandbox: ComposeLinesSandbox = {
     document: { createElement: el, getElementById: () => null, querySelector: () => null,
       querySelectorAll: () => [], addEventListener: noop, body: el() },
     setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
     requestAnimationFrame: noop, console, navigator: {}, location: {},
     localStorage: broken
       ? { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } }
-      : { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
+      : { getItem: k => (store.has(k) ? store.get(k)! : null), setItem: (k, v) => store.set(k, String(v)) },
   };
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(CARD_LOGIC, sandbox);
-  const lines = vm.runInContext("COMPOSE_LINES", sandbox);
+  const lines: string[] = vm.runInContext("COMPOSE_LINES", sandbox);
   return { sandbox, store, lines, math: vm.runInContext("Math", sandbox) };
 }
-const saved = store => JSON.parse(store.get("composelines"));
+const saved: (store: Map<string, string>) => any = store => JSON.parse(store.get("composelines")!);
 // a ta/field pair like a page's, to see what composeTurn does to it
 const card = () => ({ ta: { placeholder: "" }, field: null });
 
@@ -147,7 +147,7 @@ test("saved state restores after a reload, bag and all", () => {
 });
 
 test("a card with nothing saved starts with a random draw", () => {
-  const starts = new Set();
+  const starts = new Set<string>();
   for (let i = 0; i < 200; i++) {
     const { sandbox, store } = load();
     starts.add(sandbox.composeLine("m1244"));
@@ -208,23 +208,23 @@ test("a send turns the box's line, in the plain field and through the editor", (
 
 test("the card typing boxes show it and take a new one on a send, the onboarding box and titles do not", () => {
   const index = read("index.html"), phone = read("m.html");
-  assert.equal(index.match(/ta\.placeholder = composeLine\(b\.id\);/g).length, 2);   // large and small card
-  assert.equal(index.match(/placeholder: \(\) => composeLine\(b\.id\)/g).length, 2);
-  assert.equal(phone.match(/ta\.placeholder = composeLine\(b\.id\);/g).length, 1);
-  assert.equal(phone.match(/placeholder: \(\) => composeLine\(b\.id\)/g).length, 1);
+  assert.equal(index.match(/ta\.placeholder = composeLine\(b\.id\);/g)!.length, 2);   // large and small card
+  assert.equal(index.match(/placeholder: \(\) => composeLine\(b\.id\)/g)!.length, 2);
+  assert.equal(phone.match(/ta\.placeholder = composeLine\(b\.id\);/g)!.length, 1);
+  assert.equal(phone.match(/placeholder: \(\) => composeLine\(b\.id\)/g)!.length, 1);
   // a send takes the next line: the large card, the small card, the phone
-  assert.equal(index.match(/composeTurn\(/g).length, 2);
-  assert.equal(phone.match(/composeTurn\(/g).length, 1);
+  assert.equal(index.match(/composeTurn\(/g)!.length, 2);
+  assert.equal(phone.match(/composeTurn\(/g)!.length, 1);
   // a reading of the board drops the entries of cards that are gone
-  assert.equal(index.match(/composeKeep\(onBoard\)/g).length, 1);
-  assert.equal(phone.match(/composeKeep\(onBoard\)/g).length, 1);
+  assert.equal(index.match(/composeKeep\(onBoard\)/g)!.length, 1);
+  assert.equal(phone.match(/composeKeep\(onBoard\)/g)!.length, 1);
   assert.doesNotMatch(read("onboarding.html"), /composeLine|composeTurn|composeKeep|COMPOSE_LINES/);
   assert.doesNotMatch(phone, /twin\.placeholder/);
 });
 
 test("the grey is exactly #F0F0F0 at full opacity, never the accent", () => {
   for (const [name, rule] of [["index.html", /:is\(\.compose, \.mcompose\) textarea::placeholder,\s*:is\(\.compose, \.mcompose\) \.cffield \.cm-placeholder\{([^}]*)\}/],
-                              ["m.html", /\.compose textarea::placeholder, \.compose \.cffield \.cm-placeholder\{([^}]*)\}/]]) {
+                              ["m.html", /\.compose textarea::placeholder, \.compose \.cffield \.cm-placeholder\{([^}]*)\}/]] satisfies [string, RegExp][]) {
     const body = rule.exec(read(name));
     assert.ok(body, `${name}: placeholder rule`);
     assert.match(body[1], /color:#F0F0F0;/);

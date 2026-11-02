@@ -1,19 +1,19 @@
 // The actual retained-frame controller, exercised without a browser. These
 // checks establish routing and state ownership, not rendered pixels.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const fs: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const vm: typeof import("node:vm") = require('node:vm');
 const ROOT = process.env.MAC_PHONE_SOURCE_ROOT || path.join(__dirname, '..');
 function api() {
   const scope = vm.createContext({});
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'mac-phone-view.js'), 'utf8'), scope);
   return scope.MacPhoneView;
 }
-function node(tag) {
-  const handlers = {}, attrs = {}, classes = new Set();
-  const el = { tagName: tag.toUpperCase(), hidden: false, inert: false, dataset: {}, children: [],
+function node(tag: string) {
+  const handlers: Record<string, ((value: object) => void)[]> = {}, attrs: Record<string, string> = {}, classes = new Set<string>();
+  const el: MacPhoneViewNode = { tagName: tag.toUpperCase(), hidden: false, inert: false, dataset: {}, children: [],
     append(...items) { this.children.push(...items); },
     appendChild(item) { this.children.push(item); return item; },
     setAttribute(k, v) { attrs[k] = String(v); },
@@ -24,7 +24,7 @@ function node(tag) {
   };
   return el;
 }
-function adapter(state) {
+function adapter(state: MacPhoneViewState): MacPhoneViewAdapter {
   return { state: structuredClone(state), held: false, available: true, captures: 0, restores: 0,
     capture() { this.captures++; return structuredClone(this.state); },
     restore(value) { this.restores++; this.state = structuredClone(value); },
@@ -32,11 +32,11 @@ function adapter(state) {
     focus(value) { this.focused = structuredClone(value); },
   };
 }
-function fixture(state = { owner: 'one', id: 'a', drafts: { a: { value: 'unsent', start: 2, end: 4 } } }) {
+function fixture(state: MacPhoneViewState = { owner: 'one', id: 'a', drafts: { a: { value: 'unsent', start: 2, end: 4 } } }) {
   const body = node('body'), doc = node('document');
-  const tasks = [];
-  const source = { location: { origin: 'http://127.0.0.1:12345' }, focus() { this.focusCount = (this.focusCount || 0) + 1; } };
-  const win = { document: doc, location: { origin: source.location.origin }, focus() {},
+  const tasks: { token: object; fn: () => void }[] = [];
+  const source: MacPhoneViewSource = { location: { origin: 'http://127.0.0.1:12345' }, focus() { this.focusCount = (this.focusCount || 0) + 1; } };
+  const win: MacPhoneViewWindow = { document: doc, location: { origin: source.location.origin }, focus() {},
     setTimeout(fn) { const token = {}; tasks.push({ token, fn }); return token; },
     clearTimeout(token) { const i = tasks.findIndex(t => t.token === token); if (i >= 0) tasks.splice(i, 1); },
   };
@@ -84,7 +84,7 @@ test('landscape never mounts a phone or rewrites desktop state', () => {
 test('portrait loads the real phone page once and retains both documents across resizes', () => {
   const f = fixture();
   f.host.request(true);
-  const frame = f.frame();
+  const frame = f.frame()!;
   assert.equal(frame.src, '/m?mac=1');
   assert.equal(frame.hidden, true, 'old view remains usable while loading');
   assert.equal(f.host.active(), false);
@@ -147,7 +147,7 @@ test('an upload or send retains its owner until settled and can cancel the resiz
   const f = fixture(); f.desktop.held = true;
   f.host.request(true); f.connect(); f.advance();
   assert.equal(f.host.active(), false);
-  assert.match(f.status().textContent, /attachments or sends/);
+  assert.match(f.status()!.textContent!, /attachments or sends/);
   f.desktop.state.drafts.a.value = '/uploads/abc/file.png\n\nretained draft';
   f.desktop.held = false; f.advance();
   assert.equal(f.phone.state.drafts.a.value, f.desktop.state.drafts.a.value);
@@ -194,11 +194,11 @@ test('only the owned same-origin frame may connect an adapter', () => {
 });
 
 test('frame load failure keeps the Mac and its drafts accessible', () => {
-  const f = fixture(); f.host.request(true); f.frame().fire('load');
+  const f = fixture(); f.host.request(true); f.frame()!.fire('load');
   assert.equal(f.host.active(), false);
   assert.equal(f.stage.inert, false);
   assert.equal(f.desktop.state.drafts.a.value, 'unsent');
-  assert.match(f.status().textContent, /Restart.*server/);
+  assert.match(f.status()!.textContent!, /Restart.*server/);
 });
 
 test('a phone document closing recovers its current drafts into the Mac', () => {
@@ -219,7 +219,7 @@ test('draft helpers preserve empty drafts, shelved cards, source text and caret 
   assert.equal(drafts.one.value, '');
   assert.equal(drafts.unmounted.value, 'kept');
   assert.equal(drafts.two.focus, true);
-  const out = { ta: { setSelectionRange(...args) { this.selection = args; } }, replyview: {}, tick() { this.ticked = true; } };
+  const out: MacPhoneViewDraftCard = { ta: { setSelectionRange(...args) { this.selection = args; } }, replyview: {}, tick() { this.ticked = true; } };
   a.writeDraft(out, drafts.two);
   assert.equal(out.ta.value, '**source**');
   assert.deepEqual(out.ta.selection, [2, 5, 'backward']);

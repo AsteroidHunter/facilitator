@@ -8,17 +8,17 @@
 // drawn only while it is on: with it off the board shows today's layout though
 // the board keeps newlayout on, and the kept value stands for the next time.
 // MAC_DEVELOPER_EVIDENCE names a folder for a few frames of Settings.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { mkdirSync, mkdtempSync, rmSync } = require("node:fs");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { mkdirSync, mkdtempSync, rmSync }: typeof import("node:fs") = require("node:fs");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const EVIDENCE = process.env.MAC_DEVELOPER_EVIDENCE;
-let board, browser, profile, home, cardId;
+let board: BoardFixture, browser: import("puppeteer-core").Browser, profile: string, home: string, cardId: string;
 
 before(async () => {
   home = mkdtempSync(path.join(tmpdir(), "facilitator-developer-mode-home-"));
@@ -39,7 +39,7 @@ after(async () => {
 });
 
 // a page in a context of its own: a browser with nothing kept in it yet
-async function open(context) {
+async function open(context: import("puppeteer-core").BrowserContext) {
   const page = await context.newPage();
   await page.setViewport({ width: 1512, height: 949 });
   await page.goto(board.origin + "/", { waitUntil: "domcontentloaded" });
@@ -47,39 +47,39 @@ async function open(context) {
   return page;
 }
 // the first reading drawn and the startup curtain gone
-async function ready(page) {
+async function ready(page: import("puppeteer-core").Page) {
   await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState &&
     !document.getElementById("loading"));
 }
-function frames(page) {
+function frames(page: import("puppeteer-core").Page) {
   return page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 // the card's board, faded in
-async function toBoard(page) {
+async function toBoard(page: import("puppeteer-core").Page) {
   await page.evaluate(id => { if (homeOpen) setHome(false); select(id); }, cardId);
   await page.waitForFunction(() => document.querySelector(".box.sel .title") &&
-    getComputedStyle(document.getElementById("stage")).visibility === "visible" &&
-    getComputedStyle(document.getElementById("stage")).opacity === "1");
+    getComputedStyle(document.getElementById("stage")!).visibility === "visible" &&
+    getComputedStyle(document.getElementById("stage")!).opacity === "1");
   await frames(page);
 }
 // the home page, with the version under the name standing where a click lands on it
-async function toHome(page) {
+async function toHome(page: import("puppeteer-core").Page) {
   await page.evaluate(() => { if (!homeOpen) setHome(true); });
   await page.waitForFunction(() => {
-    const v = document.getElementById("homeversion"), r = v.getBoundingClientRect();
+    const v = document.getElementById("homeversion"), r = v!.getBoundingClientRect();
     return r.width > 0 && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === v;
   });
 }
 // clicks on the version as a reader makes them, gap ms apart, in the tab in
 // front of this headless Chrome (a tab behind draws no frames to click on)
-async function clickVersion(page, times, gap = 60) {
+async function clickVersion(page: import("puppeteer-core").Page, times: number, gap = 60) {
   await page.bringToFront();
   for (let i = 0; i < times; i++) {
     if (i) await new Promise(resolve => setTimeout(resolve, gap));
     await page.click("#homeversion");
   }
 }
-function mode(page) {
+function mode(page: import("puppeteer-core").Page) {
   return page.evaluate(() => ({ on: document.body.classList.contains("mac-developer-mode"),
     kept: localStorage.getItem("macDeveloperMode"), layout: document.body.classList.contains("newlayout") }));
 }
@@ -87,21 +87,21 @@ async function boardSettings() {
   return (await (await fetch(board.origin + "/settings")).json()).values;
 }
 // Settings at Appearance: whether the New layout switch shows, and how it stands
-async function appearance(page, frame) {
+async function appearance(page: import("puppeteer-core").Page, frame?: string) {
   await page.click("#setbtn");
   await page.waitForFunction(() => document.querySelector(".sp-veil.open"));
-  await page.evaluate(() => [...document.querySelectorAll(".sp-veil.open button")]
-    .find(b => b.textContent.trim() === "Appearance").click());
-  await page.waitForFunction(() => document.getElementById("setwait").offsetParent);
+  await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".sp-veil.open button")]
+    .find(b => b.textContent.trim() === "Appearance")!.click());
+  await page.waitForFunction(() => document.getElementById("setwait")!.offsetParent);
   await frames(page);
-  const seen = await page.evaluate(() => ({ shown: !!document.getElementById("setlayout").offsetParent,
-    display: getComputedStyle(document.getElementById("setlayoutrow")).display,
-    checked: document.getElementById("setlayout").checked,
-    rows: [...document.querySelectorAll("#settings-appearance .setrow")].filter(r => r.offsetParent)
-      .map(r => r.querySelector(".setlabel span").textContent) }));
+  const seen = await page.evaluate(() => ({ shown: !!document.getElementById("setlayout")!.offsetParent,
+    display: getComputedStyle(document.getElementById("setlayoutrow")!).display,
+    checked: document.getElementById<HTMLInputElement>("setlayout")!.checked,
+    rows: [...document.querySelectorAll<HTMLElement>("#settings-appearance .setrow")].filter(r => r.offsetParent)
+      .map(r => r.querySelector(".setlabel span")!.textContent) }));
   if (EVIDENCE && frame) {
     // the page has faded all the way in
-    await page.waitForFunction(() => getComputedStyle(document.querySelector(".sp-veil.open .sp-page")).opacity === "1");
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".sp-veil.open .sp-page")!).opacity === "1");
     await new Promise(resolve => setTimeout(resolve, 400));
     await page.screenshot({ path: path.join(EVIDENCE, frame + ".png") });
   }
@@ -110,11 +110,11 @@ async function appearance(page, frame) {
   return seen;
 }
 // today's layout: the typing row in the card, the clock up, the card where it stands
-function todays(page) {
+function todays(page: import("puppeteer-core").Page) {
   return page.evaluate(() => ({ layout: document.body.classList.contains("newlayout"),
-    display: getComputedStyle(document.querySelector(".box.sel .composebox")).display,
-    clock: document.getElementById("clockbox").classList.contains("region-off"),
-    card: (({ left, top, width, height }) => ({ left, top, width, height }))(document.querySelector("main").getBoundingClientRect()) }));
+    display: getComputedStyle(document.querySelector(".box.sel .composebox")!).display,
+    clock: document.getElementById("clockbox")!.classList.contains("region-off"),
+    card: (({ left, top, width, height }) => ({ left, top, width, height }))(document.querySelector("main")!.getBoundingClientRect()) }));
 }
 
 test("seven quick clicks on the version turn it on and seven more off; fewer, or a pause, change nothing", async () => {

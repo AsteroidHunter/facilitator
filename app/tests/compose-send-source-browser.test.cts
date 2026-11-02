@@ -28,9 +28,9 @@
 // The harness is tests/compose-cdp-fixture.cjs: a browser that is already
 // running, and every tab made in the background. Nothing here launches,
 // activates or closes a browser.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fixture = require("./compose-cdp-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fixture: import("./compose-cdp-fixture.cts").Api = require("./compose-cdp-fixture.cts");
 
 const { DESKTOP, PHONE, ROW, settle, until, card, clearLane, sentTexts, open, shot,
         pickDesktopCard, pickPhoneCard, editorOn, lay, caretTo, rowRead } = fixture;
@@ -52,7 +52,7 @@ const SENDS = [
 // of it that a plain paragraph looked like it was sending its source while a
 // quote and a list plainly were not.
 
-async function openCard(surface, title, ...replies) {
+async function openCard(surface: ComposeSendSurface, title: string, ...replies: string[]) {
   await clearLane();
   const id = await card(title, ...(replies.length ? replies : ["A reply to answer."]));
   const opened = await open(surface.route(id), surface.viewport, surface.opts);
@@ -61,22 +61,22 @@ async function openCard(surface, title, ...replies) {
   return { ...opened, id };
 }
 
-const DESKTOP_CARD = { viewport: DESKTOP, route: () => "/", pick: pickDesktopCard };
-const PHONE_CARD = { viewport: PHONE, route: id => `/m?box=${id}`, pick: pickPhoneCard,
+const DESKTOP_CARD: ComposeSendSurface = { viewport: DESKTOP, route: () => "/", pick: pickDesktopCard };
+const PHONE_CARD: ComposeSendSurface = { viewport: PHONE, route: id => `/m?box=${id}`, pick: pickPhoneCard,
                      opts: { fakeViewport: true } };
 
 // what the card itself made of the words, read off the card and not off the
 // renderer: everything drawn in the card that is not the row the reader types in
-function sentDom(page) {
+function sentDom(page: ComposeCdpPage) {
   return page.evaluate(() => {
-    const box = document.querySelector("article.box.sel");
+    const box = document.querySelector("article.box.sel")!;
     const row = box.querySelector(".cffield") || box.querySelector("textarea");
-    const outside = node => !(row && row.contains(node));
-    const tagged = tags => [...box.querySelectorAll(tags)].filter(outside)
+    const outside: (node: Element) => boolean = node => !(row && row.contains(node));
+    const tagged: (tags: string) => (string | null)[] = tags => [...box.querySelectorAll(tags)].filter(outside)
       .map(node => node.textContent);
     // the card's own words and not the row's: an empty row shows a line drawn
     // at random, and some of those carry characters a marker is made of
-    const copy = box.cloneNode(true);
+    const copy = box.cloneNode(true) as Element;
     for (const node of copy.querySelectorAll(".cffield, textarea")) node.remove();
     const text = copy.textContent;
     return {
@@ -125,7 +125,7 @@ test("the return key sends the source and writes nothing into the row", async t 
 
 test("shift and return still make the row's own new line, and send nothing", async () => {
   const { page, problems } = await openCard(DESKTOP_CARD, "Shift and return");
-  const sends = [];
+  const sends: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/send") sends.push(request.url());
   });
@@ -171,7 +171,7 @@ test("shift and return still make the row's own new line, and send nothing", asy
 
 test("under the phone's keyboard the return key makes a line, and sends once it is down", async () => {
   const { page, problems, id } = await openCard(PHONE_CARD, "Phone return");
-  const sends = [];
+  const sends: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/send") sends.push(request.url());
   });
@@ -217,7 +217,7 @@ test("under the phone's keyboard the return key makes a line, and sends once it 
 
 test("under the phone's keyboard a quote and a list carry their markers down", async t => {
   const { page, problems } = await openCard(PHONE_CARD, "Phone continuation");
-  const sends = [];
+  const sends: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/send") sends.push(request.url());
   });
@@ -271,7 +271,7 @@ test("under the phone's keyboard a quote and a list carry their markers down", a
 // event.repeat false. The flag is asked for directly here, which is still a
 // trusted key event. The shift case rides on the event's own modifier bit,
 // which is what the row reads.
-async function holdReturn(cdp, repeats, shift = false) {
+async function holdReturn(cdp: import("puppeteer-core").CDPSession, repeats: number, shift = false) {
   const key = { windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
                 code: "Enter", key: "Enter", text: "\r" };
   const modifiers = shift ? 8 : 0;
@@ -286,7 +286,7 @@ async function holdReturn(cdp, repeats, shift = false) {
 test("a held return keeps the policy each line has always had", async t => {
   const { page, problems } = await openCard(PHONE_CARD, "Held return");
   const cdp = await page.target().createCDPSession();
-  const sends = [];
+  const sends: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/send") sends.push(request.url());
   });
@@ -320,7 +320,7 @@ test("a held return keeps the policy each line has always had", async t => {
     t.diagnostic(JSON.stringify({ quoted: { once, held } }));
     assert.notEqual(held, once,
       "a held return on a quoted line was swallowed: the repeats never reached the editor");
-    assert.ok(held.startsWith("> alpha"),
+    assert.ok(held!.startsWith("> alpha"),
       "a held return on a quoted line lost the words that were typed: " + JSON.stringify(held));
 
     // A list ends once under a held return and the run stops there. This is the
@@ -379,7 +379,7 @@ test("bold and italic together reach the card as bold and italic", async t => {
     await settle(400);
     assert.equal((await sentTexts(id)).slice(-1)[0], "***alpha*** tail",
       "the board was sent something other than the markdown in the row");
-    await until(page, () => /alpha/.test(document.querySelector("article.box.sel").textContent),
+    await until(page, () => /alpha/.test(document.querySelector("article.box.sel")!.textContent),
       "the card to draw what it was sent", 10000);
     const drawn = await sentDom(page);
     t.diagnostic(JSON.stringify(drawn));
@@ -415,7 +415,7 @@ test("the shapes the card already drew right are drawn right still", async t => 
       await settle(400);
       assert.equal((await sentTexts(id)).slice(-1)[0], item.raw,
         item.id + ": the board was sent something other than the markdown in the row");
-      await until(page, () => /alpha/.test(document.querySelector("article.box.sel").textContent),
+      await until(page, () => /alpha/.test(document.querySelector("article.box.sel")!.textContent),
         "the card to draw what it was sent", 10000);
       const drawn = await sentDom(page);
       t.diagnostic(JSON.stringify({ id: item.id, drawn }));

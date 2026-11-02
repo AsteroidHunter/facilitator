@@ -1,19 +1,19 @@
 // Run the Mac and PWA glass handlers with a controlled clock. The CSS check
 // resolves the competing circle rules by specificity; browser tests separately
 // measure the painted transition on an ordinary click.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const read = name => readFileSync(path.join(__dirname, "..", name), "utf8");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const read: (name: string) => string = name => readFileSync(path.join(__dirname, "..", name), "utf8");
 const mac = read("index.html"), phone = read("m.html");
 
-function fixture(html, isPhone = false) {
+function fixture(html: string, isPhone = false) {
   let now = 0, next = 1;
-  const timers = new Map(), global = {}, documentEvents = {};
-  const element = () => {
-    const classes = new Set(["qn-glass"]), events = {}, props = {}, attrs = {};   // the page presses only what wears the glass
+  const timers = new Map<number, { fn: () => void; at: number }>(), global: Record<string, MacGlassPressListener[]> = {}, documentEvents: Record<string, (() => void)[]> = {};
+  const element: () => MacGlassPressButton = () => {
+    const classes = new Set(["qn-glass"]), events: Record<string, MacGlassPressListener[]> = {}, props: Record<string, string> = {}, attrs: Record<string, string> = {};   // the page presses only what wears the glass
     return { classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
       // a button switched off (aria-disabled) shows no press; these are all on
       getAttribute: name => (name in attrs ? attrs[name] : null), setAttribute: (name, value) => { attrs[name] = String(value); },
@@ -26,7 +26,7 @@ function fixture(html, isPhone = false) {
   const ids = isPhone ? ["homeico", "projpill", "chimebtn", "setbtn"]
     : ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"];
   const buttons = Array.from({ length: ids.length }, element);
-  const document = { visibilityState: "visible",
+  const document: MacGlassPressDocument = { visibilityState: "visible",
     getElementById: id => buttons[ids.indexOf(id)],
     querySelectorAll: () => buttons,
     addEventListener(type, fn) { (documentEvents[type] ||= []).push(fn); },
@@ -36,14 +36,14 @@ function fixture(html, isPhone = false) {
     setTimeout(fn, ms) { const id = next++; timers.set(id, { fn, at: now + ms }); return id; },
     clearTimeout: id => timers.delete(id),
     addEventListener(type, fn) { (global[type] ||= []).push(fn); },
-  });
+  } satisfies MacGlassPressWindow);
   const start = html.indexOf(isPhone ? "const PRESS_MIN = 120;" : "const GLASS_PRESS_MIN = 120;");
   const end = html.indexOf(isPhone ? "// ---- the capsule: a tap opens the list" : "// closing a project works exactly", start);
   assert.ok(start >= 0 && end > start);
   vm.runInContext(html.slice(start, end), context);
   return { buttons, home:buttons[0], pill:buttons[1],
-    homeOpen(value) { context.homeOpen = value; },
-    tick(ms) {
+    homeOpen(value: boolean) { context.homeOpen = value; },
+    tick(ms: number) {
       const until = now + ms;
       for (;;) {
         const due = [...timers].filter(([, t]) => t.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
@@ -52,13 +52,13 @@ function fixture(html, isPhone = false) {
       }
       now = until;
     },
-    fire(type, e = {}) { for (const fn of global[type] || []) fn(e); },
+    fire(type: string, e: MacGlassPressEvent = {}) { for (const fn of global[type] || []) fn(e); },
     hide() { document.visibilityState = "hidden"; for (const fn of documentEvents.visibilitychange || []) fn(); },
   };
 }
-const pressed = button => button.classList.contains("pressed");
+const pressed: (button: MacGlassPressButton) => boolean = button => button.classList.contains("pressed");
 
-for (const [name, html, isPhone] of [["Mac", mac, false], ["PWA", phone, true]]) {
+for (const [name, html, isPhone] of [["Mac", mac, false], ["PWA", phone, true]] as [string, string, boolean][]) {
   test(name + ": even a same-turn down/up keeps every glass button pressed for 120ms", () => {
     const f = fixture(html, isPhone);
     for (const button of f.buttons) {
@@ -113,7 +113,7 @@ test("Home and the project pill press as their own glass, with Home open or not"
     f.tick(1); assert.ok(!pressed(f.home) && !pressed(f.pill));
   }
   // and Home open holds the press's face on the house, without the press's grow
-  const held = mac.match(/body\.focus\.home #homeico\{([^}]+)\}/)[1];
+  const held = mac.match(/body\.focus\.home #homeico\{([^}]+)\}/)![1];
   assert.match(held, /--qn-tint:\.95; --qn-edge:3/); assert.doesNotMatch(held, /transform/);
 });
 
@@ -156,21 +156,21 @@ test("PWA: the capsule grows by the round buttons' few pixels, with its own face
   assert.ok(capsule.order > round.order && compare(specificity(capsule.selector), specificity(round.selector)) > 0);
 });
 
-function rules(html) {
+function rules(html: string): MacGlassPressRule[] {
   const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
   return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m, order) => ({ selector: m[1].trim(), order,
     values: Object.fromEntries(m[2].split(";").filter(d => d.includes(":")).map(d => {
       const at = d.indexOf(":"); return [d.slice(0, at).trim(), d.slice(at + 1).trim()];
     })) }));
 }
-const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+const compare = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 // Specificity for the circle selectors: :is contributes its most specific
 // alternative, including an ID even when a different alternative matches.
-function specificity(selector) {
+function specificity(selector: string): number[] {
   const total = [0, 0, 0];
-  selector = selector.replace(/:is\(([^()]*)\)/g, (_, alternatives) => {
+  selector = selector.replace(/:is\(([^()]*)\)/g, (_, alternatives: string) => {
     const max = alternatives.split(",").map(specificity).sort(compare).at(-1);
-    max.forEach((n, i) => total[i] += n);
+    max!.forEach((n, i) => total[i] += n);
     return "";
   });
   total[0] += (selector.match(/#[\w-]+/g) || []).length;
@@ -178,14 +178,14 @@ function specificity(selector) {
   total[2] += (selector.replace(/#[\w-]+|\.[\w-]+|:[\w-]+/g, "").match(/\b[a-z]+\b/g) || []).length;
   return total;
 }
-function circleTransitions(html, isPhone) {
+function circleTransitions(html: string, isPhone: boolean) {
   const all = rules(html);
   const idle = all.find(r => isPhone ? r.selector === "#dock .dockbtn" : r.selector.includes("#homeico") && r.values.width === "32px");
   const down = all.find(r => r.values.transform === "scale(1.06)" && r.selector.includes(".pressed"));
   assert.ok(idle && down, "the circle's idle and pressed rules must exist");
   const winner = [idle, down].sort((a, b) => compare(specificity(a.selector), specificity(b.selector)) || a.order - b.order).at(-1);
-  const motion = rule => rule.values.transition.replace(/^color [^,]+,\s*/, "");
-  return { idle: motion(idle), down: motion(winner), requested: motion(down) };
+  const motion: (rule: MacGlassPressRule) => string = rule => rule.values.transition.replace(/^color [^,]+,\s*/, "");
+  return { idle: motion(idle), down: motion(winner!), requested: motion(down) };
 }
 
 test("the Mac's effective press-in transition wins the idle rule and matches the PWA's faster curve", () => {

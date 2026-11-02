@@ -3,12 +3,12 @@
 // its setView are cut out of index.html as shipped (see hotkey-pages.cjs) and run
 // over card-logic.js as shipped; only the drawing of the list is a spy. No
 // browser, no board, no network.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { macPage, between } = require("./hotkey-pages.cts");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { macPage, between }: import("./hotkey-pages.cts").Api = require("./hotkey-pages.cts");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const MAC = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 const VIEWS = ["todo", "docked", "deferred", "done"];
@@ -16,10 +16,10 @@ const NEXT = "ctrl+shift+'", PREVIOUS = "ctrl+shift+;";
 
 // the Mac page with its list on show at `view`
 function board(view = "todo") {
-  const f = macPage(), drawn = [];
+  const f = macPage() as MacListSectionKeysBoard, drawn: [string, boolean][] = [];
   Object.assign(f.ctx, {
     cancelAutoNext() {}, paintViewTabs() {}, apply() {},
-    moveTicketSheet: (v, animate) => drawn.push([v, animate]),
+    moveTicketSheet: (v: string, animate: boolean) => drawn.push([v, animate]),
   });
   vm.runInContext(between(MAC, "function setView(v){", '{\n  document.getElementById("tv-todo")'), f.ctx);
   f.ctx.setTicketViewOf("one", view);
@@ -29,7 +29,7 @@ function board(view = "todo") {
 }
 
 test("next and previous step through the four sections, as a tap on a name does", () => {
-  for (const [key, step] of [[NEXT, 1], [PREVIOUS, -1]]) {
+  for (const [key, step] of [[NEXT, 1], [PREVIOUS, -1]] as [string, number][]) {
     for (const start of VIEWS) {
       const target = VIEWS[VIEWS.indexOf(start) + step];
       if (!target) continue;
@@ -45,7 +45,7 @@ test("next and previous step through the four sections, as a tap on a name does"
 });
 
 test("three presses cross the whole list and three of the other bring it back", () => {
-  const f = board("todo"), seen = [];
+  const f = board("todo"), seen: string[] = [];
   for (let i = 0; i < 3; i++) { f.press("board", NEXT); seen.push(f.view()); }
   for (let i = 0; i < 3; i++) { f.press("board", PREVIOUS); seen.push(f.view()); }
   assert.deepEqual(seen, ["docked", "deferred", "done", "deferred", "docked", "todo"]);
@@ -102,7 +102,7 @@ test("with the list put away the keys do nothing and are not taken", () => {
   for (const place of ["board", "composer", "title"]) {
     for (const key of [NEXT, PREVIOUS]) {
       const f = board("docked");
-      f.doc.byId("tickets").classList.add("region-off");
+      f.doc.byId("tickets")!.classList.add("region-off");
       const { e } = f.press(place, key);
       assert.equal(f.view(), "docked", `${place} ${key}`);
       assert.equal(e.defaultPrevented, false, `${place} ${key}`);
@@ -111,15 +111,15 @@ test("with the list put away the keys do nothing and are not taken", () => {
   }
   // and the same press steps it once the list is back
   const f = board("docked");
-  f.doc.byId("tickets").classList.add("region-off");
+  f.doc.byId("tickets")!.classList.add("region-off");
   f.press("board", NEXT);
-  f.doc.byId("tickets").classList.remove("region-off");
+  f.doc.byId("tickets")!.classList.remove("region-off");
   f.press("board", NEXT);
   assert.equal(f.view(), "deferred");
 });
 
 test("an open picture, a new tab choosing its folder, a blank page and the settings leave the list alone", () => {
-  const held = {
+  const held: Record<string, (f: HotkeyPagesMac) => void> = {
     picture: f => { f.ctx.p3Zoom = {}; },
     "new tab": f => { f.ctx.draft = { screen: "home", from: "one" }; },
     settings: f => { f.ctx.setOpen = true; },

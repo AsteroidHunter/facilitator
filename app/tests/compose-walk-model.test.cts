@@ -3,20 +3,20 @@
 // the walk's matrix (compose-walk-matrix.cjs), every cell of which has to have
 // an answer. No browser.
 "use strict";
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const M = require("./compose-walk-model.cts");
-const W = require("./compose-walk-matrix.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const M: import("./compose-walk-model.cts").Api = require("./compose-walk-model.cts");
+const W: import("./compose-walk-matrix.cts").Api = require("./compose-walk-matrix.cts");
 
 const C = M.loadEditor();
-const caret = p => [{ from: p, to: p }];
-const lines = (doc, at) => M.drawn(C, doc, caret(at));
-const nl = (doc, a, h = a) => M.newline(M.st(doc, a, h)).state;
-const bs = (doc, at) => M.backspace(M.st(doc, at), "formatted").state;
+const caret: (p: number) => ComposeWalkRange[] = p => [{ from: p, to: p }];
+const lines = (doc: string, at: number) => M.drawn(C, doc, caret(at));
+const nl = (doc: string, a: number, h = a) => M.newline(M.st(doc, a, h)).state;
+const bs = (doc: string, at: number) => M.backspace(M.st(doc, at), "formatted").state;
 
 test("a dash and a space under a line of text is a bullet at once, as on an empty first line", () => {
   for (const doc of ["text\n- ", "- "]) {
-    const last = lines(doc, doc.length).pop();
+    const last = lines(doc, doc.length).pop()!;
     assert.equal(last.bullet, true, JSON.stringify(doc));
     assert.equal(last.item, true, JSON.stringify(doc));
     assert.equal(last.shown, "• ");
@@ -79,7 +79,7 @@ test("Tab nests a list item and Shift+Tab brings it out; elsewhere Tab leaves th
 });
 
 test("the matrix places a caret at every kind of marker, angle, hash and span", () => {
-  const labels = doc => W.positions(doc, C).map(p => p.label);
+  const labels: (doc: string) => string[] = doc => W.positions(doc, C).map(p => p.label);
   for (const [doc, want] of [
     // (a place already made under another name keeps its first one)
     ["- one\n  - two", ["line 1 inside a marker", "line 1 after a marker", "line 2 before a marker", "line 2 inside the indent"]],
@@ -90,7 +90,7 @@ test("the matrix places a caret at every kind of marker, angle, hash and span", 
     ["# Title", ["line 1 inside the hashes", "line 1 after the hashes"]],
     ["**bold** x", ["bold marker start", "between the bold marker's characters", "the whole bold picked", "inside the bold"]],
     ["a `c` [l](https://x.y)", ["before the code", "before the link", "link marker end", "the link's words picked"]],
-  ]) {
+  ] satisfies [string, string[]][]) {
     const have = labels(doc);
     for (const label of want) assert.ok(have.includes(label), `${JSON.stringify(doc)} has no position "${label}": ${have.join(", ")}`);
   }

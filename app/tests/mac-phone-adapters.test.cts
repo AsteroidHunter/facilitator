@@ -1,25 +1,25 @@
 // Run the adapters shipped in each page, with just their surrounding UI mocked.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const fs: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const vm: typeof import("node:vm") = require('node:vm');
 const ROOT = process.env.MAC_PHONE_SOURCE_ROOT || path.join(__dirname, '..');
-const read = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
-const plain = value => JSON.parse(JSON.stringify(value));
-function composer(value = '') {
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
+const plain: (value: unknown) => any = value => JSON.parse(JSON.stringify(value));
+function composer(value = ''): MacPhoneAdaptersCard {
   return { ta: { value, selectionStart: 1, selectionEnd: 2, selectionDirection: 'backward',
     focus() { this.focused = true; },
     setSelectionRange(start, end, dir) { Object.assign(this, { selectionStart: start, selectionEnd: end, selectionDirection: dir }); } },
     replyview: { scrollTop: 35 }, field: { focused: () => true }, trayItems: [], tick() {} };
 }
-function adapter(phone) {
+function adapter(phone: boolean) {
   const source = read(phone ? 'm.html' : 'index.html');
   const start = source.lastIndexOf('  const adapter = {');
   assert.ok(start >= 0, 'the page must ship its handoff adapter');
   const end = source.indexOf('\n  };', start);
-  const els = { a: composer('desktop words'), b: composer('second card') };
-  const shelf = {}, stored = new Map(), handlers = {};
+  const els: Record<string, MacPhoneAdaptersCard> = { a: composer('desktop words'), b: composer('second card') };
+  const shelf: Record<string, PhoneViewDraft> = {}, stored = new Map<string, string>(), handlers = {};
   const ctx = vm.createContext({ els, shelf, parent: { macPhoneProject: null, chimeMuted: () => false },
     activeOwner: 'alpha', selectedId: 'a', browsing: true, homeOpen: false, lastSel: { alpha: 'a' },
     lastState: { rev: 10, boxes: [{ id: 'a', owner: 'alpha' }, { id: 'b', owner: 'beta' }, { id: 'c', owner: 'beta' }] },
@@ -43,7 +43,7 @@ function adapter(phone) {
     trayTake(el) { el.trayItems = el.trayItems.filter(it => it.state !== 'done'); },
     draftCardOf: el => Object.keys(els).find(id => els[id] === el) || null,
     draftSave(id) { (ctx.draftsSaved ||= []).push(id); },
-  });
+  } satisfies MacPhoneAdaptersPage);
   vm.runInContext(read('mac-phone-view.js'), ctx);
   ctx.view = ctx.MacPhoneView;
   // the rail's rules are shared by both pages, so both are run on the real ones
@@ -147,7 +147,7 @@ test('desktop uploads and unconfirmed sends defer handoff until settled', () => 
   for (const [key, value] of [['attachmentPending', 1]]) {
     f.els.a.ta[key] = value; assert.equal(f.adapter.busy(), true); delete f.els.a.ta[key];
   }
-  for (const [key, value] of [['sendsOut', 1], ['sentHeld', [{}]]]) {
+  for (const [key, value] of [['sendsOut', 1], ['sentHeld', [{}]]] as [string, unknown][]) {
     f.els.a[key] = value; assert.equal(f.adapter.busy(), true); delete f.els.a[key];
   }
   assert.equal(f.adapter.busy(), false);
@@ -221,7 +221,7 @@ test('an ordinary phone visit, even with the marker, never activates the Mac ada
 
 test('only the visible renderer can mark a reply read', () => {
   const source = read('card-logic.js'), start = source.indexOf('function markSeen(id){');
-  const marks = [], ctx = vm.createContext({ seenTotals: { a: 3 }, setSeenMany: value => marks.push(plain(value)) });
+  const marks: Record<string, number>[] = [], ctx = vm.createContext({ seenTotals: { a: 3 }, setSeenMany: value => marks.push(plain(value)) } satisfies MacPhoneAdaptersSeenPage);
   vm.runInContext(source.slice(start, source.indexOf('\n}', start) + 2), ctx);
   ctx.markSeen('a');
   ctx.macPhoneInactive = true; ctx.markSeen('a');
@@ -231,20 +231,20 @@ test('only the visible renderer can mark a reply read', () => {
 
 test('the real attachment uploader stays busy through resolution and releases on failure', async () => {
   const source = read('card-logic.js'), start = source.indexOf('async function attach(files, ta){');
-  const f = adapter(false), pending = [];
+  const f = adapter(false), pending: { resolve: (url: string) => void; reject: (error: Error) => void }[] = [];
   Object.assign(f.ctx, { uploadAttachment: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
-    attachmentNotice: (ta, value) => { ta.notice = value; }, Event: class Event {} });
+    attachmentNotice: (ta: MacPhoneAdaptersRow, value: string) => { ta.notice = value; }, Event: class Event {} });
   f.els.a.ta.dispatchEvent = () => {};
   vm.runInContext(source.slice(start, source.indexOf('\n}', start) + 2), f.ctx);
   const send = f.ctx.attach([{ name: 'one.png' }], f.els.a.ta);
   assert.equal(f.adapter.busy(), true);
-  pending.shift().resolve('/uploads/a/one.png'); await send;
+  pending.shift()!.resolve('/uploads/a/one.png'); await send;
   assert.equal(f.adapter.busy(), false);
   assert.ok(f.els.a.ta.value.includes('/uploads/a/one.png'));
   const failed = f.ctx.attach([{ name: 'two.png' }], f.els.a.ta);
   assert.equal(f.adapter.busy(), true);
-  pending.shift().reject(Error('failed upload')); await failed;
+  pending.shift()!.reject(Error('failed upload')); await failed;
   assert.equal(f.adapter.busy(), false);
-  assert.match(f.els.a.ta.notice, /failed upload/);
+  assert.match(f.els.a.ta.notice!, /failed upload/);
   assert.ok(f.els.a.ta.value.includes('desktop words'), 'failure does not discard the existing words');
 });

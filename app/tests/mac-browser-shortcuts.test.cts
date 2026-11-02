@@ -1,23 +1,23 @@
 // Run the real desktop shortcut guard and existing application handlers through
 // capture/target/bubble dispatch. This small DOM models propagation and listener
 // registration/removal; the browser companion checks native DOM/CodeMirror.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const read = name => fs.readFileSync(path.join(process.env.PAGE_GUARD_SOURCE_ROOT || path.join(__dirname, ".."), name), "utf8");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const read: (name: string) => string = name => fs.readFileSync(path.join(process.env.PAGE_GUARD_SOURCE_ROOT || path.join(__dirname, ".."), name), "utf8");
 const html = process.env.MAC_ZOOM_HTML ? fs.readFileSync(process.env.MAC_ZOOM_HTML, "utf8") : read("index.html");
 const logic = read("card-logic.js");
 const guard = html.slice(html.indexOf("function chromeShortcutBlocked(e){"), html.indexOf("\n</script>", html.indexOf("function chromeShortcutBlocked(e){")));
 assert.ok(guard.includes("installChromeShortcutGuard();"));
 
-const { Node, dispatch } = require("./page-event-model.cts");
-function world({ platform = "MacIntel", userAgentData, board = true } = {}) {
+const { Node, dispatch }: import("./page-event-model.cts").Api = require("./page-event-model.cts");
+function world({ platform = "MacIntel", userAgentData, board = true }: MacBrowserShortcutsPlatform & { board?: boolean } = {}) {
   const window = new Node(null, "window"), document = new Node(window, "document"), body = new Node(document);
   document.body = body; document.activeElement = body;
-  const nodes = [window, document, body], timers = new Map(); let next = 1;
-  const state = { live: true, unselected: 0, saved: 0, calls: [] };
+  const nodes = [window, document, body], timers = new Map<number, () => void>(); let next = 1;
+  const state: MacBrowserShortcutsState = { live: true, unselected: 0, saved: 0, calls: [] };
   const context = vm.createContext({ window, document, navigator: { platform, userAgentData }, Date, performance,
     addEventListener: window.addEventListener.bind(window),
     setTimeout(fn) { const id = next++; timers.set(id, fn); return id; }, clearTimeout: id => timers.delete(id),
@@ -31,7 +31,7 @@ function world({ platform = "MacIntel", userAgentData, board = true } = {}) {
     histStep: (...args) => state.calls.push(["history", ...args]),
     fileNavSave: () => state.saved++,
     closeProjMenu() {},   // the project pill's list, which a project key shuts
-  });
+  } satisfies MacBrowserShortcutsPage);
   vm.runInContext(logic, context);
   // The actual desktop dispatch and Escape/create/project actions run before
   // the guard, just as they are installed before it in index.html.
@@ -45,19 +45,19 @@ function world({ platform = "MacIntel", userAgentData, board = true } = {}) {
     vm.runInContext(html.slice(start, end), context);
   }
   return { window, document, body, state, context,
-    node(parent = body, kind) { const node = new Node(parent, kind); nodes.push(node); return node; },
+    node(parent = body, kind?: string) { const node = new Node(parent, kind); nodes.push(node); return node; },
     install() { vm.runInContext(guard, context); },
-    send(target = body, options = {}) { return dispatch(target, options); },
+    send(target = body, options: Partial<PageEventModelEvent> = {}) { return dispatch(target, options); },
     flush() { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } },
     listenerCount: () => nodes.reduce((n, node) => n + node.listeners.length, 0),
     pending: () => timers.size,
   };
 }
-const cmd = (key, code, extra) => ({ key, code, ...extra });
+const cmd = (key: string, code: string, extra?: Partial<PageEventModelEvent>) => ({ key, code, ...extra });
 
 // Frame events have their own window at the root of the propagation path.
 // Run the shipped phone gate and the host's actual connection callback.
-function phoneFrame({ direct = false, platform = "MacIntel", userAgentData } = {}) {
+function phoneFrame({ direct = false, platform = "MacIntel", userAgentData }: MacBrowserShortcutsPlatform & { direct?: boolean } = {}): MacBrowserShortcutsFrame {
   const host = world({ platform, userAgentData, board: false });
   host.install();
   const window = new Node(null, "window"), document = new Node(window, "document"), body = new Node(document);
@@ -65,7 +65,7 @@ function phoneFrame({ direct = false, platform = "MacIntel", userAgentData } = {
   assert.ok(callback, "the Mac host must wire its child on connection");
   host.context.chimeEnsure = () => {};
   const connected = vm.runInContext(`(child) => {${callback[1]}\n}`, host.context);
-  const origin = "http://board.test", parent = direct ? window : {
+  const origin = "http://board.test", parent: MacBrowserShortcutsParent = direct ? window : {
     location: { origin }, macPhoneHost: { accepts: child => child === window, connect: connected },
   };
   const phone = read("m.html"), start = phone.indexOf("const macHost = (() => {"),
@@ -90,7 +90,7 @@ test("embedded phone on Mac cancels Control wheel but preserves plain wheel and 
     }
     assert.equal(reached, 4);
     assert.equal(f.send({ ctrlKey: true, cancelable: false }).defaultPrevented, false);
-    const listener = f.window.listeners.find(l => l.type === "wheel");
+    const listener = f.window.listeners.find(l => l.type === "wheel")!;
     assert.equal(listener.capture, true);
     assert.equal(listener.passive, false);
     for (const type of ["gesturestart", "gesturechange"])
@@ -123,7 +123,7 @@ const BLOCKED = [
 ];
 
 test("every requested default is canceled after application handlers on the page", () => {
-  const f = world({ board: false }), seen = [];
+  const f = world({ board: false }), seen: boolean[] = [];
   f.body.addEventListener("keydown", e => seen.push(e.defaultPrevented));
   f.install();
   const listeners = f.listenerCount();
@@ -284,7 +284,7 @@ test("a nested key dispatch cannot cancel or remove another event's observers", 
   });
   f.install(); const count = f.listenerCount();
   const outer = f.send();
-  assert.equal(outer.defaultPrevented, true); assert.equal(nested.defaultPrevented, true);
+  assert.equal(outer.defaultPrevented, true); assert.equal(nested!.defaultPrevented, true);
   assert.equal(f.listenerCount(), count); assert.equal(f.pending(), 0);
 });
 
@@ -374,7 +374,7 @@ test("zoom guard preserves the real carousel and home chart wheel handlers with 
     chartEnd = chart.indexOf("  function grab(", chartStart);
   assert.ok(chartStart >= 0 && chartEnd > chartStart);
   vm.runInContext(chart.slice(chartStart, chartEnd), f.context);
-  const lane = f.node(), box = { scrollLeft: 0, clientWidth: 200, contains: target => target === lane };
+  const lane = f.node(), box: { scrollLeft: number; clientWidth: number; contains: (target: PageEventModelTarget) => boolean } = { scrollLeft: 0, clientWidth: 200, contains: target => target === lane };
   lane.querySelector = () => box;
   lane.addEventListener("wheel", e => f.context.wheel(lane, e), { passive: false });
   f.install();

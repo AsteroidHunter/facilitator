@@ -4,55 +4,74 @@
 // shared (card-logic.js, card-tokens.css), so the real script is run here against
 // a small stand-in for the page, and the desktop's own send and composer
 // functions are cut out of index.html and run beside it. No browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = process.env.RAIL_SOURCE_ROOT || path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const tick = (ms = 8) => new Promise(resolve => setTimeout(resolve, ms));
 
 // ---- a stand-in for the parts of the page the rail touches ---------------------
 class Classes {
+  declare set: Set<string>;
   constructor() { this.set = new Set(); }
-  add(...names) { for (const n of names) this.set.add(n); }
-  remove(...names) { for (const n of names) this.set.delete(n); }
-  contains(name) { return this.set.has(name); }
-  toggle(name, on) { const want = on === undefined ? !this.set.has(name) : !!on; if (want) this.set.add(name); else this.set.delete(name); return want; }
+  add(...names: string[]) { for (const n of names) this.set.add(n); }
+  remove(...names: string[]) { for (const n of names) this.set.delete(n); }
+  contains(name: string) { return this.set.has(name); }
+  toggle(name: string, on?: boolean) { const want = on === undefined ? !this.set.has(name) : !!on; if (want) this.set.add(name); else this.set.delete(name); return want; }
 }
 class Node {
-  constructor(tag) { this.tag = tag; this.children = []; this.parent = null; this.style = {}; this.attrs = {};
+  declare tag: string;
+  declare children: Node[];
+  declare parent: Node | null;
+  declare style: Record<string, string>;
+  declare attrs: Record<string, string>;
+  declare handlers: Record<string, MacAttachRailListener[]>;
+  declare classList: Classes;
+  declare textContent: string;
+  constructor(tag: string) { this.tag = tag; this.children = []; this.parent = null; this.style = {}; this.attrs = {};
     this.handlers = {}; this.classList = new Classes(); this.textContent = ""; }
-  set className(value) { this.classList.set = new Set(String(value).split(/\s+/).filter(Boolean)); }
+  set className(value: unknown) { this.classList.set = new Set(String(value).split(/\s+/).filter(Boolean)); }
   get className() { return [...this.classList.set].join(" "); }
-  append(...kids) { for (const kid of kids) { kid.remove(); kid.parent = this; this.children.push(kid); } }
-  appendChild(kid) { this.append(kid); return kid; }
-  insertBefore(kid, before) { kid.remove(); kid.parent = this; this.children.splice(this.children.indexOf(before), 0, kid); return kid; }
+  append(...kids: Node[]) { for (const kid of kids) { kid.remove(); kid.parent = this; this.children.push(kid); } }
+  appendChild(kid: Node) { this.append(kid); return kid; }
+  insertBefore(kid: Node, before: Node) { kid.remove(); kid.parent = this; this.children.splice(this.children.indexOf(before), 0, kid); return kid; }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); this.parent = null; }
-  setAttribute(name, value) { this.attrs[name] = String(value); if (name === "class") this.className = value; }
-  getAttribute(name) { return this.attrs[name] ?? null; }
-  addEventListener(type, fn) { (this.handlers[type] ||= []).push(fn); }
-  fire(type) { for (const fn of this.handlers[type] || []) fn({ stopPropagation() {}, preventDefault() {} }); }
-  set innerHTML(html) {
+  setAttribute(name: string, value: unknown) { this.attrs[name] = String(value); if (name === "class") this.className = value; }
+  getAttribute(name: string) { return this.attrs[name] ?? null; }
+  addEventListener(type: string, fn: MacAttachRailListener) { (this.handlers[type] ||= []).push(fn); }
+  fire(type: string) { for (const fn of this.handlers[type] || []) fn({ stopPropagation() {}, preventDefault() {} }); }
+  set innerHTML(html: string) {
     this.children = [];
     for (const m of String(html).matchAll(/<circle class="(\w+)"/g)) { const c = new Node("circle"); c.className = m[1]; this.append(c); }
   }
-  all(cls, out = []) { for (const c of this.children) { if (c.classList.contains(cls)) out.push(c); c.all(cls, out); } return out; }
-  querySelector(sel) { return this.all(sel.slice(1))[0] || null; }
-  querySelectorAll(sel) { return this.all(sel.slice(1)); }
+  all(cls: string, out: Node[] = []) { for (const c of this.children) { if (c.classList.contains(cls)) out.push(c); c.all(cls, out); } return out; }
+  querySelector(sel: string) { return this.all(sel.slice(1))[0] || null; }
+  querySelectorAll(sel: string) { return this.all(sel.slice(1)); }
   animate() { return { finished: Promise.resolve(), cancel() {} }; }
   getBoundingClientRect() { return { left: 0, top: 0, width: 64, height: 64 }; }
   get offsetHeight() { return 72; }
 }
 class XHR {
+  declare static all: XHR[];
+  declare upload: Record<string, (event: { loaded: number; total: number; lengthComputable: boolean }) => void>;
+  declare method: string;
+  declare url: string;
+  declare body: unknown;
+  declare aborted: boolean;
+  declare status: number;
+  declare responseText: string;
+  declare onload: () => void;
+  declare onerror: () => void;
   constructor() { this.upload = {}; XHR.all.push(this); }
-  open(method, url) { this.method = method; this.url = url; }
-  send(body) { this.body = body; }
+  open(method: string, url: string) { this.method = method; this.url = url; }
+  send(body: unknown) { this.body = body; }
   abort() { this.aborted = true; }
-  progress(loaded, total) { this.upload.onprogress({ loaded, total, lengthComputable: true }); }
-  reply(status, body) { this.status = status; this.responseText = JSON.stringify(body); this.onload(); }
+  progress(loaded: number, total: number) { this.upload.onprogress({ loaded, total, lengthComputable: true }); }
+  reply(status: number, body: unknown) { this.status = status; this.responseText = JSON.stringify(body); this.onload(); }
   cut() { this.onerror(); }
 }
 XHR.all = [];
@@ -70,21 +89,21 @@ function page() {
     getComputedStyle: () => ({ paddingTop: "8px", paddingBottom: "12px" }),
     ComposeFormat: { focused: () => false },
     els: {},
-  });
+  } satisfies MacAttachRailWindow);
   vm.runInContext(read("card-markdown.js"), ctx);
   vm.runInContext(read("card-logic.js"), ctx);
   ctx.backoffMs = () => 0;
   return ctx;
 }
 // a card with only what the rail reads off it
-function card(ctx, id = "c1") {
-  const el = { ta: { value: "" }, tray: new Node("div"), trayItems: [], trayHold: null, ticks: 0, tick() { this.ticks++; } };
+function card(ctx: import("node:vm").Context, id = "c1") {
+  const el: MacAttachRailCard<Node> = { ta: { value: "" }, tray: new Node("div"), trayItems: [], trayHold: null, ticks: 0, tick() { this.ticks++; } };
   ctx.els[id] = el;
   return el;
 }
-const file = (name, size = 3000, type = "") => ({ name, size, type });
-const squares = el => el.tray.children.filter(c => c.classList.contains("tsq"));
-const OK = name => ({ url: "/uploads/17000-" + name });
+const file = (name: string, size = 3000, type = "") => ({ name, size, type });
+const squares: (el: MacAttachRailCard<Node>) => Node[] = el => el.tray.children.filter(c => c.classList.contains("tsq"));
+const OK: (name: string) => { url: string } = name => ({ url: "/uploads/17000-" + name });
 
 // ---- the rail, run for the desktop's card ----------------------------------------
 test("a picture and a PDF added to a desktop card stand as squares and upload in turn", async () => {
@@ -99,7 +118,7 @@ test("a picture and a PDF added to a desktop card stand as squares and upload in
   assert.deepEqual(el.trayItems.map(it => it.state), ["up", "queued"]);
   XHR.all[0].progress(1000, 4000);
   const arc = el.trayItems[0].arc;
-  assert.equal(Number(arc.style.strokeDashoffset).toFixed(2), (65.97 * 0.75).toFixed(2), "the ring follows the bytes");
+  assert.equal(Number(arc!.style.strokeDashoffset).toFixed(2), (65.97 * 0.75).toFixed(2), "the ring follows the bytes");
   XHR.all[0].reply(200, OK("shot.png"));
   assert.deepEqual(el.trayItems.map(it => it.state), ["done", "up"]);
   assert.match(XHR.all[1].url, /^\/upload\?name=brief\.pdf&op=/);
@@ -111,8 +130,8 @@ test("a picture and a PDF added to a desktop card stand as squares and upload in
 test("the rail says nothing in words: a square carries its kind, its size and a mark, nothing else", () => {
   const ctx = page(), el = card(ctx);
   ctx.trayAdd("c1", [file("shot.png", 4000, "image/png"), file("notes.txt", 10, "text/plain")]);
-  const words = [];
-  const walk = node => { if (node.textContent) words.push(node.textContent); node.children.forEach(walk); };
+  const words: string[] = [];
+  const walk: (node: Node) => void = node => { if (node.textContent) words.push(node.textContent); node.children.forEach(walk); };
   walk(el.tray);
   assert.deepEqual(words.sort(), ["!", "!", "1 KB", "4 KB", "PNG", "TXT"], "a kind, a size and the mark's bang per square");
   assert.ok(el.tray.children.every(c => c.classList.contains("tsq")), "only squares stand in the rail");
@@ -129,12 +148,12 @@ test("a file the board would refuse wears the mark and is never sent", () => {
 test("an upload cut five times wears the mark and waits for a tap, then tries again on the tap", async () => {
   const ctx = page(), el = card(ctx);
   ctx.trayAdd("c1", [file("shot.png", 4000, "image/png")]);
-  for (let i = 0; i < 5; i++) { await tick(); XHR.all.at(-1).cut(); }
+  for (let i = 0; i < 5; i++) { await tick(); XHR.all.at(-1)!.cut(); }
   await tick();
   assert.equal(el.trayItems[0].state, "failed");
   assert.ok(squares(el)[0].classList.contains("failed"));
   const before = XHR.all.length;
-  el.trayItems[0].face.fire("click");
+  el.trayItems[0].face!.fire("click");
   await tick();
   assert.ok(XHR.all.length > before, "a tap starts another round");
 });
@@ -143,7 +162,7 @@ test("the cross takes a square out and lets its upload go", () => {
   const ctx = page(), el = card(ctx);
   ctx.trayAdd("c1", [file("shot.png", 4000, "image/png"), file("brief.pdf", 9000, "application/pdf")]);
   const first = el.trayItems[0];
-  first.sq.children.find(c => c.classList.contains("tsqx")).fire("click");
+  first.sq!.children.find(c => c.classList.contains("tsqx"))!.fire("click");
   assert.equal(XHR.all[0].aborted, true);
   assert.deepEqual(el.trayItems.map(it => it.name), ["brief.pdf"]);
 });
@@ -155,23 +174,23 @@ test("the message carries the uploaded files as the board keeps them, pictures o
     { state: "done", kind: "document", url: "/uploads/2-b.pdf" },
     { state: "done", kind: "image", url: "/uploads/3-c.jpg" },
     { state: "failed", kind: "image", url: "" },
-  ];
+  ] as MacAttachRailItem<Node>[];
   assert.equal(ctx.trayMessage(el, "see these"),
     "/uploads/1-a.png /uploads/3-c.jpg\n\n/uploads/2-b.pdf\n\nsee these");
   assert.equal(ctx.trayMessage(el, ""), "/uploads/1-a.png /uploads/3-c.jpg\n\n/uploads/2-b.pdf");
 });
 
 // ---- the desktop's own send, cut out of index.html ---------------------------------
-function cut(source, header, end = "\n}\n") {
+function cut(source: string, header: string, end = "\n}\n") {
   const from = source.indexOf(header);
   assert.ok(from >= 0, `index.html must ship ${header}`);
   return source.slice(from, source.indexOf(end, from) + end.length);
 }
 function desk() {
-  const ctx = page(), el = card(ctx), sent = [], calls = [];
+  const ctx = page(), el = card(ctx), sent: { text: string; route: string }[] = [], calls: MacAttachRailSendOptions[] = [];
   Object.assign(ctx, {
     boxDone: () => false, captureSentView: () => () => false, armSentMotion: () => null,
-    sentLaunch: (_el, text, route) => { sent.push({ text, route }); return { landed() {} }; },
+    sentLaunch: (_el: unknown, text: string, route: string) => { sent.push({ text, route }); return { landed() {} }; },
     sentTry: async () => "landed", sentLanded() {}, sentFailed() {}, undone() {}, poll() {}, cancelAutoNext() {},
     scheduleDesktopAdvance() {}, clearEnterAgain() {}, renderCarousel() {}, histExit() {},
     hist: null, lastState: {}, boardAdvance() {},
@@ -185,10 +204,10 @@ function desk() {
   vm.runInContext(cut(source, "function composerArrow(id){"), ctx);
   vm.runInContext(cut(source, "function composerEnter(e, id){"), ctx);
   const send = ctx.doSend;
-  ctx.doSend = (id, opts) => { calls.push(opts); return send(id, opts); };
+  ctx.doSend = (id: string, opts: MacAttachRailSendOptions) => { calls.push(opts); return send(id, opts); };
   return { ctx, el, sent, calls };
 }
-const landed = async (xhr, name) => { xhr.reply(200, OK(name)); await tick(); };
+const landed = async (xhr: XHR, name: string) => { xhr.reply(200, OK(name)); await tick(); };
 
 test("sending words alone is what it always was", async () => {
   const { ctx, el, sent } = desk();
@@ -224,7 +243,7 @@ test("a send pressed while a file is still going waits for it, then goes by itse
   ctx.trayAdd("c1", [file("shot.png", 4000, "image/png")]);
   el.ta.value = "on its way";
   await ctx.doSend("c1", { advance: false });
-  assert.deepEqual(sent, [], "nothing goes without its file");
+  assert.deepEqual<typeof sent>(sent, [], "nothing goes without its file");
   assert.equal(el.ta.value, "on its way", "the words wait in the row");
   assert.ok(el.trayHold, "the send is held");
   await landed(XHR.all[0], "shot.png");
@@ -238,7 +257,7 @@ test("the rail sends the very text the box used to carry once an address was wri
   const old = page(), box = { value: "have a look", selectionStart: 11, selectionEnd: 11, selectionDirection: "none",
     setSelectionRange() {}, dispatchEvent() {} };
   const names = ["shot.png", "brief.pdf", "second.jpg"];
-  Object.assign(old, { uploadAttachment: async f => "/uploads/17000-" + f.name, attachmentNotice() {}, Event: class Event {} });
+  Object.assign(old, { uploadAttachment: async f => "/uploads/17000-" + f.name, attachmentNotice() {}, Event: class Event {} } satisfies MacAttachRailOldPage);
   await old.attach(names.map(n => file(n, 4000)), box);
   const was = box.value.trim();
 

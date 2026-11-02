@@ -21,9 +21,9 @@
 // The harness is tests/compose-cdp-fixture.cjs, which connects to a browser
 // that is already running and makes every tab in the background. Nothing here
 // launches, activates or closes a browser.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fixture = require("./compose-cdp-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fixture: import("./compose-cdp-fixture.cts").Api = require("./compose-cdp-fixture.cts");
 
 const { DESKTOP, PHONE, ROW, EDGE, settle, card, clearLane, sentTexts,
         open, shot, pickDesktopCard, pickPhoneCard, editorOn, lay, caretTo,
@@ -73,12 +73,12 @@ const LITERAL = [
   "```",
 ].join("\n");
 
-const SURFACES = [
+const SURFACES: ComposeQuoteSurface[] = [
   { name: "desktop", viewport: DESKTOP, route: () => "/", pick: pickDesktopCard },
   { name: "phone", viewport: PHONE, route: id => `/m?box=${id}`, pick: pickPhoneCard },
 ];
 
-async function openCard(surface, title) {
+async function openCard(surface: ComposeQuoteSurface, title: string) {
   await clearLane();
   const id = await card(title, "A reply to answer.");
   const opened = await open(surface.route(id), surface.viewport);
@@ -99,8 +99,8 @@ for (const surface of SURFACES) {
     try {
       for (const shape of SHAPES) {
         await lay(page, shape.raw);
-        const reads = {};
-        for (const [where, at] of [["head", 0], ["end", shape.raw.length]]) {
+        const reads: Record<string, ComposeCdpRowRead> = {};
+        for (const [where, at] of [["head", 0], ["end", shape.raw.length]] satisfies [string, number][]) {
           await caretTo(page, at);
           await settle(160);
           reads[where] = await rowRead(page);
@@ -155,16 +155,16 @@ const TRIGGER = [
 
 // where the caret is, asked of the editor and of the browser separately, and
 // which drawn line each of them puts it on
-function caretRead(page) {
+function caretRead(page: ComposeCdpPage) {
   return page.evaluate(() => {
-    const row = document.querySelector("article.box.sel textarea");
-    const shell = row.closest(".cffield");
-    const content = shell.querySelector(".cm-content");
+    const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
+    const shell = row.closest(".cffield")!;
+    const content = shell.querySelector(".cm-content")!;
     const view = ComposeFormat.fieldOf(row).view;
     const head = view.state.selection.main.head;
     let at = null;
     try { at = view.coordsAtPos(head); } catch (error) { at = null; }
-    let dom = null;
+    let dom: { left: number; top: number; bottom: number } | null = null;
     const picked = getSelection();
     if (picked && picked.rangeCount) {
       const box = picked.getRangeAt(0).getBoundingClientRect();
@@ -182,7 +182,7 @@ function caretRead(page) {
           (parseFloat(style.paddingLeft) || 0),
       };
     });
-    const on = spot => {
+    const on: (spot: { top: number; bottom: number } | null) => number = spot => {
       if (!spot) return -1;
       const middle = (spot.top + spot.bottom) / 2;
       return lines.findIndex(line => middle >= line.top - 0.5 && middle < line.bottom + 0.5);
@@ -391,7 +391,7 @@ test("the words of a quoted line do not move when the caret arrives on it", asyn
     assert.ok(Math.abs(hot.left - cold.left) <= EDGE,
       `the line's words start on ${hot.left.toFixed(2)} with the caret on the line and on ` +
       `${cold.left.toFixed(2)} without it, so the words step sideways under the caret`);
-    for (const [where, read] of [["with the caret on it", hot], ["with the caret away", cold]])
+    for (const [where, read] of [["with the caret on it", hot], ["with the caret away", cold]] satisfies [string, ComposeCdpWordsAt][])
       assert.ok(Math.abs(read.left - read.column) <= EDGE,
         `${where}: the words start on ${read.left.toFixed(2)} and the line's column is ` +
         `${read.column.toFixed(2)}`);
@@ -410,12 +410,12 @@ test("a quoted item's words keep one edge with the caret on the line", async () 
     await caretTo(page, 4);
     await settle(220);
     const item = await page.evaluate(() => {
-      const line = document.querySelector("article.box.sel .cm-line");
+      const line = document.querySelector("article.box.sel .cm-line")!;
       const words = line.querySelector(".cf-first");
-      const rows = new Map();
-      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      const rows = new Map<number, number>();
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT) as TextWalker;
       for (let text; (text = walker.nextNode());) {
-        if (text.parentElement.closest(".cf-mark")) continue;
+        if (text.parentElement!.closest(".cf-mark")) continue;
         for (let index = 0; index < text.data.length; index++) {
           if (!text.data[index].trim()) continue;
           const range = document.createRange();
@@ -424,7 +424,7 @@ test("a quoted item's words keep one edge with the caret on the line", async () 
           for (const rect of range.getClientRects()) {
             if (rect.width < 0.01) continue;
             const row = Math.round(rect.top);
-            if (!rows.has(row) || rect.left < rows.get(row)) rows.set(row, rect.left);
+            if (!rows.has(row) || rect.left < rows.get(row)!) rows.set(row, rect.left);
           }
         }
       }
@@ -435,7 +435,7 @@ test("a quoted item's words keep one edge with the caret on the line", async () 
         edges: [...rows.entries()].sort((a, b) => a[0] - b[0]).map(entry => entry[1]),
         column: box.left + (parseFloat(style.borderLeftWidth) || 0) +
           (parseFloat(style.paddingLeft) || 0),
-        marker: line.querySelector(".cf-mark").getBoundingClientRect().toJSON(),
+        marker: line.querySelector(".cf-mark")!.getBoundingClientRect().toJSON(),
         firstWord: words ? words.textContent : null,
       };
     });
@@ -530,7 +530,7 @@ test("a pasted quote lands whole and is drawn once on every line of it", async (
   try {
     // A synthetic paste cannot give a background document keyboard focus.
     // Establish that prerequisite with a real key on the empty row first.
-    await page.evaluate(where => document.querySelector(where).focus(), ROW);
+    await page.evaluate(where => document.querySelector<HTMLTextAreaElement>(where)!.focus(), ROW);
     await page.keyboard.press("ArrowRight");
     await fixture.until(page, where => document.hasFocus() &&
       ComposeFormat.focused(document.querySelector(where)),
@@ -539,7 +539,7 @@ test("a pasted quote lands whole and is drawn once on every line of it", async (
     await page.evaluate(text => {
       const data = new DataTransfer();
       data.setData("text/plain", text);
-      document.querySelector("article.box.sel .cm-content").dispatchEvent(
+      document.querySelector("article.box.sel .cm-content")!.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
     }, pasted);
     await settle(250);

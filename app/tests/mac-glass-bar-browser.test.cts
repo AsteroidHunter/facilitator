@@ -4,16 +4,16 @@
 // open one that slides to the project chosen, and the workspace on a glass pane
 // that keeps the old outline's rectangle with clear paper between it and the
 // bar. Driven on a throwaway board at 1512 by 982; nothing reads the real board.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
 
 const VIEW = { width: 1512, height: 982 };
 const NEAR = 0.6;
-let fx;
-let garden;
-let orchard;
-let ledger;
+let fx: RespHarness;
+let garden: string;
+let orchard: string;
+let ledger: string;
 
 before(async () => {
   fx = await launch();
@@ -23,27 +23,27 @@ before(async () => {
 });
 after(async () => { if (fx) await fx.stop(); });
 
-const near = (a, b, msg) => assert.ok(Math.abs(a - b) <= NEAR, `${msg}: ${a} vs ${b}`);
-const frame = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+const near = (a: number, b: number, msg: string) => assert.ok(Math.abs(a - b) <= NEAR, `${msg}: ${a} vs ${b}`);
+const frame: (page: import("puppeteer-core").Page) => Promise<unknown> = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 // the seat's own motion has finished: a finished transition is no longer
 // listed. the seat is placed at the start of the frame after a repaint, so a
 // frame is let by first
-const seatStill = async page => {
+const seatStill: (page: import("puppeteer-core").Page) => Promise<void> = async page => {
   await frame(page);
   await page.waitForFunction(() =>
-    document.querySelector("#tabrow .tabseat").getAnimations({ subtree: true }).length === 0);
+    document.querySelector("#tabrow .tabseat")!.getAnimations({ subtree: true }).length === 0);
 };
 
 // where the seat's two ends are drawn, and the open name it should sit under
-const seat = page => page.evaluate(() => {
-  const l = document.querySelector("#tabrow .seatlens").getBoundingClientRect(), r = l;
+const seat: (page: import("puppeteer-core").Page) => Promise<MacGlassBarSeat> = page => page.evaluate(() => {
+  const l = document.querySelector("#tabrow .seatlens")!.getBoundingClientRect(), r = l;
   const on = homeOpen ? document.getElementById("homeico") : document.querySelector("#tabbar .ptab.on");
   const o = on && on.getBoundingClientRect();
   return { left: l.left, right: r.right, top: l.top, bottom: l.bottom,
-    opacity: Number(getComputedStyle(document.querySelector("#tabrow .seatlens")).opacity),
+    opacity: Number(getComputedStyle(document.querySelector("#tabrow .seatlens")!).opacity),
     on: o && { left: o.left, right: o.right, top: o.top, bottom: o.bottom, owner: on.id === "homeico" ? "home" : on.dataset.owner } };
 });
-function onName(s, label) {
+function onName(s: MacGlassBarSeat, label: string) {
   assert.ok(s.on, label + ": no name is open");
   near(s.left, s.on.left, label + ": the seat's left end is not the open name's");
   near(s.right, s.on.right, label + ": the seat's right end is not the open name's");
@@ -51,12 +51,12 @@ function onName(s, label) {
   near(s.bottom, s.on.bottom, label + ": the seat's foot is not the name's");
   assert.equal(s.opacity, 1, label + ": the seat is not shown");
 }
-async function show(page, owner) {
+async function show(page: import("puppeteer-core").Page, owner: string) {
   await page.click(`#tabbar .ptab[data-owner="${owner}"]`);
   await page.waitForFunction(o => activeOwner === o, {}, owner);
 }
 
-async function tabBox(page, owner) {
+async function tabBox(page: import("puppeteer-core").Page, owner: string) {
   return page.$eval(`#tabbar .ptab[data-owner="${owner}"]`, el => {
     const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: r.left, width: r.width };
@@ -72,7 +72,7 @@ test("an unarmed drag leaves names stationary and switches once, only on release
     await page.evaluate(() => {
       window.lensSwitches = [];
       const original = setTab;
-      setTab = ow => { window.lensSwitches.push(ow); return original(ow); };
+      setTab = (ow: string) => { window.lensSwitches.push(ow); return original(ow); };
     });
     await page.mouse.move(from.x, from.y); await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps: 12 });
@@ -93,7 +93,7 @@ test("the cross visible at press latches reorder, while a pending dwell cannot c
     await show(page, garden); await seatStill(page);
     let from = await tabBox(page, garden), to = await tabBox(page, ledger);
     await page.mouse.move(from.x, from.y);
-    await page.waitForFunction(ow => document.querySelector(`#tabbar .ptab[data-owner="${ow}"]`).classList.contains("armed"), {}, garden);
+    await page.waitForFunction(ow => document.querySelector(`#tabbar .ptab[data-owner="${ow}"]`)!.classList.contains("armed"), {}, garden);
     await page.mouse.down(); await page.mouse.move(to.x, to.y, { steps: 8 });
     assert.equal(await page.evaluate(() => tabDrag.mode), "reorder");
     await page.mouse.up();
@@ -146,14 +146,14 @@ test("reduced motion keeps drag selection functional and lands without a settlin
 
 // Rendered acceptance compares to ordinary CSS-enlarged text. A damaged
 // displacement result cannot pass just because some ink pixels changed.
-const shot = async (page, clip) => Buffer.from(await page.screenshot({ clip })).toString("base64");
-async function imageDifference(page, on, off) {
+const shot = async (page: import("puppeteer-core").Page, clip: import("puppeteer-core").ScreenshotClip) => Buffer.from(await page.screenshot({ clip })).toString("base64");
+async function imageDifference(page: import("puppeteer-core").Page, on: string, off: string) {
   return page.evaluate(async ({ on, off }) => {
-    const pixels = async data => {
+    const pixels: (data: string) => Promise<Uint8ClampedArray> = async data => {
       const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: "image/png" }));
       const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height;
-      const ctx = canvas.getContext("2d"); ctx.drawImage(image, 0, 0); image.close();
-      return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const ctx = canvas.getContext("2d"); ctx!.drawImage(image, 0, 0); image.close();
+      return ctx!.getImageData(0, 0, canvas.width, canvas.height).data;
     };
     const a = await pixels(on), b = await pixels(off); let changedInk = 0, ink = 0, changedColor = 0;
     for (let i = 0; i < a.length; i += 4) {
@@ -165,9 +165,9 @@ async function imageDifference(page, on, off) {
   }, { on, off });
 }
 
-async function referenceCenter(page) {
+async function referenceCenter(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
-    const label = document.querySelector("#tabbar .ptab.on .plabel"), cs = getComputedStyle(label);
+    const label = document.querySelector("#tabbar .ptab.on .plabel")!, cs = getComputedStyle(label);
     const box = tabSeat.face.getBoundingClientRect(), word = label.getBoundingClientRect();
     const ref = document.createElement("span"); ref.id = "lens-clean-reference"; ref.className = "qn-glass";
     ref.setAttribute("aria-hidden", "true"); ref.inert = true;
@@ -176,8 +176,8 @@ async function referenceCenter(page) {
     // Independent reference geometry: the original label's reserved box is
     // centered in the pill, with ordinary CSS scaling around its own center.
     text.style.cssText = `position:absolute;left:50%;top:50%;width:${word.width}px;height:${word.height}px;transform:translate(-50%,-50%) scale(1.075);transform-origin:50% 50%`;
-    for (const key of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "lineHeight", "letterSpacing", "fontFeatureSettings", "fontVariationSettings", "whiteSpace", "textTransform", "color"]) text.style[key] = cs[key];
-    ref.appendChild(text); document.getElementById("tabbar").appendChild(ref);
+    for (const key of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "lineHeight", "letterSpacing", "fontFeatureSettings", "fontVariationSettings", "whiteSpace", "textTransform", "color"] as const) text.style[key] = cs[key];
+    ref.appendChild(text); document.getElementById("tabbar")!.appendChild(ref);
   });
 }
 
@@ -188,12 +188,12 @@ for (const sample of [{ dpr:1, paper:"#ffffff", weight:"500" }, { dpr:2, paper:"
       await show(page, "facilitator"); await page.mouse.move(20, 100); await seatStill(page);
       await page.evaluate(({ paper, weight }) => {
         document.body.style.setProperty("--paper", paper);
-        document.querySelector("#tabbar .ptab.on .plabel").style.fontWeight = weight;
+        document.querySelector("#tabbar .ptab.on .plabel")!.style.fontWeight = weight;
         disarmTab(); placeSeat(); paintLenses();
       }, sample);
       await frame(page);
       const material = await page.evaluate(() => {
-        const lens = getComputedStyle(tabSeat.face), control = getComputedStyle(document.getElementById("chimebtn"));
+        const lens = getComputedStyle(tabSeat.face), control = getComputedStyle(document.getElementById("chimebtn")!);
         const clear = getComputedStyle(tabSeat.face.lens.clear);
         return { lens: [lens.backgroundColor, lens.backgroundImage, lens.boxShadow],
           control:[control.backgroundColor, control.backgroundImage, control.boxShadow],
@@ -215,9 +215,9 @@ for (const sample of [{ dpr:1, paper:"#ffffff", weight:"500" }, { dpr:2, paper:"
       await frame(page); const withoutDisplacement = await shot(page, clip);
       const center = await imageDifference(page, actual, withoutDisplacement);
       assert.equal(center.changedColor, 0, "displaced/original glyphs leaked into the clean center");
-      await page.$eval("#tabrow .seatlens", el => el.style.setProperty("--lens-filter", el.dataset.savedFilter));
+      await page.$eval("#tabrow .seatlens", el => el.style.setProperty("--lens-filter", el.dataset.savedFilter!));
       if (process.env.LENS_FIX_SHOTS) {
-        const fs = require("node:fs/promises"), path = require("node:path");
+        const fs: typeof import("node:fs/promises") = require("node:fs/promises"), path: typeof import("node:path") = require("node:path");
         await fs.mkdir(process.env.LENS_FIX_SHOTS, { recursive:true });
         await fs.writeFile(path.join(process.env.LENS_FIX_SHOTS, `center-${sample.dpr}x.png`), Buffer.from(actual, "base64"));
         await fs.writeFile(path.join(process.env.LENS_FIX_SHOTS, `clean-reference-${sample.dpr}x.png`), Buffer.from(reference, "base64"));
@@ -233,7 +233,7 @@ test("a moving rim refracts underlying letters independently of center enlargeme
     let changed = 0;
     for (const offset of [-2, -1, 0, 1, 2]) {
       const clip = await page.evaluate(offset => {
-        const label = document.querySelector("#tabbar .ptab.on .plabel").getBoundingClientRect();
+        const label = document.querySelector("#tabbar .ptab.on .plabel")!.getBoundingClientRect();
         const oval = tabSeat.el.parentNode.getBoundingClientRect(), x = label.left + label.width / 2 + offset;
         tabSeat.el.style.transition = "none"; tabSeat.el.style.transform = `translateX(${x - oval.left}px)`;
         paintLenses(); return { x, y:oval.top + 8, width:8, height:16 };
@@ -248,9 +248,9 @@ test("a moving rim refracts underlying letters independently of center enlargeme
   } finally { await context.close(); }
 });
 
-async function copyAlignment(page, count = 6) {
-  return page.evaluate(count => new Promise(resolve => {
-    const errors = [];
+async function copyAlignment(page: import("puppeteer-core").Page, count = 6) {
+  return page.evaluate(count => new Promise<MacGlassBarCopyAlignment[]>(resolve => {
+    const errors: MacGlassBarCopyAlignment[] = [];
     function next() {
       // Read after this frame's rendering callbacks, without calling the
       // production painter here: a missed synchronization frame must fail.
@@ -291,8 +291,8 @@ test("the speaker and the squid remain glass circles drawn as the phone's row dr
   const { context, page } = await fx.openBoard(null, VIEW);
   try {
     const pieces = await page.evaluate(() => ["#chimebtn", "#setbtn"].map(sel => {
-      const el = document.querySelector(sel), cs = getComputedStyle(el), box = el.getBoundingClientRect();
-      const mark = el.querySelector("svg, .squidmark").getBoundingClientRect();
+      const el = document.querySelector(sel)!, cs = getComputedStyle(el), box = el.getBoundingClientRect();
+      const mark = el.querySelector("svg, .squidmark")!.getBoundingClientRect();
       return { sel, glass: el.classList.contains("qn-glass"), w: box.width, h: box.height, top: box.top,
         mid: [box.left + box.width / 2, box.top + box.height / 2], markMid: [mark.left + mark.width / 2, mark.top + mark.height / 2],
         radius: cs.borderRadius, face: cs.backgroundColor, edge: cs.boxShadow };
@@ -325,15 +325,15 @@ test("a press on a circle grows it and whitens its face, and lets go after the p
     const box = await page.$eval("#chimebtn", el => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
     await page.mouse.move(box.x, box.y);
     await page.mouse.down();
-    await page.waitForFunction(() => document.getElementById("chimebtn").classList.contains("pressed"));
+    await page.waitForFunction(() => document.getElementById("chimebtn")!.classList.contains("pressed"));
     await frame(page);
-    await page.waitForFunction(() => document.getElementById("chimebtn").getAnimations().length === 0);
+    await page.waitForFunction(() => document.getElementById("chimebtn")!.getAnimations().length === 0);
     const held = await page.$eval("#chimebtn", el => ({ t: getComputedStyle(el).transform, tint: getComputedStyle(el).getPropertyValue("--qn-tint").trim() }));
     assert.equal(held.t, "matrix(1.06, 0, 0, 1.06, 0, 0)", "the pressed circle did not grow by 6%");
     assert.equal(Number(held.tint), 0.95, "the pressed circle's face did not whiten");
     await page.mouse.move(box.x, box.y + 200);
     await page.mouse.up();
-    await page.waitForFunction(() => !document.getElementById("chimebtn").classList.contains("pressed"));
+    await page.waitForFunction(() => !document.getElementById("chimebtn")!.classList.contains("pressed"));
   } finally { await context.close(); }
 });
 
@@ -341,7 +341,7 @@ test("names sit directly on the page and one 32px lens slides and resizes to the
   const { context, page } = await fx.openBoard(null, VIEW);
   try {
     const oval = await page.evaluate(() => {
-      const o = document.querySelector("#tabbar .taboval"), r = o.getBoundingClientRect();
+      const o = document.querySelector("#tabbar .taboval")!, r = o.getBoundingClientRect();
       return { glass: o.classList.contains("qn-glass"), h: r.height, face: getComputedStyle(o).backgroundColor,
         shadow: getComputedStyle(o).boxShadow, backdrop: getComputedStyle(o).backdropFilter,
         names: [...o.querySelectorAll(".ptab")].map(t => t.dataset.owner), order: rowsOf(lastState),
@@ -362,22 +362,22 @@ test("names sit directly on the page and one 32px lens slides and resizes to the
     await page.click(`#tabbar .ptab[data-owner="${ledger}"]`);
     await frame(page);
     const moving = await page.evaluate(() => {
-      const s = document.querySelector("#tabrow .tabseat");
+      const s = document.querySelector("#tabrow .tabseat")!;
       return { props: s.getAnimations({ subtree: true }).map(a => a.transitionProperty),
         lenses: s.querySelectorAll(".projectlens").length, halves: s.querySelectorAll(".seathalf").length };
     });
     assert.ok(moving.props.length > 0, "the seat did not move");
-    assert.ok(moving.props.every(p => ["transform", "width", "background-color"].includes(p)), moving.props.join(","));
+    assert.ok(moving.props.every(p => ["transform", "width", "background-color"].includes(p!)), moving.props.join(","));
     assert.equal(moving.lenses, 1); assert.equal(moving.halves, 0);
     await seatStill(page);
     const landed = await seat(page);
-    assert.equal(landed.on.owner, ledger);
+    assert.equal(landed.on!.owner, ledger);
     onName(landed, "after the slide");
 
     // a repaint of the bar with nothing changed sets nothing moving
     await page.evaluate(() => renderTabs(lastState));
     await frame(page);
-    assert.equal(await page.evaluate(() => document.querySelector("#tabrow .tabseat").getAnimations({ subtree: true }).length), 0,
+    assert.equal(await page.evaluate(() => document.querySelector("#tabrow .tabseat")!.getAnimations({ subtree: true }).length), 0,
       "a repaint replayed the slide");
   } finally { await context.close(); }
 });
@@ -395,13 +395,13 @@ test("Home and project button activation move the same selection lens", async ()
       clear: getComputedStyle(tabSeat.face.lens.clear).borderTopLeftRadius, round: tabSeat.el.classList.contains("round") }));
     assert.deepEqual(await corner(), { radius: "16px", clear: "16px", round: true }, "the lens on Home is not the house's circle");
     const home = await page.evaluate(() => {
-      const button = document.getElementById("homeico"), cs = getComputedStyle(button);
+      const button = document.getElementById("homeico")!, cs = getComputedStyle(button);
       const source = button.querySelector("svg"), copy = tabSeat.face.lens.copies.get(source)?.querySelector("svg");
-      const paths = el => [...el.querySelectorAll("path")].map(p => p.getAttribute("d"));
+      const paths: (el: Element) => (string | null)[] = el => [...el.querySelectorAll("path")].map(p => p.getAttribute("d"));
       return { same:window.savedSelectionLens === tabSeat.el, lenses:document.querySelectorAll(".tabseat").length,
         glass:button.classList.contains("qn-glass"), face:cs.backgroundColor, shadow:cs.boxShadow,
-        pressed:button.getAttribute("aria-pressed"), paths:paths(source), copy:copy && paths(copy),
-        plus:document.querySelector("#tabbar .ptabplus").classList.contains("qn-glass"),
+        pressed:button.getAttribute("aria-pressed"), paths:paths(source!), copy:copy && paths(copy),
+        plus:document.querySelector("#tabbar .ptabplus")!.classList.contains("qn-glass"),
         duplicateHome:document.querySelectorAll("#homeico").length };
     });
     assert.equal(home.same, true); assert.equal(home.lenses, 1); assert.equal(home.duplicateHome, 1);
@@ -429,7 +429,7 @@ test("pressing selected Home grows its shared lens while the bare button stays f
     const point = await page.$eval("#homeico", el => { const r = el.getBoundingClientRect(); return { x:r.left + 16, y:r.top + 16 }; });
     await page.mouse.move(point.x, point.y); await page.mouse.down(); await seatStill(page);
     const pressed = await page.evaluate(() => ({ lens:tabSeat.face.getBoundingClientRect().width,
-      button:document.getElementById("homeico").getBoundingClientRect().width, instances:liveLenses.size }));
+      button:document.getElementById("homeico")!.getBoundingClientRect().width, instances:liveLenses.size }));
     near(pressed.lens, 35.2, "pressed shared circle"); near(pressed.button, 32, "original Home target");
     assert.equal(pressed.instances, 1); await page.mouse.up(); await seatStill(page);
     onName(await seat(page), "settled Home");
@@ -442,12 +442,12 @@ test("a name closed before the open one leaves the oval and the seat stays on it
     await show(page, ledger);
     await seatStill(page);
     await page.evaluate(o => closeTab(o), garden);
-    await page.waitForFunction(o => getComputedStyle(document.querySelector(`#tabbar .ptab[data-owner="${o}"]`)).display === "none", {}, garden);
+    await page.waitForFunction(o => getComputedStyle(document.querySelector(`#tabbar .ptab[data-owner="${o}"]`)!).display === "none", {}, garden);
     await frame(page);
     await seatStill(page);
     onName(await seat(page), "after a name before it closed");
     await page.evaluate(o => reopenTab(o), garden);
-    await page.waitForFunction(o => getComputedStyle(document.querySelector(`#tabbar .ptab[data-owner="${o}"]`)).display !== "none", {}, garden);
+    await page.waitForFunction(o => getComputedStyle(document.querySelector(`#tabbar .ptab[data-owner="${o}"]`)!).display !== "none", {}, garden);
   } finally { await context.close(); }
 });
 
@@ -455,9 +455,9 @@ test("the pane keeps the outline's rectangle, with clear paper under the bar and
   const { context, page } = await fx.openBoard(null, VIEW);
   try {
     const g = await page.evaluate(() => {
-      const f = document.getElementById("appframe"), cs = getComputedStyle(f), r = f.getBoundingClientRect();
+      const f = document.getElementById("appframe")!, cs = getComputedStyle(f), r = f.getBoundingClientRect();
       const pieces = [...document.querySelectorAll(".bar > *")].filter(el => el.getBoundingClientRect().width);
-      const bar = getComputedStyle(document.querySelector(".bar"));
+      const bar = getComputedStyle(document.querySelector(".bar")!);
       const on = homeOpen ? document.getElementById("homeico") : document.querySelector("#tabbar .ptab.on");
       const probe = document.createElement("div");
       probe.style.width = "var(--edge-drawn)";
@@ -470,7 +470,7 @@ test("the pane keeps the outline's rectangle, with clear paper under the bar and
         lensRadius: getComputedStyle(tabSeat.face).borderRadius,
         head: Math.min(...pieces.map(el => el.getBoundingClientRect().top)),
         foot: Math.max(...pieces.map(el => el.getBoundingClientRect().bottom)),
-        barFace: bar.backgroundColor, barFilter: bar.backdropFilter, barLine: getComputedStyle(document.querySelector(".bar"), "::before").content,
+        barFace: bar.backgroundColor, barFilter: bar.backdropFilter, barLine: getComputedStyle(document.querySelector(".bar")!, "::before").content,
         notch: on ? [getComputedStyle(on, "::before").content, getComputedStyle(on, "::after").content, getComputedStyle(on).borderTopStyle] : null };
     });
     // the old outline's rectangle: --app-inset in from three sides, its top on
@@ -505,9 +505,9 @@ test("the ticket list's names and the file navigator's tabs keep their own look"
   const { context, page } = await fx.openBoard(null, VIEW);
   try {
     const tvb = await page.evaluate(() => {
-      const el = document.querySelector("#tikhead .tvb"), cs = getComputedStyle(el);
+      const el = document.querySelector("#tikhead .tvb")!, cs = getComputedStyle(el);
       return { radius: cs.borderRadius, size: cs.fontSize, padding: cs.padding, display: cs.display,
-        on: getComputedStyle(document.querySelector("#tikhead .tvb.on")).backgroundColor };
+        on: getComputedStyle(document.querySelector("#tikhead .tvb.on")!).backgroundColor };
     });
     assert.equal(tvb.radius, "7px");
     assert.equal(tvb.size, "14px");

@@ -7,16 +7,16 @@
 // the install that follows it, is driven against a running browser by hand.
 // Here the files, the routes, the registration's scope and the control's own
 // comings and goings are pinned headless.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -25,11 +25,11 @@ const DESKTOP = { width: 1440, height: 900 };
 // where the two pictures of the bar are written, when they are asked for
 const SHOTS = process.env.MAC_INSTALL_SHOTS || "";
 
-let browser, child, fixtureDir, origin;
+let browser: import("puppeteer-core").Browser, child: PipedServerChild, fixtureDir: string, origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  const server = createServer() as FreePortProbe;
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const port = server.address().port;
   await new Promise(resolve => server.close(resolve));
   return port;
@@ -40,7 +40,7 @@ async function settle(ms = 200) { await new Promise(resolve => setTimeout(resolv
 // for the browser's box through it, so the parts the page touches are all it
 // needs to be. Whether Chrome really sends one is proven against a real browser.
 function sendOffer() {
-  const event = new Event("beforeinstallprompt");
+  const event: Event & { prompt?: () => Promise<{ outcome: string }> } = new Event("beforeinstallprompt");
   window.__asked = 0;
   event.prompt = () => { window.__asked += 1; return Promise.resolve({ outcome: "accepted" }); };
   dispatchEvent(event);
@@ -75,8 +75,8 @@ function asInstalledApp() {
 }
 
 async function openBoard({ standalone = false, offers = false } = {}) {
-  const page = await browser.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;
@@ -92,11 +92,11 @@ async function openBoard({ standalone = false, offers = false } = {}) {
 }
 
 // what the control looks like beside the button it was seated next to
-async function barShape(page) {
+async function barShape(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const install = document.getElementById("installbtn");
     const bell = document.getElementById("chimebtn");
-    const seen = el => {
+    const seen: (el: HTMLElement) => MacInstallBarPart = el => {
       const box = el.getBoundingClientRect();
       const style = getComputedStyle(el);
       return {
@@ -108,7 +108,7 @@ async function barShape(page) {
         text: el.textContent,
       };
     };
-    return { install: seen(install), bell: seen(bell) };
+    return { install: seen(install!), bell: seen(bell!) };
   });
 }
 
@@ -165,8 +165,8 @@ after(async () => {
 test("the board's manifest is served as a manifest and describes the whole board", async () => {
   const response = await fetch(origin + "/manifest.json");
   assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type"), /^application\/manifest\+json/);
-  const manifest = await response.json();
+  assert.match(response.headers.get("content-type")!, /^application\/manifest\+json/);
+  const manifest: MacInstallManifest = await response.json();
   assert.equal(manifest.name, "facilitator");
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.scope, "/");
@@ -182,14 +182,14 @@ test("the board's manifest is served as a manifest and describes the whole board
   for (const icon of manifest.icons) {
     const picture = await fetch(origin + icon.src);
     assert.equal(picture.status, 200, `${icon.src} is not served`);
-    assert.match(picture.headers.get("content-type"), /^image\/png/);
+    assert.match(picture.headers.get("content-type")!, /^image\/png/);
   }
 });
 
 test("the board's worker is served from the root as a script, and keeps nothing", async () => {
   const response = await fetch(origin + "/sw.js");
   assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type"), /^application\/javascript/);
+  assert.match(response.headers.get("content-type")!, /^application\/javascript/);
   const source = await response.text();
   assert.match(source, /addEventListener\("fetch"/, "the worker has no fetch handler to install on");
   assert.doesNotMatch(source, /caches\./, "the worker keeps something");
@@ -212,7 +212,7 @@ test("the board's worker takes the root, and the phone page stays on its own", a
   const { page, problems } = await openBoard();
   const registered = await page.evaluate(async () => {
     const reg = await navigator.serviceWorker.ready;
-    return { scope: reg.scope, script: (reg.active || reg.installing || reg.waiting).scriptURL };
+    return { scope: reg.scope, script: (reg.active || reg.installing || reg.waiting)!.scriptURL };
   });
   assert.equal(new URL(registered.scope).pathname, "/", registered.scope);
   assert.match(registered.script, /\/sw\.js$/);
@@ -243,7 +243,7 @@ test("the browser offers an install for the page as it stands, and the control c
   // the browser's install rules gets the offer the control is there to use
   const { page, problems } = await openBoard({ offers: true });
   await page.waitForSelector("#installbtn:not([hidden])", { timeout: 10000 });
-  assert.equal(await page.evaluate(() => document.getElementById("installbtn").textContent),
+  assert.equal(await page.evaluate(() => document.getElementById("installbtn")!.textContent),
     "Install app");
   assert.deepEqual(problems, []);
   await page.close();
@@ -288,7 +288,7 @@ test("a press asks the browser for its box, once, and the control steps back", a
   assert.equal((await barShape(page)).install.shown, false,
     "the control stayed after the offer it held was spent");
   // a spent offer cannot be asked for twice, and nothing is thrown trying
-  await page.evaluate(() => document.getElementById("installbtn").click());
+  await page.evaluate(() => document.getElementById("installbtn")!.click());
   assert.equal(await page.evaluate(() => window.__asked), 1);
   assert.deepEqual(problems, []);
   await page.close();

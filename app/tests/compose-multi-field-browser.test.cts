@@ -23,9 +23,9 @@
 // The harness is tests/compose-cdp-fixture.cjs: a browser that is already
 // running, and every tab made in the background. Nothing here launches,
 // activates or closes a browser.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fixture = require("./compose-cdp-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fixture: import("./compose-cdp-fixture.cts").Api = require("./compose-cdp-fixture.cts");
 
 const { DESKTOP, ROW, settle, until, card, clearLane, open,
         pickDesktopCard, editorOn } = fixture;
@@ -35,7 +35,7 @@ after(async () => { await fixture.stop(); });
 
 // the typed page carries two of the lines the page writes in: the reply line of
 // the card that is open, and the line a new card is written on
-async function openTypedPage(title) {
+async function openTypedPage(title: string) {
   await clearLane();
   const id = await card(title, "A reply to answer.");
   const opened = await open("/page", DESKTOP);
@@ -52,8 +52,8 @@ async function openTypedPage(title) {
 
 // whether each of these fields is wearing an editor, asked of the handle the
 // page keeps rather than of a class name the host page chose
-function formatting(page, fields, want) {
-  return until(page, ([list, on]) => list.every(where => {
+function formatting(page: ComposeCdpPage, fields: string[], want: boolean) {
+  return until<[string[], boolean]>(page, ([list, on]) => list.every(where => {
     const node = document.querySelector(where);
     const field = node && window.ComposeFormat && ComposeFormat.fieldOf(node);
     return !!field && field.formatted() === on;
@@ -61,17 +61,17 @@ function formatting(page, fields, want) {
 }
 
 // what the page has picked out, whichever face the fields are wearing
-function pickState(page, fields) {
+function pickState(page: ComposeCdpPage, fields: Record<string, string>) {
   return page.evaluate(where => {
-    const picked = getSelection();
-    const inside = node => {
+    const picked = getSelection()!;
+    const inside: (node: string) => boolean = node => {
       const held = document.querySelector(node);
       const shell = held && (held.closest(".cffield") || held);
       return !!shell && picked.rangeCount > 0 &&
         shell.contains(picked.anchorNode) && shell.contains(picked.focusNode);
     };
-    const read = node => {
-      const held = document.querySelector(node);
+    const read: (node: string) => ComposeMultiFieldPick = node => {
+      const held = document.querySelector(node)!;
       const field = window.ComposeFormat && ComposeFormat.fieldOf(held);
       const view = field && field.view;
       const at = view && view.state.selection.main;
@@ -84,7 +84,7 @@ function pickState(page, fields) {
           : document.activeElement === held || held.contains(document.activeElement),
       };
     };
-    const out = {};
+    const out: Record<string, ComposeMultiFieldPick> = {};
     for (const [name, node] of Object.entries(where)) out[name] = read(node);
     return out;
   }, fields);
@@ -92,11 +92,11 @@ function pickState(page, fields) {
 
 // pick a run of characters out of one of the two lines, through the one public
 // face a composer has always had
-function pickOut(page, selector, from, to) {
-  return page.evaluate(([where, a, b]) => {
-    const node = document.querySelector(where);
+function pickOut(page: ComposeCdpPage, selector: string, from: number, to: number) {
+  return page.evaluate<[[string, number, number]]>(([where, a, b]) => {
+    const node = document.querySelector<ComposeHost>(where)!;
     node.focus();
-    node.setSelectionRange(a, b);
+    node.setSelectionRange!(a, b);
   }, [selector, from, to]);
 }
 
@@ -108,9 +108,9 @@ test("turning formatting off keeps the pick in the field the reader is in", asyn
     // writes in keeps its words in textContent, which is the one name its face
     // answers to
     await page.evaluate(where => {
-      document.querySelector(where).textContent = "gamma delta";
+      document.querySelector(where)!.textContent = "gamma delta";
     }, reply);
-    await page.evaluate(() => { document.querySelector("#docnew").textContent = "alpha beta"; });
+    await page.evaluate(() => { document.querySelector("#docnew")!.textContent = "alpha beta"; });
     await settle(200);
     const both = await pickState(page, fields);
     assert.equal(both.newCard.formatted, true, "the new-card line is not an editor");
@@ -174,11 +174,11 @@ test("a caller that focuses the element itself lands in the editor with its pick
     await page.focus(ROW);
     await page.keyboard.type("alpha beta gamma");
     await page.evaluate(() => {
-      document.querySelector("article.box.sel textarea").setSelectionRange(6, 10);
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(6, 10);
     });
     await settle(200);
     const held = await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       return { from: row.selectionStart, to: row.selectionEnd,
                picked: row.value.slice(row.selectionStart, row.selectionEnd) };
     });
@@ -186,10 +186,10 @@ test("a caller that focuses the element itself lands in the editor with its pick
       "the fixture could not pick a word out of the row");
 
     // the face's own focus, which is what product code calls
-    await page.evaluate(() => document.querySelector("article.box.sel textarea").focus());
+    await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.focus());
     await settle(200);
     const viaFace = await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       const view = ComposeFormat.fieldOf(row).view;
       return { inEditor: document.activeElement === view.contentDOM,
                focused: ComposeFormat.focused(row),
@@ -204,13 +204,13 @@ test("a caller that focuses the element itself lands in the editor with its pick
     // a turn later as a caret at the head of the row; the bridge is what takes
     // the reader's own pick back off it.
     await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       const native = HTMLElement.prototype.focus || Element.prototype.focus;
       native.call(row);
     });
     await settle(300);
     const viaElement = await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       const view = ComposeFormat.fieldOf(row).view;
       return { inEditor: document.activeElement === view.contentDOM,
                focused: ComposeFormat.focused(row),

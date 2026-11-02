@@ -1,12 +1,12 @@
 // Native DOM propagation and real CodeMirror on a synthetic board. All inputs
 // are dispatched KeyboardEvents, so a failing guard cannot open native dialogs,
 // navigate, reload or close a browser. Connect-only; no new context/window.
-const assert = require("node:assert/strict");
-const { before, after, test } = require("node:test");
-const puppeteer = require("puppeteer-core");
-const { startBoard } = require("./board-fixture.cts");
-let browser, session, board, id;
-const targets = new Set();
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { before, after, test }: typeof import("node:test") = require("node:test");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
+let browser: import("puppeteer-core").Browser, session: import("puppeteer-core").CDPSession, board: BoardFixture, id: string;
+const targets = new Set<string>();
 before(async () => {
   browser = await puppeteer.connect({ browserURL: process.env.CHROME_CDP_URL || "http://127.0.0.1:9222", defaultViewport: null });
   session = await browser.target().createCDPSession();
@@ -25,19 +25,19 @@ after(async () => {
 async function page(route = "/") {
   const { targetInfos } = await session.send("Target.getTargets");
   assert.ok(targetInfos.some(t => t.type === "page"), "existing window disappeared; stopped");
-  let wanted, receive, timer;
-  const seen = [];
-  const found = new Promise((resolve, reject) => {
+  let wanted: string, receive!: (target: RespHarnessTarget) => void, timer: NodeJS.Timeout | undefined;
+  const seen: RespHarnessTarget[] = [];
+  const found = new Promise<RespHarnessTarget>((resolve, reject) => {
     receive = resolve; timer = setTimeout(() => reject(new Error("background target did not attach")), 10000);
   });
-  const created = target => target._targetId === wanted ? receive(target) : seen.push(target);
+  const created: (target: RespHarnessTarget) => unknown = target => target._targetId === wanted ? receive(target) : seen.push(target);
   browser.on("targetcreated", created);
-  let tab;
+  let tab: import("puppeteer-core").Page;
   try {
     const { targetId } = await session.send("Target.createTarget", { url: "about:blank", background: true, newWindow: false });
     wanted = targetId; targets.add(targetId);
     const early = seen.find(t => t._targetId === targetId); if (early) receive(early);
-    tab = await (await found).page();
+    tab = await (await found).page() as import("puppeteer-core").Page;
   } finally { clearTimeout(timer); browser.off("targetcreated", created); found.catch(() => {}); }
   await tab.setViewport({ width: 1512, height: 982 });
   await tab.evaluateOnNewDocument(() => { try { localStorage.clear(); } catch {} });
@@ -66,10 +66,10 @@ const kept = [
   ...["c", "x", "v", "a", "z", "w", "q", "h", "m"].map(key => ({ key, code: "Key" + key.toUpperCase() })),
   { key: "Z", code: "KeyZ", shiftKey: true }, { key: "W", code: "KeyW", shiftKey: true },
 ];
-async function keys(tab, selector, list) {
+async function keys(tab: import("puppeteer-core").Page, selector: string, list: KeyboardEventInit[]) {
   return tab.evaluate((sel, bindings) => {
-    const target = document.querySelector(sel), seen = [];
-    const watch = e => seen.push(e.defaultPrevented);
+    const target = document.querySelector(sel)!, seen: boolean[] = [];
+    const watch: (e: Event) => number = e => seen.push(e.defaultPrevented);
     target.addEventListener("keydown", watch, true);
     const results = bindings.map(binding => {
       const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, metaKey: true, ...binding });
@@ -89,7 +89,7 @@ test("audited defaults cancel across native DOM on board, Home, titles and setti
         if (mode === "title") { setHome(false); editTitle(id); }
         if (mode === "settings") {
           if (els[id].titleEl.isContentEditable) els[id].titleEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-          document.getElementById("setbtn").click();
+          document.getElementById("setbtn")!.click();
         }
         return mode === "title" ? "#box-" + id + " [contenteditable]" : mode === "settings" ? ".sp-veil.open .sp-page" : "body";
       }, { mode, id });
@@ -106,14 +106,14 @@ test("Escape retains the real card/title/settings actions and stops the browser 
   const tab = await page();
   try {
     const result = await tab.evaluate(id => {
-      const escape = target => { const e = new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }); target.dispatchEvent(e); return e.defaultPrevented; };
+      const escape: (target: EventTarget) => boolean = target => { const e = new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }); target.dispatchEvent(e); return e.defaultPrevented; };
       const cardCanceled = escape(document.body), browsed = browsing;
       select(id); editTitle(id);
       const title = els[id].titleEl, old = title.textContent; title.textContent = "Unsaved name";
       const titleCanceled = escape(title), restored = title.textContent === old;
       const noLongerEditing = !title.isContentEditable;
-      document.getElementById("setbtn").click();
-      const settingsCanceled = escape(document.querySelector(".sp-veil.open .sp-page"));
+      document.getElementById("setbtn")!.click();
+      const settingsCanceled = escape(document.querySelector(".sp-veil.open .sp-page")!);
       return { cardCanceled, browsed, titleCanceled, restored, noLongerEditing, settingsCanceled, settingsClosed: !setOpen };
     }, id);
     assert.ok(Object.values(result).every(Boolean), JSON.stringify(result));
@@ -132,7 +132,7 @@ test("CodeMirror loaded after the guard still saves and moves the caret; only no
       fileNavOpen = { lane: activeOwner, root: "fixture", rel: "fixture.md", mtime: "1" };
       fileNavClean = "abc\ndef"; fileNavMount(host, fileNavClean, false); host.classList.add("editing");
       let saves = 0; fileNavSave = () => { saves++; };
-      const send = (target, key, code) => { const e = new KeyboardEvent("keydown", { key, code, metaKey: true, bubbles: true, cancelable: true }); target.dispatchEvent(e); return e.defaultPrevented; };
+      const send = (target: EventTarget, key: string, code: string) => { const e = new KeyboardEvent("keydown", { key, code, metaKey: true, bubbles: true, cancelable: true }); target.dispatchEvent(e); return e.defaultPrevented; };
       const saveCanceled = send(fileNavView.contentDOM, "s", "KeyS");
       fileNavView.dispatch({ selection: { anchor: 1 } });
       send(fileNavView.contentDOM, "ArrowRight", "ArrowRight");

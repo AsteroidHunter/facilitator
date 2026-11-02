@@ -16,17 +16,17 @@
 // reaches is then run on the state; one that needs a laid out view cannot run
 // here and is recorded as such, which is every caret command. What this can
 // not say is what the browser itself does with a chord no binding answers.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { test } = require("node:test");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { test }: typeof import("node:test") = require("node:test");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const BUNDLE = readFileSync(path.join(ROOT, "cm-markdown.js"), "utf8");
 const COMPOSE = readFileSync(path.join(ROOT, "compose-format.js"), "utf8");
 
-const PLATFORMS = {
+const PLATFORMS: Record<string, Pick<Navigator, "platform" | "vendor" | "maxTouchPoints" | "userAgent">> = {
   mac: {
     platform: "MacIntel", vendor: "Apple Computer, Inc.", maxTouchPoints: 0,
     userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " +
@@ -39,11 +39,11 @@ const PLATFORMS = {
   },
 };
 
-function load(platform) {
+function load(platform: string) {
   const context = vm.createContext({ navigator: PLATFORMS[platform], console });
   vm.runInContext(BUNDLE, context, { filename: "cm-markdown.js" });
   vm.runInContext(COMPOSE, context, { filename: "compose-format.js" });
-  const C = vm.runInContext("CM6", context);
+  const C: ComposeArrowsBundle = vm.runInContext("CM6", context);
   const api = vm.runInContext("ComposeFormat", context);
   assert.ok(C && C.keymap && C.defaultKeymap, "the bundle did not load");
   assert.equal(typeof api.freshState, "function", "compose-format.js hands out no composer state");
@@ -52,7 +52,7 @@ function load(platform) {
 
 // the bundle's own spelling of a key: its modifiers written Alt, Ctrl, Meta,
 // Shift in that order, Mod meaning Command on a Mac and Control elsewhere
-function normalize(name, platform) {
+function normalize(name: string, platform: string) {
   const parts = name.split(/-(?!$)/);
   let key = parts[parts.length - 1];
   if (key === "Space") key = " ";
@@ -72,9 +72,9 @@ function normalize(name, platform) {
 // every command a key name reaches, in the order the handler tries them: the
 // facet's keymaps highest precedence first, each in its own order, the Mac
 // spelling of a binding used on a Mac when it has one
-function resolve(state, C, platform) {
-  const table = new Map();
-  const add = (name, run, prevent) => {
+function resolve(state: any, C: ComposeArrowsBundle, platform: string) {
+  const table = new Map<string, ComposeArrowsEntry>();
+  const add = (name: string, run: ComposeArrowsCommand, prevent: boolean | undefined) => {
     const at = normalize(name, platform);
     const entry = table.get(at) || { runs: [], preventDefault: false };
     if (!entry.runs.includes(run)) entry.runs.push(run);
@@ -92,7 +92,7 @@ function resolve(state, C, platform) {
   return table;
 }
 
-function chordName({ key, alt, ctrl, meta, shift }) {
+function chordName({ key, alt, ctrl, meta, shift }: ComposeArrowsChord) {
   return (alt ? "Alt-" : "") + (ctrl ? "Ctrl-" : "") + (meta ? "Meta-" : "") +
     (shift ? "Shift-" : "") + key;
 }
@@ -102,16 +102,16 @@ class NeedsLayout extends Error {}
 // Run what a chord reaches until a command takes it, the way the handler
 // does. The stand-in view has a state and a dispatch and nothing else: a
 // command asking it for anything more is a caret command needing layout.
-function press(state, C, platform, chord) {
+function press(state: any, C: ComposeArrowsBundle, platform: string, chord: ComposeArrowsChord) {
   const entry = resolve(state, C, platform).get(chordName(chord));
-  const reached = [];
+  const reached: ComposeArrowsCommand[] = [];
   let current = state, outcome = "unbound";
   if (!entry) return { reached, text: current.doc.toString(), outcome, preventDefault: false };
   for (const run of entry.runs) {
     reached.push(run);
     const target = {
       get state() { return current; },
-      dispatch(...specs) {
+      dispatch(...specs: any[]) {
         const tr = specs.length === 1 && specs[0] && specs[0].startState ? specs[0] : current.update(...specs);
         current = tr.state;
       },
@@ -134,7 +134,7 @@ function press(state, C, platform, chord) {
   return { reached, text: current.doc.toString(), outcome, preventDefault: entry.preventDefault };
 }
 
-const FIELD = { shellClass: "compose-test", newline: event => event.shiftKey, changed() {} };
+const FIELD: Pick<ComposeRow, "shellClass" | "newline" | "changed"> = { shellClass: "compose-test", newline: event => event.shiftKey, changed() {} };
 const TEXT = [
   "First paragraph, long enough to wrap onto several rows in a narrow row.",
   "Second paragraph, where the caret sits.",
@@ -142,8 +142,8 @@ const TEXT = [
 ].join("\n");
 const CARET = TEXT.indexOf("where");
 
-function composerState(C, api) { return api.freshState(C, FIELD, TEXT, CARET); }
-function stockState(C) {
+function composerState(C: ComposeArrowsBundle, api: any) { return api.freshState(C, FIELD, TEXT, CARET); }
+function stockState(C: ComposeArrowsBundle) {
   return C.EditorState.create({
     doc: TEXT, selection: { anchor: CARET }, extensions: [C.keymap.of(C.defaultKeymap)],
   });
@@ -157,8 +157,8 @@ const LINE_CHORDS = [
 // The caret and selection chords a typist steps through text with. Control
 // with Shift and an arrow is left out: the page claims those for itself, on
 // purpose, ahead of the stock keymap.
-function caretChords(platform) {
-  const out = [];
+function caretChords(platform: string) {
+  const out: ComposeArrowsChord[] = [];
   const arrows = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
   for (const shift of [false, true]) {
     for (const key of arrows) out.push({ key, shift });
@@ -217,7 +217,7 @@ for (const platform of Object.keys(PLATFORMS)) {
   test(`${platform}: the composer claims Control and Option with Up or Down for the page and changes no text`, () => {
     const { C, api } = load(platform);
     const composer = resolve(composerState(C, api), C, platform);
-    const page = composer.get(chordName({ key: "ArrowUp", ctrl: true, shift: true })).runs[0];
+    const page = composer.get(chordName({ key: "ArrowUp", ctrl: true, shift: true }))!.runs[0];
     for (const key of ["ArrowUp", "ArrowDown"]) {
       const chord = { key, alt: true, ctrl: true };
       const name = chordName(chord);
@@ -226,8 +226,8 @@ for (const platform of Object.keys(PLATFORMS)) {
       else assert.equal(stock.outcome, "needs-layout", `stock ${name} adds no caret off a Mac`);
       const result = press(composerState(C, api), C, platform, chord);
       assert.equal(result.outcome, "ran", `${name} was not taken`);
-      assert.deepEqual(result.reached, [composer.get(name).runs[0]], `${name} ran on past the page's claim`);
-      assert.equal(composer.get(name).runs[0].toString(), page.toString(), `${name} is not claimed the way the arrow chords are`);
+      assert.deepEqual(result.reached, [composer.get(name)!.runs[0]], `${name} ran on past the page's claim`);
+      assert.equal(composer.get(name)!.runs[0].toString(), page.toString(), `${name} is not claimed the way the arrow chords are`);
       assert.equal(result.text, TEXT, `${name} changed the message`);
     }
   });
@@ -241,7 +241,7 @@ for (const platform of Object.keys(PLATFORMS)) {
       const want = stock.get(name);
       assert.ok(want, `the stock keymap has no ${name}; this list is out of date`);
       assert.deepEqual(composer.get(name)?.runs, want.runs, `${name} is bound differently in the composer`);
-      assert.equal(composer.get(name).preventDefault, want.preventDefault, `${name} prevents differently`);
+      assert.equal(composer.get(name)!.preventDefault, want.preventDefault, `${name} prevents differently`);
       const result = press(composerState(C, api), C, platform, chord);
       assert.equal(result.text, TEXT, `${name} changed the message`);
     }
@@ -254,7 +254,7 @@ for (const platform of Object.keys(PLATFORMS)) {
     const left = [...C.defaultKeymap].filter(binding => !carried.has(binding)).map(binding => binding.key);
     const lineKeys = LINE_CHORDS.map(chord => normalize(chordName(chord), platform));
     assert.deepEqual(
-      left.filter(key => !/Enter/.test(key || "")).map(key => normalize(key, platform)).sort(),
+      left.filter(key => !/Enter/.test(key || "")).map(key => normalize(key!, platform)).sort(),
       [...lineKeys].sort(),
       "the composer drops a stock binding it should keep, or keeps a line chord",
     );
@@ -274,7 +274,7 @@ for (const platform of Object.keys(PLATFORMS)) {
     const { C, api } = load(platform);
     const composer = resolve(composerState(C, api), C, platform);
     const stock = resolve(stockState(C), C, platform);
-    const page = composer.get(chordName({ key: "ArrowUp", ctrl: true, shift: true })).runs[0];
+    const page = composer.get(chordName({ key: "ArrowUp", ctrl: true, shift: true }))!.runs[0];
     for (const chord of SECTION_CHORDS) {
       const name = chordName(chord);
       const entry = composer.get(name);

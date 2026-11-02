@@ -8,9 +8,9 @@
 // The harness is tests/compose-cdp-fixture.cjs: a browser that is already
 // running, and every tab made in the background. Nothing here launches,
 // activates or closes a browser.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fixture = require("./compose-cdp-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fixture: import("./compose-cdp-fixture.cts").Api = require("./compose-cdp-fixture.cts");
 
 const { DESKTOP, PHONE, ROW, settle, until, card, clearLane, open,
         pickDesktopCard, pickPhoneCard, editorOn, lay, caretTo, rowRead } = fixture;
@@ -20,13 +20,13 @@ const KEYBOARD = 336;   // an iPhone keyboard with its accessory bar, in css px
 before(async () => { await fixture.start(); });
 after(async () => { await fixture.stop(); });
 
-async function chord(page, key, ...modifiers) {
+async function chord(page: ComposeCdpPage, key: import("puppeteer-core").KeyInput, ...modifiers: import("puppeteer-core").KeyInput[]) {
   for (const modifier of modifiers) await page.keyboard.down(modifier);
   await page.keyboard.press(key);
   for (const modifier of [...modifiers].reverse()) await page.keyboard.up(modifier);
 }
 
-async function desktopRow(title) {
+async function desktopRow(title: string) {
   await clearLane();
   const id = await card(title, "A reply to answer.");
   const opened = await open("/", DESKTOP);
@@ -35,7 +35,7 @@ async function desktopRow(title) {
   return { ...opened, id };
 }
 
-async function phoneRow(title, keyboard) {
+async function phoneRow(title: string, keyboard?: boolean) {
   await clearLane();
   const id = await card(title, "A reply to answer.");
   const opened = await open(`/m?box=${id}`, PHONE, { fakeViewport: true });
@@ -50,7 +50,7 @@ async function phoneRow(title, keyboard) {
   return { ...opened, id };
 }
 
-function payload(page) {
+function payload(page: ComposeCdpPage) {
   return page.$eval(ROW, row => row.value);
 }
 
@@ -60,7 +60,7 @@ function payload(page) {
 // all three off on its content, so the same row typed differently once
 // formatting was on.
 
-function typingAttributes(page) {
+function typingAttributes(page: ComposeCdpPage) {
   return page.evaluate(where => {
     const row = document.querySelector(where);
     const content = ComposeFormat.fieldOf(row).view.contentDOM;
@@ -103,7 +103,7 @@ test("words written into the row under the caret keep the caret's markers on sho
     await caretTo(page, 5);
     // what taking a failed message back writes (sentBack in card-logic.js)
     await page.evaluate(where => {
-      const row = document.querySelector(where);
+      const row = document.querySelector<HTMLTextAreaElement>(where)!;
       row.value = row.value + "\n\ntaken **back**";
     }, ROW);
     await settle(150);
@@ -129,10 +129,10 @@ test("words written into the row under the caret keep the caret's markers on sho
 // drag, landed on the characters that had slid under it instead.
 
 // where the character `at` places into `word` stands on screen right now
-function charPoint(page, word, at) {
+function charPoint(page: ComposeCdpPage, word: string, at: number) {
   return page.evaluate(([where, text, offset]) => {
-    const shell = document.querySelector(where).closest(".cffield");
-    const walk = document.createTreeWalker(shell.querySelector(".cm-content"), NodeFilter.SHOW_TEXT);
+    const shell = document.querySelector(where)!.closest(".cffield")!;
+    const walk = document.createTreeWalker(shell.querySelector(".cm-content")!, NodeFilter.SHOW_TEXT) as TextWalker;
     for (let node; (node = walk.nextNode());) {
       const found = node.data.indexOf(text);
       if (found < 0) continue;
@@ -143,7 +143,7 @@ function charPoint(page, word, at) {
       return { x: box.left + 1, y: box.top + box.height / 2, mid: box.left + box.width / 2 };
     }
     return null;
-  }, [ROW, word, at]);
+  }, [ROW, word, at] satisfies [string, string, number]);
 }
 
 test("a double click or a drag on drawn words picks the words under the pointer", async () => {
@@ -170,10 +170,10 @@ test("a double click or a drag on drawn words picks the words under the pointer"
     await settle(120);
     const from = await charPoint(page, "one", 1);     // before the n
     const to = await charPoint(page, "three", 2);     // before the r
-    await page.mouse.move(from.x, from.y);
+    await page.mouse.move(from!.x, from!.y);
     await page.mouse.down();
-    await page.mouse.move((from.x + to.x) / 2, to.y, { steps: 4 });
-    await page.mouse.move(to.x, to.y, { steps: 4 });
+    await page.mouse.move((from!.x + to!.x) / 2, to!.y, { steps: 4 });
+    await page.mouse.move(to!.x, to!.y, { steps: 4 });
     await page.mouse.up();
     await settle(150);
     const dragged = await rowRead(page);
@@ -194,7 +194,7 @@ test("a double click or a drag on drawn words picks the words under the pointer"
 // The row draws its markdown so the reader sees the message the card will show.
 
 // what the card the words are sent to makes of them
-function cardDraws(page, source) {
+function cardDraws(page: ComposeCdpPage, source: string) {
   return page.evaluate(text => CardMarkdown.render(text), source);
 }
 
@@ -222,8 +222,8 @@ test("a line under a quote that carries no angle of its own is drawn outside the
 test("a span that runs over a line break is drawn as the characters the card shows", async () => {
   const { page, problems } = await desktopRow("A span over a line break");
   const drawn = () => page.evaluate(where => {
-    const content = document.querySelector(where).closest(".cffield").querySelector(".cm-content");
-    const of = name => [...content.querySelectorAll(name)].map(node => node.textContent);
+    const content = document.querySelector(where)!.closest(".cffield")!.querySelector(".cm-content")!;
+    const of: (name: string) => string[] = name => [...content.querySelectorAll(name)].map(node => node.textContent);
     return { lines: [...content.querySelectorAll(".cm-line")].map(line => line.textContent),
              em: of(".cf-em"), strong: of(".cf-strong"), strike: of(".cf-strike") };
   }, ROW);
@@ -266,7 +266,7 @@ test("return on a quoted line with nothing typed on it ends the quote", async ()
     // An empty item in a quote ends the list first and leaves the quote, one
     // level a press, as an empty nested item moves out a level; the next
     // return ends the quote
-    for (const [typed, ends] of [["> said", ["> said\n"]], ["> - item", ["> - item\n> ", "> - item\n"]]]) {
+    for (const [typed, ends] of [["> said", ["> said\n"]], ["> - item", ["> - item\n> ", "> - item\n"]]] satisfies [string, string[]][]) {
       await lay(page, "");
       await page.keyboard.type(typed);
       await page.keyboard.press("Enter");
@@ -312,7 +312,7 @@ test("a new item inside a numbered list numbers the items after it on", async ()
       ["1. a\n   1. x\n2. b", 4, "1. a\n2. \n   1. x\n3. b"],
       // a list that does not count up is left as it was written
       ["1. a\n1. b", 4, "1. a\n2. \n1. b"],
-    ]) {
+    ] satisfies [string, number, string][]) {
       await lay(page, text);
       await caretTo(page, at);
       await chord(page, "Enter", "Shift");
@@ -404,11 +404,11 @@ test("the row's selection call keeps the direction it is given", async () => {
   const { page, problems } = await desktopRow("A pick made leftwards");
   try {
     await lay(page, "abcdefghij");
-    const pick = (from, to, way) => page.evaluate(([where, a, b, w]) => {
-      const row = document.querySelector(where);
+    const pick = (from: number, to: number, way?: "forward" | "backward") => page.evaluate(([where, a, b, w]) => {
+      const row = document.querySelector<HTMLTextAreaElement>(where)!;
       row.setSelectionRange(a, b, w);
       return [row.selectionStart, row.selectionEnd, row.selectionDirection];
-    }, [ROW, from, to, way]);
+    }, [ROW, from, to, way] satisfies [string, number, number, "forward" | "backward" | undefined]);
     assert.deepEqual(await pick(2, 6, "backward"), [2, 6, "backward"]);
     await chord(page, "ArrowLeft", "Shift");
     await settle(80);
