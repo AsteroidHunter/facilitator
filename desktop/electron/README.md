@@ -21,9 +21,13 @@ port, the guard, the fixtures and the probes, is in `../shared/README.md`.
     node desktop/electron/scripts/source.mjs             # this checkout's fingerprints
 
 The worktree needs its own `data/.venv` first (`../shared/README.md`, Fixtures). The
-app's version is the board's: the label on its home page (`app/index.html`,
-`npversion`). The test build bakes `{"checkout": null}` into
-`Contents/Resources/facilitator-app.json`; the owner build, a copy of the checked
+app's version is the board's label when the app was last built: the label on its
+home page (`app/index.html`, `npversion`), which the build stamps into the packaged
+app's `package.json`, so the version in `desktop/electron/package.json` and its
+lockfile does not have to follow it. An update that changes only the label does not
+rebuild the app, so the installed app keeps the label of its last build (in About,
+Get Info, the launch log line and `TERM_PROGRAM_VERSION`). The test build bakes
+`{"checkout": null}` into `Contents/Resources/facilitator-app.json`; the owner build, a copy of the checked
 test build, bakes `{"checkout": <folder>}`, the board checkout `--checkout` names
 (else the folder `facilitator` beside this worktree), and turns the node inspect fuse
 off. `--install <folder>` (`~/Applications` for a person's own Mac; `facilitator app
@@ -37,7 +41,8 @@ fingerprints of what it was built from (`scripts/source.mjs`): `source`, one sha
 over the archive's `package.json` and `src/`, the build scripts, the guard, the
 terminal's page, the usable probe, the icon scripts and the board's two images the
 icon and the menu bar item are made from; and `packages`, the lockfile's. The board's
-version label is left out, so a board that only changed brings no rebuild. No build bakes a port:
+version label is left out, and so is the version in `package.json` and the lockfile,
+so a board that only changed brings no rebuild. No build bakes a port:
 the app reads the board's `data/run.config.json` at every launch, as `facilitator run`
 leaves it. Each build is signed ad hoc, or, when `FACILITATOR_SIGN_IDENTITY` names a
 code signing certificate (a self-signed "Facilitator Local" in the login keychain,

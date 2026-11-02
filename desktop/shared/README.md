@@ -339,12 +339,13 @@ board). Inside it:
   and `.agents/`), with the `TAILSCALE_APP` line of `app/server.py` and of
   `app/facilitator` pointed at a path that does not exist, the board's Open in
   browser (`/open-in-browser`, from the link menu and the magic box's open-the-site
-  square) writing its address to `FACILITATOR_APP_OPEN_LOG` instead of starting
-  Chrome, and failing when that is not set, and the command's opening of the
-  Facilitator app (`open_desktop_app`, a line `desktop-app=<bundle>`, or
+  square) writing its address to `FACILITATOR_APP_OPEN_LOG` instead of opening
+  the default browser, and failing when that is not set, and the command's opening
+  of the Facilitator app (`open_desktop_app`, a line `desktop-app=<bundle>`, or
   `desktop-app-background=<bundle>` for one in the background) written there too
-  (the build fails if an anchor moved, or when `app/server.py` or `app/facilitator`
-  names `osascript`, or `app/facilitator` names Chrome), and `data/` beside `app/`
+  (the build fails if an anchor moved, when `app/server.py` or `app/facilitator`
+  names `osascript`, when `app/facilitator` names Chrome, or when `app/server.py`
+  still names `/usr/bin/open` after the patch), and `data/` beside `app/`
   holding a synthetic `run.config.json` (two
   lanes, `alpha` and `beta`, whose folders are inside the fixture; `alpha` carries the
   file navigator and `beta` the image panel; `token_logs` inside the fixture;
@@ -415,9 +416,9 @@ stop` on a board the guard started, G22 a board the guard joined stopped and the
 again, G23 the board running on another pair, G24 the log in `data/logs` when no
 folder is named, owner-only, G25 the `error` log level, G26 a board whose files have
 not moved (C1), G27 the phone link put on through a stand-in Tailscale, G28 the phone
-link that cannot go on, and G29 the fixture's own promise that nothing in it opens or
-asks Chrome. With `--own-board`: G30 a board `facilitator run` started is adopted, the
-same process, and Quit stops it with one SIGTERM; G31 a listener that cannot be read
+link that cannot go on, and G29 the fixture's own promise that nothing in it opens a
+browser or asks Chrome. With `--own-board`: G30 a board `facilitator run` started is
+adopted, the same process, and Quit stops it with one SIGTERM; G31 a listener that cannot be read
 back is only attached and outlives Quit; G32 the end of input with no quit leaves the
 board running and the record without its running part, and the next guard adopts it;
 G33 SIGUSR1 while owned (a new server, never two listeners); G34 SIGUSR1 while
