@@ -20,6 +20,7 @@ export default defineConfig(
   {
     rules: {
       "@typescript-eslint/ban-ts-comment": "error",
+      // in product code, each one must be one any-allowlist.json names (check.mts)
       "@typescript-eslint/no-explicit-any": "warn",
       "@typescript-eslint/no-require-imports": "off",
       // catch (e) with e unused is the code's own way, as is an empty catch

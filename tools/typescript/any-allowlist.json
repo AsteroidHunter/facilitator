@@ -1,0 +1,37 @@
+[
+  {
+    "file": "app/ts/pages/board/4-board.ts",
+    "text": "laneUnread(st, ow) as any",
+    "why": "laneUnread answers a boolean, and the sort subtracts two of them (b.unread - a.unread), which JavaScript reads as 1 and 0 and TypeScript refuses on a boolean"
+  },
+  {
+    "file": "app/ts/pages/board/4-board.ts",
+    "text": "whole = false): any",
+    "why": "pipeLines answers a line's foot, a number, or with whole the line itself; each caller reads the one its flag asked for"
+  },
+  {
+    "file": "app/ts/pages/board/4-board.ts",
+    "text": "fileNavBrowse: Record<string, any>",
+    "why": "the file navigator keeps each place's directory, selection and scroll, and each lane's kind of folder (key \"<lane>|kind\"), in one table under string keys"
+  },
+  {
+    "file": "app/ts/pages/page/2-page.ts",
+    "text": "function restingBlock(): any",
+    "why": "page.html hands compose-format an element where it now takes words (index.html and m.html were changed, page.html not), so an empty line shows [object HTMLSpanElement]; a known bug, recorded and not fixed, so the type stays open"
+  },
+  {
+    "file": "app/ts/shared/home-widgets.ts",
+    "text": "limitsAnswer(answer: any)",
+    "why": "the /limits answer as parsed, which limitsAnswer checks field by field, by string keys, before it reads any"
+  },
+  {
+    "file": "app/ts/types/globals.d.ts",
+    "text": "parse(text: string | null): any",
+    "why": "JSON.parse of what a store answers for a key it has not got (null), which it reads as \"null\"; it answers any, as the library's own form does"
+  },
+  {
+    "file": "desktop/electron/ts/types/app.d.ts",
+    "text": "type UncheckedJson = Record<string, any>",
+    "why": "parsed JSON before the code has checked a field: every reader checks each field it uses by its type, and unknown would need a narrowing at every read, which is a code change"
+  }
+]
