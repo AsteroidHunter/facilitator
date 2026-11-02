@@ -533,6 +533,72 @@ test("a board with no profile opens on its onboarding, which keeps its two chord
   }
 });
 
+// the run finished: the three answers typed, the cards walked to the last, and the done chord
+// on it. the frame goes, the window lands on the board's home page (premain f169d11e), and
+// the board keeps the note that the startup sound came from the page (3413bed4): the app's
+// page may sound before any click, so it plays the sound itself and posts "page"
+test("an onboarding run to its end lands on home and posts the startup sound as the page's",
+  { timeout: 180000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out: any = (found.onboardingEnd = {});
+  try {
+    fs.unlinkSync(path.join(info.board, "data", "profile.json"));
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    await h.usable(info, "launch", began, 60000);
+    await h.waitFor(() => board.evaluate(() =>
+      [...document.querySelectorAll("iframe")].some(f => /\/onboarding/.test(f.getAttribute("src") || ""))),
+      ok => ok, 15000);
+    const frame = await h.waitFor(() => Promise.resolve(board.frames().find(f => f.url().includes("/onboarding"))),
+                                  f => !!f && !f.isDetached(), 15000);
+    const title = () => frame.evaluate(() => { const c = document.querySelector(".box.sel .title"); return c ? c.textContent : null; });
+    await h.waitFor(title, t => !!t, 15000);
+    await h.sleep(1500);
+    await frame.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); });
+    await board.keyboard.press("Control+Shift+ArrowRight");
+    await h.waitFor(() => frame.evaluate(() => !!document.querySelector(".box.sel textarea")), ok => ok, 5000);
+    const answers: Record<string, string> = { name: "Fixture Person", email: "fixture@example.com", work: "Testing the board" };
+    for (const field of Object.keys(answers)) {
+      await frame.evaluate(() => (document.querySelector(".box.sel textarea") as HTMLTextAreaElement).focus());
+      await board.keyboard.type(answers[field]);
+      await board.keyboard.press("Enter");
+      await h.waitFor(() => frame.evaluate(f => (window as any).onboardingProfile[f], field), v => v === answers[field], 10000);
+      await h.sleep(1500);
+    }
+    out.profile = await frame.evaluate(() => (window as any).onboardingProfile);
+    // walk to the last card, then the done chord
+    for (let i = 0; i < 8 && (await title()) !== "You are all set up"; i++) {
+      await frame.evaluate(() => { if (document.activeElement && document.activeElement !== document.body) (document.activeElement as HTMLElement).blur(); });
+      await board.keyboard.press("Control+Shift+ArrowRight");
+      await h.sleep(1200);
+    }
+    out.last = await title();
+    assert.equal(out.last, "You are all set up", "never reached the last card: " + JSON.stringify(out));
+    await board.keyboard.press("Control+Shift+Backspace");
+    out.gone = await h.waitFor(() => board.evaluate(() => !document.querySelector("iframe#onboard")), ok => ok, 20000)
+      .catch(() => false);
+    out.home = await h.waitFor(() => board.evaluate(() => document.body.classList.contains("home")), ok => ok, 10000)
+      .catch(() => false);
+    const noteFile = path.join(info.board, "data", "startup-sound.json");
+    out.note = await h.waitFor(() => Promise.resolve(fs.existsSync(noteFile) ? JSON.parse(fs.readFileSync(noteFile, "utf8")) : null),
+                               n => !!n, 10000).catch(() => null);
+    out.profileFile = JSON.parse(fs.readFileSync(path.join(info.board, "data", "profile.json"), "utf8"));
+    out.windows = (await h.windowFacts(app)).windows;
+    assert.equal(out.gone, true, "the onboarding frame stayed: " + JSON.stringify(out));
+    assert.equal(out.home, true, "the window did not land on home: " + JSON.stringify(out));
+    assert.equal(out.profileFile.name, answers.name);
+    assert.ok(out.note, "no startup sound note: " + JSON.stringify(out));
+    assert.equal(out.note.by, "page", "the sound was not the page's: " + JSON.stringify(out.note));
+    assert.equal(out.windows, 1);
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "today-onboarding-end");
+    removeFixture(info);
+  }
+});
+
 // a card's unsent words are kept in the page's own storage as they are typed (v0.2.441,
 // v0.2.449), which lives in the app's profile: they come back after Quit and a launch,
 // after a reload, and after a force quit, for which chromium's few seconds of batched

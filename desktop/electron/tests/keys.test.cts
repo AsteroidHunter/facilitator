@@ -67,7 +67,8 @@ const BOARD_KEYS = ["Command+T", "Command+1", "Command+2", "Command+3", "Command
   "Control+Shift+Down", "Control+Shift+[", "Control+Shift+]", "Control+Shift+\\", "Control+Shift+Enter",
   "Control+U", "Control+S", "Control+Shift+M", "Left", "Right", "Enter", "Shift+Enter", "Escape",
   "[", "]", "\\", "Tab", "Shift+Tab", "Up", "Down", "Alt+Left", "Alt+Right", "Alt+Up", "Alt+Down",
-  "Alt+Shift+Left", "Alt+Shift+Right", "Alt+Shift+Up", "Alt+Shift+Down", "Shift+F10", "ContextMenu"];
+  "Alt+Shift+Left", "Alt+Shift+Right", "Alt+Shift+Up", "Alt+Shift+Down", "Shift+F10", "ContextMenu",
+  "Control+Option+Left", "Control+Option+Right"];
 // the Edit items' keys S8 lets the menu keep, because the page sees them first, and
 // Command+F, which the board leaves to the browser on purpose
 const EDIT_ALLOWED = new Set(["CommandOrControl+Z", "Shift+CommandOrControl+Z", "CommandOrControl+X",
@@ -534,6 +535,56 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       removeFixture(info);
     }
   });
+
+// the box expanded over the board hands Control+Shift+Left and Right to an html widget's
+// page (widget/key, app/index.html, premain d5aec77b), and the card under it stays put
+test("an expanded box's widget gets Control+Shift+Right, and the selected card does not move",
+  { timeout: 180000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out: any = (found.widgetKey = {});
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    const problems = h.watchProblems(board);
+    await h.usable(info, "launch", began, 60000);
+    const first = await h.api(info, "POST", "/create?owner=facilitator", "Widget key card");
+    const second = await h.api(info, "POST", "/create?owner=facilitator", "Widget key neighbour");
+    const page = "<!doctype html><body tabindex=0><p>flipper</p><script>" +
+      "addEventListener('keydown',e=>parent.postMessage({widgetHeard:{key:e.key,ctrl:e.ctrlKey,shift:e.shiftKey}},'*'));" +
+      "document.body.focus();</script></body>";
+    const put = await fetch(info.origin + `/magic?box=${encodeURIComponent(first.id)}&kind=html&title=flipper&widget=flipper`,
+                            { method: "POST", body: page, signal: AbortSignal.timeout(30000) });
+    assert.equal(put.status, 200, "the widget was refused");
+    await boardCards.pick(board, first.id);
+    await h.waitFor(() => pageValue(board, () => MB.el.classList.contains("on") && !!MB.view.body.querySelector("iframe")),
+                    ok => ok, 15000);
+    await board.locator("#magicbox .mbgrow").click();
+    await h.waitFor(() => pageValue(board, () => MB.view.big && !MB.move), ok => ok, 10000);
+    // the page has said its word since it loaded, the board's condition for handing it a key
+    await h.waitFor(() => pageValue(board, () => { const r = MB.view.page; return !!r && r.said > 0 && r.said >= r.loads; }),
+                    ok => ok, 15000);
+    await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+    const selected = () => pageValue(board, () => { const s = document.querySelector("article.box.sel"); return s ? s.id : null; });
+    const before = await selected();
+    await board.evaluate(() => { (window as any).widgetHeard = []; addEventListener("message", e => {
+      if (e.data && e.data.widgetHeard) (window as any).widgetHeard.push(e.data.widgetHeard); }); });
+    await board.keyboard.press("Control+Shift+ArrowRight");
+    const heard = await h.waitFor(() => pageValue(board, () => (window as any).widgetHeard), list => list.length > 0, 5000).catch(() => []);
+    await h.sleep(500);
+    out.result = { before, after: await selected(), heard, big: await pageValue(board, () => MB.view.big) };
+    assert.ok(heard.some(k => k.key === "ArrowRight" && k.ctrl && k.shift), "the widget never heard the key: " + JSON.stringify(out.result));
+    assert.equal(out.result.after, before, "the card moved: " + JSON.stringify(out.result));
+    assert.equal(out.result.before, "box-" + first.id);
+    out.problems = problems;
+    assert.deepEqual(problems.filter(p => p.startsWith("pageerror")), []);
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "keys-widget");
+    removeFixture(info);
+  }
+});
 
 // an input method's Enter and Escape (v0.2.449) belong to the method: a real
 // composition through the driver's CDP session, as the board's own tests make one
