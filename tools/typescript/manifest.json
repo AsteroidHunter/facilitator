@@ -293,6 +293,10 @@
       "output": "desktop/electron/src/usable.js"
     },
     {
+      "source": "desktop/electron/ts/window-pass.ts",
+      "output": "desktop/electron/src/window-pass.js"
+    },
+    {
       "source": "desktop/shared/ts/probes/caret-probe.ts",
       "output": "desktop/shared/probes/caret-probe.js"
     },

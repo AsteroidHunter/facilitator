@@ -211,3 +211,16 @@ interface PanelMove {
   duration?: number;
   timer: NodeJS.Timeout | null;
 }
+
+// what window-pass.js is given: the window's cookie jar, a way to write a line to the guard's
+// input, the log, how long to wait for the guard's answer and the clock
+type PassCookies = Pick<Electron.Cookies, "get" | "set" | "remove" | "flushStore">;
+
+interface PassOptions {
+  cookies: PassCookies;
+  // writes a line to the guard's input; false when there is no guard to hear it
+  ask: (line: string) => boolean;
+  log: Logger;
+  passWaitMs?: number;
+  now?: () => number;
+}

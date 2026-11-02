@@ -112,6 +112,14 @@ class GuardClient {
     else this.start();
   }
 
+  // a line to the guard's input (the window's `pass`); false when there is no guard
+  // to hear it
+  say(line: string): boolean {
+    if (!this.alive()) return false;
+    this.current!.send(line);
+    return true;
+  }
+
   // quit: send `quit` and resolve on `bye`, on the guard's exit, or after timeoutMs,
   // whichever comes first (root S12, step 3). detach is the same with `detach`, which
   // leaves the board running for a new copy of the app (facilitator restart)

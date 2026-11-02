@@ -65,6 +65,7 @@ function run() {
   const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem, SETTINGS_PANE }: import("./pure/login").Api = require("./pure/login");
   const { trayTemplate, boardStateAfter }: import("./pure/tray-menu").Api = require("./pure/tray-menu");
   const { refusalWords }: import("./pure/refusal").Api = require("./pure/refusal");
+  const { WindowPass, lockRefusal, MISS_WINDOW_MS }: import("./window-pass").Api = require("./window-pass");
 
   const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT
   const UNLOAD_WAIT_MS = 1500;      // root S3: UNLOAD_WAIT
@@ -126,6 +127,11 @@ function run() {
   let leave: InstanceType<typeof LeaveQuestion> | null = null;                 // the page's "Leave site?" (leave-question.js)
   let leaving = false;              // the app's own load of another address, for the question's why
   let guard: InstanceType<typeof GuardClient> | null = null;
+  let windowPass: InstanceType<typeof WindowPass> | null = null;   // the app's way through the board's lock (window-pass.js)
+  let loadSeq = 0;                  // each loadBoard, so that a later one leaves an earlier one's load undone
+  let lockRetries = 0;              // new passes tried since the board last loaded
+  let lockEntering = false;         // a new pass is being got after the board refused the window
+  let lockCancelled = false;        // the board's refusal was cancelled before it drew, so its failed load is no news
   let clock: ReturnType<typeof createClock> | null = null;
   let hooks: ReturnType<import("./test-hooks").Api["installTestHooks"]> | null = null;                 // the test-only hooks, while FACILITATOR_APP_PROFILE is set
   let quitState = "running";        // running, quitting, done
@@ -201,12 +207,49 @@ function run() {
   // the app's own load of an address, which the page's question names as navigate
   function load(url: string) {
     leaving = true;
+    lockCancelled = false;
     win()!.loadURL(url).catch(() => {});
   }
 
-  function loadBoard() {
+  // the board's first load, and the load after a move: a new pass first, so that the
+  // board's lock lets the window in, and then the page. `from` is the address the board
+  // was at, for a board that moved. a load that was asked for again while the pass was
+  // being got is the later one's to make; the board is loaded even when no pass was
+  // made, since a board without the lock opens and a locked one is dealt with by
+  // onLockRefused
+  async function loadBoard(from?: string | null) {
     boardRequested = true;
+    const seq = ++loadSeq;
+    if (windowPass && origin) await windowPass.enter(origin, from).catch(() => false);
+    if (seq !== loadSeq || quitState !== "running" || !origin || !boardWindow || !boardWindow.alive()) return;
     load(origin + "/");
+  }
+
+  // the board's lock turned the window's page open away (a 401 for the board's page,
+  // caught before it draws, so the lock's own page is never seen). the first time since
+  // the board last loaded, a new pass is got, the board's reading of its list of
+  // windows is waited out and the page is opened again; the second time it is the
+  // status view's error, with Try again
+  function onLockRefused() {
+    lockCancelled = true;
+    log({ kind: "window", event: "locked", retries: lockRetries });
+    if (lockEntering) return;
+    if (lockRetries >= 1) {
+      status!.show("error", "The board page did not load.", () => {
+        lockRetries = 0;
+        loadBoard().catch(() => {});
+      });
+      return;
+    }
+    lockRetries += 1;
+    lockEntering = true;
+    (async () => {
+      if (windowPass && origin) await windowPass.enter(origin).catch(() => false);
+      await delay(MISS_WINDOW_MS);
+    })().then(() => {
+      lockEntering = false;
+      if (quitState === "running" && origin && boardWindow && boardWindow.alive()) load(origin + "/");
+    }, () => { lockEntering = false; });
   }
 
   // why the page is being left, asked once per question: the quit's blank page, the
@@ -227,6 +270,10 @@ function run() {
   // once, and when it comes back the same, when it was tried (pure/refusal.js)
   function onGuardEvent(event: GuardEvent) {
     if (hooks) hooks.note({ event: event.event, mode: event.mode, reason: event.reason });
+    if (event.event === "pass") {
+      if (windowPass) windowPass.onGuardEvent(event);
+      return;
+    }
     const before = boardState;
     boardState = boardStateAfter(boardState, event);
     if (boardState !== before) updateTray();
@@ -234,16 +281,17 @@ function run() {
       lastRefusal = null;
       const now = originFromReady(event.url);
       const moved = !!now && now !== origin;
+      const wasAt = origin;
       if (moved) {
         origin = now;
         log({ kind: "window", event: "address", port: Number(now.split(":").pop()) });
       }
       if (!boardRequested) {
         if (status!.state === "error") status!.show("starting", "Starting the board");
-        loadBoard();
+        loadBoard().catch(() => {});
       } else if (!boardCommitted || moved) {
         if (status!.state === "error") status!.show("starting", "Starting the board");
-        loadBoard();
+        loadBoard(moved ? wasAt : null).catch(() => {});
       } else if (status!.state !== "none") {
         status!.hide();
       }
@@ -297,6 +345,7 @@ function run() {
     leave!.wire(wc);
     wc.on("did-navigate", (event, url) => {
       leaving = false;
+      if (origin && url.startsWith(origin + "/")) lockRetries = 0;
       const trigger = triggerFor({ type: "commit", url }, { boardCommitted }, origin);
       if (trigger) {
         boardCommitted = true;
@@ -306,6 +355,10 @@ function run() {
     });
     wc.on("did-fail-load", (event, code, description, url, isMainFrame) => {
       if (isMainFrame) leaving = false;
+      if (isMainFrame && lockCancelled) {   // the lock's refusal, cancelled on purpose (onLockRefused)
+        lockCancelled = false;
+        return;
+      }
       if (!isMainFrame || code === -3 || !origin || !String(url).startsWith(origin + "/")) return;
       log({ kind: "window", event: "load-failed", code, level: "error" });
       if (!loadRetried) {
@@ -499,7 +552,9 @@ function run() {
     if (boardWindow) boardWindow.saveNow();
     if (terminal) terminal.save();
     session.defaultSession.flushStorageData();
-    const [ended] = await Promise.all([waiting, shellsEnded]);
+    // the window's pass is a cookie, which flushStorageData does not write
+    const cookiesFlushed = Promise.race([session.defaultSession.cookies.flushStore().catch(() => {}), delay(left)]);
+    const [ended] = await Promise.all([waiting, shellsEnded, cookiesFlushed]);
     if (hooks) hooks.note({ quit: ended.bye ? "bye" : ended.exited ? "guard-exit" : ended.timedOut ? "timed-out" : "none" });
     return { kept: false };
   }
@@ -606,6 +661,17 @@ function run() {
     if (startedHidden) log({ kind: "window", event: "opened-at-login" });
     startedHidden = startedHidden || !!(replaced && replaced.hidden);
     if (origin) installPermissions(session.defaultSession, boardOrigin);
+    windowPass = new WindowPass({ cookies: session.defaultSession.cookies, ask: line => !!guard && guard.say(line), log });
+    if (origin) {
+      session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+        if (lockRefusal(details, origin)) {
+          callback({ cancel: true });
+          onLockRefused();
+        } else {
+          callback({});
+        }
+      });
+    }
     setMenu(false);
     boardWindow = new BoardWindow({
       stateFile: path.join(app.getPath("userData"), "window-state.json"),
