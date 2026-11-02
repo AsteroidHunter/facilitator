@@ -702,7 +702,6 @@ cli.board_elsewhere = lambda port: None
 cli.stop_server = lambda owner, port: None
 cli.port_free = lambda port: True
 cli.start_and_confirm = lambda port: (None, None)
-cli.window_key_kept = lambda: False
 cli.open_desktop_app = lambda bundle, dry, background=False: calls.append("opened the app")
 out = io.StringIO()
 with contextlib.redirect_stdout(out):

@@ -150,7 +150,6 @@ interface CliRestartOptions {
   newListener?: number | null;
   newListenerOurs?: boolean;
   app?: boolean;
-  keyKept?: boolean;
   fromBoard?: boolean;
 }
 // what the harness's say() printed (readEvents): the lines printed before it, every

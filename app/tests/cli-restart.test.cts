@@ -96,7 +96,6 @@ function harness({
   newListener = 5150,         // which pid ends up on the port after the launch
   newListenerOurs = true,     // and whether it reads back as this folder's server
   app = false,                // whether the Facilitator app is installed (and not running)
-  keyKept = false,            // whether the board keeps any window's cookie
   fromBoard = false,          // an update the board started
 }: CliRestartOptions = {}) {
   return [
@@ -238,7 +237,6 @@ function harness({
       ? "cli.desktop_app = lambda: {'installed': True, 'running': False, 'bundle': '/nest/Facilitator.app', "
         + "'app_pid': None, 'guard_pid': None}\ncli.bring_in_new_copy = lambda app, port, dry, always=False: app"
       : "# no app is installed: the fixture has no data/desktop-app.json",
-    `cli.window_key_kept = lambda: ${keyKept ? "True" : "False"}`,
     `cli.FROM_BOARD = ${fromBoard ? "True" : "False"}`,
     "",
     "def say(extra=None):",
@@ -972,13 +970,32 @@ test("with the app installed and not running, the restart opens it once; with no
   assert.equal(installed.ok, true, installed.stderr);
   assert.deepEqual(opens(installed), [["open_desktop_app", "/nest/Facilitator.app", false]]);
   assert.deepEqual(installed.said, ["Board restarted."]);
-  assert.deepEqual(opens(await restart({ app: true, keyKept: true })), [["open_desktop_app", "/nest/Facilitator.app", false]]);
-  // an update the board started opens it only while the board keeps no window's cookie
-  assert.deepEqual(opens(await restart({ app: true, fromBoard: true, keyKept: true })), []);
-  assert.deepEqual(opens(await restart({ app: true, fromBoard: true })), [["open_desktop_app", "/nest/Facilitator.app", false]]);
   const none = await restart({});
   assert.deepEqual(opens(none), []);
   assert.equal(kinds(none.events).includes("run"), false, "a restart with no app ran something");
+});
+
+test("an update the board started opens the app too, whatever window cookies the board keeps", async () => {
+  // the app is not running, so nothing shows the board; the file of window cookies is not asked
+  const opens = (run: CliRestartRun) => run.events.filter(e => e[0] === "open_desktop_app");
+  const keys = path.join(dataOf(fixtureDir), "window-keys.json");
+  await writeFile(keys, JSON.stringify({ keys: [{ hash: "a".repeat(64), made: 1 }] }));
+  try {
+    const started = await restart({ app: true, fromBoard: true });
+    assert.equal(started.ok, true, started.stderr);
+    assert.deepEqual(opens(started), [["open_desktop_app", "/nest/Facilitator.app", false]]);
+    assert.deepEqual(started.said, ["Board restarted."]);
+    const dry = await restart({ listeners: [], app: true, fromBoard: true }, "['restart', '--dry-run']");
+    assert.equal(dry.ok, true, dry.stderr);
+    assert.deepEqual(opens(dry), [["open_desktop_app", "/nest/Facilitator.app", true]]);
+  } finally {
+    await rm(keys, { force: true });
+  }
+  assert.deepEqual(opens(await restart({ app: true, fromBoard: true })), [["open_desktop_app", "/nest/Facilitator.app", false]]);
+  assert.deepEqual(opens(await restart({ fromBoard: true })), [], "an update with no app installed opened something");
+  const source = await readFile(cliPath, "utf8");
+  for (const gone of ["window_key_kept", "opens_app_after_restart"])
+    assert.equal(source.includes(gone), false, `the command still names ${gone}`);
 });
 
 test("with nothing listening, restart simply starts the server and signals no one", async () => {

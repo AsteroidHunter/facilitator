@@ -1843,12 +1843,6 @@ def read_window_keys():
             and WINDOW_HASH_SHAPE.fullmatch(k["hash"])][-WINDOW_KEYS_KEPT:]
 
 
-def window_key_kept():
-    """Whether the board keeps any window's cookie. None kept means no window
-    was ever let in, so the board refuses every window open on it."""
-    return bool(read_window_keys())
-
-
 def window_keys_locked(write):
     """write() run while this process alone writes data/window-keys.json: the
     board guard adds to it through this command, which holds an exclusive lock
@@ -2055,7 +2049,7 @@ def cmd_restart(args):
             print(f"restart: would SIGTERM pid {owner[0]} on {port}, wait up to "
                   f"{STOP_WAIT:.0f}s for the port to be free, then start "
                   f"{HERE / 'server.py'} again")
-        if app["installed"] and opens_app_after_restart():
+        if app["installed"]:
             open_desktop_app(app["bundle"], True)
         return
 
@@ -2083,19 +2077,11 @@ def cmd_restart(args):
         stop_here(refusal)
     print("Board restarted." if owner is not None else "Board started.")
 
-    if opens_app_after_restart():
-        app = desktop_app()
-        if app["installed"]:
-            open_desktop_app(app["bundle"], False)
-
-
-def opens_app_after_restart():
-    """Whether a restart the app did not make opens the installed app: on the
-    Mac only the app shows the board, and it is not running here (a running one
-    restarts the board itself). An update the board started opens it only while
-    the board keeps no window cookie at all, since the page that said yes is
-    open somewhere."""
-    return not FROM_BOARD or not window_key_kept()
+    # on the Mac only the app shows the board, and it is not running here (a
+    # running one restarted the board itself above), so nothing shows it now
+    app = desktop_app()
+    if app["installed"]:
+        open_desktop_app(app["bundle"], False)
 
 
 def restart_through_app(app, port, dry):
