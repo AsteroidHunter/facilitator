@@ -14,21 +14,21 @@
 // words of a probe file while it exists, which is a card reading two ways at
 // one revision with no save between, the way the clock alone can do it.
 // No browser, and port 8877 is never touched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const http = require("node:http");
-const zlib = require("node:zlib");
-const vm = require("node:vm");
-const { mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { boardState, startBoard } = require("./phone-board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const http: typeof import("node:http") = require("node:http");
+const zlib: typeof import("node:zlib") = require("node:zlib");
+const vm: typeof import("node:vm") = require("node:vm");
+const { mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { boardState, startBoard }: import("./phone-board-fixture.cts").Api = require("./phone-board-fixture.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const KEPT = 4;
 const GZ = { "Accept-Encoding": "gzip, deflate, br" };   // what Safari sends
 
-let outer, board, html, cards;
+let outer: string, board: PhoneBoardFixtureServer, html: string, cards: number;
 
 before(async () => {
   outer = await mkdtemp(path.join(tmpdir(), "facilitator-lean-"));
@@ -65,10 +65,10 @@ after(async () => {
 
 // one answer off the board, with the headers asked for and nothing added, as
 // the bytes that came and the reading they decode to
-function get(route, headers = {}){
+function get<T = PhoneState>(route: string, headers = {}): Promise<PhoneLeanReadsAnswer<T>>{
   return new Promise((resolve, reject) => {
     http.get(board.origin + route, { headers }, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on("data", c => chunks.push(c));
       res.on("end", () => {
         const raw = Buffer.concat(chunks);
@@ -79,17 +79,17 @@ function get(route, headers = {}){
   });
 }
 
-async function post(route, body = ""){
+async function post(route: string, body = ""){
   const r = await fetch(board.origin + route, { method: "POST", body });
   const answer = await r.json();
   assert.equal(r.status, 200, `${route}: ${JSON.stringify(answer)}`);
   return answer;
 }
 
-const whole = async () => (await get("/m/state?since=", GZ)).body;
+const whole = async () => (await get<PhoneLeanReadsWhole>("/m/state?since=", GZ)).body;
 // a value made in the vm, in this realm's own objects, so the strict
 // comparisons below compare contents and not which realm made them
-const plain = value => JSON.parse(JSON.stringify(value));
+const plain: (value: unknown) => any = value => JSON.parse(JSON.stringify(value));
 
 // the page's mergeReading on its own
 function pageMerge(){
@@ -102,15 +102,15 @@ function pageMerge(){
 // before this change: it never hears delta and never says epoch, and answers
 // whole, as the old server did. serve(fn) answers the next reading with fn's
 // Response instead of the board's
-function page({ legacy = false, patches = [] } = {}){
+function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [string, string][] } = {}){
   let block = html.slice(html.indexOf("// ---- reading the board"), html.indexOf("// waking up: the phone was locked"));
   for (const [from, to] of patches){
     const out = block.replace(from, to);
     assert.notEqual(out, block, `page patch did not apply: ${from}`);
     block = out;
   }
-  const asked = [], answers = [], problems = [];
-  let next = null;
+  const asked: string[] = [], answers: PhoneLeanReadsPageAnswer[] = [], problems: string[] = [];
+  let next: PhoneLeanReadsServe | null = null;
   const flags = { add(){}, remove(){}, toggle(){}, contains: () => false };
   const ctx = vm.createContext({
     console, setTimeout, clearTimeout, TextDecoder, AbortController, AbortSignal,
@@ -132,21 +132,21 @@ function page({ legacy = false, patches = [] } = {}){
       asked.push(target.search);
       if (next){ const fn = next; next = null; return fn(opts); }
       if (legacy) target.searchParams.delete("delta");
-      const res = await new Promise((resolve, reject) => {
+      const res = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
         const req = http.get(target, { headers: GZ }, resolve).on("error", reject);
         opts.signal?.addEventListener("abort", () => req.destroy(new Error("aborted")));
       });
       const chunks = [];
       for await (const c of res) chunks.push(c);
       const raw = Buffer.concat(chunks);
-      const body = JSON.parse((res.headers["content-encoding"] === "gzip" ? zlib.gunzipSync(raw) : raw).toString("utf8"));
+      const body: PhoneState = JSON.parse((res.headers["content-encoding"] === "gzip" ? zlib.gunzipSync(raw) : raw).toString("utf8"));
       if (legacy) delete body.epoch;
       answers.push({ changed: body.changed, lean: body.delta != null, cards: (body.boxes || []).map(b => b.id),
                      gone: body.gone, after: body.after, ids: Array.isArray(body.ids), bytes: raw.length,
                      encoding: res.headers["content-encoding"] || "none" });
       return new Response(JSON.stringify(body), { status: res.statusCode, headers: { "Content-Type": "application/json" } });
     },
-  });
+  } satisfies PhoneLeanReadsSandbox);
   vm.runInContext(
     `let lastState = null, pollFails = 0, wantBox = null, validOwners = new Set(), activeOwner = "facilitator",` +
     ` selectedId = null, opsStarted = true;\n${block}\n` +
@@ -156,14 +156,14 @@ function page({ legacy = false, patches = [] } = {}){
   const p = ctx.probe;
   return {
     asked, answers, problems,
-    serve(fn){ next = fn; },
-    get lastState(){ return p.lastState; }, get lastRev(){ return p.lastRev; }, get pollFails(){ return p.pollFails; },
-    async read(){ await p.poll(); await p.settle(); return answers.at(-1); },
+    serve(fn: PhoneLeanReadsServe){ next = fn; },
+    get lastState(): { boxes: any[]; [field: string]: any }{ return p.lastState; }, get lastRev(){ return p.lastRev; }, get pollFails(){ return p.pollFails; },
+    async read(){ await p.poll(); await p.settle(); return answers.at(-1)!; },
   };
 }
 
 // the page's board against a whole reading at the same revision
-async function sameAsWhole(p, label){
+async function sameAsWhole(p: ReturnType<typeof page>, label: string){
   const w = await whole();
   assert.equal(p.lastRev, w.rev, `${label}: the page holds another revision`);
   assert.deepEqual(plain(p.lastState.boxes), w.boxes, `${label}: the page's board is not the board`);
@@ -179,7 +179,7 @@ test("a page that names no delta gets every card as before, compressed only when
   assert.equal(plain.status, 200);
   assert.equal(plain.headers["content-encoding"], undefined, "an answer was compressed for a caller that took no gzip");
   assert.equal(plain.body.changed, true);
-  assert.equal(plain.body.boxes.length, cards);
+  assert.equal(plain.body.boxes!.length, cards);
   assert.equal(plain.body.delta, undefined);
   assert.equal(typeof plain.body.epoch, "string");
   const packed = await get("/m/state?since=", GZ);
@@ -193,8 +193,8 @@ test("a page that names no delta gets every card as before, compressed only when
   const older = await get(`/m/state?since=${plain.body.rev}`, GZ);
   assert.equal(older.body.changed, true);
   assert.equal(older.body.delta, undefined);
-  assert.equal(older.body.boxes.length, cards);
-  assert.equal(older.body.boxes.find(b => b.id === "m5").title, "Renamed with no delta named");
+  assert.equal(older.body.boxes!.length, cards);
+  assert.equal(older.body.boxes!.find(b => b.id === "m5")!.title, "Renamed with no delta named");
   // nothing new is still the short answer, and small enough to be worth squeezing
   const still = await get(`/m/state?since=${older.body.rev}&delta=${older.body.epoch}`, GZ);
   assert.equal(still.body.changed, false);
@@ -217,7 +217,7 @@ test("the page takes only the changed cards and draws the board a whole reading 
   assert.equal((await p.read()).changed, false);
   const start = p.lastState.boxes;
   const open = start.filter(b => !b.done && !b.parked && b.owner === "facilitator").map(b => b.id);
-  const step = async (label, change, expect) => {
+  const step = async (label: string, change: () => Promise<unknown>, expect: (got: PhoneLeanReadsPageAnswer) => void) => {
     await change();
     const got = await p.read();
     assert.equal(got.lean, true, `${label}: not a lean reading`);
@@ -236,24 +236,24 @@ test("the page takes only the changed cards and draws the board a whole reading 
   await step("a message sent", () => post("/send?box=m651&op=lean-send-0001", "A message to one card"), got => {
     assert.deepEqual(got.cards, ["m651"]);
   });
-  let made;
+  let made: { id: string };
   await step("a new card", async () => { made = await post("/create?owner=facilitator&op=lean-make-0001", ""); }, got => {
     assert.deepEqual(got.cards, [made.id]);
-    assert.equal(typeof got.after[made.id], "string", "the new card came without its place");
+    assert.equal(typeof got.after![made.id], "string", "the new card came without its place");
     assert.equal(got.ids, false);
     assert.ok(got.bytes < 4000, `a new card took ${got.bytes} bytes`);
   });
-  const three = [];
+  const three: string[] = [];
   await step("three new cards, two of them one after the other", async () => {
     for (const owner of ["wiki", "wiki", "tokens"]) three.push((await post(`/create?owner=${owner}`, "")).id);
   }, got => {
     assert.deepEqual([...got.cards].sort(), [...three].sort());
-    assert.equal(got.after[three[1]], three[0], "the second wiki card was not placed after the first");
+    assert.equal(got.after![three[1]], three[0], "the second wiki card was not placed after the first");
   });
   await step("a card in an empty lane, first on the board", async () => {
     three.push((await post("/create?owner=spare", "")).id);
   }, got => {
-    assert.equal(got.after[three.at(-1)], "");
+    assert.equal(got.after![three.at(-1)!], "");
   });
   await step("a card done", () => post(`/done?box=${open[0]}&v=1`), got => assert.deepEqual(got.cards, [open[0]]));
   await step("a card parked", () => post(`/park?box=${open[1]}&v=1`), got => assert.deepEqual(got.cards, [open[1]]));
@@ -290,29 +290,29 @@ test("a reading from another run, or one the board no longer remembers, is answe
   await post("/title?box=m8", "Changed once");
   const other = await get(`/m/state?since=${held.rev}&delta=0a1b2c3d`, GZ);
   assert.equal(other.body.delta, undefined, "a reading from another run was built on");
-  assert.equal(other.body.boxes.length, held.boxes.length);
+  assert.equal(other.body.boxes!.length, held.boxes.length);
   const same = await get(`/m/state?since=${held.rev}&delta=${held.epoch}`, GZ);
   assert.equal(same.body.delta, held.rev);
-  assert.deepEqual(same.body.boxes.map(b => b.id), ["m8"]);
+  assert.deepEqual(same.body.boxes!.map(b => b.id), ["m8"]);
   for (let n = 0; n < KEPT; n++){
     await post("/title?box=m9", `Changed again ${n}`);
     await whole();
   }
   const forgotten = await get(`/m/state?since=${held.rev}&delta=${held.epoch}`, GZ);
   assert.equal(forgotten.body.delta, undefined, "a reading past PHONE_KEPT was still built on");
-  assert.equal(forgotten.body.boxes.length, held.boxes.length);
+  assert.equal(forgotten.body.boxes!.length, held.boxes.length);
 });
 
 test("the page's rebuild hands out fresh cards and refuses a reading that does not fit", () => {
   const merge = pageMerge();
-  const card = (id, title) => ({ id, title, done: false });
+  const card = (id: string, title: string) => ({ id, title, done: false });
   const first = merge(null, { rev: 1, epoch: "e1", boxes: [card("a", "A"), card("b", "B"), card("c", "C")] });
   assert.deepEqual(plain(first.order), ["a", "b", "c"]);
   assert.notEqual(first.boxes[0], first.cards.get("a"), "the page was handed the kept card itself");
   first.boxes[0].done = true;   // what holdFlags does to a held card
   assert.equal(first.cards.get("a").done, false, "a write into the page's card reached the kept one");
   const lean = { rev: 2, epoch: "e1", delta: 1, count: 3, boxes: [card("b", "B2"), card("d", "D")], gone: ["c"], after: { d: "a" } };
-  const second = merge(first, lean);
+  const second: PhoneLeanReadsMerged = merge(first, lean);
   assert.deepEqual(plain(second.order), ["a", "d", "b"]);
   assert.deepEqual(plain(second.boxes.map(b => b.title)), ["A", "D", "B2"]);
   assert.equal(second.cards.get("a"), first.cards.get("a"), "an unchanged card was not kept as it came");
@@ -338,7 +338,7 @@ test("a reading that keeps arriving is waited for, and one that stops is given u
   const bytes = new TextEncoder().encode(text);
   // a body that ends with an error when the fetch is called off, as a
   // browser's does
-  const body = (opts, source) => new Response(new ReadableStream({
+  const body = (opts: PhoneLeanReadsFetchOptions, source: UnderlyingDefaultSource<Uint8Array>) => new Response(new ReadableStream({
     start(c){ opts.signal?.addEventListener("abort", () => c.error(new Error("aborted"))); },
     ...source,
   }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -397,8 +397,8 @@ test("a message's delivery state alone reaches the phone in a lean reading", asy
   await p.read();
   const target = p.lastState.boxes.find(b => b.owner === "facilitator" && !b.done && !b.parked).id;
   const mine = () => plain(p.lastState.boxes.find(b => b.id === target));
-  const moved = (before, after) => Object.keys(after).filter(k => JSON.stringify(after[k]) !== JSON.stringify(before[k]));
-  const step = async (label, change, states) => {
+  const moved = (before: Record<string, unknown>, after: Record<string, unknown>) => Object.keys(after).filter(k => JSON.stringify(after[k]) !== JSON.stringify(before[k]));
+  const step = async (label: string, change: () => Promise<unknown>, states: string[]) => {
     const before = mine();
     await change();
     const got = await p.read();
@@ -410,9 +410,9 @@ test("a message's delivery state alone reaches the phone in a lean reading", asy
   };
   await step("a message sent", () => post(`/send?box=${target}`, "Invented message for the marks"), ["sent"]);
   await late.read();
-  let token;
+  let token: string;
   await step("the message handed over, not yet confirmed", async () => {
-    const got = (await get("/wait?owner=facilitator&timeout=3&agent=marks")).body;
+    const got = (await get<{ box: string; ack: string }>("/wait?owner=facilitator&timeout=3&agent=marks")).body;
     assert.equal(got.box, target, JSON.stringify(got));
     token = got.ack;
   }, ["sent"]);
@@ -453,11 +453,11 @@ test("a card that reads two ways at one revision is sent to every phone holding 
   assert.notDeepEqual(b.boxes.find(x => x.id === "m1"), a.boxes.find(x => x.id === "m1"));
   await post("/title?box=m2", "Changed beside the probe");
   const now = await whole();
-  for (const [name, held] of [["the first phone", a], ["the second phone", b]]){
+  for (const [name, held] of [["the first phone", a], ["the second phone", b]] satisfies [string, PhoneLeanReadsWhole][]){
     const lean = (await get(`/m/state?since=${held.rev}&delta=${held.epoch}`, GZ)).body;
     assert.equal(lean.delta, held.rev, name);
-    assert.deepEqual(lean.boxes.map(x => x.id).sort(), ["m1", "m2"], `${name} was not sent m1`);
-    const rebuilt = merge(merge(null, held), lean);
+    assert.deepEqual(lean.boxes!.map(x => x.id).sort(), ["m1", "m2"], `${name} was not sent m1`);
+    const rebuilt: PhoneLeanReadsMerged = merge(merge(null, held), lean);
     assert.deepEqual(plain(rebuilt.order.map(id => rebuilt.cards.get(id))), now.boxes, name);
   }
 });

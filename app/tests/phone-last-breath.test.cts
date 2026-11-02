@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 // the phone's last breath note (m.html), run in a bare vm with the real reporter
 // (card-report.js) beside it. No browser, phone, server or network: localStorage
@@ -17,35 +17,35 @@ const block = html.slice(start, end);
 
 const KEY = "phoneLastBreath";
 // one page load. Pages made from the same store are two windows of one phone
-function page(store, { developer = true, clock = { now: 1800000000000 } } = {}) {
-  const windowEvents = {}, documentEvents = {}, beacons = [], fetched = [], timers = new Map();
+function page(store: Map<string, string>, { developer = true, clock = { now: 1800000000000 } } = {}): PhoneLastBreathPage {
+  const windowEvents: PhoneLastBreathListeners = {}, documentEvents: PhoneLastBreathListeners = {}, beacons: Blob[] = [], fetched: any[] = [], timers = new Map<number, PhoneLastBreathTimer>();
   let writes = 0, serial = 0;
-  const listen = events => (name, fn) => (events[name] ||= []).push(fn);
-  const fire = (events, name, event = {}) => { for (const fn of events[name] || []) fn(event); };
+  const listen: (events: PhoneLastBreathListeners) => (name: string, fn: (event: any) => void) => number = events => (name, fn) => (events[name] ||= []).push(fn);
+  const fire = (events: PhoneLastBreathListeners, name: string, event = {}) => { for (const fn of events[name] || []) fn(event); };
   const document = { hidden: false, addEventListener: listen(documentEvents) };
   const context = vm.createContext({
     Blob, URL, console, document,
-    navigator: { onLine: true, sendBeacon: (url, body) => { beacons.push(body); return true; } },
+    navigator: { onLine: true, sendBeacon: (url: string, body: Blob) => { beacons.push(body); return true; } },
     location: { href: "https://fixture.invalid/" },
     performance: { now: () => clock.now - 1800000000000 }, Date: { now: () => clock.now },
     setTimeout: () => 0, clearTimeout() {},
-    setInterval(fn, ms) { timers.set(++serial, { fn, ms }); return serial; },
-    clearInterval(id) { timers.delete(id); },
+    setInterval(fn: () => void, ms: number) { timers.set(++serial, { fn, ms }); return serial; },
+    clearInterval(id: number) { timers.delete(id); },
     addEventListener: listen(windowEvents),
     // what the page sends at once, through the reporter's immediate path
-    fetch: async (url, init) => { fetched.push(JSON.parse(init.body)); return { ok: true, status: 200 }; },
+    fetch: async (url: string, init: { body: string }) => { fetched.push(JSON.parse(init.body)); return { ok: true, status: 200 }; },
     localStorage: {
       getItem: key => store.has(key) ? store.get(key) : null,
       setItem(key, value) { writes++; store.set(key, String(value)); },
       removeItem: key => store.delete(key),
-    },
+    } satisfies PhoneLastBreathStorage,
   });
   context.window = context;
   vm.runInContext(report, context);
   context.startReporter("phone", { phoneHistory: false });
   vm.runInContext(`let phoneDeveloperMode = ${developer}; let selectedId = "m1200"; const els = {};`, context);
   vm.runInContext(block, context);
-  const record = () => (store.has(KEY) ? JSON.parse(store.get(KEY)) : null);
+  const record = () => (store.has(KEY) ? JSON.parse(store.get(KEY)!) : null);
   return {
     context, document, record, writes: () => writes,
     // the three second timer; the reporter's own one second watchdog is not it

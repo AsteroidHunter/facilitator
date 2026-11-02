@@ -16,16 +16,16 @@
 // the font sheets' script and the curtain's rule run in node:vm against
 // stand-ins. Nothing here opens a browser or touches port 8877, and the board
 // is invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const http = require("node:http");
-const { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const vm = require("node:vm");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const http: typeof import("node:http") = require("node:http");
+const { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PASS = "LaunchFixture7!";
@@ -56,19 +56,19 @@ const ANDROID = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like
 let outer = "";
 let app = "";
 let port = 0;
-let child = null;
+let child: PhonePageServerChild | null = null;
 let output = "";
 
 // one request on its own socket: the board closes every connection with its
 // answer, so nothing here is pooled
-function request(onPort, route, headers = {}, method = "GET", body = null) {
+function request(onPort: number, route: string, headers = {}, method = "GET", body: string | null = null): Promise<PhoneLaunchScreenAnswer> {
   return new Promise((resolve, reject) => {
     const bytes = body == null ? null : Buffer.from(body);
     const req = http.request({
       host: "127.0.0.1", port: onPort, path: route, method, agent: false,
       headers: { ...(bytes ? { "content-length": bytes.length } : {}), ...headers },
     }, res => {
-      const parts = [];
+      const parts: Buffer[] = [];
       res.on("data", part => parts.push(part));
       res.on("end", () => {
         const all = Buffer.concat(parts);
@@ -147,7 +147,7 @@ after(async () => {
 });
 
 // every inline script in a page, as source
-function inlineScripts(html) {
+function inlineScripts(html: string) {
   return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
 }
 
@@ -156,7 +156,7 @@ function inlineScripts(html) {
 test("a signed-out open of /m is only the gate, full screen, with the painter loaded and called before the steps", async () => {
   const gate = await request(port + 1, "/m");
   assert.equal(gate.status, 200);
-  assert.match(gate.headers["content-type"], /^text\/html/);
+  assert.match(gate.headers["content-type"]!, /^text\/html/);
   const head = gate.text.slice(0, gate.text.indexOf("</head>"));
   assert.match(head, /<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">/,
     "the gate does not ask for a full screen app, so every icon added from it opens below the clock");
@@ -190,7 +190,7 @@ test("a signed-out open of /m is only the gate, full screen, with the painter lo
 
 test("the gate's content rule allows the painter and everything it draws with", async () => {
   const gate = await request(port + 1, "/m");
-  const rule = Object.fromEntries(gate.headers["content-security-policy"].split(";")
+  const rule = Object.fromEntries(gate.headers["content-security-policy"]!.split(";")
     .map(part => part.trim().split(/\s+/)).map(([name, ...values]) => [name, values]));
   assert.ok(rule["script-src"].includes("'self'"), "the painter's own file would be refused");
   assert.ok(rule["img-src"].includes("'self'"), "the squid would be refused");
@@ -203,13 +203,13 @@ test("the gate's content rule allows the painter and everything it draws with", 
 
 test("the gate keeps both cards clear of the clock and the home bar on all four sides", async () => {
   const gate = (await request(port + 1, "/m")).text;
-  const rule = selector => {
+  const rule: (selector: string) => string = selector => {
     const at = gate.indexOf("\n  " + selector + "{");
     assert.ok(at > 0, "no " + selector + " rule");
     return gate.slice(at, gate.indexOf("}", at));
   };
   for (const selector of ["body", "body.login"]) {
-    const padding = /padding:([^;]+);/.exec(rule(selector))[1];
+    const padding = /padding:([^;]+);/.exec(rule(selector))![1];
     for (const side of ["top", "right", "bottom", "left"]) {
       assert.match(padding, new RegExp(`env\\(safe-area-inset-${side}, 0px\\)`),
         `${selector} does not add the ${side} safe area to its margin`);
@@ -220,7 +220,7 @@ test("the gate keeps both cards clear of the clock and the home bar on all four 
 test("the painter is a public file, the one on disk, and it holds and asks for nothing of the board", async () => {
   const painter = await request(port + 1, "/m-splash.js");
   assert.equal(painter.status, 200, "the painter is not reachable signed out");
-  assert.match(painter.headers["content-type"], /^application\/javascript/);
+  assert.match(painter.headers["content-type"]!, /^application\/javascript/);
   assert.deepEqual(painter.bytes, await readFile(path.join(ROOT, "m-splash.js")));
   for (const secret of BOARD_SECRETS) assert.equal(painter.text.includes(secret), false);
   assert.doesNotMatch(painter.text,
@@ -241,18 +241,18 @@ test("the painter is a public file, the one on disk, and it holds and asks for n
 
 // the painter in a context of its own, with a recording canvas and a squid the
 // test hands over. no fetch: a painter that asked the network would throw
-async function painterIn({ ua, standalone = false, touch = 0, screen = { width: 375, height: 812 }, dpr = 3 }) {
+async function painterIn({ ua, standalone = false, touch = 0, screen = { width: 375, height: 812 }, dpr = 3 }: PhoneLaunchScreenPainterOptions): Promise<PhoneLaunchScreenPainter> {
   const source = await readFile(path.join(ROOT, "m-splash.js"), "utf8");
-  const appended = [], images = [], canvases = [], calls = [];
+  const appended: any[] = [], images: any[] = [], canvases: PhoneLaunchScreenCanvas[] = [], calls: any[][] = [];
   const ctx = {
     fillStyle: "", textAlign: "", textBaseline: "", _font: "10px sans-serif",
     set font(value) { this._font = value; calls.push(["font", value]); },
     get font() { return this._font; },
-    fillRect: (...a) => calls.push(["fillRect", ctx.fillStyle, ...a]),
-    drawImage: (img, ...a) => calls.push(["drawImage", img.src, ...a]),
-    fillText: (...a) => calls.push(["fillText", ctx.fillStyle, ctx.textAlign, ctx.textBaseline, ...a]),
+    fillRect: (...a: number[]) => calls.push(["fillRect", ctx.fillStyle, ...a]),
+    drawImage: (img: { src: string }, ...a: number[]) => calls.push(["drawImage", img.src, ...a]),
+    fillText: (...a: (string | number)[]) => calls.push(["fillText", ctx.fillStyle, ctx.textAlign, ctx.textBaseline, ...a]),
     save: () => calls.push(["save"]), restore: () => calls.push(["restore"]),
-    scale: (...a) => calls.push(["scale", ...a]),
+    scale: (...a: number[]) => calls.push(["scale", ...a]),
   };
   const context = vm.createContext({
     screen, devicePixelRatio: dpr,
@@ -263,14 +263,14 @@ async function painterIn({ ua, standalone = false, touch = 0, screen = { width: 
       head: { appendChild: el => appended.push(el) },
       createElement: tag => {
         if (tag !== "canvas") return { tagName: tag };
-        const canvas = { width: 0, height: 0, getContext: () => ctx,
+        const canvas: PhoneLaunchScreenCanvas = { width: 0, height: 0, getContext: () => ctx,
                          toDataURL: type => "data:" + type + ";base64,UEFJTlRFRA==" };
         canvases.push(canvas);
         return canvas;
       },
     },
     fetch: () => { throw new Error("the painter asked the network for something"); },
-  });
+  } satisfies PhoneLaunchScreenPainterSandbox);
   context.window = context;
   vm.runInContext(source, context, { filename: "m-splash.js" });
   return { appended, images, canvases, calls, run: code => vm.runInContext(code, context) };
@@ -296,7 +296,7 @@ test("on the gate the painter paints this phone's picture from the squid alone",
   assert.deepEqual(phone.calls[0], ["fillRect", "#ffffff", 0, 0, 1125, 2436]);
   assert.equal(phone.calls[1][0], "drawImage");
   assert.equal(phone.calls[1][1], "/m-splash-squid.png");
-  const text = phone.calls.find(call => call[0] === "fillText");
+  const text = phone.calls.find(call => call[0] === "fillText")!;
   assert.deepEqual(text.slice(1, 5), ["#aeaeb2", "center", "middle", "@theonetrueakash"]);
   // the credit line is set in the phone's own faces: nothing for the gate to
   // load, and it looks the same whichever page painted it
@@ -317,7 +317,7 @@ test("the painter runs only where iOS reads the tag, as it did in the board page
     ["a desktop browser", { ua: DESKTOP }, false],
     ["an Android tab", { ua: ANDROID }, false],
     ["any installed window", { ua: ANDROID, standalone: true }, true],
-  ]) {
+  ] satisfies [string, PhoneLaunchScreenPainterOptions, boolean][]) {
     const page = await painterIn(options);
     page.run("installStartupImage(SPLASH_LOGO)");
     assert.equal(page.images.length, paints ? 1 : 0, what);
@@ -384,7 +384,7 @@ test("signed in, /m carries the shared card sheet's own text in place of its lin
   // and every other reader of the sheet is as it was
   const css = await request(port, "/card-tokens.css");
   assert.equal(css.status, 200);
-  assert.match(css.headers["content-type"], /^text\/css/);
+  assert.match(css.headers["content-type"]!, /^text\/css/);
   assert.equal(css.text, sheet);
   assert.equal((await request(port + 1, "/card-tokens.css", { Cookie: cookie })).text, sheet);
   assert.ok((await request(port, "/")).text.includes(SHEET_LINK), "the desktop page stopped linking the sheet");
@@ -415,11 +415,11 @@ test("the served board page waits on no stylesheet, and no script runs before th
 });
 
 // the font sheets' script, run with a document that records what it is asked to add
-function fontScriptIn(page) {
+function fontScriptIn(page: string) {
   const start = page.indexOf("<script>\n  // the web font sheets");
   assert.ok(start > 0, "no script asks for the web font sheets");
   const code = page.slice(start + "<script>".length, page.indexOf("</script>", start));
-  const added = [];
+  const added: PhoneLaunchScreenFontLink[] = [];
   const context = vm.createContext({
     Promise,
     document: {
@@ -430,7 +430,7 @@ function fontScriptIn(page) {
         fire(type) { for (const fn of this.listeners[type] || []) fn(); },
       }),
     },
-  });
+  } satisfies PhoneLaunchScreenFontSandbox);
   context.window = context;
   vm.runInContext(code, context, { filename: "m.html font sheets" });
   return { added, settled: context.webFontSheets, start };
@@ -470,10 +470,10 @@ async function curtainIn() {
   const code = section + `
 globalThis.__startup = { startupRendered,
   get lifted(){ return startupLifted; }, get still(){ return startupStill; } };`;
-  const frames = [], timers = [];
-  const curtain = { style: {}, classList: { add() {}, remove() {} }, removed: false,
+  const frames: (() => void)[] = [], timers: { fn: () => void; ms: number }[] = [];
+  const curtain: PhoneLaunchScreenCurtain = { style: {}, classList: { add() {}, remove() {} }, removed: false,
                     remove() { this.removed = true; } };
-  const control = {};
+  const control: { faces?: (value?: unknown) => void; sheets?: (value?: unknown) => void } = {};
   const fonts = { ready: new Promise(resolve => { control.faces = resolve; }) };
   const context = vm.createContext({
     Promise, Math, Array, WeakSet,
@@ -483,12 +483,12 @@ globalThis.__startup = { startupRendered,
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     innerHeight: 812,
-  });
+  } satisfies PhoneLaunchScreenCurtainSandbox);
   context.window = context;
   context.webFontSheets = new Promise(resolve => { control.sheets = resolve; });
   vm.runInContext(code, context, { filename: "m.html curtain" });
   const flush = async () => { for (let i = 0; i < 20; i++) await null; };
-  const frame = async (count) => {
+  const frame = async (count: number) => {
     for (let i = 0; i < count; i++) { await flush(); for (const fn of frames.splice(0)) fn(); }
     await flush();
   };
@@ -498,16 +498,16 @@ globalThis.__startup = { startupRendered,
 test("the curtain holds until the font sheets have answered and document.fonts.ready has, then lifts", async () => {
   const t = await curtainIn();
   // the minimum hold has passed and a board has been drawn
-  t.timers.find(timer => timer.ms === 1000).fn();
+  t.timers.find(timer => timer.ms === 1000)!.fn();
   void t.startup.startupRendered();
   await t.frame(12);
   assert.equal(t.curtain.style.opacity, undefined, "the curtain lifted while the font sheets were still on their way");
   assert.equal(t.startup.still, false);
-  t.control.sheets();
+  t.control.sheets!();
   await t.frame(12);
   assert.equal(t.curtain.style.opacity, undefined, "the curtain lifted before document.fonts.ready answered");
   assert.equal(t.startup.still, false, "the page called itself still before its faces had landed");
-  t.control.faces();
+  t.control.faces!();
   await t.frame(12);
   assert.equal(t.startup.still, true);
   assert.equal(t.curtain.style.opacity, "0", "the curtain never lifted once the faces had landed");

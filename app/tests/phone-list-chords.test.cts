@@ -6,11 +6,11 @@
 // list. The list's own keys, its plain keys and the settings drawer
 // are as they were. The page's real listeners run in a VM (hotkey-pages.cjs);
 // no browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { phonePage } = require("./hotkey-pages.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { phonePage }: import("./hotkey-pages.cts").Api = require("./hotkey-pages.cts");
 
-const FIXED = [
+const FIXED: [string, string[]][] = [
   ["cmd+t", ["create"]],
   ["ctrl+shift+up", ["history c1 1"]],
   ["ctrl+shift+enter", ["advance c1"]],
@@ -54,7 +54,7 @@ test("the list stays out for the keys that do not leave the card list", () => {
 });
 
 test("the list's own keys answer as they did", () => {
-  const cases = [
+  const cases: [string, string[]][] = [
     ["cmd+2", ["tab two"]],
     ["ctrl+shift+right", ["navigate 1", "ticket in view c1"]],
     ["ctrl+s", ["scroll"]],

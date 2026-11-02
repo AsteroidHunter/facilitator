@@ -1,16 +1,16 @@
 // A new card's box goes to the front of #cards on the phone page, so nothing
 // hidden stands in front of the title being named. The page is driven headless
 // at an iPhone size against its own fixture server; the cards are invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -18,14 +18,14 @@ const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: PhonePageServerChild;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PhonePagePortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -34,13 +34,13 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   assert.equal(response.status, 200);
   return response.json();
 }
 
-const settle = ms => new Promise(resolve => setTimeout(resolve, ms));
+const settle: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 before(async () => {
   fixtureDir = appFolder("facilitator-phone-new-first-");
@@ -101,8 +101,8 @@ after(async () => {
 
 test("a card made with the plus, and a card that arrives from the board, are each the first box in #cards", async () => {
   for (let n = 1; n <= 6; n++) await api("/create?owner=facilitator", `Invented card ${n}`);
-  const page = await browser.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
   try {
     await page.setViewport(PHONE);
@@ -116,12 +116,12 @@ test("a card made with the plus, and a card that arrives from the board, are eac
 
     await page.evaluate(() => openDrawer());
     const created = page.waitForResponse(r => new URL(r.url()).pathname === "/create");
-    await page.evaluate(() => document.getElementById("tikadd").click());
+    await page.evaluate(() => document.getElementById("tikadd")!.click());
     const made = (await (await created).json()).id;
-    await page.waitForFunction(id => document.querySelector(`#box-${id}.sel .title`)?.isContentEditable, { timeout: 3000 }, made);
+    await page.waitForFunction(id => document.querySelector<HTMLElement>(`#box-${id}.sel .title`)?.isContentEditable, { timeout: 3000 }, made);
     const afterPlus = await page.evaluate(() => {
       const cards = document.getElementById("cards");
-      return { first: cards.firstElementChild.id, board: lastState.boxes.length };
+      return { first: cards!.firstElementChild!.id, board: lastState.boxes.length };
     });
     assert.equal(afterPlus.first, `box-${made}`, "the card made with the plus is not the first box");
     assert.equal(afterPlus.board, board + 1);
@@ -130,7 +130,7 @@ test("a card made with the plus, and a card that arrives from the board, are eac
     await page.waitForFunction(id => !!document.getElementById(`box-${id}`), { timeout: 6000 }, sent);
     const afterArrival = await page.evaluate(() => {
       const cards = document.getElementById("cards");
-      return { ids: [...cards.children].slice(0, 2).map(box => box.id), board: lastState.boxes.length };
+      return { ids: [...cards!.children].slice(0, 2).map(box => box.id), board: lastState.boxes.length };
     });
     assert.deepEqual(afterArrival.ids, [`box-${sent}`, `box-${made}`], "a card that arrived is not the first box");
     assert.equal(afterArrival.board, board + 2);

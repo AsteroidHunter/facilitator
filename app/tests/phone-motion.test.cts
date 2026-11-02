@@ -7,17 +7,17 @@
 // itself draws back towards the middle of the screen, and the tab bar keeping
 // its scroll.
 // Screenshots land under /tmp/m362-motion-shots.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { REST, SINK } = require("./phone-rest-geometry.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { REST, SINK }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -27,14 +27,14 @@ const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, h
 const LONG_REPLY = Array.from({ length: 16 }, (_, i) =>
   `Paragraph ${i + 1}. The answer runs on for long enough to scroll under the title and to end against the sent box at the foot of the card.`).join("\n\n");
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: PhonePageServerChild;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PhonePagePortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -43,20 +43,20 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title) {
+async function create(title: string) {
   const result = await api("/create?owner=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
 
-async function openPhone(route, { viewport = PHONE, reduced = false } = {}) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openPhone(route: string, { viewport = PHONE, reduced = false } = {}) {
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;   // the sandbox has no web fonts
@@ -74,17 +74,17 @@ async function settle(ms = 250) {
   await new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function shot(page, name) {
+async function shot(page: import("puppeteer-core").Page, name: string) {
   await page.screenshot({ path: path.join(SHOTS, name + ".png") });
 }
 
 // every part of a menu's motion, read off the menu and off the page it draws
 // back. the page is read twice over: the picture, which is what the eye sees
 // and what the transform changes, and the layout, which must not move at all
-async function readMenu(page, sel) {
+async function readMenu(page: import("puppeteer-core").Page, sel: string) {
   return page.evaluate(one => {
-    const panel = document.querySelector(one);
-    const surface = document.getElementById("page");
+    const panel = document.querySelector(one)!;
+    const surface = document.getElementById("page")!;
     const p = getComputedStyle(surface), q = getComputedStyle(panel);
     const shade = getComputedStyle(panel, "::after");   // the depth lives on its own layer
     const pageRect = surface.getBoundingClientRect();
@@ -130,7 +130,7 @@ async function readMenu(page, sel) {
       depth: Number(shade.opacity),
       depthShade: shade.boxShadow,
       depthMs: shade.transitionDuration,
-      scrim: Number(getComputedStyle(document.getElementById("scrim")).opacity).toFixed(2),
+      scrim: Number(getComputedStyle(document.getElementById("scrim")!).opacity).toFixed(2),
       ms: q.transitionDuration,
       curve: q.transitionTimingFunction,
       panelMs: q.transitionDuration,
@@ -144,8 +144,8 @@ async function readMenu(page, sel) {
 // which is already REST of the screen and laid out that way, so the picture is
 // that much of the screen times the drawing back
 const PAGE_SINK = SINK;
-const pageSizeAt = v => 1 - PAGE_SINK * v;
-const pictureAt = v => REST * pageSizeAt(v);
+const pageSizeAt: (v: number) => number = v => 1 - PAGE_SINK * v;
+const pictureAt: (v: number) => number = v => REST * pageSizeAt(v);
 
 // a laid-out size is a whole number of pixels, so it is off the true one by up to one
 const WHOLE = 1.01;
@@ -153,7 +153,7 @@ const WHOLE = 1.01;
 // the page at one moment of a run: drawn back by exactly what the menu is worth,
 // evenly on all four sides, around the middle of the screen, and laid out at its
 // resting size, a share of the screen's own, throughout
-function assertPageDrewBack(shape, v, where) {
+function assertPageDrewBack(shape: Awaited<ReturnType<typeof readMenu>>, v: number, where: string) {
   const want = pageSizeAt(v);
   if (v === 0) assert.equal(shape.pageScale, 1, `the page did not come back to its resting size ${where}`);
   assert.ok(Math.abs(shape.pageScale - want) < 0.0015,
@@ -188,18 +188,18 @@ function assertPageDrewBack(shape, v, where) {
 // the page, the menu's travel, the shade over the page and the shade under the
 // menu, all read in the same frame, so what is proved of them is proved of one
 // moment and not of four readings taken apart
-async function startPageSamples(page, duration = 700) {
+async function startPageSamples(page: import("puppeteer-core").Page, duration = 700) {
   await page.evaluate(ms => {
     window.__pageSamples = [];
     const until = performance.now() + ms;
     const take = () => {
-      const el = document.getElementById("page");
+      const el = document.getElementById("page")!;
       const rect = el.getBoundingClientRect();
       const style = getComputedStyle(el);
       const m = new DOMMatrix(style.transform);
       let out = 0, depth = 0;
       for (const one of ["#settings"]) {
-        const panel = document.querySelector(one);
+        const panel = document.querySelector(one)!;
         const at = 1 - Math.abs(new DOMMatrix(getComputedStyle(panel).transform).m41) /
           panel.getBoundingClientRect().width;
         if (at > out) { out = at; depth = Number(getComputedStyle(panel, "::after").opacity); }
@@ -213,7 +213,7 @@ async function startPageSamples(page, duration = 700) {
         scale: m.a, scaleY: m.d, shift: m.m41, lift: m.m42,
         radius: style.borderTopLeftRadius,
         out, depth,
-        scrim: Number(getComputedStyle(document.getElementById("scrim")).opacity),
+        scrim: Number(getComputedStyle(document.getElementById("scrim")!).opacity),
       });
       if (performance.now() < until) requestAnimationFrame(take);
     };
@@ -222,10 +222,10 @@ async function startPageSamples(page, duration = 700) {
 }
 
 // every frame of a menu's run, so the line it holds is read and not inferred
-async function startMenuSamples(page, sel, duration = 900) {
+async function startMenuSamples(page: import("puppeteer-core").Page, sel: string, duration = 900) {
   await page.evaluate((one, ms) => {
     window.__menuSamples = [];
-    const panel = document.querySelector(one);
+    const panel = document.querySelector(one)!;
     const until = performance.now() + ms;
     const take = () => {
       const style = getComputedStyle(panel);
@@ -248,8 +248,8 @@ async function startMenuSamples(page, sel, duration = 900) {
 // at full strength for every frame of it, and the one thing that grows on the
 // way is the shade underneath, which is worth exactly how far out the menu is.
 // what it hands back is the shade's own story
-async function assertMenuHeldItsLine(page, where) {
-  const samples = await page.evaluate(() => window.__menuSamples || []);
+async function assertMenuHeldItsLine(page: import("puppeteer-core").Page, where: string) {
+  const samples: PhoneMotionMenuSample[] = await page.evaluate(() => window.__menuSamples || []);
   assert.ok(samples.length >= 20, `too few menu frames sampled ${where}: ${samples.length}`);
   const seen = samples.filter(s => s.visibility === "visible");
   assert.ok(seen.length >= 20, `the menu was not on show through the run ${where}: ${seen.length}`);
@@ -284,8 +284,8 @@ async function assertMenuHeldItsLine(page, where) {
 // again, and on every frame the size it is drawn at is worth exactly what the
 // menu's travel, the shade over it and the shade under the menu are worth. a
 // frame where those four part is a frame where something is on a clock of its own
-async function assertPageStayedCentred(page, where) {
-  const samples = await page.evaluate(() => window.__pageSamples || []);
+async function assertPageStayedCentred(page: import("puppeteer-core").Page, where: string) {
+  const samples: PhoneMotionPageSample[] = await page.evaluate(() => window.__pageSamples || []);
   assert.ok(samples.length >= 20, `too few page frames sampled ${where}: ${samples.length}`);
   let apart = 0;
   for (const [i, s] of samples.entries()) {
@@ -322,20 +322,20 @@ async function assertPageStayedCentred(page, where) {
 // the card while the box goes up by as much: boxY is the two together, how far
 // the box stands from its own place on the screen, and windowFoot is where the
 // window ends, which is where the box stops being seen
-async function readList(page) {
+async function readList(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
-    const surface = document.getElementById("page");
-    const pane = document.getElementById("pane");
-    const box = document.getElementById("tickets");
-    const win = document.getElementById("tikwin");
-    const sheet = document.querySelector("#dockbed > i");
+    const surface = document.getElementById("page")!;
+    const pane = document.getElementById("pane")!;
+    const box = document.getElementById("tickets")!;
+    const win = document.getElementById("tikwin")!;
+    const sheet = document.querySelector("#dockbed > i")!;
     const ps = getComputedStyle(pane), bs = getComputedStyle(box), ws = getComputedStyle(win);
     const drop = parseFloat(getComputedStyle(surface).getPropertyValue("--list-drop"));
     const dm = new DOMMatrix(ps.transform), bm = new DOMMatrix(bs.transform), wm = new DOMMatrix(ws.transform);
     const run = box.offsetLeft + box.offsetWidth;
     const pr = pane.getBoundingClientRect(), br = box.getBoundingClientRect(), sr = surface.getBoundingClientRect();
     const wr = win.getBoundingClientRect();
-    const tabs = box.querySelector("#tikhead").getBoundingClientRect();
+    const tabs = box.querySelector("#tikhead")!.getBoundingClientRect();
     return {
       open: box.classList.contains("open"),
       live: box.classList.contains("live"),
@@ -362,8 +362,8 @@ async function readList(page) {
       cardRestTop: pane.offsetTop, cardRestLeft: pane.offsetLeft, cardWidth: pane.offsetWidth, cardHeight: pane.offsetHeight,
       pageLeft: sr.left, pageTop: sr.top, pageFoot: sr.bottom,
       pageScale: new DOMMatrix(getComputedStyle(surface).transform).a,
-      scrim: Number(getComputedStyle(document.getElementById("scrim")).opacity),
-      scrimPointer: getComputedStyle(document.getElementById("scrim")).pointerEvents,
+      scrim: Number(getComputedStyle(document.getElementById("scrim")!).opacity),
+      scrimPointer: getComputedStyle(document.getElementById("scrim")!).pointerEvents,
       viewportWidth: innerWidth, viewportHeight: innerHeight,
       bodyHeight: document.body.clientHeight,
       shown: document.querySelector("article.box.sel")?.id || null,
@@ -373,13 +373,13 @@ async function readList(page) {
 }
 
 // every frame of a run of the card list, card and box read in the same frame
-async function startListSamples(page, duration = 900) {
+async function startListSamples(page: import("puppeteer-core").Page, duration = 900) {
   await page.evaluate(ms => {
     window.__listSamples = [];
-    const surface = document.getElementById("page");
-    const pane = document.getElementById("pane");
-    const box = document.getElementById("tickets");
-    const win = document.getElementById("tikwin");
+    const surface = document.getElementById("page")!;
+    const pane = document.getElementById("pane")!;
+    const box = document.getElementById("tickets")!;
+    const win = document.getElementById("tikwin")!;
     const until = performance.now() + ms;
     const take = () => {
       const ps = getComputedStyle(pane), bs = getComputedStyle(box);
@@ -398,7 +398,7 @@ async function startListSamples(page, duration = 900) {
         boxOffsetW: box.offsetWidth, boxOffsetH: box.offsetHeight, boxOffsetLeft: box.offsetLeft,
         windowOffsetH: win.offsetHeight,
         pageScale: new DOMMatrix(getComputedStyle(surface).transform).a,
-        scrim: Number(getComputedStyle(document.getElementById("scrim")).opacity),
+        scrim: Number(getComputedStyle(document.getElementById("scrim")!).opacity),
       });
       if (performance.now() < until) requestAnimationFrame(take);
     };
@@ -409,8 +409,8 @@ async function startListSamples(page, duration = 900) {
 // the whole of what was asked of the card list's run: the card goes down and
 // the box comes in on one fraction in every frame, straight down and straight
 // across, at full strength, and nothing on the page is laid out again
-async function assertListInStep(page, where) {
-  const samples = await page.evaluate(() => window.__listSamples || []);
+async function assertListInStep(page: import("puppeteer-core").Page, where: string) {
+  const samples: PhoneMotionListSample[] = await page.evaluate(() => window.__listSamples || []);
   assert.ok(samples.length >= 20, `too few card-list frames sampled ${where}: ${samples.length}`);
   let apart = 0;
   for (const [i, s] of samples.entries()) {
@@ -429,7 +429,7 @@ async function assertListInStep(page, where) {
     assert.equal(s.scrim, 0, `a shade came over the page at frame ${i} ${where}`);
   }
   // nothing was laid out again: every layout measure is the same in every frame
-  for (const key of ["paneTop", "paneHeight", "paneWidth", "boxOffsetW", "boxOffsetH", "boxOffsetLeft", "windowOffsetH"])
+  for (const key of ["paneTop", "paneHeight", "paneWidth", "boxOffsetW", "boxOffsetH", "boxOffsetLeft", "windowOffsetH"] as const)
     assert.equal(new Set(samples.map(s => s[key])).size, 1, `${key} changed while the card list ran ${where}`);
   const cards = samples.map(s => s.cardAt);
   const seen = samples.filter(s => s.visibility === "visible");
@@ -440,7 +440,7 @@ async function assertListInStep(page, where) {
 // each way, in the middle of it, with paper all round. the space is the card's
 // own column across, and down from the top the card rests at to the top it has
 // come down to; the box is seen down to that top and no further
-function assertBoxInSpace(s, where) {
+function assertBoxInSpace(s: Awaited<ReturnType<typeof readList>>, where: string) {
   const restTop = s.cardTop - s.down;
   const across = s.cardRight - s.cardLeft, down = s.cardTop - restTop;
   assert.ok(Math.abs(s.boxWidth - 0.9 * across) < 0.6, `the box is not nine tenths of the card's width ${where} (${s.boxWidth} of ${across})`);
@@ -455,7 +455,7 @@ function assertBoxInSpace(s, where) {
 
 // a pull from an edge, held at a fraction of the menu's travel so the frame it
 // stands on can be looked at, and then let go
-async function pull(page, side, fraction, hold) {
+async function pull(page: import("puppeteer-core").Page, side: "left" | "right", fraction: number, hold?: () => Promise<void>) {
   const width = await page.evaluate(right => right ? settings.offsetWidth : menuTravel(tickets), side === "right");
   const from = side === "right" ? 384 : 6;
   const travel = Math.round(width * fraction) * (side === "right" ? -1 : 1);
@@ -540,9 +540,9 @@ test("the answer dissolves under the title as it scrolls and into the sent box a
     await page.waitForSelector(`#box-${id}.sel .sentwrap .answered`, { timeout: 5000 });
     await settle(300);
     const rest = await page.evaluate(() => {
-      const box = document.querySelector("article.box.sel");
-      const view = box.querySelector(".replyview");   // the answer's scroller owns the fades
-      const wrap = box.querySelector(".pendwrap");
+      const box = document.querySelector("article.box.sel")!;
+      const view = box.querySelector(".replyview")!;   // the answer's scroller owns the fades
+      const wrap = box.querySelector(".pendwrap")!;
       const cs = getComputedStyle(view);
       return {
         wrapPosition: getComputedStyle(wrap).position,
@@ -566,7 +566,7 @@ test("the answer dissolves under the title as it scrolls and into the sent box a
     assert.ok(Math.abs(parseFloat(rest.band) - rest.wrapHeight) <= 0.51, "the ramp's top edge is not the box's top edge");
     assert.ok(rest.up === "" || rest.up === "0px", `an answer at rest carries a band under the title (${rest.up})`);
     assert.match(rest.mask, /linear-gradient/, "the answer carries no mask");
-    assert.equal(rest.mask.match(/linear-gradient/g).length, 3, "the mask is not the desktop's three layers");
+    assert.equal(rest.mask.match(/linear-gradient/g)!.length, 3, "the mask is not the desktop's three layers");
     assert.match(rest.composite, /intersect/);
     assert.ok(Math.abs(parseFloat(rest.runout) - (parseFloat(rest.band) + 22 * REST)) <= 0.51, `the scroll's run-out is not the band plus the ramp (${rest.runout})`);
     assert.equal(rest.padding, "0px", "the run-out is still the scroller's padding and not content");
@@ -575,11 +575,11 @@ test("the answer dissolves under the title as it scrolls and into the sent box a
 
     // one pixel of scroll buys one pixel of ramp, and the ramp stops at its depth
     const scrolled = await page.evaluate(async () => {
-      const view = document.querySelector("article.box.sel .replyview");
+      const view = document.querySelector("article.box.sel .replyview")!;
       const read = () => getComputedStyle(view).getPropertyValue("--upband").trim();
       // the band is written by the scroll event, which comes on the next frame, so
       // the read waits for that event and not for a fixed time
-      const step = async to => {
+      const step: (to: number) => Promise<string> = async to => {
         const landed = new Promise(r => { view.addEventListener("scroll", r, { once: true }); setTimeout(r, 2000); });
         view.scrollTop = to;
         await landed;
@@ -598,7 +598,7 @@ test("the answer dissolves under the title as it scrolls and into the sent box a
 
 test("the sent line lands on the tap, the panel comes up with it cut, and the poll reconciles", async () => {
   // the seeded card is put out of the doing view so nothing else is waiting on
-  // him and the send stays on the card it was sent from, which is the card this
+  // the reader and the send stays on the card it was sent from, which is the card this
   // test watches. the move to the next card has its own test below
   await api("/park?box=0&v=1");
   const id = await create("The send answers at once");
@@ -611,23 +611,23 @@ test("the sent line lands on the tap, the panel comes up with it cut, and the po
     // the click and the reading of the card happen in one turn of the event
     // loop, so nothing the server says can have arrived in between
     const atOnce = await page.evaluate(() => {
-      document.querySelector("article.box.sel .sendbtn").click();
-      const box = document.querySelector("article.box.sel");
-      const panel = box.querySelector(".sentwrap .answered");
+      document.querySelector<HTMLElement>("article.box.sel .sendbtn")!.click();
+      const box = document.querySelector("article.box.sel")!;
+      const panel = box.querySelector(".sentwrap .answered")!;
       return {
-        rows: [...box.querySelectorAll(".sentwrap .answmsg")].map(r => r.dataset.text),
+        rows: [...box.querySelectorAll<HTMLElement>(".sentwrap .answmsg")].map(r => r.dataset.text),
         arriving: panel.classList.contains("arrive"),
         open: panel.classList.contains("open"),
         animation: getComputedStyle(panel).animationName,
-        field: box.querySelector("textarea").value,
-        square: box.querySelector(".sendbtn").classList.contains("show"),
+        field: box.querySelector("textarea")!.value,
+        square: box.querySelector(".sendbtn")!.classList.contains("show"),
       };
     });
     assert.deepEqual(atOnce.rows, ["Landed before the server answered"], "the line waited on the server");
     assert.equal(atOnce.arriving, true, "the panel did not come in on the shared arrival");
     assert.equal(atOnce.animation, "answarrive", "the arrival is not the shared rise and fade");
     assert.equal(atOnce.open, false, "the send landed the panel open");
-    assert.equal(atOnce.field, "", "the words were left in the row he types on");
+    assert.equal(atOnce.field, "", "the words were left in the row the reader types on");
     // the arrow stays up for a quick second press, which is how a send moves on
     // (393061c), and goes back down once that window has passed
     assert.equal(atOnce.square, true, "the send square went down at once instead of waiting for a second press");
@@ -640,13 +640,13 @@ test("the sent line lands on the tap, the panel comes up with it cut, and the po
 
     await settle(500);
     const settled = await page.evaluate(() => {
-      const panel = document.querySelector("article.box.sel .sentwrap .answered");
+      const panel = document.querySelector("article.box.sel .sentwrap .answered")!;
       const cs = getComputedStyle(panel);
       return {
         classes: panel.className,
         opacity: cs.opacity,
         transform: cs.transform,
-        rows: [...document.querySelectorAll("article.box.sel .sentwrap .answmsg")].map(r => r.dataset.text),
+        rows: [...document.querySelectorAll<HTMLElement>("article.box.sel .sentwrap .answmsg")].map(r => r.dataset.text),
         line: document.querySelector("article.box.sel .sentwrap .answmark"),
       };
     });
@@ -655,10 +655,10 @@ test("the sent line lands on the tap, the panel comes up with it cut, and the po
     assert.equal(settled.transform, "none");
     assert.deepEqual(settled.rows, ["Landed before the server answered"], "the poll doubled the sent line");
     assert.equal(settled.line, null, "a confirmed message kept the mark an unconfirmed one wears");
-    await page.waitForFunction(() => !document.querySelector("article.box.sel .sendbtn").classList.contains("show"),
+    await page.waitForFunction(() => !document.querySelector("article.box.sel .sendbtn")!.classList.contains("show"),
       { timeout: 3000 }).catch(() => assert.fail("the send square stayed up with nothing to send, past the second press's window"));
-    const saved = await (await fetch(origin + "/state")).json();
-    assert.deepEqual(saved.boxes.find(b => b.id === id).pendingTexts, ["Landed before the server answered"]);
+    const saved: BoardState = await (await fetch(origin + "/state")).json();
+    assert.deepEqual(saved.boxes.find(b => b.id === id)!.pendingTexts, ["Landed before the server answered"]);
     await shot(page, "send-settled");
     assert.equal(await page.evaluate(() => selectedId), id, "the send left the card it was sent from");
     assert.deepEqual(problems, []);
@@ -671,16 +671,16 @@ test("the sent line lands on the tap, the panel comes up with it cut, and the po
 test("a second press of the send arrow moves on to the card that has waited longest, on the desktop's wait", async () => {
   const board = await readFile(path.join(ROOT, "index.html"), "utf8");
   const phone = await readFile(path.join(ROOT, "m.html"), "utf8");
-  const wait = source => source.match(/const AUTONEXT_MS = (\d+)/)[1];
+  const wait: (source: string) => string = source => source.match(/const AUTONEXT_MS = (\d+)/)![1];
   assert.equal(wait(phone), wait(board), "the phone waits a different time than the board before moving on");
 
-  // the seeded card also waits on him and was made before either of these, so it
+  // the seeded card also waits on the reader and was made before either of these, so it
   // is put out of the doing view and the two under test are the only ones left
   await api("/park?box=0&v=1");
   const waiting = await create("The card that waits");
-  await api(`/reply?box=${waiting}`, "Waiting on him");
-  const from = await create("The card he sends from");
-  await api(`/reply?box=${from}`, "Also waiting on him");
+  await api(`/reply?box=${waiting}`, "Waiting on the reader");
+  const from = await create("The card the reader sends from");
+  await api(`/reply?box=${from}`, "Also waiting on the reader");
 
   const { page, problems } = await openPhone(`/m?box=${from}`);
   try {
@@ -688,14 +688,14 @@ test("a second press of the send arrow moves on to the card that has waited long
     await page.type("article.box.sel textarea", "Off you go");
     // the first press of the arrow sends and stays on the card (393061c); a second
     // press inside the quick window is the one that moves on
-    await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sendbtn")!.click());
     const stayed = await page.evaluate(() => ({
       selected: selectedId,
-      up: document.querySelector("article.box.sel .sendbtn").classList.contains("show"),
+      up: document.querySelector("article.box.sel .sendbtn")!.classList.contains("show"),
     }));
     assert.equal(stayed.selected, from, "the first press of the send arrow moved on");
     assert.equal(stayed.up, true, "the send arrow did not stay up for a second press");
-    await page.evaluate(() => document.querySelector("article.box.sel .sendbtn").click());
+    await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .sendbtn")!.click());
     await page.waitForFunction(id => selectedId === id, { timeout: 3000 }, waiting);
     const landed = await page.evaluate(() => ({
       selected: selectedId,
@@ -854,7 +854,7 @@ test("a pull past the middle opens the card list, both parts follow the finger, 
     assert.equal(shy.v, 0);
     assert.equal(shy.boxVisibility, "hidden");
 
-    let midway = null;
+    let midway: any = null;
     await pull(page, "left", 0.6, async () => {
       midway = await readList(page);
       // asked of the browser directly: the page's own screenshot, taken with a
@@ -885,7 +885,7 @@ test("a pull past the middle opens the card list, both parts follow the finger, 
 
     // the reverse swipe, over the card, short of the middle: it stays out
     const run = await page.evaluate(() => menuTravel(tickets));
-    const swipe = async (fraction, hold) => {
+    const swipe = async (fraction: number, hold?: () => Promise<void>) => {
       const from = 330, travel = -Math.round(run * fraction);
       await page.touchscreen.touchStart(from, 600);
       for (let step = 1; step <= 8; step++) await page.touchscreen.touchMove(from + Math.round(travel * step / 8), 600);
@@ -898,7 +898,7 @@ test("a pull past the middle opens the card list, both parts follow the finger, 
     assert.equal(stayed.open, true, "a reverse swipe short of the middle shut the list");
     assert.ok(Math.abs(stayed.down - stayed.drop) < 0.5);
 
-    let undoing = null;
+    let undoing: any = null;
     await swipe(0.6, async () => { undoing = await readList(page); });
     assert.ok(Math.abs(undoing.cardAt - 0.4) < 0.03, `the card is not where 60% of the swipe back puts it (${undoing.cardAt})`);
     assert.ok(Math.abs(undoing.boxAt - 0.4) < 0.03, `the box is not where 60% of the swipe back puts it (${undoing.boxAt})`);
@@ -924,13 +924,13 @@ test("the box scrolls on its own, a tap on a ticket switches the card and leaves
     // the groups sit side by side on one sheet and each group scrolls on its own,
     // so the pane of the open view is the list that scrolls
     const before = await page.evaluate(() => {
-      const list = document.querySelector('#tiklist .tikpane[data-view="todo"]');
+      const list = document.querySelector('#tiklist .tikpane[data-view="todo"]')!;
       return { top: list.scrollTop, room: list.scrollHeight - list.clientHeight };
     });
     assert.ok(before.room > 200, `the ticket box under test does not overflow enough to scroll (${before.room})`);
 
     const lane = await page.evaluate(() => {
-      const r = document.querySelector('#tiklist .tikpane[data-view="todo"]').getBoundingClientRect();
+      const r = document.querySelector('#tiklist .tikpane[data-view="todo"]')!.getBoundingClientRect();
       return { x: r.left + r.width / 2, top: r.top, bottom: r.bottom };
     });
     assert.ok(lane.bottom - lane.top > 150, `the box's list is too short to scroll in (${lane.bottom - lane.top})`);
@@ -939,34 +939,34 @@ test("the box scrolls on its own, a tap on a ticket switches the card and leaves
     await page.touchscreen.touchEnd();
     await settle(300);
     const scrolled = await readList(page);
-    const scrollTop = await page.evaluate(() => document.querySelector('#tiklist .tikpane[data-view="todo"]').scrollTop);
+    const scrollTop = await page.evaluate(() => document.querySelector('#tiklist .tikpane[data-view="todo"]')!.scrollTop);
     assert.ok(scrollTop > 100, `the box's list did not scroll (${scrollTop})`);
     assert.equal(scrolled.open, true, "a vertical scroll shut the card list");
     assert.ok(Math.abs(scrolled.down - scrolled.drop) < 0.5, "a vertical scroll moved the card");
 
     // a control in the box is worked by a real touch
-    await page.touchscreen.tap(...await page.evaluate(() => {
-      const r = document.getElementById("tv-deferred").getBoundingClientRect();
+    await page.touchscreen.tap(...await page.evaluate((): [number, number] => {
+      const r = document.getElementById("tv-deferred")!.getBoundingClientRect();
       return [r.left + r.width / 2, r.top + r.height / 2];
     }));
     await settle(300);
     const switched = await page.evaluate(() => ({
-      view: document.getElementById("tv-deferred").classList.contains("on"),
+      view: document.getElementById("tv-deferred")!.classList.contains("on"),
       open: tickets.classList.contains("open"),
     }));
     assert.equal(switched.view, true, "a touch on a name in the box did nothing");
     assert.equal(switched.open, true, "a touch on the box's own name shut the list");
-    await page.evaluate(() => document.getElementById("tv-todo").click());
+    await page.evaluate(() => document.getElementById("tv-todo")!.click());
     await settle(400);
 
     // a tap on a ticket in view switches the card and the list stays out
     const target = await page.evaluate(() => {
-      const view = document.querySelector('#tiklist .tikpane[data-view="todo"]');
+      const view = document.querySelector('#tiklist .tikpane[data-view="todo"]')!;
       const pane = view.getBoundingClientRect();
-      const row = [...view.querySelectorAll(".trow")].find(t => {
+      const row = [...view.querySelectorAll<HTMLElement>(".trow")].find(t => {
         const r = t.getBoundingClientRect();
         return r.top >= pane.top + 4 && r.bottom <= pane.bottom - 4 && !t.classList.contains("on");
-      });
+      })!;
       const r = row.getBoundingClientRect();
       return { id: row.dataset.id, x: r.left + 40, y: r.top + r.height / 2, was: selectedId };
     });
@@ -980,7 +980,7 @@ test("the box scrolls on its own, a tap on a ticket switches the card and leaves
     assert.equal(picked.open, true, "the list shut when a ticket was tapped");
     assert.ok(Math.abs(picked.down - picked.drop) < 0.5, "the card came back up when a ticket was tapped");
     assert.equal(picked.boxVisibility, "visible");
-    assert.equal(await page.evaluate(() => document.querySelector("#tiklist .trow.on")?.dataset.id), target.id,
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>("#tiklist .trow.on")?.dataset.id), target.id,
       "the row that was tapped is not the one marked");
     await shot(page, "list-ticket-switched");
 
@@ -1008,23 +1008,23 @@ test("the ticket circle opens the list and shuts it again, and the row stands on
   try {
     await page.waitForSelector("article.box.sel", { timeout: 5000 });
     // the depth at which a fade's mask comes to the whole of the paper, in pixels
-    const whole = mask => Number((mask.match(/rgb\(0, 0, 0\) ([\d.]+)px|rgba\(0, 0, 0, 1\) ([\d.]+)px/) || []).slice(1).find(Boolean));
+    const whole: (mask: string) => number = mask => Number((mask.match(/rgb\(0, 0, 0\) ([\d.]+)px|rgba\(0, 0, 0, 1\) ([\d.]+)px/) || []).slice(1).find(Boolean));
     const bed = () => page.evaluate(() => {
-      const el = document.getElementById("dockbed");
+      const el = document.getElementById("dockbed")!;
       const own = getComputedStyle(el), before = getComputedStyle(el, "::before"), after = getComputedStyle(el, "::after");
-      const sheet = getComputedStyle(el.firstElementChild);
+      const sheet = getComputedStyle(el.firstElementChild!);
       const buttons = document.querySelectorAll("#dock .dockbtn");
       return {
-        z: own.zIndex, dockZ: getComputedStyle(document.getElementById("dock")).zIndex,
-        paneZ: getComputedStyle(document.getElementById("pane")).zIndex,
-        touch: own.pointerEvents, parent: el.parentElement.id,
+        z: own.zIndex, dockZ: getComputedStyle(document.getElementById("dock")!).zIndex,
+        paneZ: getComputedStyle(document.getElementById("pane")!).zIndex,
+        touch: own.pointerEvents, parent: el.parentElement!.id,
         mask: before.webkitMaskImage || before.maskImage,
         sheetMask: sheet.webkitMaskImage || sheet.maskImage, sheetOpacity: Number(sheet.opacity),
         sheetMoves: sheet.transitionProperty,
         shadow: after.content, shadowFill: after.backgroundImage,
-        bedTop: el.getBoundingClientRect().top, sheetTop: el.firstElementChild.getBoundingClientRect().top,
+        bedTop: el.getBoundingClientRect().top, sheetTop: el.firstElementChild!.getBoundingClientRect().top,
         buttonsTop: Math.min(...[...buttons].map(b => b.getBoundingClientRect().top)),
-        cardFoot: document.getElementById("pane").getBoundingClientRect().bottom,
+        cardFoot: document.getElementById("pane")!.getBoundingClientRect().bottom,
         buttons: buttons.length,
       };
     });
@@ -1055,8 +1055,8 @@ test("the ticket circle opens the list and shuts it again, and the row stands on
     assert.equal(rest.sheetOpacity, 1);
     assert.match(rest.sheetMoves, /^transform$/, "the second sheet moves on more than its transform");
 
-    const circle = await page.evaluate(() => {
-      const r = document.getElementById("tikbtn").getBoundingClientRect();
+    const circle = await page.evaluate((): [number, number] => {
+      const r = document.getElementById("tikbtn")!.getBoundingClientRect();
       return [r.left + r.width / 2, r.top + r.height / 2];
     });
     // the band stands up while the card is still on its way down
@@ -1099,7 +1099,7 @@ test("the ticket circle opens the list and shuts it again, and the row stands on
   }
 });
 
-test("the project list stays where he scrolled it, across a poll and a rebuild, and a row in view switches lane", async () => {
+test("the project list stays where the reader scrolled it, across a poll and a rebuild, and a row in view switches lane", async () => {
   // enough lanes to run the list past the room over the row of buttons. the
   // folder each lane is given is only a name to the page, and nothing is
   // written in it
@@ -1114,17 +1114,17 @@ test("the project list stays where he scrolled it, across a poll and a rebuild, 
     await page.evaluate(() => openProjects());
     await settle(300);
     const room = await page.evaluate(() => {
-      const list = document.getElementById("projmenu");
+      const list = document.getElementById("projmenu")!;
       return list.scrollHeight - list.clientHeight;
     });
     assert.ok(room > 60, `the list under test does not overflow (${room})`);
     const place = Math.floor(room / 2);
 
-    await page.evaluate(at => { document.getElementById("projmenu").scrollTop = at; }, place);
+    await page.evaluate(at => { document.getElementById("projmenu")!.scrollTop = at; }, place);
     await page.evaluate(() => poll());
     await settle(1600);   // a hand-run poll and the clock's own one behind it
     const afterPoll = await page.evaluate(() => ({
-      at: document.getElementById("projmenu").scrollTop,
+      at: document.getElementById("projmenu")!.scrollTop,
       open: document.body.classList.contains("projopen"),
       polls: !!lastState,
     }));
@@ -1134,24 +1134,24 @@ test("the project list stays where he scrolled it, across a poll and a rebuild, 
     await shot(page, "projlist-scrolled");
 
     // the list keeps its place when the lanes themselves are drawn again
-    await page.evaluate(() => { document.getElementById("projlist").dataset.sig = ""; renderTabs(lastState); });
-    assert.equal(await page.evaluate(() => document.getElementById("projmenu").scrollTop), place,
-      "a rebuild of the list lost the place he scrolled to");
+    await page.evaluate(() => { document.getElementById("projlist")!.dataset.sig = ""; renderTabs(lastState); });
+    assert.equal(await page.evaluate(() => document.getElementById("projmenu")!.scrollTop), place,
+      "a rebuild of the list lost the place the reader scrolled to");
 
     // a tap on a row standing in view switches lane and shuts the list
     const tapped = await page.evaluate(() => {
-      const list = document.getElementById("projmenu").getBoundingClientRect();
-      const row = [...document.querySelectorAll("#projlist .projrow")].find(t => {
+      const list = document.getElementById("projmenu")!.getBoundingClientRect();
+      const row = [...document.querySelectorAll<HTMLElement>("#projlist .projrow")].find(t => {
         const r = t.getBoundingClientRect();
         return r.top >= list.top + 2 && r.bottom <= list.bottom - 2 && !t.classList.contains("on");
-      });
+      })!;
       row.click();
       return row.dataset.owner;
     });
     await settle(300);
     const afterTap = await page.evaluate(() => ({
       owner: activeOwner,
-      on: document.querySelector("#projlist .projrow.on").dataset.owner,
+      on: document.querySelector<HTMLElement>("#projlist .projrow.on")!.dataset.owner,
       open: document.body.classList.contains("projopen"),
     }));
     assert.equal(afterTap.owner, tapped, "the tap did not change lane");
@@ -1180,22 +1180,22 @@ test("the settings come in from the right, holding the header, the list of secti
     assertPageDrewBack(shut, 0, "with settings closed");
 
     const made = await page.evaluate(() => {
-      const head = document.querySelector("#setpage .sp-head");
+      const head = document.querySelector("#setpage .sp-head")!;
       const gear = document.querySelector("#setpage .sp-item .sp-next svg");
-      const button = document.getElementById("notify");
+      const button = document.getElementById<HTMLInputElement>("notify")!;
       const ink = getComputedStyle(document.documentElement);
       const own = getComputedStyle(button);
       return {
-        header: head.querySelector(".sp-title").textContent.trim(),
+        header: head.querySelector(".sp-title")!.textContent.trim(),
         items: [...document.querySelectorAll("#setpage .sp-item")].map(one => one.textContent.trim()),
         gear: !!gear,
         gearStroke: gear && gear.getAttribute("stroke"),
         gearFill: gear && gear.getAttribute("fill"),
         gearWeight: gear && gear.getAttribute("stroke-width"),
-        label: document.querySelector('label[for="notify"] span').textContent,
+        label: document.querySelector('label[for="notify"] span')!.textContent,
         role: button.getAttribute("role"),
         type: button.type,
-        indent: getComputedStyle(document.querySelector("#setpage .sp-item")).paddingLeft,
+        indent: getComputedStyle(document.querySelector("#setpage .sp-item")!).paddingLeft,
         headPad: getComputedStyle(head).paddingLeft,
         fill: own.backgroundColor,
         border: own.borderStyle,
@@ -1256,14 +1256,14 @@ test("the settings come in from the right, holding the header, the list of secti
     // what is proved here is the ask, the answer being shown and the switch
     // going back off
     const asked = await page.evaluate(async () => {
-      const said = [];
+      const said: string[] = [];
       const real = Notification.requestPermission;
       Notification.requestPermission = async () => { said.push("asked"); return "denied"; };
-      document.getElementById("notify").click();
+      document.getElementById("notify")!.click();
       await new Promise(r => setTimeout(r, 200));
       Notification.requestPermission = real;
-      return { said, note: document.getElementById("notifynote").textContent,
-               on: document.getElementById("notify").checked };
+      return { said, note: document.getElementById("notifynote")!.textContent,
+               on: document.getElementById<HTMLInputElement>("notify")!.checked };
     });
     assert.deepEqual(asked.said, ["asked"], "the control did not ask for notifications");
     assert.match(asked.note, /permission is off in the phone's settings/, "the control did not show what it was told");
@@ -1299,7 +1299,7 @@ test("a pull from the right edge brings no settings in, and their circle does", 
   try {
     await page.waitForSelector("article.box.sel", { timeout: 5000 });
     await shot(page, "settings-closed");
-    let midway = null;
+    let midway: any = null;
     await pull(page, "right", 0.6, async () => {
       midway = await readMenu(page, "#settings");
       await shot(page, "settings-no-pull");
@@ -1310,7 +1310,7 @@ test("a pull from the right edge brings no settings in, and their circle does", 
     const pulled = await readMenu(page, "#settings");
     assert.equal(pulled.open, false, "a pull past the middle brought the settings in");
     assert.equal(await page.evaluate(() => menuOut()), null, "a pull from the right edge brought a drawer");
-    await page.evaluate(() => document.getElementById("setbtn").click());
+    await page.evaluate(() => document.getElementById("setbtn")!.click());
     await settle(750);
     const out = await readMenu(page, "#settings");
     assert.equal(out.open, true, "the circle did not bring the settings in");

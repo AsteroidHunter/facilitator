@@ -2,15 +2,15 @@
 //  1. The plus in the bottom bar focuses a field inside its own tap, so the phone
 //     raises the keyboard, and the card's name takes the focus when it exists.
 //  2. The reply box's attachment plus is off while the card's name is edited.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const read = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const read: (name: string) => string = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8");
 const PHONE = read("m.html");
 
-function between(start, end, from = 0) {
+function between(start: string, end: string, from = 0) {
   const at = PHONE.indexOf(start, from);
   assert.ok(at >= 0, `missing ${start}`);
   const to = PHONE.indexOf(end, at + start.length);
@@ -22,22 +22,22 @@ function between(start, end, from = 0) {
 
 function catcher() {
   const body = { name: "body" };
-  const calls = { focus: [], insert: [] };
+  const calls: { focus: unknown[]; insert: [string, string][] } = { focus: [], insert: [] };
   const input = {
     value: "",
-    focus(opts) { calls.focus.push(opts); document.activeElement = input; },
+    focus(opts: FocusOptions) { calls.focus.push(opts); document.activeElement = input; },
     blur() { if (document.activeElement === input) document.activeElement = body; },
   };
-  const document = {
+  const document: PhoneNewCardTitleCatcherDocument = {
     activeElement: body,
     getElementById: id => (id === "titlecatch" ? input : null),
     execCommand: (name, _ui, text) => { calls.insert.push([name, text]); return true; },
   };
-  const context = { document };
+  const context: { document: PhoneNewCardTitleCatcherDocument; api?: PhoneNewCardTitleCatcherApi } = { document };
   vm.runInNewContext(
     between("const titleCatch =", "// one press, one card") +
     "\nthis.api = { catchTitle, letGoTitleCatch, handOffTitleCatch };", context);
-  return { ...context.api, input, document, body, calls };
+  return { ...context.api!, input, document, body, calls };
 }
 
 test("the tap focuses the catcher field without scrolling", () => {
@@ -122,13 +122,13 @@ test("the catcher is a real, painted, untouchable text field", () => {
 // ---- fix 2: the attachment plus while the name is edited ------------------------
 
 function plus() {
-  const handlers = {}, attrs = {}, calls = { opened: 0, prevented: 0 };
-  let observe = null;
+  const handlers: Record<string, (event?: { preventDefault(): void }) => void> = {}, attrs: Record<string, string> = {}, calls = { opened: 0, prevented: 0 };
+  let observe: (() => void) | null = null;
   const titleEl = { isContentEditable: false };
   const clip = {
-    addEventListener(type, fn) { handlers[type] = fn; },
-    setAttribute(name, value) { attrs[name] = value; },
-    removeAttribute(name) { delete attrs[name]; },
+    addEventListener(type: string, fn: (event?: { preventDefault(): void }) => void) { handlers[type] = fn; },
+    setAttribute(name: string, value: string) { attrs[name] = value; },
+    removeAttribute(name: string) { delete attrs[name]; },
   };
   const context = {
     titleEl, clip, ta: {}, clipfile: {}, b: { id: "x" },
@@ -137,7 +137,7 @@ function plus() {
     ComposeFormat: { focused: () => false },
     wireAttachmentTransfer() {},
     trayAdd() {},
-    MutationObserver: class { constructor(fn) { observe = fn; } observe() {} },
+    MutationObserver: class { constructor(fn: () => void) { observe = fn; } observe() {} },
   };
   vm.runInNewContext(between("let plusHeld = false;", 'clipfile.addEventListener("cancel"'), context);
   const down = () => handlers.pointerdown({ preventDefault: () => { calls.prevented++; } });
@@ -148,7 +148,7 @@ function plus() {
   };
   return {
     attrs, calls, tap, down, click, titleEl, context,
-    edit(on) { titleEl.isContentEditable = on; observe(); },
+    edit(on: boolean) { titleEl.isContentEditable = on; observe!(); },
   };
 }
 

@@ -3,16 +3,16 @@
 // send the board has not settled is never taken down. The page is driven
 // headless at an iPhone size against its own fixture server; the cards are
 // invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -22,15 +22,15 @@ const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, h
 const SEL = "article.box.sel textarea";
 const BOARD = 40;
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
-let cards = [];
+let browser: import("puppeteer-core").Browser;
+let child: PhonePageServerChild;
+let fixtureDir: string;
+let origin: string;
+let cards: string[] = [];
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PhonePagePortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -39,14 +39,14 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   assert.equal(response.status, 200, `${route} returned ${response.status}`);
   return response.json();
 }
 
-const settle = ms => new Promise(resolve => setTimeout(resolve, ms));
-const paragraphs = (label, count) =>
+const settle: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
+const paragraphs = (label: string, count: number) =>
   Array.from({ length: count }, (_, i) => `${label} paragraph ${i + 1}. A sentence long enough to fill a line or two.`).join("\n\n");
 
 before(async () => {
@@ -110,9 +110,9 @@ after(async () => {
   if (fixtureDir) await rm(path.dirname(fixtureDir), { recursive: true, force: true });
 });
 
-async function openPhone(card) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openPhone(card: string) {
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
   await page.setViewport(PHONE);
   await page.evaluateOnNewDocument(() => localStorage.clear());
@@ -123,10 +123,10 @@ async function openPhone(card) {
 
 // a card well clear of the one on show in both orders, so that going there takes
 // the first card, and its neighbours, out of the keep
-function farFrom(page) {
+function farFrom(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const pools = [navigationPool(lastState), viewPool(lastState)];
-    const apart = (pool, id) => {
+    const apart = (pool: { id: string }[], id: string) => {
       const a = pool.findIndex(b => b.id === selectedId);
       const c = pool.findIndex(b => b.id === id);
       if (a < 0 || c < 0) return Infinity;
@@ -175,7 +175,7 @@ test("a draft and the scroll of the reply are back when a card is shown again af
     assert.equal(words, "A half sentence that has to be kept");
     await page.evaluate(id => { els[id].replyview.scrollTop = 600; }, shown);
     await page.waitForFunction(id => els[id].replyTop >= 590, { timeout: 3000 }, shown);
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
 
     const far = await farFrom(page);
     assert.ok(far, "no card is far from the one on show");
@@ -210,7 +210,7 @@ test("a card with a send the board has not settled stays built however far the r
     await page.waitForFunction(() => Object.keys(els).length > 1, { timeout: 5000 });
     await page.focus(SEL);
     await page.keyboard.type("A message the board will not take yet");
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     const neighbour = await page.evaluate(() => cardStepTarget(1).id);
     await page.evaluate(id => doSend(id, { advance: false }), sender);
     await page.waitForFunction(id => ops.some(op => op.box === id), { timeout: 3000 }, sender);

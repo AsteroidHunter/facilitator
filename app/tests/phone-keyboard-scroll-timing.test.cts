@@ -1,23 +1,23 @@
 // Real scroll engine, phone hooks and recorder on a simulated clock. No browser
 // or network. Optional old-source paths prove these checks catch the missing trace.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { test } = require("node:test");
-const { fixture } = require("./phone-history-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { test }: typeof import("node:test") = require("node:test");
+const { fixture }: import("./phone-history-fixture.cts").Api = require("./phone-history-fixture.cts");
 const root = path.join(__dirname, "..");
 const html = readFileSync(process.env.PHONE_TIMING_SOURCE || path.join(root, "m.html"), "utf8");
 const logic = readFileSync(process.env.SCROLL_LOGIC_SOURCE || path.join(root, "card-logic.js"), "utf8");
-const between = (text, first, last) => {
+const between = (text: string, first: string, last: string) => {
   const start = text.indexOf(first), end = text.indexOf(last, start);
   assert.ok(start >= 0 && end > start, `missing ${first}`);
   return text.slice(start, end);
 };
-const latest = f => f.calls.at(-1).reports[0];
+const latest: (f: PhoneHistoryFixture) => PhoneKeyboardScrollTimingReport = f => f.calls.at(-1).reports[0];
 function phone({ enabled = true, surface = "reply", longtasks = false, writeDelay = 0 } = {}) {
-  const observers = [];
-  const f = fixture("phone", { setup(c) {
+  const observers: PhoneKeyboardScrollTimingObserver[] = [];
+  const f = fixture("phone", { setup(c: PhoneKeyboardScrollTimingContext) {
     c.document.body.classList.toggle = () => {};
     c.document.visibilityState = "visible";
     c.localStorage = { getItem: () => enabled ? "on" : null };
@@ -28,9 +28,12 @@ function phone({ enabled = true, surface = "reply", longtasks = false, writeDela
     c.requestAnimationFrame = fn => { const id = ++frameId; queue(time => { if (!cancelled.has(id)) fn(time); }); return id; };
     c.cancelAnimationFrame = id => { cancelled.add(id); };
     if (longtasks) c.PerformanceObserver = class {
+      declare fn: PhoneKeyboardScrollTimingObserver["fn"];
+      declare disconnected: boolean;
+      declare options: object;
       static supportedEntryTypes = ["longtask"];
-      constructor(fn) { this.fn = fn; this.disconnected = false; observers.push(this); }
-      observe(options) { this.options = options; }
+      constructor(fn: PhoneKeyboardScrollTimingObserver["fn"]) { this.fn = fn; this.disconnected = false; observers.push(this); }
+      observe(options: object) { this.options = options; }
       disconnect() { this.disconnected = true; }
     };
     vm.runInContext(logic, c);
@@ -38,25 +41,25 @@ function phone({ enabled = true, surface = "reply", longtasks = false, writeDela
     vm.runInContext(between(html, "// Developer mode belongs", "function traceFrameOpportunity"), c);
   } });
   let top = 100, reads = 0, time = 0;
-  const writes = [], view = { ownerDocument: f.document, isConnected: true, contains: () => false };
-  for (const [name, get] of Object.entries({ clientHeight: () => 400, scrollHeight: () => 100000, scrollTop: () => top }))
+  const writes: number[] = [], view = { ownerDocument: f.document, isConnected: true, contains: () => false };
+  for (const [name, get] of Object.entries({ clientHeight: (): number => 400, scrollHeight: (): number => 100000, scrollTop: (): number => top }))
     Object.defineProperty(view, name, { get() { reads++; return get(); },
-      ...(name === "scrollTop" ? { set(value) { top = value; writes.push(value); time += writeDelay; f.now(time); } } : {}) });
+      ...(name === "scrollTop" ? { set(value: number) { top = value; writes.push(value); time += writeDelay; f.now(time); } } : {}) });
   f.context.currentCard = { id: "m12", owner: "test", el: { replyview: view } };
   f.history.capability(6);
-  const exec = code => vm.runInContext(code, f.context);
+  const exec: (code: string) => any = code => vm.runInContext(code, f.context);
   return { ...f, exec, writes, observers, reads: () => reads, top: () => top,
-    at(value) { time = value; f.now(value); },
-    advance(ms = 16, offered) { time += ms; f.now(time); f.frame(offered ?? time); },
+    at(value: number) { time = value; f.now(value); },
+    advance(ms = 16, offered?: number) { time += ms; f.now(time); f.frame(offered ?? time); },
     start() { f.context.responseScrollKey({ target: f.document.body, repeat: false, preventDefault() {} },
       surface === "list" ? f.context.phoneDrawerScrollCard : () => f.context.currentCard); },
     stop() { f.context.responseScrollKeyUp({ key: "s", ctrlKey: true }); },
     // letting go eases the motion off, and it has ended once its last frame has run
     ease(frames = 100) { for (let i = 0; i < frames && exec("responseScrolling !== null"); i++) this.advance(16); },
-    mode(value) { exec(`phoneDeveloperMode = ${value}; tracePhone("setEnabled", phoneDeveloperMode);
+    mode(value: boolean) { exec(`phoneDeveloperMode = ${value}; tracePhone("setEnabled", phoneDeveloperMode);
       responseScrollTiming = phoneDeveloperMode ? phoneKeyboardTiming : null;`); },
     // between runs after the mark is made and before the recovery window is over, for an ease to end in
-    async save(between) { const pending = f.history.mark("shortcut"); if (between) between(); time += 20000; f.now(time);
+    async save(between?: () => void) { const pending = f.history.mark("shortcut"); if (between) between(); time += 20000; f.now(time);
       await f.run(); assert.equal((await pending).status, "saved"); return latest(f); },
   };
 }
@@ -89,7 +92,7 @@ for (const surface of ["reply", "list"]) test(`${surface}: a real keyboard hold 
   assert.ok(f.writes.length > 2, "the ease took no steps");
   // the recorder keeps a position to a hundredth of a pixel
   assert.deepEqual(rows.filter(row => row[1] === "step").map(row => row[4]), f.writes.map(v => Math.round(v * 100) / 100));
-  const step = rows.find(row => row[1] === "step");
+  const step = rows.find(row => row[1] === "step")!;
   assert.equal(step[0], -17); assert.equal(step[3], -17); assert.equal(step[5], -17); assert.equal(step[6], -17);
   assert.ok(rows.some(row => row[1] === "frame" && row[3] === -3));
   for (const name of ["board", "json", "list", "reply", "glass"])
@@ -114,7 +117,7 @@ for (const gap of [99, 100, 150]) test(`a ${gap} ms step/frame gap respects the 
   assert.equal(f.calls.length, gap < 100 ? 0 : 1);
   if (gap < 100) return;
   const report = latest(f);
-  assert.equal(report.reason, "slow-ui"); assert.equal(report.events.find(e => e.event === "mark").at, 0);
+  assert.equal(report.reason, "slow-ui"); assert.equal(report.events.find(e => e.event === "mark")!.at, 0);
   assert.ok(report.timing.rows.some(row => row[1] === "step" && row[0] === 0));
   assert.ok(report.timing.rows.some(row => row[1] === "frame" && row[0] === 0), "same-clock recovery row was lost");
   f.at(24000); f.history.noScroll("m12"); f.start(); f.advance(gap); f.stop();
@@ -191,7 +194,7 @@ test("schema fallback omits timing, tells the caller, and spends the same four-a
 test("page hide ends the timing run and uses the existing bounded beacon", async () => {
   const f = phone(); f.at(1000); f.start(); f.advance(100);
   f.hidden(true); f.fire("pagehide"); await f.run();
-  const saved = JSON.parse(await f.beacons[0].body.text());
+  const saved: { reports: PhoneKeyboardScrollTimingReport[] } = JSON.parse(await f.beacons[0].body.text());
   assert.equal(saved.reports[0].v, 6); assert.equal(saved.reports[0].reason, "slow-ui");
   assert.ok(saved.reports[0].timing.rows.some(row => row[1] === "end"));
   assert.ok(Buffer.byteLength(JSON.stringify(saved)) <= 12 * 1024);
@@ -199,10 +202,10 @@ test("page hide ends the timing run and uses the existing bounded beacon", async
 });
 
 test("a saved keyboard trace passes the real route validator and reaches the dated log unchanged", async () => {
-  const { copyFile, mkdtemp, rm, writeFile } = require("node:fs/promises");
-  const { tmpdir } = require("node:os");
-  const { execFile } = require("node:child_process");
-  const { promisify } = require("node:util");
+  const { copyFile, mkdtemp, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+  const { tmpdir }: typeof import("node:os") = require("node:os");
+  const { execFile }: typeof import("node:child_process") = require("node:child_process");
+  const { promisify }: typeof import("node:util") = require("node:util");
   // the copy in app/ of a sandbox of its own, its data/ beside it
   const dir = require("./fixture-auth.cts").appFolder("facilitator-keyboard-timing-");
   try {

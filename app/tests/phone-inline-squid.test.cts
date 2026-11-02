@@ -1,16 +1,16 @@
 // Decode the actual embedded image without a browser or image-library dependency.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const { inflateSync } = require('node:zlib');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const { inflateSync }: typeof import("node:zlib") = require('node:zlib');
+const vm: typeof import("node:vm") = require('node:vm');
 const page = readFileSync(path.join(__dirname, '..', 'm.html'), 'utf8');
 
-function decodePNG(png, expect) {
+function decodePNG(png: Buffer, expect: number[]) {
   assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   const data = [];
-  let width, height;
+  let width!: number, height!: number;
   for (let offset = 8; offset < png.length;) {
     const size = png.readUInt32BE(offset);
     const type = png.toString('ascii', offset + 4, offset + 8);
@@ -46,7 +46,7 @@ function decodePNG(png, expect) {
 }
 
 // the squid's own bounds in the logo source: the first pixels that are more than faint noise
-function inkBounds(pixels, width, height) {
+function inkBounds(pixels: Buffer, width: number, height: number) {
   let x0 = width, y0 = height, x1 = -1, y1 = -1;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     if (pixels[(y * width + x) * 4 + 3] > 2) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
@@ -98,14 +98,14 @@ test('the settings squid keeps its size, accessible button and click action', ()
   assert.match(page, /<button id="setbtn" class="dockbtn round qn-glass" type="button" title="Settings" aria-label="Settings"><span class="squidmark" aria-hidden="true">/);
   assert.match(page, /#dock \.squidmark\{[^}]*height:calc\(30 \* var\(--u\)\); aspect-ratio:123 \/ 120/);
   assert.match(page, /#dock \.squidmark img\{display:block; width:100%; height:100%\}/);
-  let click, opened;
+  let click!: () => void, opened;
   const settings = {};
   const handler = page.split('\n').find(line => line.startsWith('document.getElementById("setbtn").addEventListener("click"'));
   assert.ok(handler);
   vm.runInNewContext(handler, {
-    document: { getElementById(id) { assert.equal(id, 'setbtn'); return {
-      addEventListener(type, fn) { assert.equal(type, 'click'); click = fn; }
-    }; } }, settings, showMenu(menu) { opened = menu; }
+    document: { getElementById(id: string) { assert.equal(id, 'setbtn'); return {
+      addEventListener(type: string, fn: () => void) { assert.equal(type, 'click'); click = fn; }
+    }; } }, settings, showMenu(menu: unknown) { opened = menu; }
   });
   click();
   assert.equal(opened, settings);

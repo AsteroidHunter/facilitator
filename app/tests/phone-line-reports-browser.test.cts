@@ -11,20 +11,20 @@
 // newWindow: false}, drawn as on screen by focus emulation; it is never brought
 // forward, no window is made, and only the tab made here is closed, never the
 // window's last one. Port 8877 is never touched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const ENDPOINT = (process.env.FACILITATOR_CDP_ENDPOINT || "").replace(/\/$/, "");
 const skip = ENDPOINT ? false : "set FACILITATOR_CDP_ENDPOINT to a running Chrome's debugging address";
-const settle = ms => new Promise(r => setTimeout(r, ms));
+const settle: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms));
 const PERIOD = ["LINE_REPORT_MS = 300000", "LINE_REPORT_MS = 8000"];
 
-let ws, id = 0, made = null, board;
+let ws: WebSocket, id = 0, made: string | null = null, board: BoardFixture;
 const waiting = new Map();
-function send(method, params = {}, sessionId) {
+function send(method: string, params = {}, sessionId?: string): Promise<any> {
   const n = ++id;
   ws.send(JSON.stringify({ id: n, method, params, ...(sessionId ? { sessionId } : {}) }));
   return new Promise((resolve, reject) => waiting.set(n, { resolve, reject }));
@@ -52,7 +52,7 @@ before(async () => {
 after(async () => {
   if (made) {
     // only the tab made here, and never the window's last tab
-    const { targetInfos } = await send("Target.getTargets");
+    const { targetInfos }: import("devtools-protocol").Protocol.Target.GetTargetsResponse = await send("Target.getTargets");
     if (targetInfos.some(t => t.type === "page" && t.targetId !== made))
       await send("Target.closeTarget", { targetId: made }).catch(() => {});
   }
@@ -62,7 +62,7 @@ after(async () => {
 
 // every line of the copy's dated client log, and its line reports
 function clientLines() {
-  const out = [];
+  const out: any[] = [];
   let names = [];
   try { names = fs.readdirSync(board.logs).filter(n => n.startsWith("client-")).sort(); } catch { return out; }
   for (const name of names)
@@ -71,7 +71,7 @@ function clientLines() {
   return out;
 }
 const lineReports = () => clientLines().filter(r => r.kind === "linereport");
-async function until(fn, what, ms = 20000) {
+async function until(fn: () => Promise<any>, what: string, ms = 20000) {
   const end = Date.now() + ms;
   for (;;) {
     const value = await fn().catch(() => null);
@@ -85,8 +85,8 @@ test("a phone page in developer mode writes its line reports into the board's cl
   const { targetId } = await send("Target.createTarget", { url: "about:blank", background: true, newWindow: false });
   made = targetId;
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-  const s = (method, params) => send(method, params, sessionId);
-  const evaluate = async expression => {
+  const s = (method: string, params?: object) => send(method, params, sessionId);
+  const evaluate: (expression: string) => Promise<any> = async expression => {
     const r = await s("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
@@ -106,7 +106,7 @@ test("a phone page in developer mode writes its line reports into the board's cl
   // then put away: Chrome hides a background tab that is no longer drawn as on screen
   await s("Emulation.setFocusEmulationEnabled", { enabled: false });
   await until(() => evaluate("document.hidden"), "the page put away");
-  const all = await until(async () => { const r = lineReports(); return r.some(x => x.reason === "hidden") && r; },
+  const all: any[] = await until(async () => { const r = lineReports(); return r.some(x => x.reason === "hidden") && r; },
     "the report sent when the page was put away");
 
   console.log("line reports in the fixture's client log:\n" + all.map(r => JSON.stringify(r)).join("\n"));

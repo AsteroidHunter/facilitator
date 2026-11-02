@@ -10,27 +10,27 @@
 // history goes through the server's own schema 7 validator into the dated log.
 // Everything runs in node:vm on a fake clock with a fake EventSource; no
 // browser, and port 8877 is never touched.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const path = require("node:path");
-const { readFileSync } = require("node:fs");
-const { copyFile, rm, writeFile } = require("node:fs/promises");
-const { execFile } = require("node:child_process");
-const { promisify } = require("node:util");
-const { fixture } = require("./phone-history-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const path: typeof import("node:path") = require("node:path");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { copyFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { fixture }: import("./phone-history-fixture.cts").Api = require("./phone-history-fixture.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const HTML = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function between(text, first, last) {
+function between(text: string, first: string, last: string) {
   const start = text.indexOf(first), end = text.indexOf(last, start + first.length);
   assert.ok(start >= 0 && end > start, `m.html has no ${first}`);
   return text.slice(start, end);
 }
 // the text of one top-level function, from its first line to the brace that closes it
-function functionText(head) {
+function functionText(head: string) {
   const start = HTML.indexOf(head);
   assert.notEqual(start, -1, `m.html has no ${head}`);
   return HTML.slice(start, HTML.indexOf("\n}\n", start) + 3);
@@ -44,9 +44,9 @@ function fakeClock() {
   const timers = new Map();
   return {
     get now() { return now; },
-    setTimeout(fn, ms = 0) { const id = ++seq; timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn, seq: id }); return id; },
-    clearTimeout(id) { timers.delete(id); },
-    async advance(ms) {
+    setTimeout(fn: () => void, ms = 0) { const id = ++seq; timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn, seq: id }); return id; },
+    clearTimeout(id: number) { timers.delete(id); },
+    async advance(ms: number) {
       const until = now + ms;
       for (;;) {
         await flush();
@@ -69,13 +69,19 @@ function fakeClock() {
 // The browser's EventSource as far as the probe sees it. open() and say()
 // are the board answering; fail() is the line breaking, closed meaning the
 // browser gave up on it (a 401 or a 503) rather than trying again by itself
-function eventSources(list) {
+function eventSources(list: PhoneLineProbeSource[]) {
   return class EventSource {
+    declare url: string;
+    declare readyState: number;
+    declare closed: boolean;
+    declare onopen?: (event: object) => void;
+    declare onmessage?: (event: { data: string }) => void;
+    declare onerror?: (event: object) => void;
     static CONNECTING = 0; static OPEN = 1; static CLOSED = 2;
-    constructor(url) { this.url = url; this.readyState = 0; this.closed = false; list.push(this); }
+    constructor(url: string) { this.url = url; this.readyState = 0; this.closed = false; list.push(this); }
     close() { this.closed = true; this.readyState = 2; }
     open() { this.readyState = 1; this.onopen?.({}); }
-    say(line) { this.onmessage?.({ data: JSON.stringify(line) }); }
+    say(line: { rev: number; quiet: string }) { this.onmessage?.({ data: JSON.stringify(line) }); }
     fail(closed = false) { this.readyState = closed ? 2 : 0; this.onerror?.({}); }
   };
 }
@@ -84,9 +90,9 @@ function eventSources(list) {
 // the browser has an EventSource, and what the history is told (tracePhone)
 function world({ developer = true, mac = false, events = true, extra = "", before = "" } = {}) {
   const clock = fakeClock();
-  const sources = [], notes = [];
-  const listeners = { document: {}, window: {} };
-  const on = store => (name, fn) => (store[name] ||= []).push(fn);
+  const sources: PhoneLineProbeSource[] = [], notes: any[] = [];
+  const listeners: { document: PhoneLineProbeListeners; window: PhoneLineProbeListeners } = { document: {}, window: {} };
+  const on: (store: PhoneLineProbeListeners) => (name: string, fn: (event: any) => void) => number = store => (name, fn) => (store[name] ||= []).push(fn);
   const document = { hidden: false, addEventListener: on(listeners.document),
     body: { classList: { contains: () => false } } };
   const context = vm.createContext({
@@ -94,7 +100,7 @@ function world({ developer = true, mac = false, events = true, extra = "", befor
     setTimeout: (fn, ms) => clock.setTimeout(fn, ms), clearTimeout: id => clock.clearTimeout(id),
     performance: { now: () => clock.now }, Date: { now: () => 1800000000000 + clock.now },
     __notes: notes, __time: () => clock.now,
-  });
+  } satisfies PhoneLineProbeSandbox);
   context.window = context;
   context.addEventListener = on(listeners.window);
   if (events) context.EventSource = eventSources(sources);
@@ -106,16 +112,16 @@ function world({ developer = true, mac = false, events = true, extra = "", befor
     "globalThis.__probe = lineProbe;",
     "globalThis.__developer = value => { phoneDeveloperMode = value; lineProbe.check(); };",
   ].join("\n"), context, { filename: "m.html line probe" });
-  const fire = (store, name, value = {}) => { for (const fn of listeners[store][name] || []) fn(value); };
+  const fire = (store: "document" | "window", name: string, value = {}) => { for (const fn of listeners[store][name] || []) fn(value); };
   return {
     clock, sources, notes, context,
-    get line() { return sources.at(-1); },
+    get line() { return sources.at(-1)!; },
     open: () => sources.filter(s => !s.closed),
     hide() { document.hidden = true; fire("document", "visibilitychange"); },
     show() { document.hidden = false; fire("document", "visibilitychange"); },
     pagehide() { fire("window", "pagehide"); },
     pageshow(persisted = true) { fire("window", "pageshow", { persisted }); },
-    developer(value) { context.__developer(value); },
+    developer(value: boolean) { context.__developer(value); },
     words: () => notes.map(n => n.event === "beat" ? "beat" : n.lifecycle + (n.why ? ":" + n.why : "")),
   };
 }
@@ -172,7 +178,7 @@ test("each line says its revision, the time since the line's last entry, and whe
   await w.clock.advance(3000); w.line.say({ rev: 8, quiet: "a" });     // a save rang
   await w.clock.advance(1000); w.line.say({ rev: 8, quiet: "b" });     // the mark moved
   await w.clock.advance(15000); w.line.say({ rev: 8, quiet: "b" });    // the repeat
-  w.line.onmessage({ data: "not a line" });
+  w.line.onmessage!({ data: "not a line" });
   const beats = w.notes.filter(n => n.event === "beat");
   assert.deepEqual(beats.map(b => [b.rev, b.ms, b.changed]), [[7, 0, false], [8, 3000, true], [8, 1000, true], [8, 15000, false]]);
 });
@@ -251,7 +257,7 @@ test("no line in the Mac's narrow view, outside developer mode, or with no Event
 
 // m.html's own reading schedule, as the page runs it, with the probe beside it
 // or not: readBoard is the one stand-in, and it counts
-function readingPage({ developer }) {
+function readingPage({ developer }: { developer: boolean }) {
   const before = [
     "const POLL_MS = 1200;",
     "let pollFails = 0, ops = [];",
@@ -270,10 +276,10 @@ function readingPage({ developer }) {
     between(HTML, 'document.addEventListener("visibilitychange", () => {\n  if (document.hidden){ clearTimeout(pollTimer)',
       "\n// ---- the live line, listened to and not used yet"),
   ].join("\n");
-  const w = world({ developer, before });
+  const w = world({ developer, before }) as ReturnType<typeof world> & { serve(): void };
   // the board on the other end: open at once, a ring every 2 s, the repeat every 15 s
   let rev = 100;
-  const serve = line => {
+  const serve: (line: PhoneLineProbeSource) => void = line => {
     w.clock.setTimeout(() => { if (!line.closed) { line.open(); line.say({ rev, quiet: "q" }); } }, 30);
     const ring = () => { if (line.closed) return; line.say({ rev: ++rev, quiet: "q" }); w.clock.setTimeout(ring, 2000); };
     const beat = () => { if (line.closed) return; line.say({ rev, quiet: "q" }); w.clock.setTimeout(beat, 15000); };
@@ -288,7 +294,7 @@ test("the phone makes the same readings at the same moments with the probe as wi
   const runs = [];
   for (const developer of [true, false]) {
     const w = readingPage({ developer });
-    const step = async ms => { for (let t = 0; t < ms; t += 10) { w.serve(); await w.clock.advance(10); } };
+    const step: (ms: number) => Promise<void> = async ms => { for (let t = 0; t < ms; t += 10) { w.serve(); await w.clock.advance(10); } };
     await step(60000);                       // a minute on screen
     const minute = w.context.__reads.length;
     w.hide(); await step(10000);             // put away
@@ -324,7 +330,7 @@ test("ten minutes of the line save whole as schema 7, and the server writes them
   f.now(630000); await f.run();
   assert.equal((await pending).status, "saved");
   assert.equal(f.calls.length, 1);
-  const report = f.calls[0].reports[0];
+  const report: { v: number; events: any[] } = f.calls[0].reports[0];
   assert.equal(report.v, 7);
   const stream = report.events.filter(e => e.event === "beat" || /^stream-/.test(e.lifecycle || ""));
   assert.equal(stream.length, 44);
@@ -332,7 +338,7 @@ test("ten minutes of the line save whole as schema 7, and the server writes them
     resume: 0, at: -609000 });
   assert.ok(report.events.filter(e => e.at < -120000).every(e => stream.includes(e)));
 
-  const { appFolder, copyBridgeFiles } = require("./fixture-auth.cts");
+  const { appFolder, copyBridgeFiles }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
   const dir = appFolder("facilitator-line-probe-");
   try {
     await copyFile(path.join(ROOT, "server.py"), path.join(dir, "server.py"));

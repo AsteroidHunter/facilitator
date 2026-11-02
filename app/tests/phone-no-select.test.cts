@@ -3,23 +3,23 @@
 // home-widgets.css, and works out user-select and -webkit-touch-callout for
 // representative elements by specificity, source order and inheritance. It does not
 // press anything: the real press is the simulator proof in the job's report.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 const root = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(root, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(root, name), "utf8");
 const phone = read("m.html");
 const sheets = [...phone.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n") +
   read("card-tokens.css") + read("home-widgets.css");
 
 const PROPS = ["user-select", "-webkit-user-select", "-webkit-touch-callout"];
-function compound(selector) {
+function compound(selector: string) {
   const parts = selector.match(/\[[^\]]+\]|[#.][\w-]+|[\w-]+|\*/g) || [];
   assert.equal(parts.join(""), selector, `unsupported selector: ${selector}`);
   return parts;
 }
-function matchesPart(node, selector) {
+function matchesPart(node: PhoneNoSelectNode, selector: string) {
   return compound(selector).every(part => {
     if (part === "*") return true;
     if (part[0] === ".") return node.classes.includes(part.slice(1));
@@ -32,25 +32,25 @@ function matchesPart(node, selector) {
       (attr[3] ? value.toLowerCase() === attr[2].toLowerCase() : value === attr[2]));
   });
 }
-function matches(node, parts) {
-  if (!node || !matchesPart(node, parts.at(-1))) return false;
+function matches(node: PhoneNoSelectNode | undefined, parts: string[]) {
+  if (!node || !matchesPart(node, parts.at(-1)!)) return false;
   if (parts.length === 1) return true;
   for (let parent = node.parent; parent; parent = parent.parent)
     if (matches(parent, parts.slice(0, -1))) return true;
   return false;
 }
-function specificityOf(parts) {
+function specificityOf(parts: string[]) {
   const tokens = parts.flatMap(compound);
   return [tokens.filter(t => t[0] === "#").length,
     tokens.filter(t => t[0] === "." || t[0] === "[").length,
     tokens.filter(t => /^[a-z]/i.test(t)).length];
 }
-function compare(a, b) {
+function compare(a: number[], b: number[]) {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
   return 0;
 }
 // a selector list split at its own commas, never at those inside :is( ) or :not( )
-function topLevel(list) {
+function topLevel(list: string) {
   const out = [];
   let depth = 0, from = 0;
   for (let i = 0; i < list.length; i++) {
@@ -64,7 +64,7 @@ function topLevel(list) {
 // :is(a, b) matches what a or b matches, so it is read as one selector for each.
 // its weight is its heaviest argument's, which each copy keeps while the
 // arguments weigh the same, as the sheets' do (one class each)
-function expandIs(selector) {
+function expandIs(selector: string): string[] {
   const at = selector.indexOf(":is(");
   if (at < 0) return [selector];
   let end = at + 3;
@@ -75,19 +75,19 @@ function expandIs(selector) {
   return topLevel(selector.slice(at + 4, end))
     .flatMap(arg => expandIs(selector.slice(0, at) + arg + selector.slice(end + 1)));
 }
-const rules = [];
+const rules: PhoneNoSelectRule[] = [];
 for (const [, selectors, body] of sheets.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
   const declared = [...body.matchAll(/(?:^|;)\s*(-webkit-user-select|user-select|-webkit-touch-callout)\s*:\s*([\w-]+)/g)];
   if (!declared.length) continue;
   for (const selector of topLevel(selectors.trim()).flatMap(expandIs)) {
     // a state or a generated box does not change what its element can pick
     if (/:|::/.test(selector.replace(/\[[^\]]*\]/g, ""))) continue;
-    const parts = selector.match(/(?:\[[^\]]*\]|[^\s])+/g);
+    const parts = selector.match(/(?:\[[^\]]*\]|[^\s])+/g)!;
     for (const [, property, value] of declared)
       rules.push({ parts, property, value, rank: [...specificityOf(parts), rules.length] });
   }
 }
-function used(node, property) {
+function used(node: PhoneNoSelectNode | undefined, property: string) {
   if (!node) return property === "-webkit-touch-callout" ? "default" : "text";
   const matching = rules.filter(r => r.property === property && matches(node, r.parts))
     .sort((a, b) => compare(a.rank, b.rank));
@@ -96,15 +96,15 @@ function used(node, property) {
   if (value === "auto" || value === "inherit") return used(node.parent, property);
   return value;
 }
-const html = { tag: "html", classes: [], attrs: {}, id: "" };
-const body = { tag: "body", classes: [], attrs: {}, id: "", parent: html };
-function node(tag, classes = "", parent = body, attrs = {}, id = "") {
+const html: PhoneNoSelectNode = { tag: "html", classes: [], attrs: {}, id: "" };
+const body: PhoneNoSelectNode = { tag: "body", classes: [], attrs: {}, id: "", parent: html };
+function node(tag: string, classes = "", parent = body, attrs: Record<string, string> = {}, id = "") {
   return { tag, classes: classes.split(" ").filter(Boolean), parent, attrs, id };
 }
-function chrome(element, name) {
+function chrome(element: PhoneNoSelectNode, name: string) {
   for (const property of PROPS) assert.equal(used(element, property), "none", `${name}: ${property}`);
 }
-function words(element, name) {
+function words(element: PhoneNoSelectNode, name: string) {
   for (const property of ["user-select", "-webkit-user-select"])
     assert.equal(used(element, property), "text", `${name}: ${property}`);
   assert.equal(used(element, "-webkit-touch-callout"), "default", `${name}: callout`);
@@ -164,7 +164,7 @@ test("the project list, Home, Settings text, the box's bar and the startup scree
   chrome(node("div", "", body, {}, "diagnostictoast"), "diagnostic toast");
 });
 
-test("the card's own words stay selectable with the callout kept: title, answer, his bubbles, the magic box", () => {
+test("the card's own words stay selectable with the callout kept: title, answer, the reader's bubbles, the magic box", () => {
   const card = node("div", "box sel", node("div", "", node("main", "", page, {}, "pane"), {}, "cards"));
   words(node("span", "title", node("div", "head", card)), "title");
   const view = node("div", "replyview", node("div", "body", card));
@@ -173,8 +173,8 @@ test("the card's own words stay selectable with the callout kept: title, answer,
   for (const tag of ["p", "a", "strong", "code", "blockquote", "li", "img"]) words(node(tag, "", node("p", "", reply)), `reply ${tag}`);
   words(node("pre", "codeblock", node("div", "codeblockwrap", reply)), "code block");
   const stack = node("div", "answstack", node("div", "answclip", node("div", "answered more", node("div", "answwrap", view))));
-  words(node("div", "answmsg cardmd", stack), "his message in a bubble");
-  words(node("p", "", node("div", "answmsg cardmd arrive", stack)), "his message's paragraph");
+  words(node("div", "answmsg cardmd", stack), "the reader's message in a bubble");
+  words(node("p", "", node("div", "answmsg cardmd arrive", stack)), "the reader's message's paragraph");
   const mb = node("div", "mbbody", node("section", "magicbox", node("aside", "", page, {}, "tickets"), {}, "mbface"));
   words(node("div", "mbtext cardmd plain", mb), "magic box text");
   words(node("p", "", node("div", "mbtext cardmd", mb)), "magic box paragraph");

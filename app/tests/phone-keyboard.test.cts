@@ -6,17 +6,17 @@
 // show is the keyboard's own motion beside the card's; the tests pin what the
 // page does with the numbers the phone reports. Screenshots land under
 // /tmp/m362-keyboard-shots.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { REST, restAt } = require("./phone-rest-geometry.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { REST, restAt }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -47,14 +47,14 @@ const ROW_FLOOR = 44 * REST;   // an empty row's height
 const CLOSED_SHARE = 0.28;    // the row's cap with the keyboard down: this share of the viewport's height
 const SEL = "article.box.sel textarea";
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: PhonePageServerChild;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PhonePagePortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -63,12 +63,12 @@ async function freePort() {
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title) {
+async function create(title: string) {
   const result = await api("/create?owner=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
@@ -82,13 +82,13 @@ function fakeViewport() {
   const vv = new EventTarget();
   // the window's own size until the test moves it: read live, since the
   // phone emulation lands after the document is made
-  const geom = { height: null, width: null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
+  const geom: PhoneKeyboardViewportGeometry = { height: null, width: null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
   Object.defineProperty(vv, "height", { get: () => geom.height ?? window.innerHeight });
   Object.defineProperty(vv, "width", { get: () => geom.width ?? window.innerWidth });
-  for (const key of ["offsetTop", "offsetLeft", "pageTop", "pageLeft", "scale"]) Object.defineProperty(vv, key, { get: () => geom[key] });
+  for (const key of ["offsetTop", "offsetLeft", "pageTop", "pageLeft", "scale"] as const) Object.defineProperty(vv, key, { get: () => geom[key] });
   Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
   window.__keyboard = {
-    set(height, offsetTop = 0, scale = 1) {
+    set(height: number, offsetTop = 0, scale = 1) {
       geom.height = height;
       geom.offsetTop = offsetTop;
       geom.scale = scale;
@@ -98,9 +98,9 @@ function fakeViewport() {
   };
 }
 
-async function openPhone(route, { fake = false, viewport = PHONE, reducedMotion = false } = {}) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openPhone(route: string, { fake = false, viewport = PHONE, reducedMotion = false } = {}) {
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;   // the sandbox has no web fonts
@@ -123,7 +123,7 @@ async function settle(ms = 250) {
 
 // a length at rest is fractional; layout keeps sixty-fourths of a pixel, and the
 // laid-out figures come from offsets, which are whole pixels
-function near(actual, expected, message, tolerance = 0.1) {
+function near(actual: number, expected: number, message: string, tolerance = 0.1) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message} (${actual}, not ${expected})`);
 }
 
@@ -132,7 +132,7 @@ function near(actual, expected, message, tolerance = 0.1) {
 // text's true height is a count of lines; the box is its rectangle, since the
 // cap can be a fraction of a pixel that clientHeight rounds away
 function rowShape() {
-  const ta = document.querySelector("article.box.sel textarea");
+  const ta = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
   const cs = getComputedStyle(ta);
   const lh = parseFloat(cs.lineHeight), pt = parseFloat(cs.paddingTop), pb = parseFloat(cs.paddingBottom);
   const rect = ta.getBoundingClientRect();
@@ -157,7 +157,7 @@ function rowShape() {
   };
 }
 
-function caretInside(s) {
+function caretInside(s: { caretTop: number; caretBottom: number; box: number }) {
   return s.caretTop >= -0.5 && s.caretBottom <= s.box + 0.5;
 }
 
@@ -165,13 +165,13 @@ function caretInside(s) {
 // stand, in the visual viewport's own coordinates, plus the page's keyboard
 // state and the row's own: faded out, and how far it was moved while out
 function shellShape() {
-  const vvTop = window.visualViewport.offsetTop;
-  const paneEl = document.getElementById("pane");
-  const pageEl = document.getElementById("page");
+  const vvTop = window.visualViewport!.offsetTop;
+  const paneEl = document.getElementById("pane")!;
+  const pageEl = document.getElementById("page")!;
   const pane = paneEl.getBoundingClientRect();
-  const dockEl = document.getElementById("dock");
-  const title = document.querySelector("article.box.sel .title").getBoundingClientRect();
-  const ta = document.querySelector("article.box.sel textarea").getBoundingClientRect();
+  const dockEl = document.getElementById("dock")!;
+  const title = document.querySelector("article.box.sel .title")!.getBoundingClientRect();
+  const ta = document.querySelector("article.box.sel textarea")!.getBoundingClientRect();
   const body = document.body;
   return {
     foot: pane.bottom - vvTop, head: pane.top - vvTop, title: title.top - vvTop,
@@ -184,12 +184,12 @@ function shellShape() {
     // edge nothing may move; the foot is the edge the keyboard's room comes out of
     footLaidOut: pageEl.offsetTop + paneEl.offsetTop + paneEl.offsetHeight,
     headLaidOut: pageEl.offsetTop + paneEl.offsetTop,
-    answer: Math.round(document.querySelector("article.box.sel .replyview").getBoundingClientRect().height),
+    answer: Math.round(document.querySelector("article.box.sel .replyview")!.getBoundingClientRect().height),
     row: ta.height, rowBottom: ta.bottom - vvTop,
     bodyTop: body.getBoundingClientRect().top, bodyHeight: body.getBoundingClientRect().height,
     kb: body.classList.contains("kb"), obstructed: body.classList.contains("obstructed"),
     lifting: body.classList.contains("lifting"),
-    inset: document.getElementById("page").style.getPropertyValue("--kb-inset"),   // the clearance is the page's own
+    inset: document.getElementById("page")!.style.getPropertyValue("--kb-inset"),   // the clearance is the page's own
     shellTop: body.style.getPropertyValue("--shell-top"), shellH: body.style.getPropertyValue("--shell-h"),
     vvh: document.documentElement.style.getPropertyValue("--vvh"),
   };
@@ -197,7 +197,7 @@ function shellShape() {
 
 // a frame by frame record while the keyboard moves; the reader is handed over
 // as source, since the page has no sight of this file
-async function startSampling(page, reader = shellShape) {
+async function startSampling(page: import("puppeteer-core").Page, reader: () => unknown = shellShape) {
   await page.evaluate(src => {
     const read = new Function("return (" + src + ")")();
     window.__samples = [];
@@ -212,7 +212,7 @@ async function startSampling(page, reader = shellShape) {
 }
 
 // the motion in one direction only: nothing moves down then up, or up then down
-function assertOneWay(values, direction, what) {
+function assertOneWay(values: number[], direction: "up" | "down", what: string) {
   for (let i = 1; i < values.length; i++) {
     const step = values[i] - values[i - 1];
     if (direction === "up") assert.ok(step <= 0.5, `${what} moved down at frame ${i}: ${values[i - 1]} -> ${values[i]}`);
@@ -220,7 +220,7 @@ function assertOneWay(values, direction, what) {
   }
 }
 
-function assertStill(values, what) {
+function assertStill(values: number[], what: string) {
   for (let i = 1; i < values.length; i++) {
     assert.ok(Math.abs(values[i] - values[0]) <= 0.5, `${what} moved at frame ${i}: ${values[0]} -> ${values[i]}`);
   }
@@ -228,7 +228,7 @@ function assertStill(values, what) {
 
 // the new lines are made with shift and return: with no on-screen keyboard the
 // row reads a plain return as the send, the way the desktop composer does
-async function typeLines(page, count, from = 1) {
+async function typeLines(page: import("puppeteer-core").Page, count: number, from = 1) {
   for (let n = from; n <= count; n++) {
     if (n > 1) {
       await page.keyboard.down("Shift");
@@ -312,8 +312,8 @@ test("the row grows to its text exactly, one to twelve lines, the caret's line i
     // the focusing tap on the empty row: taken over by the page, the caret at
     // its one position, the row focused inside the tap
     const box = await page.$(SEL);
-    const rect = await box.boundingBox();
-    await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    const rect = await box!.boundingBox();
+    await page.touchscreen.tap(rect!.x + rect!.width / 2, rect!.y + rect!.height / 2);
     await settle(100);
     const focused = await page.evaluate(rowShape);
     assert.equal(focused.focused, true, "the tap did not focus the row");
@@ -375,7 +375,7 @@ test("the composer rises over the keyboard on its own curve while the card's top
     await page.evaluate(k => window.__keyboard.set(k.height, 0), { height: PHONE.height - KEYBOARD });
     await settle(600);
     await page.evaluate(() => { window.__sampling = false; });
-    const open = await page.evaluate(() => window.__samples);
+    const open: ReturnType<typeof shellShape>[] = await page.evaluate(() => window.__samples);
     const up = await page.evaluate(shellShape);
     assert.equal(up.kb, true, "the shrunken viewport with the row focused is not read as the keyboard");
     assert.equal(up.inset, `${KEYBOARD}px`);
@@ -420,7 +420,7 @@ test("the composer rises over the keyboard on its own curve while the card's top
 
     // the close: focus leaves first, the viewport reports whole a little later
     await startSampling(page);
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await settle(40);
     const justClosed = await page.evaluate(shellShape);
     assert.equal(justClosed.kb, false, "the close did not start at the focus loss");
@@ -430,7 +430,7 @@ test("the composer rises over the keyboard on its own curve while the card's top
     await page.evaluate(h => window.__keyboard.set(h, 0), PHONE.height);
     await settle(700);
     await page.evaluate(() => { window.__sampling = false; });
-    const close = await page.evaluate(() => window.__samples);
+    const close: ReturnType<typeof shellShape>[] = await page.evaluate(() => window.__samples);
     const down = await page.evaluate(shellShape);
     near(down.foot, PHONE.height - BAND, "after the close the card foot does not stand on the row's band");
     assert.ok(Math.abs(down.rowBottom - rest.rowBottom) <= 1, "the composer did not return to rest after the close");
@@ -466,7 +466,7 @@ test("a paired keyboard's bar no taller than the row's band leaves the card wher
   try {
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
     const replyAt = await page.evaluate(() => {
-      const reply = document.querySelector("article.box.sel .replyview");
+      const reply = document.querySelector("article.box.sel .replyview")!;
       reply.scrollTop = 180;
       return reply.scrollTop;
     });
@@ -474,13 +474,13 @@ test("a paired keyboard's bar no taller than the row's band leaves the card wher
     await page.focus(SEL);
     await typeLines(page, 3);
     await page.evaluate(() => {
-      const ta = document.querySelector("article.box.sel textarea");
+      const ta = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       ta.setSelectionRange(2, 8);
     });
     await settle(100);
     const rest = await page.evaluate(shellShape);
     const held = await page.evaluate(() => {
-      const ta = document.querySelector("article.box.sel textarea");
+      const ta = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       return { draft: ta.value, start: ta.selectionStart, end: ta.selectionEnd };
     });
 
@@ -488,7 +488,7 @@ test("a paired keyboard's bar no taller than the row's band leaves the card wher
     await page.evaluate(h => window.__keyboard.set(h, 0), PHONE.height - ACCESSORY);
     await settle(600);
     await page.evaluate(() => { window.__sampling = false; });
-    const frames = await page.evaluate(() => window.__samples);
+    const frames: ReturnType<typeof shellShape>[] = await page.evaluate(() => window.__samples);
     const up = await page.evaluate(shellShape);
     await page.screenshot({
       path: path.join(SHOTS, "keyboard-accessory-up.png"),
@@ -538,7 +538,7 @@ test("a paired keyboard's bar no taller than the row's band leaves the card wher
     const behind = await page.evaluate(shellShape);
     assert.equal(behind.obstructed, false, "the page kept clear of a strip nothing holds up any more");
     assert.equal(behind.inset, "0px", "the accessory inset stayed on with nothing focused");
-    const size = await page.evaluate(() => new DOMMatrix(getComputedStyle(document.getElementById("page")).transform).a);
+    const size = await page.evaluate(() => new DOMMatrix(getComputedStyle(document.getElementById("page")!).transform).a);
     near(size, 1, "the open list drew the page back, which only the settings do", 0.0005);
 
     // the strip goes with the focus on a phone, so the viewport reports itself
@@ -549,8 +549,8 @@ test("a paired keyboard's bar no taller than the row's band leaves the card wher
     await settle(750);
     const down = await page.evaluate(shellShape);
     const preserved = await page.evaluate(() => {
-      const ta = document.querySelector("article.box.sel textarea");
-      const reply = document.querySelector("article.box.sel .replyview");
+      const ta = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
+      const reply = document.querySelector("article.box.sel .replyview")!;
       return {
         draft: ta.value, start: ta.selectionStart, end: ta.selectionEnd,
         replyAt: reply.scrollTop,
@@ -579,18 +579,18 @@ test("the row of buttons comes back about 220 ms after a paired keyboard's bar h
   try {
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
     // the milliseconds from the viewport reporting itself whole to the row being in sight
-    const back = async lost => {
+    const back: (lost: number) => Promise<number> = async lost => {
       await page.focus(SEL);
       await page.evaluate(h => window.__keyboard.set(h, 0), PHONE.height - lost);
       await settle(700);
       await page.evaluate(height => {
         window.__back = null;
-        document.activeElement.blur();
+        document.activeElement!.blur();
         setTimeout(() => {
           const t0 = performance.now();
           window.__keyboard.set(height, 0);
           const look = () => {
-            if (!document.getElementById("dock").classList.contains("away")) window.__back = performance.now() - t0;
+            if (!document.getElementById("dock")!.classList.contains("away")) window.__back = performance.now() - t0;
             else requestAnimationFrame(look);
           };
           requestAnimationFrame(look);
@@ -635,7 +635,7 @@ test("a viewport the phone slides under the keyboard: the box follows its top, t
     assert.equal(up.away, true);
     near(up.dock, PHONE.height - KEYBOARD + BAND - DOCK_FOOT, "the slid row is not in the toolbar's band", WHOLE);
 
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await settle(400);   // the transition is over, the viewport still slid
     const held = await page.evaluate(shellShape);
     assert.equal(held.kb, false);
@@ -682,7 +682,7 @@ test("a focused shortfall inside the row's band moves nothing, one beyond it sea
     assert.ok(strip.rowBottom <= PHONE.height - STRIP && strip.rowBottom >= PHONE.height - STRIP - INSET - 2,
       `the composer (${strip.rowBottom}) is not just above the measured obstruction (${PHONE.height - STRIP})`);
     near(parseFloat(strip.rise), STRIP - BAND, "the row of buttons was not moved with the obstruction's edge", WHOLE);
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await settle(50);
     await page.evaluate(h => window.__keyboard.set(h, 0), PHONE.height - KEYBOARD);
     await settle(300);
@@ -696,7 +696,7 @@ test("a focused shortfall inside the row's band moves nothing, one beyond it sea
     const focused = await page.evaluate(shellShape);
     assert.equal(focused.obstructed, true, "the full-screen height was forgotten under the stale shrink");
     assert.equal(focused.kb, true, "the full viewport loss was not classified as the soft keyboard");
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await page.evaluate(h => window.__keyboard.set(h, 0), PHONE.height);
     await settle(600);
     assert.deepEqual(problems, []);
@@ -725,8 +725,8 @@ test("landscape relearns its clear height and reduced motion applies the measure
     const up = {
       ...await page.evaluate(shellShape),
       ...await page.evaluate(() => ({
-        transition: getComputedStyle(document.getElementById("pane")).transitionDuration,
-        draft: document.querySelector("article.box.sel textarea").value,
+        transition: getComputedStyle(document.getElementById("pane")!).transitionDuration,
+        draft: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
       })),
     };
     await page.screenshot({
@@ -757,7 +757,7 @@ test("landscape relearns its clear height and reduced motion applies the measure
     assert.equal(restored.head, rest.head);
     assert.equal(restored.title, rest.title);
     assert.equal(restored.draft, "landscape draft");
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     assert.deepEqual(problems, []);
   } finally {
     await page.close();
@@ -786,7 +786,7 @@ test("page zoom is not classified as an obstruction and does not pollute the cle
     assert.equal(portraitRest.kb, false);
     assert.equal(portraitRest.inset, "");
     near(portraitRest.foot, PHONE.height - BAND, "the card's foot is off the band after a zoom-out");
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
 
     // Rotation clears the baseline. If it happens while page zoom is active,
     // the zoomed visual height still must not become the new clear height.
@@ -841,7 +841,7 @@ test("focus brings the caret's line into view, a tapped line is where the caret 
 
     // the keyboard closed, the row scrolled up by hand, the caret on the last
     // line out of view; a focus without a tap brings that line back
-    await page.evaluate(() => { const ta = document.querySelector("article.box.sel textarea"); ta.blur(); ta.scrollTop = 0; });
+    await page.evaluate(() => { const ta = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!; ta.blur(); ta.scrollTop = 0; });
     await settle(50);
     assert.equal((await page.evaluate(rowShape)).st, 0);
     await page.focus(SEL);
@@ -853,12 +853,12 @@ test("focus brings the caret's line into view, a tapped line is where the caret 
 
     // a tap on the third line, with the row scrolled to its top: the caret
     // lands on that line and the row does not move under the finger
-    await page.evaluate(() => { const ta = document.querySelector("article.box.sel textarea"); ta.blur(); ta.scrollTop = 0; });
+    await page.evaluate(() => { const ta = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!; ta.blur(); ta.scrollTop = 0; });
     await settle(50);
     const before = await page.evaluate(rowShape);
     const box = await page.$(SEL);
-    const rect = await box.boundingBox();
-    await page.touchscreen.tap(rect.x + 30, before.top + before.pt + 2.5 * before.lh);
+    const rect = await box!.boundingBox();
+    await page.touchscreen.tap(rect!.x + 30, before.top + before.pt + 2.5 * before.lh);
     await settle(120);
     const tapped = await page.evaluate(rowShape);
     assert.equal(tapped.focused, true);
@@ -879,14 +879,14 @@ test("focus brings the caret's line into view, a tapped line is where the caret 
 
     // the caret on the last line, scrolled out of view by hand before the
     // keyboard lands: the landing brings it back
-    await page.evaluate(() => { const ta = document.querySelector("article.box.sel textarea"); ta.blur(); });
+    await page.evaluate(() => { const ta = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!; ta.blur(); });
     await settle(60);
     await page.evaluate(h => window.__keyboard.set(h, 0), PHONE.height);
     await settle(700);
-    await page.evaluate(() => { const ta = document.querySelector("article.box.sel textarea"); ta.setSelectionRange(ta.value.length, ta.value.length); });
+    await page.evaluate(() => { const ta = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!; ta.setSelectionRange(ta.value.length, ta.value.length); });
     await page.focus(SEL);
     await settle(80);
-    await page.evaluate(() => { document.querySelector("article.box.sel textarea").scrollTop = 0; });
+    await page.evaluate(() => { document.querySelector("article.box.sel textarea")!.scrollTop = 0; });
     await page.evaluate(k => window.__keyboard.set(k.height, 0), { height: PHONE.height - KEYBOARD });
     await settle(600);
     const relanded = await page.evaluate(rowShape);
@@ -919,7 +919,7 @@ test("the row's cap is the desktop's share of the height with the keyboard down,
     await page.evaluate(k => window.__keyboard.set(k.height, 0), { height: PHONE.height - KEYBOARD });
     await settle(600);
     await page.evaluate(() => { window.__sampling = false; });
-    const frames = await page.evaluate(() => window.__samples);
+    const frames: ReturnType<typeof rowShape>[] = await page.evaluate(() => window.__samples);
     assert.ok(frames.length >= 8, `too few frames sampled (${frames.length})`);
     frames.forEach((f, i) => {
       assert.ok(caretInside(f), `frame ${i}: the caret's line (${f.caretTop} to ${f.caretBottom}) left the box of ${f.box}`);
@@ -932,7 +932,7 @@ test("the row's cap is the desktop's share of the height with the keyboard down,
     assert.ok(open.leftBelow <= 0.5, `${open.leftBelow}px left below the caret under the keyboard`);
     assert.ok(open.box < closed.box, "the row did not shrink under the keyboard");
 
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await settle(60);
     await page.evaluate(h => window.__keyboard.set(h, 0), PHONE.height);
     await settle(700);
@@ -958,17 +958,17 @@ test("after a close the answer's scroll is back in bounds and its place is kept"
     await page.evaluate(k => window.__keyboard.set(k.height, 0), { height: PHONE.height - KEYBOARD });
     await settle(600);
     const shrunk = await page.evaluate(() => {
-      const r = document.querySelector("article.box.sel .replyview");
+      const r = document.querySelector("article.box.sel .replyview")!;
       r.scrollTop = 1e6;
       return { st: r.scrollTop, max: r.scrollHeight - r.clientHeight, box: r.clientHeight };
     });
     assert.ok(shrunk.max > 0 && Math.abs(shrunk.st - shrunk.max) <= 0.5, "the answer did not scroll to its end under the keyboard");
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await settle(60);
     await page.evaluate(h => window.__keyboard.set(h, 0), PHONE.height);
     await settle(800);
     const grown = await page.evaluate(() => {
-      const r = document.querySelector("article.box.sel .replyview");
+      const r = document.querySelector("article.box.sel .replyview")!;
       return { st: r.scrollTop, max: r.scrollHeight - r.clientHeight, box: r.clientHeight };
     });
     near(grown.box, shrunk.box + LIFT, "the answer did not get the keyboard's room back after the close", WHOLE);
@@ -1004,7 +1004,7 @@ test("a window that shrinks with the keyboard: the box keeps the full-screen hei
     assert.equal(up.vvh, `${PHONE.height - KEYBOARD}px`, "--vvh, the sent box's measure, does not follow the viewport");
     await page.screenshot({ path: path.join(SHOTS, "keyboard-window-up.png") });
 
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await settle(60);
     await page.setViewport(PHONE);
     await settle(800);
@@ -1069,7 +1069,7 @@ test("a new height under a bar already up, reported with the window shoved, leav
     assert.equal(back.shellTop, "0px");
     near(back.head, HEAD, "the card's top edge is not at the visible top");
     assert.equal(await page.evaluate(() => window.__scrollCalls), 1);
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     assert.deepEqual(problems, []);
   } finally {
     await page.close();
@@ -1084,7 +1084,7 @@ test("Tab out of the card's name takes the focus into the typing row without scr
     await page.evaluate(cardId => editTitle(cardId), id);
     await page.evaluate(() => {
       window.__focusCalls = [];
-      const focus = HTMLElement.prototype.focus;
+      const focus: Function = HTMLElement.prototype.focus;
       HTMLElement.prototype.focus = function (options) {
         window.__focusCalls.push({ ta: this === els[selectedId].ta, preventScroll: !!(options && options.preventScroll) });
         return focus.apply(this, arguments);
@@ -1113,7 +1113,7 @@ test("Tab out of the card's name takes the focus into the typing row without scr
     await page.keyboard.press("Tab");
     await page.keyboard.up("Shift");
     assert.deepEqual(await page.evaluate(() => window.__focusCalls), [], "Shift+Tab was taken from the phone");
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     assert.deepEqual(problems, []);
   } finally {
     await page.close();
@@ -1127,7 +1127,7 @@ test("a tap on a card's name leaves it focused with the caret in it, so the Tab 
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
     await page.evaluate(() => {
       window.__focusCalls = [];
-      const focus = HTMLElement.prototype.focus;
+      const focus: Function = HTMLElement.prototype.focus;
       HTMLElement.prototype.focus = function (options) {
         window.__focusCalls.push({ ta: this === els[selectedId].ta, preventScroll: !!(options && options.preventScroll) });
         return focus.apply(this, arguments);
@@ -1139,12 +1139,12 @@ test("a tap on a card's name leaves it focused with the caret in it, so the Tab 
     });
     // the second round starts with the typing row focused, the third with nothing focused, as the toolbar's checkmark leaves it
     for (const round of [1, 2, 3]) {
-      if (round === 3) await page.evaluate(() => document.activeElement.blur());
+      if (round === 3) await page.evaluate(() => document.activeElement!.blur());
       assert.equal(await page.evaluate(() => els[selectedId].titleEl.isContentEditable), false, `round ${round}: the name was open before the tap`);
       await page.mouse.click(where.x, where.y);
       await settle(80);
       const tapped = await page.evaluate(() => {
-        const t = els[selectedId].titleEl, s = getSelection();
+        const t = els[selectedId].titleEl, s = getSelection()!;
         return { open: t.isContentEditable, focused: document.activeElement === t, caretInside: s.rangeCount > 0 && s.isCollapsed && t.contains(s.anchorNode) };
       });
       assert.deepEqual(tapped, { open: true, focused: true, caretInside: true }, `round ${round}: the tap did not leave the name focused with a caret`);
@@ -1160,7 +1160,7 @@ test("a tap on a card's name leaves it focused with the caret in it, so the Tab 
       assert.equal(after.inRow, true, `round ${round}: the focus did not land in the typing row`);
       assert.equal(after.open, false, `round ${round}: the name was left open`);
     }
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     assert.deepEqual(problems, []);
   } finally {
     await page.close();

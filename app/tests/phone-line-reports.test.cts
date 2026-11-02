@@ -9,14 +9,14 @@
 // The real card-report.js and the real probe run together in node:vm on one
 // fake clock with a fake EventSource and a fake board; no browser, and port
 // 8877 is never touched.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const path = require("node:path");
-const { readFileSync } = require("node:fs");
-const { copyFile, rm, writeFile } = require("node:fs/promises");
-const { execFile } = require("node:child_process");
-const { promisify } = require("node:util");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const path: typeof import("node:path") = require("node:path");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { copyFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { promisify }: typeof import("node:util") = require("node:util");
 
 const ROOT = path.resolve(__dirname, "..");
 const HTML = readFileSync(path.join(ROOT, "m.html"), "utf8");
@@ -24,7 +24,7 @@ const REPORTER = readFileSync(path.join(ROOT, "card-report.js"), "utf8");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const EPOCH = 1800000000000;
 
-function between(text, first, last) {
+function between(text: string, first: string, last: string) {
   const start = text.indexOf(first), end = text.indexOf(last, start + first.length);
   assert.ok(start >= 0 && end > start, `m.html has no ${first}`);
   return text.slice(start, end);
@@ -37,9 +37,9 @@ function fakeClock() {
   const timers = new Map();
   return {
     get now() { return now; },
-    setTimeout(fn, ms = 0) { const id = ++seq; timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn, seq: id }); return id; },
-    clearTimeout(id) { timers.delete(id); },
-    async advance(ms) {
+    setTimeout(fn: () => void, ms = 0) { const id = ++seq; timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn, seq: id }); return id; },
+    clearTimeout(id: number | undefined) { timers.delete(id); },
+    async advance(ms: number) {
       const until = now + ms;
       for (;;) {
         await flush();
@@ -56,18 +56,24 @@ function fakeClock() {
       now = until;
       await flush();
     },
-    async to(at) { await this.advance(at - now); },
+    async to(at: number) { await this.advance(at - now); },
   };
 }
 
 // The browser's EventSource as the probe sees it; a new one is handed to the board
-function eventSources(list, made) {
+function eventSources(list: PhoneLineReportsSource[], made: (line: PhoneLineReportsSource) => void) {
   return class EventSource {
+    declare url: string;
+    declare readyState: number;
+    declare closed: boolean;
+    declare onopen?: (event: object) => void;
+    declare onmessage?: (event: { data: string }) => void;
+    declare onerror?: (event: object) => void;
     static CONNECTING = 0; static OPEN = 1; static CLOSED = 2;
-    constructor(url) { this.url = url; this.readyState = 0; this.closed = false; list.push(this); made(this); }
+    constructor(url: string) { this.url = url; this.readyState = 0; this.closed = false; list.push(this); made(this); }
     close() { this.closed = true; this.readyState = 2; }
     open() { this.readyState = 1; this.onopen?.({}); }
-    say(line) { this.onmessage?.({ data: JSON.stringify(line) }); }
+    say(line: { rev: number; quiet: string }) { this.onmessage?.({ data: JSON.stringify(line) }); }
     fail(closed = false) { this.readyState = closed ? 2 : 0; this.onerror?.({}); }
   };
 }
@@ -77,25 +83,25 @@ function eventSources(list, made) {
 // order, every entry the probe gave the history and every report sent.
 function phone({ developer = true, mac = false } = {}) {
   const clock = fakeClock();
-  const sources = [], log = [], posts = [];
-  const listeners = { document: {}, window: {} };
-  const on = store => (name, fn) => (store[name] ||= []).push(fn);
-  const fire = (store, name, value = {}) => { for (const fn of listeners[store][name] || []) fn(value); };
+  const sources: PhoneLineReportsSource[] = [], log: any[] = [], posts: any[] = [];
+  const listeners: { document: PhoneLineProbeListeners; window: PhoneLineProbeListeners } = { document: {}, window: {} };
+  const on: (store: PhoneLineProbeListeners) => (name: string, fn: (event: any) => void) => number = store => (name, fn) => (store[name] ||= []).push(fn);
+  const fire = (store: "document" | "window", name: string, value = {}) => { for (const fn of listeners[store][name] || []) fn(value); };
   const document = { hidden: false, addEventListener: on(listeners.document),
     body: { classList: { contains: () => false, toggle() {} } } };
-  const navigator = { onLine: true, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+  const navigator: PhoneLineReportsNavigator = { onLine: true, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
     maxTouchPoints: 5, beacon: true,
     sendBeacon(url, blob) { log.push({ sent: "beacon", url, blob, time: clock.now }); return navigator.beacon; } };
-  let answer = "saved";
+  let answer: string | number = "saved";
   const context = vm.createContext({
     JSON, Number, Promise, Blob, URL, AbortController, console, document, navigator,
     location: { href: "https://phone.invalid/m" },
     setTimeout: (fn, ms) => clock.setTimeout(fn, ms), clearTimeout: id => clock.clearTimeout(id),
     setInterval: () => 0, requestAnimationFrame: () => 0,
     performance: { now: () => clock.now }, Date: { now: () => EPOCH + clock.now },
-    fetch: async (url, init = {}) => {
+    fetch: async (url: string, init: { body?: string } = {}) => {
       if (url !== "/clientlog") return { ok: true };
-      const body = JSON.parse(init.body);
+      const body = JSON.parse(init.body!);
       posts.push(body);
       log.push({ sent: "fetch", body, time: clock.now });
       if (answer === "throw") throw new Error("the board could not be reached");
@@ -103,21 +109,21 @@ function phone({ developer = true, mac = false } = {}) {
       const stored = answer === "saved";
       return { ok: true, status: 200, json: async () => ({ ok: true, written: stored ? 1 : 0, dropped: stored ? 0 : 1 }) };
     },
-  });
+  } satisfies PhoneLineProbeSandbox);
   context.window = context;
   context.addEventListener = on(listeners.window);
   // the board on the other end of each line: open 30 ms after asking with its
   // first line at once, a repeat 15 s after whatever it last wrote, every save
   // rung at once. A muted line says nothing more; a dropped one breaks and the
   // browser opens it again by itself 3 s later
-  const board = { rev: 100, quiet: "q" };
-  const say = line => {
+  const board = { rev: 100, quiet: "q" } as PhoneLineReportsBoard;
+  const say: (line: PhoneLineReportsSource) => void = line => {
     line.say({ rev: board.rev, quiet: board.quiet });
     clock.clearTimeout(line.next);
     line.next = clock.setTimeout(() => { if (!line.closed && line.readyState === 1 && !line.mute) say(line); }, 15000);
   };
   // a deaf board never answers a line at all
-  const serve = line => clock.setTimeout(() => { if (!line.closed && !board.deaf) { line.open(); say(line); } }, 30);
+  const serve: (line: PhoneLineReportsSource) => number = line => clock.setTimeout(() => { if (!line.closed && !board.deaf) { line.open(); say(line); } }, 30);
   board.ring = () => { board.rev++; for (const line of sources) if (!line.closed && line.readyState === 1 && !line.mute) say(line); };
   board.drop = line => {
     line.fail(); clock.clearTimeout(line.next);
@@ -130,7 +136,7 @@ function phone({ developer = true, mac = false } = {}) {
   context.phoneHistory.identity("phone-diag-test-7");
   // what the probe tells the history, as it tells it
   const note = context.phoneHistory.note;
-  context.phoneHistory.note = (event, detail) => { log.push({ event, ...detail, time: clock.now }); return note(event, detail); };
+  context.phoneHistory.note = (event: string, detail?: Record<string, unknown>) => { log.push({ event, ...detail, time: clock.now }); return note(event, detail); };
   vm.runInContext([
     `let phoneDeveloperMode = ${developer};`,
     `const macHost = ${mac ? "{ listen() { return null; } }" : "null"};`,
@@ -141,17 +147,17 @@ function phone({ developer = true, mac = false } = {}) {
   ].join("\n"), context, { filename: "m.html line probe" });
   return {
     clock, sources, board, posts, log, context, navigator,
-    get line() { return sources.at(-1); },
-    answer(value) { answer = value; },
+    get line() { return sources.at(-1)!; },
+    answer(value: string | number) { answer = value; },
     hide() { document.hidden = true; fire("document", "visibilitychange"); },
     show() { document.hidden = false; fire("document", "visibilitychange"); },
     pagehide() { fire("window", "pagehide"); },
     pageshow(persisted = true) { fire("window", "pageshow", { persisted }); },
-    developer(value) { context.__developer(value); },
+    developer(value: boolean) { context.__developer(value); },
     sent: () => log.filter(e => e.sent),
     // every line report sent so far, in order, with when and how
     async reports() {
-      const out = [];
+      const out: PhoneLineReportsReport[] = [];
       for (const e of log.filter(e => e.sent)) {
         const batch = e.sent === "beacon" ? JSON.parse(await e.blob.text()) : e.body;
         out.push({ via: e.sent, time: e.time, batch, ...batch.reports[0] });
@@ -240,7 +246,7 @@ test("in developer mode a report goes every 5 minutes on screen and once when th
   w.navigator.connection = { type: "wifi" };
   w.show();
   await w.clock.advance(5 * 60000);
-  const back = (await w.reports()).at(-1);
+  const back = (await w.reports()).at(-1)!;
   assert.deepEqual([back.n, back.reason, back.net, back.ms], [7, "period", "wifi", 300000]);
 });
 
@@ -248,7 +254,7 @@ test("in developer mode a report goes every 5 minutes on screen and once when th
 // share of the entries is everything noted since the report before it. A
 // line's gap runs from the line before it, or from asking for the line when
 // none has come since the app was shown
-function expected(log) {
+function expected(log: any[]) {
   const out = [];
   let share = [], since = null, previous = null;
   for (const e of log) {
@@ -314,7 +320,7 @@ test("a line that never reaches the phone is reported as it is: no lines, and a 
   // and a stretch in which nothing at all was said is still sent, empty
   w.context.phoneHistory.lineReport("period");
   await w.clock.advance(0);
-  const empty = (await w.reports()).at(-1);
+  const empty = (await w.reports()).at(-1)!;
   assert.deepEqual([empty.n, empty.ms, empty.lines, empty.stream, empty.gaps, empty.omitted], [2, 0, 0, [], [], 0]);
 });
 
@@ -360,7 +366,7 @@ test("the server writes a line report to the dated client log and refuses an old
   await w.clock.to(310000); w.hide();
   const reports = await w.reports();
   assert.equal(reports.length, 2);
-  const { appFolder, copyBridgeFiles } = require("./fixture-auth.cts");
+  const { appFolder, copyBridgeFiles }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
   const dir = appFolder("facilitator-line-reports-");
   try {
     await copyFile(path.join(ROOT, "server.py"), path.join(dir, "server.py"));
