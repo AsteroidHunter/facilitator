@@ -53,6 +53,10 @@
       "output": "app/magic-box.js"
     },
     {
+      "source": "app/ts/tools/probe3.ts",
+      "output": "app/probe3.js"
+    },
+    {
       "source": "app/ts/workers/board-line-worker.ts",
       "output": "app/board-line-worker.js"
     },

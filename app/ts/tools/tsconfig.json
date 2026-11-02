@@ -1,0 +1,17 @@
+{
+  "extends": "../../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    // a node script; dom for the functions it hands page.evaluate, which run in the page
+    "lib": ["es2025", "dom"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "moduleDetection": "force",
+    "verbatimModuleSyntax": true,
+    "types": ["node"],
+    "typeRoots": ["../../../tools/typescript/node_modules/@types"],
+    // puppeteer-core is the one the board's tests install, which the script loads
+    "paths": { "puppeteer-core": ["../../tests/node_modules/puppeteer-core"] },
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/app-tools.tsbuildinfo"
+  },
+  "files": ["probe3.ts"]
+}
