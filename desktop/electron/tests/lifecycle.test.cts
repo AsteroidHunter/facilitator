@@ -252,7 +252,10 @@ test("L7: facilitator restart through the app brings the board back as its own; 
     let app;
     const out: any = (found.L7 = {});
     try {
-      app = (await launch(info)).app;
+      const launched = await launch(info);
+      app = launched.app;
+      const board = launched.board;
+      const loadedAt = await board.evaluate(() => performance.timeOrigin);
 
       // through the app: SIGUSR1 to its guard, which stops the board and starts it again
       const first = h.listenerPids(info.port)[0];
@@ -269,6 +272,19 @@ test("L7: facilitator restart through the app brings the board back as its own; 
       assert.notEqual(ready.pid, first);
       assert.deepEqual(out.app.listener, [ready.pid]);
       assert.ok(viaApp.most <= 1, `${viaApp.most} board servers at one sample`);
+
+      // the page loads again after that ready (6.1): the window's reload for the
+      // restart, the page usable again from it, and a new document at the board's address
+      const readyAt = since + h.logLines(info).slice(since).findIndex(l => l.kind === "ready" && l.src === "guard");
+      const isReload = l => l.kind === "window" && l.event === "reload";
+      const reload = await h.waitForLog(info, isReload, 15000, readyAt);
+      const reloadAt = readyAt + h.logLines(info).slice(readyAt).findIndex(isReload);
+      const usableAgain = await h.waitForLog(info, l => l.kind === "usable" && l.trigger === "reload", 60000, reloadAt);
+      const reloadedAt = await h.waitFor(() => board.evaluate(() => performance.timeOrigin), t => t > loadedAt, 15000);
+      out.reload = { reload, usable: usableAgain, timeOrigin: { before: loadedAt, after: reloadedAt }, url: board.url() };
+      assert.equal(reload.why, "restart");
+      assert.ok(reloadedAt > loadedAt, "the page was not loaded again");
+      assert.equal(board.url(), info.origin + "/");
 
       // as an older cli does it, knowing no app: the cli stops the board and starts its
       // own, which the guard adopts and starts nothing
