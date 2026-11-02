@@ -9,17 +9,17 @@
 // What only an iPhone can show, the keyboard's own motion beside the card's and
 // the status bar's inset on the reported height, is proven on the simulator.
 // Here the source and the headless geometry are pinned.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { restAt } = require("./phone-rest-geometry.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { restAt }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -39,27 +39,27 @@ const LIFT = KEYBOARD + INSET - BAND;
 const WHOLE = 1.01;            // what a figure taken from offsets or rounded heights can be off by
 const SEL = "article.box.sel textarea";
 
-let browser, child, fixtureDir, origin;
+let browser: import("puppeteer-core").Browser, child: PhoneStartupServerChild, fixtureDir: string, origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  const server = createServer() as PhoneStartupPortProbe;
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const port = server.address().port;
   await new Promise(resolve => server.close(resolve));
   return port;
 }
-async function api(route, body) {
+async function api(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
-async function create(title) {
+async function create(title: string): Promise<string> {
   const result = await api("/create?owner=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
 async function settle(ms = 250) { await new Promise(resolve => setTimeout(resolve, ms)); }
 // a length at rest is fractional, and a rounded one can be off by up to a pixel
-function near(actual, expected, message, tolerance = 0.1) {
+function near(actual: number, expected: number, message: string, tolerance = 0.1) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message} (${actual}, not ${expected})`);
 }
 
@@ -67,22 +67,22 @@ function near(actual, expected, message, tolerance = 0.1) {
 // a keyboard; set(height, offsetTop) is one keyboard report, a resize and a scroll
 function fakeViewport() {
   const vv = new EventTarget();
-  const geom = { height: null, width: null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
+  const geom: PhoneStandInViewportGeometry = { height: null, width: null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
   Object.defineProperty(vv, "height", { get: () => geom.height ?? window.innerHeight });
   Object.defineProperty(vv, "width", { get: () => geom.width ?? window.innerWidth });
-  for (const key of ["offsetTop", "offsetLeft", "pageTop", "pageLeft", "scale"]) Object.defineProperty(vv, key, { get: () => geom[key] });
+  for (const key of ["offsetTop", "offsetLeft", "pageTop", "pageLeft", "scale"] as const) Object.defineProperty(vv, key, { get: () => geom[key] });
   Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
   window.__keyboard = {
-    set(height, offsetTop = 0, scale = 1) {
+    set(height: number, offsetTop = 0, scale = 1) {
       geom.height = height; geom.offsetTop = offsetTop; geom.scale = scale;
       vv.dispatchEvent(new Event("resize")); vv.dispatchEvent(new Event("scroll"));
     },
   };
 }
 
-async function openPhone(route, { fake = false, roWatch = false } = {}) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openPhone(route: string, { fake = false, roWatch = false }: { fake?: boolean; roWatch?: boolean } = {}) {
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;
@@ -106,7 +106,7 @@ async function openPhone(route, { fake = false, roWatch = false } = {}) {
 }
 
 // the measure the root takes its height from, and the boxes that take it
-function rootMeasure(page) {
+function rootMeasure(page: import("puppeteer-core").Page) {
   return page.evaluate(() => ({
     measure: getComputedStyle(document.documentElement).getPropertyValue("--root-h").trim(),
     root: Math.round(document.documentElement.getBoundingClientRect().height),
@@ -119,11 +119,11 @@ function rootMeasure(page) {
 // the card's foot, the composer's foot, and the close's own leftovers, read in
 // the visual viewport's coordinates
 function shellShape() {
-  const vvTop = window.visualViewport.offsetTop;
-  const pane = document.getElementById("pane").getBoundingClientRect();
-  const ta = document.querySelector("article.box.sel textarea").getBoundingClientRect();
-  const view = document.querySelector("article.box.sel .replyview");
-  const page = document.getElementById("page");
+  const vvTop = window.visualViewport!.offsetTop;
+  const pane = document.getElementById("pane")!.getBoundingClientRect();
+  const ta = document.querySelector("article.box.sel textarea")!.getBoundingClientRect();
+  const view = document.querySelector("article.box.sel .replyview")!;
+  const page = document.getElementById("page")!;
   const body = document.body;
   return {
     foot: pane.bottom - vvTop, rowBottom: ta.bottom - vvTop,
@@ -133,7 +133,7 @@ function shellShape() {
     kbLift: getComputedStyle(page).getPropertyValue("--kb-lift").trim(),
     // the room the card keeps under its own foot for the keyboard, which is the
     // whole of the lift now
-    paneRoom: getComputedStyle(document.getElementById("pane")).marginBottom,
+    paneRoom: getComputedStyle(document.getElementById("pane")!).marginBottom,
     answer: Math.round(view.getBoundingClientRect().height),
     replyScroll: view.scrollTop, winX: window.scrollX, winY: window.scrollY,
     shellH: body.style.getPropertyValue("--shell-h"),
@@ -308,20 +308,20 @@ test("the keyboard raises the card's bottom edge and the typing row, and nothing
   const { page, problems } = await openPhone(`/m?box=${id}`, { fake: true });
   // the edges the order names, in the visible viewport's own coordinates
   const marks = () => page.evaluate(() => {
-    const box = document.querySelector("article.box.sel");
-    const view = box.querySelector(".replyview");
-    const round = value => Math.round(value * 10) / 10;
-    const edge = (el, side) => round(el.getBoundingClientRect()[side]);
-    const pane = document.getElementById("pane");
-    const topbar = box.querySelector(".topbar");
+    const box = document.querySelector("article.box.sel")!;
+    const view = box.querySelector(".replyview")!;
+    const round: (value: number) => number = value => Math.round(value * 10) / 10;
+    const edge = (el: Element, side: "top" | "bottom") => round(el.getBoundingClientRect()[side]);
+    const pane = document.getElementById("pane")!;
+    const topbar = box.querySelector(".topbar")!;
     return {
       cardTop: edge(pane, "top"), cardBottom: edge(pane, "bottom"),
       titleBarTop: edge(topbar, "top"), titleBarBottom: edge(topbar, "bottom"),
-      rowBottom: edge(box.querySelector(".compose"), "bottom"),
+      rowBottom: edge(box.querySelector(".compose")!, "bottom"),
       answer: round(view.getBoundingClientRect().height),
       answerPad: getComputedStyle(view).paddingTop,
       answerTravel: Math.round(view.scrollHeight - view.clientHeight),
-      visible: window.visualViewport.height,
+      visible: window.visualViewport!.height,
     };
   });
   try {
@@ -338,7 +338,7 @@ test("the keyboard raises the card's bottom edge and the typing row, and nothing
     near(rest.cardBottom - up.cardBottom, rose, "the card's bottom edge did not rise with the typing row", WHOLE);
     // and nothing above that edge moves: the card keeps its top edge under the
     // status bar, and the title bar never leaves
-    for (const key of ["cardTop", "titleBarTop", "titleBarBottom"]) {
+    for (const key of ["cardTop", "titleBarTop", "titleBarBottom"] as const) {
       assert.equal(up[key], rest[key], `${key} moved with the keyboard: ${rest[key]} to ${up[key]}`);
     }
     assert.ok(up.titleBarBottom <= up.visible,
@@ -382,9 +382,9 @@ test("the close never carries the card below where it rests", async () => {
   // is written in here, which is the whole of what the device adds
   const PAD_B = 40;
   const lift = () => page.evaluate(() => {
-    const room = parseFloat(getComputedStyle(document.getElementById("pane")).marginBottom) || 0;
+    const room = parseFloat(getComputedStyle(document.getElementById("pane")!).marginBottom) || 0;
     return {
-      declared: getComputedStyle(document.getElementById("page")).getPropertyValue("--kb-lift").trim(),
+      declared: getComputedStyle(document.getElementById("page")!).getPropertyValue("--kb-lift").trim(),
       moved: -Math.round(room),
       lifting: document.body.classList.contains("lifting"),
     };
@@ -463,7 +463,7 @@ test("repeated keyboard cycles keep the answer's place and accumulate nothing", 
   try {
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
     const place = await page.evaluate(() => {
-      const v = document.querySelector("article.box.sel .replyview"); v.scrollTop = 120; return v.scrollTop;
+      const v = document.querySelector("article.box.sel .replyview")!; v.scrollTop = 120; return v.scrollTop;
     });
     assert.ok(place > 100, "the answer did not take a reading position");
     for (let cycle = 0; cycle < 3; cycle++) {
@@ -530,7 +530,7 @@ test("a card switch while the keyboard is up hands the new card the shorter answ
   await api(`/reply?box=${b}`, "Answer B.");
   const { page, problems } = await openPhone(`/m?box=${a}`, { fake: true });
   const answer = () => page.evaluate(() => {
-    const view = document.querySelector("article.box.sel .replyview");
+    const view = document.querySelector("article.box.sel .replyview")!;
     return { height: Math.round(view.getBoundingClientRect().height), pad: getComputedStyle(view).paddingTop };
   });
   try {
@@ -590,13 +590,13 @@ test("the blink holds the focused field at nothing for the whole of its run", as
     // into view. The run is sampled at its own clock rather than in real time,
     // so the reading is the animation's shape and not a race.
     const read = await page.evaluate(() => {
-      const content = document.querySelector("article.box.sel .cm-content");
+      const content = document.querySelector("article.box.sel .cm-content")!;
       content.focus();
       const blink = content.getAnimations().find(a => a.animationName === "focus-blink");
       if (!blink) return null;
       blink.pause();
-      const at = time => { blink.currentTime = time; return getComputedStyle(content).opacity; };
-      return { duration: blink.effect.getTiming().duration, start: at(0), mid: at(10), late: at(19) };
+      const at: (time: number) => string = time => { blink.currentTime = time; return getComputedStyle(content).opacity; };
+      return { duration: blink.effect!.getTiming().duration, start: at(0), mid: at(10), late: at(19) };
     });
     assert.ok(read, "no blink ran on the focused editor content");
     assert.equal(read.duration, 20, "the blink is not the one-frame run the sheet describes");
@@ -624,12 +624,12 @@ test("both the plain field and the editor content carry the owned-focus mark", a
     // the plain textarea kept as the model is marked too, so formatting off leaves
     // the focused field covered as well
     assert.equal(await page.evaluate(() =>
-      document.querySelector("article.box.sel textarea").hasAttribute("data-owned-focus")), true,
+      document.querySelector("article.box.sel textarea")!.hasAttribute("data-owned-focus")), true,
       "the plain field is not marked");
     await page.evaluate(() => ComposeFormat.setEnabled(false));
     await settle(150);
     const off = await page.evaluate(() => ({
-      marked: document.querySelector("article.box.sel textarea").hasAttribute("data-owned-focus"),
+      marked: document.querySelector("article.box.sel textarea")!.hasAttribute("data-owned-focus"),
       mirror: !!document.querySelector("article.box.sel .cm-content"),
     }));
     assert.equal(off.marked, true, "the plain field lost its mark when formatting went off");
@@ -657,7 +657,7 @@ test("a keystroke while the keyboard is up re-arms the blink on the focused edit
     // the re-arm puts its one-frame opacity blink on the focused editor content,
     // not on the scroller around it, so the reveal has nothing to centre on
     const blinked = await page.evaluate(() => {
-      const c = document.querySelector("article.box.sel .cm-content");
+      const c = document.querySelector("article.box.sel .cm-content")!;
       const before = c.getAnimations().length;
       window.blinkRow(document.querySelector("article.box.sel textarea"));
       return c.getAnimations().length > before;
@@ -683,7 +683,7 @@ test("a keyboard cycle over an open sent box drives no resize-observer loop", as
     // open the sent panel so its capped height reads off the viewport height, then
     // start the count clean
     await page.evaluate(() => {
-      const pend = document.querySelector("article.box.sel .sentwrap .answered");
+      const pend = document.querySelector<HTMLElement>("article.box.sel .sentwrap .answered")!;
       if (!pend.classList.contains("open")) pend.click();
     });
     await settle(450);

@@ -5,23 +5,23 @@
 // size and layout now, so the turn stays inside its own ticket. These checks
 // read the page's sheets and run the real spinner code; no browser, so they
 // prove what is written and touched, not the frames a phone paints.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.join(__dirname, "..");
 const HTML = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const TOKENS = readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 const LOGIC = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 
 // every rule of the phone page's sheets and the shared one, comments dropped
-function rules(css){
-  const out = [];
+function rules(css: string){
+  const out: PhoneTicketRedrawRule[] = [];
   for (const m of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)){
     const selectors = m[1].trim();
     if (selectors.startsWith("@")) continue;
-    const decls = {};
+    const decls: Record<string, string> = {};
     for (const part of m[2].split(";")){
       const at = part.indexOf(":");
       if (at > 0) decls[part.slice(0, at).trim()] = part.slice(at + 1).replace(/\s+/g, " ").trim();
@@ -33,8 +33,8 @@ function rules(css){
 const PAGE = [...HTML.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
 const ALL = [...rules(PAGE), ...rules(TOKENS)];
 // the rule's subject, the last compound of a selector: the element it styles
-const subject = selector => selector.split(/\s*[>+~]\s*|\s+/).pop();
-const isRow = selector => { const s = subject(selector); return /(^|[^\w-])\.trow(?![\w-])/.test(s) && !s.includes("::"); };
+const subject: (selector: string) => string = selector => selector.split(/\s*[>+~]\s*|\s+/).pop()!;
+const isRow: (selector: string) => boolean = selector => { const s = subject(selector); return /(^|[^\w-])\.trow(?![\w-])/.test(s) && !s.includes("::"); };
 const SIZING = /^(?:(?:min-|max-)?(?:height|width)|block-size|inline-size|aspect-ratio|flex(?:-basis|-grow|-shrink)?|align-self|display)$/;
 
 test("a ticket is contained in size and layout, and never in paint", () => {
@@ -51,7 +51,7 @@ test("a ticket is contained in size and layout, and never in paint", () => {
 });
 
 test("nothing sizes a ticket by what it holds, so containing its size changes none", () => {
-  const base = ALL.find(r => r.selectors.length === 1 && r.selectors[0] === ".trow");
+  const base = ALL.find(r => r.selectors.length === 1 && r.selectors[0] === ".trow")!;
   // a fixed height that does not grow or shrink in its column ...
   assert.equal(base.decls.height, "calc(52 * var(--u))");
   assert.equal(base.decls.flex, "none");
@@ -70,17 +70,17 @@ test("nothing sizes a ticket by what it holds, so containing its size changes no
 test("a spinner turn writes only the glyph in its own ticket's age slot", () => {
   const from = LOGIC.indexOf("const SPIN_FRAMES"), to = LOGIC.indexOf("// ---- the card's own spinner");
   assert.ok(from > 0 && to > from, "the list's spinner code is where it was");
-  const writes = [];
+  const writes: [string, string, any, any][] = [];
   // a ticket that lets the turn read its id and find its age slot, logs every
   // write, and has nothing else to call
-  const ticket = (id, glyph) => {
-    const age = new Proxy({ textContent: glyph }, { set(o, k, v){ writes.push([id, "age", k, v]); o[k] = v; return true; } });
-    const dataset = new Proxy({ id }, { set(o, k, v){ writes.push([id, "dataset", k, v]); o[k] = v; return true; } });
-    return new Proxy({ dataset, querySelector: sel => sel === ".tage" ? age : null, age },
+  const ticket = (id: string, glyph: string) => {
+    const age = new Proxy<PhoneTicketRedrawSlot>({ textContent: glyph }, { set(o, k, v){ writes.push([id, "age", k, v]); o[k] = v; return true; } });
+    const dataset = new Proxy<PhoneTicketRedrawSlot>({ id }, { set(o, k, v){ writes.push([id, "dataset", k, v]); o[k] = v; return true; } });
+    return new Proxy<PhoneTicketRedrawRow>({ dataset, querySelector: sel => sel === ".tage" ? age : null, age },
       { set(o, k, v){ writes.push([id, "row", k, v]); o[k] = v; return true; } });
   };
   const rows = [ticket("a", "|"), ticket("b", "|")];
-  let now = 1_000_000, tick = null;
+  let now = 1_000_000, tick: (() => void) | null = null;
   const context = vm.createContext({
     Date: { now: () => now },
     setInterval: fn => { tick = fn; return 1; }, clearInterval(){},
@@ -90,16 +90,16 @@ test("a spinner turn writes only the glyph in its own ticket's age slot", () => 
       querySelectorAll: sel => sel === "#tiklist .trow.working" ? rows : [],
       querySelector: sel => sel.startsWith("#tiklist .trow.working") ? (sel.includes(".tage") ? rows[0].age : rows[0]) : null,
     },
-  });
+  } satisfies PhoneTicketRedrawSandbox);
   vm.runInContext(LOGIC.slice(from, to), context);
   vm.runInContext("syncSpinner()", context);
   assert.equal(typeof tick, "function", "the ticker runs while a ticket works");
   const frames = vm.runInContext("SPIN_FRAMES", context);
-  const seen = { a: new Set(), b: new Set() };
+  const seen: Record<string, Set<unknown>> = { a: new Set(), b: new Set() };
   for (let i = 0; i < 8; i++){
     writes.length = 0;
     now += 180;
-    tick();
+    tick!();
     for (const [id, where, key, value] of writes){
       assert.equal(where, "age", `a turn wrote ${where}.${key} on ticket ${id}`);
       assert.equal(key, "textContent");

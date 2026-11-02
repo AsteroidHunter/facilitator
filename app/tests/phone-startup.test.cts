@@ -11,15 +11,15 @@
 // The board here is invented and lives in a temp directory. The launch image's
 // squid is a fixture PNG built in this file, not the product asset.
 // Screenshots land under /tmp/m627-startup-shots unless M627_SHOTS says otherwise.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { createServer } = require("node:http");
-const { mkdir, mkdtemp, readFile, rm } = require("node:fs/promises");
-const { existsSync } = require("node:fs");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const zlib = require("node:zlib");
-const puppeteer = require("puppeteer-core");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { mkdir, mkdtemp, readFile, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { existsSync }: typeof import("node:fs") = require("node:fs");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const zlib: typeof import("node:zlib") = require("node:zlib");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
 
 const ROOT = path.resolve(__dirname, "..");
 // the read-only scope copy of the pastureland phone app, which is where the
@@ -43,8 +43,8 @@ const PAGE_FILES = ["card-markdown.js", "card-logic.js", "card-report.js", "card
 // row then changes height under the reader
 const EDITOR_FILE = "cm-markdown.js";
 
-let profiles = [];
-let fixture = null;
+let profiles: string[] = [];
+let fixture: PhoneStartupControl | null = null;
 let mHtml = "";
 
 // ---- a squid stand-in ---------------------------------------------------------------
@@ -63,12 +63,12 @@ function crcTable() {
   return table;
 }
 const CRC = crcTable();
-function crc32(buf) {
+function crc32(buf: Buffer) {
   let c = -1;
   for (const byte of buf) c = CRC[(c ^ byte) & 0xff] ^ (c >>> 8);
   return (c ^ -1) >>> 0;
 }
-function pngChunk(type, data) {
+function pngChunk(type: string, data: Buffer) {
   const head = Buffer.alloc(8);
   head.writeUInt32BE(data.length, 0);
   head.write(type, 4, "ascii");
@@ -107,7 +107,7 @@ function fixtureSquid(width = 60, height = 90) {
 // A board that answers however the test tells it to. "ok" and "empty" answer a
 // reading; "fail" cuts the connection the way a bridge that is off or a phone in
 // airplane mode does; "hang" answers nothing at all, which is the slow start.
-function boardState(boxes, rev = 7) {
+function boardState(boxes: PhoneStartupBox[], rev = 7) {
   return {
     rev, changed: true, now: Date.now() / 1000,
     title: "startup fixture board",
@@ -128,7 +128,7 @@ function boardState(boxes, rev = 7) {
     },
   };
 }
-function fixtureBox(id, title, owner, reply) {
+function fixtureBox(id: string, title: string, owner: string, reply: string) {
   return {
     id, title, owner, bucket: "now", ball: "you", state: "queued",
     context: "An invented card for the startup fixture.",
@@ -163,19 +163,19 @@ async function startFixture() {
     waitingImages: [],
     waitingEditors: [],
     hung: [],
-  };
-  const files = new Map();
+  } as unknown as PhoneStartupControl;
+  const files = new Map<string, Buffer>();
   for (const name of PAGE_FILES) files.set("/" + name, await readFile(path.join(ROOT, name)));
   // a board whose default has typed formatting on: the server writes this ahead
   // of the file, and the readiness checks below need the editor to be coming
   files.set("/compose-format.js", Buffer.concat([
-    Buffer.from("globalThis.COMPOSE_FORMAT_DEFAULT=true;"), files.get("/compose-format.js")]));
+    Buffer.from("globalThis.COMPOSE_FORMAT_DEFAULT=true;"), files.get("/compose-format.js")!]));
   const editorSource = await readFile(path.join(ROOT, EDITOR_FILE));
   const manifest = await readFile(path.join(ROOT, "m-manifest.json"));
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, "http://127.0.0.1");
-    const send = (code, body, type) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    const send = (code: number, body: string | Buffer, type: string) => {
       res.writeHead(code, { "content-type": type, "cache-control": "no-store" });
       res.end(body);
     };
@@ -187,7 +187,7 @@ async function startFixture() {
     }
     if (files.has(url.pathname)) {
       const type = url.pathname.endsWith(".css") ? "text/css" : "application/javascript";
-      return send(200, files.get(url.pathname), type + "; charset=utf-8");
+      return send(200, files.get(url.pathname)!, type + "; charset=utf-8");
     }
     if (url.pathname === "/m-manifest.json") return send(200, manifest, "application/manifest+json");
     if (url.pathname === "/m-splash-squid.png") {
@@ -241,8 +241,8 @@ async function startFixture() {
       return send(200, JSON.stringify(boardState(boxes, control.rev)), "application/json");
     }
     send(404, "{}", "application/json");
-  });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  }) as PhoneStartupPortProbe;
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   control.origin = "http://127.0.0.1:" + server.address().port;
   control.releaseDoc = () => {
     control.holdDoc = false;
@@ -276,11 +276,11 @@ async function startFixture() {
 }
 
 // ---- the browser --------------------------------------------------------------------
-async function launchApp(url) {
+async function launchApp(url: string | null) {
   const userDataDir = await mkdtemp(path.join(tmpdir(), "m627-app-"));
   profiles.push(userDataDir);
   const browser = await puppeteer.launch({
-    executablePath: CHROME, headless: "new", userDataDir, defaultViewport: null,
+    executablePath: CHROME, headless: "new" as unknown as true, userDataDir, defaultViewport: null,
     args: ["--no-first-run", "--no-default-browser-check", "--window-size=390,844",
            ...(url ? ["--app=" + url] : [])],
   });
@@ -291,7 +291,7 @@ async function launchApp(url) {
 // reload the page to change the mobile and touch flags, and the document these
 // tests open with is deliberately held back, so a reload would wait forever on a
 // navigation nothing is answering.
-async function phoneScreen(page, viewport = PHONE) {
+async function phoneScreen(page: import("puppeteer-core").Page, viewport = PHONE) {
   const cdp = await page.createCDPSession();
   await cdp.send("Emulation.setDeviceMetricsOverride", {
     width: viewport.width, height: viewport.height,
@@ -304,11 +304,11 @@ async function phoneScreen(page, viewport = PHONE) {
 // Open the page the way the phone does, with the document held back until the
 // window is a phone and the watchers are on it, so the first frames are the
 // test's to look at.
-async function openInstalled(control, opts = {}) {
+async function openInstalled(control: PhoneStartupControl, opts: PhoneStartupOpenOptions = {}) {
   control.holdDoc = true;
   const browser = await launchApp(control.origin + "/m");
   const deadline = Date.now() + 10000;
-  let page = null;
+  let page: BrowserFixturePage | null | undefined = null;
   while (Date.now() < deadline) {
     const pages = await browser.pages();
     page = pages[pages.length - 1];
@@ -316,7 +316,7 @@ async function openInstalled(control, opts = {}) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   assert.ok(page, "the app window never appeared");
-  const problems = [];
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     const text = message.text();
@@ -369,20 +369,20 @@ async function openInstalled(control, opts = {}) {
 }
 
 // what the curtain looks like this instant
-async function readCurtain(page) {
+async function readCurtain(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const el = document.getElementById("loading");
     if (!el) return { present: false };
-    const globe = el.querySelector(".globe");
-    const coast = el.querySelector(".coast");
-    const earth = el.querySelector(".earth");
+    const globe = el.querySelector(".globe")!;
+    const coast = el.querySelector(".coast")!;
+    const earth = el.querySelector(".earth")!;
     const style = getComputedStyle(el);
     const globeStyle = getComputedStyle(globe);
     const rect = el.getBoundingClientRect();
     const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
     return {
       present: true,
-      parent: el.parentElement.tagName,
+      parent: el.parentElement!.tagName,
       down: el.classList.contains("down"),
       opacity: Number(style.opacity),
       background: style.backgroundColor,
@@ -398,23 +398,23 @@ async function readCurtain(page) {
       pending: earth.getAnimations().map(a => a.pending),
       clock: earth.getAnimations().map(a => Number(a.currentTime)),
       names: earth.getAnimations().map(a => a.animationName),
-      sceneNames: el.querySelector(".scene").getAnimations().map(a => a.animationName),
+      sceneNames: el.querySelector(".scene")!.getAnimations().map(a => a.animationName),
     };
   });
 }
 
 // the globe is turning if its own clock moved on, which a compositor-driven
 // animation reports even where a computed transform is slow to catch up
-async function movedSince(page, before, ms = 400) {
+async function movedSince(page: import("puppeteer-core").Page, before: Awaited<ReturnType<typeof readCurtain>>, ms = 400) {
   await new Promise(resolve => setTimeout(resolve, ms));
   const now = await readCurtain(page);
-  const ticked = now.clock[0] !== undefined && before.clock[0] !== undefined &&
-                 now.clock[0] > before.clock[0];
+  const ticked = now.clock![0] !== undefined && before.clock![0] !== undefined &&
+                 now.clock![0] > before.clock![0];
   return { moved: ticked || now.transform !== before.transform, now };
 }
 
 // Wait for pending pause tasks and rendered frames before sampling motion.
-async function pausedAndSettled(page, selector, timeout = 20000) {
+async function pausedAndSettled(page: import("puppeteer-core").Page, selector: string, timeout = 20000) {
   await page.waitForFunction(sel => {
     const el = document.querySelector(sel);
     if (!el) return false;
@@ -422,12 +422,12 @@ async function pausedAndSettled(page, selector, timeout = 20000) {
     return list.length > 0 && list.every(a => a.playState === "paused");
   }, { timeout, polling: "raf" }, selector);
   await page.evaluate(async sel => {
-    const list = document.querySelector(sel).getAnimations();
+    const list = document.querySelector(sel)!.getAnimations();
     await Promise.all(list.map(a => a.ready));
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   }, selector);
   const state = await page.evaluate(sel => {
-    const list = document.querySelector(sel).getAnimations();
+    const list = document.querySelector(sel)!.getAnimations();
     return { pending: list.map(a => a.pending), play: list.map(a => a.playState) };
   }, selector);
   assert.deepEqual(state.pending.filter(Boolean), [],
@@ -438,7 +438,7 @@ async function pausedAndSettled(page, selector, timeout = 20000) {
     JSON.stringify(state));
 }
 
-async function shot(page, name) {
+async function shot(page: import("puppeteer-core").Page, name: string) {
   await page.screenshot({ path: path.join(SHOTS, name + ".png") });
 }
 
@@ -456,7 +456,7 @@ after(async () => {
 // ---- what the document itself carries ------------------------------------------------
 
 test("the served page carries the curtain before any script, and it fetches nothing", async () => {
-  const served = await (await fetch(fixture.origin + "/m")).text();
+  const served = await (await fetch(fixture!.origin + "/m")).text();
   const curtain = served.indexOf('<div id="loading"');
   assert.ok(curtain > 0, "the served page has no curtain");
   assert.ok(curtain < served.indexOf("<script"), "the curtain is drawn after the first script");
@@ -489,14 +489,14 @@ test("the picture and its timings are the ones taken from the pastureland page",
     ["the coastline is 0.2vmin of black", /stroke:#000000; stroke-width:0\.2vmin/],
     ["the turn slides by one whole world", /from\{transform:translateX\(-50%\)\}\s*to\{transform:translateX\(0\)\}/],
     ["a browser tab hides it", /@media \(display-mode: browser\)\{\s*#loading\{display:none\}/],
-  ]) assert.ok(pattern.test(sheet), what);
+  ] as [string, RegExp][]) assert.ok(pattern.test(sheet), what);
   // the loop closes on itself: the strip carries the world twice over and is
   // four circles wide, so sliding by half of it puts the second copy exactly
   // where the first stood and no seam can walk across the globe
   const copies = (mHtml.match(/<use href="#land"/g) || []).length;
   assert.equal(copies, 2, "the strip does not carry the world twice");
-  const stripWidth = Number(/width:(\d+)%/.exec(sheet)[1]);
-  const slide = Number(/translateX\(-(\d+)%\)/.exec(sheet)[1]);
+  const stripWidth = Number(/width:(\d+)%/.exec(sheet)![1]);
+  const slide = Number(/translateX\(-(\d+)%\)/.exec(sheet)![1]);
   assert.equal(slide, 100 / copies, "the turn does not slide by exactly one copy of the map");
   assert.equal(stripWidth / copies, 200, "one copy of the map is not two circles wide");
 
@@ -505,26 +505,26 @@ test("the picture and its timings are the ones taken from the pastureland page",
     return;
   }
   const reference = await readFile(PASTURELAND_REF, "utf8");
-  const shapeOf = text => /<path id="land"[^>]* d="([^"]+)"/.exec(text)[1];
+  const shapeOf: (text: string) => string = text => /<path id="land"[^>]* d="([^"]+)"/.exec(text)![1];
   assert.equal(shapeOf(mHtml), shapeOf(reference), "the coastline is not the shape it was copied from");
 });
 
 test("the launch image's numbers and the stillness rule, on their own", async () => {
-  const { browser, page } = await openInstalled(fixture);
+  const { browser, page } = await openInstalled(fixture!);
   try {
     const out = await page.evaluate(() => {
       const g = splashLayout({ screenW: 390, screenH: 844, dpr: 3, logoAspect: 60 / 90 });
       const square = splashLayout({ screenW: 375, screenH: 667, dpr: 2, logoAspect: 1 });
       const wide = splashLayout({ screenW: 844, screenH: 390, dpr: 3, logoAspect: 1 });
       // a recording stand-in, so the draw can be read without a real canvas
-      const calls = [];
+      const calls: unknown[][] = [];
       const stub = {
         fillStyle: "", font: "", textAlign: "", textBaseline: "",
-        fillRect: (...a) => calls.push(["fillRect", stub.fillStyle, ...a]),
-        drawImage: (...a) => calls.push(["drawImage", ...a.slice(1)]),
-        fillText: (...a) => calls.push(["fillText", stub.fillStyle, stub.textAlign, stub.textBaseline, ...a]),
+        fillRect: (...a: unknown[]) => calls.push(["fillRect", stub.fillStyle, ...a]),
+        drawImage: (...a: unknown[]) => calls.push(["drawImage", ...a.slice(1)]),
+        fillText: (...a: unknown[]) => calls.push(["fillText", stub.fillStyle, stub.textAlign, stub.textBaseline, ...a]),
         save: () => calls.push(["save"]), restore: () => calls.push(["restore"]),
-        scale: (...a) => calls.push(["scale", ...a]),
+        scale: (...a: unknown[]) => calls.push(["scale", ...a]),
       };
       paintSplash(stub, { width: 60, height: 90 }, g);
       // a context that refuses everything but the plainest family must still
@@ -597,7 +597,7 @@ test("the launch image's numbers and the stillness rule, on their own", async ()
     // white first, then the logo at its rect, then the line, in that order
     assert.deepEqual(out.calls[0], ["fillRect", "#ffffff", 0, 0, 1170, 2532]);
     assert.deepEqual(out.calls[1].slice(0, 1), ["drawImage"]);
-    const text = out.calls.find(c => c[0] === "fillText");
+    const text = out.calls.find(c => c[0] === "fillText")!;
     assert.equal(text[1], "#aeaeb2");
     assert.deepEqual(text.slice(2, 4), ["center", "middle"]);
     assert.equal(text[4], "@theonetrueakash");
@@ -620,8 +620,8 @@ test("the launch image's numbers and the stillness rule, on their own", async ()
 // ---- what an installed open actually shows -------------------------------------------
 
 test("the curtain holds past the old two second cap while the board has not answered", async () => {
-  fixture.mode = "hang";
-  const { browser, page, problems } = await openInstalled(fixture);
+  fixture!.mode = "hang";
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     await new Promise(resolve => setTimeout(resolve, 2600));
     const curtain = await readCurtain(page);
@@ -645,14 +645,14 @@ test("the curtain holds past the old two second cap while the board has not answ
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.mode = "ok";
-    for (const res of fixture.hung.splice(0)) res.destroy();
+    fixture!.mode = "ok";
+    for (const res of fixture!.hung.splice(0)) res.destroy();
   }
 });
 
 test("a reading that fails stops the globe where it stands and turns it red", async () => {
-  fixture.mode = "fail";
-  const { browser, page, problems } = await openInstalled(fixture);
+  fixture!.mode = "fail";
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => document.getElementById("loading")?.classList.contains("down"),
       { timeout: 10000 });
@@ -672,43 +672,43 @@ test("a reading that fails stops the globe where it stands and turns it red", as
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.mode = "ok";
+    fixture!.mode = "ok";
   }
 });
 
 test("nothing but a live reading takes the curtain down", async () => {
-  fixture.mode = "fail";
-  const { browser, page } = await openInstalled(fixture);
+  fixture!.mode = "fail";
+  const { browser, page } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => document.getElementById("loading")?.classList.contains("down"),
       { timeout: 10000 });
-    const before = fixture.reads;
+    const before = fixture!.reads;
     await new Promise(resolve => setTimeout(resolve, 6000));
     const curtain = await readCurtain(page);
     assert.equal(curtain.present, true, "the curtain came down without a reading");
     assert.equal(curtain.down, true, "the globe stopped saying the board was unreachable");
     assert.equal(curtain.opacity, 1);
-    assert.ok(fixture.reads > before, "the page stopped asking for the board");
+    assert.ok(fixture!.reads > before, "the page stopped asking for the board");
     const inside = await page.evaluate(() => ({
       stated: document.body.classList.contains("stated"),
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
       lifted: window.__liftAt,
     }));
     assert.deepEqual(inside, { stated: false, cards: 0, lifted: null });
   } finally {
     await browser.close();
-    fixture.mode = "ok";
+    fixture!.mode = "ok";
   }
 });
 
 test("the globe turns again and the board arrives when the connection comes back", async () => {
-  fixture.mode = "fail";
-  const { browser, page, problems } = await openInstalled(fixture);
+  fixture!.mode = "fail";
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => document.getElementById("loading")?.classList.contains("down"),
       { timeout: 10000 });
     const stopped = await readCurtain(page);
-    fixture.mode = "ok";
+    fixture!.mode = "ok";
     await page.waitForFunction(() => {
       const el = document.getElementById("loading");
       return el && !el.classList.contains("down");
@@ -717,15 +717,15 @@ test("the globe turns again and the board arrives when the connection comes back
     assert.deepEqual(turning.play, ["running"], "the globe did not start turning again");
     assert.equal(turning.border, "rgb(0, 0, 0)", "the globe stayed red after the board answered");
     assert.equal(turning.present, true, "the curtain went the instant the reading landed");
-    assert.ok(turning.clock[0] >= stopped.clock[0], "the globe went back to where it started");
+    assert.ok(turning.clock[0] >= stopped.clock![0], "the globe went back to where it started");
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 20000 });
     const after = await page.evaluate(() => ({
       lift: window.__liftAt - window.__loadAt,
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
       board: lastState.boxes.length,
       shown: !!document.querySelector("#cards .box.sel"),
-      blank: document.getElementById("pane").classList.contains("blank"),
-      emptyShown: getComputedStyle(document.getElementById("empty")).display !== "none",
+      blank: document.getElementById("pane")!.classList.contains("blank"),
+      emptyShown: getComputedStyle(document.getElementById("empty")!).display !== "none",
       stated: document.body.classList.contains("stated"),
       frames: startupFrames,
     }));
@@ -741,52 +741,52 @@ test("the globe turns again and the board arrives when the connection comes back
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.mode = "ok";
+    fixture!.mode = "ok";
   }
 });
 
 test("a slow first answer is waited for, and released the moment it settles", async () => {
-  fixture.mode = "hang";
-  const { browser, page, problems } = await openInstalled(fixture);
+  fixture!.mode = "hang";
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     await new Promise(resolve => setTimeout(resolve, 2500));
     assert.equal((await readCurtain(page)).present, true, "the curtain went while the answer was still out");
-    fixture.mode = "ok";
-    for (const res of fixture.hung.splice(0)) res.destroy();   // the hung read fails, the next one lands
+    fixture!.mode = "ok";
+    for (const res of fixture!.hung.splice(0)) res.destroy();   // the hung read fails, the next one lands
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 25000 });
     const after = await page.evaluate(() => ({
       lift: window.__liftAt - window.__loadAt,
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
     }));
     assert.ok(after.lift > 2500, "the curtain came down before the answer did");
     assert.equal(after.cards, BUILT_BOXES);
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.mode = "ok";
+    fixture!.mode = "ok";
   }
 });
 
 test("a board that really is empty says so, and only once a reading proves it", async () => {
   // held first, so the page is looked at while it has read nothing at all
-  fixture.mode = "hang";
-  const { browser, page, problems } = await openInstalled(fixture);
+  fixture!.mode = "hang";
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     const early = await page.evaluate(() => ({
       stated: document.body.classList.contains("stated"),
-      emptyShown: getComputedStyle(document.getElementById("empty")).display !== "none",
-      blank: document.getElementById("pane").classList.contains("blank"),
+      emptyShown: getComputedStyle(document.getElementById("empty")!).display !== "none",
+      blank: document.getElementById("pane")!.classList.contains("blank"),
     }));
     assert.deepEqual(early, { stated: false, emptyShown: false, blank: true },
       "the page said the tab was empty before it had read one");
-    fixture.mode = "empty";
-    for (const res of fixture.hung.splice(0)) res.destroy();
+    fixture!.mode = "empty";
+    for (const res of fixture!.hung.splice(0)) res.destroy();
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 25000 });
     const after = await page.evaluate(() => ({
       stated: document.body.classList.contains("stated"),
-      emptyShown: getComputedStyle(document.getElementById("empty")).display !== "none",
-      text: document.getElementById("empty").textContent,
-      cards: document.getElementById("cards").childElementCount,
+      emptyShown: getComputedStyle(document.getElementById("empty")!).display !== "none",
+      text: document.getElementById("empty")!.textContent,
+      cards: document.getElementById("cards")!.childElementCount,
     }));
     assert.equal(after.stated, true);
     assert.equal(after.emptyShown, true, "a board that is really empty did not say so");
@@ -796,21 +796,21 @@ test("a board that really is empty says so, and only once a reading proves it", 
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.mode = "ok";
+    fixture!.mode = "ok";
   }
 });
 
 test("a connection lost after the start never brings the curtain back", async () => {
-  const { browser, page, problems } = await openInstalled(fixture);
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 20000 });
-    fixture.mode = "fail";
+    fixture!.mode = "fail";
     await page.waitForFunction(() => pollFails >= 2, { timeout: 30000 });
     const after = await page.evaluate(() => ({
       curtain: !!document.getElementById("loading"),
       bar: document.getElementById("offline"),
       down: document.body.classList.contains("down"),
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
     }));
     assert.equal(after.curtain, false, "the startup curtain came back after a later drop");
     assert.equal(after.bar, null, "a bar stands under the tabs");
@@ -820,13 +820,13 @@ test("a connection lost after the start never brings the curtain back", async ()
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.mode = "ok";
+    fixture!.mode = "ok";
   }
 });
 
 test("reduced motion keeps the globe turning, and a failed reading still stops it", async t => {
-  fixture.mode = "hang";
-  const { browser, page } = await openInstalled(fixture, { reducedMotion: true });
+  fixture!.mode = "hang";
+  const { browser, page } = await openInstalled(fixture!, { reducedMotion: true });
   try {
     const reduced = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
     assert.equal(reduced, true, "reduced motion was not in force");
@@ -837,10 +837,10 @@ test("reduced motion keeps the globe turning, and a failed reading still stops i
     const { moved } = await movedSince(page, curtain);
     assert.equal(moved, true, "the globe held still under reduced motion, which is what failure means here");
     // the rest of the page keeps the blanket rule
-    const still = await page.evaluate(() => getComputedStyle(document.getElementById("page")).transitionDuration);
+    const still = await page.evaluate(() => getComputedStyle(document.getElementById("page")!).transitionDuration);
     assert.equal(still, "0s", "reduced motion stopped applying to the page itself");
-    fixture.mode = "fail";
-    for (const res of fixture.hung.splice(0)) res.destroy();
+    fixture!.mode = "fail";
+    for (const res of fixture!.hung.splice(0)) res.destroy();
     await page.waitForFunction(() => document.getElementById("loading")?.classList.contains("down"),
       { timeout: 20000 });
     // A paused playState can precede the applied pause.
@@ -850,28 +850,28 @@ test("reduced motion keeps the globe turning, and a failed reading still stops i
     assert.deepEqual(down.pending, [false], "the globe's pause was still pending when it was sampled");
     assert.equal(down.border, "rgb(168, 68, 42)");
     const after = await movedSince(page, down, 600);
-    const sample = value => ({ clock: value.clock, transform: value.transform, pending: value.pending });
+    const sample: (value: Awaited<ReturnType<typeof readCurtain>>) => object = value => ({ clock: value.clock, transform: value.transform, pending: value.pending });
     t.diagnostic(JSON.stringify({ stoppedBefore: sample(down), stoppedAfter: sample(after.now) }));
     // both halves of stopped, named separately so a failure says which moved
-    assert.equal(after.now.clock[0], down.clock[0],
-      "the stopped globe's clock moved on: " + down.clock[0] + " to " + after.now.clock[0]);
+    assert.equal(after.now.clock![0], down.clock[0],
+      "the stopped globe's clock moved on: " + down.clock[0] + " to " + after.now.clock![0]);
     assert.equal(after.now.transform, down.transform,
       "the stopped globe's transform moved on: " + down.transform +
       " to " + after.now.transform);
     assert.equal(after.moved, false, "the stopped globe moved");
   } finally {
     await browser.close();
-    fixture.mode = "ok";
+    fixture!.mode = "ok";
   }
 });
 
 test("the phone's own launch image is painted for this device and registered", async () => {
-  const { browser, page, problems } = await openInstalled(fixture);
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => !!document.querySelector("link[rel=apple-touch-startup-image]"),
       { timeout: 20000 });
     const out = await page.evaluate(async () => {
-      const link = document.querySelector("link[rel=apple-touch-startup-image]");
+      const link = document.querySelector<HTMLLinkElement>("link[rel=apple-touch-startup-image]")!;
       const layout = splashLayout({ screenW: screen.width, screenH: screen.height,
         dpr: devicePixelRatio, logoAspect: 60 / 90 });
       const img = new Image();
@@ -879,14 +879,14 @@ test("the phone's own launch image is painted for this device and registered", a
       await img.decode();
       const canvas = document.createElement("canvas");
       canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d")!;
       ctx.drawImage(img, 0, 0);
-      const at = (x, y) => Array.from(ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data);
+      const at = (x: number, y: number) => Array.from(ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data);
       // the middle of the logo's box, a corner well outside it, and the row the
       // credit line sits on
       const mid = at(canvas.width / 2, canvas.height / 2);
       const corner = at(4, 4);
-      let handleInk = null;
+      let handleInk: number[] | null = null;
       const row = ctx.getImageData(0, Math.round(layout.handleCenterY), canvas.width, 1).data;
       for (let x = 0; x < canvas.width; x++) {
         const p = [row[x * 4], row[x * 4 + 1], row[x * 4 + 2]];
@@ -916,28 +916,28 @@ test("the phone's own launch image is painted for this device and registered", a
 });
 
 test("a missing squid costs the launch image and nothing else", async () => {
-  fixture.splash = null;
-  const { browser, page, problems } = await openInstalled(fixture);
+  fixture!.splash = null;
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 20000 });
     const out = await page.evaluate(() => ({
       links: document.querySelectorAll("link[rel=apple-touch-startup-image]").length,
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
     }));
     assert.equal(out.links, 0, "a launch image was registered from a file that is not there");
     assert.equal(out.cards, BUILT_BOXES, "a missing squid stopped the board being drawn");
     assert.deepEqual(problems, [], "a missing squid was reported as a page problem");
   } finally {
     await browser.close();
-    fixture.splash = fixtureSquid();
+    fixture!.splash = fixtureSquid();
   }
 });
 
 test("a normal browser tab shows no curtain at all", async () => {
   const browser = await launchApp(null);
   try {
-    const page = await browser.newPage();
-    const problems = [];
+    const page: BrowserFixturePage = await browser.newPage();
+    const problems: string[] = [];
     page.on("console", m => {
       if (m.type() !== "error") return;
       const text = m.text();
@@ -947,12 +947,12 @@ test("a normal browser tab shows no curtain at all", async () => {
     });
     page.on("pageerror", e => problems.push("pageerror: " + e.message));
     await phoneScreen(page);
-    await page.goto(fixture.origin + "/m", { waitUntil: "domcontentloaded" });
+    await page.goto(fixture!.origin + "/m", { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => lastState !== null, { timeout: 20000 });
     const out = await page.evaluate(() => ({
       standalone: matchMedia("(display-mode: standalone)").matches,
       curtain: !!document.getElementById("loading"),
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
       shown: !!document.querySelector("#cards .box.sel"),
       launchImage: document.querySelectorAll("link[rel=apple-touch-startup-image]").length,
       appleTarget: /iP(hone|od|ad)/.test(navigator.userAgent) ||
@@ -978,14 +978,14 @@ test("a normal browser tab shows no curtain at all", async () => {
 });
 
 test("the curtain sits outside the page the menus scale, and the menus still work after it", async () => {
-  const { browser, page, problems } = await openInstalled(fixture);
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     const held = await page.evaluate(() => {
-      const el = document.getElementById("loading");
-      const page_ = document.getElementById("page");
-      return { parent: el.parentElement.id || el.parentElement.tagName,
+      const el = document.getElementById("loading")!;
+      const page_ = document.getElementById("page")!;
+      return { parent: el.parentElement!.id || el.parentElement!.tagName,
                insidePage: page_.contains(el),
-               scrimParent: document.getElementById("scrim").parentElement.tagName };
+               scrimParent: document.getElementById("scrim")!.parentElement!.tagName };
     });
     assert.equal(held.insidePage, false, "the curtain is inside the page, which is scaled while a menu is out");
     assert.equal(held.parent, "BODY");
@@ -994,10 +994,10 @@ test("the curtain sits outside the page the menus scale, and the menus still wor
     await page.evaluate(() => openDrawer());
     await new Promise(resolve => setTimeout(resolve, 800));
     const open = await page.evaluate(() => ({
-      shift: getComputedStyle(document.getElementById("tickets")).transform,
-      down: new DOMMatrix(getComputedStyle(document.getElementById("pane")).transform).m42,
+      shift: getComputedStyle(document.getElementById("tickets")!).transform,
+      down: new DOMMatrix(getComputedStyle(document.getElementById("pane")!).transform).m42,
       rows: document.querySelectorAll("#tiklist .trow").length,
-      visible: getComputedStyle(document.getElementById("tickets")).visibility,
+      visible: getComputedStyle(document.getElementById("tickets")!).visibility,
     }));
     assert.equal(open.visible, "visible", "the drawer did not open after the curtain went");
     assert.ok(open.down > 100, "the card did not go down for the list");
@@ -1020,12 +1020,12 @@ test("the curtain sits outside the page the menus scale, and the menus still wor
 // and a picture whose loading is over because it failed.
 
 // where the shown card's own pictures stand this instant
-async function readArt(page) {
+async function readArt(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const card = document.querySelector("#cards .box.sel");
     const shown = card ? Array.from(card.querySelectorAll("img")) : [];
-    const hidden = Array.from(document.querySelectorAll("#cards .box:not(.sel) img"));
-    const state = img => ({ complete: img.complete, natural: img.naturalWidth,
+    const hidden = Array.from(document.querySelectorAll<HTMLImageElement>("#cards .box:not(.sel) img"));
+    const state: (img: HTMLImageElement) => { complete: boolean; natural: number; src: string } = img => ({ complete: img.complete, natural: img.naturalWidth,
                             src: new URL(img.src).pathname });
     return { shown: shown.map(state), hidden: hidden.map(state),
              cardShown: !!card && card.getClientRects().length > 0 };
@@ -1033,13 +1033,13 @@ async function readArt(page) {
 }
 
 test("a picture the reader can see holds the curtain past the old three second bound", async () => {
-  fixture.holdImage = true;
-  fixture.boxes = [
+  fixture!.holdImage = true;
+  fixture!.boxes = [
     fixtureBox("f1", "A card with a picture on it", "facilitator",
       "Before the picture.\n\n![a shot](/uploads/slow.png)\n\nAfter the picture."),
     fixtureBox("p1", "Another lane's card", "pastureland", "Plain words."),
   ];
-  const { browser, page, problems } = await openInstalled(fixture);
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     // well past the three second image bound and the 180 frame layout bound
     await new Promise(resolve => setTimeout(resolve, 4200));
@@ -1056,7 +1056,7 @@ test("a picture the reader can see holds the curtain past the old three second b
     assert.equal(await page.evaluate(() => startupStill), false,
       "the page called itself still with a picture still on its way");
     // the picture lands: the card finishes, goes still, and only then is it shown
-    fixture.releaseImage();
+    fixture!.releaseImage();
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 20000 });
     const after = await readArt(page);
     assert.equal(after.shown[0].complete, true, "the curtain went before the picture arrived");
@@ -1064,19 +1064,19 @@ test("a picture the reader can see holds the curtain past the old three second b
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
 test("a picture on a card nobody is looking at holds nothing up", async () => {
-  fixture.holdImage = true;
-  fixture.boxes = [
+  fixture!.holdImage = true;
+  fixture!.boxes = [
     fixtureBox("f1", "The card on show", "facilitator", "Plain words, and no picture."),
     // in the same lane, so it is next to the card on show and is built
     fixtureBox("p1", "A card behind it", "facilitator",
       "![a shot nobody is looking at](/uploads/slow.png)"),
   ];
-  const { browser, page, problems } = await openInstalled(fixture);
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 20000 });
     const art = await readArt(page);
@@ -1087,12 +1087,12 @@ test("a picture on a card nobody is looking at holds nothing up", async () => {
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
 test("a layout that will not hold still keeps the curtain up, and lifts when it does", async () => {
-  const { browser, page, problems } = await openInstalled(fixture, {
+  const { browser, page, problems } = await openInstalled(fixture!, {
     // a block inside the shown card's answer that grows every frame, for as long
     // as the rule is in the page: the answer's scroll height never repeats
     restlessLayout: true,
@@ -1110,24 +1110,24 @@ test("a layout that will not hold still keeps the curtain up, and lifts when it 
     assert.deepEqual(inside, { still: false, drew: true, stated: true },
       "the page called a moving layout still");
     // and it does come down, the moment the layout really stops
-    await page.evaluate(() => document.getElementById("restless").remove());
+    await page.evaluate(() => document.getElementById("restless")!.remove());
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 20000 });
-    assert.equal(await page.evaluate(() => document.getElementById("cards").childElementCount),
+    assert.equal(await page.evaluate(() => document.getElementById("cards")!.childElementCount),
       BUILT_BOXES);
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
 test("a picture whose loading ended in failure is finished, and holds nothing up", async () => {
-  fixture.boxes = [
+  fixture!.boxes = [
     fixtureBox("f1", "A card whose picture will not come", "facilitator",
       "Before.\n\n![a shot that fails](/uploads/broken.png)\n\nAfter."),
     fixtureBox("p1", "Another lane's card", "pastureland", "Plain words."),
   ];
-  const { browser, page } = await openInstalled(fixture);
+  const { browser, page } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 20000 });
     const art = await readArt(page);
@@ -1136,7 +1136,7 @@ test("a picture whose loading ended in failure is finished, and holds nothing up
     assert.equal(art.shown[0].natural, 0, "the fixture served the picture after all");
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
@@ -1149,7 +1149,7 @@ test("a picture whose loading ended in failure is finished, and holds nothing up
 // gate exists to prevent.
 
 // what the shown card's typing row is made of right now, and how tall it is
-async function readRow(page) {
+async function readRow(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const card = document.querySelector("#cards .box.sel");
     if (!card) return { card: false };
@@ -1166,8 +1166,8 @@ async function readRow(page) {
 }
 
 test("the curtain waits for the typing row's editor, and the row is the one it hands over", async () => {
-  fixture.holdEditor = true;
-  const { browser, page, problems } = await openInstalled(fixture);
+  fixture!.holdEditor = true;
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     // the board is read and drawn, and the layout has had every chance to settle
     await page.waitForFunction(() => lastState !== null, { timeout: 20000 });
@@ -1187,7 +1187,7 @@ test("the curtain waits for the typing row's editor, and the row is the one it h
     await shot(page, "startup-editor-held");
 
     // the editor lands: the row takes its final face, and only then is it shown
-    fixture.releaseEditor();
+    fixture!.releaseEditor();
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 30000 });
     const shown = await readRow(page);
     assert.equal(shown.formatted, true, "the curtain went without the editor the setting asks for");
@@ -1196,18 +1196,18 @@ test("the curtain waits for the typing row's editor, and the row is the one it h
     // and the row that was handed over is the row that stays: nothing moves after
     const settled = await page.evaluate(() => ({
       still: startupStill, drew: startupDrew,
-      rowH: Math.round(document.querySelector("#cards .box.sel .compose").getBoundingClientRect().height),
+      rowH: Math.round(document.querySelector("#cards .box.sel .compose")!.getBoundingClientRect().height),
     }));
     await new Promise(resolve => setTimeout(resolve, 700));
     const after = await page.evaluate(() =>
-      Math.round(document.querySelector("#cards .box.sel .compose").getBoundingClientRect().height));
+      Math.round(document.querySelector("#cards .box.sel .compose")!.getBoundingClientRect().height));
     await shot(page, "startup-editor-landed");
     assert.deepEqual({ still: settled.still, drew: settled.drew }, { still: true, drew: true });
     assert.equal(after, settled.rowH, "the row moved after the curtain had gone");
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
@@ -1215,8 +1215,8 @@ test("an editor that can never arrive is an ending, and the plain row is handed 
   // the honest fallback. a refusal is an answer, so the wait ends, the row stays
   // the field it already was and the reader gets a working board rather than a
   // curtain held for a file that is never coming
-  fixture.editor = "gone";
-  const { browser, page } = await openInstalled(fixture);
+  fixture!.editor = "gone";
+  const { browser, page } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 25000 });
     const row = await readRow(page);
@@ -1224,7 +1224,7 @@ test("an editor that can never arrive is an ending, and the plain row is handed 
     assert.equal(row.formatted, false, "the fixture served the editor after all");
     assert.equal(row.plain, true, "the row was left with nothing to type in");
     const typed = await page.evaluate(async () => {
-      const ta = document.querySelector("#cards .box.sel textarea:not(.cfmirror)");
+      const ta = document.querySelector<HTMLTextAreaElement>("#cards .box.sel textarea:not(.cfmirror)")!;
       ta.focus();
       ta.value = "typed with no editor at all";
       ta.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1234,7 +1234,7 @@ test("an editor that can never arrive is an ending, and the plain row is handed 
     assert.equal(typed.available, false, "the page did not know the editor could not be had");
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
@@ -1247,7 +1247,7 @@ test("an editor that can never arrive is an ending, and the plain row is handed 
 
 // serve a page whose pass over the cards throws the first `times` times it runs.
 // the count lives in the page so a test can set it again later
-function faultingPage(source, times) {
+function faultingPage(source: string, times: number) {
   return source.replace("function apply(state){", `function apply(state){
     if (window.__faultApply > 0){ window.__faultApply -= 1; throw new Error("fixture apply fault"); }`)
     .replace("<body>", `<body>\n<script>window.__faultApply = ${times};</script>`);
@@ -1258,11 +1258,11 @@ test("a reading that would not draw never releases the curtain, and is asked for
   // three passes throw, so the curtain has to stand through several ordinary
   // polls rather than through one
   mHtml = faultingPage(original, 3);
-  const { browser, page } = await openInstalled(fixture);
+  const { browser, page } = await openInstalled(fixture!);
   try {
     // the board answers, the pass throws, and the page has drawn nothing
     await page.waitForFunction(() => window.__faultApply < 3, { timeout: 15000 });
-    const readsAtFault = fixture.reads;
+    const readsAtFault = fixture!.reads;
     // past the minimum hold and the fade, so the curtain being here is the
     // curtain having stayed rather than the curtain not having had time to go
     await page.waitForFunction(() => performance.now() - window.__loadAt > 1800, { timeout: 10000 });
@@ -1272,7 +1272,7 @@ test("a reading that would not draw never releases the curtain, and is asked for
       liftedAt: window.__liftAt,
       drewBoard, still: startupStill,
       stated: document.body.classList.contains("stated"),
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
       lastRev, hasState: !!lastState,
     }));
     assert.equal(held.curtain, true, "the curtain came down over a board that was never drawn");
@@ -1302,16 +1302,16 @@ test("a reading that would not draw never releases the curtain, and is asked for
     }));
     assert.equal(stillHeld.curtain, true, "the curtain went while passes were still throwing");
     assert.equal(stillHeld.stated, false);
-    assert.ok(fixture.reads > readsAtFault + 1,
-      "the page stopped asking after the pass threw: " + fixture.reads + " vs " + readsAtFault);
+    assert.ok(fixture!.reads > readsAtFault + 1,
+      "the page stopped asking after the pass threw: " + fixture!.reads + " vs " + readsAtFault);
 
     // the next ordinary poll draws it, with nothing reset by hand and no special
     // answer from the board, and only then does the curtain go
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 25000 });
     const done = await page.evaluate(() => ({
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
       shown: !!document.querySelector("#cards .box.sel"),
-      blank: document.getElementById("pane").classList.contains("blank"),
+      blank: document.getElementById("pane")!.classList.contains("blank"),
       stated: document.body.classList.contains("stated"),
       drewBoard, still: startupStill, lastRev, frames: startupFrames,
     }));
@@ -1324,33 +1324,33 @@ test("a reading that would not draw never releases the curtain, and is asked for
   } finally {
     await browser.close();
     mHtml = original;
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
 test("a pass that throws after the start never brings the curtain back", async () => {
   const original = mHtml;
   mHtml = faultingPage(original, 0);   // the start itself goes normally
-  const { browser, page } = await openInstalled(fixture);
+  const { browser, page } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 25000 });
     const before = await page.evaluate(() => ({
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
       title: document.querySelector("#cards .box.sel .title")?.textContent,
     }));
     assert.equal(before.cards, BUILT_BOXES);
 
     // a new reading arrives and its pass throws twice
     await page.evaluate(() => { window.__faultApply = 2; });
-    fixture.boxes = [
+    fixture!.boxes = [
       fixtureBox("f1", "The card, renamed by the board", "facilitator", "A newer answer."),
       fixtureBox("p1", "Another lane's card", "pastureland", "Its own lane's answer."),
     ];
-    fixture.rev = 8;
+    fixture!.rev = 8;
     await page.waitForFunction(() => window.__faultApply < 2, { timeout: 20000 });
     const during = await page.evaluate(() => ({
       curtain: !!document.getElementById("loading"),
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
       stated: document.body.classList.contains("stated"),
       lastRev,
     }));
@@ -1365,7 +1365,7 @@ test("a pass that throws after the start never brings the curtain back", async (
       { timeout: 25000 });
     const after = await page.evaluate(() => ({
       curtain: !!document.getElementById("loading"),
-      lastRev, cards: document.getElementById("cards").childElementCount,
+      lastRev, cards: document.getElementById("cards")!.childElementCount,
     }));
     assert.equal(after.curtain, false, "the curtain came back on the recovery");
     assert.equal(after.lastRev, 8, "the newer revision was not held once it had drawn");
@@ -1373,7 +1373,7 @@ test("a pass that throws after the start never brings the curtain back", async (
   } finally {
     await browser.close();
     mHtml = original;
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
@@ -1400,10 +1400,10 @@ test("a pass that throws after the start never brings the curtain back", async (
 //   on a condition it never created.
 
 // the curtain's box and the globe's centre, against the viewport
-async function readGlobeBox(page) {
+async function readGlobeBox(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
-    const el = document.getElementById("loading");
-    const globe = el.querySelector(".globe");
+    const el = document.getElementById("loading")!;
+    const globe = el.querySelector(".globe")!;
     const panel = el.getBoundingClientRect();
     const ball = globe.getBoundingClientRect();
     return {
@@ -1421,8 +1421,8 @@ async function readGlobeBox(page) {
 }
 
 test("the curtain is the whole viewport and the globe is its exact middle", async () => {
-  fixture.mode = "hang";   // the curtain stays up while it is measured
-  const { browser, page, problems } = await openInstalled(fixture);
+  fixture!.mode = "hang";   // the curtain stays up while it is measured
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     // a tall phone, a small one, and a large one. the globe is centred on every
     // one of them, and its size follows the shorter edge the way it is written
@@ -1432,7 +1432,7 @@ test("the curtain is the whole viewport and the globe is its exact middle", asyn
       { width: 430, height: 932, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
     ]) {
       await phoneScreen(page, shape);
-      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => r())));
+      await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => r())));
       const box = await readGlobeBox(page);
       const where = shape.width + "x" + shape.height;
       // the document is the viewport, not something shorter standing in it
@@ -1459,38 +1459,38 @@ test("the curtain is the whole viewport and the globe is its exact middle", asyn
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
 test("nothing the app does to its own layout moves the globe", async () => {
-  fixture.mode = "hang";
-  const { browser, page } = await openInstalled(fixture);
+  fixture!.mode = "hang";
+  const { browser, page } = await openInstalled(fixture!);
   try {
     const before = await readGlobeBox(page);
     // the page's safe-area padding, the drawer's scale on the page, and the
     // keyboard's shell box are the three things that change the app's own
     // geometry. none of them is an ancestor of the curtain, so none may move it
     await page.evaluate(() => {
-      const page_ = document.getElementById("page");
+      const page_ = document.getElementById("page")!;
       page_.style.setProperty("--app-inset", "24px");
       page_.style.setProperty("--page-scale", "0.85");
       document.body.classList.add("obstructed");
       document.body.style.setProperty("--shell-top", "40px");
       document.body.style.setProperty("--shell-h", "500px");
     });
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => r())));
+    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => r())));
     const after = await readGlobeBox(page);
     assert.deepEqual(after.centre, before.centre,
       "the app's own layout moved the startup globe");
     assert.deepEqual(after.panel, before.panel,
       "the app's own layout resized the startup curtain");
     // and the curtain is still a child of the body rather than of the scaled page
-    const parent = await page.evaluate(() => document.getElementById("loading").parentElement.tagName);
+    const parent = await page.evaluate(() => document.getElementById("loading")!.parentElement!.tagName);
     assert.equal(parent, "BODY");
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
@@ -1506,9 +1506,9 @@ test("nothing the app does to its own layout moves the globe", async () => {
 // its overflow, so it adds nothing scrollable. Its height is a non-percentage
 // length, which resolves against the unit rather than against any containing
 // block, so it reads the unit itself.
-async function cssLength(page, lengths) {
+async function cssLength(page: import("puppeteer-core").Page, lengths: Record<string, string>) {
   return page.evaluate(list => {
-    const out = {};
+    const out: Record<string, number> = {};
     for (const [name, css] of Object.entries(list)) {
       const probe = document.createElement("div");
       probe.style.cssText =
@@ -1531,7 +1531,7 @@ async function cssLength(page, lengths) {
 // touched: the root gets a height, a width, a clip and a transform, and the root
 // is not one of them.
 const SHORT_BLOCK_PX = 700;
-async function shortenFixedBlock(page, blockPx = SHORT_BLOCK_PX) {
+async function shortenFixedBlock(page: import("puppeteer-core").Page, blockPx = SHORT_BLOCK_PX): Promise<Record<string, number>> {
   await page.evaluate(px => {
     const style = document.createElement("style");
     style.id = "divergent-block";
@@ -1541,7 +1541,7 @@ async function shortenFixedBlock(page, blockPx = SHORT_BLOCK_PX) {
       "transform:translateZ(0) !important}";
     document.head.appendChild(style);
   }, blockPx);
-  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => r())));
+  await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => r())));
 
   const units = await cssLength(page, { vh: "100vh", lvh: "100lvh", vmin14: "14vmin" });
   const block = await page.evaluate(() => {
@@ -1572,9 +1572,9 @@ async function shortenFixedBlock(page, blockPx = SHORT_BLOCK_PX) {
 // Wait for a transitioned length to stop moving. #page transitions its bottom
 // padding on the keyboard's own clock, so a value read in the same task as the
 // change is the value before the change. Product code keeps that transition.
-async function settledPaddingBottom(page, atLeast) {
+async function settledPaddingBottom(page: import("puppeteer-core").Page, atLeast: number) {
   await page.waitForFunction(floor => {
-    const el = document.getElementById("page");
+    const el = document.getElementById("page")!;
     const now = parseFloat(getComputedStyle(el).paddingBottom);
     const was = window.__lastFoot;
     window.__lastFoot = now;
@@ -1582,19 +1582,19 @@ async function settledPaddingBottom(page, atLeast) {
   }, { timeout: 8000, polling: "raf" }, atLeast);
   await page.evaluate(() => { delete window.__lastFoot; });
   return page.evaluate(() =>
-    parseFloat(getComputedStyle(document.getElementById("page")).paddingBottom));
+    parseFloat(getComputedStyle(document.getElementById("page")!).paddingBottom));
 }
 
 test("a window shorter than its own vh keeps the card's foot inside it", async () => {
   // the board drawn and the curtain gone, so the card is at its full height
-  const { browser, page, problems } = await openInstalled(fixture);
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 25000 });
     const took = await shortenFixedBlock(page);
     const box = await page.evaluate(() => {
       const body = document.body.getBoundingClientRect();
-      const pane = document.getElementById("pane").getBoundingClientRect();
-      const page_ = document.getElementById("page");
+      const pane = document.getElementById("pane")!.getBoundingClientRect();
+      const page_ = document.getElementById("page")!;
       const composer = document.querySelector("#cards .box.sel .compose");
       return {
         body: body.height,
@@ -1619,19 +1619,19 @@ test("a window shorter than its own vh keeps the card's foot inside it", async (
     // the composer has to be there for its position to mean anything
     assert.ok(box.hasComposer,
       "no composer on the shown card, so this case would prove nothing about it");
-    assert.ok(box.composerBottom <= took.block + 0.5,
+    assert.ok(box.composerBottom! <= took.block + 0.5,
       "the composer is below the box it was given: " + box.composerBottom +
       " against " + took.block);
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
 test("a window shorter than its own vh still centres the globe on the window", async () => {
-  fixture.mode = "hang";   // the curtain stays up while it is measured
-  const { browser, page, problems } = await openInstalled(fixture);
+  fixture!.mode = "hang";   // the curtain stays up while it is measured
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     // the globe's size before the condition is introduced, to compare against
     const before = await readGlobeBox(page);
@@ -1673,7 +1673,7 @@ test("a window shorter than its own vh still centres the globe on the window", a
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });
 
@@ -1686,13 +1686,13 @@ test("the card's foot clears the bottom inset it is given, before and after the 
   //
   // #page transitions its bottom padding, so every reading below waits for that
   // transition to finish first. The transition is product behaviour and stays.
-  fixture.mode = "hang";
-  const { browser, page, problems } = await openInstalled(fixture);
+  fixture!.mode = "hang";
+  const { browser, page, problems } = await openInstalled(fixture!);
   try {
     const read = () => page.evaluate(() => {
-      const page_ = document.getElementById("page");
+      const page_ = document.getElementById("page")!;
       const box = page_.getBoundingClientRect();
-      const pane = document.getElementById("pane").getBoundingClientRect();
+      const pane = document.getElementById("pane")!.getBoundingClientRect();
       return {
         pageBottom: box.bottom,
         paneBottom: pane.bottom,
@@ -1701,7 +1701,7 @@ test("the card's foot clears the bottom inset it is given, before and after the 
       };
     });
     const setInset = () => page.evaluate(px => {
-      document.getElementById("page").style.setProperty("--app-inset", px + "px");
+      document.getElementById("page")!.style.setProperty("--app-inset", px + "px");
     }, FOOT_INSET_PX);
 
     // a generous bottom inset, written where the safe area is added, so the same
@@ -1723,8 +1723,8 @@ test("the card's foot clears the bottom inset it is given, before and after the 
       " against " + units.vh);
 
     // now let the board arrive and the curtain go, and check the same thing
-    fixture.mode = "ok";
-    for (const res of fixture.hung.splice(0)) res.destroy();
+    fixture!.mode = "ok";
+    for (const res of fixture!.hung.splice(0)) res.destroy();
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 25000 });
     await setInset();
     const loadedFoot = await settledPaddingBottom(page, FOOT_INSET_PX);
@@ -1749,6 +1749,6 @@ test("the card's foot clears the bottom inset it is given, before and after the 
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();
-    fixture.reset();
+    fixture!.reset();
   }
 });

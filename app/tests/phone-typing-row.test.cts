@@ -5,17 +5,17 @@
 // Headless Chrome cannot raise a keyboard, so a stand-in visual viewport is moved
 // by the test, as phone-keyboard.test.cjs does. The row is read frame by frame
 // through the rise, the typing and the close.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { REST } = require("./phone-rest-geometry.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { REST }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -28,14 +28,14 @@ const PLUS = 28 * REST;
 const MOVE = 36 * REST;       // the plus's width plus the gap after it: how far the text's left edge travels
 const KB_ANIM_MS = 220;
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: PhoneStartupServerChild;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PhoneStartupPortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -44,7 +44,7 @@ async function freePort() {
   return port;
 }
 
-async function create(title) {
+async function create(title: string): Promise<string> {
   const response = await fetch(origin + "/create?owner=facilitator", { method: "POST", body: title });
   assert.equal(response.status, 200);
   const { id } = await response.json();
@@ -54,26 +54,26 @@ async function create(title) {
 
 function fakeViewport() {
   const vv = new EventTarget();
-  const geom = { height: null, width: null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
+  const geom: PhoneStandInViewportGeometry = { height: null, width: null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
   Object.defineProperty(vv, "height", { get: () => geom.height ?? window.innerHeight });
   Object.defineProperty(vv, "width", { get: () => geom.width ?? window.innerWidth });
-  for (const key of ["offsetTop", "offsetLeft", "pageTop", "pageLeft", "scale"]) Object.defineProperty(vv, key, { get: () => geom[key] });
+  for (const key of ["offsetTop", "offsetLeft", "pageTop", "pageLeft", "scale"] as const) Object.defineProperty(vv, key, { get: () => geom[key] });
   Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
   window.__keyboard = {
-    set(height, offsetTop = 0, scale = 1) {
+    set(height: number, offsetTop = 0, scale = 1) {
       geom.height = height; geom.offsetTop = offsetTop; geom.scale = scale;
       vv.dispatchEvent(new Event("resize"));
       vv.dispatchEvent(new Event("scroll"));
     },
   };
   window.__pickClicks = 0;
-  const click = HTMLInputElement.prototype.click;
+  const click: Function = HTMLInputElement.prototype.click;
   HTMLInputElement.prototype.click = function () { if (this.type === "file") window.__pickClicks++; else return click.apply(this, arguments); };
 }
 
-async function openPhone(route, { editor = false } = {}) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openPhone(route: string, { editor = false }: { editor?: boolean } = {}) {
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;
@@ -88,16 +88,16 @@ async function openPhone(route, { editor = false } = {}) {
   return { page, problems };
 }
 
-const settle = ms => new Promise(resolve => setTimeout(resolve, ms));
-const keyboard = (page, height) => page.evaluate(h => window.__keyboard.set(h, 0), height);
+const settle: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
+const keyboard = (page: import("puppeteer-core").Page, height: number) => page.evaluate(h => window.__keyboard.set(h, 0), height);
 
 // the row as it stands: the class words on the foot, the plus, the text's box and the send square
 function rowShape() {
-  const foot = document.querySelector("article.box.sel .bottombar");
-  const clip = foot.querySelector(".clipbtn"), cs = getComputedStyle(clip);
-  const field = foot.querySelector(".compose > textarea:not(.twin), .compose > .cffield");
-  const inner = field.classList.contains("cffield") ? field.querySelector(".cm-content") : field;
-  const matrix = tf => { const m = /matrix\(([^)]*)\)/.exec(tf); return m ? m[1].split(",").map(Number) : [1, 0, 0, 1, 0, 0]; };
+  const foot = document.querySelector("article.box.sel .bottombar")!;
+  const clip = foot.querySelector(".clipbtn")!, cs = getComputedStyle(clip);
+  const field = foot.querySelector(".compose > textarea:not(.twin), .compose > .cffield")!;
+  const inner = field.classList.contains("cffield") ? field.querySelector(".cm-content")! : field;
+  const matrix: (tf: string) => number[] = tf => { const m = /matrix\(([^)]*)\)/.exec(tf); return m ? m[1].split(",").map(Number) : [1, 0, 0, 1, 0, 0]; };
   const f = field.getBoundingClientRect(), r = clip.getBoundingClientRect();
   return {
     t: performance.now(),
@@ -112,7 +112,7 @@ function rowShape() {
   };
 }
 
-async function startSampling(page) {
+async function startSampling(page: import("puppeteer-core").Page) {
   await page.evaluate(src => {
     const read = new Function("return (" + src + ")")();
     window.__samples = [];
@@ -121,13 +121,13 @@ async function startSampling(page) {
     requestAnimationFrame(step);
   }, rowShape.toString());
 }
-async function stopSampling(page) {
+async function stopSampling(page: import("puppeteer-core").Page): Promise<ReturnType<typeof rowShape>[]> {
   await page.evaluate(() => { window.__sampling = false; });
   return page.evaluate(() => window.__samples);
 }
-async function tapField(page) {
-  const box = await (await page.$("article.box.sel .compose > textarea:not(.twin), article.box.sel .compose > .cffield")).boundingBox();
-  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+async function tapField(page: import("puppeteer-core").Page) {
+  const box = await (await page.$("article.box.sel .compose > textarea:not(.twin), article.box.sel .compose > .cffield"))!.boundingBox();
+  await page.touchscreen.tap(box!.x + box!.width / 2, box!.y + box!.height / 2);
 }
 
 before(async () => {
@@ -254,19 +254,19 @@ for (const editor of [false, true]) {
       await page.waitForSelector(`#box-${id}.sel`, { timeout: 5000 });
       await settle(300);
       const rest = await page.evaluate(rowShape);
-      const plusBox = await (await page.$("article.box.sel .clipbtn")).boundingBox();
+      const plusBox = await (await page.$("article.box.sel .clipbtn"))!.boundingBox();
       await tapField(page);
       await settle(60);
       await keyboard(page, PHONE.height - KEYBOARD);
       await settle(1000);
-      const foot = await (await page.$("article.box.sel .compose")).boundingBox();
-      await page.touchscreen.tap(plusBox.x + plusBox.width / 2, foot.y + foot.height / 2);
+      const foot = await (await page.$("article.box.sel .compose"))!.boundingBox();
+      await page.touchscreen.tap(plusBox!.x + plusBox!.width / 2, foot!.y + foot!.height / 2);
       await settle(300);
       assert.equal(await page.evaluate(() => window.__pickClicks), 0, "a tap on the hidden plus's place opened the picker");
       assert.equal((await page.evaluate(rowShape)).focused, true, "the tap took the box's focus away");
 
       await startSampling(page);
-      await page.evaluate(() => document.activeElement.blur());
+      await page.evaluate(() => document.activeElement!.blur());
       await settle(40);
       await keyboard(page, PHONE.height);
       await settle(800);
@@ -292,7 +292,7 @@ for (const editor of [false, true]) {
       assert.ok(Math.abs(end.textLeft - rest.textLeft) <= 0.5);
 
       const clicks = await page.evaluate(() => window.__pickClicks);
-      await page.touchscreen.tap(plusBox.x + plusBox.width / 2, plusBox.y + plusBox.height / 2);
+      await page.touchscreen.tap(plusBox!.x + plusBox!.width / 2, plusBox!.y + plusBox!.height / 2);
       await settle(200);
       assert.equal(await page.evaluate(() => window.__pickClicks), clicks + 1, "the plus did not open the picker after the close");
       assert.deepEqual(problems, []);
@@ -315,7 +315,7 @@ for (const editor of [false, true]) {
         await settle(300);
         const rest = await page.evaluate(rowShape);
         assert.equal(rest.cls, "-");
-        const plusBox = await (await page.$("article.box.sel .clipbtn")).boundingBox();
+        const plusBox = await (await page.$("article.box.sel .clipbtn"))!.boundingBox();
 
         await startSampling(page);
         const tapAt = await page.evaluate(() => performance.now());
@@ -374,14 +374,14 @@ for (const editor of [false, true]) {
         assert.equal(typed.focused, true);
 
         // a tap where the plus stood lands on the box
-        const foot = await (await page.$("article.box.sel .compose")).boundingBox();
-        await page.touchscreen.tap(plusBox.x + plusBox.width / 2, foot.y + foot.height / 2);
+        const foot = await (await page.$("article.box.sel .compose"))!.boundingBox();
+        await page.touchscreen.tap(plusBox!.x + plusBox!.width / 2, foot!.y + foot!.height / 2);
         await settle(300);
         assert.equal(await page.evaluate(() => window.__pickClicks), 0, "a tap on the hidden plus's place opened the picker");
         assert.equal((await page.evaluate(rowShape)).focused, true, "the tap took the box's focus away");
 
         await startSampling(page);
-        await page.evaluate(() => document.activeElement.blur());
+        await page.evaluate(() => document.activeElement!.blur());
         if (lost) {
           await settle(40);
           await keyboard(page, PHONE.height);
@@ -409,7 +409,7 @@ for (const editor of [false, true]) {
         assert.ok(Math.abs(end.textLeft - rest.textLeft) <= 0.5);
 
         const clicks = await page.evaluate(() => window.__pickClicks);
-        await page.touchscreen.tap(plusBox.x + plusBox.width / 2, plusBox.y + plusBox.height / 2);
+        await page.touchscreen.tap(plusBox!.x + plusBox!.width / 2, plusBox!.y + plusBox!.height / 2);
         await settle(200);
         assert.equal(await page.evaluate(() => window.__pickClicks), clicks + 1, "the plus did not open the picker after the close");
         assert.deepEqual(problems, []);
@@ -430,7 +430,7 @@ test("a keyboard that comes and goes while the box keeps the caret leaves the pl
     await settle(60);
     await keyboard(page, PHONE.height - KEYBOARD);
     await settle(1200);
-    const hidden = async (step) => {
+    const hidden = async (step: string) => {
       const s = await page.evaluate(rowShape);
       assert.equal(s.focused, true, `${step}: the box lost the caret`);
       assert.equal(s.cls, "typing+wide", `${step}: the row is ${s.cls}`);
@@ -463,14 +463,14 @@ test("with no lost height reported the row follows the caret from card to card",
     await tapField(page);
     await settle(900);
     const worn = () => page.evaluate(() => [...document.querySelectorAll("article.box .bottombar")]
-      .map(f => ({ sel: f.closest("article.box").classList.contains("sel"), cls: [...f.classList].filter(x => x !== "bottombar").sort().join("+") || "-" }))
+      .map(f => ({ sel: f.closest("article.box")!.classList.contains("sel"), cls: [...f.classList].filter(x => x !== "bottombar").sort().join("+") || "-" }))
       .filter(f => f.cls !== "-"));
     assert.deepEqual(await worn(), [{ sel: true, cls: "typing+wide" }]);
     await page.evaluate(() => stepCard(1, true));
     await settle(900);
     assert.deepEqual(await worn(), [{ sel: true, cls: "typing+wide" }], "the typing row is not on exactly the card in use");
     assert.equal((await page.evaluate(rowShape)).focused, true);
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await settle(700);
     assert.deepEqual(await worn(), [], "a card still wears the typing row after the caret left");
     assert.deepEqual(problems, []);
@@ -487,10 +487,10 @@ test("the tray above the row stands still while the plus steps aside, and only t
     await page.waitForSelector(`#box-${a}.sel`, { timeout: 5000 });
     await settle(300);
     await page.evaluate(id => trayAdd(id, [new File(["hello"], "note.txt", { type: "text/plain" })]), a);
-    await page.waitForFunction(id => els[id].trayItems.length === 1 && els[id].trayItems.every(i => !["up", "queued", "wait"].includes(i.state)), { timeout: 15000 }, a);
+    await page.waitForFunction(id => els[id].trayItems.length === 1 && els[id].trayItems.every((i: any) => !["up", "queued", "wait"].includes(i.state)), { timeout: 15000 }, a);
     await settle(400);
-    const tray = id => page.evaluate(id => {
-      const t = els[id].tray.getBoundingClientRect(), f = document.querySelector("article.box.sel .bottombar").getBoundingClientRect();
+    const tray: (id: string) => Promise<PhoneTypingRowTray> = id => page.evaluate(id => {
+      const t = els[id].tray.getBoundingClientRect(), f = document.querySelector("article.box.sel .bottombar")!.getBoundingClientRect();
       const sq = els[id].tray.querySelector(".tsq").getBoundingClientRect();
       return { on: els[id].tray.classList.contains("on"), gap: f.top - t.bottom, width: t.width, left: t.left, squareWidth: sq.width, squareLeft: sq.left };
     }, id);
@@ -502,14 +502,14 @@ test("the tray above the row stands still while the plus steps aside, and only t
     await settle(1200);
     const up = await tray(a);
     assert.equal(up.on, true);
-    for (const key of ["gap", "width", "left", "squareWidth", "squareLeft"]) {
+    for (const key of ["gap", "width", "left", "squareWidth", "squareLeft"] as const) {
       assert.ok(Math.abs(up[key] - rest[key]) <= 0.5, `the tray's ${key} went from ${rest[key]} to ${up[key]} when the plus stepped aside`);
     }
 
     await page.evaluate(() => stepCard(1, true));
     await settle(1100);
     const worn = await page.evaluate(() => [...document.querySelectorAll("article.box .bottombar")]
-      .map(f => ({ sel: f.closest("article.box").classList.contains("sel"), cls: [...f.classList].filter(x => x !== "bottombar").sort().join("+") || "-" }))
+      .map(f => ({ sel: f.closest("article.box")!.classList.contains("sel"), cls: [...f.classList].filter(x => x !== "bottombar").sort().join("+") || "-" }))
       .filter(f => f.cls !== "-"));
     assert.deepEqual(worn, [{ sel: true, cls: "typing+wide" }], "the typing row is not on exactly the card in use");
     assert.deepEqual(problems, []);

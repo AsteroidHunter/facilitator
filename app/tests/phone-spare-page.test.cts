@@ -6,15 +6,15 @@
 // marked, and the back swipe skips a marked entry and the one under it
 // (WebBackForwardList::itemStartingAtIndexSkippingItemsAddedByJSWithoutUserGesture).
 // The address a notification opens the page by is read once, at the first load.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const PAGE = readFileSync(path.join(__dirname, "..", "m.html"), "utf8");
 
-function cut(from, to) {
+function cut(from: string, to: string) {
   const start = PAGE.indexOf(from);
   assert.ok(start > 0, "not in m.html: " + from);
   const end = PAGE.indexOf(to, start);
@@ -28,7 +28,7 @@ const ARRIVAL = cut("// a page a notification opened by its address", "\nfunctio
 const BOARD = "https://board.invalid/m";
 
 // where the back swipe goes from entry `at`, as WebKit picks it when the swipe begins
-function swipeTarget(entries, at) {
+function swipeTarget(entries: PhoneSparePageEntry[], at: number) {
   if (at === 0) return null;
   if (!entries[at].marked) return entries[at - 1];
   let j = at - 1;
@@ -39,15 +39,15 @@ function swipeTarget(entries, at) {
 // one tab: `behind` pages before the board, the board loaded with `state` and
 // `search`. `active` stands for the window's activation: navigator.userActivation
 // and WebKit's own ten seconds read as one here
-function phone({ behind = 1, state = null, search = "", framed = false, activationApi = true, ahead = [] } = {}) {
-  const entries = [];
+function phone({ behind = 1, state = null, search = "", framed = false, activationApi = true, ahead = [] }: PhoneSparePageOptions = {}): PhoneSparePagePhone {
+  const entries: PhoneSparePageEntry[] = [];
   for (let n = 0; n < behind; n++) entries.push({ doc: "other", state: null, url: "https://elsewhere.invalid/", marked: false });
   entries.push({ doc: "board", state, url: BOARD + search, marked: false });
   for (const extra of ahead) entries.push({ doc: "board", url: BOARD + search, marked: false, ...extra });
   let at = behind, active = false;
-  const queued = [], listeners = {}, notes = [];
-  const fire = (type, event = {}) => { for (const fn of listeners[type] || []) fn(event); };
-  const history = {
+  const queued: number[] = [], listeners: Record<string, ((event: object) => void)[]> = {}, notes: unknown[][] = [];
+  const fire = (type: string, event: object = {}) => { for (const fn of listeners[type] || []) fn(event); };
+  const history: PhoneSparePageHistory = {
     get length() { return entries.length; },
     get state() { return structuredClone(entries[at].state); },
     scrollRestoration: "auto",
@@ -63,9 +63,9 @@ function phone({ behind = 1, state = null, search = "", framed = false, activati
   const context = vm.createContext({
     history, navigator, URLSearchParams,
     location: { get href() { return entries[at].url; }, get search() { return new URL(entries[at].url).search; } },
-    addEventListener: (type, fn) => (listeners[type] ||= []).push(fn),
-    tapNoteArrive: (...args) => notes.push(["arrive", ...args]),
-    tapNoteResult: (...args) => notes.push(["result", ...args]),
+    addEventListener: (type: string, fn: (event: object) => void) => (listeners[type] ||= []).push(fn),
+    tapNoteArrive: (...args: unknown[]) => notes.push(["arrive", ...args]),
+    tapNoteResult: (...args: unknown[]) => notes.push(["result", ...args]),
   });
   context.window = context;
   context.parent = framed ? {} : context;
@@ -74,12 +74,12 @@ function phone({ behind = 1, state = null, search = "", framed = false, activati
   vm.runInContext(SPARE, context, { filename: "m.html" });
 
   // a traversal to an entry: inside the board's document a popstate, else the board is left
-  function go(target) {
+  function go(target: PhoneSparePageEntry) {
     at = entries.indexOf(target);
     if (target.doc !== "board") return "left";
     fire("popstate", { state: structuredClone(target.state) });
     while (queued.length) {
-      const next = entries[at + queued.shift()];
+      const next = entries[at + queued.shift()!];
       if (next) go(next);
     }
     return "stayed";

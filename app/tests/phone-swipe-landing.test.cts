@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 // A swipe that let go of the card was undone by the next one. The card swiped to
 // eases in for RUN_MS and is only shown for good a moment after, and a finger
@@ -18,28 +18,28 @@ const start = HTML.indexOf(first), end = HTML.indexOf("\n// the card whose respo
 assert.ok(start >= 0 && end > start && HTML.indexOf(first, start + 1) < 0, "the card swipe moved");
 const SWIPE = HTML.slice(start, end);
 
-function classList() {
-  const set = new Set();
+function classList(): PhoneSwipeLandingClassList {
+  const set = new Set<string>();
   return { set, add: (...c) => c.forEach(x => set.add(x)), remove: (...c) => c.forEach(x => set.delete(x)),
     contains: c => set.has(c) };
 }
-function box(id) {
-  const props = {};
+function box(id: string): PhoneSwipeLandingBox {
+  const props: Record<string, string> = {};
   return { id, classList: classList(), style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: k => { delete props[k]; } }, props };
 }
-function world() {
-  const listeners = [], calls = [], timers = new Map();
+function world(): PhoneSwipeLandingWorld {
+  const listeners: { type: string; fn: (e: PhoneSwipeLandingTouch) => void }[] = [], calls: [string, string][] = [], timers = new Map<number, () => void>();
   let timerId = 0;
   const body = { classList: classList() };
   const boxes = { m1: box("m1"), m2: box("m2"), m3: box("m3") };
-  const cards = { addEventListener: (type, fn) => listeners.push({ type, fn }), clientWidth: 360 };
-  const document = {
+  const cards = { addEventListener: (type: string, fn: (e: PhoneSwipeLandingTouch) => void) => listeners.push({ type, fn }), clientWidth: 360 };
+  const document: PhoneSwipeLandingDocument = {
     body,
     getElementById: id => id === "cards" ? cards : id === "pane" ? { classList: classList() } : null,
     querySelectorAll: selector => selector === ".box.cardswipe"
       ? Object.values(boxes).filter(b => b.classList.contains("cardswipe")) : [],
   };
-  const els = { m1: { box: boxes.m1 }, m2: { box: boxes.m2 }, m3: { box: boxes.m3 } };
+  const els: Record<string, { box: PhoneSwipeLandingBox }> = { m1: { box: boxes.m1 }, m2: { box: boxes.m2 }, m3: { box: boxes.m3 } };
   vm.runInContext(SWIPE, vm.createContext({
     document, innerWidth: 390, selectedId: "m1", els, getSelection: () => ({ isCollapsed: true }),
     ensureCard: id => els[id] || null,
@@ -49,10 +49,10 @@ function world() {
     cardStepTarget: dir => ({ id: dir > 0 ? "m2" : "m3" }),
     browse: id => calls.push(["browse", id]),
     wearEditor() {}, openAtHead() {}, seatScroll() {},
-  }));
-  const fire = (type, e) => { for (const l of listeners) if (l.type === type) l.fn(e); };
+  } satisfies PhoneSwipeLandingSandbox));
+  const fire = (type: string, e: PhoneSwipeLandingTouch) => { for (const l of listeners) if (l.type === type) l.fn(e); };
   const plain = { closest: () => null };
-  const touch = (x, t) => ({ touches: [{ clientX: x, clientY: 400 }], target: plain, timeStamp: t });
+  const touch = (x: number, t: number) => ({ touches: [{ clientX: x, clientY: 400 }], target: plain, timeStamp: t });
   return { calls, body, boxes,
     down: (x, t) => fire("touchstart", touch(x, t)),
     move: (x, t) => fire("touchmove", touch(x, t)),

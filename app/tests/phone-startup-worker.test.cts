@@ -13,15 +13,15 @@
 //
 // The board is invented and lives in a temp directory. Nothing here touches the
 // real board, the owner's browser or port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -34,14 +34,14 @@ const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json"
                 "index.html", "page.html"];
 const ASSETS = ["m-icon-180.png", "m-icon-192.png", "m-icon-512.png", "m-splash-squid.png"];
 
-let child = null;
+let child: PhoneStartupServerChild | null = null;
 let fixtureDir = "";
 let origin = "";
-let profiles = [];
+let profiles: string[] = [];
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as PhoneStartupPortProbe;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -51,15 +51,15 @@ async function freePort() {
 }
 
 // an app window, which is the only place chrome reports display-mode standalone
-async function openApp(url) {
+async function openApp(url: string) {
   const userDataDir = await mkdtemp(path.join(tmpdir(), "m627-sw-"));
   profiles.push(userDataDir);
   const browser = await puppeteer.launch({
-    executablePath: CHROME, headless: "new", userDataDir, defaultViewport: null,
+    executablePath: CHROME, headless: "new" as unknown as true, userDataDir, defaultViewport: null,
     args: ["--no-first-run", "--no-default-browser-check", "--window-size=390,844", "--app=" + url],
   });
   const deadline = Date.now() + 10000;
-  let page = null;
+  let page: BrowserFixturePage | null | undefined = null;
   while (Date.now() < deadline) {
     page = (await browser.pages()).pop();
     if (page) break;
@@ -71,7 +71,7 @@ async function openApp(url) {
     width: PHONE.width, height: PHONE.height,
     deviceScaleFactor: PHONE.deviceScaleFactor, mobile: true,
   });
-  const problems = [];
+  const problems: string[] = [];
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
   await page.goto(url, { waitUntil: "domcontentloaded" });
   return { browser, page, problems };
@@ -79,7 +79,7 @@ async function openApp(url) {
 
 // the worker registers on load; this waits for it to be the one in charge, which
 // is when the next navigation will go through it
-async function workerReady(page) {
+async function workerReady(page: import("puppeteer-core").Page) {
   await page.waitForFunction(async () => {
     const reg = await navigator.serviceWorker.getRegistration("/m");
     return !!(reg && reg.active && navigator.serviceWorker.controller);
@@ -88,7 +88,7 @@ async function workerReady(page) {
 
 // page.setOfflineMode leaves the worker's own fetches online, so the worker is
 // put offline through its own target, and the same session takes it back
-async function workerNetwork(browser, session, offline) {
+async function workerNetwork(browser: import("puppeteer-core").Browser, session: import("puppeteer-core").CDPSession | null, offline: boolean) {
   const cdp = session || await (await browser.waitForTarget(
     target => target.type() === "service_worker", { timeout: 10000 })).createCDPSession();
   await cdp.send("Network.enable");
@@ -97,10 +97,10 @@ async function workerNetwork(browser, session, offline) {
   return cdp;
 }
 
-async function keptPaths(page) {
+async function keptPaths(page: import("puppeteer-core").Page) {
   return page.evaluate(async () => {
     const names = await caches.keys();
-    const out = {};
+    const out: Record<string, string[]> = {};
     for (const name of names) {
       const cache = await caches.open(name);
       out[name] = (await cache.keys()).map(request => new URL(request.url).pathname).sort();
@@ -178,15 +178,15 @@ test("the launch image is painted from the real squid, with no background behind
     await page.waitForFunction(() => !!document.querySelector("link[rel=apple-touch-startup-image]"),
       { timeout: 20000 });
     const out = await page.evaluate(async () => {
-      const link = document.querySelector("link[rel=apple-touch-startup-image]");
+      const link = document.querySelector<HTMLLinkElement>("link[rel=apple-touch-startup-image]")!;
       const img = new Image();
       img.src = link.href;
       await img.decode();
       const canvas = document.createElement("canvas");
       canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d")!;
       ctx.drawImage(img, 0, 0);
-      const at = (x, y) => Array.from(ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data);
+      const at = (x: number, y: number) => Array.from(ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data);
       const shortEdge = Math.min(canvas.width, canvas.height);
       // just outside the logo's own box, which is 0.32 of the shorter edge: a
       // squid still carrying a white card or a window frame would paint here
@@ -213,7 +213,7 @@ test("the worker keeps static assets but no page or reading of the board", async
     const workerIdentity = await page.evaluate(() => new Promise(resolve => {
       const channel = new MessageChannel();
       channel.port1.onmessage = e => resolve(e.data);
-      navigator.serviceWorker.controller.postMessage({ kind: "diagnostic-worker" }, [channel.port2]);
+      navigator.serviceWorker.controller!.postMessage({ kind: "diagnostic-worker" }, [channel.port2]);
     }));
     assert.deepEqual(workerIdentity, { kind: "diagnostic-worker", cache: "facilitator-m-13" });
     // let the page take several readings, so anything that was going to be kept
@@ -276,7 +276,7 @@ test("an offline navigation cannot reopen a cached authenticated board", async (
     await page.goto(origin + "/m", { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => !document.getElementById("loading"), { timeout: 30000 });
     const back = await page.evaluate(() => ({
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
       stated: document.body.classList.contains("stated"),
     }));
     assert.ok(back.cards > 0, "the board never arrived after the network came back");
@@ -346,7 +346,7 @@ test("a page whose worker cannot be fetched still opens and still starts", async
     browser = opened.browser;
     await opened.page.waitForFunction(() => !document.getElementById("loading"), { timeout: 25000 });
     const out = await opened.page.evaluate(async () => ({
-      cards: document.getElementById("cards").childElementCount,
+      cards: document.getElementById("cards")!.childElementCount,
       worker: !!(await navigator.serviceWorker.getRegistration("/m")),
       caches: (await caches.keys()).length,
       stated: document.body.classList.contains("stated"),

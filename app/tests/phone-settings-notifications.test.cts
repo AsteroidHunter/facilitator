@@ -1,14 +1,14 @@
 // Run the phone's own notification and sign-out code with browser APIs replaced
 // by small fakes. No server or browser is started.
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const { test } = require('node:test');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const { test }: typeof import("node:test") = require('node:test');
+const vm: typeof import("node:vm") = require('node:vm');
 const source = readFileSync(process.env.PHONE_NOTIFY_SOURCE || path.join(__dirname, '..', 'm.html'), 'utf8');
 const CHOICE = 'phoneNotifications', ENDPOINT = 'phoneNotificationEndpoint';
 const deferred = () => {
-  let resolve, reject;
+  let resolve!: (value?: unknown) => void, reject!: (reason?: unknown) => void;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 };
@@ -16,16 +16,16 @@ const settle = async () => { for (let n = 0; n < 20; n++) await new Promise(reso
 
 function page({ choice = 'on', existing = false, permission = 'granted', storage = new Map(), gestureOnly = false,
                 accepted = null, creating = null, removeFails = false, lookupFails = false, phoneRemoveFails = false,
-                logoutFails = false, noPush = false, noWorker = false } = {}) {
+                logoutFails = false, noPush = false, noWorker = false }: PhoneSettingsNotificationsOptions = {}): PhoneSettingsNotificationsPage {
   if (choice !== null) storage.set(CHOICE, choice);
-  const elements = new Map(), windowEvents = {}, documentEvents = {};
-  const calls = [], closed = [], navigated = [];
-  let gesture = false, sub = null, count = 0, observer, timers = [];
-  const listen = events => (name, fn) => (events[name] ||= []).push(fn);
-  function element(id) {
+  const elements = new Map<string, PhoneSettingsNotificationsElement>(), windowEvents: Record<string, PhoneSettingsNotificationsListener[]> = {}, documentEvents: Record<string, PhoneSettingsNotificationsListener[]> = {};
+  const calls: [string, unknown?][] = [], closed: string[] = [], navigated: string[] = [];
+  let gesture = false, sub: PhoneSettingsNotificationsSubscription | null = null, count = 0, observer: () => unknown, timers: ((() => void) | null)[] = [];
+  const listen: (events: Record<string, PhoneSettingsNotificationsListener[]>) => (name: string, fn: PhoneSettingsNotificationsListener) => number = events => (name, fn) => (events[name] ||= []).push(fn);
+  function element(id: string) {
     if (!elements.has(id)) elements.set(id, { checked: false, disabled: false, textContent: '', events: {},
       addEventListener(name, fn) { this.events[name] = fn; } });
-    return elements.get(id);
+    return elements.get(id)!;
   }
   const makeSub = () => {
     const endpoint = 'https://push.test/private/' + ++count;
@@ -34,7 +34,7 @@ function page({ choice = 'on', existing = false, permission = 'granted', storage
     return result;
   };
   if (existing) sub = makeSub();
-  const reg = { getNotifications: async () => [
+  const reg: PhoneSettingsNotificationsRegistration = { getNotifications: async () => [
     { tag: 'facilitator-m1', close: () => closed.push('ours') },
     { tag: 'other', close: () => closed.push('other') },
   ], pushManager: {
@@ -50,7 +50,7 @@ function page({ choice = 'on', existing = false, permission = 'granted', storage
     console, Promise, AbortSignal, Set, macHost: null,
     setTimeout: fn => timers.push(fn), clearTimeout: id => { if (id) timers[id - 1] = null; }, swReg: noWorker ? null : reg, keyBytes: key => key,
     settings: { classList: { contains: () => true } },
-    MutationObserver: class { constructor(fn) { observer = fn; } observe() {} },
+    MutationObserver: class { constructor(fn: () => unknown) { observer = fn; } observe() {} },
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     navigator: noWorker ? {} : { serviceWorker: { ready: Promise.resolve(reg), getRegistration: async () => reg } },
     Notification: { permission, requestPermission() { calls.push(['permission', gesture]); return Promise.resolve(context.Notification.permission); } },
@@ -67,7 +67,7 @@ function page({ choice = 'on', existing = false, permission = 'granted', storage
       if (url === '/auth/logout' && logoutFails) return { ok: false, status: 503 };
       return { ok: true, status: 200 };
     },
-  });
+  } satisfies PhoneSettingsNotificationsSandbox);
   context.window = context;
   const from = source.indexOf('const notifySwitch =');
   const to = source.indexOf('// each time the app starts or comes back', from);
@@ -93,8 +93,8 @@ function page({ choice = 'on', existing = false, permission = 'granted', storage
   };
 }
 
-const posted = p => p.calls.filter(c => c[0] === '/push/subscribe');
-const subscribes = p => p.calls.filter(c => c[0] === 'subscribe');
+const posted: (p: PhoneSettingsNotificationsPage) => [string, unknown?][] = p => p.calls.filter(c => c[0] === '/push/subscribe');
+const subscribes: (p: PhoneSettingsNotificationsPage) => [string, unknown?][] = p => p.calls.filter(c => c[0] === 'subscribe');
 
 test('a wanted missing subscription is made and posted at start, and turns on only after acceptance', async () => {
   const accepted = deferred();
@@ -264,7 +264,7 @@ test('replacement removes only this phone known old endpoint after the board acc
   const removed = p.calls.findIndex(c => c[0] === '/push/unsubscribe');
   assert.ok(added >= 0 && removed > added);
   assert.deepEqual(p.calls[removed][1], { endpoint: 'https://push.test/private/old' });
-  assert.equal(storage.get(ENDPOINT), p.subscription().endpoint);
+  assert.equal(storage.get(ENDPOINT), p.subscription()!.endpoint);
 });
 
 test('the Notifications section is its title, its one line and the switch, with no button', () => {
@@ -374,7 +374,7 @@ test('Off while a gesture subscription is pending also removes the late result',
 // grant, and a subscription made in that moment is refused as denied although
 // the permission already reads granted. The tap grants; the first refusals
 // stand for that moment.
-function grantOnTap(p, refusals, name = 'NotAllowedError') {
+function grantOnTap(p: PhoneSettingsNotificationsPage, refusals: number, name = 'NotAllowedError') {
   p.context.Notification.requestPermission = () => {
     p.calls.push(['permission']);
     p.context.Notification.permission = 'granted';
@@ -389,7 +389,7 @@ function grantOnTap(p, refusals, name = 'NotAllowedError') {
     return subscribe.apply(this, args);
   };
 }
-async function waitOut(p, rounds) { for (let n = 0; n < rounds; n++) { await settle(); p.later(); } await settle(); }
+async function waitOut(p: PhoneSettingsNotificationsPage, rounds: number) { for (let n = 0; n < rounds; n++) { await settle(); p.later(); } await settle(); }
 
 test('a subscription refused just after the prompt is granted is asked again, and the switch turns on with nothing else', async () => {
   const p = page({ choice: 'off', permission: 'default' }); await settle();
@@ -412,7 +412,7 @@ test('a grant the phone takes in at once turns the switch on with one subscripti
 });
 
 test('a refusal that outlasts the asking, or any other failure, shows the real state', async () => {
-  for (const [name, asked] of [['NotAllowedError', 6], ['AbortError', 1]]) {
+  for (const [name, asked] of [['NotAllowedError', 6], ['AbortError', 1]] as [string, number][]) {
     const p = page({ choice: 'off', permission: 'default' }); await settle();
     grantOnTap(p, Infinity, name);
     const tap = p.tap('notify', true);
