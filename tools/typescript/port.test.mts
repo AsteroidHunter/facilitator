@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { merge, plan, port, type Show } from "./port.mts";
 import type { Manifest } from "./build.mts";
@@ -115,4 +116,37 @@ test("a port whose source erases to something else says where, and a missing sou
   assert.equal(got[0].erasesToTheirs, false);
   assert.match(got[0].differs ?? "", /^line 2: /);
   assert.deepEqual(got[1], { source: "ts/b.ts", output: "src/b.js", status: "missing source" });
+});
+
+test("a page whose inline scripts moved, in the same number, is left for the hand", () => {
+  const wrap = (...bodies: string[]) => bodies.map(b => `<script>\n${b}\n</script>\n`).join("");
+  const one = "var one = 1;\nvar more = 1;\nfunction f(){\n  return one;\n}", two = "var two = 2;\nvar more = 2;\nfunction g(){\n  return two;\n}";
+  const show = sides({
+    BASE: { "p.html": wrap(one, two) },
+    SWAPPED: { "p.html": wrap(two, one) },
+    EDITED: { "p.html": wrap(one, two.replace("return two", "return two + 1")) },
+  });
+  const m = manifest({ pages: [{ page: "p.html", regions: ["ts/p/1-a.ts", "ts/p/2-b.ts"] }] });
+  assert.deepEqual(plan(m, "BASE", "SWAPPED", show).byHand, [{ page: "p.html", regions: 2, base: 2, theirs: 2, moved: [1, 2] }]);
+  const edited = plan(m, "BASE", "EDITED", show);
+  assert.deepEqual(edited.byHand, [], "an edited script still matches its own position");
+  assert.deepEqual(edited.ports.map(e => e.output), ["p.html#2"]);
+});
+
+// the real phone page: the screen-height script moved ahead of the shared modules between
+// the merge base of the last carry-in and premain's 4bcfc428; nothing moved after it
+const inHistory = (commit: string) => spawnSync("git", ["-C", HERE, "cat-file", "-e", `${commit}:app/m.html`]).status === 0;
+const phonePage = manifest({ pages: [{ page: "app/m.html", regions: ["1", "2", "3", "4", "5", "6", "7", "8"] }] });
+
+test("app/m.html at b64675f9 against 4bcfc428 stops: a script moved", { skip: !inHistory("b64675f9") || !inHistory("4bcfc428") }, () => {
+  const p = plan(phonePage, "b64675f9", "4bcfc428");
+  assert.equal(p.byHand.length, 1);
+  assert.equal(p.byHand[0].page, "app/m.html");
+  assert.ok(p.byHand[0].moved && p.byHand[0].moved.length > 0);
+});
+
+test("app/m.html at 4bcfc428 against faa19337 passes: nothing moved", { skip: !inHistory("4bcfc428") || !inHistory("faa19337") }, () => {
+  const p = plan(phonePage, "4bcfc428", "faa19337");
+  assert.deepEqual(p.byHand, []);
+  assert.ok(p.ports.length > 0);
 });

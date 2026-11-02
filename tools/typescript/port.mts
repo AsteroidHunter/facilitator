@@ -3,8 +3,10 @@
 // inline script, differs between the merge base and the other side: a three-way
 // merge (git merge-file) of the output's text at the base, its text on the other
 // side, and the source, written into the source. a page's inline scripts are matched
-// by their order, so a page whose number of inline scripts changed is named and left
-// alone, for its scripts to be mapped to their sources by hand. a clean merge is then
+// by their order, so a page whose number of inline scripts changed, or whose scripts
+// moved (a script of the base whose best match on the other side, by lines in common,
+// is not the one at its own position), is named and left alone, for its scripts to be
+// mapped to their sources by hand. a clean merge is then
 // erased and compared with what arrived: a source that erases to exactly the other
 // side's text is a faithful port. new javascript the other side added, and outputs it
 // removed, are listed for the hand: a new file needs a source, and a gone one's
@@ -36,8 +38,32 @@ export type Port = { source: string; output: string; base: string; theirs: strin
 export type Plan = {
   ports: Port[];
   gone: { source: string; output: string }[];
-  byHand: { page: string; regions: number; base: number; theirs: number }[];
+  byHand: { page: string; regions: number; base: number; theirs: number; moved?: number[] }[];
 };
+
+// how many lines two texts have in common, each line counted as often as both hold it
+function common(a: string, b: string): number {
+  const held = new Map<string, number>();
+  for (const line of a.split("\n")) held.set(line, (held.get(line) ?? 0) + 1);
+  let n = 0;
+  for (const line of b.split("\n")) {
+    const left = held.get(line) ?? 0;
+    if (left > 0) { held.set(line, left - 1); n++; }
+  }
+  return n;
+}
+
+// the 1-based positions of the base's scripts whose best match among the other side's
+// scripts is not the one at the same position (a tie keeps the own position)
+function movedScripts(was: string, now: string, a: { start: number; end: number }[], b: { start: number; end: number }[]): number[] {
+  const moved: number[] = [];
+  a.forEach((span, i) => {
+    const text = was.slice(span.start, span.end);
+    const own = common(text, now.slice(b[i].start, b[i].end));
+    if (b.some((other, j) => j !== i && common(text, now.slice(other.start, other.end)) > own)) moved.push(i + 1);
+  });
+  return moved;
+}
 
 // what changed on the other side since the base, entry by entry
 export function plan(manifest: Manifest, base: string, theirs: string, show: Show = gitShow): Plan {
@@ -61,6 +87,11 @@ export function plan(manifest: Manifest, base: string, theirs: string, show: Sho
     const a = inlineScripts(was), b = inlineScripts(now);
     if (a.length !== regions.length || b.length !== regions.length) {
       out.byHand.push({ page, regions: regions.length, base: a.length, theirs: b.length });
+      continue;
+    }
+    const moved = movedScripts(was, now, a, b);
+    if (moved.length) {
+      out.byHand.push({ page, regions: regions.length, base: a.length, theirs: b.length, moved });
       continue;
     }
     regions.forEach((source, i) => {
