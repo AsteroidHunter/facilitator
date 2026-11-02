@@ -4,18 +4,18 @@
 // alone, the box nine tenths of that room and seen only above the card;
 // the settings are the narrow panel off the right edge. None of what moves is laid
 // out again or timed by a script, and nothing the drawers add is purple.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
 
 const HTML = readFileSync(path.join(__dirname, "..", "m.html"), "utf8");
 const CSS = [...HTML.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
 const rules = [...CSS.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].map(m => ({ selector: m[1].trim().replace(/\s+/g, " "), body: m[2] }));
-const rulesFor = pattern => rules.filter(r => pattern.test(r.selector));
+const rulesFor: (pattern: RegExp) => { selector: string; body: string }[] = pattern => rules.filter(r => pattern.test(r.selector));
 // a list's entries, split on the commas outside any brackets, so a var() with a
 // var() fallback stays one entry
-function topLevel(list) {
+function topLevel(list: string) {
   const out = [""];
   let depth = 0;
   for (const c of list) {
@@ -32,14 +32,14 @@ const MENUS = HTML.slice(HTML.indexOf("// ---- the two menus, and the one motion
 // the rules the drawers are drawn by
 const DRAWER_RULES = /#tikwin|#tickets|#tikhead|#tiklist|\.tikpane|\.tvb|#settings|#scrim|#dockbed|#pane\b/;
 
-function hue([r, g, b]) {
+function hue([r, g, b]: number[]) {
   const max = Math.max(r, g, b), min = Math.min(r, g, b);
   if (max === min) return { h: 0, chroma: 0 };
   const d = max - min;
   const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return { h: ((h * 60) + 360) % 360, chroma: d / 255 };
 }
-function colours(text) {
+function colours(text: string) {
   const out = [];
   for (const m of text.matchAll(/#([0-9a-f]{6}|[0-9a-f]{3})\b/gi)) {
     const hex = m[1].length === 3 ? m[1].replace(/./g, c => c + c) : m[1];

@@ -4,30 +4,30 @@
 // shipped; phoneSectionMove, the phone's action tables, the card list's walk
 // and the two keydown listeners are cut out of m.html and run as written. No
 // browser, no board, no network.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const vm: typeof import("node:vm") = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const html = readFileSync(process.env.DRAWER_STATE_KEYS_HTML || path.join(ROOT, 'm.html'), 'utf8');
 const logic = readFileSync(path.join(ROOT, 'card-logic.js'), 'utf8');
 
-function between(text, start, end) {
+function between(text: string, start: string, end: string) {
   const a = text.indexOf(start), b = text.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, `source anchors: ${start}, ${end}`);
   return text.slice(a, b);
 }
 
-function node(parent = null, flags = {}) {
+function node(parent: PhoneDrawerStateKeysNode | null = null, flags: { cm?: boolean; field?: boolean; attrs?: Record<string, string> } = {}): PhoneDrawerStateKeysNode {
   return {
     parent, style: {}, dataset: {}, ...flags,
     getAttribute(k) { return this.attrs?.[k] ?? null; },
     contains(other) { for (let at = other; at; at = at.parent) if (at === this) return true; return false; },
     // the typing check's selector, answered the way the page's fields answer it
     closest(selector) {
-      for (let at = this; at; at = at.parent) if (selector === '.cm-editor' ? at.cm : (at.field || at.cm)) return at;
+      for (let at: PhoneDrawerStateKeysNode | null = this; at; at = at.parent) if (selector === '.cm-editor' ? at.cm : (at.field || at.cm)) return at;
       return null;
     },
   };
@@ -35,8 +35,8 @@ function node(parent = null, flags = {}) {
 
 // the four chips on the card on screen; a chip with aria-disabled is the one
 // for the section the card is already in
-function chips(section) {
-  const names = { todo: 'sun', docked: 'dock', deferred: 'arc', done: 'x' };
+function chips(section: string) {
+  const names: Record<string, string> = { todo: 'sun', docked: 'dock', deferred: 'arc', done: 'x' };
   return Object.fromEntries(Object.values(names).map(n =>
     [n, node(null, { attrs: { 'aria-disabled': names[section] === n ? 'true' : 'false' } })]));
 }
@@ -44,16 +44,16 @@ function chips(section) {
 const SECTIONS = { todo: ['c1', 'c2'], docked: ['d1'], deferred: [], done: [] };
 
 // menu: 'tickets' (the card list out), 'settings' (the other drawer) or null
-function phone({ menu = 'tickets', section = 'todo', bucket = 'meta' } = {}) {
+function phone({ menu = 'tickets', section = 'todo', bucket = 'meta' }: { menu?: string | null; section?: string; bucket?: string } = {}) {
   const body = node(), card = node(body), cm = node(card, { cm: true });
   const targets = { body, button: node(card), title: node(card, { field: true }), cm,
     ta: node(cm, { field: true }), other: node(body, { field: true }) };
-  const calls = [], browsed = [], listeners = [];
+  const calls: string[][] = [], browsed: string[] = [], listeners: ((e: PhoneDrawerStateKeysEvent) => void)[] = [];
   const rows = SECTIONS.todo.map(id => ({ dataset: { id }, classList: { contains: () => false }, scrollIntoView() {} }));
   const state = { menu };
   const ctx = vm.createContext({
     Date, console, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
-    document: { body, querySelector: () => ({ querySelectorAll: s => (s === '.trow' ? rows : []) }) },
+    document: { body, querySelector: (): { querySelectorAll: (s: string) => object[] } => ({ querySelectorAll: s => (s === '.trow' ? rows : []) }) },
     localStorage: { getItem: () => null, setItem() {} },
     window: {}, matchMedia: () => ({ matches: false }),
     tickets: 'tickets', homeOpen: false, phoneDeveloperMode: false,
@@ -62,7 +62,7 @@ function phone({ menu = 'tickets', section = 'todo', bucket = 'meta' } = {}) {
     drawerOpen: () => state.menu === 'tickets', menuOut: () => state.menu,
     curView: () => 'todo',
     addEventListener: (type, fn) => { if (type === 'keydown') listeners.push(fn); },
-  });
+  } satisfies PhonePageVmSandbox);
   vm.runInContext(logic, ctx, { filename: 'card-logic.js' });
   Object.assign(ctx, {
     wakeCard: id => calls.push(['doing', id]),
@@ -70,15 +70,15 @@ function phone({ menu = 'tickets', section = 'todo', bucket = 'meta' } = {}) {
     closeCard: id => calls.push(['done', id]),
     browse: id => { ctx.selectedId = id; browsed.push(id); },
     syncDrawerPick: () => null, closeDrawer() {}, hideMenu() {}, chooseShown() {}, select() {},
-  });
+  } satisfies PhonePageVmSandbox);
   vm.runInContext(between(html, 'function phoneSectionMove(e, section){', '// a tap anywhere on the card on screen'), ctx);
   vm.runInContext(between(html, 'addEventListener("keydown", e => {\n  dispatchCardShortcut(e, homeOpen',
     '// releases, other keys'), ctx);
   return {
     ctx, calls, browsed, targets,
     // one keydown through the listeners in the order the page registers them
-    press(key, over = {}, target = body) {
-      const e = { ...key, ctrlKey: true, shiftKey: true, metaKey: false, altKey: false, repeat: false,
+    press(key: { code: string; key: string }, over: Partial<PhoneDrawerStateKeysEvent> = {}, target = body) {
+      const e: PhoneDrawerStateKeysEvent = { ...key, ctrlKey: true, shiftKey: true, metaKey: false, altKey: false, repeat: false,
         isComposing: false, defaultPrevented: false, stopped: false, target,
         preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.stopped = true; },
         ...over };
@@ -88,7 +88,7 @@ function phone({ menu = 'tickets', section = 'todo', bucket = 'meta' } = {}) {
   };
 }
 
-const KEYS = {
+const KEYS: Record<string, { code: string; key: string }> = {
   '[': { code: 'BracketLeft', key: '{' },
   ']': { code: 'BracketRight', key: '}' },
   '\\': { code: 'Backslash', key: '|' },
@@ -98,7 +98,7 @@ const KEYS = {
 const MOVES = [['[', 'doing'], [']', 'docked'], ['\\', 'deferred'], ['Delete', 'done'], ['Backspace', 'done']];
 // a card already in the section the key names has that chip faded; start each
 // case in a section other than its own
-const START = { doing: 'docked', docked: 'todo', deferred: 'todo', done: 'todo' };
+const START: Record<string, string> = { doing: 'docked', docked: 'todo', deferred: 'todo', done: 'todo' };
 
 for (const [menu, where] of [['tickets', 'with the card list out'], [null, 'with the card list shut']]) {
   for (const [name, to] of MOVES) {

@@ -1,23 +1,23 @@
 // Run the phone's real menu, Home, render and keyboard handlers without a
 // browser or server. CSS checks cover the immediate animation reset; a VM
 // cannot establish how a phone compositor paints it.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 // An old source copy can prove the regressions without changing the checkout.
 const HTML = readFileSync(process.env.PHONE_HOME_SOURCE || path.join(__dirname, "..", "m.html"), "utf8");
 const LOGIC = readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8");
 
-function between(start, end) {
+function between(start: string, end: string) {
   const at = HTML.indexOf(start), to = HTML.indexOf(end, at + start.length);
   assert.ok(at >= 0 && to > at, `missing source between ${start} and ${end}`);
   return HTML.slice(at, to);
 }
 
-function element(id) {
-  const classes = new Set(), properties = new Map(), handlers = {};
+function element(id: string): PhoneHomeDrawerElement {
+  const classes = new Set<string>(), properties = new Map<string, string>(), handlers: Record<string, ((e: PhoneHomeDrawerEvent) => void)[]> = {};
   return {
     id, dataset: {}, attributes: {}, offsetLeft: 10, offsetWidth: 290,
     clientHeight: 800, classList: {
@@ -30,7 +30,7 @@ function element(id) {
     setAttribute(name, value) { this.attributes[name] = value; },
     addEventListener(type, fn) { (handlers[type] ||= []).push(fn); },
     fire(type, extra = {}) {
-      const e = { target: this, preventDefault() { this.defaultPrevented = true; },
+      const e: PhoneHomeDrawerEvent = { target: this, preventDefault() { this.defaultPrevented = true; },
         stopImmediatePropagation() { this.stopped = true; }, ...extra };
       for (const fn of handlers[type] || []) { fn(e); if (e.stopped) break; }
       return e;
@@ -52,7 +52,7 @@ function fixture() {
   document.documentElement = element("html");
   document.getElementById = id => nodes[id];
   document.activeElement = { blur() { calls.push("blur"); } };
-  const calls = [];
+  const calls: string[] = [];
   let now = 1000;
   const context = vm.createContext({ macHost: null,
     performance: { now: () => now },
@@ -76,18 +76,18 @@ function fixture() {
     TICKET_VIEWS: ["todo", "docked", "deferred", "done"],
     stepCard: () => calls.push("step-card"), browse: () => calls.push("browse"), chooseShown: () => calls.push("choose"),
     responseScrollKey: () => calls.push("scroll-key"), listenResponseScroll() {},
-  });
+  } satisfies PhonePageVmSandbox);
   vm.runInContext(LOGIC.slice(0, LOGIC.indexOf("// the two standing boxes")), context);
-  vm.runInContext(LOGIC.match(/function responseScrollChord\(e\)\{[\s\S]*?\n\}/)[0], context);
+  vm.runInContext(LOGIC.match(/function responseScrollChord\(e\)\{[\s\S]*?\n\}/)![0], context);
   vm.runInContext(
     between("function setHome(on){", "// ---- the card list, the desktop's ticket box") +
     between("function ticketsShown(){", "// each button writes the view") +
     between("const page = document.getElementById(\"page\");", "// the list's fades, the board's own") +
     between("const phoneShortcutTyping =", "// ---- installing, and being told"), context);
-  const run = source => vm.runInContext(source, context);
+  const run: (source: string) => any = source => vm.runInContext(source, context);
   return { nodes, document, window, calls, run, context, stored,
     home: () => nodes.homeico.fire("click"),
-    gesture(type, x = 0, y = 200, timeStamp) {
+    gesture(type: string, x = 0, y = 200, timeStamp?: number) {
       // Existing distance checks are slow drags; flick checks supply event time.
       // Omitted timestamps also exercise the real performance.now() fallback.
       now += 200;
@@ -99,7 +99,7 @@ function fixture() {
   };
 }
 
-function noLeft(f) {
+function noLeft(f: ReturnType<typeof fixture>) {
   assert.equal(f.nodes.tickets.classList.contains("open"), false, "no open project list on Home");
   assert.equal(f.nodes.tickets.classList.contains("live"), false, "no live project list on Home");
   for (const id of ["pane", "tickets", "tikwin"])
@@ -138,8 +138,8 @@ test("the plus is switched off on Home with the ticket and makes no card there",
 });
 
 test("a load straight onto Home draws the two buttons off with no fade, and a switch eases them", () => {
-  const watch = f => {
-    const seen = [];
+  const watch: (f: ReturnType<typeof fixture>) => unknown[][] = f => {
+    const seen: unknown[][] = [];
     for (const id of ["tikbtn", "tikadd"]) {
       const node = f.nodes[id], set = node.setAttribute;
       node.setAttribute = function (name, value) { seen.push([id, value, this.style.transition]); set.call(this, name, value); };
@@ -159,7 +159,7 @@ test("a load straight onto Home draws the two buttons off with no fade, and a sw
 test("the row draws a switched off button in the board's off fade, eased on its own clock", () => {
   const css = between("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.ok(/#dock \.dockbtn\[aria-disabled="true"\]\{opacity:var\(--chipoff\); cursor:default\}/.test(css));
-  const row = css.match(/#dock \.dockbtn\{[^}]*\}/)[0];
+  const row = css.match(/#dock \.dockbtn\{[^}]*\}/)![0];
   assert.match(row, /opacity \.5s var\(--gentle\)/, "the fade runs on the row's .5s and the board's gentle curve");
 });
 
@@ -315,8 +315,8 @@ test("project ticket taps, pulls, thresholds and settings swaps retain their beh
 // Read fade targets from the real CSS and fractions from the real handlers.
 // This checks drag values and transition wiring, not rendered animation frames.
 const drawerCSS = between("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
-function drawerRule(selector) {
-  const declarations = {};
+function drawerRule(selector: string) {
+  const declarations: Record<string, string> = {};
   for (const [, selectors, body] of drawerCSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!selectors.split(",").some(s => s.trim() === selector)) continue;
     for (const part of body.split(";")) {
@@ -326,17 +326,17 @@ function drawerRule(selector) {
   }
   return declarations;
 }
-function drawerFade(f) {
+function drawerFade(f: ReturnType<typeof fixture>) {
   const box = drawerRule("#tickets");
-  const values = { ...box, "--list-v": f.nodes.tickets.style.getPropertyValue("--list-v") ||
+  const values: Record<string, string> = { ...box, "--list-v": f.nodes.tickets.style.getPropertyValue("--list-v") ||
     drawerRule("@property --list-v")["initial-value"] };
-  const resolve = value => value.replace(/var\((--[\w-]+)\)/g, (_, name) => resolve(values[name]));
+  const resolve: (value: string) => string = value => value.replace(/var\((--[\w-]+)\)/g, (_, name) => resolve(values[name]));
   return {
     drawer: Number(resolve(box.opacity || "1")),
     arrow: Number(resolve(drawerRule("#tickets #tikhead .tik-page").opacity)),
   };
 }
-function assertDrawerFade(f, expected) {
+function assertDrawerFade(f: ReturnType<typeof fixture>, expected: number) {
   const fade = drawerFade(f);
   assert.equal(fade.drawer, expected, "the whole drawer follows its open fraction");
   assert.equal(fade.drawer, fade.arrow, "the drawer and arrows share the fade fraction");

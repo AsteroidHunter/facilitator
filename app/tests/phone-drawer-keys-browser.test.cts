@@ -12,16 +12,16 @@
 // Attach to an existing test Chrome, creating only background targets in its
 // existing window/context. Never launch, activate or close the browser. The
 // board is invented in a temp directory; nothing touches a real board.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CDP_URL = process.env.CHROME_CDP_URL || "http://127.0.0.1:9222";
@@ -32,17 +32,17 @@ const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json"
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
                 "index.html", "page.html"];
 
-let browser = null;
-let browserSession = null;
-const ownedTargets = new Set();
-let child = null;
+let browser: import("puppeteer-core").Browser | null = null;
+let browserSession: import("puppeteer-core").CDPSession | null = null;
+const ownedTargets = new Set<string>();
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable> | null = null;
 let fixtureDir = "";
 let origin = "";
-const ids = { doing: [], deferred: [], done: [] };
+const ids: { doing: string[]; deferred: string[]; done: string[] } = { doing: [], deferred: [], done: [] };
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as PhoneBrowserTestBoundServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -53,21 +53,21 @@ async function freePort() {
 
 const settle = (ms = 150) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function card(title, reply) {
+async function card(title: string, reply: string) {
   const made = await api("/create?owner=facilitator", title);
   assert.equal(made.status, 200);
   if (reply) await api(`/reply?box=${made.body.id}`, reply);
   return made.body.id;
 }
 
-async function openPhone(id, { formatted = false } = {}) {
-  const page = await backgroundPage();
-  const problems = [];
+async function openPhone(id: string, { formatted = false }: { formatted?: boolean } = {}) {
+  const page: BrowserFixturePage = await backgroundPage();
+  const problems: string[] = [];
   await page.setViewport(PHONE);
   await page.evaluateOnNewDocument(on => {
     try { localStorage.clear(); localStorage.setItem("composeformat", on ? "1" : "0"); } catch (error) {}
@@ -87,57 +87,57 @@ async function openPhone(id, { formatted = false } = {}) {
 }
 
 async function backgroundPage() {
-  const info = await browserSession.send("Target.getTargets");
+  const info = await browserSession!.send("Target.getTargets");
   assert.ok(info.targetInfos.some(t => t.type === "page"), "no existing browser window; target creation stopped");
-  let wanted = null, timer = null;
-  const seen = [];
-  let receive;
-  const found = new Promise((resolve, reject) => {
+  let wanted: string | null = null, timer: NodeJS.Timeout | null = null;
+  const seen: PhoneBrowserTestTarget[] = [];
+  let receive!: (target: PhoneBrowserTestTarget) => void;
+  const found: Promise<PhoneBrowserTestTarget> = new Promise((resolve, reject) => {
     receive = resolve;
     timer = setTimeout(() => reject(new Error("the background target did not attach")), 10000);
   });
-  const created = target => {
+  const created: (target: PhoneBrowserTestTarget) => void = target => {
     if (target._targetId === wanted) receive(target);
     else seen.push(target);
   };
-  browser.on("targetcreated", created);
+  browser!.on("targetcreated", created);
   try {
-    const { targetId } = await browserSession.send("Target.createTarget",
+    const { targetId } = await browserSession!.send("Target.createTarget",
       { url: "about:blank", background: true, newWindow: false });
     wanted = targetId;
     ownedTargets.add(targetId);
     const early = seen.find(t => t._targetId === targetId);
     if (early) receive(early);
-    return await (await found).page();
+    return await (await found).page() as BrowserFixturePage;
   } finally {
-    clearTimeout(timer);
-    browser.off("targetcreated", created);
+    clearTimeout(timer!);
+    browser!.off("targetcreated", created);
     found.catch(() => {});
   }
 }
 
-const read = page => page.evaluate(() => ({
+const read: (page: import("puppeteer-core").Page) => Promise<PhoneDrawerKeysRead> = page => page.evaluate(() => ({
   drawer: drawerOpen(),
-  settings: document.getElementById("settings").classList.contains("open"),
+  settings: document.getElementById("settings")!.classList.contains("open"),
   selected: selectedId,
   browsing,
   menuOut: document.body.classList.contains("menuout"),
   on: drawerRows().filter(r => r.classList.contains("on")).map(r => r.dataset.id),
-  seen: [...document.querySelectorAll("#tiklist .trow.seen")].map(r => r.dataset.id),
+  seen: [...document.querySelectorAll<HTMLElement>("#tiklist .trow.seen")].map(r => r.dataset.id),
   focus: document.activeElement ? document.activeElement.tagName : null,
-  scale: document.getElementById("page").style.getPropertyValue("--page-scale"),
+  scale: document.getElementById("page")!.style.getPropertyValue("--page-scale"),
 }));
 
-const rows = page => page.evaluate(() => drawerRows().map(r => r.dataset.id));
+const rows: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.evaluate(() => drawerRows().map(r => r.dataset.id));
 
-async function press(page, ...keys) {
+async function press(page: import("puppeteer-core").Page, ...keys: import("puppeteer-core").KeyInput[]) {
   for (const key of keys) {
     await page.keyboard.press(key);
     await settle(120);
   }
 }
 
-async function chord(page, code, modifiers = ["Control", "Shift"], wait = 700) {
+async function chord(page: import("puppeteer-core").Page, code: import("puppeteer-core").KeyInput, modifiers: readonly import("puppeteer-core").KeyInput[] = ["Control", "Shift"], wait = 700) {
   for (const m of modifiers) await page.keyboard.down(m);
   await page.keyboard.press(code);
   for (const m of [...modifiers].reverse()) await page.keyboard.up(m);
@@ -145,12 +145,12 @@ async function chord(page, code, modifiers = ["Control", "Shift"], wait = 700) {
 }
 
 // the settings have no key; the gear at the end of the row brings them out
-async function openSettings(page) {
-  await page.evaluate(() => document.getElementById("setbtn").click());
+async function openSettings(page: import("puppeteer-core").Page) {
+  await page.evaluate(() => document.getElementById("setbtn")!.click());
   await settle(700);
 }
 
-async function shot(page, name) {
+async function shot(page: import("puppeteer-core").Page, name: string) {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   await page.screenshot({ path: path.join(SHOTS, name + ".png") });
@@ -215,7 +215,7 @@ before(async () => {
 
 after(async () => {
   for (const targetId of ownedTargets) {
-    try { await browserSession.send("Target.closeTarget", { targetId }); } catch {}
+    try { await browserSession!.send("Target.closeTarget", { targetId }); } catch {}
   }
   if (browserSession) await browserSession.detach();
   if (browser) await browser.disconnect();
@@ -273,7 +273,7 @@ test("control+shift+comma opens the card list from the formatted editor and type
     const s = await read(page);
     assert.equal(s.drawer, true, "the key did nothing from inside the editor");
     assert.equal(await page.evaluate(() => els[selectedId].ta.value), "a *word*", "the key typed into the editor");
-    assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .cm-content").innerText), "a word");
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .cm-content")!.innerText), "a word");
     await chord(page, "Comma");
     assert.equal((await read(page)).drawer, false);
     assert.deepEqual(problems, []);
@@ -290,7 +290,7 @@ test("the card list and step keys type nothing into a title being named, which k
       "the title never took the caret");
     for (const [code, modifiers] of [["Comma", ["Control", "Shift"]], ["Comma", ["Meta", "Shift"]],
                                      ["Period", ["Meta", "Shift"]], ["Period", ["Control", "Shift"]],
-                                     ["ArrowRight", ["Control", "Shift"]], ["ArrowLeft", ["Control", "Shift"]]]) {
+                                     ["ArrowRight", ["Control", "Shift"]], ["ArrowLeft", ["Control", "Shift"]]] as const) {
       await chord(page, code, modifiers, 200);
       const s = await read(page);
       assert.deepEqual([s.drawer, s.settings, s.menuOut], [false, false, false], code + " opened a drawer from the title");
@@ -326,8 +326,8 @@ test("no key opens the settings: the period under any chord, and the old and new
   try {
     const CHORDS = [
       ["Meta", "Shift"], ["Control", "Shift"], ["Meta"], ["Control"], ["Alt", "Shift"], ["Meta", "Control", "Shift"], ["Shift"], [],
-    ];
-    const none = async (why) => {
+    ] as const;
+    const none = async (why: string) => {
       const s = await read(page);
       assert.deepEqual([s.settings, s.menuOut], [false, false], why);
     };
@@ -384,7 +384,7 @@ test("the settings, opened from the gear, are swapped for the list by the key, a
 test("the key matches the physical comma, whatever the page is told the key is", async () => {
   const { page } = await openPhone(ids.doing[5]);
   try {
-    const send = (code, key, extra = {}) => page.evaluate((c, k, x) => {
+    const send = (code: string, key: string, extra = {}) => page.evaluate((c, k, x) => {
       const e = new KeyboardEvent("keydown", { code: c, key: k, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true, ...x });
       window.dispatchEvent(e);
       return e.defaultPrevented;
@@ -435,7 +435,7 @@ test("up and down walk the Doing tickets in the order the list shows, browsing e
     assert.deepEqual(s.on, [list[at]], "the lift did not move with the card");
     assert.equal(s.drawer, true, "a step shut the drawer");
     assert.equal(s.seen.includes(list[at]), false, "a step marked the card read");
-    assert.equal(await page.evaluate(id => document.getElementById("box-" + id).classList.contains("sel"), list[at]), true);
+    assert.equal(await page.evaluate(id => document.getElementById("box-" + id)!.classList.contains("sel"), list[at]), true);
 
     await press(page, "ArrowUp", "ArrowUp");
     at -= 2;
@@ -449,8 +449,8 @@ test("up and down walk the Doing tickets in the order the list shows, browsing e
     assert.equal(s.selected, list[0], "up did not stop at the first ticket");
     assert.deepEqual(s.on, [list[0]]);
     const inView = () => page.evaluate(() => {
-      const row = document.querySelector("#tiklist .trow.on");
-      const pane = row.closest(".tikpane");
+      const row = document.querySelector("#tiklist .trow.on")!;
+      const pane = row.closest(".tikpane")!;
       const r = row.getBoundingClientRect(), p = pane.getBoundingClientRect();
       return { top: r.top - p.top, bottom: p.bottom - r.bottom, scrollTop: pane.scrollTop };
     });
@@ -486,7 +486,7 @@ test("the Deferred and Done lists walk the same way, in their own order", async 
   try {
     await chord(page, "Comma");
     for (const [view, group] of [["deferred", ids.deferred], ["done", ids.done]]) {
-      await page.evaluate(v => document.getElementById("tv-" + v).click(), view);
+      await page.evaluate(v => document.getElementById("tv-" + v)!.click(), view);
       await settle(500);
       const list = await rows(page);
       assert.deepEqual([...list].sort(), [...group].sort(), view + " list holds other cards");
@@ -511,7 +511,7 @@ test("up from a card that is not in the open list starts at the last ticket", as
   const { page } = await openPhone(ids.doing[5]);
   try {
     await chord(page, "Comma");
-    await page.evaluate(() => document.getElementById("tv-done").click());
+    await page.evaluate(() => document.getElementById("tv-done")!.click());
     await settle(500);
     await press(page, "ArrowUp");
     const list = await rows(page);
@@ -556,7 +556,7 @@ test("Enter picks the card the lifted ticket is on, reads it, and shuts the draw
     assert.equal(s.browsing, false, "Enter did not select the card");
     assert.equal(s.focus, "BODY", "Enter put the caret in a composer");
     assert.equal(await page.evaluate(id => {
-      return document.querySelector(`#tiklist .trow[data-id="${id}"]`).classList.contains("seen");
+      return document.querySelector(`#tiklist .trow[data-id="${id}"]`)!.classList.contains("seen");
     }, list[at + 2]), true, "the picked card did not count as read");
     await shot(page, "enter-landed");
     assert.deepEqual(problems, []);
@@ -578,7 +578,7 @@ test("Enter with no lifted ticket in the open list only shuts the drawer", async
   const { page } = await openPhone(ids.doing[5]);
   try {
     await chord(page, "Comma");
-    await page.evaluate(() => document.getElementById("tv-done").click());
+    await page.evaluate(() => document.getElementById("tv-done")!.click());
     await settle(500);
     await press(page, "Enter");
     const s = await read(page);
@@ -633,10 +633,10 @@ test("Escape shuts the settings too", async () => {
 
 // ---- what stays off while a drawer is out -----------------------------------------------
 
-const SPIED = ["stepCard", "histStep", "createCard", "phoneAdvance", "pickRandomCard", "responseScrollKey",
+const SPIED: PhoneDrawerKeysSpied[] = ["stepCard", "histStep", "createCard", "phoneAdvance", "pickRandomCard", "responseScrollKey",
                "phoneSectionMove", "unfoldSelected", "unselectShown", "setTab"];
 
-async function spy(page) {
+async function spy(page: import("puppeteer-core").Page) {
   await page.evaluate(names => {
     window.__calls = [];
     for (const name of names) {
@@ -647,14 +647,14 @@ async function spy(page) {
   }, SPIED);
 }
 
-const calls = page => page.evaluate(() => { const c = window.__calls; window.__calls = []; return c; });
+const calls: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.evaluate(() => { const c = window.__calls; window.__calls = []; return c; });
 
 const OLD_KEYS = [
   ["ArrowRight", []], ["ArrowLeft", []],
   ["ArrowRight", ["Control", "Shift"]], ["ArrowUp", ["Control", "Shift"]],
   ["KeyT", ["Meta"]], ["Digit1", ["Meta"]], ["Enter", ["Control", "Shift"]], ["KeyR", ["Control"]], ["KeyS", ["Control"]],
   ["KeyU", ["Control"]], ["BracketLeft", []],
-];
+] as const;
 
 test("the old bindings reach the card with no drawer out, and only list actions do with it out", async () => {
   const { page } = await openPhone(ids.doing[5]);
@@ -668,8 +668,8 @@ test("the old bindings reach the card with no drawer out, and only list actions 
       assert.ok(reached.has(name), name + " was never reached with no drawer out, so this test proves nothing");
 
     // The list takes the step and scroll keys as its own. Other keys stay off.
-    const STEPS = ["ArrowLeft", "ArrowRight"];
-    const isStep = ([code, modifiers]) => STEPS.includes(code) && modifiers.length === 2;
+    const STEPS: import("puppeteer-core").KeyInput[] = ["ArrowLeft", "ArrowRight"];
+    const isStep = ([code, modifiers]: readonly [import("puppeteer-core").KeyInput, readonly import("puppeteer-core").KeyInput[]]) => STEPS.includes(code) && modifiers.length === 2;
     await chord(page, "Comma");
     await calls(page);
     for (const key of OLD_KEYS.filter(k => !isStep(k) && k[0] !== "KeyS" && k[0] !== "Digit1")) await chord(page, key[0], key[1], 120);
@@ -686,7 +686,7 @@ test("the old bindings reach the card with no drawer out, and only list actions 
     // the settings have no key and no key reaches the card behind them
     await openSettings(page);
     await calls(page);
-    for (const [code, modifiers] of [...OLD_KEYS, ["ArrowLeft", ["Control", "Shift"]]])
+    for (const [code, modifiers] of [...OLD_KEYS, ["ArrowLeft", ["Control", "Shift"]] as const])
       await chord(page, code, modifiers, 120);
     assert.deepEqual(await calls(page), [], "a key reached the card behind the open settings");
     assert.equal((await read(page)).selected, ids.doing[5]);
@@ -698,8 +698,8 @@ test("the old bindings reach the card with no drawer out, and only list actions 
 test("a drawer left open takes no typing for the card behind it", async () => {
   const { page } = await openPhone(ids.doing[5]);
   try {
-    const stays = (panel) => page.evaluate(sel => !!document.activeElement.closest(sel), panel);
-    for (const [key, panel] of [["Comma", "#tickets"], ["gear", "#settings"]]) {
+    const stays = (panel: string) => page.evaluate(sel => !!document.activeElement!.closest(sel), panel);
+    for (const [key, panel] of [["Comma", "#tickets"], ["gear", "#settings"]] as const) {
       if (key === "gear") await openSettings(page);
       else await chord(page, key);
       await page.keyboard.type("abc");
@@ -725,7 +725,7 @@ test("a drawer left open takes no typing for the card behind it", async () => {
 // ---- stepping cards with the list out ---------------------------------------------------
 
 // what the page itself would step to from the card on screen, with nothing out
-const stepTarget = (page, dir) => page.evaluate(d => { const b = cardStepTarget(d); return b && b.id; }, dir);
+const stepTarget = (page: import("puppeteer-core").Page, dir: number) => page.evaluate(d => { const b = cardStepTarget(d); return b && b.id; }, dir);
 
 test("control+shift+left and right step the cards with the list out, and the lift follows", async () => {
   const { page, problems } = await openPhone(ids.doing[5]);
@@ -736,8 +736,8 @@ test("control+shift+left and right step the cards with the list out, and the lif
     assert.deepEqual(first.on, [ids.doing[5]]);
 
     const inView = () => page.evaluate(() => {
-      const row = document.querySelector("#tiklist .trow.on");
-      const pane = row.closest(".tikpane");
+      const row = document.querySelector("#tiklist .trow.on")!;
+      const pane = row.closest(".tikpane")!;
       const r = row.getBoundingClientRect(), p = pane.getBoundingClientRect();
       return { top: r.top - p.top, bottom: p.bottom - r.bottom };
     });
@@ -753,7 +753,7 @@ test("control+shift+left and right step the cards with the list out, and the lif
       assert.equal(s.browsing, true, "a step selected the card instead of browsing it");
       assert.deepEqual(s.seen, first.seen, "a step marked a card read");
       assert.notEqual(s.focus, "TEXTAREA", "a step put the caret in the card behind the list");
-      assert.equal(await page.evaluate(id => document.getElementById("box-" + id).classList.contains("sel"), want), true);
+      assert.equal(await page.evaluate(id => document.getElementById("box-" + id)!.classList.contains("sel"), want), true);
       const v = await inView();
       assert.ok(v.top >= -1 && v.bottom >= -1, "the lifted ticket is out of view: " + JSON.stringify(v));
       walked.push(want);
@@ -837,7 +837,7 @@ test("with the settings out control+shift+left and right step nothing", async ()
 });
 
 test("control+shift+left and right with the list out never type into the composer", async () => {
-  const keys = ["ArrowRight", "ArrowLeft"];
+  const keys: import("puppeteer-core").KeyInput[] = ["ArrowRight", "ArrowLeft"];
   const { page } = await openPhone(ids.doing[5]);
   try {
     await page.evaluate(() => els[selectedId].ta.focus({ preventScroll: true }));
@@ -856,12 +856,12 @@ test("control+shift+left and right with the list out never type into the compose
 
 // ---- scrolling the list and selecting it by touch ---------------------------------
 
-const scrollTops = page => page.evaluate(() => ({
+const scrollTops: (page: import("puppeteer-core").Page) => Promise<{ list: number; response: number }> = page => page.evaluate(() => ({
   list: drawerPane().scrollTop,
   response: els[selectedId].replyview.scrollTop,
 }));
 
-async function holdS(page, ms = 160) {
+async function holdS(page: import("puppeteer-core").Page, ms = 160) {
   await page.keyboard.down("KeyS");
   await settle(ms);
   await page.keyboard.up("KeyS");
@@ -876,7 +876,7 @@ test("Ctrl+S and double S scroll the PWA list while open, then the response when
     await page.evaluate(() => {
       drawerPane().scrollTop = 350;
       els[selectedId].replyview.scrollTop = 350;
-      document.getElementById("tv-todo").focus({ preventScroll: true });
+      document.getElementById("tv-todo")!.focus({ preventScroll: true });
     });
     const start = await scrollTops(page);
     assert.ok(start.list > 100 && start.response > 100, "both fixture surfaces must scroll");
@@ -909,7 +909,7 @@ test("Ctrl+S and double S scroll the PWA list while open, then the response when
     await page.keyboard.down("KeyS"); await settle(100);
     assert.ok((await scrollTops(page)).list > beforeRepeat.list, "the repeat reversed the list");
     await page.keyboard.up("KeyS"); await page.keyboard.up("Control");
-    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => document.activeElement!.blur());
     await press(page, "Escape");
     assert.equal((await read(page)).drawer, false);
     const closed = await scrollTops(page);
@@ -929,15 +929,15 @@ test("Ctrl+S and double S scroll the PWA list while open, then the response when
   }
 });
 
-async function rowPoint(page, id) {
+async function rowPoint(page: import("puppeteer-core").Page, id: string) {
   return page.evaluate(wanted => {
-    const row = drawerRows().find(r => r.dataset.id === wanted);
+    const row = drawerRows().find(r => r.dataset.id === wanted)!;
     const rect = row.getBoundingClientRect();
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   }, id);
 }
 
-async function tapRow(page, id) {
+async function tapRow(page: import("puppeteer-core").Page, id: string) {
   const { x, y } = await rowPoint(page, id);
   await page.touchscreen.tap(x, y);
 }
@@ -952,10 +952,10 @@ test("one touch tap selects immediately and two taps on the same ticket close th
       const row = rows[at + 1];
       row.scrollIntoView({ block: "center" });
       window.__ticketClicks = [];
-      document.getElementById("tiklist").addEventListener("click", e => {
+      document.getElementById("tiklist")!.addEventListener("click", e => {
         window.__ticketClicks.push({ trusted: e.isTrusted, type: e.pointerType });
       });
-      return row.dataset.id;
+      return row.dataset.id!;
     });
     await settle(150);
     await tapRow(page, target);
@@ -974,7 +974,7 @@ test("one touch tap selects immediately and two taps on the same ticket close th
     assert.equal(twice.browsing, false);
     assert.equal(twice.drawer, false, "the second touch did not close the drawer");
     assert.notEqual(twice.focus, "TEXTAREA");
-    const clicks = await page.evaluate(() => window.__ticketClicks);
+    const clicks: { trusted: boolean; type: string }[] = await page.evaluate(() => window.__ticketClicks);
     assert.equal(clicks.length, 3);
     assert.ok(clicks.every(e => e.trusted && e.type === "touch"), "the test did not drive native touch clicks");
     await settle(650);
@@ -991,7 +991,7 @@ test("quick touch taps on different tickets keep the PWA drawer open", async () 
       const rows = drawerRows();
       const at = rows.findIndex(r => r.dataset.id === selectedId);
       rows[at].scrollIntoView({ block: "center" });
-      return [rows[at].dataset.id, rows[at + 1].dataset.id];
+      return [rows[at].dataset.id!, rows[at + 1].dataset.id!];
     });
     await settle(150);
     await tapRow(page, pair[0]); await tapRow(page, pair[1]);

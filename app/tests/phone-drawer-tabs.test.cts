@@ -4,19 +4,19 @@
 // around the list: the rows sit straight on the paper. The board's list stands
 // on the paper too, its edges fading. Read from the sources, with no browser, so a drift on
 // either page is caught wherever the suite runs.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => readFile(path.join(ROOT, name), "utf8");
+const read: (name: string) => Promise<string> = name => readFile(path.join(ROOT, name), "utf8");
 
 // every plain rule in the page's style blocks, comments stripped, as its
 // selector list and its declarations in source order. rules inside an at-rule
 // are found too, since only the innermost braces are matched
-function rulesOf(html) {
+function rulesOf(html: string) {
   const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n")
     .replace(/\/\*[\s\S]*?\*\//g, "");
   return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({
@@ -28,17 +28,17 @@ function rulesOf(html) {
   }));
 }
 // what the rules written for exactly this selector say, later ones winning
-function declsFor(rules, selector) {
-  const out = {};
+function declsFor(rules: ReturnType<typeof rulesOf>, selector: string) {
+  const out: Record<string, string> = {};
   for (const r of rules) if (r.selectors.includes(selector)) for (const [k, v] of r.decls) out[k] = v;
   return out;
 }
 // every declaration any rule makes for an element whose last compound is this id
-function declsOnId(rules, id) {
+function declsOnId(rules: ReturnType<typeof rulesOf>, id: string) {
   const subject = new RegExp(`(^|[ >+~])#${id}(:[\\w-]+)?$`);
   return rules.filter(r => r.selectors.some(s => subject.test(s))).flatMap(r => r.decls);
 }
-const labels = html => ["todo", "docked", "deferred", "done"].map(v => {
+const labels: (html: string) => string[] = html => ["todo", "docked", "deferred", "done"].map(v => {
   const m = new RegExp(`<button id="tv-${v}"[^>]*>([^<]*)</button>`).exec(html);
   assert.ok(m, `the tv-${v} button is on the page`);
   return m[1];
@@ -105,18 +105,21 @@ test("a press dips a phone tab for at least 80ms, by finger and by key", async (
   const end = phone.indexOf('document.getElementById("tikadd")', start);
   assert.ok(start >= 0 && end > start, "the press script is beside the tab taps");
   class Name {
-    constructor(id) { this.id = id; this.on = {}; this.set = new Set(); }
-    addEventListener(type, fn) { (this.on[type] ||= []).push(fn); }
-    fire(type, e = {}) { for (const fn of this.on[type] || []) fn(e); }
-    get classList() {
+    declare id: string;
+    declare on: Record<string, ((e: object) => void)[]>;
+    declare set: Set<string>;
+    constructor(id: string) { this.id = id; this.on = {}; this.set = new Set(); }
+    addEventListener(type: string, fn: (e: object) => void) { (this.on[type] ||= []).push(fn); }
+    fire(type: string, e = {}) { for (const fn of this.on[type] || []) fn(e); }
+    get classList(): { add(c: string): void; remove(c: string): void; contains(c: string): boolean } {
       const set = this.set;
       return { add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c) };
     }
   }
   const names = ["tv-todo", "tv-docked", "tv-deferred", "tv-done"].map(id => new Name(id));
   let now = 0;
-  let timers = [];
-  const context = {
+  let timers: { at: number; fn: () => void }[] = [];
+  const context: PhonePageVmSandbox = {
     // the drawer's page arrows (.tik-page) press the same way; these four are the names
     document: { querySelectorAll: sel => (assert.equal(sel, "#tikhead .tvb, #tikhead .tik-page"), names) },
     performance: { now: () => now },
@@ -124,7 +127,7 @@ test("a press dips a phone tab for at least 80ms, by finger and by key", async (
     clearTimeout: id => { if (timers[id - 1]) timers[id - 1].fn = () => {}; },
   };
   vm.runInNewContext(phone.slice(start, end), context);
-  const advance = ms => {
+  const advance: (ms: number) => void = ms => {
     now += ms;
     for (const t of timers.filter(t => t.at <= now)) { t.fn(); t.fn = () => {}; }
   };

@@ -4,20 +4,20 @@
 // makes, and each page's browser context holds the window's cookie, as
 // `facilitator run` leaves one in Chrome. An older server (schema 2 and 3)
 // makes no key and asks for neither.
-const assert = require("node:assert/strict");
-const { spawn, execFileSync } = require("node:child_process");
-const { once } = require("node:events");
-const fs = require("node:fs/promises");
-const http = require("node:http");
-const path = require("node:path");
-const os = require("node:os");
-const { before, after, test } = require("node:test");
-const puppeteer = require("puppeteer-core");
-const box = require("./board-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { spawn, execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const fs: typeof import("node:fs/promises") = require("node:fs/promises");
+const http: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const os: typeof import("node:os") = require("node:os");
+const { before, after, test }: typeof import("node:test") = require("node:test");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const box: import("./board-sandbox.cts").Api = require("./board-sandbox.cts");
 const ROOT = path.resolve(__dirname, "..");
 const EVIDENCE = process.env.FACILITATOR_INCIDENT_EVIDENCE || path.join(os.tmpdir(), "facilitator-incident-browser");
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
-let browser;
+let browser!: PhoneIncidentBrowserBrowser;
 let ownedBrowser = false;
 before(async () => {
   await fs.mkdir(EVIDENCE, { recursive: true });
@@ -29,13 +29,13 @@ before(async () => {
   } else browser = await puppeteer.connect({ browserURL: "http://localhost:9222" });
 });
 after(async () => { if (browser) await (ownedBrowser ? browser.close() : browser.disconnect()); });
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function shiftEnter(page) {
+const delay: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function shiftEnter(page: import("puppeteer-core").Page) {
   await page.keyboard.down("Shift");
   try { await page.keyboard.press("Enter"); }
   finally { await page.keyboard.up("Shift"); }
 }
-async function wait(fn, timeout = 6000) {
+async function wait<T>(fn: () => T | Promise<T>, timeout = 6000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) { const result = await fn(); if (result) return result; await delay(25); }
   throw new Error("fixture condition timed out");
@@ -43,19 +43,19 @@ async function wait(fn, timeout = 6000) {
 // a save is out while the button is pressed (disabled). When it comes back the page
 // holds whether the history was kept for a retry (diagnosticRetry); the page
 // writes no line about it
-async function saveFinished(page, saved = true) {
-  await page.waitForFunction(() => !document.getElementById("savediagnostic").disabled, { polling: 25 });
+async function saveFinished(page: import("puppeteer-core").Page, saved = true) {
+  await page.waitForFunction(() => !document.getElementById<HTMLButtonElement>("savediagnostic")!.disabled, { polling: 25 });
   assert.equal(await page.evaluate(() => diagnosticRetry), !saved, saved ? "the save was not kept on the Mac" : "the save was not held for a retry");
-  assert.equal(await page.evaluate(() => document.getElementById("savediagnostic").textContent), "Save diagnostic history");
+  assert.equal(await page.evaluate(() => document.getElementById("savediagnostic")!.textContent), "Save diagnostic history");
 }
-async function fixture(t, options = {}) {
+async function fixture(t: import("node:test").TestContext, options: { schema?: number } = {}): Promise<PhoneIncidentBrowserFixture> {
   // the copy's code in app/ of a sandbox of its own, its files in data/ beside it
   const dir = require("./fixture-auth.cts").appFolder("facilitator-incident-browser-");
   // the agent key a current server made in data/ at its start, as a header
   const place = { data: require("./fixture-auth.cts").dataOf(dir) };
   const keyed = () => box.keyed(place);
-  let child, context, page;
-  const errors = [], requests = [];
+  let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable> | undefined, context: import("puppeteer-core").BrowserContext | undefined, page: BrowserFixturePage | undefined;
+  const errors: string[] = [], requests: PhoneIncidentBatch[] = [];
   t.after(async () => {
     const state = page && !page.isClosed() ? await page.evaluate(() => ({
       toast: document.getElementById("diagnostictoast")?.textContent,
@@ -68,13 +68,13 @@ async function fixture(t, options = {}) {
     if (child && child.exitCode === null) {
       const exit = once(child, "exit");
       child.kill("SIGTERM");
-      const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+      const timer = setTimeout(() => child!.kill("SIGKILL"), 5000);
       try { await exit; } finally { clearTimeout(timer); }
     }
     await fs.rm(path.dirname(dir), { recursive: true, force: true });
   });
-  const probe = http.createServer();
-  await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
+  const probe = http.createServer() as PhoneBrowserTestBoundServer;
+  await new Promise<void>(resolve => probe.listen(0, "127.0.0.1", resolve));
   const port = probe.address().port;
   await new Promise(resolve => probe.close(resolve));
   const origin = `http://127.0.0.1:${port}`;
@@ -121,7 +121,7 @@ async function fixture(t, options = {}) {
   });
   context = await browser.createBrowserContext();
   if (Object.keys(keyed()).length) {
-    const cookie = await box.windowCookie(place, port);
+    const cookie = await box.windowCookie(place as Pick<BoardSandbox, "data" | "windowDir">, port);
     const at = cookie.indexOf("=");
     await context.setCookie({ name: cookie.slice(0, at), value: cookie.slice(at + 1), domain: "127.0.0.1",
                               path: "/", httpOnly: true, sameSite: "Strict" });
@@ -129,7 +129,7 @@ async function fixture(t, options = {}) {
   const cdp = await browser.target().createCDPSession();
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", background: true, browserContextId: context.id });
   const target = await browser.waitForTarget(t => t._targetId === targetId);
-  page = await target.page();
+  page = await target.page() as BrowserFixturePage;
   await cdp.detach();
   await page.setViewport(PHONE);
   page.on("pageerror", e => errors.push(e.message));
@@ -139,7 +139,7 @@ async function fixture(t, options = {}) {
     if (!request.url().startsWith(origin)) { request.abort().catch(() => {}); return; }
     const route = new URL(request.url()).pathname;
     if (route === "/clientlog") {
-      requests.push(JSON.parse(request.postData()));
+      requests.push(JSON.parse(request.postData()!));
       if (telemetry === "fail") { request.abort().catch(() => {}); return; }
       if (telemetry === "dropped") { request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, written: 0, dropped: 1 }) }).catch(() => {}); return; }
     }
@@ -161,19 +161,19 @@ async function fixture(t, options = {}) {
     });
     // Stand-in dimensions for the keyboard reconciler, not a system keyboard.
     const vv = new EventTarget();
-    let height, top = 0;
+    let height: number | undefined, top = 0;
     Object.defineProperties(vv, {
       height: { get: () => height ?? innerHeight }, width: { get: () => innerWidth },
       offsetTop: { get: () => top }, scale: { get: () => 1 },
     });
     Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
-    window.fixtureViewport = (h, t = 0) => { height = h; top = t; vv.dispatchEvent(new Event("resize")); vv.dispatchEvent(new Event("scroll")); };
+    window.fixtureViewport = (h: number, t = 0) => { height = h; top = t; vv.dispatchEvent(new Event("resize")); vv.dispatchEvent(new Event("scroll")); };
   });
   await page.goto(origin + "/m", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => !!lastState, { polling: 25, timeout: 6000 });
   await page.evaluate(async () => { await pollRun; clearTimeout(pollTimer); });
   async function readLog(prefix = "client-") {
-    const lines = [];
+    const lines: PhoneIncidentReport[] = [];
     for (const name of (await fs.readdir(logs)).sort()) if (name.startsWith(prefix)) {
       for (const line of (await fs.readFile(path.join(logs, name), "utf8")).trim().split("\n")) if (line) lines.push(JSON.parse(line));
     }
@@ -194,13 +194,13 @@ test("Settings saves a real bounded client log with rendered feedback and existi
   await page.waitForFunction(() => ops.length === 0, { polling: 25 });
   await page.evaluate(() => { clearTimeout(autoNext); clearTimeout(pollTimer); showMenu(settings); });
   await delay(700);
-  await page.evaluate(() => document.getElementById("savediagnostic").click());
+  await page.evaluate(() => document.getElementById("savediagnostic")!.click());
   await saveFinished(page);
   const reports = await f.readLog();
   const saved = reports.find(r => r.kind === "incident" && r.reason === "manual");
   assert.ok(saved, JSON.stringify(reports));
   assert.ok(saved.events.length <= 128);
-  assert.equal(saved.events.at(-1).source, "settings");
+  assert.equal(saved.events.at(-1)!.source, "settings");
   const operation = saved.events.find(e => e.outcome === "minted" && e.op);
   assert.ok(operation);
   assert.ok(saved.events.some(e => e.outcome === "applied" && e.op === operation.op));
@@ -221,10 +221,10 @@ test("new phone page saves a compatible incident to the actual pre-v3 receiver",
     phoneHistory.note("phase", { action: "state", part: "json", bytes: 400 });
     phoneHistory.note("render", { changed: true, bytes: 400, action: "state" });
     phoneHistory.capability(2);
-    document.getElementById("savediagnostic").click();
+    document.getElementById("savediagnostic")!.click();
   });
   await saveFinished(f.page);
-  const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual");
+  const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual")!;
   assert.equal(saved.v, 2);
   assert.ok(saved.events.length <= 40);
   assert.equal(saved.events.some(e => e.event === "input"), false);
@@ -235,7 +235,7 @@ test("new phone page saves a compatible incident to the actual pre-v3 receiver",
     phoneHistory.note("frame", { ms: 750 });
     phoneHistory.note("stage", { stage: "title-input", editorReady: true });
     phoneHistory.capability(undefined);
-    document.getElementById("savediagnostic").click();
+    document.getElementById("savediagnostic")!.click();
   });
   await wait(async () => (await f.readLog()).filter(r => r.kind === "incident" && r.reason === "manual").length === 2);
   const second = (await f.readLog()).filter(r => r.kind === "incident" && r.reason === "manual")[1];
@@ -268,9 +268,9 @@ test("formatted Enter records capture, editor decision, send result, Shift and c
   await page.evaluate(() => fixtureViewport(innerHeight - 336));
   await page.keyboard.press("Enter");
   assert.match(await page.evaluate(() => els.m1.ta.value), /\n$/);
-  await page.evaluate(() => document.getElementById("savediagnostic").click());
+  await page.evaluate(() => document.getElementById("savediagnostic")!.click());
   await saveFinished(page);
-  const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual");
+  const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual")!;
   assert.equal(saved.v, 5);
   const entered = saved.events.filter(e => e.event === "enter");
   assert.ok(entered.some(e => e.step === "capture" && e.kb === false && e.draft &&
@@ -308,9 +308,9 @@ test("plain software Return records line insertion, then hardware Enter sends", 
   await page.evaluate(() => fixtureViewport(innerHeight - 60));
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => !els.m1.ta.value, { polling:25 });
-  await page.evaluate(() => document.getElementById("savediagnostic").click());
+  await page.evaluate(() => document.getElementById("savediagnostic")!.click());
   await saveFinished(page);
-  const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual");
+  const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual")!;
   assert.equal(saved.v, 5);
   const entered = saved.events.filter(e => e.event === "enter");
   assert.ok(entered.some(e => e.step === "handler" && e.branch === "keyboard" && e.kb === true), JSON.stringify(entered));
@@ -329,14 +329,14 @@ test("actual schema-3 receiver saves ordinary history and explains omitted Enter
   await page.evaluate(() => { select("m1"); ComposeFormat.setEnabled(false); els.m1.ta.focus(); });
   await page.keyboard.type("Private old receiver draft");
   await shiftEnter(page);
-  await page.evaluate(() => document.getElementById("savediagnostic").click());
+  await page.evaluate(() => document.getElementById("savediagnostic")!.click());
   await saveFinished(page);
-  const first = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual");
+  const first = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual")!;
   assert.equal(first.v, 3);
   assert.equal(first.events.some(e => e.event === "enter"), false);
   assert.doesNotMatch(JSON.stringify(first), /Private old receiver/);
   assert.equal(f.requests.filter(b => b.reports[0].reason === "manual").length, 1);
-  await page.evaluate(() => { phoneHistory.capability(4); document.getElementById("savediagnostic").click(); });
+  await page.evaluate(() => { phoneHistory.capability(4); document.getElementById("savediagnostic")!.click(); });
   await saveFinished(page);
   const attempts = f.requests.filter(b => b.reports[0].reason === "manual");
   assert.equal(attempts.length, 3, "stale capability did not retry the strict v3 receiver");
@@ -348,7 +348,7 @@ test("actual schema-3 receiver saves ordinary history and explains omitted Enter
 test("stale schema-4 fallback counts each POST and retains an exhausted save", async t => {
   const f = await fixture(t, { schema: 3 }), { page } = f;
   for (let n = 0; n < 3; n++) {
-    await page.evaluate(() => document.getElementById("savediagnostic").click());
+    await page.evaluate(() => document.getElementById("savediagnostic")!.click());
     await saveFinished(page);
   }
   await page.evaluate(() => {
@@ -357,17 +357,17 @@ test("stale schema-4 fallback counts each POST and retains an exhausted save", a
       vh:696, vt:0, scale:100, kb:true, target:"textarea", focus:"textarea", draft:true,
       key:"Enter", code:"Enter", keyCode:13, shift:false, repeat:false,
       composing:false, prevented:false });
-    document.getElementById("savediagnostic").click();
+    document.getElementById("savediagnostic")!.click();
   });
   await saveFinished(page, false);
   const attempts = f.requests.filter(b => b.reports[0].reason === "manual");
   assert.equal(attempts.length, 4, "compatibility sent an unbudgeted fifth POST");
   assert.deepEqual(attempts.map(b => b.reports[0].v), [3,3,3,4]);
   assert.equal((await f.readLog()).filter(r => r.kind === "incident" && r.reason === "manual").length, 3);
-  assert.equal(await page.evaluate(() => document.getElementById("savediagnostic").textContent),
+  assert.equal(await page.evaluate(() => document.getElementById("savediagnostic")!.textContent),
     "Save diagnostic history", "the button keeps its name after a held save");
-  await page.evaluate(() => document.getElementById("savediagnostic").click());
-  await page.waitForFunction(() => !document.getElementById("savediagnostic").disabled, { polling:25 });
+  await page.evaluate(() => document.getElementById("savediagnostic")!.click());
+  await page.waitForFunction(() => !document.getElementById<HTMLButtonElement>("savediagnostic")!.disabled, { polling:25 });
   assert.equal(f.requests.filter(b => b.reports[0].reason === "manual").length, 4,
     "an immediate retry escaped the attempt cap");
   assert.deepEqual(f.errors, []);
@@ -382,10 +382,10 @@ test("Enter pressure keeps recent bounded evidence and never accepts draft text"
       key:"Enter", code:"Enter", keyCode:13, shift:false, repeat:false,
       composing:false, prevented:false, text:"Private pressure draft marker",
     });
-    document.getElementById("savediagnostic").click();
+    document.getElementById("savediagnostic")!.click();
   });
   await saveFinished(page);
-  const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual");
+  const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual")!;
   assert.equal(saved.v, 5);
   assert.ok(saved.events.some(e => e.event === "enter" && e.step === "capture"));
   assert.ok(saved.lost > 0, "pressure did not report evictions");
@@ -399,8 +399,8 @@ test("response scrolling and drawer gestures retain frame evidence during a dela
   const f = await fixture(t), { page } = f;
   f.stateLatency(2200);
   const scrollBox = await page.evaluate(() => {
-    const view = document.querySelector(".box.sel .replyview");
-    view.querySelector(".reply").textContent = Array(100).fill("Invented response line for scroll testing.").join("\n");
+    const view = document.querySelector(".box.sel .replyview")!;
+    view.querySelector(".reply")!.textContent = Array(100).fill("Invented response line for scroll testing.").join("\n");
     const rect = view.getBoundingClientRect();
     return { x: rect.left + rect.width / 2, from: rect.bottom - 45, to: rect.top + 45,
       canScroll: view.scrollHeight > view.clientHeight };
@@ -425,7 +425,7 @@ test("response scrolling and drawer gestures retain frame evidence during a dela
   await page.touchscreen.touchEnd();
   await page.evaluate(() => { const until = performance.now() + 650; while (performance.now() < until) {} });
   await delay(2300);
-  await page.evaluate(() => document.getElementById("savediagnostic").click());
+  await page.evaluate(() => document.getElementById("savediagnostic")!.click());
   await saveFinished(page);
   const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual");
   assert.ok(saved);
@@ -451,8 +451,8 @@ test("enabled recorder overhead is measured during render, drawer and viewport w
   const measurement = await page.evaluate(() => {
     const liveTrace = tracePhone, liveEnd = endPhoneTrace;
     const quiet = () => {};
-    const median = values => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
-    const run = (enabled, count) => {
+    const median: (values: number[]) => number = values => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+    const run = (enabled: boolean, count: number) => {
       tracePhone = enabled ? liveTrace : quiet;
       endPhoneTrace = enabled ? liveEnd : quiet;
       const started = performance.now();
@@ -503,20 +503,20 @@ test("offline, rejected and failed saves preserve the noticed moment for an hone
   const f = await fixture(t), { page } = f;
   await page.evaluate(() => { Object.defineProperty(navigator, "onLine", { configurable: true, value: false }); showMenu(settings); });
   await delay(700);
-  await page.evaluate(() => document.getElementById("savediagnostic").click());
+  await page.evaluate(() => document.getElementById("savediagnostic")!.click());
   await saveFinished(page, false);
   assert.equal(f.requests.filter(b => b.reports[0].reason === "manual").length, 0);
   await page.screenshot({ path: path.join(EVIDENCE, "settings-offline.png") });
   await page.evaluate(() => Object.defineProperty(navigator, "onLine", { configurable: true, value: true }));
   f.telemetry("dropped");
-  await page.evaluate(() => document.getElementById("savediagnostic").click());
+  await page.evaluate(() => document.getElementById("savediagnostic")!.click());
   await saveFinished(page, false);
-  const marked = f.requests.find(b => b.reports[0].reason === "manual").reports[0].marked;
+  const marked = f.requests.find(b => b.reports[0].reason === "manual")!.reports[0].marked;
   f.telemetry("fail");
   await page.evaluate(() => dispatchEvent(new KeyboardEvent("keydown", {
     key: "M", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
   })));
-  await page.waitForFunction(() => !document.getElementById("savediagnostic").disabled, { polling: 25 });
+  await page.waitForFunction(() => !document.getElementById<HTMLButtonElement>("savediagnostic")!.disabled, { polling: 25 });
   const manual = f.requests.filter(b => b.reports[0].reason === "manual");
   assert.equal(manual.length, 2, "a telemetry failure recursively reported itself");
   assert.ok(manual.every(b => b.reports[0].marked === marked));
@@ -526,10 +526,10 @@ test("offline, rejected and failed saves preserve the noticed moment for an hone
   })));
   await wait(async () => (await f.readLog()).some(r => r.kind === "incident" && r.reason === "manual"));
   await saveFinished(page);
-  const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual");
+  const saved = (await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual")!;
   assert.equal(saved.marked, marked);
-  assert.equal(saved.events.at(-1).online, false);
-  assert.equal(saved.events.at(-1).source, "settings", "a shortcut retry replaced the noticed moment");
+  assert.equal(saved.events.at(-1)!.online, false);
+  assert.equal(saved.events.at(-1)!.source, "settings", "a shortcut retry replaced the noticed moment");
   assert.deepEqual(f.errors, []);
 });
 
@@ -539,7 +539,7 @@ test("the shortcut preserves draft and focus; broken instrumentation cannot stop
   await delay(250);
   // The real browser's dispatch path, with a synthetic key event. An inactive
   // window cannot prove physical keyboard routing without taking focus.
-  await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+  await page.evaluate(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {
     key: "M", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
   })));
   await wait(async () => (await f.readLog()).some(r => r.kind === "incident" && r.reason === "manual"));
@@ -549,7 +549,7 @@ test("the shortcut preserves draft and focus; broken instrumentation cannot stop
   // row is the thing asked about, not which element the row is made of
   assert.deepEqual(await page.evaluate(() => ({ id: selectedId, draft: els.m2.ta.value, focus: ComposeFormat.focused(els.m2.ta), menu: !!menuOut() })),
     { id: "m2", draft: "An invented unsent draft", focus: true, menu: false });
-  assert.equal((await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual").events.at(-1).source, "shortcut");
+  assert.equal((await f.readLog()).find(r => r.kind === "incident" && r.reason === "manual")!.events.at(-1)!.source, "shortcut");
   await page.evaluate(() => {
     window.phoneHistory = new Proxy({}, { get() { throw new Error("broken recorder fixture"); } });
     select("m3"); showMenu(tickets); hideMenu(tickets);
@@ -559,8 +559,8 @@ test("the shortcut preserves draft and focus; broken instrumentation cannot stop
   await page.waitForFunction(() => ops.length === 0, { polling: 25 });
   await page.evaluate(() => { clearTimeout(autoNext); createCard(); });
   await page.waitForFunction(() => !pendingCreate(), { polling: 25 });
-  const state = await (await fetch(f.origin + "/state", { headers: f.keyed() })).json();
-  assert.ok(state.boxes.find(b => b.id === "m3").pendingTexts.includes("Invented send despite diagnostics"));
+  const state: BrowserFixtureBoardState = await (await fetch(f.origin + "/state", { headers: f.keyed() })).json();
+  assert.ok(state.boxes.find(b => b.id === "m3")!.pendingTexts!.includes("Invented send despite diagnostics"));
   assert.ok(state.boxes.length > 21);
   assert.deepEqual(f.errors, []);
 });
@@ -580,16 +580,16 @@ test("new-card diagnostics separate insertion from selection readiness", async t
   await page.evaluate(() => createCard());
   await wait(() => page.evaluate(() => !pendingCreate()), 10000);
   const created = await page.evaluate(() => ({ count:document.querySelectorAll("article.box").length,
-    editing:!!document.querySelector("article.box.sel .title")?.isContentEditable }));
+    editing:!!document.querySelector<HTMLElement>("article.box.sel .title")?.isContentEditable }));
   assert.equal(created.editing, true);
   assert.notEqual(await page.evaluate(() => selectedId), before.selected);
   await page.locator("article.box.sel .title").fill("Invented title excluded from diagnostics");
   assert.equal((await page.evaluate(() => phoneHistory.mark("shortcut", phoneTraceState()))).status, "saved");
   await wait(async () => f.requests.some(batch => batch.reports.some(report => report.kind === "incident")));
-  const saved = f.requests.flatMap(batch => batch.reports).find(report => report.kind === "incident" && report.reason === "manual");
+  const saved = f.requests.flatMap(batch => batch.reports).find(report => report.kind === "incident" && report.reason === "manual")!;
   const insertionEnd = saved.events.findIndex(e => e.event === "stage" && e.stage === "card-insertion" && e.phase === "end");
   const selectedStart = saved.events.findIndex(e => e.event === "stage" && e.stage === "selected-ready" && e.phase === "start");
-  const selectedEnd = saved.events.find(e => e.event === "stage" && e.stage === "selected-ready" && e.phase === "end");
+  const selectedEnd = saved.events.find(e => e.event === "stage" && e.stage === "selected-ready" && e.phase === "end")!;
   assert.ok(insertionEnd >= 0 && selectedStart > insertionEnd);
   assert.equal(saved.events.some(e => e.event === "stage" && e.stage === "editor-init" && e.phase === "end" && e.editorReady), true);
   assert.deepEqual({ shown:selectedEnd.shown, editing:selectedEnd.editing, inputReady:selectedEnd.inputReady, paneBlank:selectedEnd.paneBlank },

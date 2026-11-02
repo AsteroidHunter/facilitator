@@ -6,15 +6,15 @@
 // The server here is a real copy in a temp directory behind a fake Tailscale
 // CLI, on ports the OS picks, and every request is plain HTTP. Nothing here
 // opens a browser or touches port 8877, and the board is invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync, spawn } = require("node:child_process");
-const http = require("node:http");
-const { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const zlib = require("node:zlib");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync, spawn }: typeof import("node:child_process") = require("node:child_process");
+const http: typeof import("node:http") = require("node:http");
+const { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const zlib: typeof import("node:zlib") = require("node:zlib");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PASS = "GzipFixture7!";
@@ -25,23 +25,23 @@ const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "card-markdown.js", "car
 // files its head and body name
 const OPEN_FILES = ["/card-markdown.js", "/card-logic.js", "/magic-box.js", "/card-report.js",
                     "/compose-format.js", "/home-widgets.js", "/m-splash.js"];
-const typeOf = route => (route.endsWith(".css") ? "text/css; charset=utf-8" : "application/javascript; charset=utf-8");
+const typeOf: (route: string) => string = route => (route.endsWith(".css") ? "text/css; charset=utf-8" : "application/javascript; charset=utf-8");
 
 let outer = "";
 let port = 0;
-let child = null;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable> | null = null;
 let output = "";
-let cookie = "";
+let cookie: string | undefined = "";
 
 // one request on its own socket, the body left exactly as it came
-function request(onPort, route, headers = {}, method = "GET", body = null) {
+function request(onPort: number, route: string, headers: import("node:http").OutgoingHttpHeaders = {}, method = "GET", body: string | null = null): Promise<PhoneFilesGzipAnswer> {
   return new Promise((resolve, reject) => {
     const bytes = body == null ? null : Buffer.from(body);
     const req = http.request({
       host: "127.0.0.1", port: onPort, path: route, method, agent: false,
       headers: { ...(bytes ? { "content-length": bytes.length } : {}), ...headers },
     }, res => {
-      const parts = [];
+      const parts: Buffer[] = [];
       res.on("data", part => parts.push(part));
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, bytes: Buffer.concat(parts) }));
     });
@@ -51,12 +51,12 @@ function request(onPort, route, headers = {}, method = "GET", body = null) {
 }
 
 // the two doors, each as a browser at it would ask
-const board = (route, accept) => request(port, route, accept ? { "Accept-Encoding": accept } : {});
-const phone = (route, accept) =>
+const board = (route: string, accept?: string | null) => request(port, route, accept ? { "Accept-Encoding": accept } : {});
+const phone = (route: string, accept?: string | null) =>
   request(port + 1, route, { Cookie: cookie, ...(accept ? { "Accept-Encoding": accept } : {}) });
 
 before(async () => {
-  outer = await mkdtemp(path.join(tmpdir(), "facilitator-m1178-gzip-"));
+  outer = await mkdtemp(path.join(tmpdir(), "facilitator-gzip-"));
   const app = path.join(outer, "app");
   const bin = path.join(outer, "bin");
   await mkdir(app);
@@ -75,7 +75,7 @@ before(async () => {
   for (const name of COPIED) await copyFile(path.join(ROOT, name), path.join(app, name));
   await cp(path.join(ROOT, "assets"), path.join(app, "assets"), { recursive: true });
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
-    title: "m1178 gzip fixture board",
+    title: "gzip fixture board",
     items: [{ id: "0", bucket: "now", title: "An invented card", owner: "facilitator", context: "Invented." }],
   }));
   const python = process.env.FACILITATOR_TEST_PYTHON ||
@@ -110,19 +110,19 @@ before(async () => {
 after(async () => {
   if (child && child.exitCode === null) {
     child.kill("SIGTERM");
-    await new Promise(resolve => child.once("exit", resolve));
+    await new Promise(resolve => child!.once("exit", resolve));
   }
   if (outer) await rm(outer, { recursive: true, force: true });
 });
 
 // the answer's bytes as the browser would hand them to the page
-const plain = answer => (answer.headers["content-encoding"] === "gzip" ? zlib.gunzipSync(answer.bytes) : answer.bytes);
+const plain: (answer: PhoneFilesGzipAnswer) => Buffer = answer => (answer.headers["content-encoding"] === "gzip" ? zlib.gunzipSync(answer.bytes) : answer.bytes);
 
 test("a browser that takes gzip gets each shared file compressed, on both ports, and the same bytes back", async () => {
   const routes = ["/card-markdown.js", "/card-logic.js", "/card-tokens.css", "/compose-format.js",
                   "/card-report.js", "/magic-box.js", "/home-widgets.js", "/home-widgets.css",
                   "/m-splash.js", "/m-sw.js", "/cm-markdown.js"];
-  for (const [door, ask] of [["board port", board], ["phone port", phone]]) {
+  for (const [door, ask] of [["board port", board], ["phone port", phone]] as const) {
     for (const route of routes) {
       const whole = await ask(route);
       assert.equal(whole.status, 200, `${door} ${route}`);
@@ -130,7 +130,7 @@ test("a browser that takes gzip gets each shared file compressed, on both ports,
       const packed = await ask(route, "gzip, deflate, br");
       assert.equal(packed.status, 200, `${door} ${route}`);
       assert.equal(packed.headers["content-encoding"], "gzip", `${door} ${route} was not compressed`);
-      assert.match(packed.headers["vary"], /Accept-Encoding/i, `${door} ${route} says nothing of what it varies on`);
+      assert.match(packed.headers["vary"]!, /Accept-Encoding/i, `${door} ${route} says nothing of what it varies on`);
       assert.equal(packed.headers["cache-control"], "no-store", `${door} ${route} lost its no-store`);
       assert.equal(whole.headers["content-type"], typeOf(route), `${door} ${route} type`);
       assert.equal(packed.headers["content-type"], whole.headers["content-type"], `${door} ${route} changed type`);
@@ -142,7 +142,7 @@ test("a browser that takes gzip gets each shared file compressed, on both ports,
 });
 
 test("the pages go compressed too, the phone's with the sheet folded in, and come back whole", async () => {
-  for (const [route, ask] of [["/", board], ["/page", board], ["/m", phone]]) {
+  for (const [route, ask] of [["/", board], ["/page", board], ["/m", phone]] as const) {
     const whole = await ask(route);
     const packed = await ask(route, "gzip");
     assert.equal(packed.headers["content-encoding"], "gzip", route);
@@ -157,7 +157,7 @@ test("the pages go compressed too, the phone's with the sheet folded in, and com
 
 test("a browser that does not take gzip gets the bytes as they are", async () => {
   for (const accept of [null, "identity", "br", "gzip;q=0", "deflate"]) {
-    for (const [route, ask] of [["/card-logic.js", board], ["/card-logic.js", phone], ["/m", phone], ["/", board]]) {
+    for (const [route, ask] of [["/card-logic.js", board], ["/card-logic.js", phone], ["/m", phone], ["/", board]] as const) {
       const answer = await ask(route, accept);
       assert.equal(answer.status, 200);
       assert.equal(answer.headers["content-encoding"], undefined, `${route} compressed for ${accept}`);
@@ -176,7 +176,7 @@ test("pictures and readings are left as they were", async () => {
   const reading = await phone("/m/state?since=", "gzip");
   assert.equal(reading.status, 200);
   assert.equal(reading.headers["content-encoding"], "gzip");   // as it already was
-  assert.ok(Number.isSafeInteger(JSON.parse(plain(reading)).rev), "the reading is not a reading");
+  assert.ok(Number.isSafeInteger(JSON.parse(plain(reading) as unknown as string).rev), "the reading is not a reading");
 });
 
 test("one open of the app moves about a third of the bytes it did", async () => {

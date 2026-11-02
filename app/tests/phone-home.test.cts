@@ -9,22 +9,22 @@
 // session and served with one; and the page itself at an iPhone 13 mini's size (375 by 812, device
 // scale 3, touch), signed in over that socket, driven by taps. every count is
 // invented and HOME points into the fixture, so no real log is ever read
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const fs = require("node:fs");
-const { mkdtemp, rm } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const vm = require("node:vm");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { boardState } = require("./phone-board-fixture.cts");
-const { REST } = require("./phone-rest-geometry.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const fs: typeof import("node:fs") = require("node:fs");
+const { mkdtemp, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { boardState }: import("./phone-board-fixture.cts").Api = require("./phone-board-fixture.cts");
+const { REST }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const PHONE = read("m.html");
 const BOARD = read("index.html");
 const WIDGETS = read("home-widgets.js");
@@ -37,11 +37,11 @@ const settle = async (ms = 0) => {
   if (ms) return new Promise(r => setTimeout(r, ms));
   for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
 };
-const day = back => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
+const day: (back: number) => string = back => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
 
 // every plain rule in the page's style blocks, comments stripped, as its
 // selector list and its declarations, the way the drawer's tab test reads them
-function rulesOf(html) {
+function rulesOf(html: string) {
   const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n")
     .replace(/\/\*[\s\S]*?\*\//g, "");
   return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({
@@ -52,12 +52,12 @@ function rulesOf(html) {
     })),
   }));
 }
-function declsFor(rules, selector) {
-  const out = {};
+function declsFor(rules: ReturnType<typeof rulesOf>, selector: string) {
+  const out: Record<string, string> = {};
   for (const r of rules) if (r.selectors.includes(selector)) Object.assign(out, r.decls);
   return out;
 }
-const between = (text, from, to) => {
+const between = (text: string, from: string, to: string) => {
   const start = text.indexOf(from);
   assert.ok(start >= 0, `${from} is not on the page`);
   const end = text.indexOf(to, start + from.length);
@@ -83,7 +83,7 @@ test("the house heads the phone's project list, a row of the list with the board
   assert.match(house[0], /aria-pressed="false"/);
   // the board's own mark, stroke for stroke, ahead of its name
   const mark = /<button id="homeico"[^>]*>(<svg[\s\S]*?<\/svg>)/;
-  assert.equal(mark.exec(list)[1], /<button id="homeico"[^>]*>(<svg[\s\S]*?<\/svg>)<\/button>/.exec(BOARD)[1],
+  assert.equal(mark.exec(list)![1], /<button id="homeico"[^>]*>(<svg[\s\S]*?<\/svg>)<\/button>/.exec(BOARD)![1],
     "the phone's house is not the board's");
   // at the head of the list, ahead of the projects
   assert.ok(list.indexOf('id="homeico"') < list.indexOf('<div id="projlist">'), "the house does not head the list");
@@ -114,12 +114,12 @@ test("the home page takes the card's place, holds the heading and the panels and
   assert.equal(emptied["box-shadow"], "none");
   // the chart lane keeps clear of the strips the menus are pulled from: the
   // app's margin and the panel's side, with its hairline, reach past the strip
-  const edge = Number(/const EDGE = (\d+);\s+\/\/ how far in from an edge a pull may begin/.exec(PHONE)[1]);
-  const inset = parseFloat(/--app-inset:([\d.]+)px/.exec(read("card-tokens.css"))[1]);
+  const edge = Number(/const EDGE = (\d+);\s+\/\/ how far in from an edge a pull may begin/.exec(PHONE)![1]);
+  const inset = parseFloat(/--app-inset:([\d.]+)px/.exec(read("card-tokens.css"))![1]);
   // a page length is written in page pixels, which the page lays out at 1 - sink of a
   // real pixel; the page itself stands in from the screen's edge by half of sink of its width
-  const sink = parseFloat(/--sink:([\d.]+);/.exec(PHONE)[1]);
-  const side = parseFloat(/^calc\(([\d.]+) \* var\(--u\)\)$/.exec(declsFor(rules, "#home .tk-panel")["padding-left"])[1]);
+  const sink = parseFloat(/--sink:([\d.]+);/.exec(PHONE)![1]);
+  const side = parseFloat(/^calc\(([\d.]+) \* var\(--u\)\)$/.exec(declsFor(rules, "#home .tk-panel")["padding-left"])![1]);
   assert.equal(declsFor(rules, "#home .tk-panel")["padding-right"], `calc(${side} * var(--u))`);
   const lane = (1 - sink) * (inset + side) + IPHONE_13_MINI.width * sink / 2;
   assert.ok(lane >= edge, `the lane starts ${lane}px in, inside the ${edge}px pull strip`);
@@ -168,7 +168,23 @@ test("while home is up no project is checked, the capsule reads Home, the card i
 
 // ---- the page's own home block, run against a small DOM --------------------------------
 class El {
-  constructor(tag, doc) {
+  declare tagName: string;
+  declare ownerDocument: PhoneHomeDocument<El>;
+  declare children: El[];
+  declare parentElement: El | null;
+  declare className: string;
+  declare dataset: Record<string, string>;
+  declare style: Record<string, string>;
+  declare attrs: Record<string, string>;
+  declare listeners: Record<string, ((e: { target: El }) => void)[]>;
+  declare _text: string;
+  declare _html: string;
+  declare parts?: any;
+  declare href?: string;
+  declare src?: string;
+  declare onload?: () => void;
+  declare onerror?: () => void;
+  constructor(tag: string, doc: PhoneHomeDocument<El>) {
     this.tagName = String(tag).toUpperCase();
     this.ownerDocument = doc;
     this.children = [];
@@ -183,7 +199,7 @@ class El {
   }
   get classList() {
     const names = () => this.className.split(/\s+/).filter(Boolean);
-    const list = {
+    const list: PhoneHomeClassList = {
       add: (...n) => { this.className = [...new Set([...names(), ...n])].join(" "); },
       remove: (...n) => { this.className = names().filter(x => !n.includes(x)).join(" "); },
       contains: n => names().includes(n),
@@ -195,39 +211,39 @@ class El {
     };
     return list;
   }
-  get textContent() { return this._text + this.children.map(c => c.textContent).join(""); }
-  set textContent(v) { this._text = String(v); this._html = ""; this.children = []; }
-  get innerHTML() { return this._html; }
-  set innerHTML(v) { this._html = String(v); this._text = ""; this.children = []; }
-  appendChild(c) { c.parentElement = this; this.children.push(c); return c; }
-  append(...cs) { for (const c of cs) this.appendChild(c); }
+  get textContent(): string { return this._text + this.children.map(c => c.textContent).join(""); }
+  set textContent(v: unknown) { this._text = String(v); this._html = ""; this.children = []; }
+  get innerHTML(): string { return this._html; }
+  set innerHTML(v: unknown) { this._html = String(v); this._text = ""; this.children = []; }
+  appendChild(c: El) { c.parentElement = this; this.children.push(c); return c; }
+  append(...cs: El[]) { for (const c of cs) this.appendChild(c); }
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(x => x !== this); }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
-  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
-  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  setAttribute(k: string, v: unknown) { this.attrs[k] = String(v); }
+  getAttribute(k: string) { return k in this.attrs ? this.attrs[k] : null; }
+  addEventListener(type: string, fn: (e: { target: El }) => void) { (this.listeners[type] ||= []).push(fn); }
   click() { for (const fn of this.listeners.click || []) fn({ target: this }); }
-  contains(n) { for (let x = n; x; x = x.parentElement) if (x === this) return true; return false; }
-  querySelector(sel) { return (this.parts || {})[sel] || null; }
+  contains(n: El | null) { for (let x = n; x; x = x.parentElement) if (x === this) return true; return false; }
+  querySelector(sel: string) { return (this.parts || {})[sel] || null; }
   querySelectorAll() { return []; }
 }
-const walk = (el, out = []) => { for (const c of el.children) { out.push(c); walk(c, out); } return out; };
-function daysEnding(n) {
+const walk = (el: El, out: El[] = []) => { for (const c of el.children) { out.push(c); walk(c, out); } return out; };
+function daysEnding(n: number) {
   return Array.from({ length: n }, (_, k) => ({ date: day(n - 1 - k), total: k % 3 ? 1e6 * k : 0 }));
 }
-function phoneHome({ stored = {}, want = null, serve = true, state = { rev: 1 }, index = "" } = {}) {
+function phoneHome({ stored = {}, want = null, serve = true, state = { rev: 1 }, index = "" }: { stored?: Record<string, string>; want?: string | null; serve?: boolean; state?: { rev: number }; index?: string } = {}): PhoneHomeVm<El> {
   const block = between(PHONE, "// ---- the home page ----", "// ---- the card list, the desktop's ticket box");
-  const doc = { listeners: {}, hidden: false };
+  const doc = { listeners: {}, hidden: false } as PhoneHomeDocument<El>;
   doc.createElement = tag => new El(tag, doc);
   doc.body = new El("body", doc);
   doc.head = new El("head", doc);
   doc.addEventListener = (type, fn) => { (doc.listeners[type] ||= []).push(fn); };
-  const byId = {};
+  const byId: Record<string, El> = {};
   for (const id of ["homeico", "homeplot", "homeversion", "homemark"]) byId[id] = new El(id === "homeico" ? "button" : "div", doc);
   doc.getElementById = id => byId[id] || null;
   const store = new Map(Object.entries(stored));
-  const fetched = [], tabs = [], blurred = [], unselected = [], idle = [], timers = new Map();
+  const fetched: string[] = [], tabs: unknown[] = [], blurred: boolean[] = [], unselected: boolean[] = [], idle: (() => unknown)[] = [], timers = new Map<number, { fn: () => void; ms: number }>();
   let nextTimer = 0;
-  const ctx = {
+  const ctx: import("node:vm").Context = {
     console, document: doc, homeOpen: false, lastState: state, wantBox: want,
     localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)),
                     removeItem: k => store.delete(k) },
@@ -241,7 +257,7 @@ function phoneHome({ stored = {}, want = null, serve = true, state = { rev: 1 },
     fetch: async url => { fetched.push(url);
       return { ok: true, text: async () => index,
                json: async () => ({ days: daysEnding(371), found: { claude: true, codex: false } }) }; },
-  };
+  } satisfies PhonePageVmSandbox;
   ctx.window = ctx;
   // appending the script is where a browser fetches it: here the real file
   // runs into the same sandbox, or fails the way an unreachable board does,
@@ -252,7 +268,7 @@ function phoneHome({ stored = {}, want = null, serve = true, state = { rev: 1 },
       doc.head.appendChild(n);
       if (n.tagName !== "SCRIPT") continue;
       const ok = net.serve;
-      setImmediate(() => { if (ok) { vm.runInContext(WIDGETS, ctx); n.onload(); } else n.onerror(); });
+      setImmediate(() => { if (ok) { vm.runInContext(WIDGETS, ctx); n.onload!(); } else n.onerror!(); });
     }
   };
   vm.createContext(ctx);
@@ -281,7 +297,7 @@ test("the phone's house opens home, fetches the widgets then, and leaving puts e
   const panel = h.byId.homeplot.children[0];
   assert.equal(panel.className, "tk-panel", "the board's own panel");
   const stage = walk(panel).find(n => n.className === "tk-stage");
-  assert.equal((stage.innerHTML.match(/class="tk-day"/g) || []).length, 365);
+  assert.equal((stage!.innerHTML.match(/class="tk-day"/g) || []).length, 365);
   assert.equal([...h.timers.values()].filter(t => t.ms === 5 * 60 * 1000).length, 1, "asks again every five minutes");
 
   // the house is a place: pressing it again changes nothing
@@ -315,7 +331,7 @@ test("a reopen comes back to home, except onto a notification's card, and a fail
   await settle();
   assert.deepEqual(back.fetched, ["/tokens/daily?days=371"]);
   // the heading's mark and version are asked for when idle too; they are no part of the warm-up
-  const warm = h => h.idle.filter(fn => fn.name !== "brandAsk");
+  const warm: (h: PhoneHomeVm<El>) => (() => unknown)[] = h => h.idle.filter(fn => fn.name !== "brandAsk");
   assert.equal(warm(back).length, 0, "going straight onto home needs no idle warm-up");
 
   const card = phoneHome({ stored: { homeopen: "1" }, want: "m12" });
@@ -350,8 +366,8 @@ test("a reopen comes back to home, except onto a notification's card, and a fail
 });
 
 test("the heading's version and mark are the board page's own, kept a day and not written in the phone page", async () => {
-  const version = /id="npversion">(v\d+\.\d+\.\d+)</.exec(BOARD)[1];
-  const mark = /id="npmark" src="(data:image\/png;base64,[^"]+)"/.exec(BOARD)[1];
+  const version = /id="npversion">(v\d+\.\d+\.\d+)</.exec(BOARD)![1];
+  const mark = /id="npmark" src="(data:image\/png;base64,[^"]+)"/.exec(BOARD)![1];
   assert.doesNotMatch(PHONE, new RegExp(version.replace(/\./g, "\\.")), "the version is written in the phone page");
   assert.ok(!PHONE.includes(mark.slice(0, 80)), "the mark is written in the phone page");
 
@@ -368,7 +384,7 @@ test("the heading's version and mark are the board page's own, kept a day and no
   assert.equal(first.byId.homeversion.textContent, version);
   assert.equal(first.byId.homemark.style.backgroundImage, `url("${mark}")`);
   assert.ok(first.byId.homemark.classList.contains("on"));
-  const kept = JSON.parse(first.store.get("homebrand.squid07"));
+  const kept = JSON.parse(first.store.get("homebrand.squid07")!);
   assert.deepEqual([kept.version, kept.mark], [version, mark]);
 
   // A still-fresh mark from a former cache must not keep the terminal frame or the former squid.
@@ -381,7 +397,7 @@ test("the heading's version and mark are the board page's own, kept a day and no
     "homebrand.squid06": JSON.stringify({ ...kept, mark: "soft-edged-squid-mark", at: Date.now() }) } });
   for (const fn of legacy.doc.listeners.DOMContentLoaded) fn();
   assert.equal(legacy.byId.homemark.classList.contains("on"), false);
-  await legacy.idle.find(fn => fn.name === "brandAsk")();
+  await legacy.idle.find(fn => fn.name === "brandAsk")!();
   assert.equal(legacy.byId.homemark.style.backgroundImage, `url("${mark}")`);
 
   // kept and fresh: drawn at once and not asked for again
@@ -400,20 +416,20 @@ test("the heading's version and mark are the board page's own, kept a day and no
   // a page that does not carry them, or cannot be had, leaves the heading as it is
   const bare = phoneHome({ index: "<html></html>" });
   for (const fn of bare.doc.listeners.DOMContentLoaded) fn();
-  await bare.idle.find(fn => fn.name === "brandAsk")();
+  await bare.idle.find(fn => fn.name === "brandAsk")!();
   assert.equal(bare.byId.homeversion.textContent, "");
   assert.equal(bare.store.has("homebrand.squid07"), false);
 });
 
 // ---- a fixture server with a bridge password and invented logs -------------------------
-let fixture = null;
-function claudeLine(id, date, [inp, cw, cr, out]) {
+let fixture: PhoneHomeServer | null = null;
+function claudeLine(id: string, date: string, [inp, cw, cr, out]: number[]) {
   return JSON.stringify({ type: "assistant", timestamp: date + "T12:00:00Z",
     message: { id, role: "assistant", content: [],
                usage: { input_tokens: inp, cache_creation_input_tokens: cw,
                         cache_read_input_tokens: cr, output_tokens: out } } });
 }
-async function request(port, route, headers = {}, method = "GET", body) {
+async function request(port: number, route: string, headers: Record<string, string> = {}, method = "GET", body?: string) {
   const r = await fetch(`http://127.0.0.1:${port}${route}`, { method, headers, body });
   return { status: r.status, type: r.headers.get("content-type") || "", setCookie: r.headers.get("set-cookie"),
            text: await r.text() };
@@ -441,7 +457,7 @@ before(async () => {
     claudeLine("msg_b", day(1), [1, 1, 10, 10])].join("\n") + "\n");
   execFileSync(PYTHON, ["-c", `import bridge_auth; bridge_auth.set_password(${JSON.stringify(PASS)})`], { cwd: app });
   const port = await freePortPair();
-  const env = { ...process.env, HOME: home, TZ: "UTC", FACILITATOR_TEST_PORT: String(port),
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, TZ: "UTC", FACILITATOR_TEST_PORT: String(port),
                 FACILITATOR_LOG_DIR: path.join(outer, "logs") };
   delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME;
   // no codex on the fixture's path, so the limits route never starts one
@@ -472,9 +488,9 @@ after(async () => {
 });
 
 test("the bridge refuses /tokens/daily without a session and serves it with one", async () => {
-  const { port, bridge, cookie } = fixture;
+  const { port, bridge, cookie } = fixture!;
   const route = "/tokens/daily?days=371";
-  for (const headers of [{}, { Cookie: "__Host-facilitator_session=not-a-session" }]) {
+  for (const headers of [{}, { Cookie: "__Host-facilitator_session=not-a-session" }] as Record<string, string>[]) {
     const refused = await request(bridge, route, headers);
     assert.equal(refused.status, 401, JSON.stringify(headers));
     assert.deepEqual(JSON.parse(refused.text), { error: "sign in required" });
@@ -483,11 +499,11 @@ test("the bridge refuses /tokens/daily without a session and serves it with one"
   // the panel's own two files are gated the same way
   for (const file of ["/home-widgets.js", "/home-widgets.css"]) {
     assert.equal((await request(bridge, file)).status, 401, file);
-    const served = await request(bridge, file, { Cookie: cookie });
+    const served = await request(bridge, file, { Cookie: cookie! });
     assert.equal(served.status, 200, file);
     assert.equal(served.text, read(file.slice(1)), file);
   }
-  const served = await request(bridge, route, { Cookie: cookie });
+  const served = await request(bridge, route, { Cookie: cookie! });
   assert.equal(served.status, 200, served.text);
   assert.match(served.type, /^application\/json/);
   const answer = JSON.parse(served.text);
@@ -500,7 +516,7 @@ test("the bridge refuses /tokens/daily without a session and serves it with one"
   // the same reading the local socket gives the board
   assert.deepEqual(JSON.parse((await request(port, route)).text), answer);
   // a bad reading is refused the same way on the bridge as locally, after the gate
-  assert.equal((await request(bridge, "/tokens/daily?days=0", { Cookie: cookie })).status, 400);
+  assert.equal((await request(bridge, "/tokens/daily?days=0", { Cookie: cookie! })).status, 400);
   // and a session that has been signed out is refused again
   const origin = `http://127.0.0.1:${bridge}`;
   const second = await request(bridge, "/auth/login", { Origin: origin, "Content-Type": "application/json" },
@@ -512,17 +528,17 @@ test("the bridge refuses /tokens/daily without a session and serves it with one"
 });
 
 test("the bridge refuses /limits without a session and serves the numbers with one", async () => {
-  const { outer, port, bridge, cookie } = fixture;
+  const { outer, port, bridge, cookie } = fixture!;
   const ahead = Math.floor(Date.now() / 1000) + 3600;
   fs.writeFileSync(path.join(outer, "data", "claude-limits.json"), JSON.stringify({
     five_hour: { used_percentage: 12, resets_at: ahead }, seven_day: { used_percentage: 34, resets_at: ahead } }));
-  for (const headers of [{}, { Cookie: "__Host-facilitator_session=not-a-session" }]) {
+  for (const headers of [{}, { Cookie: "__Host-facilitator_session=not-a-session" }] as Record<string, string>[]) {
     const refused = await request(bridge, "/limits", headers);
     assert.equal(refused.status, 401, JSON.stringify(headers));
     assert.deepEqual(JSON.parse(refused.text), { error: "sign in required" });
     assert.doesNotMatch(refused.text, /used|five_hour|weekly/, "a refusal carries no numbers");
   }
-  const served = await request(bridge, "/limits", { Cookie: cookie });
+  const served = await request(bridge, "/limits", { Cookie: cookie! });
   assert.equal(served.status, 200, served.text);
   assert.match(served.type, /^application\/json/);
   const answer = JSON.parse(served.text);
@@ -537,18 +553,18 @@ test("the bridge refuses /limits without a session and serves the numbers with o
 
 // ---- the page at an iPhone 13 mini's size, over the bridge -------------------------------
 test("on the phone the house in the project list opens home, the pill and the tips work by tap, and a project goes back", async () => {
-  const puppeteer = require("puppeteer-core");
+  const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
   const browser = await puppeteer.launch({ executablePath: CHROME, headless: true,
-    userDataDir: path.join(fixture.outer, "chrome"), args: ["--disable-background-networking", "--no-first-run"] });
+    userDataDir: path.join(fixture!.outer, "chrome"), args: ["--disable-background-networking", "--no-first-run"] });
   try {
-    const page = await browser.newPage();
-    const problems = [];
+    const page: BrowserFixturePage = await browser.newPage();
+    const problems: string[] = [];
     page.on("pageerror", e => problems.push("pageerror: " + e.message));
     page.on("console", m => {
       if (m.type() === "error" && !/fonts\.g(oogleapis|static)\.com/.test(m.text())) problems.push(m.text());
     });
     await page.setViewport(IPHONE_13_MINI);
-    const origin = `http://127.0.0.1:${fixture.bridge}`;
+    const origin = `http://127.0.0.1:${fixture!.bridge}`;
     await page.goto(origin + "/m", { waitUntil: "domcontentloaded" });
     assert.equal(await page.evaluate(async pass => (await fetch("/auth/login", { method: "POST",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pass }) })).status, PASS), 200);
@@ -559,15 +575,15 @@ test("on the phone the house in the project list opens home, the pill and the ti
     // the capsule in the row along the bottom names the open project, its list
     // is shut, the house heads that list unchecked, and nothing is fetched yet
     const board = await page.evaluate(() => {
-      const cap = document.getElementById("projbtn").getBoundingClientRect();
+      const cap = document.getElementById("projbtn")!.getBoundingClientRect();
       return { capsule: { bottom: cap.bottom, height: cap.height },
-               name: document.getElementById("projname").textContent,
+               name: document.getElementById("projname")!.textContent,
                open: document.body.classList.contains("projopen"),
                rows: document.querySelectorAll("#projlist .projrow").length,
-               first: document.querySelector("#projmenu .projrow").id,
-               pressed: document.getElementById("homeico").getAttribute("aria-pressed"),
+               first: document.querySelector("#projmenu .projrow")!.id,
+               pressed: document.getElementById("homeico")!.getAttribute("aria-pressed"),
                checked: document.querySelectorAll("#projlist .projrow.on").length,
-               home: getComputedStyle(document.getElementById("home")).display };
+               home: getComputedStyle(document.getElementById("home")!).display };
     });
     assert.ok(board.rows >= 2, "the fixture has projects");
     const sink = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sink")));
@@ -596,41 +612,41 @@ test("on the phone the house in the project list opens home, the pill and the ti
     const home = await page.evaluate(() => {
       // the card behind has older replies, whose arrows set their own visibility
       document.querySelector("#cards .box.sel")?.classList.add("hashist");
-      const r = el => el.getBoundingClientRect();
-      const scroll = document.querySelector(".tk-scroll"), panel = r(document.querySelector(".tk-panel"));
-      const pane = r(document.getElementById("pane"));
+      const r: (el: Element) => DOMRect = el => el.getBoundingClientRect();
+      const scroll = document.querySelector(".tk-scroll")!, panel = r(document.querySelector(".tk-panel")!);
+      const pane = r(document.getElementById("pane")!);
       return { body: document.body.classList.contains("home"),
-               pressed: document.getElementById("homeico").getAttribute("aria-pressed"),
-               houseSeated: document.getElementById("homeico").classList.contains("on"),
+               pressed: document.getElementById("homeico")!.getAttribute("aria-pressed"),
+               houseSeated: document.getElementById("homeico")!.classList.contains("on"),
                seated: document.querySelectorAll("#projlist .projrow.on").length,
-               name: document.getElementById("projname").textContent,
+               name: document.getElementById("projname")!.textContent,
                open: document.body.classList.contains("projopen"),
                days: document.querySelectorAll(".tk-day").length,
-               firstDay: document.querySelector(".tk-layer.on").tkModel.model.cells[0].date,
-               lastDay: document.querySelector(".tk-layer.on").tkModel.model.cells.at(-1).date,
-               sum: document.querySelector(".tk-sum").textContent,
-               heading: document.querySelector(".tk-title").textContent,
+               firstDay: document.querySelector<PhoneHomeTokenChartPart>(".tk-layer.on")!.tkModel.model.cells[0].date,
+               lastDay: document.querySelector<PhoneHomeTokenChartPart>(".tk-layer.on")!.tkModel.model.cells.at(-1).date,
+               sum: document.querySelector(".tk-sum")!.textContent,
+               heading: document.querySelector(".tk-title")!.textContent,
                subtitle: !!document.querySelector(".tk-what"),
                panel: { left: panel.left, right: panel.right, top: panel.top, bottom: panel.bottom },
                pane: { left: pane.left, right: pane.right, top: pane.top },
-               page: { top: r(document.getElementById("home")).top, bottom: r(document.getElementById("home")).bottom },
-               brand: { top: r(document.getElementById("homebrand")).top, bottom: r(document.getElementById("homebrand")).bottom },
-               versionBottom: r(document.getElementById("homeversion")).bottom,
-               brandName: document.getElementById("homebrandname").textContent,
-               limitsBottom: document.getElementById("homelimits").hidden ? null : r(document.getElementById("homelimits")).bottom,
+               page: { top: r(document.getElementById("home")!).top, bottom: r(document.getElementById("home")!).bottom },
+               brand: { top: r(document.getElementById("homebrand")!).top, bottom: r(document.getElementById("homebrand")!).bottom },
+               versionBottom: r(document.getElementById("homeversion")!).bottom,
+               brandName: document.getElementById("homebrandname")!.textContent,
+               limitsBottom: document.getElementById("homelimits")!.hidden ? null : r(document.getElementById("homelimits")!).bottom,
                lane: { left: r(scroll).left, right: r(scroll).right },
-               chartWidth: document.querySelector(".tk-chart svg").getBoundingClientRect().width,
-               chart: { top: r(document.querySelector(".tk-chart svg")).top, bottom: r(document.querySelector(".tk-chart svg")).bottom },
-               view: { top: r(document.querySelector(".tk-view")).top, bottom: r(document.querySelector(".tk-view")).bottom },
+               chartWidth: document.querySelector(".tk-chart svg")!.getBoundingClientRect().width,
+               chart: { top: r(document.querySelector(".tk-chart svg")!).top, bottom: r(document.querySelector(".tk-chart svg")!).bottom },
+               view: { top: r(document.querySelector(".tk-view")!).top, bottom: r(document.querySelector(".tk-view")!).bottom },
                rows: { top: Math.min(...[...document.querySelectorAll(".tk-day")].map(d => r(d).top)),
                        bottom: Math.max(...[...document.querySelectorAll(".tk-day")].map(d => r(d).bottom)) },
-               head: r(document.querySelector(".tk-head")).bottom,
-               foot: { top: r(document.querySelector(".tk-foot")).top, bottom: r(document.querySelector(".tk-foot")).bottom },
+               head: r(document.querySelector(".tk-head")!).bottom,
+               foot: { top: r(document.querySelector(".tk-foot")!).top, bottom: r(document.querySelector(".tk-foot")!).bottom },
                panelBottom: panel.bottom,
-               expected: TokenWidgets.geometry(r(document.querySelector(".tk-view")).height,
-                                               document.querySelector(".tk-layer.on").tkModel.model.weeks),
+               expected: TokenWidgets.geometry(r(document.querySelector(".tk-view")!).height,
+                                               document.querySelector<PhoneHomeTokenChartPart>(".tk-layer.on")!.tkModel.model.weeks),
                atLatest: scroll.scrollLeft >= scroll.scrollWidth - scroll.clientWidth - 1 && scroll.scrollWidth > scroll.clientWidth,
-               card: getComputedStyle(document.getElementById("cards")).visibility,
+               card: getComputedStyle(document.getElementById("cards")!).visibility,
                cardParts: [...document.querySelectorAll("#cards *")].filter(n => getComputedStyle(n).visibility !== "hidden").length,
                hadHistory: !!document.querySelector("#cards .box.hashist"),
                composers: [...document.querySelectorAll(".compose")].filter(c =>
@@ -686,7 +702,7 @@ test("on the phone the house in the project list opens home, the pill and the ti
 
     // a tap on a day shows its tip, and a tap anywhere else takes it away
     const sq = await page.evaluate(() => {
-      const s = [...document.querySelectorAll(".tk-day")].at(-1).getBoundingClientRect();
+      const s = [...document.querySelectorAll(".tk-day")].at(-1)!.getBoundingClientRect();
       return { x: s.left + s.width / 2, y: s.top + s.height / 2 };
     });
     await page.touchscreen.tap(sq.x, sq.y);
@@ -712,8 +728,8 @@ test("on the phone the house in the project list opens home, the pill and the ti
     await page.waitForSelector("svg.tk-line", { timeout: 5000 });
     assert.deepEqual(await page.$$eval(".tk-opt", bs => bs.map(b => b.getAttribute("aria-pressed"))), ["false", "true"]);
     const pt = await page.evaluate(() => {
-      const svg = document.querySelector("svg.tk-line"), b = svg.getBoundingClientRect();
-      const p = document.querySelector(".tk-stage").tkModel.model.points.at(-1);
+      const svg = document.querySelector("svg.tk-line"), b = svg!.getBoundingClientRect();
+      const p = document.querySelector<PhoneHomeTokenChartPart>(".tk-stage")!.tkModel.model.points.at(-1);
       return { x: b.left + p.x - 2, y: b.top + p.y };
     });
     await page.touchscreen.tap(pt.x, pt.y);
@@ -733,10 +749,10 @@ test("on the phone the house in the project list opens home, the pill and the ti
     await settle(300);
     const back = await page.evaluate(() => ({
       body: document.body.classList.contains("home"),
-      pressed: document.getElementById("homeico").getAttribute("aria-pressed"),
-      seated: document.querySelector("#projlist .projrow.on")?.dataset.owner,
-      home: getComputedStyle(document.getElementById("home")).display,
-      card: getComputedStyle(document.getElementById("cards")).visibility,
+      pressed: document.getElementById("homeico")!.getAttribute("aria-pressed"),
+      seated: document.querySelector<HTMLElement>("#projlist .projrow.on")?.dataset.owner,
+      home: getComputedStyle(document.getElementById("home")!).display,
+      card: getComputedStyle(document.getElementById("cards")!).visibility,
       stored: localStorage.getItem("homeopen") }));
     assert.deepEqual(back, { body: false, pressed: "false", seated: owner, home: "none", card: "visible", stored: null });
     assert.deepEqual(problems, []);

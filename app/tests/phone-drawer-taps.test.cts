@@ -1,15 +1,15 @@
 // The PWA's real row click handler and tap clock, with no browser or board.
 // Touch clicks may all have detail=1 and need not emit dblclick.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const html = readFileSync(path.join(__dirname, "..", "m.html"), "utf8");
 
-function fixture() {
+function fixture(): PhoneDrawerTapsFixture {
   let now = 0, open = true;
-  const calls = [];
+  const calls: unknown[][] = [];
   const context = vm.createContext({
     selectedId: "old", activeOwner: "p1", view: "todo", homeOpen: false,
     performance: { now: () => now },
@@ -21,12 +21,12 @@ function fixture() {
     onFold: (row, e) => !!e.fold,
     unfoldTicket: id => calls.push(["unfold", id]),
     appendOmniRowArt() {},
-    h(tag, cls, text) {
+    h(tag: string, cls: string, text?: string): PhoneDrawerTapsElement {
       return { tagName: tag, className: cls, textContent: text, children: [], dataset: {}, listeners: {},
         appendChild(el) { this.children.push(el); },
         addEventListener(type, fn) { this.listeners[type] = fn; } };
     },
-  });
+  } satisfies PhonePageVmSandbox);
   vm.runInContext(html.slice(html.indexOf("const ROW_MARKS ="), html.indexOf("function ticketsShown(){")), context);
   const makeRow = vm.runInContext("phoneRow", context);
   const rows = Object.fromEntries(["a", "b"].map(id => [id, makeRow({ id, title: id }, 0, "", "")]));

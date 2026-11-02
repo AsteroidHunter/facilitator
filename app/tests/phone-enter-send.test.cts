@@ -15,9 +15,9 @@
 // running, and every tab made in the background. Nothing here launches,
 // activates or closes a browser.
 "use strict";
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fixture = require("./compose-cdp-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fixture: import("./compose-cdp-fixture.cts").Api = require("./compose-cdp-fixture.cts");
 
 const { PHONE, ROW, settle, until, card, clearLane, sentTexts, open,
         pickPhoneCard, editorOn, rowRead } = fixture;
@@ -27,13 +27,13 @@ const { PHONE, ROW, settle, until, card, clearLane, sentTexts, open,
 const BAR_INSET = 60;     // an accessory toolbar alone: obstructed, under the soft floor
 const FULL_INSET = 336;   // an on-screen keyboard with its bar: obstructed and kb
 
-function phoneCard(setting) {
-  const opts = { fakeViewport: true };
+function phoneCard(setting: string | null): PhoneEnterSendSurface {
+  const opts: PhoneEnterSendOptions = { fakeViewport: true };
   if (setting != null) opts.setting = setting;
   return { viewport: PHONE, route: id => `/m?box=${id}`, pick: pickPhoneCard, opts };
 }
 
-async function openCard(setting) {
+async function openCard(setting: string | null) {
   await clearLane();
   const id = await card("Enter send " + Date.now().toString(36), "A reply to answer.");
   const surface = phoneCard(setting);
@@ -47,7 +47,7 @@ async function openCard(setting) {
 
 // drive the fake viewport to a given obstruction, settle past the lift window,
 // and read back the classes the page decided on
-async function setInset(page, inset) {
+async function setInset(page: import("puppeteer-core").Page, inset: number) {
   await page.evaluate(h => window.__keyboard.set(h, 0), PHONE.height - inset);
   await settle(650);
   return page.evaluate(() => ({
@@ -59,9 +59,9 @@ async function setInset(page, inset) {
 
 // focus the row, raise the given surface, type words, press return, and report
 // what the board saw and what the row kept
-async function pressReturn(page, id, inset, words) {
-  const sends = [];
-  const note = request => {
+async function pressReturn(page: import("puppeteer-core").Page, id: string, inset: number, words: string) {
+  const sends: string[] = [];
+  const note: (request: import("puppeteer-core").HTTPRequest) => void = request => {
     if (new URL(request.url()).pathname === "/send") sends.push(request.url());
   };
   page.on("request", note);
@@ -75,7 +75,7 @@ async function pressReturn(page, id, inset, words) {
     await settle(480);
     return { cls, sends: sends.length,
              server: (await sentTexts(id)).slice(-1)[0],
-             row: (await rowRead(page)).payload };
+             row: (await rowRead(page)).payload! };
   } finally {
     page.off("request", note);
   }

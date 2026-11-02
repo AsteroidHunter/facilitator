@@ -2,16 +2,16 @@
 // a Safari tab leaves it alone. The page's own key tables, installed-window test, key
 // listener and house click handler run in a VM; only the Home page itself is replaced
 // by a counter. No browser, server or phone is used.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const html = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const logic = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 
-function between(start, end) {
+function between(start: string, end: string) {
   const a = html.indexOf(start), b = html.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, `source block ${start}`);
   return html.slice(a, b);
@@ -19,24 +19,24 @@ function between(start, end) {
 
 // standalone: what navigator.standalone says (undefined in a browser that has none);
 // displayMode: whether (display-mode: standalone) matches
-function fixture({ standalone, displayMode = false, home = false } = {}) {
-  const keydown = [], clicks = [], homes = [];
-  const house = { listeners: [], addEventListener(type, fn) { if (type === "click") this.listeners.push(fn); },
+function fixture({ standalone, displayMode = false, home = false }: { standalone?: boolean; displayMode?: boolean; home?: boolean } = {}) {
+  const keydown: ((e: PhoneHomeKeyEvent) => void)[] = [], clicks: string[] = [], homes: boolean[] = [];
+  const house: PhoneHomeKeyHouse = { listeners: [], addEventListener(type, fn) { if (type === "click") this.listeners.push(fn); },
     click() { clicks.push("house"); for (const fn of this.listeners) fn(); } };
-  const context = vm.createContext({
+  const context: PhoneHomeKeyContext = vm.createContext({
     navigator: { standalone }, matchMedia: query => ({ matches: displayMode && /display-mode:\s*standalone/.test(query) }),
     house, homeOpen: home, homePanel: {}, homeShow() {}, lastState: null, phoneDeveloperMode: false,
     addEventListener(type, fn) { if (type === "keydown") keydown.push(fn); },
-  });
+  } satisfies PhonePageVmSandbox);
   vm.runInContext(logic, context);
   context.setHome = on => { context.homeOpen = !!on; homes.push(!!on); };
-  const run = source => vm.runInContext(source, context);
+  const run: (source: string) => unknown = source => vm.runInContext(source, context);
   run(between("function isInstalledWindow(){", "const curtain ="));
   run(between('house.addEventListener("click", () => {', "// put back once the whole script"));
   run(between("const phoneShortcutTyping =", "// a key brings its menu out"));
   run(between('addEventListener("keydown", e => {\n  dispatchCardShortcut(e, homeOpen', "// Tab with the focus nowhere"));
-  const key = (extra = {}, target = { closest: () => null }) => {
-    const e = { key: "0", code: "Digit0", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false,
+  const key = (extra: Partial<PhoneHomeKeyEvent> = {}, target: PhoneHomeKeyTarget = { closest: () => null }) => {
+    const e: PhoneHomeKeyEvent = { key: "0", code: "Digit0", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false,
       target, defaultPrevented: false, repeat: false, isComposing: false,
       preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...extra };
     for (const fn of keydown) { fn(e); if (e.stopped) break; }
@@ -44,7 +44,7 @@ function fixture({ standalone, displayMode = false, home = false } = {}) {
   };
   return { context, key, clicks, homes };
 }
-const typing = { closest: selector => (/textarea/.test(selector) ? {} : null) };
+const typing: PhoneHomeKeyTarget = { closest: selector => (/textarea/.test(selector) ? {} : null) };
 
 test("the installed app (navigator.standalone) opens Home on Command + 0 and keeps the key", () => {
   const f = fixture({ standalone: true });

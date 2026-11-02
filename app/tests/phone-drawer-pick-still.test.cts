@@ -7,34 +7,34 @@
 // stand-in document whose drawer slide starts and lands the way a browser runs
 // one. No browser, layout or server: this proves when the pick changes, not
 // the frames a phone paints.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 // An old source copy can prove the regression without changing the checkout.
 const HTML = readFileSync(process.env.PHONE_PICK_SOURCE || path.join(__dirname, "..", "m.html"), "utf8");
 
-function between(start, end) {
+function between(start: string, end: string) {
   const at = HTML.indexOf(start), to = HTML.indexOf(end, at + start.length);
   assert.ok(at >= 0 && to > at, `missing source between ${start} and ${end}`);
   return HTML.slice(at, to);
 }
 const MENUS = between('const page = document.getElementById("page");', "// the list's fades, the board's own");
 const PICK = between("// The keyboard pick belongs only to this drawer", "// Keep only the start, first intended move");
-const SECTIONS = ["drawerPane", "drawerRows"].map(name => HTML.match(new RegExp(`function ${name}\\(\\)\\{[\\s\\S]*?\\n\\}`))[0]).join("\n");
+const SECTIONS = ["drawerPane", "drawerRows"].map(name => HTML.match(new RegExp(`function ${name}\\(\\)\\{[\\s\\S]*?\\n\\}`))![0]).join("\n");
 
 const TOP = 100, HEIGHT = 300, HEAD = 10, FOOT = 17, ROW = 52, GAP = 6;
 
 // keyed: the browser plays the list's run as the keyframes the script asks for;
 // otherwise as the stylesheet's transitions, as one without keyframes would
-function fixture({ reduced = false, selected = "r14", count = 20, keyed = false } = {}) {
-  const mutations = [], observers = [], microtasks = [], changes = [], docListeners = {}, runs = [];
-  let body = null, tickets = null;
-  const sliding = () => tickets.animations.length > 0 || body.classList.contains("menudrag");
-  function element(id, classes = []) {
-    const set = new Set(classes), props = new Map(), handlers = {};
-    const el = {
+function fixture({ reduced = false, selected = "r14", count = 20, keyed = false }: { reduced?: boolean; selected?: string; count?: number; keyed?: boolean } = {}) {
+  const mutations: PhoneDrawerPickStillMutation[] = [], observers: ((batch: PhoneDrawerPickStillMutation[]) => void)[] = [], microtasks: (() => void)[] = [], changes: PhoneDrawerPickStillChange[] = [], docListeners: Record<string, ((e: object) => void)[]> = {}, runs: PhoneDrawerPickStillRun[] = [];
+  let body: PhoneDrawerPickStillElement | null = null, tickets: PhoneDrawerPickStillElement | null = null;
+  const sliding = () => tickets!.animations.length > 0 || body!.classList.contains("menudrag");
+  function element(id: string, classes: string[] = []) {
+    const set = new Set(classes), props = new Map<string, string>(), handlers: Record<string, ((e: object) => void)[]> = {};
+    const el: PhoneDrawerPickStillElement = {
       id, dataset: {}, offsetLeft: 10, offsetWidth: 290, clientTop: 0, animations: [],
       classList: {
         contains: name => set.has(name),
@@ -58,7 +58,7 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false 
           // drawer's slide unless its transitions are off (a finger on it, the
           // hold, or reduced motion), and turning them off ends a slide in flight
           if (el === tickets && name === "--list-v") {
-            const off = reduced || body.classList.contains("menudrag") || body.classList.contains("listkeys");
+            const off = reduced || body!.classList.contains("menudrag") || body!.classList.contains("listkeys");
             if (off) el.animations = el.animations.filter(a => a.keyframes);
             else if (Number(was) !== Number(value)) el.animations = ["transform", "opacity"].map(slide);
           }
@@ -74,10 +74,10 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false 
     // a keyframe run plays until it lands or is cancelled, and reports neither
     // by transitionend
     if (keyed) el.animate = (keyframes, options) => {
-      let done, fail;
+      let done: (run: PhoneDrawerPickStillRun) => void, fail: (e: Error) => void;
       const finished = new Promise((resolve, reject) => { done = resolve; fail = reject; });
       finished.catch(() => {});
-      const run = { keyframes, id: options.id, playState: "running", currentTime: 0, startTime: null, finished,
+      const run: PhoneDrawerPickStillRun = { keyframes, id: options.id, playState: "running", currentTime: 0, startTime: null, finished,
         cancel() { if (run.playState !== "running") return; run.playState = "idle"; el.animations = el.animations.filter(a => a !== run); fail(new Error("cancelled")); },
         land() { if (run.playState !== "running") return; run.playState = "finished"; el.animations = el.animations.filter(a => a !== run); done(run); } };
       el.animations = [...el.animations, run];
@@ -86,8 +86,8 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false 
     };
     return el;
   }
-  function slide(transitionProperty) {
-    let done;
+  function slide(transitionProperty: string): PhoneDrawerPickStillRun {
+    let done!: (value?: unknown) => void;
     const finished = new Promise(resolve => { done = resolve; });
     return { transitionProperty, finished, done };
   }
@@ -134,7 +134,7 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false 
     querySelector: selector => selector.includes('data-view="todo"') ? pane : null,
     addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
     timeline: { currentTime: 1000 },
-  });
+  } satisfies PhonePageVmSandbox);
   const context = vm.createContext({
     document, window: {}, innerWidth: 390, macHost: null, homeOpen: false, lastTicketTap: null, lastState: null, phoneDeveloperMode: false,
     selectedId: selected, curView: () => "todo",
@@ -144,23 +144,23 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false 
     requestAnimationFrame() {},
     getComputedStyle: () => ({ getPropertyValue: name => name === "--sink" ? ".015" : name === "--drawer-pick-scale" ? "1" : "none", opacity: "1" }),
     queueMicrotask: fn => microtasks.push(fn),
-    MutationObserver: class { constructor(fn) { this.fn = fn; } observe() { observers.push(this.fn); } },
+    MutationObserver: class { constructor(fn: (batch: PhoneDrawerPickStillMutation[]) => void) { (this as any).fn = fn; } observe(this: PhoneDrawerPickStillObserver) { observers.push(this.fn); } },
     addEventListener() {}, settingsPage: () => ({ reset() {} }),
     tracePhone() {}, endPhoneTrace() {}, traceFrameOpportunity() {},
     editing: () => false, closeProjects() {}, dropResponseScroll() {}, renderTickets() {}, tickBands() {},
-  });
+  } satisfies PhonePageVmSandbox);
   vm.runInContext(MENUS + "\n" + SECTIONS + "\n" + PICK, context);
   // what a microtask checkpoint delivers after each event: the queued
   // microtasks, then the list's mutation records, until nothing is left
   function settle() {
     for (let turn = 0; microtasks.length || mutations.length; turn++) {
       assert.ok(turn < 20, "the pick's observer must not loop");
-      while (microtasks.length) microtasks.shift()();
+      while (microtasks.length) microtasks.shift()!();
       if (mutations.length) { const batch = mutations.splice(0); for (const fn of observers) fn(batch); }
     }
   }
   settle();
-  const f = {
+  const f: PhoneDrawerPickStillFixture = {
     rows, pane, tickets, body, changes, context,
     run: source => vm.runInContext(source, context),
     sliding,
@@ -192,8 +192,8 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false 
     async land() {
       const ending = tickets.animations.filter(a => !a.keyframes);
       tickets.animations = tickets.animations.filter(a => a.keyframes);
-      for (const one of ending) { one.done(); tickets.fire("transitionend", { propertyName: one.transitionProperty }); }
-      for (const run of runs) run.land();
+      for (const one of ending) { one.done!(); tickets.fire("transitionend", { propertyName: one.transitionProperty }); }
+      for (const run of runs) run.land!();
       settle();
       // a keyframe run reports its landing on its finished promise
       for (let turn = 0; turn < 2; turn++) { await new Promise(resolve => setImmediate(resolve)); settle(); }
@@ -206,10 +206,10 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false 
 // stylesheet's transitions where keyframes cannot be played
 for (const keyed of [true, false]) {
   const path = keyed ? "keyframes: " : "transitions: ";
-  const make = (options = {}) => fixture({ keyed, ...options });
+  const make = (options: { reduced?: boolean } = {}) => fixture({ keyed, ...options });
 
   // an open list at rest whose open ticket is scrolled out of view, so the pick is on r0
-  async function openWithPick(options) {
+  async function openWithPick(options?: { reduced?: boolean }) {
     const f = make(options);
     f.key();
     f.tap(); await f.land();
@@ -219,7 +219,7 @@ for (const keyed of [true, false]) {
     return f;
   }
 
-  for (const [label, x0, speed, ms] of [["a release", 8, .4, 500], ["a flick", 8, 1, 40]]) {
+  for (const [label, x0, speed, ms] of [["a release", 8, .4, 500], ["a flick", 8, 1, 40]] as const) {
     test(`${path}${label} that opens the list leaves every ticket as it is until the slide lands`, async () => {
       const f = make();
       f.key();
@@ -239,7 +239,7 @@ for (const keyed of [true, false]) {
     ["a tap", f => f.tap()],
     ["a release", f => f.drag(200, -.4, 500)],
     ["a flick", f => f.drag(200, -1, 40)],
-  ]) {
+  ] as [string, (f: PhoneDrawerPickStillFixture) => void][]) {
     test(`${path}${label} that shuts the list keeps the pick on its ticket until the list has gone`, async () => {
       const f = await openWithPick();
       close(f);

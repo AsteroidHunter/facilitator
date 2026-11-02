@@ -15,16 +15,16 @@
 //
 // The board is invented and lives in a temp directory. Nothing here touches the
 // real board, the owner's browser or port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -36,14 +36,14 @@ const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json"
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
                 "index.html", "page.html"];
 
-let browser = null;
-let child = null;
+let browser: import("puppeteer-core").Browser | null = null;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable> | null = null;
 let fixtureDir = "";
 let origin = "";
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as PhoneBrowserTestBoundServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -56,12 +56,12 @@ function settle(ms = 150) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function api(route, body) {
+async function api(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function card(title, reply) {
+async function card(title: string, reply: string) {
   const made = await api("/create?owner=facilitator", title);
   assert.equal(made.status, 200);
   if (reply) await api(`/reply?box=${made.body.id}`, reply);
@@ -70,10 +70,10 @@ async function card(title, reply) {
 
 // formatting is written out rather than left to the default, so each case says
 // which of the two rows it is about
-async function openPhone(id, { formatted }) {
-  const page = await browser.newPage();
-  const problems = [];
-  const sends = [];
+async function openPhone(id: string, { formatted }: { formatted: boolean }) {
+  const page: BrowserFixturePage = await browser!.newPage();
+  const problems: string[] = [];
+  const sends: string[] = [];
   await page.setViewport(PHONE);
   await page.evaluateOnNewDocument(on => {
     try { localStorage.clear(); localStorage.setItem("composeformat", on ? "1" : "0"); } catch (error) {}
@@ -101,7 +101,7 @@ async function openPhone(id, { formatted }) {
 }
 
 // everything the caret question turns on, read the way the page reads it
-function caretState(page) {
+function caretState(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const row = els[selectedId].ta;
     const at = document.activeElement;
@@ -112,8 +112,8 @@ function caretState(page) {
       value: row.value,
       from: row.selectionStart,
       to: row.selectionEnd,
-      drawerOpen: document.getElementById("tickets").classList.contains("open"),
-      settingsOpen: document.getElementById("settings").classList.contains("open"),
+      drawerOpen: document.getElementById("tickets")!.classList.contains("open"),
+      settingsOpen: document.getElementById("settings")!.classList.contains("open"),
       dragging: document.body.classList.contains("menudrag"),
       menuOut: document.body.classList.contains("menuout"),
     };
@@ -122,7 +122,7 @@ function caretState(page) {
 
 // put words in the row and pick some of them out, the way a reader would be
 // left mid thought when they reach for the menu
-async function typeInRow(page, words, from, to) {
+async function typeInRow(page: import("puppeteer-core").Page, words: string, from: number, to: number) {
   await page.evaluate(() => els[selectedId].ta.focus({ preventScroll: true }));
   await page.keyboard.type(words);
   await page.evaluate(range => els[selectedId].ta.setSelectionRange(range[0], range[1]), [from, to]);
@@ -138,10 +138,10 @@ async function typeInRow(page, words, from, to) {
 // one step of a drag, through the events the page's own handlers listen for.
 // a dispatched event carries no default focus behaviour with it, so what these
 // show is what the page does and nothing the browser did underneath it
-function touchStep(page, kind, x, y) {
+function touchStep(page: import("puppeteer-core").Page, kind: string, x: number, y: number) {
   return page.evaluate(step => {
     const target = document.documentElement;
-    const options = { bubbles: true, cancelable: true };
+    const options: TouchEventInit = { bubbles: true, cancelable: true };
     if (step.kind !== "touchend" && step.kind !== "touchcancel") {
       const spot = new Touch({ identifier: 7, target, clientX: step.x, clientY: step.y,
                                pageX: step.x, pageY: step.y });
@@ -153,7 +153,7 @@ function touchStep(page, kind, x, y) {
   }, { kind, x, y });
 }
 
-function mouseStep(page, kind, x, y) {
+function mouseStep(page: import("puppeteer-core").Page, kind: string, x: number, y: number) {
   return page.evaluate(step => {
     document.documentElement.dispatchEvent(new MouseEvent(step.kind, {
       bubbles: true, cancelable: true, button: 0, clientX: step.x, clientY: step.y,
@@ -162,11 +162,11 @@ function mouseStep(page, kind, x, y) {
 }
 
 // how far the menu travels from off the page to where it rests, which is what a finger is measured against
-function menuWidth(page, which) {
+function menuWidth(page: import("puppeteer-core").Page, which: string) {
   return page.evaluate(name => menuTravel(name === "settings" ? settings : tickets), which);
 }
 
-async function shot(page, name) {
+async function shot(page: import("puppeteer-core").Page, name: string) {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   await page.screenshot({ path: path.join(SHOTS, name + ".png") });
@@ -298,7 +298,7 @@ test("opening the card drawer lets the formatted row go, and the words and the c
   const { page, problems, sends } = await openPhone(id, { formatted: true });
   try {
     const before = await typeInRow(page, "a *word* and **two words**", 2, 8);
-    assert.match(before.active, /cm-content/,
+    assert.match(before.active!, /cm-content/,
       "the formatted row's caret is not in the editor's own content");
 
     await page.evaluate(() => openDrawer());
@@ -313,7 +313,7 @@ test("opening the card drawer lets the formatted row go, and the words and the c
     // the editor is still the row's face, and still holds the same words
     const still = await page.evaluate(() => ({
       editors: document.querySelectorAll("article.box.sel .cffield").length,
-      drawn: document.querySelector("article.box.sel .cm-content").innerText,
+      drawn: document.querySelector<HTMLElement>("article.box.sel .cm-content")!.innerText,
     }));
     assert.equal(still.editors, 1, "the row lost its editor when the drawer opened");
     assert.equal(still.drawn, "a word and two words",
@@ -594,7 +594,7 @@ test("opening the drawer while naming a card hands the name over and lets the ti
       editing: editing(),
       titleFocused: document.activeElement === els[selectedId].titleEl,
       contentEditable: els[selectedId].titleEl.isContentEditable,
-      drawerOpen: document.getElementById("tickets").classList.contains("open"),
+      drawerOpen: document.getElementById("tickets")!.classList.contains("open"),
       text: els[selectedId].titleEl.textContent,
     }));
     assert.equal(after.drawerOpen, true, "the drawer did not open");

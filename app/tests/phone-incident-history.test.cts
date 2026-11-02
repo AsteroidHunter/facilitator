@@ -1,13 +1,13 @@
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
-const { fixture } = require("./phone-history-fixture.cts");
+const { fixture }: import("./phone-history-fixture.cts").Api = require("./phone-history-fixture.cts");
 const OP = "12345678-1234-4234-8234-123456789abc";
-const latest = f => f.calls.at(-1).reports[0];
-const plain = v => JSON.parse(JSON.stringify(v));
+const latest: (f: ReturnType<typeof fixture>) => PhoneIncidentReport = f => f.calls.at(-1).reports[0];
+const plain: (v: unknown) => any = v => JSON.parse(JSON.stringify(v));
 
 test("incident capability follows v1 to v2 to v1 server responses", async () => {
   const f = fixture();
@@ -62,7 +62,7 @@ test("v3 keeps a two-minute scroll prelude through routine polls and records pos
   assert.ok(report.events.some(e => e.event === "scroll" && e.at === 5000));
   assert.ok(report.events.some(e => e.event === "frame" && e.at === 15000));
   assert.equal(report.events.filter(e => e.event === "mark").length, 1);
-  assert.equal(report.events.find(e => e.event === "mark").at, 0);
+  assert.equal(report.events.find(e => e.event === "mark")!.at, 0);
   assert.ok(report.events.some(e => e.event === "poll" && e.count > 0));
   assert.ok(Buffer.byteLength(JSON.stringify(f.calls[0])) <= 12 * 1024);
   assert.doesNotMatch(JSON.stringify(report), /private|draft|https?:/);
@@ -86,7 +86,7 @@ test("busy recovery cannot evict the captured scroll and stall prelude", async (
   assert.ok(report.events.some(e => e.event === "timer" && e.late === 1200 && e.at === -500));
   assert.ok(report.events.some(e => e.event === "frame" && e.ms === 650 && e.at === 18500));
   assert.equal(report.events.filter(e => e.event === "mark").length, 1);
-  assert.equal(report.events.find(e => e.event === "mark").at, 0);
+  assert.equal(report.events.find(e => e.event === "mark")!.at, 0);
   assert.ok(report.events.length <= 128);
   assert.ok(Buffer.byteLength(JSON.stringify(f.calls[0])) <= 12 * 1024);
 });
@@ -127,7 +127,7 @@ test("v3 failed save keeps the original mark and pagehide never claims persisten
   f.now(50000); f.answer("saved");
   assert.equal((await f.mark("settings", {}, true)).status, "saved");
   assert.equal(latest(f).marked, marked);
-  assert.equal(latest(f).events.find(e => e.event === "mark").source, "shortcut");
+  assert.equal(latest(f).events.find(e => e.event === "mark")!.source, "shortcut");
   const hidden = fixture(); hidden.history.capability(3);
   const waiting = hidden.history.mark("settings");
   hidden.fire("pagehide");
@@ -148,7 +148,7 @@ test("a v3 mark rejected after a server downgrade stays retryable with its origi
   f.now(50000);
   assert.equal((await f.mark("shortcut", {}, true)).status, "saved");
   assert.equal(latest(f).marked, first);
-  assert.equal(latest(f).events.find(e => e.event === "mark").source, "settings");
+  assert.equal(latest(f).events.find(e => e.event === "mark")!.source, "settings");
 });
 
 test("v3 timer detects a visible gap but ignores a resumed page's delayed callback", async () => {
@@ -242,7 +242,7 @@ test("normal history stays in RAM, with entry and age eviction and a bounded mar
   const report = latest(f);
   assert.equal(report.events.length, 40);
   assert.ok(report.lost >= 61);
-  assert.equal(report.events.at(-1).reason, "manual");
+  assert.equal(report.events.at(-1)!.reason, "manual");
   assert.equal(report.box, "m12");
   assert.ok(Buffer.byteLength(JSON.stringify(f.calls[0])) <= 12 * 1024);
   assert.doesNotMatch(JSON.stringify(report), /NEVER|secret|url|text/);
@@ -285,7 +285,7 @@ test("v2 histories timestamp routine ResizeObserver warnings without copying the
   f.fire("error", { message: "ResizeObserver loop completed with undelivered notifications.",
     filename: "https://fixture.invalid/m", lineno: 1, colno: 2 });
   await f.mark();
-  const event = latest(f).events.find(e => e.event === "observer");
+  const event = latest(f).events.find(e => e.event === "observer")!;
   assert.equal(event.observer, "undelivered");
   assert.equal(typeof event.at, "number");
   assert.doesNotMatch(JSON.stringify(latest(f)), /ResizeObserver|notifications/);
@@ -336,7 +336,7 @@ test("UI and request thresholds have a cooldown, while a manual marker can follo
 test("a board read's network wait is not a slow screen and leaves the recorder free for a freeze", async () => {
   const f = fixture(); f.history.capability(5);
   const server = { headers: { get: () => "3" } };
-  const read = (start, headersMs, downloadMs) => {
+  const read = (start: number, headersMs: number, downloadMs: number) => {
     f.now(start);
     const request = f.history.begin("request", { route: "/m/state" });
     const headers = f.history.begin("phase", { action: "state", part: "fetch-headers" });
@@ -378,7 +378,7 @@ test("render invariants distinguish an unnamed card from a missing rendered titl
   await f.run(); assert.equal(f.calls.length, 0);
   f.history.end(f.history.begin("focus"), { ...good, titled: true });
   await f.run(); assert.equal(latest(f).reason, "invariant");
-  assert.equal(latest(f).events.at(-2).emptyTitle, true);
+  assert.equal(latest(f).events.at(-2)!.emptyTitle, true);
   const missing = fixture();
   missing.history.end(missing.history.begin("select"), { ...good, present: false });
   await missing.run(); assert.equal(latest(missing).reason, "invariant");
@@ -406,8 +406,8 @@ test("viewport storms are coalesced, keep the last dimensions, and never send or
   await f.mark();
   const viewport = latest(f).events.filter(e => e.event === "viewport");
   assert.equal(viewport.length, 2);
-  assert.equal(viewport.at(-1).vh, 701);
-  assert.equal(viewport.at(-1).vt, 39);
+  assert.equal(viewport.at(-1)!.vh, 701);
+  assert.equal(viewport.at(-1)!.vt, 39);
   assert.ok(latest(f).events.every((e, i, a) => !i || e.at >= a[i - 1].at));
 });
 
@@ -440,7 +440,7 @@ test("a manual save made during an automatic upload is sent right after it, not 
   f.now(4000); await f.run(); await pending;
   assert.equal(status, "saved");
   assert.deepEqual(f.calls.map(c => c.reports[0].reason), ["problem", "manual"]);
-  assert.equal(latest(f).events.at(-1).source, "shortcut");
+  assert.equal(latest(f).events.at(-1)!.source, "shortcut");
   assert.equal(latest(f).box, "m12");
 });
 
@@ -457,7 +457,7 @@ test("telemetry failures, timeout, and queued saves stay separate from legacy er
   f.context.reportProblem("render", new Error("fixture render failed"));
   f.history.hide();
   f.fire("pagehide");
-  const batches = await Promise.all(f.beacons.map(async e => JSON.parse(await e.body.text())));
+  const batches: PhoneIncidentBatch[] = await Promise.all(f.beacons.map(async e => JSON.parse(await e.body.text())));
   assert.equal(batches.filter(b => b.reports.some(r => r.kind === "incident")).length, 1,
     "visibility and page hide sent the same held incident twice");
   f.hidden(false); f.hidden(true);
@@ -468,11 +468,11 @@ test("telemetry failures, timeout, and queued saves stay separate from legacy er
   assert.ok(!batches.some(b => b.reports.some(r => r.kind === "fetch")), "telemetry recursively reported its own failure");
   await assert.rejects(f.context.fetch("/broken"), /fixture request failure/);
   f.fire("pagehide");
-  const legacy = JSON.parse(await f.beacons.at(-1).body.text());
+  const legacy = JSON.parse(await f.beacons.at(-1)!.body.text());
   assert.equal(legacy.reports[0].route, "/broken");
 });
 
-const marks = report => report.events.filter(e => e.event === "mark");
+const marks: (report: PhoneIncidentReport) => PhoneIncidentEvent[] = report => report.events.filter(e => e.event === "mark");
 
 test("a manual press while an automatic save is recording records its own 20 seconds and follows it", async () => {
   const f = fixture(); f.history.capability(5);
@@ -488,7 +488,7 @@ test("a manual press while an automatic save is recording records its own 20 sec
   f.now(32000); await f.run(); await pending;
   assert.equal(status, "saved");
   assert.deepEqual(f.calls.map(c => c.reports[0].reason), ["freeze", "manual"]);
-  const [automatic, manual] = f.calls.map(c => c.reports[0]);
+  const [automatic, manual]: PhoneIncidentReport[] = f.calls.map(c => c.reports[0]);
   assert.deepEqual(marks(automatic).map(e => [e.reason, e.at]), [["freeze", 0]]);
   assert.deepEqual(marks(manual).map(e => [e.reason, e.at]), [["manual", 0]]);
   assert.equal(manual.marked, 1800000012000);
@@ -574,8 +574,8 @@ function gestureBlock() {
   return phoneSource.slice(start, end);
 }
 // a response 500px tall holding 1500px, 400px down: range 1000, in the middle
-function responseScroller({ top = 400, height = 500, full = 1500 } = {}) {
-  const view = { scrollTop: top, clientHeight: height, scrollHeight: full, isConnected: true,
+function responseScroller({ top = 400, height = 500, full = 1500 }: { top?: number; height?: number; full?: number } = {}) {
+  const view: PhoneIncidentHistoryScroller = { scrollTop: top, clientHeight: height, scrollHeight: full, isConnected: true,
     selected: true, reply: {},
     matches: selector => selector === ".replyview",
     closest: selector => !view.selected ? null
@@ -585,30 +585,32 @@ function responseScroller({ top = 400, height = 500, full = 1500 } = {}) {
   return view;
 }
 // a layer over the page, found by the one selector that names it
-const layerTarget = (selector, side) => ({ closest: asked =>
+const layerTarget = (selector: string, side?: string): PhoneIncidentHistoryLayer => ({ closest: asked =>
   asked === selector ? {} : asked === "#tickets, #settings" ? { dataset: { side } } : null });
-function gesture(schema = 5, shape) {
+function gesture(schema = 5, shape?: { top?: number; height?: number; full?: number }) {
   const f = fixture();
   f.history.capability(schema);
-  const view = responseScroller(shape), observers = [];
+  const view = responseScroller(shape), observers: PhoneIncidentHistoryObserver[] = [];
   Object.assign(f.context, {
     phoneDeveloperMode: true, innerWidth: 390, selectedId: "m12", hist: null, els: { m12: { replyview: view } },
     menuOut: () => null, phoneEnterRole: () => "other", traceFrameOpportunity: () => {},
     MutationObserver: class {
-      constructor(fn) { this.fn = fn; observers.push(this); }
-      observe(target) { this.target = target; }
+      declare fn: (records: object[]) => void;
+      declare target: object | null;
+      constructor(fn: (records: object[]) => void) { this.fn = fn; observers.push(this); }
+      observe(target: object) { this.target = target; }
       disconnect() { this.target = null; }
     },
   });
   vm.runInContext("function tracePhone(action, ...args){ try { return window.phoneHistory?.[action](...args); } catch (_) {} }", f.context);
   vm.runInContext(gestureBlock(), f.context);
   let at = 0;
-  const touches = (x, y) => [{ clientX: x, clientY: y }];
+  const touches = (x: number, y: number) => [{ clientX: x, clientY: y }];
   return { ...f, view,
-    at(ms) { at = ms; f.now(ms); },
-    down(x, y, target = view) { f.fireDocument("touchstart", { touches: touches(x, y), target, timeStamp: at - 4 }); },
+    at(ms: number) { at = ms; f.now(ms); },
+    down(x: number, y: number, target: object = view) { f.fireDocument("touchstart", { touches: touches(x, y), target, timeStamp: at - 4 }); },
     // the page's capture listener first, then the window's after every handler
-    move(x, y, { target = view, prevented = false } = {}) {
+    move(x: number, y: number, { target = view, prevented = false }: { target?: object; prevented?: boolean } = {}) {
       const e = { touches: touches(x, y), target, timeStamp: at - 3, defaultPrevented: prevented };
       f.fireDocument("touchmove", e);
       f.fire("touchmove", e);
@@ -616,15 +618,15 @@ function gesture(schema = 5, shape) {
     up(type = "touchend") { f.fireDocument(type, { type, touches: [] }); },
     scroll() { f.fireDocument("scroll", { target: view }); },
     swapReply() { for (const o of observers) if (o.target === view.reply) o.fn([]); },
-    async inspect(ms) {
+    async inspect(ms: number) {
       const pending = f.history.mark("settings");
       this.at(ms); await f.run(); await pending;
       return latest(f);
     },
   };
 }
-const bare = ({ visible, online, resume, ...e }) => e;
-const gestureEvent = (report, part) => report.events.find(e => e.event === "input" && e.part === part);
+const bare = ({ visible, online, resume, ...e }: PhoneIncidentEvent) => e;
+const gestureEvent = (report: PhoneIncidentReport, part: string) => report.events.find(e => e.event === "input" && e.part === part)!;
 
 test("a swipe that moves nothing saves a no-scroll incident carrying every new gesture field", async () => {
   const g = gesture();
@@ -646,7 +648,7 @@ test("a swipe that moves nothing saves a no-scroll incident carrying every new g
     kb: false, focus: "none", lag: 4, at: -316 });
   assert.deepEqual(bare(gestureEvent(report, "intent")), { event: "input", action: "response-scroll",
     part: "intent", box: "m12", dir: "up", far: false, edge: "middle", lag: 3, at: -300 });
-  assert.deepEqual(bare(report.events.find(e => e.event === "mark")),
+  assert.deepEqual(bare(report.events.find(e => e.event === "mark")!),
     { event: "mark", reason: "no-scroll", box: "m12", at: 0 });
   assert.deepEqual(bare(gestureEvent(report, "touch-cancel")), { event: "input", action: "response-scroll",
     part: "touch-cancel", box: "m12", moved: 0, count: 0, ms: 400, same: true, prevented: false, at: 84 });
@@ -654,7 +656,7 @@ test("a swipe that moves nothing saves a no-scroll incident carrying every new g
 });
 
 test("a finger lifted before the wait is judged at touch end, and only a far one saves", async () => {
-  for (const [to, saves] of [[580, false], [540, true]]) {
+  for (const [to, saves] of [[580, false], [540, true]] as const) {
     const g = gesture();
     g.at(1000); g.down(200, 600);
     g.at(1016); g.move(200, 588);
@@ -673,7 +675,7 @@ test("no save at an edge the finger pushes into, or with nothing to scroll; the 
     [{ top: 1000 }, "up", "bottom", false],
     [{ full: 501 }, "up", "none", false],
     [{ top: 0 }, "up", "top", true],       // leaving the top edge is a scroll that should happen
-  ]) {
+  ] as const) {
     const g = gesture(5, shape), step = dir === "up" ? -1 : 1;
     g.at(1000); g.down(200, 600);
     g.at(1016); g.move(200, 600 + step * 12);
@@ -697,7 +699,7 @@ test("no save once the response scrolled, and the first scroll says how long it 
   g.at(30000); await g.run();
   assert.equal(g.calls.length, 0);
   const report = await g.inspect(60000);
-  assert.equal(report.events.find(e => e.event === "scroll" && e.phase === "start").wait, 50);
+  assert.equal(report.events.find(e => e.event === "scroll" && e.phase === "start")!.wait, 50);
   const end = gestureEvent(report, "touch-end");
   assert.equal(end.count, 1);
   assert.equal(end.moved, 30);
@@ -706,7 +708,7 @@ test("no save once the response scrolled, and the first scroll says how long it 
 
 test("taken, reply swaps, prevented pans and a replaced response are recorded without coordinates", async () => {
   const g = gesture();
-  const swipe = async (start, fn) => { g.at(start); await fn(); await g.run(); };
+  const swipe = async (start: number, fn: () => unknown) => { g.at(start); await fn(); await g.run(); };
   await swipe(1000, () => {                // an edge pull from the response
     g.down(10, 600); g.classes.add("menudrag"); g.move(40, 602, { prevented: true }); g.up();
     g.classes.delete("menudrag");
@@ -725,7 +727,7 @@ test("taken, reply swaps, prevented pans and a replaced response are recorded wi
   // a vertical swipe over the response that the shade, the curtain or a
   // leaving menu caught instead
   for (const [start, target] of [[4000, layerTarget("#scrim")], [5000, layerTarget("#loading")],
-    [6000, layerTarget("#tickets:not(.open), #settings:not(.open)", "right")]])
+    [6000, layerTarget("#tickets:not(.open), #settings:not(.open)", "right")]] as const)
     await swipe(start, () => { g.down(200, 600, target); g.move(200, 560, { target }); g.up(); });
   await swipe(7000, () => { g.down(200, 300, layerTarget("#scrim")); g.move(260, 302); g.up(); });   // sideways: not taken
   const report = await g.inspect(30000);
@@ -736,7 +738,7 @@ test("taken, reply swaps, prevented pans and a replaced response are recorded wi
   assert.deepEqual(ends.map(e => e.prevented), [true, true, false]);
   assert.equal(ends[2].same, false);
   assert.equal("moved" in ends[2], false, "a detached response was read");
-  const swap = report.events.find(e => e.part === "reply-swap");
+  const swap = report.events.find(e => e.part === "reply-swap")!;
   assert.deepEqual(bare(swap), { event: "phase", action: "response-scroll", part: "reply-swap",
     box: "m12", hist: true, ms: 0, at: swap.at });
   const allowed = new Set(["event", "at", "visible", "online", "resume", "action", "part", "box", "top",
@@ -770,7 +772,7 @@ test("a stuck card saves once per 120 seconds, inside the shared cooldown, only 
 });
 
 test("a schema-4 receiver is sent the history without the new fields and parts", async () => {
-  const played = async g => {
+  const played: (g: ReturnType<typeof gesture>) => Promise<void> = async g => {
     g.history.note("enter", { step: "capture", branch: "seen", base: 812, inner: 764, vh: 696, vt: 0,
       scale: 100, kb: true, target: "textarea", focus: "textarea", draft: true, prevented: false });
     g.at(1000); g.down(200, 600);
@@ -778,7 +780,7 @@ test("a schema-4 receiver is sent the history without the new fields and parts",
     g.at(1030); g.scroll(); g.fireDocument("focusin", {}); g.swapReply();
     g.at(1100); g.up("touchcancel");
   };
-  const assertV4 = report => {
+  const assertV4: (report: PhoneIncidentReport) => void = report => {
     assert.equal(report.v, 4);
     const gestures = report.events.filter(e => e.event !== "enter");
     for (const key of ["top", "range", "view", "edge", "hist", "focus", "lag", "dir", "far", "wait",
@@ -786,7 +788,7 @@ test("a schema-4 receiver is sent the history without the new fields and parts",
       assert.equal(gestures.some(e => key in e), false, key);
     assert.equal(report.events.some(e => ["taken", "reply-swap", "touch-cancel"].includes(e.part)), false);
     assert.ok(gestureEvent(report, "touch-end"), "the cancelled touch kept its v4 end");
-    const enter = report.events.find(e => e.event === "enter");
+    const enter = report.events.find(e => e.event === "enter")!;
     assert.equal(enter.focus, "textarea");
     assert.equal(enter.prevented, false);
   };
@@ -815,7 +817,7 @@ test("a schema-4 receiver is sent the history without the new fields and parts",
 });
 
 // ---- v7: the phone's live line (m.html's line probe) ------------------------------------
-const streamOf = report => report.events.filter(e => e.event === "beat" || /^stream-/.test(e.lifecycle || ""));
+const streamOf: (report: PhoneIncidentReport) => PhoneIncidentEvent[] = report => report.events.filter(e => e.event === "beat" || /^stream-/.test(e.lifecycle || ""));
 
 test("v7 keeps the live line's entries for 15 minutes, past the 120 seconds the rest keep", async () => {
   const f = fixture(); f.history.capability(7);
@@ -880,7 +882,7 @@ test("the line's entries made before the board says its schema are kept, and swi
 });
 
 test("a schema-6 board is never sent the line's entries, and a v7 save it refuses steps down without them", async () => {
-  const play = f => {
+  const play: (f: ReturnType<typeof fixture>) => void = f => {
     f.now(1000); f.history.note("lifecycle", { lifecycle: "stream-open", ms: 50 });
     for (let i = 1; i <= 20; i++) { f.now(1000 + 15000 * i); f.history.note("beat", { rev: 4, ms: 15000, changed: false }); }
     f.now(302000); f.history.note("lifecycle", { lifecycle: "stream-lost", why: "error", ms: 1000 });

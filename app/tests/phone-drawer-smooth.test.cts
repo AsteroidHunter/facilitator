@@ -8,22 +8,22 @@
 // a moving finger measured worse. No browser, layout or server here; this proves
 // what the page asks for, not the frames a phone paints.
 // PHONE_SMOOTH_SOURCE runs the same checks on an old copy of m.html.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 const HTML = readFileSync(process.env.PHONE_SMOOTH_SOURCE || path.join(__dirname, "..", "m.html"), "utf8");
 
-function between(start, end) {
+function between(start: string, end: string) {
   const at = HTML.indexOf(start), to = HTML.indexOf(end, at + start.length);
   assert.ok(at >= 0 && to > at, `missing source between ${start} and ${end}`);
   return HTML.slice(at, to);
 }
 const MENUS = between('const page = document.getElementById("page");', "// the list's fades, the board's own");
 const CSS = between("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
-function rule(selector) {
-  const declarations = {};
+function rule(selector: string) {
+  const declarations: Record<string, string> = {};
   for (const [, selectors, body] of CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!selectors.split(",").some(s => s.trim() === selector)) continue;
     for (const part of body.split(";")) {
@@ -36,12 +36,12 @@ function rule(selector) {
 const DROP = Math.round(800 * 0.55), TRAVEL = 300;
 const PARTS = ["pane", "tikwin", "tickets"];
 
-function fixture({ reduced = false } = {}) {
-  const log = [], nodes = {}, played = [], frames = [], clock = { now: 0 };
-  const body = { clientHeight: 800 };
-  function element(id) {
-    const classes = new Set(), props = new Map(), handlers = {};
-    const el = {
+function fixture({ reduced = false }: { reduced?: boolean } = {}) {
+  const log: PhoneDrawerSmoothFixture["log"] = [], nodes: Record<string, PhoneDrawerSmoothElement> = {}, played: PhoneDrawerSmoothAnimation[] = [], frames: ((t: number) => void)[] = [], clock = { now: 0 };
+  const body = { clientHeight: 800 } as PhoneDrawerSmoothElement;
+  function element(id: string) {
+    const classes = new Set<string>(), props = new Map<string, string>(), handlers: Record<string, ((e: object) => void)[]> = {};
+    const el: PhoneDrawerSmoothElement = {
       id, dataset: {}, offsetLeft: 10, offsetWidth: 290,
       classList: {
         add(...names) { names.forEach(n => classes.add(n)); },
@@ -61,10 +61,10 @@ function fixture({ reduced = false } = {}) {
       querySelector: () => null, querySelectorAll: () => [], closest: () => null,
       // an animation as element.animate() hands it back, as far as the script reads one
       animate(keyframes, options) {
-        let settle, fail;
+        let settle: (a: PhoneDrawerSmoothAnimation) => void, fail: (e: Error) => void;
         const finished = new Promise((resolve, reject) => { settle = resolve; fail = reject; });
         finished.catch(() => {});
-        const a = { el, keyframes, options, id: options.id, playState: "running", currentTime: 0, startTime: null, finished,
+        const a: PhoneDrawerSmoothAnimation = { el, keyframes, options, id: options.id, playState: "running", currentTime: 0, startTime: null, finished,
           cancel() { if (a.playState === "running") { a.playState = "idle"; fail(new Error("cancelled")); } },
           land() { if (a.playState === "running") { a.playState = "finished"; settle(a); } } };
         played.push(a);
@@ -79,7 +79,7 @@ function fixture({ reduced = false } = {}) {
   Object.assign(body, element("body"), { clientHeight: 800 });
   const timeline = { currentTime: 5000 };
   const document = element("document");
-  Object.assign(document, { body, documentElement: element("html"), activeElement: null, getElementById: id => nodes[id], timeline });
+  Object.assign(document, { body, documentElement: element("html"), activeElement: null, getElementById: id => nodes[id], timeline } satisfies PhonePageVmSandbox);
   const context = vm.createContext({
     document, innerWidth: 390, macHost: null, homeOpen: false, lastTicketTap: null, lastState: null,
     performance: { now: () => clock.now },
@@ -90,13 +90,13 @@ function fixture({ reduced = false } = {}) {
     addEventListener() {}, settingsPage: () => ({ reset() {} }),
     tracePhone() {}, endPhoneTrace() {}, traceFrameOpportunity() {},
     editing: () => false, closeProjects() {}, dropResponseScroll() {}, renderTickets() {},
-  });
+  } satisfies PhonePageVmSandbox);
   vm.runInContext(MENUS, context);
-  const fire = (type, x, t) => {
+  const fire = (type: string, x: number, t: number) => {
     const point = { clientX: x, clientY: 400 }, ended = type === "touchend";
     document.fire(type, { timeStamp: t, button: 0, ...point, target: body, touches: ended ? [] : [point], changedTouches: [point] });
   };
-  const f = {
+  const f: PhoneDrawerSmoothFixture = {
     nodes, log, body, played, timeline, fire, run: source => vm.runInContext(source, context),
     tap: () => nodes.tikbtn.fire("click"),
     // the browser's next frame: its requestAnimationFrame callbacks, `ms` later
@@ -115,7 +115,7 @@ function fixture({ reduced = false } = {}) {
   };
   return f;
 }
-const of = (f, id, property) => f.playing().find(a => a.el === f.nodes[id] && property in a.keyframes[0]);
+const of = (f: PhoneDrawerSmoothFixture, id: string, property: string) => f.playing().find(a => a.el === f.nodes[id] && property in a.keyframes[0]);
 
 // ---- 1. the spring is handed to the graphics system ------------------------------
 test("a tap plays the list's run as keyframes, with straight lines between, on every part it moves", () => {
@@ -127,10 +127,10 @@ test("a tap plays the list's run as keyframes, with straight lines between, on e
     assert.ok(a, `${id} ${property} is played as keyframes`);
     assert.equal(a.options.easing, "linear", `${id} ${property}: straight lines between the spring's points`);
     assert.equal(a.options.id, "list-run");
-    assert.equal(a.options.duration, runs[0].a.options.duration, `${id} ${property} is as long as the card's run`);
-    assert.deepEqual(a.keyframes.map(k => k.offset), runs[0].a.keyframes.map(k => k.offset), `${id} ${property} passes the card's points`);
+    assert.equal(a.options.duration, runs[0].a!.options.duration, `${id} ${property} is as long as the card's run`);
+    assert.deepEqual(a.keyframes.map(k => k.offset), runs[0].a!.keyframes.map(k => k.offset), `${id} ${property} passes the card's points`);
   }
-  assert.ok(runs[0].a.keyframes.length > 8, "the spring's points, not a straight line");
+  assert.ok(runs[0].a!.keyframes.length > 8, "the spring's points, not a straight line");
   // and while they play the stylesheet runs nothing of its own on these parts
   // that the page would have to play itself
   assert.equal(f.body.classList.contains("listkeys"), true);
@@ -145,16 +145,16 @@ test("the keyframes are the spring's places: the card, the window and the list o
   f.tap();
   const card = of(f, "pane", "transform"), win = of(f, "tikwin", "transform");
   const list = of(f, "tickets", "transform"), fade = of(f, "tickets", "opacity"), arrows = of(f, "tik-page", "--list-v");
-  const px = value => String(value).match(/-?[\d.]+(?=px)/g).map(Number);
-  card.keyframes.forEach((k, i) => {
+  const px: (value: unknown) => number[] = value => String(value).match(/-?[\d.]+(?=px)/g)!.map(Number);
+  card!.keyframes.forEach((k, i) => {
     const v = px(k.transform)[1] / DROP;
-    assert.ok(Math.abs(px(win.keyframes[i].transform)[1] / DROP - v) < 1e-5, "the window goes down with the card");
-    const [x, y] = px(list.keyframes[i].transform);
+    assert.ok(Math.abs(px(win!.keyframes[i].transform)[1] / DROP - v) < 1e-5, "the window goes down with the card");
+    const [x, y] = px(list!.keyframes[i].transform);
     assert.ok(Math.abs(-y / DROP - v) < 1e-5 && Math.abs(x - (v - 1) * TRAVEL) < 1e-2, "the list rises in the window and comes in across its travel");
-    assert.ok(Math.abs(Number(arrows.keyframes[i]["--list-v"]) - v) < 1e-5, "the arrows fade on the same fraction");
-    assert.ok(Math.abs(fade.keyframes[i].opacity - Math.min(v, .999)) < 1e-5, "the list fades on the same fraction");
+    assert.ok(Math.abs(Number(arrows!.keyframes[i]["--list-v"]) - v) < 1e-5, "the arrows fade on the same fraction");
+    assert.ok(Math.abs(fade!.keyframes[i].opacity - Math.min(v, .999)) < 1e-5, "the list fades on the same fraction");
   });
-  assert.ok(Math.abs(px(card.keyframes[0].transform)[1]) < 1e-9 && Math.abs(px(card.keyframes.at(-1).transform)[1] - DROP) < 1e-9);
+  assert.ok(Math.abs(px(card!.keyframes[0].transform)[1]) < 1e-9 && Math.abs(px(card!.keyframes.at(-1)!.transform)[1] - DROP) < 1e-9);
   // the run ends where the stylesheet stands it once the keyframes are gone
   for (const id of PARTS) assert.equal(f.nodes[id].style.getPropertyValue("--list-v"), "1.0000");
 });
@@ -204,11 +204,11 @@ test("a run from rest holds its first place until its first frame has been drawn
     const asked = f.timeline.currentTime;
     // held: a start far ahead, while the keyframes stand on their first place
     for (const a of run) {
-      assert.ok(a.startTime >= asked + 1000, `${label}: the run waits rather than starting under its first frame`);
+      assert.ok(a.startTime! >= asked + 1000, `${label}: the run waits rather than starting under its first frame`);
       assert.equal(a.options.fill, "backwards", `${label}: while it waits the parts stand on its first place`);
     }
     f.frame();   // the frame that shows the list, or builds its fade
-    assert.ok(run.every(a => a.startTime >= asked + 1000), `${label}: still waiting through that frame`);
+    assert.ok(run.every(a => a.startTime! >= asked + 1000), `${label}: still waiting through that frame`);
     f.frame();   // the next: the run starts on it
     for (const a of run) assert.equal(a.startTime, f.timeline.currentTime, `${label}: starts on the frame after`);
   }
@@ -240,9 +240,9 @@ test("a run's fade stops a thousandth short of whole, so a close's fade is built
   f.tap(); f.frame(); f.frame(); f.land();
   f.tap();
   const fade = of(f, "tickets", "opacity");
-  assert.equal(fade.keyframes[0].opacity, .999, "a close leaves its held frame already fading");
-  assert.ok(fade.keyframes.every(k => k.opacity <= .999));
-  assert.equal(fade.keyframes.at(-1).opacity, 0);
+  assert.equal(fade!.keyframes[0].opacity, .999, "a close leaves its held frame already fading");
+  assert.ok(fade!.keyframes.every(k => k.opacity <= .999));
+  assert.equal(fade!.keyframes.at(-1)!.opacity, 0);
   // at rest the list is whole: the stylesheet's own opacity is the fraction
   assert.equal(rule("#tickets").opacity, "var(--list-v)");
 });
@@ -251,10 +251,10 @@ test("the list leaves the screen after a held close lands, not before", () => {
   const f = fixture();
   f.tap(); f.land();
   f.tap();
-  const ms = of(f, "pane", "transform").options.duration;
+  const ms = of(f, "pane", "transform")!.options.duration;
   const wait = parseFloat(f.nodes.tickets.style.getPropertyValue("--drawer-run-ms"));
   assert.ok(wait >= ms + 100, `the list waits ${wait}ms for a ${ms}ms run that is held for its first frame`);
-  assert.match(rule("#tickets")["--menuwait"] || CSS.match(/--menuwait:([^;]+);/)[1], /--drawer-run-ms/);
+  assert.match(rule("#tickets")["--menuwait"] || CSS.match(/--menuwait:([^;]+);/)![1], /--drawer-run-ms/);
 });
 
 // ---- 3. the arrows' own fade restyles the arrows alone -------------------------
@@ -268,8 +268,8 @@ test("the arrows fade on a fraction of their own, which no ticket inherits, on t
   assert.equal(rule('#tickets #tikhead .tik-page[aria-disabled="true"]').opacity, "calc(var(--list-v) * var(--chipoff))");
   // run on the fraction (so a page change cannot retime the disabled strength)
   // and on the list's own clock, untimed under a finger, a hold or keyframes
-  const clock = sel => (rule(sel).transition || "").replace(/^--list-v\s+/, "");
-  const listClock = sel => (rule(sel).transition || "").split(/,\s*(?=[a-z-]+ )/).find(t => t.startsWith("opacity ")).replace(/^opacity\s+/, "");
+  const clock: (sel: string) => string = sel => (rule(sel).transition || "").replace(/^--list-v\s+/, "");
+  const listClock: (sel: string) => string = sel => (rule(sel).transition || "").split(/,\s*(?=[a-z-]+ )/).find(t => t.startsWith("opacity "))!.replace(/^opacity\s+/, "");
   assert.match(rule("#tickets #tikhead .tik-page").transition, /^--list-v /);
   assert.equal(clock("#tickets #tikhead .tik-page"), listClock("#tickets"));
   assert.equal(clock("body.menurelease #tickets #tikhead .tik-page"), listClock("body.menurelease #tickets"));
@@ -311,24 +311,24 @@ test("the list counts as moving under a finger and on its run, and not once it l
 });
 
 test("a reading that falls due while the list moves waits, and is read once it has landed", () => {
-  const schedule = HTML.match(/function schedulePoll\(ms\)\{[\s\S]*?\n\}/)[0];
-  const wait = HTML.match(/const RUN_WAIT_MS = \d+;/)[0];
-  const timers = [], reads = [];
+  const schedule = HTML.match(/function schedulePoll\(ms\)\{[\s\S]*?\n\}/)![0];
+  const wait = HTML.match(/const RUN_WAIT_MS = \d+;/)![0];
+  const timers: { fn: () => void; ms: number }[] = [], reads: string[] = [];
   let moving = true;
   const context = vm.createContext({
     document: { hidden: false, body: { classList: { contains: () => false } } },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {},
     cardsMoving: () => false, listMoving: () => moving, poll: () => reads.push("read"),
-  });
+  } satisfies PhonePageVmSandbox);
   vm.runInContext(`let pollTimer = null;\n${wait}\n${schedule}`, context);
   vm.runInContext("schedulePoll(1200)", context);
-  timers.shift().fn();
+  timers.shift()!.fn();
   assert.deepEqual(reads, [], "no reading while the list moves");
   assert.equal(timers.length, 1, "it is put off, not dropped");
   assert.equal(timers[0].ms, vm.runInContext("RUN_WAIT_MS", context));
-  timers.shift().fn();
+  timers.shift()!.fn();
   assert.deepEqual(reads, [], "still moving, still waiting");
   moving = false;
-  timers.shift().fn();
+  timers.shift()!.fn();
   assert.deepEqual(reads, ["read"], "read once the list has landed");
 });

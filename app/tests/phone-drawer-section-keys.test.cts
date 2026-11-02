@@ -7,26 +7,26 @@
 // the names between their two pages (Doing, Docked | Deferred, Done); choosing
 // a section is a tap on its name, which is setView. The keys take that path, so
 // each one is compared here with the tap on the name it lands on.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const vm: typeof import("node:vm") = require('node:vm');
 
 const ROOT = process.env.DRAWER_SECTION_KEYS_SOURCE || path.resolve(__dirname, '..');
-const source = name => readFileSync(path.join(ROOT, name), 'utf8');
+const source: (name: string) => string = name => readFileSync(path.join(ROOT, name), 'utf8');
 const logic = source('card-logic.js'), html = source('m.html');
 const VIEWS = ['todo', 'docked', 'deferred', 'done'];
-const plain = v => JSON.parse(JSON.stringify(v));
+const plain: (v: unknown) => any = v => JSON.parse(JSON.stringify(v));
 
-function between(text, start, end) {
+function between(text: string, start: string, end: string) {
   const a = text.indexOf(start), b = text.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, `source anchors: ${start}, ${end}`);
   return text.slice(a, b);
 }
 
-function node(parent = null, flags = {}) {
-  const classes = new Set(), attrs = new Map(), listeners = new Map();
+function node(parent: PhoneDrawerSectionKeysNode | null = null, flags: { cm?: boolean; field?: boolean } = {}): PhoneDrawerSectionKeysNode {
+  const classes = new Set<string>(), attrs = new Map<string, string>(), listeners = new Map<string, ((e: { target: PhoneDrawerSectionKeysNode }) => void)[]>();
   return {
     parent, style: {}, dataset: {}, inert: false, ...flags,
     classList: { contains: c => classes.has(c), add: (...cs) => cs.forEach(c => classes.add(c)),
@@ -40,7 +40,7 @@ function node(parent = null, flags = {}) {
     contains(other) { for (let at = other; at; at = at.parent) if (at === this) return true; return false; },
     // the typing check's selector, answered the way the page's fields answer it
     closest(selector) {
-      for (let at = this; at; at = at.parent) if (selector === '.cm-editor' ? at.cm : (at.field || at.cm)) return at;
+      for (let at: PhoneDrawerSectionKeysNode | null = this; at; at = at.parent) if (selector === '.cm-editor' ? at.cm : (at.field || at.cm)) return at;
       return null;
     },
   };
@@ -49,7 +49,7 @@ function node(parent = null, flags = {}) {
 // which cards each section lists, top to bottom; c1 is the card on screen
 const SECTIONS = { todo: ['c1', 'c2'], docked: ['d1', 'd2', 'd3'], deferred: ['p1'], done: ['x1', 'x2'] };
 
-function phone({ view = 'todo', drawer = true, menu = drawer ? 'tickets' : null } = {}) {
+function phone({ view = 'todo', drawer = true, menu = drawer ? 'tickets' : null }: { view?: string; drawer?: boolean; menu?: string | null } = {}) {
   const body = node(), card = node(body), cm = node(card, { cm: true });
   const targets = { body, button: node(card), title: node(card, { field: true }), cm,
     content: node(cm, { field: true }), ta: node(cm, { field: true }), other: node(body, { field: true }),
@@ -58,18 +58,18 @@ function phone({ view = 'todo', drawer = true, menu = drawer ? 'tickets' : null 
     'tik-page-back', 'tiklabels', 'tiksheet', 'tickets'].map(id => [id, node()]));
   nodes['tik-page-back'].setAttribute('aria-disabled', 'true');
   nodes.tickets.classList.add('open', 'drawer-settled');
-  const store = new Map(), timers = new Map(), calls = [], browsed = [], listeners = [];
+  const store = new Map<string, string>(), timers = new Map<number, () => void>(), calls: string[] = [], browsed: string[] = [], listeners: ((e: PhoneDrawerSectionKeysEvent) => void)[] = [];
   let serial = 0;
   const rows = Object.fromEntries(Object.entries(SECTIONS).map(([name, ids]) =>
     [name, ids.map(id => ({ dataset: { id }, scrollIntoView() {} }))]));
-  const panes = Object.fromEntries(VIEWS.map(name => [name, { querySelectorAll: s => (s === '.trow' ? rows[name] : []) }]));
+  const panes = Object.fromEntries(VIEWS.map<[string, { querySelectorAll: (s: string) => object[] }]>(name => [name, { querySelectorAll: s => (s === '.trow' ? rows[name] : []) }]));
   const state = { drawer, menu };
   const ctx = vm.createContext({
     Date, console, AbortSignal: { timeout: () => undefined },
     setTimeout(fn, ms) { timers.set(++serial, fn); return serial; }, clearTimeout: id => timers.delete(id),
     setInterval: () => 1, clearInterval() {},
     document: { getElementById: id => nodes[id], body, createElement: () => node(),
-      querySelector: s => panes[/data-view="([^"]+)"/.exec(s)?.[1]] || null },
+      querySelector: s => panes[/data-view="([^"]+)"/.exec(s)?.[1] as string] || null },
     localStorage: { getItem: k => store.get(k), setItem: (k, v) => store.set(k, v) },
     window: {}, matchMedia: () => ({ matches: false }),
     getComputedStyle: () => ({ transform: 'matrix(1, 0, 0, 1, 0, 0)' }),
@@ -78,13 +78,13 @@ function phone({ view = 'todo', drawer = true, menu = drawer ? 'tickets' : null 
     activeOwner: 'lane', selectedId: 'c1', els: { c1: { ta: targets.ta, titleEl: targets.title } }, lastState: { boxes: [] },
     drawerOpen: () => state.drawer, menuOut: () => state.menu,
     addEventListener: (type, fn) => { if (type === 'keydown') listeners.push(fn); },
-  });
+  } satisfies PhonePageVmSandbox);
   vm.runInContext(logic, ctx, { filename: 'card-logic.js' });
   Object.assign(ctx, {
     dropResponseScroll: () => calls.push('stop-scroll'), cancelAutoNext: () => calls.push('cancel-next'),
     renderTickets: () => calls.push('render'),
     browse: id => { ctx.selectedId = id; browsed.push(id); },
-  });
+  } satisfies PhonePageVmSandbox);
   // setView, the name taps and the two arrows' own handlers
   vm.runInContext(between(html, 'function setView(v){', '// press feedback,'), ctx);
   // the phone's action tables, the card list's walk and the menu's keydown listener
@@ -95,11 +95,11 @@ function phone({ view = 'todo', drawer = true, menu = drawer ? 'tickets' : null 
     '// releases, other keys'), ctx);
   ctx.setTicketViewOf('lane', view); ctx.paintViewTabs(); ctx.moveTicketSheet(view, false);
   const quote = { code: 'Quote', key: '"' }, semicolon = { code: 'Semicolon', key: ':' };
-  const f = {
+  const f: PhoneDrawerSectionKeysPhone = {
     ctx, nodes, store, timers, calls, browsed, targets, state, quote, semicolon,
     // one keydown through the listeners in the order the page registers them
     press(key, over = {}, target = body) {
-      const e = { ...key, ctrlKey: true, shiftKey: true, metaKey: false, altKey: false, repeat: false,
+      const e: PhoneDrawerSectionKeysEvent = { ...key, ctrlKey: true, shiftKey: true, metaKey: false, altKey: false, repeat: false,
         isComposing: false, defaultPrevented: false, stopped: false, target,
         preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.stopped = true; },
         ...over };
@@ -121,7 +121,7 @@ function phone({ view = 'todo', drawer = true, menu = drawer ? 'tickets' : null 
 
 // ---- the key table ------------------------------------------------------------
 const CHORD = { ctrlKey: true, shiftKey: true };
-function keyEvent(key, code, over = {}) {
+function keyEvent(key: string, code: string | undefined, over = {}) {
   return { key, code, ctrlKey: false, shiftKey: false, metaKey: false, altKey: false,
     defaultPrevented: false, isComposing: false, repeat: false, ...over };
 }
@@ -175,7 +175,7 @@ test('adjacentTicketView steps through the four sections in drawing order and st
 
 // ---- the open list ------------------------------------------------------------
 test('each key from each section lands on the section a tap on its name lands on, and the names and arrows follow', () => {
-  for (const [step, key] of [[1, 'quote'], [-1, 'semicolon']]) {
+  for (const [step, key] of [[1, 'quote'], [-1, 'semicolon']] as const) {
     for (const start of VIEWS) {
       const target = VIEWS[VIEWS.indexOf(start) + step];
       if (!target) continue;
@@ -207,7 +207,7 @@ test('three presses of one key cross the whole list, and three of the other brin
 });
 
 test('at Doing the previous key and at Done the next key do nothing, as a faded arrow does, and never wrap', () => {
-  for (const [start, key, faded] of [['todo', 'semicolon', 'tik-page-back'], ['done', 'quote', 'tik-page']]) {
+  for (const [start, key, faded] of [['todo', 'semicolon', 'tik-page-back'], ['done', 'quote', 'tik-page']] as const) {
     const f = phone({ view: start }), before = f.snapshot();
     assert.equal(f.nodes[faded].getAttribute('aria-disabled'), 'true', `${faded} is the faded arrow there`);
     const e = f.press(f[key]);
@@ -225,7 +225,7 @@ test('at Doing the previous key and at Done the next key do nothing, as a faded 
 
 test('after a key the up and down keys walk the new section, and stop at its first and last card', () => {
   const f = phone({ view: 'todo' }), down = { code: 'ArrowDown', key: 'ArrowDown' }, up = { code: 'ArrowUp', key: 'ArrowUp' };
-  const plainKey = key => f.press(key, { ctrlKey: false, shiftKey: false });
+  const plainKey: (key: PhoneDrawerSectionKeysKey) => PhoneDrawerSectionKeysEvent = key => f.press(key, { ctrlKey: false, shiftKey: false });
   f.press(f.quote);
   assert.equal(f.view(), 'docked');
   // the card on screen is in Doing, so down goes to the first docked ticket and up to the last
@@ -257,13 +257,13 @@ test('a pending visit to the names\' second page is cancelled by a key as it is 
 
 test('held with Command or Option, or with a modifier missing, repeating or composing, the keys do nothing and are left to the browser', () => {
   // the same press, plain, does step the list
-  for (const [key, to] of [['quote', 'deferred'], ['semicolon', 'todo']]) {
+  for (const [key, to] of [['quote', 'deferred'], ['semicolon', 'todo']] as const) {
     const f = phone({ view: 'docked' });
     assert.equal(f.press(f[key]).defaultPrevented, true);
     assert.equal(f.view(), to);
   }
   for (const over of [{ metaKey: true }, { altKey: true }, { metaKey: true, altKey: true }]) {
-    for (const key of ['quote', 'semicolon']) {
+    for (const key of ['quote', 'semicolon'] as const) {
       const f = phone({ view: 'docked' }), before = f.snapshot();
       const e = f.press(f[key], over);
       assert.equal(e.defaultPrevented, false, `${key} with ${Object.keys(over)} is left to the browser`);
@@ -272,14 +272,14 @@ test('held with Command or Option, or with a modifier missing, repeating or comp
   }
   const f = phone({ view: 'docked' }), before = f.snapshot();
   for (const over of [{ repeat: true }, { isComposing: true }, { shiftKey: false }, { ctrlKey: false }]) {
-    for (const key of ['quote', 'semicolon']) f.press(f[key], over);
+    for (const key of ['quote', 'semicolon'] as const) f.press(f[key], over);
   }
   assert.deepEqual(f.snapshot(), before);
 });
 
 // ---- the closed list, the settings, the home page ----------------------------
 test('with the list shut the keys do nothing and are not taken from the page', () => {
-  for (const [key, to] of [['quote', 'deferred'], ['semicolon', 'todo']]) {
+  for (const [key, to] of [['quote', 'deferred'], ['semicolon', 'todo']] as const) {
     const open = phone({ view: 'docked' });
     open.press(open[key]);
     assert.equal(open.view(), to, 'the same press with the list out steps it');
@@ -292,7 +292,7 @@ test('with the list shut the keys do nothing and are not taken from the page', (
 });
 
 test('with the settings out, or the home page up, the keys do not move the list behind', () => {
-  for (const [key, to] of [['quote', 'deferred'], ['semicolon', 'todo']]) {
+  for (const [key, to] of [['quote', 'deferred'], ['semicolon', 'todo']] as const) {
     const open = phone({ view: 'docked' });
     open.press(open[key]);
     assert.equal(open.view(), to, 'the same press with the list out steps it');
@@ -308,7 +308,7 @@ test('with the settings out, or the home page up, the keys do not move the list 
 
 // ---- typing --------------------------------------------------------------------
 test('typing: the card\'s own box, its own title and anywhere nothing is typed take the keys; another field keeps them', () => {
-  for (const key of ['quote', 'semicolon']) {
+  for (const key of ['quote', 'semicolon'] as const) {
     for (const start of ['docked', 'deferred']) {
       const target = VIEWS[VIEWS.indexOf(start) + (key === 'quote' ? 1 : -1)];
       for (const from of ['ta', 'content', 'title', 'body', 'button']) {
