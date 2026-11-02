@@ -2148,6 +2148,11 @@ def cmd_stop(args):
             print(note)
 
 
+# The board counts a lane it has never heard from as heard at time 0, so its
+# gap is about the age of the clock. Anything past 30 years is that.
+NEVER_HEARD_GAP = 30 * 365 * 86400
+
+
 def cmd_status():
     cfg = load_config()
     st = state(cfg["port"])
@@ -2160,6 +2165,7 @@ def cmd_status():
         sys.exit(f"server: DOWN (port {cfg['port']})")
     lanes = ", ".join(
         f"{ow}: " + ("attached" if st["listening"][ow]
+                     else "last heard never" if st["listenerGap"][ow] > NEVER_HEARD_GAP
                      else f"last heard {round(st['listenerGap'][ow] / 60)}m ago")
         for ow in st["listening"])
     print(f"server up, {len(st['boxes'])} boxes, {st['queued']} queued | {lanes}")
@@ -4625,6 +4631,9 @@ def refuse_unfinished_move():
 
 def main():
     args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
     cmd = args[0] if args and not args[0].startswith("-") else "run"
     if cmd in GUARDED and not any(word in ("-h", "--help") for word in args[1:]):
         refuse_unfinished_move()
