@@ -19,7 +19,7 @@ import path from "node:path";
 import { packager } from "@electron/packager";
 import { flipFuses, getCurrentFuseWire, FuseVersion, FuseV1Options } from "@electron/fuses";
 import { extractFile, listPackage } from "@electron/asar";
-import { CACHE, ELECTRON_VERSION, PROJECT, WORKTREE } from "./env.mjs";
+import { ELECTRON_VERSION, PROJECT, WORKTREE, electronDownload } from "./env.mjs";
 import { stagePty } from "./pty.mjs";
 import { boardDataIn } from "./board-data.mjs";
 import { fingerprint } from "./source.mjs";
@@ -270,7 +270,7 @@ async function buildTest() {
     // the typescript that src/ is erased from, which the app never runs
     ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules|ts)(\/|$)/, /^\/(hook\.json|README\.md)$/,
              /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/],
-    download: { cacheRoot: CACHE },
+    download: electronDownload(),
     out: path.join(OUT, "packager"),
   });
   const packaged = path.join(appDir, `${NAME}.app`);

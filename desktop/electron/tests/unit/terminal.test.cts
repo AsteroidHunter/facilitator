@@ -373,7 +373,8 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   assert.ok(!/fetch\(/.test(fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.js"), "utf8")));
   // the board's server has no terminal route, and since the board this branch last
   // took in nothing under app/ changed but the command (which goes through the app
-  // that owns the board), its runbook, their tests and the assets' note on running them: never the server. the pages
+  // that owns the board), its runbook, their tests and the assets' note on running them, and the server only
+  // in its idle stop (the Electron port plan's D5: held while the app runs; never a terminal route). the pages
   // and their scripts change only as the outputs of their TypeScript sources
   // (app/ts, named in tools/typescript/manifest.json, which the build holds equal)
   const server = fs.readFileSync(path.join(WORKTREE, "app", "server.py"), "utf8");
@@ -385,7 +386,7 @@ test("no terminal file opens a port, serves a page or names a route; the board's
     assert.equal(changed.status, 0);
     const manifest: { outputs: { output: string }[]; pages: { page: string }[] } = JSON.parse(fs.readFileSync(path.join(WORKTREE, "tools", "typescript", "manifest.json"), "utf8"));
     const built = new Set([...manifest.outputs.map(o => o.output), ...manifest.pages.map(p => p.page)]);
-    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name.startsWith("app/tests/") ||
+    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name.startsWith("app/tests/") ||
       name.startsWith("app/ts/") || built.has(name);
     const others = changed.stdout.split("\n").filter(Boolean).filter(name => !allowed(name));
     assert.deepEqual(others, [], "the board's server or pages changed on this branch");
