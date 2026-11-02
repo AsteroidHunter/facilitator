@@ -241,6 +241,11 @@ FROM_BOARD_VARIABLE = "FACILITATOR_UPDATE_FROM_BOARD"
 FROM_BOARD = os.environ.get(FROM_BOARD_VARIABLE) == "1"
 TAILSCALE_STATUS_TIMEOUT = 30
 TAILSCALE_CHANGE_TIMEOUT = 120
+# how long run waits for Tailscale's first answer before it leaves the phone
+# link as it is: a Tailscale that is on answers in well under a second, and one
+# that is switched off never answers at all, which held every run for the
+# whole TAILSCALE_STATUS_TIMEOUT. The board's own Tailscale checks wait as long
+RUN_TAILSCALE_WAIT = 3
 BRIDGE_HELP = """usage: facilitator bridge [on|off] [--dry-run]
        facilitator bridge setup
 
@@ -2485,12 +2490,12 @@ def tailscale_env():
     return {**os.environ, "TAILSCALE_BE_CLI": "1"}
 
 
-def tailscale_json(ts, args, label):
+def tailscale_json(ts, args, label, wait=TAILSCALE_STATUS_TIMEOUT):
     """One bounded, read-only Tailscale query. Its output stays private even
     on failure because status can contain real machine and tailnet names."""
     try:
         r = subprocess.run([ts, *args], capture_output=True, text=True,
-                           encoding="utf-8", env=tailscale_env(), timeout=TAILSCALE_STATUS_TIMEOUT)
+                           encoding="utf-8", env=tailscale_env(), timeout=wait)
     except subprocess.TimeoutExpired:
         sys.exit(f"tailscale: {label} did not answer; no changes made")
     except (OSError, UnicodeError):
@@ -2506,8 +2511,8 @@ def tailscale_json(ts, args, label):
     return answer
 
 
-def tailscale_status(ts):
-    return tailscale_json(ts, ["status", "--json"], "status")
+def tailscale_status(ts, wait=TAILSCALE_STATUS_TIMEOUT):
+    return tailscale_json(ts, ["status", "--json"], "status", wait)
 
 
 def tailscale_serve_status(ts):
@@ -2893,14 +2898,15 @@ def cmd_bridge_setup():
         sys.exit(code)
 
 
-def switch_bridge(requested, dry, port, quiet=False):
+def switch_bridge(requested, dry, port, quiet=False, wait=TAILSCALE_STATUS_TIMEOUT):
     """The work of `facilitator bridge` for the board's pair at port. Quiet,
     which run and stop use, prints neither the code and its instructions nor
-    "Bridge is off."; every check, change and exit is the same."""
+    "Bridge is off."; every check, change and exit is the same. wait is how
+    long the first look at Tailscale may take."""
     ts = find_tailscale()
     if ts is None:
         sys.exit("tailscale: not found on PATH or at " + TAILSCALE_APP)
-    status = tailscale_status(ts)
+    status = tailscale_status(ts, wait)
     name = tailnet_name(status)
     raw, analysis = analyze_bridge(ts, name, port)
     # the rule this command made for the pair the board moved off, when run
@@ -3008,7 +3014,8 @@ def follow_bridge(requested, port):
     if requested == "off" and find_tailscale() is None:
         return None
     try:
-        switch_bridge(requested, False, port, quiet=True)
+        switch_bridge(requested, False, port, quiet=True,
+                      wait=RUN_TAILSCALE_WAIT if requested == "on" else TAILSCALE_STATUS_TIMEOUT)
     except SystemExit as stop:
         reason = str(stop.code)
     except Exception as error:
