@@ -9,22 +9,22 @@
 // command on both pages, was also read by the editor as one of its own
 // selection commands wherever it takes itself for a mac, which is an iPhone or
 // an iPad with a keyboard as much as a desktop: the reader asked for an older
-// reply and had his words picked out instead. The other shapes one item can be
+// reply and had the reader's words picked out instead. The other shapes one item can be
 // written in, continued over source lines and quoted, are pinned beside them.
 //
 // Everything here types or presses the way a reader does and then measures what
 // was actually drawn, so the checks read the row and never the file. The board
 // is invented and lives in a temp directory. Nothing here touches the real
 // board, the owner's browser or port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -55,14 +55,14 @@ const LEVELS = [
   "10. the widest marker in that same list, and the column comes off it",
 ].join("\n");
 
-let browser = null;
-let child = null;
+let browser: import("puppeteer-core").Browser | null = null;
+let child: CardComposeChild | null = null;
 let fixtureDir = "";
 let origin = "";
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as CardComposeProbeServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -75,7 +75,7 @@ async function freePort() {
 // and its exit is waited for, so nothing is ever looked up by name
 async function stopFixture() {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  const ended = new Promise(resolve => child.once("exit", resolve));
+  const ended = new Promise(resolve => child!.once("exit", resolve));
   child.kill("SIGTERM");
   const quit = await Promise.race([
     ended.then(() => true),
@@ -84,12 +84,12 @@ async function stopFixture() {
   if (!quit) { child.kill("SIGKILL"); await ended; }
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function card(title, ...replies) {
+async function card(title: string, ...replies: string[]) {
   const made = await api("/create?owner=facilitator", title);
   assert.equal(made.status, 200);
   for (const reply of replies) await api(`/reply?box=${made.body.id}`, reply);
@@ -129,7 +129,7 @@ function wearMac() {
 
 // what the page says it is standing on, so a setup that quietly failed shows up
 // as a failed setup and not as a passing check
-function machine(page) {
+function machine(page: import("puppeteer-core").Page) {
   return page.evaluate(() => ({
     vendor: navigator.vendor,
     platform: navigator.platform,
@@ -137,9 +137,9 @@ function machine(page) {
   }));
 }
 
-async function open(route, viewport, opts = {}) {
-  const page = await browser.newPage();
-  const problems = [];
+async function open(route: string, viewport: import("puppeteer-core").Viewport, opts: { machine?: "ios" | "mac"; setting?: string } = {}) {
+  const page: BrowserFixturePage = await browser!.newPage();
+  const problems: string[] = [];
   await page.setViewport(viewport);
   if (opts.machine === "ios") await page.evaluateOnNewDocument(wearIphone);
   if (opts.machine === "mac") await page.evaluateOnNewDocument(wearMac);
@@ -167,13 +167,13 @@ async function open(route, viewport, opts = {}) {
   return { page, problems };
 }
 
-async function pickDesktopCard(page, id) {
+async function pickDesktopCard(page: import("puppeteer-core").Page, id: string) {
   await page.waitForFunction(cardId => !!els[cardId], { timeout: 10000 }, id);
   await page.evaluate(cardId => select(cardId), id);
   await page.waitForSelector(`#box-${id}.sel`, { timeout: 8000 });
 }
 
-async function editorOn(page) {
+async function editorOn(page: import("puppeteer-core").Page) {
   await page.waitForSelector("article.box.sel .cffield", { timeout: 30000 });
 }
 
@@ -182,14 +182,14 @@ async function editorOn(page) {
 // event made up in the page or a call to the command behind the key. a letter
 // is pressed by its physical key, since the driver's entry for a bare letter
 // carries no shifted form and would deliver the lower case one under shift
-async function chord(page, key, ...modifiers) {
+async function chord(page: import("puppeteer-core").Page, key: import("puppeteer-core").KeyInput, ...modifiers: import("puppeteer-core").KeyInput[]) {
   for (const modifier of modifiers) await page.keyboard.down(modifier);
-  await page.keyboard.press(/^[a-z]$/i.test(key) ? "Key" + key.toUpperCase() : key);
+  await page.keyboard.press(/^[a-z]$/i.test(key) ? ("Key" + key.toUpperCase()) as import("puppeteer-core").KeyInput : key);
   for (const modifier of [...modifiers].reverse()) await page.keyboard.up(modifier);
   await settle(120);
 }
 
-async function shot(page, name) {
+async function shot(page: import("puppeteer-core").Page, name: string) {
   await mkdir(SHOTS, { recursive: true });
   const clip = await page.evaluate(() => {
     const row = document.querySelector("article.box.sel .compose");
@@ -208,16 +208,16 @@ async function shot(page, name) {
 // found by their own text rather than by any span the drawing puts around the
 // marker, so the same reading is taken on a build that has no such span and on
 // a quoted line whose angles are hidden by a replacement.
-function itemEdges(page, head) {
+function itemEdges(page: import("puppeteer-core").Page, head: string): Promise<ComposeColumnItemEdges | null> {
   return page.evaluate(marker => {
     const firstWords = marker.replace(/^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|\d+[.)])[ \t]+)?/, "");
     const line = [...document.querySelectorAll("article.box.sel .cm-line")]
       .find(node => node.textContent.includes(firstWords));
     if (!line) return null;
     const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-    const words = [];
+    const words: Text[] = [];
     let node;
-    while ((node = walk.nextNode())) words.push(node);
+    while ((node = walk.nextNode() as Text | null)) words.push(node);
     let offset = line.textContent.indexOf(firstWords);
     let first = 0;
     while (first < words.length && offset >= words[first].data.length) {
@@ -228,7 +228,7 @@ function itemEdges(page, head) {
     const range = document.createRange();
     range.setStart(words[first], offset);
     range.setEnd(words[words.length - 1], words[words.length - 1].data.length);
-    const rows = new Map();   // one row of the wrap -> the leftmost x on it
+    const rows = new Map<number, number>();   // one row of the wrap -> the leftmost x on it
     for (const rect of range.getClientRects()) {
       if (rect.width < 0.01) continue;
       const row = Math.round(rect.top);
@@ -252,7 +252,7 @@ function itemEdges(page, head) {
 
 // the room the raw angles of a quoted line are taking right now, which is none
 // at all while they are hidden
-function rawPrefixWidth(page, head) {
+function rawPrefixWidth(page: import("puppeteer-core").Page, head: string) {
   return page.evaluate(marker => {
     const firstWords = marker.replace(/^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|\d+[.)])[ \t]+)?/, "");
     const line = [...document.querySelectorAll("article.box.sel .cm-line")]
@@ -260,7 +260,7 @@ function rawPrefixWidth(page, head) {
     if (!line) return null;
     const angles = /^[ \t]*(?:>[ \t]?)+/.exec(line.textContent);
     if (!angles) return 0;
-    const node = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+    const node = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode() as Text | null;
     if (!node) return null;
     const range = document.createRange();
     range.setStart(node, 0);
@@ -269,17 +269,17 @@ function rawPrefixWidth(page, head) {
   }, head);
 }
 
-function spread(edges) {
+function spread(edges: number[]) {
   return Math.max(...edges) - Math.min(...edges);
 }
 
 // the x this line's own words are supposed to begin on
-function columnOf(item) {
+function columnOf(item: ComposeColumnItemEdges) {
   return item.lineLeft + item.border + item.padding;
 }
 
 // every visual line of one source line begins on that line's own column
-function assertOnColumn(item, where) {
+function assertOnColumn(item: ComposeColumnItemEdges | null, where: string): asserts item is ComposeColumnItemEdges {
   assert.ok(item, `${where}: the line was not drawn at all`);
   const column = columnOf(item);
   for (const edge of item.edges)
@@ -290,7 +290,7 @@ function assertOnColumn(item, where) {
 
 // one item, asked the one question: does every line of it start on one edge,
 // and is that edge the column the line itself hangs on
-function assertOneEdge(item, where) {
+function assertOneEdge(item: ComposeColumnItemEdges | null, where: string): asserts item is ComposeColumnItemEdges {
   assert.ok(item, `${where}: the item was not drawn at all`);
   assert.ok(item.edges.length >= 2,
     `${where}: the item did not wrap, so there is no second line to line up: ` +
@@ -303,16 +303,16 @@ function assertOneEdge(item, where) {
 
 // the row's own face, measured off a copy of it outside the editor. nothing is
 // ever put inside the content the editor is watching
-function faceOf(page) {
+function faceOf(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
-    const content = document.querySelector("article.box.sel .cm-content");
+    const content = document.querySelector("article.box.sel .cm-content")!;
     const style = getComputedStyle(content);
     const probe = document.createElement("span");
     probe.style.cssText = "position:absolute; visibility:hidden; white-space:pre; left:-9999px";
-    for (const name of ["fontFamily", "fontSize", "fontWeight", "letterSpacing"])
+    for (const name of ["fontFamily", "fontSize", "fontWeight", "letterSpacing"] as const)
       probe.style[name] = style[name];
     document.body.appendChild(probe);
-    const width = text => { probe.textContent = text; return probe.getBoundingClientRect().width; };
+    const width: (text: string) => number = text => { probe.textContent = text; return probe.getBoundingClientRect().width; };
     const out = { zero: width("0"), dash: width("- "), family: style.fontFamily };
     probe.remove();
     return out;
@@ -321,9 +321,9 @@ function faceOf(page) {
 
 // what the row holds and what it has picked out, read through the one public
 // face a composer has always had
-function rowState(page, selector = ROW) {
+function rowState(page: import("puppeteer-core").Page, selector = ROW) {
   return page.evaluate(sel => {
-    const row = document.querySelector(sel);
+    const row = document.querySelector<HTMLTextAreaElement>(sel)!;
     return {
       payload: row.value,
       from: row.selectionStart, to: row.selectionEnd, way: row.selectionDirection,
@@ -338,18 +338,18 @@ function rowState(page, selector = ROW) {
 // walking keys keep on both pages. the phone draws its list only while the drawer
 // is on show, and opening it would take the caret out of the row, so the order
 // is read from the pool the list is drawn from
-function listOrder(page) {
+function listOrder(page: import("puppeteer-core").Page) {
   return page.evaluate(() => viewPool(lastState).map(b => b.id));
 }
 
-function shownCard(page) {
+function shownCard(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const box = document.querySelector("article.box.sel");
     return box ? box.id.replace(/^box-/, "") : null;
   });
 }
 
-function historyMark(page) {
+function historyMark(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const box = document.querySelector("article.box.sel");
     const pos = box && box.querySelector(".histpos");
@@ -450,7 +450,7 @@ test("a wrapped bullet keeps one left edge at phone width, and the markdown is u
     // the marker's own room is exactly that column
     assert.ok(Math.abs(item.padding - 2 * face.zero) <= 1,
       `the item's column moved off the two noughts it has always been: ${item.padding}`);
-    assert.ok(Math.abs(item.markerWidth - item.padding) <= EDGE,
+    assert.ok(Math.abs(item.markerWidth! - item.padding) <= EDGE,
       `the marker was given ${item.markerWidth}px of room on a ${item.padding}px column`);
     assert.ok(Math.abs(item.indent + item.padding) <= EDGE,
       "the line's first line is not pulled back by the column it is padded with");
@@ -475,7 +475,7 @@ test("two marker widths and a level inside another all keep one edge each", asyn
     // laid in through the row's own face, because a return key on this card is
     // the send and this check is not about the send
     await page.evaluate(text => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.value = text;
       // the row is told the way any other writer tells it, so it takes the
       // height its words need and the picture shows the whole list
@@ -590,12 +590,12 @@ for (const shape of SHAPES) {
       await page.waitForSelector(`#box-${id}.sel`, { timeout: 10000 });
       await editorOn(page);
       await page.evaluate(value => {
-        const row = document.querySelector("article.box.sel textarea");
+        const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
         row.value = value;
         row.dispatchEvent(new Event("input", { bubbles: true }));
       }, shape.text);
       await settle(300);
-      const readings = [];
+      const readings: (ComposeColumnItemEdges | null)[] = [];
       for (const head of shape.heads) readings.push(await itemEdges(page, head));
       // written down before anything is asked of it, so a build that fails here
       // is still inspectable in the numbers and in the picture
@@ -603,7 +603,7 @@ for (const shape of SHAPES) {
       await shot(page, "phone-" + shape.file);
       assert.ok(readings.every(Boolean), "a source line of the item was not found in the row");
       for (const reading of readings) assertOnColumn(reading, shape.file);
-      const edges = readings.flatMap(reading => reading.edges);
+      const edges = readings.flatMap(reading => reading!.edges);
       assert.ok(edges.length >= 2, "the item never wrapped, so nothing was asked of it");
       assert.ok(spread(edges) <= EDGE,
         `${shape.file}: the item's lines start on different edges: ` + JSON.stringify(edges));
@@ -618,9 +618,9 @@ for (const shape of SHAPES) {
 // the bar is the whole of a quote here, so the angles stay out of the drawing
 // on the line the caret is on as much as on any other, and no line's words step
 // sideways when the caret arrives: every line stays on the column
-function assertQuoteStates(hotLine, coldLine, angles, where) {
+function assertQuoteStates(hotLine: ComposeColumnItemEdges | null, coldLine: ComposeColumnItemEdges | null, angles: number | null, where: string) {
   assert.ok(hotLine && coldLine, `${where}: a line of the item was not drawn`);
-  for (const [line, side] of [[hotLine, "under"], [coldLine, "away from"]]) {
+  for (const [line, side] of [[hotLine, "under"], [coldLine, "away from"]] satisfies [ComposeColumnItemEdges, string][]) {
     assert.ok(!line.source.startsWith(">"),
       `${where}: the raw angles were drawn on the line the caret is ${side}: ` + line.source);
     assertOnColumn(line, `${where}: the line the caret is ${side}`);
@@ -636,8 +636,8 @@ test("a quoted list keeps its angles out of the drawing under the caret and stay
   const { page, problems } = await open(`/m?box=${id}`, PHONE);
   const text = "> - An ordinary quoted list item that wraps across several lines at this width.\n" +
     ">   Continued words on another source line that also wrap at this phone width.";
-  const caretTo = at => page.evaluate(offset => {
-    document.querySelector("article.box.sel textarea").setSelectionRange(offset, offset);
+  const caretTo: (at: number) => Promise<void> = at => page.evaluate(offset => {
+    document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(offset, offset);
   }, at);
   const readBoth = async () => ({
     first: await itemEdges(page, "> - An ordinary"),
@@ -649,7 +649,7 @@ test("a quoted list keeps its angles out of the drawing under the caret and stay
     await page.waitForSelector(`#box-${id}.sel`, { timeout: 10000 });
     await editorOn(page);
     await page.evaluate(value => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.value = value;
       row.dispatchEvent(new Event("input", { bubbles: true }));
     }, text);
@@ -693,7 +693,7 @@ test("on an iPhone keyboard control shift up and down step the replies and leave
   await card("The card next door", "A reply on the card next door.");
   const id = await card("Older replies on a phone keyboard", "First reply.", "Second reply, the live one.");
   const { page, problems } = await open(`/m?box=${id}`, PHONE, { machine: "ios" });
-  const sends = [];
+  const sends: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/send") sends.push(request.url());
   });
@@ -707,18 +707,18 @@ test("on an iPhone keyboard control shift up and down step the replies and leave
     await page.focus(ROW);
     await page.keyboard.type(draft);
     await page.evaluate(() => {
-      document.querySelector("article.box.sel textarea").setSelectionRange(6, 6);
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(6, 6);
     });
     await settle(150);
 
     // the older reply, and the words and the caret exactly as they were
     await chord(page, "ArrowUp", "Control", "Shift");
     await page.waitForFunction(
-      () => document.querySelector("article.box.sel .histpos").textContent === "1 of 2",
+      () => document.querySelector("article.box.sel .histpos")!.textContent === "1 of 2",
       { timeout: 3000 });
     const older = await page.evaluate(() => ({
-      reply: document.querySelector("article.box.sel .reply").textContent,
-      past: document.querySelector("article.box.sel").classList.contains("histview"),
+      reply: document.querySelector("article.box.sel .reply")!.textContent,
+      past: document.querySelector("article.box.sel")!.classList.contains("histview"),
     }));
     assert.equal(older.reply, "First reply.", "the chord did not show the older reply");
     assert.equal(older.past, true, "the older reply is not shown as one");
@@ -731,7 +731,7 @@ test("on an iPhone keyboard control shift up and down step the replies and leave
     // and back toward live, on the same terms
     await chord(page, "ArrowDown", "Control", "Shift");
     await page.waitForFunction(
-      () => document.querySelector("article.box.sel .reply").textContent === "Second reply, the live one.",
+      () => document.querySelector("article.box.sel .reply")!.textContent === "Second reply, the live one.",
       { timeout: 3000 });
     assert.deepEqual(await historyMark(page), { at: "", past: false },
       "the step back toward live left the card in the past");
@@ -750,7 +750,7 @@ test("on an iPhone keyboard control shift up and down step the replies and leave
     assert.deepEqual(await historyMark(page), { at: "", past: false },
       "command and shift with an arrow stepped the card's replies");
     await page.evaluate(() => {
-      document.querySelector("article.box.sel textarea").setSelectionRange(6, 6);
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(6, 6);
     });
 
     // the sideways pair still walks the cards, and the row it walked out of is
@@ -779,7 +779,7 @@ test("the keys the editor keeps still work on the same phone keyboard", async ()
   await clearLane();
   const id = await card("The editor's own keys", "A reply to answer.");
   const { page, problems } = await open(`/m?box=${id}`, PHONE, { machine: "ios" });
-  const sends = [];
+  const sends: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/send") sends.push(request.url());
   });
@@ -847,13 +847,13 @@ test("the same chords on a desktop mac step the replies and walk the cards witho
     await page.focus(ROW);
     await page.keyboard.type(draft);
     await page.evaluate(() => {
-      document.querySelector("article.box.sel textarea").setSelectionRange(6, 6);
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(6, 6);
     });
     await settle(150);
 
     await chord(page, "ArrowUp", "Control", "Shift");
     await page.waitForFunction(
-      () => document.querySelector("article.box.sel .histpos").textContent === "1 of 2",
+      () => document.querySelector("article.box.sel .histpos")!.textContent === "1 of 2",
       { timeout: 3000 });
     const stepped = await rowState(page);
     assert.deepEqual({ payload: stepped.payload, from: stepped.from, to: stepped.to },
@@ -870,7 +870,7 @@ test("the same chords on a desktop mac step the replies and walk the cards witho
       { from: 0, to: 6, way: "backward" },
       "command and shift with an arrow stopped picking out words on the desktop");
     await page.evaluate(() => {
-      document.querySelector("article.box.sel textarea").setSelectionRange(6, 6);
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(6, 6);
     });
 
     const order = await listOrder(page);
@@ -903,11 +903,11 @@ test("with the setting off the plain row answers the same chords the same way", 
     await page.focus(ROW);
     await page.keyboard.type(draft);
     await page.evaluate(() => {
-      document.querySelector("article.box.sel textarea").setSelectionRange(6, 6);
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(6, 6);
     });
     await chord(page, "ArrowUp", "Control", "Shift");
     await page.waitForFunction(
-      () => document.querySelector("article.box.sel .histpos").textContent === "1 of 2",
+      () => document.querySelector("article.box.sel .histpos")!.textContent === "1 of 2",
       { timeout: 3000 });
     const stepped = await rowState(page);
     assert.deepEqual({ payload: stepped.payload, from: stepped.from, to: stepped.to },

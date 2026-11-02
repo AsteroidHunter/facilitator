@@ -7,16 +7,16 @@
 // clock, and showing or hiding it moves nothing else on the card. It is sized by
 // its own named size, 11px, and the sun, the moon and the cross by the top row's
 // mark size, 10px; both names are written once, in the shared sheet.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { REST } = require("./phone-rest-geometry.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { REST }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -25,17 +25,17 @@ const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const FRAMES = ["|", "/", "-", "\\"];
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: CardComposeChild;
+let fixtureDir: string;
+let origin: string;
 
-async function api(route, body = "") {
+async function api(route: string, body = "") {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title, owner = "facilitator") {
+async function create(title: string, owner = "facilitator") {
   const result = await api("/create?owner=" + encodeURIComponent(owner), title);
   assert.equal(result.status, 200);
   return result.body.id;
@@ -58,7 +58,7 @@ async function settle(ms = 250) {
 }
 
 // a card with two answered rounds, so it has history and its arrows are drawn
-async function answeredCard(title) {
+async function answeredCard(title: string) {
   const id = await create(title);
   for (let round = 1; round <= 2; round++) {
     assert.equal((await api(`/send?box=${id}`, `Owner message ${round}.`)).status, 200);
@@ -68,19 +68,19 @@ async function answeredCard(title) {
 }
 
 // the agent picks the waiting message up and confirms it: the card turns green
-async function claimWaiting(id) {
+async function claimWaiting(id: string) {
   const claim = await (await fetch(origin + "/wait?owner=facilitator&timeout=5")).json();
   assert.equal(claim.box, id, "the claim was for another card");
   const ack = await api(`/ack?owner=facilitator&token=${encodeURIComponent(claim.ack)}`);
   assert.equal(ack.status, 200);
 }
 
-async function turnGreen(id) {
+async function turnGreen(id: string) {
   assert.equal((await api(`/send?box=${id}`, "Please do more.")).status, 200);
   await claimWaiting(id);
 }
 
-async function reply(id) {
+async function reply(id: string) {
   assert.equal((await api(`/reply?box=${id}`, "Here is the answer.")).status, 200);
 }
 
@@ -94,7 +94,7 @@ function installSampler() {
         t: performance.now(),
         opacity: Number(getComputedStyle(seat).opacity),
         on: seat.classList.contains("on"),
-        sunMark: Number(getComputedStyle(sun.querySelector("svg")).opacity),
+        sunMark: Number(getComputedStyle(sun.querySelector("svg")!).opacity),
         sunButton: Number(getComputedStyle(sun).opacity),
       });
     }
@@ -107,17 +107,17 @@ function installSampler() {
 // sun's square, so its box is read against the sun's mark, the other marks and
 // the squares' own size, each named size read through a probe
 function readBar() {
-  const box = document.querySelector("article.box.sel");
+  const box = document.querySelector("article.box.sel")!;
   const stage = document.getElementById("stage");
   const scale = stage ? stage.getBoundingClientRect().width / stage.offsetWidth : 1;
-  const bar = box.querySelector(".topbar");
-  const seat = box.querySelector(".cardspin");
-  const sun = box.querySelector(".sunbtn");
-  const dock = box.querySelector(".dockbtn");
-  const moon = box.querySelector(".arcbtn");
-  const cross = box.querySelector(".xbtn");
-  const mark = sun.querySelector("svg");
-  const named = {};
+  const bar = box.querySelector(".topbar")!;
+  const seat = box.querySelector(".cardspin")!;
+  const sun = box.querySelector(".sunbtn")!;
+  const dock = box.querySelector(".dockbtn")!;
+  const moon = box.querySelector(".arcbtn")!;
+  const cross = box.querySelector(".xbtn")!;
+  const mark = sun.querySelector("svg")!;
+  const named: Record<string, number> = {};
   for (const [key, name] of [["square", "--bar-sq"], ["mark", "--bar-mark"], ["spinner", "--cardspin-s"]]) {
     const probe = document.createElement("div");
     probe.style.cssText = `position:absolute; visibility:hidden; width:var(${name})`;
@@ -125,9 +125,9 @@ function readBar() {
     named[key] = parseFloat(getComputedStyle(probe).width);
     probe.remove();
   }
-  const centre = r => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+  const centre: (r: DOMRect) => number[] = r => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
   const seatRect = seat.getBoundingClientRect(), markRect = mark.getBoundingClientRect(), sunRect = sun.getBoundingClientRect();
-  const moonRect = moon.querySelector("svg").getBoundingClientRect();
+  const moonRect = moon.querySelector("svg")!.getBoundingClientRect();
   const before = getComputedStyle(seat, "::before");
   const line = getComputedStyle(cross, "::before");
   const squares = [...box.querySelectorAll(".histbtn"), sun, dock, moon, cross]
@@ -142,8 +142,8 @@ function readBar() {
     spinnerFont: parseFloat(before.fontSize),
     markWidth: markRect.width / scale,
     markHeight: markRect.height / scale,
-    dockWidth: dock.querySelector("svg").getBoundingClientRect().width / scale,
-    dockHeight: dock.querySelector("svg").getBoundingClientRect().height / scale,
+    dockWidth: dock.querySelector("svg")!.getBoundingClientRect().width / scale,
+    dockHeight: dock.querySelector("svg")!.getBoundingClientRect().height / scale,
     moonWidth: moonRect.width / scale,
     moonHeight: moonRect.height / scale,
     crossLength: parseFloat(line.width),
@@ -152,32 +152,32 @@ function readBar() {
     inSun: seatRect.left >= sunRect.left - 0.01 && seatRect.right <= sunRect.right + 0.01 &&
       seatRect.top >= sunRect.top - 0.01 && seatRect.bottom <= sunRect.bottom + 0.01,
     color: getComputedStyle(seat).color,
-    titleColor: getComputedStyle(box.querySelector(".title")).color,
+    titleColor: getComputedStyle(box.querySelector(".title")!).color,
   };
 }
 
 // every rect in the bar and the title, in screen px
 function readPositions() {
-  const box = document.querySelector("article.box.sel");
-  const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+  const box = document.querySelector("article.box.sel")!;
+  const rect: (el: Element) => number[] = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
   const buttons = [...box.querySelectorAll(".histbtn")];
   return {
-    topbar: rect(box.querySelector(".topbar")),
-    histctl: rect(box.querySelector(".histctl")),
+    topbar: rect(box.querySelector(".topbar")!),
+    histctl: rect(box.querySelector(".histctl")!),
     olderBtn: rect(buttons[0]),
     newerBtn: rect(buttons[1]),
-    sun: rect(box.querySelector(".sunbtn")),
-    sunMark: rect(box.querySelector(".sunbtn svg")),
-    arc: rect(box.querySelector(".arcbtn")),
-    x: rect(box.querySelector(".xbtn")),
-    title: rect(box.querySelector(".title")),
+    sun: rect(box.querySelector(".sunbtn")!),
+    sunMark: rect(box.querySelector(".sunbtn svg")!),
+    arc: rect(box.querySelector(".arcbtn")!),
+    x: rect(box.querySelector(".xbtn")!),
+    title: rect(box.querySelector(".title")!),
   };
 }
 
 // every element of the card and of the ticket list except the spinner itself
 function readEverything() {
-  const roots = ["article.box.sel", "#tiklist"].map(sel => document.querySelector(sel)).filter(Boolean);
-  const out = [];
+  const roots = ["article.box.sel", "#tiklist"].map(sel => document.querySelector(sel)).filter(Boolean) as Element[];
+  const out: (string | number)[][] = [];
   for (const root of roots) {
     for (const el of [root, ...root.querySelectorAll("*")]) {
       if (el.closest(".cardspin")) continue;
@@ -188,17 +188,17 @@ function readEverything() {
   return out;
 }
 
-function moved(before, after, keys = Object.keys(before)) {
-  const out = [];
+function moved(before: Record<string, number[]>, after: Record<string, number[]>, keys = Object.keys(before)) {
+  const out: string[] = [];
   for (const key of keys) {
     before[key].forEach((value, i) => { if (Math.abs(value - after[key][i]) > 0.01) out.push(`${key}[${i}] ${value} -> ${after[key][i]}`); });
   }
   return out;
 }
 
-function movedEverything(before, after) {
+function movedEverything(before: any[][], after: any[][]) {
   if (before.length !== after.length) return [`element count ${before.length} -> ${after.length}`];
-  const out = [];
+  const out: string[] = [];
   before.forEach((row, i) => {
     for (let k = 1; k <= 4; k++) if (Math.abs(row[k] - after[i][k]) > 0.01) { out.push(`${row[0]} edge ${k}: ${row[k]} -> ${after[i][k]}`); break; }
   });
@@ -206,7 +206,7 @@ function movedEverything(before, after) {
 }
 
 // what the card's spinner and its ticket say, and what the shared rule says
-function readSeat(id) {
+function readSeat(id: string) {
   const el = els[id];
   const box = lastState.boxes.find(b => b.id === id);
   const row = [...document.querySelectorAll("#tiklist .trow")].find(r => r.dataset && r.dataset.id === id);
@@ -222,7 +222,7 @@ function readSeat(id) {
   };
 }
 
-function freeze(frame) {
+function freeze(frame: string) {
   clearInterval(spinTimer);
   spinTimer = -1;
   for (const seat of document.querySelectorAll(".cardspin.on")) seat.dataset.f = frame;
@@ -239,7 +239,7 @@ function countIntervals() {
   const live = new Set();
   window.__tickers = live;
   const set = window.setInterval.bind(window), clear = window.clearInterval.bind(window);
-  window.setInterval = (fn, ms, ...rest) => {
+  (window as any).setInterval = (fn: TimerHandler, ms: number, ...rest: any[]) => {
     const timer = set(fn, ms, ...rest);
     if (ms === 180) live.add(timer);
     return timer;
@@ -247,9 +247,9 @@ function countIntervals() {
   window.clearInterval = timer => { live.delete(timer); return clear(timer); };
 }
 
-async function openCard(kind, id, init) {
-  const page = await browser.newPage();
-  const problems = [];
+async function openCard(kind: string, id: string, init?: () => void) {
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;   // the sandbox has no web fonts
@@ -271,7 +271,7 @@ async function openCard(kind, id, init) {
   return { page, problems };
 }
 
-function seatIs(page, id, on) {
+function seatIs(page: import("puppeteer-core").Page, id: string, on: boolean) {
   return page.waitForFunction((cardId, want) => {
     const el = els[cardId];
     return el ? el.cardSpin.classList.contains("on") === want : !want;
@@ -351,8 +351,8 @@ for (const kind of ["desktop", "phone"]) {
     await settle(400);
     // the phone lays out at rest scale, so its marks stand REST of the design size
     const rest = kind === "phone" ? REST : 1, MARK = 10 * rest, SPIN = 11 * rest;
-    const near = (a, b) => Math.abs(a - b) <= 0.02;
-    const measure = async what => {
+    const near = (a: number, b: number) => Math.abs(a - b) <= 0.02;
+    const measure: (what: string) => Promise<void> = async what => {
       const bar = await page.evaluate(readBar);
       assert.equal(bar.hasRun, false, `${what}: the spinner stands in a run after the arrows`);
       assert.deepEqual(bar.order, ["histctl", "sunbtn", "dockbtn", "cardspin", "arcbtn", "xbtn"], `${what}: the bar's order`);
@@ -393,7 +393,7 @@ for (const kind of ["desktop", "phone"]) {
     const id = await answeredCard(`Spinner showing on the ${kind}`);
     const { page, problems } = await openCard(kind, id);
     const seat = () => page.evaluate(readSeat, id);
-    const agrees = (s, what) => {
+    const agrees = (s: ReturnType<typeof readSeat>, what: string) => {
       assert.equal(s.on, s.green, `${what}: the card ${s.on ? "shows" : "hides"} it while its ticket is ${s.green ? "green" : "not green"}`);
       assert.equal(s.rule, s.green, `${what}: the rule disagrees with the ticket's`);
       if (s.rowFound) assert.equal(s.on, s.rowWorking, `${what}: the card and its row differ`);
@@ -500,12 +500,12 @@ for (const kind of ["desktop", "phone"]) {
     const { page, problems } = await openCard(kind, id);
 
     const duration = await page.evaluate(() => {
-      const box = document.querySelector("article.box.sel");
-      const first = el => getComputedStyle(el).transitionDuration.split(",")[0].trim();
-      return { seat: first(box.querySelector(".cardspin")), arrows: first(box.querySelector(".histctl")),
-        property: getComputedStyle(box.querySelector(".cardspin")).transitionProperty,
-        easing: getComputedStyle(box.querySelector(".cardspin")).transitionTimingFunction,
-        arrowsEasing: getComputedStyle(box.querySelector(".histctl")).transitionTimingFunction.split("), ")[0] + ")" };
+      const box = document.querySelector("article.box.sel")!;
+      const first: (el: Element) => string = el => getComputedStyle(el).transitionDuration.split(",")[0].trim();
+      return { seat: first(box.querySelector(".cardspin")!), arrows: first(box.querySelector(".histctl")!),
+        property: getComputedStyle(box.querySelector(".cardspin")!).transitionProperty,
+        easing: getComputedStyle(box.querySelector(".cardspin")!).transitionTimingFunction,
+        arrowsEasing: getComputedStyle(box.querySelector(".histctl")!).transitionTimingFunction.split("), ")[0] + ")" };
     });
     assert.equal(duration.seat, "0.26s");
     assert.equal(duration.property, "opacity");
@@ -520,7 +520,7 @@ for (const kind of ["desktop", "phone"]) {
     await settle(900);
     const mid = await page.evaluate(() => window.__seatSamples.length);
     const sunGreen = await page.evaluate(() => {
-      const sun = document.querySelector("article.box.sel .sunbtn");
+      const sun = document.querySelector<HTMLElement>("article.box.sel .sunbtn")!;
       const probe = document.createElement("div");
       probe.style.opacity = "var(--chipoff)";
       document.body.appendChild(probe);
@@ -531,7 +531,7 @@ for (const kind of ["desktop", "phone"]) {
     await reply(id);
     await seatIs(page, id, false);
     await settle(900);
-    const samples = await page.evaluate(start => window.__seatSamples.slice(start), from);
+    const samples: CardSpinnerSample[] = await page.evaluate(start => window.__seatSamples.slice(start), from);
     const split = mid - from;
 
     const rise = samples.slice(0, split), fall = samples.slice(split);
@@ -581,12 +581,12 @@ for (const kind of ["desktop", "phone"]) {
     await turnGreen(id);
     const { page, problems } = await openCard(kind, id);
     await seatIs(page, id, true);
-    const reads = await page.evaluate(() => new Promise(resolve => {
-      const out = [];
-      const seat = document.querySelector("article.box.sel .cardspin");
+    const reads = await page.evaluate(() => new Promise<[string, string | null][]>(resolve => {
+      const out: [string, string | null][] = [];
+      const seat = document.querySelector("article.box.sel .cardspin")!;
       const timer = setInterval(() => {
         const age = document.querySelector("#tiklist .trow.working .tage");
-        out.push([seat.dataset.f, age ? age.textContent : null]);
+        out.push([seat.dataset.f!, age ? age.textContent : null]);
         if (out.length >= 40) { clearInterval(timer); resolve(out); }
       }, 50);
     }));
@@ -603,16 +603,16 @@ for (const kind of ["desktop", "phone"]) {
 }
 
 // the frame each of two cards and their rows show, read together in one instant
-function samplePhases(a, b, count, gap) {
-  return new Promise(resolve => {
-    const out = [];
-    const row = id => {
+function samplePhases(a: string, b: string, count: number, gap: number) {
+  return new Promise<CardSpinnerPhase[]>(resolve => {
+    const out: CardSpinnerPhase[] = [];
+    const row: (id: string) => string | null = id => {
       const age = document.querySelector(`#tiklist .trow.working[data-id="${id}"] .tage`);
       return age ? age.textContent : null;
     };
     // the frame the card's own last-message time says it should show at the
     // clock of the timer's last tick: whole 180 ms steps, four to a turn
-    const should = id => {
+    const should: (id: string) => string = id => {
       const ts = lastState.boxes.find(x => x.id === id).ts;
       const step = Math.floor((spinNow - ts * 1000) / 180);
       return ["|", "/", "-", "\\"][((step % 4) + 4) % 4];
@@ -630,9 +630,9 @@ function samplePhases(a, b, count, gap) {
   });
 }
 
-function sampleTimers(count, gap) {
-  return new Promise(resolve => {
-    const out = [];
+function sampleTimers(count: number, gap: number) {
+  return new Promise<number[]>(resolve => {
+    const out: number[] = [];
     const timer = setInterval(() => {
       out.push(window.__tickers.size);
       if (out.length >= count) { clearInterval(timer); resolve(out); }
@@ -640,9 +640,9 @@ function sampleTimers(count, gap) {
   });
 }
 
-const working = (id, on) => api(`/working?box=${id}&v=${on ? 1 : 0}`);
+const working = (id: string, on: boolean) => api(`/working?box=${id}&v=${on ? 1 : 0}`);
 
-async function workingCard(title) {
+async function workingCard(title: string) {
   const id = await create(title);
   assert.equal((await api(`/reply?box=${id}`, "Earlier answer.")).status, 200);
   return id;
@@ -664,7 +664,7 @@ for (const kind of ["desktop", "phone"]) {
     const apart = (stamps[1] - stamps[0]) * 1000;
     assert.ok(apart > 200 && apart < 520, `the two cards' last-message times are ${apart} ms apart`);
 
-    const check = async what => {
+    const check: (what: string) => Promise<void> = async what => {
       const samples = await page.evaluate(samplePhases, a, b, 30, 40);
       assert.equal(samples[0].error, undefined, `${what}: reading the frames failed: ${samples[0].error}`);
       for (const s of samples) {
@@ -704,7 +704,7 @@ for (const kind of ["desktop", "phone"]) {
     await seatIs(page, a, true);
     await seatIs(page, b, true);
 
-    const agree = async what => {
+    const agree: (what: string) => Promise<void> = async what => {
       const samples = await page.evaluate(samplePhases, a, b, 40, 50);
       assert.equal(samples[0].error, undefined, `${what}: reading the frames failed: ${samples[0].error}`);
       for (const s of samples) {

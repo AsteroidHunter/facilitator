@@ -10,56 +10,56 @@
 // transcript, survives a restart, stays through a rename or a move between
 // sections, waits in the Bin with its card and goes when the card is deleted
 // for good. A board saved before properties loads exactly as it was.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { chmod, readFile, writeFile } = require("node:fs/promises");
-const { homedir } = require("node:os");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { chmod, readFile, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { homedir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
-let board;
+let board: BoardFixture;
 before(async () => { board = await startBoard(); });
 after(async () => { if (board) await board.stop(); });
 
-async function call(method, route, body) {
+async function call(method: string, route: string, body?: string) {
   const r = await board.call(method, route, body);
   let json;
   try { json = JSON.parse(r.text); } catch { json = r.text; }
   return { status: r.status, body: json };
 }
-async function post(route, body = "") {
+async function post(route: string, body = "") {
   const r = await call("POST", route, body);
   assert.equal(r.status, 200, `${route}: ${JSON.stringify(r.body)}`);
   return r.body;
 }
-async function get(route) {
+async function get<T = any>(route: string): Promise<T> {
   const r = await call("GET", route);
   assert.equal(r.status, 200, `${route}: ${JSON.stringify(r.body)}`);
   return r.body;
 }
 const statePath = () => path.join(board.data, "state.json");
 const transcriptPath = () => path.join(board.data, "transcript.jsonl");
-const saved = async () => JSON.parse(await readFile(statePath(), "utf8"));
-const card = async id => (await saved()).boxes.find(b => b.id === id);
-const rows = async () => (await readFile(transcriptPath(), "utf8"))
+const saved: () => Promise<CardPropsState> = async () => JSON.parse(await readFile(statePath(), "utf8"));
+const card: (id: string) => Promise<CardPropsCard> = async id => (await saved()).boxes.find(b => b.id === id)!;
+const rows: () => Promise<CardPropsRow[]> = async () => (await readFile(transcriptPath(), "utf8"))
   .split("\n").filter(Boolean).map(line => JSON.parse(line));
-const propRows = async kind => (await rows()).filter(r => r.kind === kind);
+const propRows: (kind: string) => Promise<CardPropsRow[]> = async kind => (await rows()).filter(r => r.kind === kind);
 // the transcript's own word on one card: its create row and its newest row
-const createdAt = async id => (await rows()).filter(r => r.kind === "create" && r.box === id).at(-1).ts;
-const newest = async id => Math.max(...(await rows()).filter(r => r.box === id).map(r => r.ts));
-const make = async title => (await post("/create?owner=facilitator", title)).id;
-const props = id => get(`/props?box=${id}`);
+const createdAt: (id: string) => Promise<number> = async id => (await rows()).filter(r => r.kind === "create" && r.box === id).at(-1)!.ts;
+const newest: (id: string) => Promise<number> = async id => Math.max(...(await rows()).filter(r => r.box === id).map(r => r.ts));
+const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const props: (id: string) => Promise<CardProps> = id => get(`/props?box=${id}`);
 // nothing of these is ever stored on a card: only made and changed are kept
 const COPIES = ["made_ts", "changed_ts", "created", "updated", "number"];
 // the card's own two times, as state.json keeps them
-const kept = async id => { const x = await card(id); return [x.made, x.changed]; };
+const kept: (id: string) => Promise<(number | undefined)[]> = async id => { const x = await card(id); return [x.made, x.changed]; };
 
 // what /props read from the transcript before the cards kept their times, and
 // what the one fill from it gives: made is the card's create row, or for a card
 // without one the earliest of its lane's project row, its own first row and its
 // ts; last changed is its newest row, or its ts if later. a deletion under the
 // same id starts it over, since the rows before are another card's
-function logged(lines, x) {
+function logged(lines: CardPropsRow[], x: CardPropsCard) {
   let created = null, first = null, newest = null, project = null;
   for (const r of lines) {
     if (typeof r.ts !== "number") continue;
@@ -70,7 +70,7 @@ function logged(lines, x) {
     if (first === null) first = r.ts;
     newest = newest === null ? r.ts : Math.max(newest, r.ts);
   }
-  const known = list => list.filter(t => typeof t === "number");
+  const known: (list: (number | null)[]) => number[] = list => list.filter(t => typeof t === "number");
   return [created ?? Math.min(...known([project, first, x.ts])), Math.max(...known([newest, x.ts]))];
 }
 
@@ -100,7 +100,7 @@ test("/props reads a card's id, lane, section and times from what the board keep
 
   // the board's readings are what they were: nothing on screen changes
   for (const route of ["/state", "/m/state"]) {
-    const shown = (await get(route)).boxes.find(x => x.id === a);
+    const shown = (await get<BoardState | PhoneState>(route)).boxes!.find(x => x.id === a)!;
     for (const field of ["made", "changed", ...COPIES, "branch", "status"])
       assert.ok(!(field in shown), `${route} carries no ${field}`);
   }
@@ -119,7 +119,7 @@ test("every event on a card moves its last changed time to that event's row, and
   for (const [route, body] of steps) {
     await post(route, body);
     const read = await props(a);
-    assert.ok(read.changed > last, `${route} moves it`);
+    assert.ok(read.changed! > last!, `${route} moves it`);
     assert.equal(read.changed, await newest(a), `${route}: the newest row's time`);
     assert.equal(read.made, made, `${route} leaves when it was made`);
     assert.deepEqual(await kept(a), [made, read.changed], `${route}: as the card keeps them`);
@@ -131,7 +131,7 @@ test("every event on a card moves its last changed time to that event's row, and
   const other = (await props(b)).changed;
   await post(`/link?from=${b}&to=${a}&agent=claude`);
   assert.equal((await props(a)).changed, last, "being linked to changes nothing on the card");
-  assert.ok((await props(b)).changed > other);
+  assert.ok((await props(b)).changed! > other!);
 
   const rev = (await saved()).rev;
   for (const route of [`/props?box=${a}`, `/links?box=${a}`, `/thread?box=${a}`, "/state", "/m/state"]) await get(route);
@@ -140,7 +140,7 @@ test("every event on a card moves its last changed time to that event's row, and
 });
 
 for (const [name, first, second, word] of [["branch", "v0/card-properties", "v0/props-two", "the branch"],
-  ["status", "building", "waiting on review", "the status"]]) {
+  ["status", "building", "waiting on review", "the status"]] satisfies ["branch" | "status", string, string, string][]) {
   test(`an agent sets a card's ${name}; setting it again, changing it and clearing it each do what they say`, async () => {
     const a = await make(`Work with a ${name}`);
     const before = await props(a);
@@ -156,9 +156,9 @@ for (const [name, first, second, word] of [["branch", "v0/card-properties", "v0/
     const read = await props(a);
     assert.deepEqual(read[name], set[name], "/props reads it as set");
     assert.equal(read.made, before.made);
-    assert.ok(read.changed > before.changed, `setting ${word} is a change`);
+    assert.ok(read.changed! > before.changed!, `setting ${word} is a change`);
     assert.deepEqual((await card(a))[name], set[name], "kept on the card");
-    const row = (await propRows(name)).find(r => r.box === a);
+    const row = (await propRows(name)).find(r => r.box === a)!;
     assert.equal(row[name], first);
     assert.equal(row.agent, "claude");
     assert.equal(row.ts, read.changed);
@@ -180,7 +180,7 @@ for (const [name, first, second, word] of [["branch", "v0/card-properties", "v0/
     assert.equal(cleared.saved, true);
     assert.equal(cleared[name], null);
     assert.ok(!(name in (await card(a))), `a cleared ${name} leaves no field`);
-    const clearRow = (await propRows(name)).filter(r => r.box === a).at(-1);
+    const clearRow = (await propRows(name)).filter(r => r.box === a).at(-1)!;
     assert.equal(clearRow[name], "", "the clearing row names nothing");
     assert.equal(clearRow.agent, "codex");
     const rev2 = (await saved()).rev;
@@ -263,12 +263,12 @@ test("a card in the Bin keeps its properties out of sight and back on a restore;
   await post(`/bin?box=${binned}`);
   assert.equal((await call("GET", `/props?box=${binned}`)).status, 400, "no reading shows a card in the Bin");
   assert.equal((await call("POST", `/props?box=${binned}&branch=other`)).status, 400, "and none sets one");
-  const inBin = (await saved()).bin.find(e => e.card.id === binned).card;
+  const inBin = (await saved()).bin.find(e => e.card.id === binned)!.card;
   assert.deepEqual([inBin.branch, inBin.status], [set.branch, set.status], "they wait with the card");
   assert.deepEqual([inBin.made, inBin.changed], [made, await newest(binned)],
     "its times wait with it too, going in the Bin its newest change");
   await board.restart();
-  const still = (await saved()).bin.find(e => e.card.id === binned).card;
+  const still = (await saved()).bin.find(e => e.card.id === binned)!.card;
   assert.deepEqual([still.made, still.changed], [inBin.made, inBin.changed], "a restart leaves them as they were");
   await post(`/bin/restore?box=${binned}`);
   const back = await props(binned);
@@ -280,7 +280,7 @@ test("a card in the Bin keeps its properties out of sight and back on a restore;
   await post(`/bin?box=${binned}`);
   await board.restart(async () => {
     const state = await saved();
-    state.bin.find(e => e.card.id === binned).ts = Date.now() / 1000 - 31 * 86400;
+    state.bin.find(e => e.card.id === binned)!.ts = Date.now() / 1000 - 31 * 86400;
     await writeFile(statePath(), JSON.stringify(state));
   });
   const state = await saved();
@@ -332,8 +332,8 @@ test("properties survive a restart exactly as they were", async () => {
 test("a board saved before the cards kept their times is given them once from its transcript, as /props read them", async () => {
   // a new project's first card is made with the project's row, not a create row
   const project = await post("/project?name=props-lane", homedir());
-  const omni = (await saved()).boxes.find(x => x.owner === project.id).id;
-  const projectRow = (await rows()).find(r => r.kind === "project" && r.box === project.id).ts;
+  const omni = (await saved()).boxes.find(x => x.owner === project.id)!.id;
+  const projectRow = (await rows()).find(r => r.kind === "project" && r.box === project.id)!.ts;
   const created = (await card(omni)).ts;
   assert.deepEqual(await kept(omni), [created, created], "it keeps the time it was made, just before its project's row");
   assert.ok(created <= projectRow);
@@ -350,7 +350,7 @@ test("a board saved before the cards kept their times is given them once from it
   const startSaves = (await saved()).rev - rev0;
   const lane = "1.1";
   const early = 1700000000.5;   // older than anything the lane card keeps
-  let old, transcript;
+  let old!: CardPropsState, transcript!: string;
   await board.restart(async () => {
     old = await saved();
     // as a board saved before properties and before the cards kept their times
@@ -372,12 +372,12 @@ test("a board saved before the cards kept their times is given them once from it
   const lines = await rows();
   // every card, in the Bin as well, gains its two times, as the transcript
   // gives them, and nothing else
-  const filled = x => { const [made, changed] = logged(lines, x); return { ...x, made, changed }; };
+  const filled: (x: CardPropsCard) => CardPropsCard = x => { const [made, changed] = logged(lines, x); return { ...x, made, changed }; };
   assert.deepEqual(now.boxes, old.boxes.map(filled), "each card gains made and changed and nothing else");
   assert.deepEqual(now.bin, old.bin.map(e => ({ ...e, card: filled(e.card) })), "and so does a card in the Bin");
-  const inBin = now.bin.find(e => e.card.id === binned).card;
-  assert.equal(inBin.made, lines.find(r => r.kind === "create" && r.box === binned).ts);
-  assert.equal(inBin.changed, lines.filter(r => r.kind === "bin" && r.box === binned).at(-1).ts,
+  const inBin = now.bin.find(e => e.card.id === binned)!.card;
+  assert.equal(inBin.made, lines.find(r => r.kind === "create" && r.box === binned)!.ts);
+  assert.equal(inBin.changed, lines.filter(r => r.kind === "bin" && r.box === binned).at(-1)!.ts,
     "the card in the Bin last changed when it went in");
   for (const key of Object.keys(old).filter(k => !["rev", "boxes", "bin"].includes(k)))
     assert.deepEqual(now[key], old[key], `${key} is as it was`);
@@ -388,7 +388,7 @@ test("a board saved before the cards kept their times is given them once from it
   for (const x of now.boxes) {
     const read = await props(x.id);
     assert.deepEqual([read.made, read.changed], [x.made, x.changed], `${x.id}: /props reads what the card keeps`);
-    assert.ok(typeof read.made === "number" && read.changed >= read.made, x.id);
+    assert.ok(typeof read.made === "number" && read.changed! >= read.made, x.id);
     // its create row, unless a deletion under the same id came after it
     const own = lines.filter(r => r.box === x.id && ["create", "delete", "expire"].includes(r.kind)).at(-1);
     if (own && own.kind === "create") assert.equal(read.made, own.ts, `${x.id} was made when its create row says`);
@@ -397,12 +397,12 @@ test("a board saved before the cards kept their times is given them once from it
   assert.ok(!lines.some(r => r.kind === "create" && r.box === omni), "the project's first card has no create row");
   assert.equal((await props(omni)).made, projectRow,
     "a project's first card was made with the project's row, not at its first message");
-  const seed = now.boxes.find(x => x.id === "0");
+  const seed = now.boxes.find(x => x.id === "0")!;
   assert.equal((await props("0")).made, seed.ts,
     "a card with no rows of its own was made at its own time, not at another card's under its id");
   const laneRead = await props(lane);
   assert.equal(laneRead.made, early, "a card with no create row was made at its first row");
-  assert.equal(laneRead.changed, now.boxes.find(x => x.id === lane).ts, "and last changed at its newest time");
+  assert.equal(laneRead.changed, now.boxes.find(x => x.id === lane)!.ts, "and last changed at its newest time");
 
   // a second start fills nothing: every card already has its times
   await board.restart();
@@ -414,12 +414,12 @@ test("a board saved before the cards kept their times is given them once from it
 
   // from here the transcript is not read for them: a start with it gone and a
   // card's times changed by hand reads them from the card
-  const readings = {};
+  const readings: Record<string, CardProps> = {};
   for (const x of again.boxes) readings[x.id] = await props(x.id);
   const handSet = [1600000000.25, 1600000500.75];
   await board.restart(async () => {
     const state = await saved();
-    Object.assign(state.boxes.find(x => x.id === lane), { made: handSet[0], changed: handSet[1] });
+    Object.assign(state.boxes.find(x => x.id === lane)!, { made: handSet[0], changed: handSet[1] });
     await writeFile(statePath(), JSON.stringify(state));
     await writeFile(transcriptPath(), "");
   });

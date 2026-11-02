@@ -1,8 +1,8 @@
-const assert = require("node:assert/strict");
-const { readFile } = require("node:fs/promises");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = process.env.PAGE_GUARD_SOURCE_ROOT || path.resolve(__dirname, "..");
 
@@ -22,7 +22,7 @@ async function shortcuts() {
   };
 }
 
-function event(key, modifiers = {}) {
+function event(key: string, modifiers: Partial<CardShortcutsEvent> = {}): CardShortcutsEvent {
   return {
     key,
     ctrlKey: false,
@@ -36,7 +36,7 @@ function event(key, modifiers = {}) {
   };
 }
 
-function plain(value) {
+function plain(value: CardShortcutsHit | null) {
   return value && { action: value.action, value: value.value };
 }
 
@@ -82,7 +82,7 @@ test("command z and control z are no command of the card pages", async () => {
       const combination = key + " with " + (Object.keys(modifiers).join(", ") || "nothing");
       assert.equal(resolve(event(key, modifiers)), null, combination + " is still recognized");
       assert.equal(resolve(event(key, modifiers), "mini"), null, combination + " is still a mini command");
-      const called = [];
+      const called: (string | symbol)[] = [];
       const actions = new Proxy({}, { get: (_, name) => (() => called.push(name)) });
       assert.equal(dispatch(event(key, modifiers), actions), false, combination + " reached a page action");
       assert.deepEqual(called, []);
@@ -136,7 +136,7 @@ test("control N, control L, backspace, delete and command shift [ and ] are no c
   ];
   const everything = [{}, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true },
     { metaKey: true, shiftKey: true, ctrlKey: true, altKey: true }];
-  const cases = [];
+  const cases: [string, Partial<CardShortcutsEvent>][] = [];
   for (const [key, code] of [["n", "KeyN"], ["N", "KeyN"], ["l", "KeyL"], ["L", "KeyL"]])
     for (const modifiers of control) cases.push([key, { code, ...modifiers }]);
   for (const key of ["Backspace", "Delete"])
@@ -146,7 +146,7 @@ test("control N, control L, backspace, delete and command shift [ and ] are no c
   for (const [key, modifiers] of cases) {
     const combination = key + " with " + Object.keys(modifiers).join(", ");
     const chord = event(key, modifiers);
-    const called = [];
+    const called: (string | symbol)[] = [];
     const actions = new Proxy({}, { get: (_, name) => (() => called.push(name)) });
     assert.equal(resolve(chord), null, combination + " is still recognized");
     assert.equal(resolve(chord, "mini"), null, combination + " is still a mini command");
@@ -163,7 +163,7 @@ test("plain N, S and L are no command, with or without shift", async () => {
     for (const modifiers of [{}, { shiftKey: true }]) {
       assert.equal(resolve(event(key, modifiers)), null, key);
       assert.equal(resolve(event(key, modifiers), "mini"), null, key);
-      const called = [];
+      const called: (string | symbol)[] = [];
       const actions = new Proxy({}, { get: (_, name) => (() => called.push(name)) });
       assert.equal(dispatch(event(key, modifiers), actions), false, key);
       assert.deepEqual(called, []);
@@ -208,10 +208,10 @@ test("editing flags do not add exclusions to recognized commands", async () => {
 
 test("dispatch calls only a supported action and leaves policy to it", async () => {
   const { dispatch } = await shortcuts();
-  const seen = [];
+  const seen: [CardShortcutsEvent, CardShortcutsHit | null][] = [];
   const key = event("ArrowLeft", { ctrlKey: true, shiftKey: true });
   assert.equal(dispatch(key, {
-    navigate(received, shortcut) { seen.push([received, plain(shortcut)]); },
+    navigate(received: CardShortcutsEvent, shortcut: CardShortcutsHit) { seen.push([received, plain(shortcut)]); },
   }), true);
   assert.deepEqual(seen, [[key, { action: "navigate", value: -1 }]]);
   assert.equal(key.defaultPrevented, false, "dispatch canceled the event itself");
@@ -302,10 +302,10 @@ test("control S and the diagnostic are what they were beside the section keys", 
 
 test("dispatch hands each section key to its own action with the section", async () => {
   const { dispatch } = await shortcuts();
-  const seen = [];
+  const seen: [string, unknown][] = [];
   const actions = {
-    sectionChord(e, shortcut) { seen.push(["chord", shortcut.value]); },
-    sectionKey(e, shortcut) { seen.push(["key", shortcut.value]); },
+    sectionChord(e: CardShortcutsEvent, shortcut: CardShortcutsHit) { seen.push(["chord", shortcut.value]); },
+    sectionKey(e: CardShortcutsEvent, shortcut: CardShortcutsHit) { seen.push(["key", shortcut.value]); },
   };
   for (const { code, key, shifted } of SECTION_KEYS) {
     assert.equal(dispatch(event(shifted, { ...CHORD, code }), actions), true);
@@ -321,11 +321,11 @@ test("dispatch hands each section key to its own action with the section", async
 // never from another card's title or another field. the keys alone only where
 // nothing is typed at all
 function tree() {
-  const node = (parent, flags = {}) => ({
+  const node = (parent: CardShortcutsNode | null, flags: { field?: boolean; cm?: boolean } = {}): CardShortcutsNode => ({
     parent, ...flags,
-    contains(other) { for (let at = other; at; at = at.parent) if (at === this) return true; return false; },
-    closest(selector) {
-      for (let at = this; at; at = at.parent) {
+    contains(other: CardShortcutsNode | null) { for (let at = other; at; at = at.parent) if (at === this) return true; return false; },
+    closest(selector: string) {
+      for (let at: CardShortcutsNode | null = this; at; at = at.parent) {
         if (selector === ".cm-editor" ? at.cm : (at.field || at.cm)) return at;
       }
       return null;
@@ -476,10 +476,10 @@ test("control r is the random jump key and no other modifier set is", async () =
 
 test("dispatch hands control shift enter and control r to the page's own action and leaves the event alone", async () => {
   const { dispatch } = await shortcuts();
-  const seen = [];
+  const seen: [string, string][] = [];
   const actions = {
-    advance(received) { seen.push(["advance", received.key]); },
-    random(received) { seen.push(["random", received.key]); },
+    advance(received: CardShortcutsEvent) { seen.push(["advance", received.key]); },
+    random(received: CardShortcutsEvent) { seen.push(["random", received.key]); },
   };
   const enter = event("Enter", { ctrlKey: true, shiftKey: true });
   const random = event("r", { ctrlKey: true });
@@ -627,14 +627,14 @@ test("plain up and down name the drawer walk, one step each, and no modified arr
 test("a page with no drawer is handed nothing for the drawer keys, and the event is left alone", async () => {
   const { dispatch } = await shortcuts();
   for (const e of [event(",", COMMA), event("ArrowDown")]) {
-    const called = [];
+    const called: string[] = [];
     assert.equal(dispatch(e, { diagnostic: () => called.push("diagnostic"), plainNavigate: () => called.push("plainNavigate") }), false);
     assert.deepEqual(called, []);
     assert.equal(e.defaultPrevented, false);
   }
-  const taken = [];
-  dispatch(event(",", COMMA), { cardsDrawer: (e, shortcut) => taken.push(["cardsDrawer", shortcut.value]) });
-  dispatch(event("ArrowUp"), { drawerWalk: (e, shortcut) => taken.push(["drawerWalk", shortcut.value]) });
+  const taken: unknown[][] = [];
+  dispatch(event(",", COMMA), { cardsDrawer: (e: CardShortcutsEvent, shortcut: CardShortcutsHit) => taken.push(["cardsDrawer", shortcut.value]) });
+  dispatch(event("ArrowUp"), { drawerWalk: (e: CardShortcutsEvent, shortcut: CardShortcutsHit) => taken.push(["drawerWalk", shortcut.value]) });
   dispatch(event(".", { ...OLD_PERIOD }), { settingsDrawer: () => taken.push(["settingsDrawer"]) });
   dispatch(event(",", OLD_COMMA), { cardsDrawer: () => taken.push(["old cardsDrawer"]) });
   assert.deepEqual(taken, [["cardsDrawer", true], ["drawerWalk", -1]]);

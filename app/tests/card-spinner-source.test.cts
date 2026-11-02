@@ -1,8 +1,8 @@
 // Shared spinner rules, checked without a browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
 const ROOT = path.resolve(__dirname, "..");
 
 test("the spinner's sheet rules carry no pixel number, no colour of their own and no accent", async () => {
@@ -30,7 +30,7 @@ test("the spinner's sheet rules carry no pixel number, no colour of their own an
 
 test("the marks and the spinner are named once, in the sheet, and never again on a page", async () => {
   const css = await readFile(path.join(ROOT, "card-tokens.css"), "utf8");
-  const count = pattern => (css.match(pattern) || []).length;
+  const count: (pattern: RegExp) => number = pattern => (css.match(pattern) || []).length;
   assert.equal(count(/--bar-mark:\s*10px;/g), 1, "the marks are not 10px, written once");
   assert.equal(count(/--cardspin-s:\s*11px;/g), 1, "the spinner is not 11px, written once");
   assert.equal(count(/--cross-weight:\s*calc\(1\.2 \/ 9\);/g), 1, "the cross's proportion is not written once");

@@ -10,16 +10,16 @@
 //
 // This launches its own headless Chrome. The fixture boards run on free ports and
 // never on 8877 or 8878.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "data", ".venv", "bin", "python3");
@@ -32,11 +32,11 @@ const COPIED = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json
                 "cm-markdown.js", "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js",
                 "card-tokens.css"];
 
-let baseDir, serverSource, browser, seq = 0;
-const running = [];
-const boards = {};
+let baseDir: string, serverSource: string, browser: import("puppeteer-core").Browser, seq = 0;
+const running: CardComposeChild[] = [];
+const boards: Record<string, ComposeFormatDefaultBoard> = {};
 
-async function startServer(config) {
+async function startServer(config: Record<string, unknown> | null): Promise<ComposeFormatDefaultBoard> {
   // a checkout of its own beside the others: code in srv-N/app, its files in srv-N/data
   const dir = path.join(baseDir, "srv-" + (++seq), "app");
   await mkdir(dir, { recursive: true });
@@ -85,11 +85,11 @@ async function startServer(config) {
 // another case. `stored` is written once, before the page's own scripts run:
 // into the board's settings, where the desktop pages keep it, and into the
 // profile's storage, where the phone keeps its own.
-async function openPage(board, route, viewport, stored) {
+async function openPage(board: ComposeFormatDefaultBoard, route: string, viewport: import("puppeteer-core").Viewport, stored: string | null) {
   const set = await fetch(board.origin + "/settings", { method: "POST", body: JSON.stringify({ composeformat: stored }) });
   assert.equal(set.status, 200);
   const context = await browser.createBrowserContext();
-  const page = await context.newPage();
+  const page = await context.newPage() as ComposeFormatDefaultPage;
   page.errors = [];
   page.on("pageerror", error => page.errors.push(error.message));
   await page.setViewport(viewport);
@@ -112,16 +112,16 @@ async function openPage(board, route, viewport, stored) {
   return { page, context };
 }
 
-async function readSetting(page) {
+async function readSetting(page: ComposeFormatDefaultPage) {
   return page.evaluate(() => ({
     stored: (globalThis.boardSettings || localStorage).getItem("composeformat"),
     enabled: ComposeFormat.enabled(),
-    checkbox: document.getElementById("setformat").checked,
+    checkbox: document.getElementById<HTMLInputElement>("setformat")!.checked,
     editors: document.querySelectorAll(".cffield").length,
   }));
 }
 
-async function pickCard(page, board) {
+async function pickCard(page: ComposeFormatDefaultPage, board: ComposeFormatDefaultBoard) {
   await page.waitForSelector(`#box-${board.card}`, { timeout: 15000 });
   await page.evaluate(id => { if (typeof select === "function") select(id); }, board.card);
   await page.waitForSelector(`#box-${board.card}.sel`, { timeout: 10000 });
@@ -129,12 +129,12 @@ async function pickCard(page, board) {
 
 // The three pages, each read the way a reader meets it. `want` is whether the
 // typing box is the formatting editor.
-async function checkAllPages(board, stored, want, label) {
+async function checkAllPages(board: ComposeFormatDefaultBoard, stored: string | null, want: boolean, label: string) {
   for (const [name, route, viewport] of [
     ["the Mac board", "/", MAC],
     ["the phone app", `/m?box=${board.card}`, PHONE],
     ["the typed page", "/page", MAC],
-  ]) {
+  ] satisfies [string, string, import("puppeteer-core").Viewport][]) {
     const { page, context } = await openPage(board, route, viewport, stored);
     try {
       if (name !== "the typed page") {
@@ -160,7 +160,7 @@ async function checkAllPages(board, stored, want, label) {
 }
 
 // what the row holds and what is drawn on it after a markdown line is typed
-async function typeOnBoard(board, want) {
+async function typeOnBoard(board: ComposeFormatDefaultBoard, want: boolean) {
   const { page, context } = await openPage(board, "/", MAC, null);
   try {
     await pickCard(page, board);
@@ -173,8 +173,8 @@ async function typeOnBoard(board, want) {
     await page.keyboard.type(TYPED);
     await new Promise(resolve => setTimeout(resolve, 400));
     return await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
-      const content = document.querySelector("article.box.sel .cm-content");
+      const row = document.querySelector("article.box.sel textarea")!;
+      const content = document.querySelector<HTMLElement>("article.box.sel .cm-content");
       return {
         payload: row.value,
         shown: content ? content.innerText : row.value,
@@ -188,10 +188,10 @@ async function typeOnBoard(board, want) {
   }
 }
 
-async function servedFlag(board) {
+async function servedFlag(board: ComposeFormatDefaultBoard) {
   const response = await fetch(board.origin + "/compose-format.js");
   assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type"), /javascript/);
+  assert.match(response.headers.get("content-type")!, /javascript/);
   return response.text();
 }
 
@@ -204,7 +204,7 @@ before(async () => {
   // the example config as it ships, with the lanes' folders moved somewhere that
   // exists so the copy starts the same on any machine
   const example = JSON.parse(await readFile(path.join(ROOT, "run.config.example.json"), "utf8"));
-  const lanes = example.lanes.map((lane, n) => ({ ...lane, dir: path.join(baseDir, "lane-" + n) }));
+  const lanes = example.lanes.map((lane: Record<string, unknown>, n: number) => ({ ...lane, dir: path.join(baseDir, "lane-" + n) }));
   const shipped = { ...example, lanes };
   const noKey = { ...shipped };
   delete noKey.compose_format_default;

@@ -8,15 +8,15 @@
 //
 // The board is invented and lives in a temp directory. Nothing here touches the
 // real board, the owner's browser or port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -33,14 +33,14 @@ const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json"
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
                 "index.html", "page.html", "tokens.py"];
 
-let browser = null;
-let child = null;
+let browser: import("puppeteer-core").Browser | null = null;
+let child: CardComposeChild | null = null;
 let fixtureDir = "";
 let origin = "";
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as CardComposeProbeServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -53,7 +53,7 @@ async function freePort() {
 // and its exit is waited for, so nothing is ever looked up by name
 async function stopFixture() {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  const ended = new Promise(resolve => child.once("exit", resolve));
+  const ended = new Promise(resolve => child!.once("exit", resolve));
   child.kill("SIGTERM");
   const quit = await Promise.race([
     ended.then(() => true),
@@ -62,20 +62,20 @@ async function stopFixture() {
   if (!quit) { child.kill("SIGKILL"); await ended; }
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function card(title, reply) {
+async function card(title: string, reply: string) {
   const made = await api("/create?owner=facilitator", title);
   assert.equal(made.status, 200);
   if (reply) await api(`/reply?box=${made.body.id}`, reply);
   return made.body.id;
 }
 
-async function sentTexts(id) {
-  const state = await (await fetch(origin + "/state")).json();
+async function sentTexts(id: string) {
+  const state: BrowserFixtureBoardState = await (await fetch(origin + "/state")).json();
   const box = state.boxes.find(entry => entry.id === id);
   return (box && box.pendingTexts) || [];
 }
@@ -93,9 +93,9 @@ function settle(ms = 120) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function open(route, viewport, opts = {}) {
-  const page = await browser.newPage();
-  const problems = [];
+async function open(route: string, viewport: import("puppeteer-core").Viewport, opts: ComposeFormattingOpenOptions = {}) {
+  const page: BrowserFixturePage = await browser!.newPage();
+  const problems: string[] = [];
   await page.setViewport(viewport);
   // each page starts where a browser that has never been opened starts, and only
   // on its first document: a reload inside a check is one of the things being
@@ -130,14 +130,14 @@ async function open(route, viewport, opts = {}) {
 // one the phone keyboard checks use
 function fakeViewport() {
   const vv = new EventTarget();
-  const geom = { height: null, width: null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
+  const geom: ComposeFormattingViewportGeometry = { height: null, width: null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
   Object.defineProperty(vv, "height", { get: () => geom.height ?? window.innerHeight });
   Object.defineProperty(vv, "width", { get: () => geom.width ?? window.innerWidth });
-  for (const key of ["offsetTop", "offsetLeft", "pageTop", "pageLeft", "scale"])
+  for (const key of ["offsetTop", "offsetLeft", "pageTop", "pageLeft", "scale"] as const)
     Object.defineProperty(vv, key, { get: () => geom[key] });
   Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
   window.__keyboard = {
-    set(height, offsetTop = 0, scale = 1) {
+    set(height: number, offsetTop = 0, scale = 1) {
       geom.height = height; geom.offsetTop = offsetTop; geom.scale = scale;
       vv.dispatchEvent(new Event("resize"));
       vv.dispatchEvent(new Event("scroll"));
@@ -145,50 +145,50 @@ function fakeViewport() {
   };
 }
 
-async function pickDesktopCard(page, id) {
+async function pickDesktopCard(page: import("puppeteer-core").Page, id: string) {
   await page.waitForFunction(cardId => !!els[cardId], { timeout: 10000 }, id);
   await page.evaluate(cardId => select(cardId), id);
   await page.waitForSelector(`#box-${id}.sel`, { timeout: 8000 });
 }
 
-async function editorOn(page, selector = "article.box.sel .cffield") {
+async function editorOn(page: import("puppeteer-core").Page, selector = "article.box.sel .cffield") {
   await page.waitForSelector(selector, { timeout: 30000 });
 }
 
 // what the row holds and what is drawn on it
-function drawn(page) {
+function drawn(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
-    const row = document.querySelector("article.box.sel textarea");
-    const content = document.querySelector("article.box.sel .cm-content");
-    const text = node => node.textContent;
+    const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
+    const content = document.querySelector<HTMLElement>("article.box.sel .cm-content");
+    const text: (node: Element) => string = node => node.textContent;
     return {
       payload: row.value,
       shown: content ? content.innerText : row.value,
       italic: content ? [...content.querySelectorAll(".cf-em")].map(text) : [],
       bold: content ? [...content.querySelectorAll(".cf-strong")].map(text) : [],
       struck: content ? [...content.querySelectorAll(".cf-strike")].map(text) : [],
-      quoted: content ? [...content.querySelectorAll(".cf-quote")].map(node => node.innerText) : [],
+      quoted: content ? [...content.querySelectorAll<HTMLElement>(".cf-quote")].map(node => node.innerText) : [],
       bullets: content ? content.querySelectorAll(".cf-bullet").length : 0,
     };
   });
 }
 
-async function chord(page, key, ...modifiers) {
+async function chord(page: import("puppeteer-core").Page, key: import("puppeteer-core").KeyInput, ...modifiers: import("puppeteer-core").KeyInput[]) {
   for (const modifier of modifiers) await page.keyboard.down(modifier);
   await page.keyboard.press(key);
   for (const modifier of [...modifiers].reverse()) await page.keyboard.up(modifier);
 }
 
-async function shot(page, name, clip) {
+async function shot(page: import("puppeteer-core").Page, name: string, clip?: import("puppeteer-core").ScreenshotClip) {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   await page.screenshot({ path: path.join(SHOTS, name + ".png"), ...(clip ? { clip } : {}) });
 }
 
 // the box the row is drawn in, read the way the card's own code reads it
-function rowBox(page) {
+function rowBox(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
-    const row = document.querySelector("article.box.sel textarea");
+    const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
     const send = document.querySelector("article.box.sel .sendbtn");
     const rect = row.getBoundingClientRect();
     const style = getComputedStyle(row);
@@ -289,9 +289,9 @@ test("the desktop row draws the five forms and sends the markdown itself", async
       "away from words nobody asked to strike: " + typed.shown);
     // and they are really drawn, not merely marked
     const faces = await page.evaluate(() => {
-      const content = document.querySelector("article.box.sel .cm-content");
-      const of = selector => {
-        const node = content.querySelector(selector);
+      const content = document.querySelector("article.box.sel .cm-content")!;
+      const of: (selector: string) => { style: string; weight: number; line: string } = selector => {
+        const node = content.querySelector(selector)!;
         const style = getComputedStyle(node);
         return { style: style.fontStyle, weight: Number(style.fontWeight),
                  line: style.textDecorationLine };
@@ -342,7 +342,7 @@ test("a quote bar, bullets, a carried marker and an empty bullet that ends the l
     assert.deepEqual(list.quoted, ["a quoted line"], "the angle did not draw a quoted line");
     assert.equal(list.bullets, 2, "the dashes were not drawn as bullets");
     const bar = await page.evaluate(() => {
-      const line = document.querySelector("article.box.sel .cm-quote, article.box.sel .cf-quote");
+      const line = document.querySelector<HTMLElement>("article.box.sel .cm-quote, article.box.sel .cf-quote")!;
       const style = getComputedStyle(line);
       return { width: style.borderLeftWidth, pad: style.paddingLeft, text: line.innerText };
     });
@@ -381,7 +381,7 @@ test("the setting follows a board that turns it on, turns off to a plain field a
       "the setting wrote itself down before anybody touched it");
     assert.equal(await page.evaluate(() => ComposeFormat.enabled()), true,
       "the setting did not stand on from the board's default");
-    assert.equal(await page.evaluate(() => document.getElementById("setformat").checked), true,
+    assert.equal(await page.evaluate(() => document.getElementById<HTMLInputElement>("setformat")!.checked), true,
       "the settings panel did not show the setting on");
 
     await page.focus(ROW);
@@ -396,12 +396,12 @@ test("the setting follows a board that turns it on, turns off to a plain field a
     await page.evaluate(() => ComposeFormat.setEnabled(false));
     await settle(200);
     const off = await page.evaluate(() => ({
-      payload: document.querySelector("article.box.sel textarea").value,
+      payload: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value,
       editors: document.querySelectorAll(".cffield").length,
-      tag: document.activeElement.tagName,
-      mirror: document.querySelector("article.box.sel textarea").classList.contains("cfmirror"),
+      tag: document.activeElement!.tagName,
+      mirror: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.classList.contains("cfmirror"),
       stored: (globalThis.boardSettings || localStorage).getItem("composeformat"),
-      checked: document.getElementById("setformat").checked,
+      checked: document.getElementById<HTMLInputElement>("setformat")!.checked,
     }));
     assert.equal(off.payload, words, "the draft did not come back byte for byte");
     assert.equal(off.editors, 0, "an editor was left standing with the setting off");
@@ -423,7 +423,7 @@ test("the setting follows a board that turns it on, turns off to a plain field a
     // the words the reader had selected, the lane, the list and the page are
     // all the same on the other side of the change
     const before = await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.setSelectionRange(5, 16);
       return { owner: activeOwner, view: curView(), card: selectedId,
                page: curPage(lastState, activeOwner)?.id || null,
@@ -434,7 +434,7 @@ test("the setting follows a board that turns it on, turns off to a plain field a
     await editorOn(page);
     await settle(200);
     const after = await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       return { owner: activeOwner, view: curView(), card: selectedId,
                page: curPage(lastState, activeOwner)?.id || null,
                start: row.selectionStart, end: row.selectionEnd,
@@ -449,7 +449,7 @@ test("the setting follows a board that turns it on, turns off to a plain field a
     await page.evaluate(() => ComposeFormat.setEnabled(true));
     await editorOn(page);
     await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.setSelectionRange(row.value.length, row.value.length);
     });
     await settle(150);
@@ -518,7 +518,7 @@ test("a pasted block lands whole, and a composing key never sends", async () => 
   await clearLane();
   const id = await card("Paste and compose", "A reply to answer.");
   const { page, problems } = await open("/", DESKTOP);
-  const sends = [];
+  const sends: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/send") sends.push(request.url());
   });
@@ -530,7 +530,7 @@ test("a pasted block lands whole, and a composing key never sends", async () => 
     await page.evaluate(() => {
       const data = new DataTransfer();
       data.setData("text/plain", "**one**\n- two\n- three");
-      document.querySelector("article.box.sel .cm-content").dispatchEvent(
+      document.querySelector("article.box.sel .cm-content")!.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
     });
     await settle();
@@ -550,7 +550,7 @@ test("a pasted block lands whole, and a composing key never sends", async () => 
     // method behind it to swallow that key, and a real one does.
     const cdp = await page.target().createCDPSession();
     await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.value = "- a bullet";
       row.setSelectionRange(row.value.length, row.value.length);
     });
@@ -585,7 +585,7 @@ test("a send that fails keeps the words, and an attachment still joins them", as
     await pickDesktopCard(page, id);
     await editorOn(page);
     await page.setRequestInterception(true);
-    const refuse = request => {
+    const refuse: (request: import("puppeteer-core").HTTPRequest) => Promise<void> = request => {
       if (new URL(request.url()).pathname === "/send") return request.abort();
       return request.continue();
     };
@@ -602,7 +602,7 @@ test("a send that fails keeps the words, and an attachment still joins them", as
     assert.equal(await page.$eval(ROW, row => row.value), "",
       "a failed send left its words in the row as well as in the sent panel");
     await page.click(HELD + " .answcross");
-    await page.waitForFunction(() => document.querySelector("article.box.sel textarea").value ===
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value ===
       "words that will not go", { timeout: 8000 });
     assert.equal(await page.$(HELD), null, "the cross left the message in the sent panel");
     // the refusal is taken off before the interception is, or a request still on
@@ -612,7 +612,7 @@ test("a send that fails keeps the words, and an attachment still joins them", as
 
     // the upload road still puts its address into the row
     const address = await page.evaluate(async () => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.value = "";
       // the board reads a file's kind from its first bytes, so these are a PNG's
       const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
@@ -646,7 +646,7 @@ test("the small card beside the big one formats and sends the same way", async (
     await settle();
     assert.equal(await page.$eval(MINI, row => row.value), "small *card* words");
     const mini = await page.evaluate(() => {
-      const content = document.querySelector("#magic2 .mbox:not(.off) .cm-content");
+      const content = document.querySelector<HTMLElement>("#magic2 .mbox:not(.off) .cm-content")!;
       return { shown: content.innerText, italic: content.querySelectorAll(".cf-em").length };
     });
     assert.equal(mini.italic, 1, "the small card did not draw its markdown");
@@ -729,21 +729,21 @@ test("the board's settings page opens as an overlay over the board, works and cl
     await page.click('.sp-item[data-section="editor"]');
     await settle(100);
     const out = await page.evaluate(() => {
-      const view = document.querySelector(".sp-page");
-      const mark = document.getElementById("setbtn");
+      const view = document.querySelector(".sp-page")!;
+      const mark = document.getElementById("setbtn")!;
       const rect = view.getBoundingClientRect();
       const middle = document.elementFromPoint(Math.round(rect.left + rect.width / 2),
                                                Math.round(rect.top + rect.height / 2));
       return {
         open: document.body.classList.contains("setopen"),
-        shown: getComputedStyle(view.closest(".sp-veil")).display,
+        shown: getComputedStyle(view.closest(".sp-veil")!).display,
         onTop: !!middle && view.contains(middle),
         centredAtSeventhTenths: Math.abs(rect.width / document.documentElement.clientWidth - 0.7) < 0.01
           && Math.abs(rect.height / document.documentElement.clientHeight - 0.7) < 0.01
           && Math.abs(rect.left - (document.documentElement.clientWidth - rect.right)) <= 1
           && Math.abs(rect.top - (document.documentElement.clientHeight - rect.bottom)) <= 1,
-        label: view.querySelector(".sp-pane.on .setrow span").textContent,
-        checked: document.getElementById("setformat").checked,
+        label: view.querySelector(".sp-pane.on .setrow span")!.textContent,
+        checked: document.getElementById<HTMLInputElement>("setformat")!.checked,
         expanded: mark.getAttribute("aria-expanded"),
       };
     });
@@ -770,7 +770,7 @@ test("the board's settings page opens as an overlay over the board, works and cl
     await settle(200);
     assert.equal(await page.evaluate(() => document.body.classList.contains("setopen")), false,
       "the red button left the page open");
-    assert.equal(await page.evaluate(() => document.activeElement.id), "setbtn");
+    assert.equal(await page.evaluate(() => document.activeElement!.id), "setbtn");
     await page.click("#setbtn");
     await settle(200);
     await page.keyboard.press("Escape");
@@ -802,7 +802,7 @@ test("a picked out passage survives the change of face, both ways and either way
     assert.equal(await page.evaluate(() => document.querySelectorAll(".cffield").length), 0,
       "the row was already an editor with the setting off");
     const read = () => page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       return { from: row.selectionStart, to: row.selectionEnd,
                way: row.selectionDirection, picked: row.value.slice(row.selectionStart, row.selectionEnd),
                payload: row.value };
@@ -812,7 +812,7 @@ test("a picked out passage survives the change of face, both ways and either way
     await page.focus(ROW);
     await page.keyboard.type(words);
     await page.evaluate(() => {
-      document.querySelector("article.box.sel textarea").setSelectionRange(5, 10);
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(5, 10);
     });
     const beforeOn = await read();
     assert.equal(beforeOn.picked, "these");
@@ -826,7 +826,7 @@ test("a picked out passage survives the change of face, both ways and either way
 
     // picked out in the editor, then the setting goes off
     await page.evaluate(() => {
-      document.querySelector("article.box.sel textarea").setSelectionRange(11, 16);
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(11, 16);
     });
     await page.evaluate(() => ComposeFormat.setEnabled(false));
     await page.waitForFunction(() => document.querySelectorAll(".cffield").length === 0,
@@ -839,7 +839,7 @@ test("a picked out passage survives the change of face, both ways and either way
 
     // and the way round the reader made it, where the field can say so
     await page.evaluate(() => {
-      document.querySelector("article.box.sel textarea").setSelectionRange(5, 10, "backward");
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(5, 10, "backward");
     });
     assert.equal((await read()).way, "backward", "the fixture could not make a backward selection");
     await page.evaluate(() => ComposeFormat.setEnabled(true));
@@ -858,8 +858,8 @@ test("a picked out passage survives the change of face, both ways and either way
 test("a passage picked out before a slow editor arrives is still picked out after it", async () => {
   await clearLane();
   const id = await card("Selection before the editor", "A reply to answer.");
-  const page = await browser.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await browser!.newPage();
+  const problems: string[] = [];
   try {
     await page.setViewport(DESKTOP);
     await page.evaluateOnNewDocument(() => {
@@ -872,7 +872,7 @@ test("a passage picked out before a slow editor arrives is still picked out afte
     // the editor is held back long enough for the reader to be typing in the
     // plain field it starts as, which is the race a real slow first load is
     await page.setRequestInterception(true);
-    const slow = request => {
+    const slow: (request: import("puppeteer-core").HTTPRequest) => void = request => {
       if (new URL(request.url()).pathname === "/cm-markdown.js") {
         setTimeout(() => request.continue().catch(() => {}), 1500);
         return;
@@ -890,7 +890,7 @@ test("a passage picked out before a slow editor arrives is still picked out afte
     await page.focus(ROW);
     await page.keyboard.type("typed before the editor landed");
     await page.evaluate(() => {
-      document.querySelector("article.box.sel textarea").setSelectionRange(6, 12);
+      document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.setSelectionRange(6, 12);
     });
     const before = await page.$eval(ROW, row => ({
       from: row.selectionStart, to: row.selectionEnd,
@@ -927,20 +927,20 @@ test("the typed page's line keeps its picked out passage across the change of fa
       "the line was already an editor with the setting off");
     // a line the page writes in has no selection of its own: what is picked out
     // in it is the document's one selection
-    const pick = (selector, from, to) => page.evaluate((sel, a, b) => {
-      const node = document.querySelector(sel);
+    const pick = (selector: string, from: number, to: number) => page.evaluate((sel, a, b) => {
+      const node = document.querySelector<HTMLElement>(sel)!;
       node.focus();
       const text = node.firstChild || node;
       const range = document.createRange();
       range.setStart(text, a);
       range.setEnd(text, b);
-      const picked = getSelection();
+      const picked = getSelection()!;
       picked.removeAllRanges();
       picked.addRange(range);
     }, selector, from, to);
     const read = () => page.evaluate(sel => {
-      const node = document.querySelector(sel);
-      const picked = getSelection();
+      const node = document.querySelector(sel)!;
+      const picked = getSelection()!;
       const inside = picked.rangeCount > 0 && node.contains(picked.anchorNode) &&
         node.contains(picked.focusNode);
       return { picked: inside ? picked.toString() : "", payload: node.textContent };
@@ -955,7 +955,7 @@ test("the typed page's line keeps its picked out passage across the change of fa
     await page.waitForSelector(`.docsec[data-id="${id}"] .cfline`, { timeout: 30000 });
     await settle(250);
     const on = await page.evaluate(sel => {
-      const node = document.querySelector(sel);
+      const node = document.querySelector(sel)!;
       const view = ComposeFormat.fieldOf(node).view;
       const at = view.state.selection.main;
       return { picked: view.state.sliceDoc(at.from, at.to), payload: node.textContent };
@@ -986,7 +986,7 @@ test("the phone row makes a line under its keyboard and sends without it", async
   await clearLane();
   const id = await card("Phone formatting", "A reply to answer.");
   const { page, problems } = await open(`/m?box=${id}`, PHONE, { fakeViewport: true });
-  const sends = [];
+  const sends: string[] = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/send") sends.push(request.url());
   });
@@ -1016,7 +1016,7 @@ test("the phone row makes a line under its keyboard and sends without it", async
     // the drawn line, and the markdown under it. the phone reads a strike the
     // way the card it sends to does: two tildes, and one pair left standing
     await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.value = "a *word* and **two words** and ~~a cut~~ and ~not cut~";
     });
     await settle(250);
@@ -1061,7 +1061,7 @@ test("the phone row with the setting off is the plain field it always was", asyn
     await page.keyboard.type("plain *stars* stay stars");
     await settle();
     const row = await page.evaluate(() => {
-      const field = document.querySelector("article.box.sel textarea");
+      const field = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       return { payload: field.value, tag: field.tagName, focused: document.activeElement === field };
     });
     assert.equal(row.payload, "plain *stars* stay stars");
@@ -1093,11 +1093,11 @@ test("the typed page's reply line formats, sends and keeps its own undo", async 
     await page.keyboard.type("a *word* and **two words**");
     // the markers of the span the caret is in or beside stay visible on purpose,
     // so the caret is taken off the last one before the line is read
-    await page.evaluate(selector => document.querySelector(selector).setSelectionRange(0, 0), LINE);
+    await page.evaluate(selector => document.querySelector<ComposeFormattingFacedLine>(selector)!.setSelectionRange(0, 0), LINE);
     await settle();
     const line = await page.evaluate(selector => {
-      const node = document.querySelector(selector);
-      const content = node.closest(".cffield").querySelector(".cm-content");
+      const node = document.querySelector(selector)!;
+      const content = node.closest(".cffield")!.querySelector<HTMLElement>(".cm-content")!;
       return { payload: node.textContent, shown: content.innerText,
                italic: content.querySelectorAll(".cf-em").length,
                bold: content.querySelectorAll(".cf-strong").length };
@@ -1109,7 +1109,7 @@ test("the typed page's reply line formats, sends and keeps its own undo", async 
     await shot(page, "typed-page-line");
 
     // shift enter carries a bullet here too
-    await page.evaluate(selector => { document.querySelector(selector).textContent = "- one"; }, LINE);
+    await page.evaluate(selector => { document.querySelector(selector)!.textContent = "- one"; }, LINE);
     await page.focus(LINE);
     await chord(page, "Enter", "Shift");
     await settle();
@@ -1131,7 +1131,7 @@ test("the typed page's reply line formats, sends and keeps its own undo", async 
       "one line's undo reached into another");
 
     // and enter sends the reply line's markdown to that card
-    await page.evaluate(selector => { document.querySelector(selector).textContent = "sent as *markdown*"; }, LINE);
+    await page.evaluate(selector => { document.querySelector(selector)!.textContent = "sent as *markdown*"; }, LINE);
     await page.focus(LINE);
     const sent = page.waitForResponse(response => new URL(response.url()).pathname === "/send");
     await page.keyboard.press("Enter");
@@ -1158,18 +1158,18 @@ test("the row draws headings, code spans and links, and leaves a stray tilde as 
     await pickDesktopCard(page, id);
     await editorOn(page);
     await page.evaluate(() => {
-      const row = document.querySelector("article.box.sel textarea");
+      const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.value = "# heading\n`code *stars* here`\n[a link](https://example.invalid)\n" +
         "about ~5 minutes, see ~/notes\n~one pair~ stays and ~~two pairs~~ cut";
     });
     await settle(250);
     const out = await page.evaluate(() => {
-      const content = document.querySelector("article.box.sel .cm-content");
-      const of = name => [...content.querySelectorAll(name)].map(node => node.textContent);
+      const content = document.querySelector<HTMLElement>("article.box.sel .cm-content")!;
+      const of: (name: string) => string[] = name => [...content.querySelectorAll(name)].map(node => node.textContent);
       return { shown: content.innerText,
-               headingLine: content.querySelector(".cm-line").className,
+               headingLine: content.querySelector(".cm-line")!.className,
                italic: of(".cf-em"), struck: of(".cf-strike"), code: of(".cf-code"), link: of(".cf-link"),
-               payload: document.querySelector("article.box.sel textarea").value };
+               payload: document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!.value };
     });
     assert.match(out.shown, /^heading$/m, "a heading kept its hash in a row nobody is typing in");
     assert.match(out.headingLine, /\bcf-h1\b/, "the heading was not drawn as one");

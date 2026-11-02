@@ -7,25 +7,25 @@
 // board, the list it draws and a card opening in its own project the way its
 // ticket does. Then the bar's markup and sheet, read as written. Checks
 // behaviour, not rendering; no browser starts.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
-const plain = v => JSON.parse(JSON.stringify(v));   // values from the VM, compared as plain data
-function between(text, start, end) {
+const plain: <T>(v: T) => T = v => JSON.parse(JSON.stringify(v));   // values from the VM, compared as plain data
+function between(text: string, start: string, end: string) {
   const a = text.indexOf(start), b = text.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return text.slice(a, b);
 }
 
 // ---- a clock, and a board that answers when told to ----------------------------
-function clock() {
+function clock(): CardSearchPanelClock {
   let next = 1;
-  const timers = new Map();
+  const timers = new Map<number, { fn: () => void; ms: number }>();
   return {
     later: (fn, ms) => { const id = next++; timers.set(id, { fn, ms }); return id; },
     cancel: id => { timers.delete(id); },
@@ -34,10 +34,10 @@ function clock() {
   };
 }
 // a deaf board answers even a search the panel has cancelled
-function board(deaf = false) {
-  const calls = [];
-  const ask = (url, signal) => new Promise((resolve, reject) => {
-    const call = { url, signal, aborted: false, answer: (status, body) => resolve({ status, body }), fail: reject };
+function board(deaf = false): CardSearchPanelBoard {
+  const calls: CardSearchPanelCall[] = [];
+  const ask = (url: string, signal?: AbortSignal | null) => new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+    const call = { url, signal, aborted: false, answer: (status: number, body: unknown) => resolve({ status, body }), fail: reject };
     if (!deaf) signal?.addEventListener("abort", () => {
       call.aborted = true;
       const err = new Error("aborted");
@@ -50,15 +50,15 @@ function board(deaf = false) {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 // an answer from GET /search: each card [id, lane, title, snippet, marks, kind, section]
-const answer = (cards, ready = true) => ({
+const answer = (cards: CardSearchPanelCard[], ready = true): CardSearchPanelAnswer => ({
   q: "", mode: "keyword", total: cards.length, index: { ready, building: !ready },
   results: cards.map(([card, lane, title, snippet = "", marks = [], kind = "user", section = "doing"]) =>
     ({ card, lane, title, section, created: 1, changed: 2, score: 1, mode: "keyword",
        match: { kind, message: "@1", ts: 1, snippet, marks } })),
 });
 
-function logic(extra = {}) {
-  const sandbox = { console, Date, setTimeout, clearTimeout, AbortController, document: { createElement: () => ({}) }, ...extra };
+function logic(extra = {}): CardSearchPanelLogic {
+  const sandbox: any = { console, Date, setTimeout, clearTimeout, AbortController, document: { createElement: () => ({}) }, ...extra };
   vm.createContext(sandbox);
   vm.runInContext(LOGIC, sandbox, { filename: "card-logic.js" });
   return sandbox;
@@ -86,7 +86,7 @@ test("a snippet is cut into plain and marked runs, set as text, with the board's
   assert.deepEqual(pieces.filter(p => p.mark).map(p => p.text), ["rain", "roof"]);
   assert.equal(pieces.map(p => p.text).join(""), "🌧 rain on the roof 🏠 roof");
   // marks out of order, over each other, past the end, or not marks at all
-  assert.deepEqual(plain(L.searchPieces("one two three", [[8, 13], [0, 3], [1, 2], [2, 7], [10, 99], [5], "x", [4, 4]])),
+  assert.deepEqual(plain(L.searchPieces("one two three", [[8, 13], [0, 3], [1, 2], [2, 7], [10, 99], [5], "x", [4, 4]] as number[][])),
     [{ text: "one two", mark: true }, { text: " ", mark: false }, { text: "three", mark: true }]);
   assert.deepEqual(plain(L.searchPieces("abc", null)), [{ text: "abc", mark: false }]);
   assert.deepEqual(plain(L.searchPieces("", [[0, 2]])), []);
@@ -96,7 +96,7 @@ test("a snippet is cut into plain and marked runs, set as text, with the board's
 });
 
 test("a title marks each word that starts with a word typed, and each word the board marked in the snippet", () => {
-  const marked = (title, q, snippetMarks = []) =>
+  const marked = (title: string, q: string, snippetMarks: [snippet?: string, marks?: number[][]] = []) =>
     plain(L.searchTitlePieces(title, q, plain(L.searchPieces(...snippetMarks)))).filter(p => p.mark).map(p => p.text);
   assert.deepEqual(marked("Gutter repair at the back", "gut REP"), ["Gutter", "repair"]);
   // the start of a word only, as the board marks a snippet
@@ -110,7 +110,7 @@ test("a title marks each word that starts with a word typed, and each word the b
 test("the cards come in a group for each project, in the order of each group's best card", () => {
   const { groups, rows } = plain(L.searchGroups(answer([
     ["a", "garden", "A"], ["b", "facilitator", "B"], ["c", "garden", "C"], ["d", "house", "D"], ["e", "facilitator", "E"],
-  ]).results.concat([null, { lane: "x" }])));
+  ]).results.concat([null, { lane: "x" }] as CardSearchPanelHit[])));
   assert.deepEqual(groups.map(g => [g.lane, g.rows.map(r => r.card)]),
     [["garden", ["a", "c"]], ["facilitator", ["b", "e"]], ["house", ["d"]]]);
   // the order the cards are shown in, which the arrows walk: the best card is still first
@@ -132,8 +132,8 @@ test("a board that cannot search says so in plain words", () => {
 });
 
 // ---- the search itself ---------------------------------------------------------------
-function searcher(lane = null, deaf = false) {
-  const c = clock(), b = board(deaf), told = [];
+function searcher(lane: string | null = null, deaf = false) {
+  const c = clock(), b = board(deaf), told: string[] = [];
   const s = L.cardSearch({ ask: b.ask, lane, later: c.later, cancel: c.cancel, changed: x => told.push(x.phase) });
   return { s, c, b, told };
 }
@@ -151,7 +151,7 @@ test("typing only sets a timer; the search goes once the field is left alone, wi
   await settle();
   assert.equal(s.phase, "results");
   assert.equal(s.hot, 0, "the first card is picked");
-  assert.equal(s.picked().card, "m1");
+  assert.equal(s.picked()!.card, "m1");
   assert.equal(s.waiting, false);
 });
 
@@ -162,13 +162,13 @@ test("a newer search cancels the one still out, and an answer for words typed ov
   assert.equal(b.calls[0].aborted, true, "the older search was not cancelled");
   b.calls[1].answer(200, answer([["n", "garden", "New"]]));
   await settle();
-  assert.equal(s.picked().card, "n");
+  assert.equal(s.picked()!.card, "n");
   // an answer that comes back anyway, after the words changed, never stands over the newer one
   const late = searcher(null, true);
   late.s.type("one"); late.c.run();
   const first = late.b.calls[0];
   late.s.type("two"); late.c.run();
-  assert.equal(first.signal.aborted, true);
+  assert.equal(first.signal!.aborted, true);
   late.b.calls[1].answer(200, answer([["two", "garden", "Two"]]));
   await settle();
   first.answer(200, answer([["one", "garden", "One"]]));
@@ -213,7 +213,7 @@ test("no card matching, a board still reading, and a board that cannot search ea
   assert.equal(reading.s.building, true);
 
   for (const [status, body, note] of [[404, null, "Search starts working once the board restarts"],
-                                      [503, { error: "x" }, "Search is not running on this board"]]) {
+                                      [503, { error: "x" }, "Search is not running on this board"]] satisfies [number, { error: string } | null, string][]) {
     const t = searcher();
     t.s.type("fence"); t.c.run();
     t.b.calls[0].answer(status, body);
@@ -236,14 +236,14 @@ test("the arrows move the pick one card at a time and stop at either end; the po
   assert.deepEqual(plain(s.rows.map(r => r.card)), ["a", "c", "b"]);
   s.move(-1); assert.equal(s.hot, 0);
   s.move(1); s.move(1); s.move(1); assert.equal(s.hot, 2);
-  assert.equal(s.picked().card, "b");
-  s.point(1); assert.equal(s.picked().card, "c");
+  assert.equal(s.picked()!.card, "b");
+  s.point(1); assert.equal(s.picked()!.card, "c");
   s.point(7); s.point(-1); assert.equal(s.hot, 1);
 });
 
 test("Enter before the pause has run searches at once and is told the first card it finds", async () => {
   const { s, c, b } = searcher();
-  const picked = [];
+  const picked: (string | null)[] = [];
   s.type("gut");
   s.settle(r => picked.push(r && r.card));
   assert.deepEqual(c.pending(), [], "the search did not go at once");
@@ -253,13 +253,13 @@ test("Enter before the pause has run searches at once and is told the first card
   assert.deepEqual(picked, ["m1"]);
   // with the answer on show it is told the picked card straight away
   s.move(0);
-  s.settle(r => picked.push(r.card));
+  s.settle(r => picked.push(r!.card));
   assert.deepEqual(picked, ["m1", "m1"]);
   // and words typed after Enter take its place, so it opens nothing
   s.type("gutter"); c.run();
   s.settle(r => picked.push("again " + (r && r.card)));
   s.type("gutters"); c.run();
-  b.calls.at(-1).answer(200, answer([["m2", "garden", "Gutters"]]));
+  b.calls.at(-1)!.answer(200, answer([["m2", "garden", "Gutters"]]));
   await settle();
   assert.deepEqual(picked, ["m1", "m1"]);
 });
@@ -285,15 +285,15 @@ test("a project's own window asks for its own project alone", () => {
 });
 
 // ---- the panel, on a small DOM ---------------------------------------------------------
-const dom = { active: null };
-const textNode = s => ({ nodeType: 3, textContent: s, parentNode: null });
-function element(tag, cls = "") {
-  const el = {
+const dom: { active: CardSearchPanelElement | null } = { active: null };
+const textNode: (s: string) => CardSearchPanelText = s => ({ nodeType: 3, textContent: s, parentNode: null });
+function element(tag: string, cls = "") {
+  const el: CardSearchPanelElement = {
     tagName: tag.toUpperCase(), nodeType: 1, id: "", classes: new Set(String(cls || "").split(/\s+/).filter(Boolean)),
     children: [], parentNode: null, dataset: {}, attributes: {}, listeners: {}, scrollTop: 0, value: "", seen: 0,
     get className() { return [...this.classes].join(" "); },
     set className(v) { this.classes = new Set(String(v).split(/\s+/).filter(Boolean)); },
-    get classList() {
+    get classList(): CardSearchPanelClassList {
       const c = this.classes;
       return { add: n => c.add(n), remove: n => c.delete(n), contains: n => c.has(n),
         toggle: (n, on) => { if (on === undefined ? !c.has(n) : on) c.add(n); else c.delete(n); } };
@@ -306,10 +306,10 @@ function element(tag, cls = "") {
     removeAttribute(k) { delete this.attributes[k]; },
     appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
     contains(o) { for (let at = o; at; at = at.parentNode) if (at === this) return true; return false; },
-    closest(sel) { for (let at = this; at && at.classes; at = at.parentNode) if (at.classes.has(sel.slice(1))) return at; return null; },
+    closest(sel) { for (let at: CardSearchPanelElement | null = this; at && at.classes; at = at.parentNode) if (at.classes.has(sel.slice(1))) return at; return null; },
     querySelectorAll(sel) {
-      const out = [], name = sel.slice(1);
-      const walk = n => n.children.forEach(c => { if (c.classes?.has(name)) out.push(c); if (c.children) walk(c); });
+      const out: CardSearchPanelElement[] = [], name = sel.slice(1);
+      const walk: (n: CardSearchPanelElement) => void = n => n.children.forEach(c => { if (c.classes?.has(name)) out.push(c); if (c.children) walk(c); });
       walk(this);
       return out;
     },
@@ -320,18 +320,18 @@ function element(tag, cls = "") {
     scrollIntoView() { this.seen++; },
     fire(type, extra = {}) {
       const e = { type, target: this, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra };
-      for (let at = this; at; at = at.parentNode) for (const fn of at.listeners?.[type] || []) fn(e);
+      for (let at: CardSearchPanelElement | null = this; at; at = at.parentNode) for (const fn of at.listeners?.[type] || []) fn(e);
       return e;
     },
   };
   return el;
 }
 
-const box = (id, owner, extra = {}) => ({ id, owner, title: id, bucket: "must", ball: "you", replies: 0, ts: 1, agentTs: 1, ...extra });
-function page(over = {}) {
+const box = (id: string, owner: string, extra: Record<string, unknown> = {}) => ({ id, owner, title: id, bucket: "must", ball: "you", replies: 0, ts: 1, agentTs: 1, ...extra });
+function page(over: CardSearchPanelPageOptions = {}): CardSearchPanelPage {
   dom.active = null;
-  const ids = {}, win = {}, doc = {}, calls = [], store = new Map();
-  const make = (id, tag) => { const el = element(tag); el.id = id; ids[id] = el; return el; };
+  const ids: Record<string, CardSearchPanelElement> = {}, win: Record<string, ((e: any) => void)[]> = {}, doc: Record<string, ((e: any) => void)[]> = {}, calls: string[] = [], store = new Map<string, string>();
+  const make = (id: string, tag: string) => { const el = element(tag); el.id = id; ids[id] = el; return el; };
   const body = element("body", "focus");
   for (const [id, tag] of [["searchbtn", "button"], ["searchpanel", "div"]]) body.appendChild(make(id, tag));
   ids.searchpanel.appendChild(make("searchq", "input"));
@@ -344,7 +344,7 @@ function page(over = {}) {
             box("g1", "garden"), box("g2", "garden", { docked: true }), box("g3", "garden", { done: true }),
             box("h1", "house")],
   };
-  const context = {
+  const context: CardSearchPanelContext = {
     console, Date, AbortController, Promise,
     setTimeout: clk.later, clearTimeout: clk.cancel,
     localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
@@ -373,14 +373,14 @@ function page(over = {}) {
   vm.createContext(context);
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   vm.runInContext(between(HTML, "// ---- the search ---", "// ---- the fat caret"), context, { filename: "index.html search" });
-  const key = (k, extra = {}) => {
+  const key = (k: string, extra: Record<string, unknown> = {}) => {
     let stopped = false;
     const e = { key: k, target: dom.active || body, keyCode: 0, defaultPrevented: false, cancelable: true,
       preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { stopped = true; }, ...extra };
     for (const fn of win.keydown || []) fn(e);
     return { prevented: e.defaultPrevented, stopped };
   };
-  const type = q => { ids.searchq.value = q; ids.searchq.fire("input"); };
+  const type: (q: string) => void = q => { ids.searchq.value = q; ids.searchq.fire("input"); };
   return { context, ids, body, outside, calls, store, clk, b, key, type,
     open: () => ids.searchbtn.fire("click"),
     isOpen: () => body.classes.has("searchopen") && vm.runInContext("searchOpen", context),
@@ -390,19 +390,19 @@ function page(over = {}) {
     hot: () => ids.searchlist.querySelectorAll(".srow").filter(r => r.classes.has("hot")).map(r => r.dataset.at),
   };
 }
-async function found(p, q, cards, ready = true) {
+async function found(p: CardSearchPanelPage, q: string, cards: CardSearchPanelCard[], ready = true) {
   p.type(q);
   p.clk.run();
-  p.b.calls.at(-1).answer(200, answer(cards, ready));
+  p.b.calls.at(-1)!.answer(200, answer(cards, ready));
   await settle();
 }
-const rowText = row => ({
+const rowText: (row: CardSearchPanelElement) => { title: string; section: string; snippet: string | null } = row => ({
   title: row.children[0].children[0].textContent, section: row.children[0].children[1].textContent,
   snippet: row.children[1] ? row.children[1].textContent : null,
 });
-const markedIn = el => {
-  const out = [];
-  const walk = n => (n.children || []).forEach(c => { if (c.tagName === "MARK") out.push(c.textContent); walk(c); });
+const markedIn: (el: CardSearchPanelElement) => string[] = el => {
+  const out: string[] = [];
+  const walk: (n: CardSearchPanelElement) => void = n => (n.children || []).forEach(c => { if (c.tagName === "MARK") out.push(c.textContent); walk(c); });
   walk(el);
   return out;
 };
@@ -619,7 +619,7 @@ test("no card matching says so, a field emptied goes back to the calm line at on
   assert.deepEqual(p.list().map(n => n.textContent), ["Card titles and everything in them, in every project"]);
   assert.equal(p.b.calls.length, 1);
   p.type("fence"); p.clk.run();
-  p.b.calls.at(-1).answer(404, null);
+  p.b.calls.at(-1)!.answer(404, null);
   await settle();
   assert.deepEqual(p.list().map(n => n.textContent), ["Search starts working once the board restarts"]);
   await found(p, "fence", [["g1", "garden", "Fence"]], false);
@@ -636,7 +636,7 @@ test("opened again it searches the same words on the board as it is now", async 
   assert.equal(p.rows().length, 1, "the last cards stay on show until the new answer");
   assert.deepEqual(p.clk.pending(), [150]);
   p.clk.run();
-  assert.equal(p.b.calls.at(-1).url, "/search?q=fence&prefix=1&limit=20");
+  assert.equal(p.b.calls.at(-1)!.url, "/search?q=fence&prefix=1&limit=20");
 });
 
 test("while it is open the board's keys wait, the field keeps its typing and the Chrome shortcuts stay blocked", () => {
@@ -663,7 +663,7 @@ test("while it is open the board's keys wait, the field keeps its typing and the
 // ---- the bar and the sheet, as written ----------------------------------------------------
 const BAR = between(HTML, '<div class="bar">', "<!-- the pill's list");
 const SHEET = [...HTML.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
-const ruleOf = selector => {
+const ruleOf: (selector: string) => string = selector => {
   const at = SHEET.indexOf("\n  " + selector + "{");
   assert.ok(at >= 0, selector + " has no rule");
   return SHEET.slice(at + selector.length + 4, SHEET.indexOf("}", at)).replace(/\s+/g, " ").trim();
@@ -695,7 +695,7 @@ test("the panel is the pill's list's glass, round, shade and timings, with no ac
   assert.match(HTML, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">/);
   const panel = ruleOf("body.focus #searchpanel"), open = ruleOf("body.focus.searchopen #searchpanel");
   const list = ruleOf("body.focus #projmenu"), listOpen = ruleOf("body.focus.projopen #projmenu");
-  const value = (rule, name) => (rule.match(new RegExp("(?:^|; )" + name + ":([^;]+)")) || [])[1];
+  const value = (rule: string, name: string) => (rule.match(new RegExp("(?:^|; )" + name + ":([^;]+)")) || [])[1];
   assert.equal(value(panel, "border-radius"), value(list, "border-radius"));
   assert.equal(value(panel, "border-radius"), "14px");
   for (const name of ["transition", "transform", "opacity", "visibility"]) assert.equal(value(panel, name), value(list, name), name);

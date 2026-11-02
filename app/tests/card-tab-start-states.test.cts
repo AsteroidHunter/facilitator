@@ -12,18 +12,18 @@
 // phone's own test of whether the card on screen holds the keys, and the page's Tab
 // listener lifted from index.html or m.html. The elements are small stand-ins.
 // No browser, layout, server or live board is involved.
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const { test } = require('node:test');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const { test }: typeof import("node:test") = require('node:test');
+const vm: typeof import("node:vm") = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const logic = readFileSync(path.join(ROOT, 'card-logic.js'), 'utf8');
 const mac = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const phone = readFileSync(path.join(ROOT, 'm.html'), 'utf8');
 
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b + end.length);
@@ -42,11 +42,11 @@ const PHONE_TITLE_TAB = between(phone, 'document.addEventListener("keydown", e =
 const BUTTONS = ['histUp', 'histDown', 'sun', 'dock', 'arc', 'x', 'clip', 'send'];
 
 // a stand-in element. kinds are the selectors it answers to in closest()
-function part(name, kinds = []) {
+function part(name: string, kinds: string[] = []): CardTabStopsPart {
   return {
     name, kinds, inside: new Set(),
-    contains(n) { return n === this || this.inside.has(n); },
-    closest(sel) {
+    contains(n: CardTabStopsPart) { return n === this || this.inside.has(n); },
+    closest(sel: string) {
       const wanted = sel.split(/[\s,]+/).filter(Boolean);
       return this.kinds.some(k => wanted.includes(k)) ? this : null;
     },
@@ -55,12 +55,12 @@ function part(name, kinds = []) {
 
 // one page with two cards, '7' and '8', which: 'mac' or 'phone'. titled: false is cards
 // just made (an empty title), true cards that already have a name
-function page(which, { titled = false } = {}) {
-  const doc = { activeElement: null };
-  const names = [];
-  const bodyClasses = new Set();
+function page(which: string, { titled = false }: { titled?: boolean } = {}) {
+  const doc: { activeElement: CardTabStopsPart | null } = { activeElement: null };
+  const names: string[] = [];
+  const bodyClasses = new Set<string>();
   const body = part('body');
-  function focusOn(n) {
+  function focusOn(n: CardTabStopsPart) {
     const prev = doc.activeElement;
     if (prev === n) return;
     doc.activeElement = n;
@@ -68,46 +68,46 @@ function page(which, { titled = false } = {}) {
     if (prev && prev.onblur) prev.onblur();
   }
   // letting go of the focus leaves nothing focused: the card itself ('card7' in the log)
-  function blurOf(n, id) {
+  function blurOf(n: CardTabStopsPart, id: string) {
     if (doc.activeElement !== n) return;
     doc.activeElement = null;
     names.push('card' + id);
     if (n.onblur) n.onblur();
   }
-  function card(id) {
+  function card(id: string) {
     const box = part('box' + id);
     const title = Object.assign(part('title' + id), {
       textContent: titled ? 'Card ' + id : '', isContentEditable: false,
-      setAttribute(n) { if (n === 'contenteditable') this.isContentEditable = true; },
-      removeAttribute(n) { if (n === 'contenteditable') this.isContentEditable = false; },
-      focus() { focusOn(this); }, blur() { blurOf(this, id); },
+      setAttribute(n: string) { if (n === 'contenteditable') this.isContentEditable = true; },
+      removeAttribute(n: string) { if (n === 'contenteditable') this.isContentEditable = false; },
+      focus(this: CardTabStopsPart) { focusOn(this); }, blur(this: CardTabStopsPart) { blurOf(this, id); },
     });
     const ta = Object.assign(part('compose' + id, ['textarea']), {
-      value: 'draft', caret: null, focus() { focusOn(this); }, blur() { blurOf(this, id); },
-      setSelectionRange(a, b) { this.caret = [a, b]; },
+      value: 'draft', caret: null as number[] | null, focus(this: CardTabStopsPart) { focusOn(this); }, blur(this: CardTabStopsPart) { blurOf(this, id); },
+      setSelectionRange(a: number, b: number) { this.caret = [a, b]; },
     });
-    const el = { box, titleEl: title, ta, field: { focused: () => doc.activeElement === ta } };
+    const el: CardTabStopsEls = { box, titleEl: title, ta, field: { focused: () => doc.activeElement === ta } };
     box.inside.add(title); box.inside.add(ta);
     for (const b of BUTTONS) {
-      el[b] = Object.assign(part(b + id), { focus() { focusOn(this); } });
+      el[b] = Object.assign(part(b + id), { focus(this: CardTabStopsPart) { focusOn(this); } });
       box.inside.add(el[b]);
     }
     return el;
   }
-  const els = { 7: card('7'), 8: card('8') };
+  const els: Record<string, CardTabStopsEls> = { 7: card('7'), 8: card('8') };
 
-  const listeners = [], captures = [];
+  const listeners: CardTabStopsListener[] = [], captures: CardTabStopsListener[] = [];
   const context = vm.createContext({
     Date, setTimeout, clearTimeout, setInterval, clearInterval,
     document: {
       get activeElement() { return doc.activeElement; },
       createRange: () => ({ selectNodeContents() {} }),
-      body: { classList: { contains: c => bodyClasses.has(c) } },
-      addEventListener: (type, fn, capture) => (capture ? captures : listeners).push({ type, fn }),
+      body: { classList: { contains: c => bodyClasses.has(c) } satisfies Pick<DOMTokenList, "contains"> },
+      addEventListener: (type: string, fn: (e: CardTabStopsKey) => void, capture?: boolean) => (capture ? captures : listeners).push({ type, fn }),
     },
     getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
     fetch: () => Promise.resolve({}), poll() {}, omniRetitleCard() {},
-    addEventListener: (type, fn) => listeners.push({ type, fn }),
+    addEventListener: (type: string, fn: (e: CardTabStopsKey) => void) => listeners.push({ type, fn }),
     els, selectedId: '7', activeOwner: 'facilitator', arrivedCard: null,
     // what the Mac page declares
     FOCUS: true, draft: false, pageWarn: null, pageMenu: null, setOpen: false, homeOpen: false,
@@ -128,9 +128,9 @@ function page(which, { titled = false } = {}) {
     vm.runInContext(PHONE_LISTENER, context);
   }
   // each card's own listener, the line lifted out of the page
-  const cardListeners = {};
+  const cardListeners: Record<string, (e: CardTabStopsKey) => void> = {};
   for (const id of ['7', '8']) {
-    const sandbox = { box: { addEventListener: (type, fn) => { cardListeners[id] = fn; } }, b: { id }, cardTab: context.cardTab,
+    const sandbox = { box: { addEventListener: (type: string, fn: (e: CardTabStopsKey) => void) => { cardListeners[id] = fn; } }, b: { id }, cardTab: context.cardTab,
       menuOut: () => context.menuOut(), focusBoxAtEnd: context.focusBoxAtEnd };
     vm.runInNewContext(which === 'mac' ? MAC_CARD_LISTENER : PHONE_CARD_LISTENER, sandbox);
   }
@@ -138,7 +138,7 @@ function page(which, { titled = false } = {}) {
   // a key pressed where the focus is: the card's own listener when the key starts inside
   // the card (the title keeps its own), then the page's. a page that has not preventDefault-ed
   // the key leaves it to the browser, which these tests can only report as not taken
-  function press(mods = {}, target = doc.activeElement || body) {
+  function press(mods: Partial<CardTabStopsKey> = {}, target: CardTabStopsPart = doc.activeElement || body) {
     const e = {
       key: 'Tab', target, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
       isComposing: false, defaultPrevented: false,
@@ -154,13 +154,13 @@ function page(which, { titled = false } = {}) {
   }
   const where = () => doc.activeElement ? doc.activeElement.name : 'body';
   return { els, doc, names, context, bodyClasses, body, press, where, focusOn,
-    set: (name, value) => { context[name] = value; } };
+    set: (name: string, value: unknown) => { context[name] = value; } };
 }
 
 const PAGES = ['mac', 'phone'];
 
 // the places the focus can be, and the page's state around them
-const STARTS = [
+const STARTS: [string, (p: ReturnType<typeof page>) => void, (p: ReturnType<typeof page>) => CardTabStopsPart][] = [
   ['nothing focused after a load', () => {}, p => p.body],
   ['after a click on the answer', () => {}, p => p.body],
   ['after a click on bare card', () => {}, p => p.body],
@@ -274,7 +274,7 @@ for (const which of PAGES) {
 }
 
 // the Mac board leaves the key alone while something else holds the board's keys
-const MAC_HELD = [
+const MAC_HELD: [string, (p: ReturnType<typeof page>) => unknown][] = [
   ['Home is up', p => p.set('homeOpen', true)],
   ['a page menu is out', p => p.set('pageMenu', {})],
   ['the delete-page window is up', p => p.set('pageWarn', {})],
@@ -298,7 +298,7 @@ for (const [label, arrange] of MAC_HELD) {
 
 // the phone page does the same while a menu is out over the card, Home is up, or the
 // card is mid-swipe
-const PHONE_HELD = [
+const PHONE_HELD: [string, (p: ReturnType<typeof page>) => unknown][] = [
   ['a menu is out', p => p.set('menuOut', () => ({}))],
   ['Home is up', p => p.set('homeOpen', true)],
   ['a drawer class is on the page', p => p.bodyClasses.add('menuout')],
@@ -321,12 +321,12 @@ test('phone: Shift Tab from nothing puts the caret at the end of the words', () 
 });
 
 // nothing on a card but its text box and its title is a Tab stop
-function node(tag, opts = {}) {
-  const n = {
+function node(tag: string, opts: { tabIndex?: number; href?: string; classes?: string[] } = {}) {
+  const n: CardTabStartNode = {
     nodeType: 1, tagName: tag, tabIndex: tag === 'DIV' ? -1 : 0, kids: [], parent: null, ...opts,
     matches(sel) { return sel.split(',').map(s => s.trim()).some(s => s === tag.toLowerCase() || (s === 'a[href]' && tag === 'A' && this.href)); },
-    closest(sel) { for (let c = this; c; c = c.parent) if (sel.split(',').map(s => s.trim()).some(s => c.classes && c.classes.includes(s.replace('.', '')))) return c; return null; },
-    querySelectorAll(sel) { const out = []; const walk = x => { for (const k of x.kids) { if (k.matches(sel)) out.push(k); walk(k); } }; walk(this); return out; },
+    closest(sel) { for (let c: CardTabStartNode | null = this; c; c = c.parent) if (sel.split(',').map(s => s.trim()).some(s => c.classes && c.classes.includes(s.replace('.', '')))) return c; return null; },
+    querySelectorAll(sel) { const out: CardTabStartNode[] = []; const walk: (x: CardTabStartNode) => void = x => { for (const k of x.kids) { if (k.matches(sel)) out.push(k); walk(k); } }; walk(this); return out; },
     add(k) { k.parent = this; this.kids.push(k); return k; },
   };
   return n;
@@ -336,7 +336,7 @@ function cardTree() {
   const box = node('ARTICLE');
   const title = box.add(node('SPAN', { tabIndex: 0 }));
   const bar = box.add(node('DIV'));
-  const parts = {};
+  const parts: Record<string, CardTabStartNode> = {};
   for (const name of ['histUp', 'histDown', 'sun', 'dock', 'arc', 'x']) parts[name] = bar.add(node('BUTTON'));
   const body = box.add(node('DIV'));
   const reply = body.add(node('DIV'));
@@ -355,9 +355,9 @@ function cardTree() {
 }
 
 function quietContext() {
-  const observers = [];
+  const observers: any[] = [];
   const context = vm.createContext({
-    MutationObserver: class { constructor(fn) { this.fn = fn; observers.push(this); } observe(root, opts) { this.root = root; this.opts = opts; } },
+    MutationObserver: class { constructor(fn: MutationCallback) { (this as any).fn = fn; observers.push(this); } observe(this: { root: CardTabStartNode; opts: MutationObserverInit }, root: CardTabStartNode, opts: MutationObserverInit) { this.root = root; this.opts = opts; } },
   });
   vm.runInContext(logic, context, { filename: 'card-logic.js' });
   return { context, observers };

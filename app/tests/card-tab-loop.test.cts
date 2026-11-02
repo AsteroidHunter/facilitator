@@ -10,23 +10,23 @@
 // focus the way a page does (the one that had it is blurred, so the title's
 // blur commits its name).
 // No browser, layout, server or live board is involved.
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const { test } = require('node:test');
-const vm = require('node:vm');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { readFileSync }: typeof import("node:fs") = require('node:fs');
+const path: typeof import("node:path") = require('node:path');
+const { test }: typeof import("node:test") = require('node:test');
+const vm: typeof import("node:vm") = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const logic = readFileSync(path.join(ROOT, 'card-logic.js'), 'utf8');
 const mac = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const phone = readFileSync(path.join(ROOT, 'm.html'), 'utf8');
 
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b + end.length);
 }
-const line = (source, start) => between(source, start, '\n').trimEnd();
+const line = (source: string, start: string) => between(source, start, '\n').trimEnd();
 
 const MAC_LISTENER = line(mac, 'box.addEventListener("keydown", e => cardTab(');
 const PHONE_LISTENER = line(phone, 'box.addEventListener("keydown", e => { if (!menuOut()) cardTab(');
@@ -37,10 +37,10 @@ const BUTTONS = ['histUp', 'sun', 'dock', 'arc', 'x', 'clip', 'send'];
 
 // one card on a page. which is 'mac' or 'phone'
 // titled: false is a card just made (an empty title), true one that already has a name
-function page(which, { menu = false, titled = false } = {}) {
-  const doc = { activeElement: null, listeners: [] };
-  const names = [];
-  function focusOn(n) {
+function page(which: string, { menu = false, titled = false }: { menu?: boolean; titled?: boolean } = {}) {
+  const doc: CardTabLoopDoc = { activeElement: null, listeners: [] };
+  const names: string[] = [];
+  function focusOn(n: CardTabLoopPart) {
     const prev = doc.activeElement;
     if (prev === n) return;
     doc.activeElement = n;
@@ -48,23 +48,23 @@ function page(which, { menu = false, titled = false } = {}) {
     if (prev && prev.onblur) prev.onblur();
   }
   // letting go of the focus leaves nothing focused: the card itself ('card' in the log)
-  function blurOf(n) {
+  function blurOf(n: CardTabLoopPart) {
     if (doc.activeElement !== n) return;
     doc.activeElement = null;
     names.push('card');
     if (n.onblur) n.onblur();
   }
-  const part = name => ({ name, contains(n) { return n === this; }, focus() { focusOn(this); }, blur() { blurOf(this); } });
+  const part: (name: string) => CardTabLoopPart = name => ({ name, contains(n) { return n === this; }, focus() { focusOn(this); }, blur() { blurOf(this); } });
   const title = Object.assign(part('title'), {
     textContent: titled ? 'Tab cycling' : '', isContentEditable: false,
-    setAttribute(n) { if (n === 'contenteditable') this.isContentEditable = true; },
-    removeAttribute(n) { if (n === 'contenteditable') this.isContentEditable = false; },
+    setAttribute(n: string) { if (n === 'contenteditable') this.isContentEditable = true; },
+    removeAttribute(n: string) { if (n === 'contenteditable') this.isContentEditable = false; },
   });
   const ta = Object.assign(part('compose'), {
-    value: 'draft', caret: null,
-    setSelectionRange(from, to) { this.caret = [from, to]; },
+    value: 'draft', caret: null as number[] | null,
+    setSelectionRange(from: number, to: number) { this.caret = [from, to]; },
   });
-  const el = { titleEl: title, ta, field: { focused: () => doc.activeElement === ta } };
+  const el: CardTabLoopEls = { titleEl: title, ta, field: { focused: () => doc.activeElement === ta } };
   for (const name of BUTTONS) el[name] = part(name);
 
   const calls = { posts: 0, caretAtEnd: 0 };
@@ -73,7 +73,7 @@ function page(which, { menu = false, titled = false } = {}) {
     document: {
       get activeElement() { return doc.activeElement; },
       createRange: () => ({ selectNodeContents() {} }),
-      addEventListener: (type, fn, capture) => doc.listeners.push({ type, fn, capture }),
+      addEventListener: (type: string, fn: (e: CardTabLoopKey) => void, capture: boolean) => doc.listeners.push({ type, fn, capture }),
     },
     getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
     fetch: () => { calls.posts++; return Promise.resolve({}); },
@@ -82,8 +82,8 @@ function page(which, { menu = false, titled = false } = {}) {
   });
   vm.runInContext(logic, context, { filename: 'card-logic.js' });
 
-  const listeners = [];
-  const box = { addEventListener: (type, fn) => listeners.push(fn) };
+  const listeners: ((e: CardTabLoopKey) => void)[] = [];
+  const box = { addEventListener: (type: string, fn: (e: CardTabLoopKey) => void) => listeners.push(fn) };
   context.box = box;
   context.b = { id: '7' };
   if (which === 'mac') {
@@ -97,7 +97,7 @@ function page(which, { menu = false, titled = false } = {}) {
 
   // a key pressed where the focus is: the page's capture listeners, then the
   // title's own handler (which keeps the key from the card), then the card's
-  function press(key, mods = {}) {
+  function press(key: string, mods: Partial<CardTabLoopKey> = {}) {
     const target = doc.activeElement;
     const e = {
       key, target, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
@@ -115,7 +115,7 @@ function page(which, { menu = false, titled = false } = {}) {
 }
 
 const PAGES = ['mac', 'phone'];
-const where = p => p.doc.activeElement ? p.doc.activeElement.name : null;
+const where: (p: ReturnType<typeof page>) => string | null = p => p.doc.activeElement ? p.doc.activeElement.name : null;
 
 for (const which of PAGES) {
   test(`${which}: Tab with the focus on a button of the card goes to the title`, () => {
@@ -198,7 +198,7 @@ for (const which of PAGES) {
 
   test(`${which}: chords with Control, Command or Option, composing and other keys are left alone`, () => {
     for (const [key, mods] of [['Tab', { ctrlKey: true }], ['Tab', { metaKey: true }], ['Tab', { altKey: true }],
-      ['Tab', { isComposing: true }], ['Enter', {}], ['Escape', {}], ['ArrowDown', {}]]) {
+      ['Tab', { isComposing: true }], ['Enter', {}], ['Escape', {}], ['ArrowDown', {}]] satisfies [string, Partial<CardTabLoopKey>][]) {
       const p = page(which);
       p.sun.focus();
       const e = p.press(key, mods);

@@ -1,26 +1,26 @@
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
-const { saveNotes } = require("./saved-notes.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { saveNotes }: import("./saved-notes.cts").Api = require("./saved-notes.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const REFUSAL = "notes were removed; send progress as a normal /reply under /working";
 const PROGRESS_REFUSAL = "progress updates were removed; send progress as a normal /reply under /working";
 
-let child;
-let fixtureDir;
-let origin;
-let port;
+let child: CardComposeChild;
+let fixtureDir: string;
+let origin: string;
+let port: number;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as CardComposeProbeServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -29,15 +29,15 @@ async function freePort() {
   return port;
 }
 
-async function api(route, options = {}) {
+async function api(route: string, options: RequestInit = {}): Promise<{ status: number; body: any }> {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
 
 async function boxState() {
-  const { status, body } = await api("/state");
+  const { status, body }: { status: number; body: BoardState } = await api("/state");
   assert.equal(status, 200);
-  return { board: body, box: body.boxes.find(box => box.id === "m1") };
+  return { board: body, box: body.boxes.find(box => box.id === "m1")! };
 }
 
 async function claim() {
@@ -81,7 +81,7 @@ async function stopServer() {
 }
 
 // what a card saved before /note was removed holds, written while the board is down
-async function restartWithNotes(texts, options) {
+async function restartWithNotes(texts: string[], options?: { took?: boolean; hb?: number | null }) {
   await stopServer();
   saveNotes(dataOf(fixtureDir), "m1", texts, options);
   await startServer();
@@ -114,10 +114,10 @@ after(async () => {
 });
 
 // everything a page draws a card from that a note used to move
-const SHOWN = ["state", "ball", "bg", "writing", "pending", "pendingTexts", "pendingStates", "notedTexts",
+const SHOWN: (keyof BoardBox)[] = ["state", "ball", "bg", "writing", "pending", "pendingTexts", "pendingStates", "notedTexts",
   "reply", "replyFull", "replyShort", "replies", "olderReplies", "replyKind", "replyId", "replyTs",
   "answered", "agentTs", "ts"];
-const shown = box => Object.fromEntries(SHOWN.map(field => [field, box[field]]));
+const shown: (box: BoardBox) => Record<string, unknown> = box => Object.fromEntries(SHOWN.map(field => [field, box[field]]));
 
 test("a stale /note is refused and leaves the card, its claim and its messages as they were", async () => {
   let result = await api("/send?box=m1", { method: "POST", body: "Start the work" });
@@ -170,7 +170,7 @@ test("progress is a normal reply under /working: green with the message answered
   assert.equal(state.box.ball, "me");
   assert.equal(state.box.bg, true);
   assert.equal(state.box.pending, 0, "the message the reply answered still waits at the bottom");
-  assert.deepEqual(state.box.answered.map(m => m.text), ["Carry on with the next part"]);
+  assert.deepEqual(state.box.answered!.map(m => m.text), ["Carry on with the next part"]);
   assert.equal(state.box.replyKind, "agent");
   assert.equal(state.board.busy.facilitator, null);
 
@@ -195,7 +195,7 @@ test("a card saved in the note state loads in it and leaves it as it always did"
   assert.equal(state.box.replyKind, "note");
   assert.equal(state.box.olderReplies, 2, "the note hid a completed reply beneath it");
   assert.deepEqual((await api("/history?box=m1")).body.replies, ["Finished", "Halfway there"]);
-  const thread = await api("/thread?box=m1&n=20");
+  const thread: { status: number; body: ThreadAnswer } = await api("/thread?box=m1&n=20");
   assert.deepEqual(thread.body.messages.filter(message => message.kind === "note").map(message => message.text),
     ["Still working"]);
   result = await api("/working?box=m1&v=0", { method: "POST" });
@@ -208,7 +208,7 @@ test("a card saved in the note state loads in it and leaves it as it always did"
   assert.equal(result.status, 200);
   state = await boxState();
   assert.deepEqual([state.box.state, state.box.ball], ["yours", "you"]);
-  assert.deepEqual(state.box.answered.map(m => m.text), ["A follow-up the note left queued"]);
+  assert.deepEqual(state.box.answered!.map(m => m.text), ["A follow-up the note left queued"]);
 
   // a note whose heartbeat ran out while the board was down rests at the first reading
   await restartWithNotes(["Checking one more thing"], { hb: Date.now() / 1000 - 600 });
@@ -261,7 +261,7 @@ test("a stale /progress is refused and leaves the card, its claim, its messages 
   assert.equal(result.status, 200);
   const answered = await boxState();
   assert.deepEqual([answered.box.state, answered.box.ball], ["yours", "you"]);
-  assert.deepEqual(answered.box.answered.map(m => m.text), ["Check the logs again"]);
+  assert.deepEqual(answered.box.answered!.map(m => m.text), ["Check the logs again"]);
   assert.equal(answered.board.busy.facilitator, null);
 });
 

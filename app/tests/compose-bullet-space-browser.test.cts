@@ -1,14 +1,14 @@
 // Sequential typing and caret geometry against an invented, ephemeral board.
 // Phone-sized Chromium with iPhone platform metadata is not iOS Safari.
-const assert = require('node:assert/strict');
-const { before, after, test } = require('node:test');
-const { spawn } = require('node:child_process');
-const { createServer } = require('node:http');
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require('node:fs/promises');
-const { tmpdir } = require('node:os');
-const path = require('node:path');
-const puppeteer = require('puppeteer-core');
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { before, after, test }: typeof import("node:test") = require('node:test');
+const { spawn }: typeof import("node:child_process") = require('node:child_process');
+const { createServer }: typeof import("node:http") = require('node:http');
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require('node:fs/promises');
+const { tmpdir }: typeof import("node:os") = require('node:os');
+const path: typeof import("node:path") = require('node:path');
+const puppeteer: typeof import("puppeteer-core") = require('puppeteer-core');
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, '..');
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, '../data/.venv/bin/python3');
@@ -21,19 +21,19 @@ const PLATFORMS = [
   { name: 'phone', viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true } },
   { name: 'desktop', viewport: { width: 1440, height: 900 } },
 ];
-let browser, child, fixtureDir, origin;
-const traces = {};
+let browser: import("puppeteer-core").Browser, child: CardComposeChild, fixtureDir: string, origin: string;
+const traces: Record<string, any[]> = {};
 const settle = (ms = 130) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => { probe.once('error', reject); probe.listen(0, '127.0.0.1', resolve); });
+  const probe = createServer() as CardComposeProbeServer;
+  await new Promise<void>((resolve, reject) => { probe.once('error', reject); probe.listen(0, '127.0.0.1', resolve); });
   const port = probe.address().port;
   await new Promise(resolve => probe.close(resolve));
   return port;
 }
 
-async function api(route, body) {
+async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: 'POST', body });
   assert.ok(response.ok, route + ': ' + response.status);
   return response.json();
@@ -97,13 +97,13 @@ after(async () => {
   if (fixtureDir) await rm(path.dirname(fixtureDir), { recursive: true, force: true });
 });
 
-async function open(platform) {
+async function open(platform: { name: string; viewport: import("puppeteer-core").Viewport }) {
   const state = await (await fetch(origin + '/state')).json();
   for (const box of state.boxes)
     if (box.id !== '0' && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   const { id } = await api('/create?owner=facilitator', 'Invented typing fixture');
   await api(`/reply?box=${id}`, 'A fixture reply.');
-  const page = await browser.newPage();
+  const page: BrowserFixturePage = await browser.newPage();
   await page.setViewport(platform.viewport);
   await page.evaluateOnNewDocument(phone => {
     localStorage.clear();
@@ -114,7 +114,7 @@ async function open(platform) {
       Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.', configurable: true });
     }
   }, platform.name === 'phone');
-  const problems = [];
+  const problems: string[] = [];
   page.on('pageerror', error => problems.push(error.message));
   await page.goto(origin + (platform.name === 'phone' ? `/m?box=${id}` : '/'), { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(cardId => typeof lastState !== 'undefined' && lastState && els[cardId], { timeout: 15000 }, id);
@@ -129,19 +129,19 @@ async function open(platform) {
   return { page, problems };
 }
 
-async function snapshot(page, key) {
+async function snapshot(page: import("puppeteer-core").Page, key: string): Promise<ComposeBulletSpaceSnapshot> {
   await settle();
   return page.evaluate(label => {
-    const row = document.querySelector('article.box.sel textarea');
+    const row = document.querySelector<HTMLTextAreaElement>('article.box.sel textarea')!;
     const view = ComposeFormat.fieldOf(row).view;
-    const rect = r => r && ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
+    const rect: (r: ComposeBulletSpaceRect | null) => ComposeBulletSpaceRect | null = r => r && ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
     const content = view.contentDOM;
-    const selection = window.getSelection();
+    const selection = window.getSelection()!;
     const domCaret = selection.rangeCount ? rect(selection.getRangeAt(0).getBoundingClientRect()) : null;
     const font = getComputedStyle(content);
     const probe = document.createElement('span');
     probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;left:-9999px';
-    for (const property of ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing']) probe.style[property] = font[property];
+    for (const property of ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing'] as const) probe.style[property] = font[property];
     probe.textContent = ' ';
     document.body.append(probe);
     const spaceWidth = probe.getBoundingClientRect().width;
@@ -167,14 +167,14 @@ async function snapshot(page, key) {
   }, key);
 }
 
-async function press(page, key, out, label = key) {
+async function press(page: import("puppeteer-core").Page, key: import("puppeteer-core").KeyInput, out: ComposeBulletSpaceSnapshot[], label: string = key) {
   await page.keyboard.press(key);
   out.push(await snapshot(page, label));
 }
 
-async function screenshot(page, name) {
+async function screenshot(page: import("puppeteer-core").Page, name: string) {
   const clip = await page.evaluate(() => {
-    const r = document.querySelector('article.box.sel .compose').getBoundingClientRect();
+    const r = document.querySelector('article.box.sel .compose')!.getBoundingClientRect();
     return { x: Math.max(0, r.left - 8), y: Math.max(0, r.top - 8), width: Math.min(innerWidth, r.width + 16), height: r.height + 16 };
   });
   await page.screenshot({ path: path.join(EVIDENCE, name + '.png'), clip });
@@ -185,7 +185,7 @@ async function screenshot(page, name) {
 for (const platform of PLATFORMS) {
   test(`${platform.name}: collect each dash and space keystroke`, async () => {
     const { page, problems } = await open(platform);
-    const out = traces[platform.name] = [];
+    const out: ComposeBulletSpaceSnapshot[] = traces[platform.name] = [];
     try {
       out.push(await snapshot(page, 'empty'));
       await press(page, 'Minus', out, 'dash');
@@ -224,7 +224,7 @@ for (const platform of PLATFORMS) {
 
   test(`${platform.name}: sentence hyphens remain literal while typing`, async () => {
     const { page, problems } = await open(platform);
-    const out = traces[platform.name + '-inline'] = [];
+    const out: ComposeBulletSpaceSnapshot[] = traces[platform.name + '-inline'] = [];
     try {
       await page.keyboard.type('A sentence');
       await press(page, 'Space', out, 'before-hyphen');
@@ -232,8 +232,8 @@ for (const platform of PLATFORMS) {
       await press(page, 'Space', out, 'after-hyphen');
       await press(page, 'KeyX', out, 'next-word');
       assert.ok(out.every(s => s.bulletCount === 0));
-      assert.equal(out.at(-1).raw, 'A sentence - x');
-      assert.ok(out[2].caret.left > out[1].caret.left + 0.5);
+      assert.equal(out.at(-1)!.raw, 'A sentence - x');
+      assert.ok(out[2].caret!.left > out[1].caret!.left + 0.5);
       assert.deepEqual(problems, []);
     } finally { await page.close(); }
   });
@@ -242,7 +242,7 @@ for (const platform of PLATFORMS) {
 test('phone: collect a nested item and an ordered item while typing', async () => {
   const { page, problems } = await open(PLATFORMS[0]);
   try {
-    const nested = traces['phone-nested'] = [];
+    const nested: ComposeBulletSpaceSnapshot[] = traces['phone-nested'] = [];
     await page.keyboard.type('- parent');
     await page.keyboard.down('Shift');
     await page.keyboard.press('Enter');
@@ -262,7 +262,7 @@ test('phone: collect a nested item and an ordered item while typing', async () =
     await page.keyboard.press('KeyA');
     await page.keyboard.up('Meta');
     await page.keyboard.press('Backspace');
-    const ordered = traces['phone-ordered'] = [];
+    const ordered: ComposeBulletSpaceSnapshot[] = traces['phone-ordered'] = [];
     await press(page, 'Digit1', ordered, 'ordered-first-digit');
     await press(page, 'Digit0', ordered, 'ordered-second-digit');
     await press(page, 'Period', ordered, 'ordered-period');
@@ -305,17 +305,17 @@ const SPACED_WORDS = 'alpha bravo charlie delta echo foxtrot golf hotel india ju
 // Rows read off document positions and the drawn line, so the same reading is
 // taken on a build that draws the marker differently. Position 0 is inside the
 // marker; textStart is the item's first text character.
-async function rowGeometry(page, textStart) {
+async function rowGeometry(page: import("puppeteer-core").Page, textStart: number) {
   await settle();
   return page.evaluate(start => {
-    const row = document.querySelector('article.box.sel textarea');
+    const row = document.querySelector<HTMLTextAreaElement>('article.box.sel textarea')!;
     const view = ComposeFormat.fieldOf(row).view;
     const line = view.contentDOM.querySelector('.cm-line');
-    const at = pos => {
+    const at: (pos: number) => { left: number; top: number; bottom: number } | null = pos => {
       const c = view.coordsAtPos(pos, 1);
       return c && { left: c.left, top: c.top, bottom: c.bottom };
     };
-    const rows = new Map();
+    const rows = new Map<number, { top: number; left: number; pos: number }>();
     for (let pos = start; pos <= view.state.doc.length; pos++) {
       const c = at(pos);
       if (!c) continue;
@@ -345,9 +345,9 @@ for (const platform of PLATFORMS) {
       assert.ok(!shot.raw.includes('\n'), 'the item was split into more than one source line');
       assert.ok(shot.rows.length >= 2,
         'the token did not wrap, so nothing was asked of the wrap: ' + shot.rows.length);
-      assert.ok(Math.abs(shot.firstGlyph.top - shot.marker.top) < 1,
-        `the marker is drawn on y=${shot.marker.top} and its first glyph on ` +
-        `y=${shot.firstGlyph.top}, so the marker holds a row of its own`);
+      assert.ok(Math.abs(shot.firstGlyph!.top - shot.marker!.top) < 1,
+        `the marker is drawn on y=${shot.marker!.top} and its first glyph on ` +
+        `y=${shot.firstGlyph!.top}, so the marker holds a row of its own`);
       for (const row of shot.rows)
         assert.ok(Math.abs(row.left - shot.column) < 0.75,
           `a row of the item starts at ${row.left} and its column is ${shot.column}`);
@@ -369,7 +369,7 @@ for (const platform of PLATFORMS) {
       assert.equal(shot.raw, '- ' + SPACED_WORDS, 'the row did not keep what was typed');
       assert.ok(shot.rows.length >= 2,
         'the words did not wrap, so nothing was asked of the wrap: ' + shot.rows.length);
-      assert.ok(Math.abs(shot.firstGlyph.top - shot.marker.top) < 1,
+      assert.ok(Math.abs(shot.firstGlyph!.top - shot.marker!.top) < 1,
         'the first word left the marker alone on its row');
       for (const row of shot.rows)
         assert.ok(Math.abs(row.left - shot.column) < 0.75,
@@ -388,9 +388,9 @@ for (const platform of PLATFORMS) {
 // begin on. Any room held back inside the marker is room a later space has to
 // cross before it can show, which is how a typed space becomes invisible.
 test('the first separator ends on the column the words begin on', () => {
-  const column = snapshot => {
+  const column: (snapshot: ComposeBulletSpaceSnapshot) => number = snapshot => {
     const line = snapshot.lines[snapshot.lines.length - 1];
-    return line.rect.left + parseFloat(line.padding);
+    return line.rect!.left + parseFloat(line.padding);
   };
   for (const [name, snapshot] of [
     ['phone dash', traces.phone[2]],
