@@ -3572,7 +3572,7 @@ Python. Enter, any other answer or no terminal keeps it all.
 # the board's data is everything in data/. What install and update keep there
 # for themselves, these and their records named .facilitator-*, uninstall
 # deals with by its own rules, so they alone are no reason to ask
-INSTALL_DATA_NAMES = (".venv", "run.config.json", "seed.json")
+INSTALL_DATA_NAMES = (".venv", "run.config.json", "seed.json", "desktop-app.json")
 DATA_QUESTION = "Keep your board's data (cards, attachments, settings, logs, phone sign-in and backups)? [Y/n] "
 SURE_QUESTION = "Are you sure? Your cards, attachments, settings, logs, phone sign-in and backups will be deleted for good. [y/N] "
 BANNER_GLYPHS = {
@@ -4197,12 +4197,14 @@ def bundle_checkout(bundle):
     return checkout if isinstance(checkout, str) and checkout else None
 
 
-def remove_desktop_app(app):
-    """The app's record goes, and the app itself when it was built for this
-    checkout and nothing runs from it; otherwise where it is is said. macOS keeps
-    its own Login Items list, which only the person changes."""
+def remove_desktop_app(app, keep_data=True):
+    """The app's record goes, unless the board's data is being deleted (the data
+    step takes it with the rest, and a data/ that is a link is left whole), and
+    the app itself when it was built for this checkout and nothing runs from it;
+    otherwise where it is is said. macOS keeps its own Login Items list, which
+    only the person changes."""
     bundle = app["bundle"]
-    if DESKTOP_APP.exists() or DESKTOP_APP.is_symlink():
+    if keep_data and (DESKTOP_APP.exists() or DESKTOP_APP.is_symlink()):
         DESKTOP_APP.unlink()
         ok("Removed the Facilitator app's record.")
     if not bundle or not os.path.isdir(bundle):
@@ -4295,7 +4297,7 @@ def cmd_uninstall(args):
     if not keep:
         remove_board_data()
 
-    remove_desktop_app(app)
+    remove_desktop_app(app, keep)
 
     note = bridge_note(port)
     if note:

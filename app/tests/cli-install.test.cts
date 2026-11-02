@@ -1154,3 +1154,89 @@ test("uninstall refuses unknown options before it touches anything", async () =>
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /⚠ Unknown option: --bogus\.\n  uninstall takes --keep-data or --delete-data\./, refused.stderr);
 });
+
+// uninstall with the Mac app installed: its record (data/desktop-app.json) is the
+// install's own, so alone it is no board data to ask about, goes with the data step
+// when the data is deleted, and is never reached through a data/ that is a link
+const existsNow: (target: string) => boolean = target => require("node:fs").existsSync(target);
+
+async function installApp(dir: string) {
+  const bundle = path.join(dir, "Applications", "Facilitator.app");
+  await mkdir(path.join(bundle, "Contents", "MacOS"), { recursive: true });
+  await mkdir(path.join(bundle, "Contents", "Resources"), { recursive: true });
+  await writeFile(path.join(bundle, "Contents", "Resources", "facilitator-app.json"),
+    JSON.stringify({ checkout: path.dirname(dir) }));
+  await mkdir(data(dir), { recursive: true });
+  await writeFile(path.join(data(dir), "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+  return bundle;
+}
+
+// nothing runs from the stand-in bundle, and no pgrep is run for real
+const APP_NOT_RUNNING = [
+  "REAL_RUN_FOR_APP = cli.subprocess.run",
+  "cli.subprocess.run = lambda argv, **kw: (types.SimpleNamespace(returncode=1, stdout='', stderr='')",
+  "                                         if list(argv)[0] == '/usr/bin/pgrep' else REAL_RUN_FOR_APP(argv, **kw))",
+].join("\n");
+
+test("the app's record alone is no board data: nothing is asked, and the record and the app go", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  const bundle = await installApp(dir);
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + answering("n\ny\n") + "\n"
+    + snapshot("cli.cmd_uninstall(['uninstall'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.match(res.out, /No board data found\./);
+  assert.doesNotMatch(res.out, /Keep your board's data|Are you sure\? Your/);
+  assert.equal(existsNow(path.join(data(dir), "desktop-app.json")), false, "the record stayed");
+  assert.equal(existsNow(bundle), false, "the app stayed");
+});
+
+test("--delete-data takes the app's record with the data step, and the app goes", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  const bundle = await installApp(dir);
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + answering("y\n") + "\n"
+    + snapshot("cli.cmd_uninstall(['uninstall', '--delete-data'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.ok(keptNone(res.files), JSON.stringify(res.files));
+  assert.equal(existsNow(path.join(data(dir), "desktop-app.json")), false);
+  assert.doesNotMatch(res.out, /Removed the Facilitator app's record/, "the record was removed outside the data step");
+  assert.match(res.out, /Removed the Facilitator app at /);
+  assert.equal(existsNow(bundle), false, "the app stayed");
+});
+
+test("--keep-data keeps the data and removes the app's record and the app", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  const bundle = await installApp(dir);
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + snapshot("cli.cmd_uninstall(['uninstall', '--keep-data'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.ok(keptAll(res.files), JSON.stringify(res.files));
+  assert.equal(existsNow(path.join(data(dir), "desktop-app.json")), false);
+  assert.match(res.out, /Removed the Facilitator app's record\./);
+  assert.equal(existsNow(bundle), false);
+});
+
+test("--delete-data with a data/ that is a link leaves the link, the data and the app's record alone", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  const bundle = await installApp(dir);
+  const outside = path.join(dir, "..", "..", "elsewhere-data-app");
+  await rename(data(dir), outside);
+  await symlink(outside, data(dir));
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + answering("y\n") + "\n"
+    + snapshot("cli.cmd_uninstall(['uninstall', '--delete-data'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.ok(keptAll(res.files), "board data went through the link: " + JSON.stringify(res.files));
+  assert.ok((await lstat(data(dir))).isSymbolicLink(), "the linked data/ was removed");
+  assert.equal(existsNow(path.join(outside, "desktop-app.json")), true, "the record was removed through the link");
+  assert.equal(existsNow(path.join(outside, "uploads-old", "keep.png")), true);
+  assert.equal(existsNow(bundle), false, "the app itself still goes");
+});
