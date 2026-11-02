@@ -8714,23 +8714,34 @@ function phoneMagicPlaceBig(){
   s.setProperty("--mb-big-l", was.left + edge + "px");
   s.setProperty("--mb-big-r", innerWidth - was.left - was.width + edge + "px");
   s.setProperty("--mb-big-b", innerHeight - was.top - was.height + edge + "px");
-  const at = PB.el.classList.contains("full") ? { left: "0px", top: "0px", width: innerWidth + "px", height: innerHeight + "px" }
+  const screen = phoneMagicScreen();
+  const at = PB.el.classList.contains("full") ? { left: "0px", top: screen.top + "px", width: innerWidth + "px", height: screen.height + "px" }
     : phoneMagicTravel().box;
   Object.assign(s, { left: at.left, top: at.top, width: at.width, height: at.height, visibility: PB.view.waiting() ? "hidden" : "" });
 }
-// where the move out ends and the move back sets off: the whole screen,
+// the screen the expanded box takes: the whole of it, and with a keyboard up
+// the part the keyboard leaves, standing where the page's shell stands
+// (applyShell). its scroller then ends at the keyboard's top, so the caret's
+// line is brought into view inside the box and the phone has no cause to
+// move the page
+function phoneMagicScreen(){
+  const kb = appliedObstruction && appliedTop !== null;
+  return { top: kb ? appliedTop : 0, height: kb ? appliedVvHeight : innerHeight };
+}
+// where the move out ends and the move back sets off: its screen (above),
 // drawn as the box is on its way, laid out inside as it is in the drawer
 // (#mbface:is(.big, .moving)). its edge line just past the screen's edges,
 // clear, and its corners square; the white of its padding standing in for
 // the status bar's height over words, a page or a site, and for the bar's
 // extra height under the buttons, so what it holds ends where it ends once
 // it has landed. its buttons moved on their own left, from the bar's ends to
-// where they stand once it has landed. so the last frame is the whole screen
-// as it stands landed (.full), and nothing moves as it lands
+// where they stand once it has landed. so the last frame is its screen as it
+// stands landed (.full), and nothing moves as it lands
 const PB_HOME = { left: "0px" };
 function phoneMagicTravel(){
   const { safe, edge } = phoneMagicSafe(), big = n => parseFloat(PB.el.style.getPropertyValue("--mb-big-" + n)) || 0;
-  return { box: { left: -edge + "px", top: -edge + "px", width: innerWidth + 2 * edge + "px", height: innerHeight + 2 * edge + "px",
+  const screen = phoneMagicScreen();
+  return { box: { left: -edge + "px", top: screen.top - edge + "px", width: innerWidth + 2 * edge + "px", height: screen.height + 2 * edge + "px",
       borderRadius: "0px", borderColor: "transparent",
       paddingTop: PB.view.body.matches('[data-kind="image"], .alone') ? "0px" : safe.top + "px", paddingBottom: big("b") + "px" },
     grow: { left: big("l") + "px" }, close: { left: -big("r") + "px" } };
@@ -9118,6 +9129,19 @@ function drawerSwapFirstFrame(playing){
   runMenu = function(panel, v, ...more){
     if (panel === tickets && !(v > 0)) phoneMagicSmall();
     return moveMenu(panel, v, ...more);
+  };
+  // a page in the box being typed in is typing, as the page's own fields are.
+  // the frame cannot be looked into, so the frame holding the focus stands for
+  // the caret in it: the keyboard is measured, a page the phone moves for the
+  // caret is put back, and what the keyboard's close leaves is cleaned up
+  // (readWorld, reconcile, keyboardClosed). and every reading of the keyboard
+  // places the expanded box again, on the frame the shell takes it
+  // (phoneMagicPlaceBig)
+  const pageField = editing, shell = applyShell;
+  editing = () => pageField() || !!document.activeElement?.matches?.("#mbface .mbframe");
+  applyShell = function(...args){
+    shell(...args);
+    if (PB.view.big) phoneMagicFit();
   };
   apply = function(state){ applyReading(state); phoneMagicSync(); };
   select = function(id, opts){ selectCard(id, opts); phoneMagicSync(); };

@@ -1840,6 +1840,9 @@ function phoneBoxScript(page, { drawn = true } = {}) {
     reachCards() {}, pullGoing: () => false,
     nearbyCards: () => ({ build: new Set([ctx.shownId]), keep: new Set([ctx.shownId]) }),
     phoneShortcutActions: {}, menuShortcutActions: {}, ...pictureTime(),
+    // the page's typing test and keyboard writer, which the box script wraps,
+    // and what the writer last applied: no keyboard unless a test says so
+    editing: () => false, applyShell() {}, appliedObstruction: false, appliedTop: null, appliedVvHeight: null,
     addEventListener: (type, fn, opts) => { (listeners[type] = listeners[type] || []).push({ fn, opts }); },
   };
   const context = vm.createContext(ctx);
@@ -2544,14 +2547,18 @@ test("expanded on the phone, the box is the whole screen: square corners, no edg
   assert.match(sty, /\n  #mbface\.full \.mbbody\{margin-top:calc\(var\(--mb-air\) \+ env\(safe-area-inset-top, 0px\)\)\}/);
   assert.match(sty, /\n  #mbface\.full \.mbbody:is\(\[data-kind="html"\], \[data-kind="url"\]\):has\(> \.mbframe\)\{margin-top:env\(safe-area-inset-top, 0px\)\}/);
   assert.match(sty, /\n  #mbface\.full \.mbbody:is\(\[data-kind="image"\], \.alone\)\{margin-top:0\}/);
-  // the box is placed on the whole screen once landed, and its buttons' insets read off where the 95% box stood
+  // the box is placed on its screen once landed, and its buttons' insets read off where the 95% box stood
   const place = page.match(/function phoneMagicPlaceBig\(\)\{[\s\S]*?\n\}/)[0];
-  assert.match(place, /left: "0px", top: "0px", width: innerWidth \+ "px", height: innerHeight \+ "px"/);
+  assert.match(place, /left: "0px", top: screen\.top \+ "px", width: innerWidth \+ "px", height: screen\.height \+ "px"/);
+  // its screen is the whole screen, and with a keyboard up the part the keyboard leaves, where the page's shell stands
+  const screen = page.match(/function phoneMagicScreen\(\)\{[\s\S]*?\n\}/)[0];
+  assert.match(screen, /const kb = appliedObstruction && appliedTop !== null;\n  return \{ top: kb \? appliedTop : 0, height: kb \? appliedVvHeight : innerHeight \};/);
   for (const side of ["l", "r", "b"]) assert.ok(place.includes('s.setProperty("--mb-big-' + side + '", '), side);
   assert.match(page.match(/function phoneMagicSafe\(\)\{[\s\S]*?\n\}/)[0], /border-top:var\(--edge\) solid transparent/);
   // the move's last frame is that box: the screen with its edge line past it, the status bar's height
   // and the bar's extra foot as padding, the buttons moved to where they stand, nothing else laid out again
   const travel = page.match(/function phoneMagicTravel\(\)\{[\s\S]*?\n\}/)[0];
+  assert.match(travel, /top: screen\.top - edge \+ "px", width: innerWidth \+ 2 \* edge \+ "px", height: screen\.height \+ 2 \* edge \+ "px"/);
   assert.match(travel, /borderRadius: "0px", borderColor: "transparent"/);
   assert.match(travel, /paddingTop: PB\.view\.body\.matches\('\[data-kind="image"\], \.alone'\) \? "0px" : safe\.top \+ "px", paddingBottom: big\("b"\) \+ "px"/);
   assert.match(travel, /grow: \{ left: big\("l"\) \+ "px" \}, close: \{ left: -big\("r"\) \+ "px" \}/);
@@ -3283,6 +3290,17 @@ test("on the phone the button lifts the box into the top layer over a shade, to 
   ctx.phoneMagicPlaceBig();
   assert.deepEqual([box.style.left, box.style.top, box.style.width, box.style.height], ["0px", "0px", "402px", "874px"]);
   assert.equal(px(box.style["--mb-big-b"]), 34 + .5);
+  // with a keyboard up it ends at the keyboard's top, standing where the page's shell stands, and
+  // every reading of the keyboard places it again; the keyboard gone, it is the whole screen
+  const shell = (obstructed, top, height) => {
+    Object.assign(ctx, { appliedObstruction: obstructed, appliedTop: top, appliedVvHeight: height });
+    vm.runInContext("applyShell()", ctx);
+    return [box.style.left, box.style.top, box.style.width, box.style.height];
+  };
+  assert.deepEqual(shell(true, 0, 538), ["0px", "0px", "402px", "538px"], "above the keyboard");
+  assert.deepEqual(shell(true, 140, 538), ["0px", "140px", "402px", "538px"], "with the viewport slid under it");
+  assert.deepEqual(shell(false, null, null), ["0px", "0px", "402px", "874px"], "the keyboard gone");
+  assert.equal(px(box.style["--mb-big-b"]), 34 + .5, "its buttons where they stood");
   body.querySelector = s => s === ".mbaway" ? null : { getBoundingClientRect: () => ({ bottom: 81 }), style: { paddingBottom: "16px" } };
   // the drawer under the shade keeps the foot the box had in it
   box.offsetHeight = 793;
@@ -3319,6 +3337,16 @@ test("on the phone the button lifts the box into the top layer over a shade, to 
   ctx.phoneMagicBig(null);
   vm.runInContext("phoneMagicOff()", ctx);
   assert.equal(PB.view.big, false);
+});
+
+test("on the phone a page in the box being typed in counts as typing, as the page's own fields do, so the keyboard is read for it", () => {
+  const { ctx } = phoneBoxScript(read("m.html"));
+  ctx.document.activeElement = { matches: s => s === "#mbface .mbframe" };
+  assert.equal(vm.runInContext("editing()", ctx), true, "the frame of a page in the box holds the focus");
+  ctx.document.activeElement = { matches: () => false };
+  assert.equal(vm.runInContext("editing()", ctx), false, "anything else is left to the page's own test");
+  ctx.document.activeElement = null;
+  assert.equal(vm.runInContext("editing()", ctx), false, "nothing focused");
 });
 
 test("on the Mac the box zooms out of its place beside the card and back into it as a picture does, its own rectangle eased in step with the shade", () => {
