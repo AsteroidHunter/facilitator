@@ -65,6 +65,7 @@ function run() {
   const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem, SETTINGS_PANE } = require("./pure/login");
   const { trayTemplate, boardStateAfter } = require("./pure/tray-menu");
   const { refusalWords } = require("./pure/refusal");
+  const { keyHeaders, readState } = require("./pure/agent-key");
   const { WindowPass, lockRefusal, MISS_WINDOW_MS } = require("./window-pass");
 
   const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT
@@ -420,15 +421,7 @@ function run() {
   // that does not answer in time, or names none, asks nothing. "Don't ask again"
   // is kept in the profile
   async function askAgents() {
-    let state = null;
-    if (origin) {
-      try {
-        const got = await fetch(origin + "/state", { signal: AbortSignal.timeout(STATE_ASK_MS) });
-        state = await got.json();
-      } catch (e) {
-        state = null;
-      }
-    }
+    const state = origin ? await readState(origin, config.folder, STATE_ASK_MS) : null;
     const lanes = lanesAtStake(state);
     if (!lanes) return true;
     const words = agentsQuestion(lanes);
@@ -703,6 +696,7 @@ function run() {
                            show: !testRun });
     terminal = new TerminalPanel(w, {
       origin: () => origin || "http://127.0.0.1:0",
+      keyHeaders: () => keyHeaders(config.folder),
       log,
       stateFile: path.join(app.getPath("userData"), "terminal-state.json"),
       version: app.getVersion(),

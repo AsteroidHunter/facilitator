@@ -367,9 +367,12 @@ test("no terminal file opens a port, serves a page or names a route; the board's
     for (const re of forbidden) assert.ok(!re.test(text), `${path.basename(file)} matches ${re}`);
   }
   // the one request the terminal makes is the board's own GET /state, for the lanes'
-  // folders; the page makes none of its own
+  // folders, with the agent key the board's lock asks for (read fresh at each call, by
+  // the function the app hands the panel); the page makes none of its own
   const panel = fs.readFileSync(path.join(PROJECT, "src", "terminal-panel.js"), "utf8");
-  assert.deepEqual(panel.match(/fetch\(.*$/gm), ['fetch(this.origin() + "/state", { signal: AbortSignal.timeout(STATE_WAIT_MS) });']);
+  assert.deepEqual(panel.match(/fetch\(.*$/gm),
+                   ['fetch(this.origin() + "/state", { headers: this.keyHeaders(), signal: AbortSignal.timeout(STATE_WAIT_MS) });']);
+  assert.ok(!/agent\.key/.test(panel), "the panel is given the header, it does not read the key file");
   assert.ok(!/fetch\(/.test(fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.js"), "utf8")));
   // the board's server has no terminal route, and since the board this branch last
   // took in nothing under app/ changed but the command (which goes through the app

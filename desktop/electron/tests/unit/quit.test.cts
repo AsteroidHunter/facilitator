@@ -7,6 +7,11 @@ const { quitQuestions, lanesAtStake, agentsQuestion, keepsBoard, replacedLaunch,
   require("../../src/pure/quit-order");
 const { LeaveQuestion, QUESTION }: import("../../ts/leave-question").Api = require("../../src/leave-question");
 const { parseCommand }: import("../../ts/pure/commands").Api = require("../../src/pure/commands");
+const { keyHeaders, readState }: import("../../ts/pure/agent-key").Api = require("../../src/pure/agent-key");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const http: typeof import("node:http") = require("node:http");
 
 test("which questions each way of quitting asks", () => {
   // the app's own Quit, from its menu, the Dock or the menu bar item: all three
@@ -106,4 +111,60 @@ test("the test channel's leave verb", () => {
   assert.deepEqual(p({ do: "quit-question", answer: "cancel" }), { verb: "quit-question", answer: "cancel", dontAsk: false });
   assert.ok(p({ do: "quit-question", answer: "stay" }).error);
   assert.ok(p({ do: "quit-question", answer: "quit", dontAsk: "yes" }).error);
+});
+
+// a stand-in board that refuses a read of /state without the key, as the locked board does
+async function standInBoard(key: string) {
+  const seen: (string | undefined)[] = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.headers.authorization);
+    if (req.url !== "/state" || req.headers.authorization !== "Bearer " + key) {
+      res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: "locked" }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ listening: { alpha: true }, busy: {} }));
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  const origin = "http://127.0.0.1:" + (server.address() as import("node:net").AddressInfo).port;
+  return { origin, seen, close: () => new Promise<void>(done => server.close(() => done())) };
+}
+
+test("the agents question reads /state with the key from data/agent.key, read again at each ask", async () => {
+  const key = "k".repeat(43), other = "j".repeat(43);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-quit-key-"));
+  fs.mkdirSync(path.join(folder, "data"));
+  const board = await standInBoard(key);
+  try {
+    // no key file: the locked board refuses and the question asks nothing
+    assert.equal(await readState(board.origin, folder, 2000), null);
+    assert.equal(lanesAtStake(await readState(board.origin, folder, 2000)), 0);
+    fs.writeFileSync(path.join(folder, "data", "agent.key"), key + "\n");
+    const state = await readState(board.origin, folder, 2000);
+    assert.equal(lanesAtStake(state), 1, "with the key the agent that listens is counted");
+    // the board made a new key (data deleted): the next ask carries the new one, not a held one
+    fs.writeFileSync(path.join(folder, "data", "agent.key"), other + "\n");
+    assert.equal(await readState(board.origin, folder, 2000), null, "the old key is refused");
+    assert.equal(board.seen.at(-1), "Bearer " + other, "the file was read again");
+  } finally {
+    await board.close();
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the key is a bearer header only for a file of the board's key shape", () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-quit-key-"));
+  fs.mkdirSync(path.join(folder, "data"));
+  const file = path.join(folder, "data", "agent.key");
+  try {
+    assert.deepEqual(keyHeaders(folder), {}, "no file");
+    assert.deepEqual(keyHeaders(null), {}, "no folder");
+    for (const text of ["", "short", "a b".repeat(20), "x".repeat(44), "x".repeat(42) + "\r\nHost: evil"]) {
+      fs.writeFileSync(file, text);
+      assert.deepEqual(keyHeaders(folder), {}, JSON.stringify(text));
+    }
+    fs.writeFileSync(file, "A-_".repeat(14) + "a\n");
+    assert.deepEqual(keyHeaders(folder), { Authorization: "Bearer " + "A-_".repeat(14) + "a" });
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
 });

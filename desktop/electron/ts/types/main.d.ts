@@ -192,6 +192,7 @@ interface RunningJobs extends ShellJobs {
 // what the terminal panel is made with (terminal-panel.js, its constructor)
 interface TerminalPanelOptions {
   origin: () => string;
+  keyHeaders?: () => Record<string, string>;
   log: Logger;
   stateFile: string;
   version?: string;

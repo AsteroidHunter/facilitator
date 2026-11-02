@@ -73,6 +73,7 @@ const BACK = { open: "close", close: "open", expand: "reduce", reduce: "expand" 
 class TerminalPanel {
   declare win: Electron.BrowserWindow;
   declare origin: () => string | null;
+  declare keyHeaders: () => Record<string, string>;
   declare log: Logger;
   declare stateFile: string;
   declare focus: boolean;
@@ -105,10 +106,12 @@ class TerminalPanel {
   // asked of nobody; present: puts the board window up, for a question asked while
   // it is closed; contextMenu(wc): the app's right-click menu; onChange(shown);
   // origin: a function, the board's address now, which a move to another pair changes;
+  // keyHeaders: a function, the board's agent key as a header, read fresh at each call,
+  // for its /state (the board's lock asks it of anything but its own window);
   // still: a test run's stand-in for the Mac's Reduce motion
-  constructor(win: Electron.BrowserWindow, { origin, log, stateFile, version = "", focus = true, answers = null, present = () => {},
+  constructor(win: Electron.BrowserWindow, { origin, keyHeaders = () => ({}), log, stateFile, version = "", focus = true, answers = null, present = () => {},
                      contextMenu = () => {}, onChange = () => {}, still = false }: TerminalPanelOptions) {
-    Object.assign(this, { win, origin, log, stateFile, focus, answers, present, contextMenu, onChange });
+    Object.assign(this, { win, origin, keyHeaders, log, stateFile, focus, answers, present, contextMenu, onChange });
     this.still = () => still || reducedMotion();
     this.view = null;
     this.loaded = null;
@@ -489,7 +492,7 @@ class TerminalPanel {
   async folders(fresh: boolean): Promise<Lanes> {
     if (this.known && !fresh) return this.known;
     try {
-      const got = await fetch(this.origin() + "/state", { signal: AbortSignal.timeout(STATE_WAIT_MS) });
+      const got = await fetch(this.origin() + "/state", { headers: this.keyHeaders(), signal: AbortSignal.timeout(STATE_WAIT_MS) });
       this.known = readLanes(await got.json() as UncheckedJson);
     } catch (e) {
       this.log({ kind: "terminal", event: "folders-unread", level: "error" });

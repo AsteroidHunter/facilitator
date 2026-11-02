@@ -129,6 +129,10 @@
       "output": "desktop/electron/src/permissions.js"
     },
     {
+      "source": "desktop/electron/ts/pure/agent-key.ts",
+      "output": "desktop/electron/src/pure/agent-key.js"
+    },
+    {
       "source": "desktop/electron/ts/pure/clock.ts",
       "output": "desktop/electron/src/pure/clock.js"
     },
