@@ -12,6 +12,7 @@
     { "path": "./pages/phone" },
     { "path": "./pages/phone/tsconfig.drawer.json" },
     { "path": "./pages/board" },
-    { "path": "./tools" }
+    { "path": "./tools" },
+    { "path": "./parked" }
   ]
 }

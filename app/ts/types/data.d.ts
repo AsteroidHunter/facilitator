@@ -147,6 +147,11 @@ interface QuickNoteMeta {
 interface QuickNote extends QuickNoteMeta {
   text: string;
 }
+// /quicknotes: every quick note with its words, and the board's revision (_get_quicknotes)
+interface QuickNotesReading {
+  notes: QuickNote[];
+  rev: number;
+}
 
 // one task of a workspace (_post_ws_task): its id, its words, and where it stands
 interface WorkspaceTask {

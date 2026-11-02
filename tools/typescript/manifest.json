@@ -1,6 +1,14 @@
 {
   "outputs": [
     {
+      "source": "app/ts/parked/quick-note.ts",
+      "output": "app/parked/quick-note.js"
+    },
+    {
+      "source": "app/ts/parked/right-toolbar.ts",
+      "output": "app/parked/right-toolbar.js"
+    },
+    {
       "source": "app/ts/shared/board-line.ts",
       "output": "app/board-line.js"
     },
@@ -357,6 +365,12 @@
       "regions": [
         "app/ts/pages/page/1-folder-picker-keys.ts",
         "app/ts/pages/page/2-page.ts"
+      ]
+    },
+    {
+      "page": "app/parked/right-toolbar.html",
+      "regions": [
+        "app/ts/parked/right-toolbar-1.ts"
       ]
     }
   ],

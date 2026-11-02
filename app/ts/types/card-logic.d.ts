@@ -841,10 +841,17 @@ interface QuickNoteStep {
 // storage, the cards the board holds now, and a timer
 interface QuickNoteDeps {
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
-  storage: Storage;
+  storage: QuickNoteStorage;
   boxes: () => HostBox[];
   schedule: (fn: () => void, ms: number) => number;
   cancel: (id: number) => void;
+}
+// where a session keeps the note on show (one key, read, written and removed): the
+// page's localStorage, or a memory of the session's own (the parked notes panel's)
+interface QuickNoteStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
 }
 // what the quick note's overlay is made with (quickNoteOverlay's opts): the session's
 // needs, and who is told as it opens, closes, changes and comes to rest
