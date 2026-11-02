@@ -1,6 +1,8 @@
 {
   "extends": "../tsconfig.pages.json",
   "compilerOptions": {
+    "noImplicitAny": true,
+    "noImplicitThis": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/app-parked.tsbuildinfo"
   },
   // the parked scripts ran in the board page and are checked against its own files,
