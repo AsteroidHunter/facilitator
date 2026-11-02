@@ -5,26 +5,26 @@
 // two drops' outline, frame by frame, read off the real card-logic.js and
 // card-tokens.css. boxes are synthetic; no layout engine runs, so nothing here
 // claims how the merge looks on a phone (it was watched on the simulator)
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { test } = require("node:test");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { test }: typeof import("node:test") = require("node:test");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const CSS = readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 const DESKTOP = readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const code = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
-function load() {
-  const context = vm.createContext({ console });
+function load(): SentCoalesceLoaded {
+  const context = vm.createContext({ console }) as SentCoalesceContext;
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   return { context, run: source => vm.runInContext(source, context) };
 }
-const plain = value => JSON.parse(JSON.stringify(value));
-const m = (text, stage) => ({ text, stage });
+const plain: <T>(value: T) => T = value => JSON.parse(JSON.stringify(value));
+const m = (text: string, stage: string) => ({ text, stage });
 // the groups a pass gives, as the words in each
-const words = groups => plain(groups.map(group => group.msgs.map(one => one.text)));
+const words: (groups: SentCoalesceGroup[]) => string[][] = groups => plain(groups.map(group => group.msgs.map(one => one.text)));
 
 test("where a message stands is the owner's three places: not delivered yet, Delivered and Read", () => {
   const { context } = load();
@@ -83,7 +83,7 @@ test("a bubble once joined stays one whatever its messages do next, and keeps it
 
 // a message an agent sent for the reader (by=agent on /send) is marked with a
 // robot on its own row, so it never shares a bubble with the reader's own
-const bot = (text, stage) => ({ text, stage, by: "agent" });
+const bot = (text: string, stage: string) => ({ text, stage, by: "agent" });
 
 test("a message an agent sent stands apart from the reader's own in every place, and a reading says which is which", () => {
   const { context } = load();
@@ -105,14 +105,14 @@ test("a message an agent sent stands apart from the reader's own in every place,
 // the board can keep other words than the ones typed ("Replace curse words",
 // _curse_free in server.py): a send is the same message under the operation id
 // it went under, whatever words the reading brings back for it
-const sent = (text, stage, op) => ({ text, stage, op });
+const sent = (text: string, stage: string, op: string) => ({ text, stage, op });
 
 test("a reading's message keeps the bubble of the send it is, by its operation id, when its words were changed on saving", () => {
   const { context } = load();
   // the board's reading carries each message's id (pendingOps), and none for one sent without
   assert.deepEqual(plain(context.sentFrom({ pendingTexts: ["a", "b"], pendingStates: ["sent", "sent"], pendingOps: [null, "op-b"] })),
     [m("a", "sent"), sent("b", "sent", "op-b")]);
-  // his case: a Delivered bubble standing, and the send flying into its own under it
+  // the case seen: a Delivered bubble standing, and the send flying into its own under it
   const before = [[m("Invented older message", "sent")], [sent("this shit is broken", "sent", "op-2")]];
   const reading = [m("Invented older message", "sent"), sent("this [expletive] is broken", "sent", "op-2")];
   const groups = context.sentGroups(before, reading, null);
@@ -237,7 +237,7 @@ test("only the earlier bubble falls: straight down at its own height until it to
 });
 const EXT = { left: -12, top: -40, right: 183, bottom: 107 };
 // the outline's loops, as points back in the joined bubble's px
-function loops(d) {
+function loops(d: string) {
   return d.split("Z").filter(s => s.includes("M")).map(s => s.replace("M", "").split("L")
     .map(p => p.trim().split(/\s+/).map(Number)).map(([x, y]) => [x + EXT.left, y + EXT.top]));
 }
@@ -245,7 +245,7 @@ function loops(d) {
 // a column as the phone stands one (the simulator's numbers): bubbles 52.5px
 // tall (a long one 99px) 25.6px apart, laid out up from the foot, in the joined
 // bubble's own px, the joined bubble 99px tall and 260px wide, its corner 18px
-function columnOf(talls, widths = talls.map(() => 150)) {
+function columnOf(talls: number[], widths = talls.map(() => 150)) {
   const W = 260, H = 99, gap = 25.6;
   const B0 = [];
   let foot = H;
@@ -260,7 +260,7 @@ test("a column all lets go at once, keeps the room between its bubbles while the
   const { context } = load();
   const { B0, W, H, r } = columnOf([52.5, 52.5, 99, 52.5, 52.5]);
   const plan = context.sentColumnPlan(B0, W, H, r);
-  const at = ms => context.sentColumnShape(plan, ms);
+  const at: (ms: number) => SentCoalesceColumnShape = ms => context.sentColumnShape(plan, ms);
   const first = Math.min(...plan.falls.map(f => f.lands));
   // the first frame is the column as it stood, and the foot never moves down or up
   at(0).boxes.forEach((box, i) => assert.deepEqual(plain({ top:box.top, bottom:box.bottom }), { top:B0[i].top, bottom:B0[i].bottom }));
@@ -268,11 +268,11 @@ test("a column all lets go at once, keeps the room between its bubbles while the
     const tops = at(ms).boxes.map(box => box.top);
     const fallen = tops.slice(0, -1).map((top, i) => top - B0[i].top);
     assert.ok(fallen.every(d => d > 0 && Math.abs(d - fallen[0]) < 1e-9), `the bubbles over the foot did not fall as one at ${ms}ms`);
-    assert.equal(tops.at(-1), B0.at(-1).top, "the foot moved");
+    assert.equal(tops.at(-1), B0.at(-1)!.top, "the foot moved");
     assert.ok(Math.abs(fallen[0] - .5 * plan.pull * ms * ms) < 1e-9, "the fall is not from rest on a steady pull");
   }
   // twice the time, four times the way
-  const d = ms => at(ms).boxes[0].top - B0[0].top;
+  const d: (ms: number) => number = ms => at(ms).boxes[0].top - B0[0].top;
   assert.ok(Math.abs(d(first / 2) - 4 * d(first / 4)) < 1e-9);
   assert.equal(load().run("COLUMN_PULL"), 1.25e-3);
 });
@@ -317,10 +317,10 @@ test("a column's outline is exactly its bubbles on the first frame and exactly t
   const { B0, W, H, r } = columnOf([52.5, 99, 52.5, 52.5], [90, 260, 150, 120]);
   const plan = context.sentColumnPlan(B0, W, H, r);
   const ext = { left:-4, top:B0[0].top - 4, right:W + 4, bottom:H + 4 };
-  const path = state => state.boxes.slice(0, -1).map((box, i) =>
+  const path: (state: SentCoalesceColumnShape) => string[] = state => state.boxes.slice(0, -1).map((box, i) =>
     context.sentGooPath(box, state.boxes[i + 1], r, state.joints[i].k, state.joints[i].bow, ext));
   const start = context.sentColumnShape(plan, 0);
-  const box = b => context.sentBoxPath(b, r, v => (v - ext.left).toFixed(2), v => (v - ext.top).toFixed(2));
+  const box: (b: SentCoalesceEdgeBox) => string = b => context.sentBoxPath(b, r, v => (v - ext.left).toFixed(2), v => (v - ext.top).toFixed(2));
   assert.deepEqual(plain(path(start)), B0.slice(0, -1).map((b, i) => box(b) + box(B0[i + 1])), "the first frame is not the bubbles as they stood");
   const end = context.sentColumnShape(plan, plan.end);
   for (const b of end.boxes) {
@@ -388,7 +388,7 @@ test("as the earlier bubble falls the two swell toward each other, touch in the 
   const shared = s.U0.right - Math.max(s.U0.left, s.L0.left);
   assert.ok(joint.length >= 2, "the neck was never seen");
   assert.ok(joint[0][1] < shared * .6, `the drops met along the whole side (${joint[0][1]} of ${shared})`);
-  assert.ok(joint.at(-1)[1] > joint[0][1], "the neck did not widen");
+  assert.ok(joint.at(-1)![1] > joint[0][1], "the neck did not widen");
 });
 
 test("the outline never swells past the column's sides or above the earlier bubble", () => {
@@ -411,7 +411,7 @@ test("the outline never swells past the column's sides or above the earlier bubb
 // the outline inside the squares of a joint's outer corners: the upper box's
 // head, the lower box's foot, and a corner one stands out past the other's side
 // with by a corner or more. how far it stands off the bubbles' own boxes at most
-function cornerOff(context, U, L, r, d, ext, boxes) {
+function cornerOff(context: SentCoalesceContext, U: SentCoalesceEdgeBox, L: SentCoalesceEdgeBox, r: number, d: string, ext: SentCoalesceEdgeBox, boxes: SentCoalesceEdgeBox[]) {
   const squares = [[U.left, U.top], [U.right - r, U.top], [L.left, L.bottom - r], [L.right - r, L.bottom - r]];
   if (L.left - U.left >= r) squares.push([U.left, U.bottom - r]);
   if (U.right - L.right >= r) squares.push([U.right - r, U.bottom - r]);
@@ -429,7 +429,7 @@ test("the outline's outer corners keep their own round on every frame, in a pair
   // short bubble and the corner a wider one stands out with, and the trace cut
   // them square there from about 400ms until the joint let go
   const { context } = load();
-  const pair = (U0, L0, W, H, r) => {
+  const pair = (U0: SentCoalesceEdgeBox, L0: SentCoalesceEdgeBox, W: number, H: number, r: number) => {
     const L1 = { left:0, top:Math.max(0, Math.min(L0.top, H - 2 * r)), right:W, bottom:H };
     return { U0, L0, L1, U1:{ left:0, top:0, right:W, bottom:Math.min(H, Math.max(U0.bottom - U0.top, L1.top + 2 * r)) }, r };
   };

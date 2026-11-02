@@ -5,13 +5,13 @@
 // origin and reads no storage. The box still takes the picture's shape in the
 // first frame it is shown, with the picture in it, and a new revision shows
 // the new picture. Its own headless Chrome on a copy of the board on spare ports.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const SEED = { title: "box picture browser fixture", items: [
@@ -19,14 +19,14 @@ const SEED = { title: "box picture browser fixture", items: [
   { id: "p2", bucket: "now", title: "Plain card", owner: "facilitator" },
 ] };
 // a drawing with its own width and height, which is the shape the box takes
-const svg = (w, h, fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">` +
+const svg = (w: number, h: number, fill: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">` +
   `<rect width="${w}" height="${h}" fill="${fill}"/><circle cx="${w / 2}" cy="${h / 2}" r="${h / 3}" fill="#f2c94c"/></svg>`;
 const ADDRESS = /^\/magic\/img\?box=p1&rev=\d+$/;
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 
-let board, browser, profile, home;
+let board: BoardFixture, browser: import("puppeteer-core").Browser, profile: string, home: string;
 
-const fill = async (w, h, colour) => {
+const fill = async (w: number, h: number, colour: string) => {
   const r = await fetch(`${board.origin}/magic?box=p1&kind=image&title=Drawing`, { method: "POST", body: svg(w, h, colour) });
   assert.equal(r.status, 200);
   return (await r.json()).rev;
@@ -36,10 +36,10 @@ const fill = async (w, h, colour) => {
 // screen (on the Mac board the box is on and not hidden; on the phone it is
 // out in the drawer and not hidden), its picture's address and whether it is
 // in, and the box's and the picture's sizes
-function watchFrames(phone) {
+function watchFrames(phone: boolean) {
   window.boxFrames = [];
   const frame = () => {
-    const box = document.querySelector(phone ? "#mbface" : "#magicbox"), img = box && box.querySelector(".mbimg");
+    const box = document.querySelector<HTMLElement>(phone ? "#mbface" : "#magicbox"), img = box && box.querySelector<HTMLImageElement>(".mbimg");
     const r = box && box.getBoundingClientRect(), p = img && img.getBoundingClientRect();
     const out = phone ? tickets.classList.contains("boxface") && tickets.classList.contains("open") : box && box.classList.contains("on");
     window.boxFrames.push({ shown: !!box && !!out && box.style.visibility !== "hidden",
@@ -52,7 +52,7 @@ function watchFrames(phone) {
 
 // the first frame the box is on screen: its picture is in and drawn at the
 // picture's own shape (w by h), and the box keeps that size from then on
-function firstFrame(frames, w, h) {
+function firstFrame(frames: MagicBoxPictureBrowserFrame[], w: number, h: number) {
   const at = frames.findIndex(f => f.shown);
   assert.ok(at >= 0, "the box never came on screen");
   const first = frames[at];
@@ -64,12 +64,12 @@ function firstFrame(frames, w, h) {
 }
 
 // a picture's address opened as a page of its own, as a new tab would open it
-async function openAlone(src) {
+async function openAlone(src: string) {
   const tab = await browser.newPage();
   const response = await tab.goto(new URL(src, board.origin).href, { waitUntil: "load" });
   const seen = await tab.evaluate(() => ({ origin: self.origin,
     storage: (() => { try { return typeof localStorage.length === "number"; } catch (e) { return false; } })() }));
-  const policy = response.headers()["content-security-policy"] || null;
+  const policy = response!.headers()["content-security-policy"] || null;
   await tab.close();
   return { ...seen, policy };
 }
@@ -90,7 +90,7 @@ after(async () => {
   for (const dir of [profile, home]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const shown = {};
+const shown: { mac?: import("puppeteer-core").Page; phone?: import("puppeteer-core").Page } = {};
 
 test("the Mac board shows a box picture from its own address, at its own shape the moment it is shown", async () => {
   const page = shown.mac = await browser.newPage();
@@ -106,8 +106,8 @@ test("the Mac board shows a box picture from its own address, at its own shape t
   const kept = await page.evaluate(() => [...MB.pictures.values()].map(v => v.src));
   assert.ok(kept.every(src => ADDRESS.test(src)), `the picture is kept as a copy of the page's own: ${kept}`);
   const first = firstFrame(await page.evaluate(() => window.boxFrames), 300, 150);
-  assert.match(first.src, ADDRESS, `the box shows a copy of the page's own: ${first.src}`);
-  assert.match(await page.$eval("#magicbox img.mbimg", img => img.getAttribute("src")), ADDRESS);
+  assert.match(first.src!, ADDRESS, `the box shows a copy of the page's own: ${first.src}`);
+  assert.match(await page.$eval("#magicbox img.mbimg", img => img.getAttribute("src")!), ADDRESS);
 });
 
 test("the phone page shows a box picture from its own address, at its own shape the moment it comes out", async () => {
@@ -120,12 +120,12 @@ test("the phone page shows a box picture from its own address, at its own shape 
   await page.evaluate(() => drawerKey(null, true));
   await page.waitForFunction(() => window.boxFrames.length >= 60, { timeout: 10000 });
   const first = firstFrame(await page.evaluate(() => window.boxFrames), 300, 150);
-  assert.match(first.src, ADDRESS, `the box shows a copy of the page's own: ${first.src}`);
+  assert.match(first.src!, ADDRESS, `the box shows a copy of the page's own: ${first.src}`);
   assert.match(await page.evaluate(() => PB.seen.src), ADDRESS);
 });
 
 test("the picture each page shows, opened by itself, runs in no origin and reads no storage", async () => {
-  for (const [name, page, sel] of [["Mac", shown.mac, "#magicbox img.mbimg"], ["phone", shown.phone, "#mbface img.mbimg"]]) {
+  for (const [name, page, sel] of [["Mac", shown.mac!, "#magicbox img.mbimg"], ["phone", shown.phone!, "#mbface img.mbimg"]] as const) {
     const src = await page.$eval(sel, img => img.src);
     assert.deepEqual(await openAlone(src), { origin: "null", storage: false, policy: "sandbox" }, `${name}: ${src}`);
     assert.ok(!src.startsWith("blob:"), `${name}: the box shows a copy of the page's own: ${src}`);
@@ -133,7 +133,7 @@ test("the picture each page shows, opened by itself, runs in no origin and reads
 });
 
 test("a new revision shows the new picture at its own shape, and the old one is let go", async () => {
-  const mac = shown.mac, phone = shown.phone;
+  const mac = shown.mac!, phone = shown.phone!;
   const rev = await fill(200, 200, "#9b2226");
   const want = `/magic/img?box=p1&rev=${rev}`;
   // both pages are open at once, so one is a page in the background, where
@@ -141,15 +141,15 @@ test("a new revision shows the new picture at its own shape, and the old one is 
   const every = { polling: 100, timeout: 15000 };
   // the Mac board, with the card on screen
   await mac.waitForFunction(src => {
-    const img = document.querySelector("#magicbox img.mbimg"), box = document.getElementById("magicbox");
-    return img && img.getAttribute("src") === src && img.complete && img.naturalWidth === 200 && box.style.visibility !== "hidden";
+    const img = document.querySelector<HTMLImageElement>("#magicbox img.mbimg"), box = document.getElementById("magicbox");
+    return img && img.getAttribute("src") === src && img.complete && img.naturalWidth === 200 && box!.style.visibility !== "hidden";
   }, every, want);
   const macPicture = await mac.$eval("#magicbox img.mbimg", img => { const r = img.getBoundingClientRect(); return r.width / r.height; });
   assert.ok(Math.abs(macPicture - 1) < 0.02, `the new picture is not at its own shape: ${macPicture}`);
   await mac.waitForFunction(() => !MB.pictures.has("p1:1"), every);
   // the phone, with the box out in the drawer
   await phone.waitForFunction(src => {
-    const img = document.querySelector("#mbface img.mbimg");
+    const img = document.querySelector<HTMLImageElement>("#mbface img.mbimg");
     return img && img.getAttribute("src") === src && img.complete && img.naturalWidth === 200;
   }, every, want);
   const phonePicture = await phone.$eval("#mbface img.mbimg", img => { const r = img.getBoundingClientRect(); return r.width / r.height; });

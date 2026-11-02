@@ -5,63 +5,63 @@
 // screen the key is left alone. Run from the page's own source, no browser:
 // the key is recognised by card-logic.js, and the box's holding, remembering
 // and giving back are the functions cut out of index.html as written.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = process.env.MAGIC_BOX_SOURCE_ROOT || path.join(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const HTML = read("index.html");
 
-function cut(from, to) {
+function cut(from: string, to: string) {
   const a = HTML.indexOf(from), b = HTML.indexOf(to, a);
   assert.ok(a >= 0 && b > a, `${from} ... ${to}`);
   return HTML.slice(a, b);
 }
-const fn = name => cut(`function ${name}(`, "\n}\n") + "\n}\n";
+const fn: (name: string) => string = name => cut(`function ${name}(`, "\n}\n") + "\n}\n";
 
 // the card's logic, for the key's recognition
 const logic = vm.createContext({ addEventListener() {}, setTimeout() {}, clearTimeout() {} });
 vm.runInContext(read("card-logic.js"), logic, { filename: "card-logic.js" });
-const resolve = e => logic.cardShortcut({ ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...e });
-const dispatch = (e, actions) => vm.runInContext("dispatchCardShortcut", logic)(e, actions);
+const resolve: (e: Partial<KeyboardEvent>) => any = e => logic.cardShortcut({ ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...e });
+const dispatch = (e: object, actions: object) => vm.runInContext("dispatchCardShortcut", logic)(e, actions);
 
 // a world with a card on screen whose typing box holds a caret, and a box beside it.
 // a field that lets go of the focus forgets its selection, the worst a field can
 // do, so it is the page's putting it back that is tested. editor: the field wears
 // the editor, whose range is an anchor and a head
-function world({ editor = false, open = true, typing = true } = {}) {
-  const doc = { activeElement: null, body: { id: "body" } };
+function world({ editor = false, open = true, typing = true } = {}): MagicBoxKeyWorld {
+  const doc: MagicBoxKeyDoc = { activeElement: null, body: { id: "body" } };
   doc.activeElement = doc.body;
   const classes = new Set(open ? ["on"] : []);
   const inBox = new Set();
   const frame = { where: "frame", blur() { doc.activeElement = doc.body; } };
   inBox.add(frame);
-  const calls = [];
+  const calls: MagicBoxKeyCall[] = [];
   const ta = {
     start: 0, end: 0, dir: "none",
     get selectionStart() { return this.start; }, get selectionEnd() { return this.end; },
     get selectionDirection() { return this.dir; },
-    focus(o) { calls.push(["focus", o]); doc.activeElement = this; },
+    focus(o: FocusOptions) { calls.push(["focus", o]); doc.activeElement = this; },
     blur() { calls.push(["blur"]); this.start = this.end = 0; this.dir = "none"; doc.activeElement = doc.body; },
-    setSelectionRange(a, b, d) {
+    setSelectionRange(a: number, b: number, d: string) {
       calls.push(["range", a, b, d]);
       if (editor) { this.start = Math.min(a, b); this.end = Math.max(a, b); this.dir = a > b ? "backward" : "forward"; }
       else { this.start = a; this.end = b; this.dir = d; }
     },
   };
   const els = { c1: { ta, field: { focused: () => doc.activeElement === ta, formatted: () => editor } } };
-  const el = {
+  const el: MagicBoxKeyBoxEl = {
     style: {}, contains: n => inBox.has(n),
     classList: { contains: c => classes.has(c), toggle: (c, yes) => (yes ? classes.add(c) : classes.delete(c)) },
   };
-  const MB = { el, id: "c1" };
-  const listeners = {};
+  const MB: MagicBoxKeyMB = { el, id: "c1" };
+  const listeners: Record<string, MagicBoxKeyPointerListener[]> = {};
   // no response piped out beside the card, so the key is the box's (pipeJump
   // is read in piped-reply-unit.test.cjs)
-  const sandbox = {
+  const sandbox: MagicBoxKeySandbox = {
     MB, els, document: doc, shownId: "c1", draft: false, pipeJump: () => false,
     boardResponseCard: () => sandbox.card, card: { id: "c1", el: els.c1 },
     addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
@@ -72,7 +72,7 @@ function world({ editor = false, open = true, typing = true } = {}) {
   const table = cut("  magicJump(e, shortcut){", "\n  create(e){");
   const actions = vm.runInContext("({" + table.replace(/\n  },\s*$/, "\n  }") + "})", ctx);
   if (typing) { doc.activeElement = ta; ta.start = 3; ta.end = 8; ta.dir = "backward"; }
-  const press = (key, extra = {}) => {
+  const press = (key: string, extra = {}) => {
     const e = { ctrlKey: true, altKey: true, metaKey: false, shiftKey: false, repeat: false, key,
       defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra };
     const done = dispatch(e, actions);
@@ -122,7 +122,7 @@ test("right with no box does nothing and leaves the key alone", () => {
     ["a box of another card", (() => { const x = world(); x.sandbox.shownId = "c2"; return x; })()],
     ["no card holding the board's keys", (() => { const x = world(); x.sandbox.card = null; return x; })()],
     ["a new card being drafted", (() => { const x = world(); x.sandbox.draft = true; return x; })()],
-  ]) {
+  ] as const) {
     const { e } = w.press("ArrowRight");
     assert.equal(e.defaultPrevented, false, name);
     assert.equal(w.held(), false, name);
@@ -143,7 +143,7 @@ test("left returns to the typing box with the same caret and selection", () => {
     assert.equal(w.ta.start, 3);
     assert.equal(w.ta.end, 8);
     assert.equal(w.ta.dir, "backward");
-    assert.equal(w.calls.find(c => c[0] === "focus")[1].preventScroll, true, "the card does not scroll for it");
+    assert.equal(w.calls.find(c => c[0] === "focus")![1].preventScroll, true, "the card does not scroll for it");
   }
   // a caret with nothing selected
   const w = world();
@@ -199,15 +199,15 @@ test("a click into the box remembers the typing box too, and left goes back to i
 });
 
 test("the page's own page can say left when the sealed frame keeps the key to itself", () => {
-  const { pageDoc } = (() => { const s = vm.createContext({}); vm.runInContext(read("magic-box.js"), s); return s.MagicBox; })();
-  const scripts = doc => [...doc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  const { pageDoc }: MagicBoxApi = (() => { const s = vm.createContext({}); vm.runInContext(read("magic-box.js"), s); return s.MagicBox; })();
+  const scripts: (doc: string) => string[] = doc => [...doc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   // the Mac's page relays the key ahead of anything the agent wrote; the phone's page is as it was
   const mac = pageDoc("<p>x</p>", "w", true), phone = pageDoc("<p>x</p>", "w", false);
   assert.ok(mac.indexOf("'ArrowLeft'") > 0 && mac.indexOf("'ArrowLeft'") < mac.indexOf("<p>x</p>"));
   assert.ok(!/ArrowLeft/.test(phone));
-  const posted = [], on = [];
-  const ctx = vm.createContext({ addEventListener: (type, f, capture) => on.push({ type, f, capture }),
-    document: { addEventListener() {}, body: null }, parent: { postMessage: (...a) => posted.push(a) } });
+  const posted: string[][] = [], on: MagicBoxKeyPageListener[] = [];
+  const ctx = vm.createContext({ addEventListener: (type: string, f: (e: unknown) => void, capture?: boolean) => on.push({ type, f, capture }),
+    document: { addEventListener() {}, body: null }, parent: { postMessage: (...a: string[]) => posted.push(a) } });
   for (const code of scripts(mac).slice(1)) vm.runInContext(code, ctx);
   const key = on.find(l => l.type === "keydown");
   assert.ok(key && key.capture === true, "heard in capture, ahead of the page's own listeners");
@@ -226,21 +226,21 @@ test("the page's own page can say left when the sealed frame keeps the key to it
 });
 
 test("command+T in a page is stopped in the frame and said to the board, which makes a card as the key does", () => {
-  const { pageDoc, holderDoc } = (() => { const s = vm.createContext({}); vm.runInContext(read("magic-box.js"), s); return s.MagicBox; })();
-  const scripts = doc => [...doc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  const { pageDoc, holderDoc }: MagicBoxApi = (() => { const s = vm.createContext({}); vm.runInContext(read("magic-box.js"), s); return s.MagicBox; })();
+  const scripts: (doc: string) => string[] = doc => [...doc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   // the Mac's page stops it ahead of anything the agent wrote; the phone's page has no keys of the board's
   const mac = pageDoc("<p>x</p>", "w", true);
   assert.ok(mac.indexOf("' create'") > 0 && mac.indexOf("' create'") < mac.indexOf("<p>x</p>"));
   assert.ok(!/' create'/.test(pageDoc("<p>x</p>", "w", false)) && !/' create'/.test(pageDoc("<p>x</p>", "w", false, true)));
-  const posted = [], on = [];
-  const ctx = vm.createContext({ addEventListener: (type, f, capture) => on.push({ type, f, capture }),
-    document: { addEventListener() {}, body: null }, parent: { postMessage: (...a) => posted.push(a) } });
+  const posted: string[][] = [], on: MagicBoxKeyPageListener[] = [];
+  const ctx = vm.createContext({ addEventListener: (type: string, f: (e: unknown) => void, capture?: boolean) => on.push({ type, f, capture }),
+    document: { addEventListener() {}, body: null }, parent: { postMessage: (...a: string[]) => posted.push(a) } });
   for (const code of scripts(mac).slice(1)) vm.runInContext(code, ctx);
   const keys = on.filter(l => l.type === "keydown");
   // back, create, Escape for the expanded box (PAGE_ESCAPE), and the one that
   // says the keys for control+S (PAGE_SCROLL)
   assert.ok(keys.length === 4 && keys.every(l => l.capture === true), "heard in capture, ahead of the page's own listeners");
-  const press = extra => {
+  const press: (extra: object) => { prevented: boolean; posted: string[][] } = extra => {
     const e = { ctrlKey: false, altKey: false, metaKey: true, shiftKey: false, key: "t", code: "KeyT", prevented: false,
       preventDefault() { this.prevented = true; }, ...extra };
     posted.length = 0;
@@ -270,25 +270,25 @@ test("command+T in a page is stopped in the frame and said to the board, which m
     /if \(!boardKeysLive\(\)\)\{ dispatchCardShortcut\(e, boardTabKeys\); return; \}\s*dispatchCardShortcut\(e, boardShortcutActions\);/);
   assert.ok(!/create:/.test(read("m.html").match(/PB\.view = magicView\([^;]*;/)?.[0] || ""), "the phone is not part of it");
   // the view's own message handler: one relayed press makes one card, from that frame only
-  const made = [];
-  let onMessage = null;
+  const made: number[] = [];
+  let onMessage: MagicBoxKeyOnMessage | null = null;
   const body = { style: { setProperty() {}, removeProperty() {} }, textContent: "", dataset: {}, append() {},
     addEventListener() {}, querySelector() { return null; } };
   const vctx = vm.createContext({
     MagicBox: { pageDoc, holderDoc }, getComputedStyle: () => ({ getPropertyValue: () => "0" }), setTimeout() {}, Date,
-    addEventListener: (type, f) => { if (type === "message") onMessage = f; },
+    addEventListener: (type: string, f: MagicBoxKeyOnMessage) => { if (type === "message") onMessage = f; },
     h: () => ({ setAttribute() {}, addEventListener() {}, clientWidth: 398, contentWindow: {} }),
   });
-  vm.runInContext(view.match(/function magicView\(el, hooks = \{\}\)\{[\s\S]*?\n  return view;\n\}/)[0] + ";this.magicView = magicView;", vctx);
-  const v = vctx.magicView({ querySelector: s => s === ".mbbody" ? body : null, lastElementChild: null },
+  vm.runInContext(view.match(/function magicView\(el, hooks = \{\}\)\{[\s\S]*?\n  return view;\n\}/)![0] + ";this.magicView = magicView;", vctx);
+  const v = vctx.magicView({ querySelector: s => s === ".mbbody" ? body : null, lastElementChild: null } satisfies MagicBoxKeyViewBox,
     { sized: true, placed() {}, create: () => made.push(1) });
   v.draw({ kind: "html", html: "<p>x</p>" });
   const run = v.page;
-  onMessage({ source: {}, data: run.word + " create" });
+  onMessage!({ source: {}, data: run.word + " create" });
   assert.equal(made.length, 0, "not from another window");
-  onMessage({ source: run.frame.contentWindow, data: "other create" });
+  onMessage!({ source: run.frame.contentWindow, data: "other create" });
   assert.equal(made.length, 0, "not without the frame's word");
-  onMessage({ source: run.frame.contentWindow, data: run.word + " create" });
+  onMessage!({ source: run.frame.contentWindow, data: run.word + " create" });
   assert.equal(made.length, 1);
   assert.equal(run.height, 0, "and it is no height");
 });

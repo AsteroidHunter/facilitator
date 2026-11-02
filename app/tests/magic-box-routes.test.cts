@@ -3,14 +3,14 @@
 // the page reads the content back as JSON (a picture with the upload's
 // sandbox), closing hides without losing anything, and nothing the board would
 // not keep for a message is kept for a box. No browser is started.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { readFile, readdir, stat } = require("node:fs/promises");
-const fs = require("node:fs");
-const path = require("node:path");
-const { ROOT, startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { readFile, readdir, stat }: typeof import("node:fs/promises") = require("node:fs/promises");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { ROOT, startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
-let board;
+let board: BoardFixture;
 
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.alloc(64, 7)]);
 const CLEAN_SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>');
@@ -19,10 +19,10 @@ const SCRIPT_SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect on
 before(async () => { board = await startBoard(); });
 after(async () => { if (board) await board.stop(); });
 
-const open = (box, kind, body, extra = "") =>
+const open = (box: string, kind: string, body: BodyInit, extra = "") =>
   fetch(`${board.origin}/magic?box=${encodeURIComponent(box)}&kind=${kind}${extra}`, { method: "POST", body });
-const json = async response => ({ status: response.status, body: await response.json() });
-const card = async id => (await (await fetch(board.origin + "/state")).json()).boxes.find(b => b.id === id);
+const json: (response: Response) => Promise<{ status: number; body: any }> = async response => ({ status: response.status, body: await response.json() });
+const card: (id: string) => Promise<BrowserFixtureBoardCard | undefined> = async id => (await (await fetch(board.origin + "/state")).json() as BrowserFixtureBoardState).boxes.find(b => b.id === id);
 const files = async () => (await readdir(path.join(board.data, "magic-boxes")).catch(() => [])).filter(n => !n.startsWith("."));
 
 test("each kind is kept, answered and read back for its own card", async () => {
@@ -43,10 +43,10 @@ test("each kind is kept, answered and read back for its own card", async () => {
     assert.equal(body.title, "A title", "spaces in a title are collapsed");
     assert.equal(body.rev, answer.body.rev);
     assert.equal(body[kind === "html" ? "html" : "text"], words);
-    const magic = (await card("0")).magic;
+    const magic = (await card("0"))!.magic;
     assert.deepEqual({ open: magic.open, kind: magic.kind, rev: magic.rev }, { open: true, kind, rev: answer.body.rev });
   }
-  assert.equal((await card("1.1")).magic, undefined, "a card with no box carries no field");
+  assert.equal((await card("1.1"))!.magic, undefined, "a card with no box carries no field");
 });
 
 test("a picture is kept by what it is and served unable to run anything", async () => {
@@ -76,20 +76,20 @@ test("closing hides the box and keeps it; reopening shows it again", async () =>
   const rev = (await json(await open("0", "text", "still here"))).body.rev;
   let answer = await json(await fetch(`${board.origin}/magic/close?box=0`, { method: "POST" }));
   assert.deepEqual(answer, { status: 200, body: { ok: true, box: "0", open: false, rev } });
-  assert.equal((await card("0")).magic.open, false);
+  assert.equal((await card("0"))!.magic.open, false);
   const kept = await (await fetch(`${board.origin}/magic/body?box=0`)).json();
   assert.equal(kept.text, "still here");
   answer = await json(await fetch(`${board.origin}/magic/reopen?box=0`, { method: "POST" }));
   assert.equal(answer.body.open, true);
-  assert.equal((await card("0")).magic.open, true);
+  assert.equal((await card("0"))!.magic.open, true);
   const described = await json(await fetch(`${board.origin}/magic?box=0`));
   assert.equal(described.status, 200);
   assert.deepEqual(Object.keys(described.body).sort(), ["box", "kind", "open", "rev", "shown", "title", "ts"]);
 });
 
 test("a box keeps no line style: there is one line, so nothing is chosen, kept or alternated", async () => {
-  const close = id => fetch(`${board.origin}/magic/close?box=${encodeURIComponent(id)}`, { method: "POST" });
-  const keys = async id => Object.keys((await card(id)).magic).sort();
+  const close: (id: string) => Promise<Response> = id => fetch(`${board.origin}/magic/close?box=${encodeURIComponent(id)}`, { method: "POST" });
+  const keys: (id: string) => Promise<string[]> = async id => Object.keys((await card(id))!.magic).sort();
   // a fill that opens a closed or empty box names no layout, and nor does
   // anything the box goes through after it
   await close("0");
@@ -118,12 +118,12 @@ test("a box keeps no line style: there is one line, so nothing is chosen, kept o
   await close("0");
   await open("0", "text", "opened before the change");
   await board.restart(async () => {
-    const file = path.join(board.data, "state.json"), state = JSON.parse(fs.readFileSync(file, "utf8"));
-    state.boxes.find(b => b.id === "0").magic.lines = 2;
+    const file = path.join(board.data, "state.json"), state: MagicBoxRoutesSavedState = JSON.parse(fs.readFileSync(file, "utf8"));
+    state.boxes.find(b => b.id === "0")!.magic!.lines = 2;
     fs.writeFileSync(file, JSON.stringify(state));
   });
-  assert.equal((await card("0")).magic.lines, 2, "the board did not read the older box");
-  assert.equal((await card("0")).magic.open, true);
+  assert.equal((await card("0"))!.magic.lines, 2, "the board did not read the older box");
+  assert.equal((await card("0"))!.magic.open, true);
   await open("0", "markdown", "revised");
   assert.deepEqual(await keys("0"), ["kind", "open", "rev", "ts"], "a box's next version keeps the old style");
   // an agent reading its box back is not told
@@ -133,7 +133,7 @@ test("a box keeps no line style: there is one line, so nothing is chosen, kept o
 
 test("what is wrong is refused and nothing is kept for it", async () => {
   const before = await card("0");
-  const refusals = [
+  const refusals: [Response, number][] = [
     [await open("nope", "text", "x"), 400],
     [await open("0", "video", "x"), 400],
     [await open("0", "text", "   \n"), 400],
@@ -150,7 +150,7 @@ test("what is wrong is refused and nothing is kept for it", async () => {
     [await fetch(`${board.origin}/magic?box=nope`), 400],
   ];
   for (const [response, status] of refusals) assert.equal(response.status, status, await response.text());
-  assert.deepEqual((await card("0")).magic, before.magic);
+  assert.deepEqual((await card("0"))!.magic, before!.magic);
 });
 
 test("a web address that is not https or not public is refused before anything is fetched", async () => {
@@ -163,7 +163,7 @@ test("a web address that is not https or not public is refused before anything i
     assert.equal(answer.status, 400, `${kind} ${address}`);
     assert.equal(typeof answer.body.error, "string");
   }
-  assert.deepEqual((await card("0")).magic, before.magic);
+  assert.deepEqual((await card("0"))!.magic, before!.magic);
 });
 
 test("the transcript says a box was opened and closed, never what it held", async () => {
@@ -200,7 +200,7 @@ test("another website cannot fill a box; through the phone's bridge a signed-in 
     { Origin: "https://elsewhere.example", "Sec-Fetch-Site": "cross-site" });
   assert.equal(refused.status, 403);
   const gate = fs.readFileSync(path.join(ROOT, "bridge_gate.py"), "utf8");
-  const local = gate.match(/LOCAL_ONLY = frozenset\(\{([^}]*)\}\)/)[1];
+  const local = gate.match(/LOCAL_ONLY = frozenset\(\{([^}]*)\}\)/)![1];
   // filling, reading back and reopening are the agents' on the Mac: never answered through the bridge
   for (const route of ["/magic", "/magic/reopen"]) {
     assert.ok(local.includes(`"${route}"`), route);

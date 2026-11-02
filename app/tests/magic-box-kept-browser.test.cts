@@ -10,13 +10,13 @@
 // Web Audio sends to the speakers is measured instead of heard, and its clips
 // are at zero volume, so nothing is heard. Its own headless Chrome on a copy
 // of the board on spare ports.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const SEED = { title: "kept page browser fixture", items: [
@@ -69,9 +69,9 @@ const BEEP = `<!doctype html><button id=go>Start</button><script>
     }, 3000);
   });
 </script>`;
-let board, browser, page, home;
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const agent = (method, route, body) => fetch(board.origin + route, { method, body });
+let board: BoardFixture, browser: import("puppeteer-core").Browser, page: import("puppeteer-core").Page, home: string;
+const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
+const agent = (method: string, route: string, body?: BodyInit) => fetch(board.origin + route, { method, body });
 
 before(async () => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-kept-home-"));
@@ -90,7 +90,7 @@ before(async () => {
   // clip's muted is read as the browser has it (__tap.muted), past the page's own
   await page.evaluateOnNewDocument(() => {
     if (typeof AudioNode === "undefined") return;
-    const join = AudioNode.prototype.connect, M = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted"), taps = new Map();
+    const join: Function = AudioNode.prototype.connect, M = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted"), taps = new Map<AudioDestinationNode, AnalyserNode>();
     AudioNode.prototype.connect = function connect(t) {
       if (!(t instanceof AudioDestinationNode)) return join.apply(this, arguments);
       let tap = taps.get(t);
@@ -104,8 +104,8 @@ before(async () => {
     };
     window.__tap = {
       peak: c => { const tap = taps.get(c.destination); if (!tap) return 0; const b = new Float32Array(tap.fftSize); tap.getFloatTimeDomainData(b); return b.reduce((m, x) => Math.max(m, Math.abs(x)), 0); },
-      muted: m => M.get.call(m),
-    };
+      muted: m => M!.get!.call(m),
+    } satisfies MagicBoxKeptBrowserTap;
   });
 });
 after(async () => {
@@ -115,8 +115,8 @@ after(async () => {
 });
 
 // the board's box on either page: MB on the Mac, PB on the phone
-const box = phone => phone ? "PB" : "MB";
-async function onPage(phone) {
+const box: (phone: boolean) => string = phone => phone ? "PB" : "MB";
+async function onPage(phone: boolean) {
   if (phone) {
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 3, isMobile: true });
     await page.goto(board.origin + "/m", { waitUntil: "domcontentloaded" });
@@ -131,7 +131,7 @@ async function onPage(phone) {
 }
 // the card on screen with its box shown, on the phone out in the drawer by the
 // period's own way (drawerKey), and the page in it, loaded
-async function open(id, phone) {
+async function open(id: string, phone: boolean) {
   await page.evaluate(id => select(id), id);
   await page.waitForFunction((id, B, phone) => { const b = eval(B); return b.id === id && (phone ? b.drawn : b.el.classList.contains("on") && b.el.style.visibility !== "hidden"); },
     { timeout: 15000 }, id, box(phone), phone);
@@ -142,11 +142,11 @@ async function open(id, phone) {
   await pause(700);
 }
 // the page in the box's shown holder (MagicBox.holderDoc) holding marker
-async function shown(marker) {
+async function shown(marker: string) {
   for (let i = 0; i < 100; i++) {
     for (const f of page.frames()) {
       if (f.detached || !f.parentFrame() || f.parentFrame() === page.mainFrame()) continue;
-      const holder = await f.parentFrame().frameElement().catch(() => null);
+      const holder = await f.parentFrame()!.frameElement().catch(() => null);
       const inBox = holder && await holder.evaluate(e => e.classList.contains("mbframe") && !!e.closest("#magicbox, #mbface")).catch(() => false);
       if (inBox && await f.$(marker).catch(() => null)) return f;
     }
@@ -157,9 +157,9 @@ async function shown(marker) {
 // a click as the person's: the pointer comes over the box first, so its cover
 // comes off, at the element's place on screen (its holder's place on the
 // board, which the page fills, and its own in the page)
-async function click(frame, selector) {
-  const at = await page.evaluate(() => { const r = document.querySelector("#magicbox iframe.mbframe, #mbface iframe.mbframe").getBoundingClientRect(); return [r.x, r.y]; });
-  const r = await frame.evaluate(s => { const b = document.querySelector(s).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }, selector);
+async function click(frame: import("puppeteer-core").Frame, selector: string) {
+  const at = await page.evaluate(() => { const r = document.querySelector("#magicbox iframe.mbframe, #mbface iframe.mbframe")!.getBoundingClientRect(); return [r.x, r.y]; });
+  const r = await frame.evaluate(s => { const b = document.querySelector(s)!.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }, selector);
   await page.mouse.move(at[0] + r[0], at[1] + r[1], { steps: 4 });
   await pause(250);
   await page.mouse.click(at[0] + r[0], at[1] + r[1]);
@@ -167,13 +167,13 @@ async function click(frame, selector) {
 }
 // the page's card left, and the board's frame for it out of sight, which it
 // tells the page as it hides it (magicView's hide)
-async function leave(frame) {
-  const holder = await frame.parentFrame().frameElement();
+async function leave(frame: import("puppeteer-core").Frame) {
+  const holder = await frame.parentFrame()!.frameElement();
   await page.evaluate(() => select("k3"));
-  for (let i = 0; i < 100 && !await holder.evaluate(e => e.style.display === "none"); i++) await pause(50);
-  assert.equal(await holder.evaluate(e => e.style.display), "none", "the page is kept, out of sight");
+  for (let i = 0; i < 100 && !await holder!.evaluate(e => e.style.display === "none"); i++) await pause(50);
+  assert.equal(await holder!.evaluate(e => e.style.display), "none", "the page is kept, out of sight");
 }
-const field = async frame => { try { return await frame.$eval("#field", e => e.dataset.keys || ""); } catch (_) { return null; } };
+const field: (frame: import("puppeteer-core").Frame) => Promise<string | null> = async frame => { try { return await frame.$eval("#field", e => e.dataset.keys || ""); } catch (_) { return null; } };
 
 for (const phone of [false, true]) {
   const where = phone ? "the phone" : "the Mac";
@@ -223,7 +223,7 @@ for (const phone of [false, true]) {
     await pause(900);
     // read in the page at once, not off a timer of its own, which Chrome slows in a hidden frame
     const read = () => frame.evaluate(() => {
-      const clip = m => m ? { on: !m.paused, muted: __tap.muted(m), says: m.muted } : null;
+      const clip: (m: HTMLMediaElement | undefined) => { on: boolean; muted: boolean; says: boolean } | null = m => m ? { on: !m.paused, muted: __tap.muted(m), says: m.muted } : null;
       return { tone: S.tone.state, at: S.tone.currentTime, loud: __tap.peak(S.tone), clip: clip(S.clip), inPage: clip(S.inPage),
         later: S.later ? { state: S.later.state, loud: __tap.peak(S.later) } : null, laterClip: clip(S.laterClip), wall: performance.now() / 1000 };
     });
@@ -245,14 +245,14 @@ for (const phone of [false, true]) {
     await pause(900);
     hidden = await read();
     assert.deepEqual([hidden.later && hidden.later.state, hidden.laterClip], ["running", unheard]);
-    assert.ok(hidden.loud < 1e-4 && hidden.later.loud < 1e-4, "nothing heard while hidden");
+    assert.ok(hidden.loud < 1e-4 && hidden.later!.loud < 1e-4, "nothing heard while hidden");
     assert.ok(hidden.at - left.at > 0.8 * (hidden.wall - left.wall), "the page's audio clock keeps time while hidden");
     // the card again: the same page, heard as it is now
     await open("k2", phone);
     await pause(900);
     const back = await read();
-    assert.deepEqual([back.tone, back.later.state], ["running", "running"]);
-    assert.ok(back.loud > 0.01 && back.later.loud > 0.01, "what still sounds is heard: " + back.loud + ", " + back.later.loud);
+    assert.deepEqual([back.tone, back.later!.state], ["running", "running"]);
+    assert.ok(back.loud > 0.01 && back.later!.loud > 0.01, "what still sounds is heard: " + back.loud + ", " + back.later!.loud);
     assert.deepEqual([back.clip, back.inPage, back.laterClip], [heard, heard, heard]);
   });
 

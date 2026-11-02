@@ -2,25 +2,25 @@
 // Resolve the shipped user-select declarations over representative DOM paths,
 // including specificity, source order and auto's parent-dependent used value.
 // This does not simulate native pointer selection or the browser's Find UI.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const root = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(root, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(root, name), "utf8");
 // Allows the same regression to run against an unmodified source snapshot.
 const html = process.env.MAC_SELECTION_HTML
   ? fs.readFileSync(process.env.MAC_SELECTION_HTML, "utf8") : read("index.html");
 const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n") +
   read("card-tokens.css") + read("home-widgets.css");
 
-function compound(selector) {
+function compound(selector: string) {
   const parts = selector.match(/\[[^\]]+\]|[#.][\w-]+|[\w-]+|\*/g) || [];
   assert.equal(parts.join(""), selector, `unsupported selection selector: ${selector}`);
   return parts;
 }
-function matchesPart(node, selector) {
+function matchesPart(node: MacTextSelectionNode, selector: string) {
   return compound(selector).every(part => {
     if (part === "*") return true;
     if (part[0] === ".") return node.classes.includes(part.slice(1));
@@ -33,21 +33,21 @@ function matchesPart(node, selector) {
       (attr[3] ? value.toLowerCase() === attr[2].toLowerCase() : value === attr[2]));
   });
 }
-function matches(node, parts) {
-  if (!node || !matchesPart(node, parts.at(-1))) return false;
+function matches(node: MacTextSelectionNode | undefined, parts: string[]) {
+  if (!node || !matchesPart(node, parts.at(-1)!)) return false;
   if (parts.length === 1) return true;
   for (let parent = node.parent; parent; parent = parent.parent)
     if (matches(parent, parts.slice(0, -1))) return true;
   return false;
 }
-const rules = [];
-function specificityOf(parts) {
+const rules: MacTextSelectionRule[] = [];
+function specificityOf(parts: string[]) {
   const tokens = parts.flatMap(compound);
   return [tokens.filter(t => t[0] === "#").length,
     tokens.filter(t => t[0] === "." || t[0] === "[").length,
     tokens.filter(t => /^[a-z]/i.test(t)).length];
 }
-function selectorsOf(selectors) {
+function selectorsOf(selectors: string): { selector: string; specificity?: number[] }[] {
   const group = /^(.*):is\(([^()]*)\)(.*)$/.exec(selectors.trim());
   if (!group) return selectors.trim().split(/\s*,\s*/).map(selector => ({ selector }));
   const expanded = group[2].split(/\s*,\s*/).map(s => group[1] + s + group[3]);
@@ -60,17 +60,17 @@ for (const [, selectors, body] of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(
   if (!declarations.length) continue;
   for (const entry of selectorsOf(selectors)) {
     const { selector } = entry;
-    const parts = selector.match(/(?:\[[^\]]*\]|[^\s])+/g);
+    const parts = selector.match(/(?:\[[^\]]*\]|[^\s])+/g)!;
     const specificity = entry.specificity || specificityOf(parts);
     for (const [, property, value, important] of declarations)
       rules.push({ parts, property, value, rank: [Number(!!important), ...specificity, rules.length] });
   }
 }
-function compare(a, b) {
+function compare(a: number[], b: number[]) {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
   return 0;
 }
-function selection(node, property) {
+function selection(node: MacTextSelectionNode | undefined, property: string): string {
   if (!node) return "text";
   const matching = rules.filter(rule => rule.property === property && matches(node, rule.parts));
   matching.sort((a, b) => compare(a.rank, b.rank));
@@ -78,11 +78,11 @@ function selection(node, property) {
   if (value === "auto" || value === "inherit") return selection(node.parent, property);
   return value;
 }
-const body = { tag: "body", classes: ["focus"], attrs: {} };
-function node(tag = "div", classes = "", parent = body, attrs = {}, id = "") {
+const body: MacTextSelectionNode = { tag: "body", classes: ["focus"], attrs: {} };
+function node(tag = "div", classes = "", parent = body, attrs: Record<string, string> = {}, id = "") {
   return { tag, classes: classes.split(" "), parent, attrs, id };
 }
-function check(element, value, name) {
+function check(element: MacTextSelectionNode, value: string, name: string) {
   for (const property of ["user-select", "-webkit-user-select"])
     assert.equal(selection(element, property), value, `${name}: ${property}`);
 }
@@ -154,7 +154,7 @@ test("Command+A uses each editor's document and Command+F stays available", () =
     userAgent: "Macintosh", maxTouchPoints: 0 }, console });
   vm.runInContext(read("cm-markdown.js"), context);
   vm.runInContext(read("compose-format.js"), context);
-  const C = vm.runInContext("CM6", context), api = vm.runInContext("ComposeFormat", context);
+  const C: { keymap: typeof import("@codemirror/view").keymap } = vm.runInContext("CM6", context), api: ComposeFormatApi = vm.runInContext("ComposeFormat", context);
   const composer = api.freshState(C, { shellClass: "compose-test", changed() {} }, "Composer only", 3);
   // Execute the real file mount through state construction; stop before it
   // creates a DOM view. Both plain and Markdown branches carry the keymap.
@@ -165,13 +165,13 @@ test("Command+A uses each editor's document and Command+F stays available", () =
   assert.ok(start > 0 && mountAt > start && end > mountAt);
   Object.assign(context, { window: { CM6: C }, mdAwake() {}, mdLayer: () => [] });
   vm.runInContext(html.slice(start, end) + "\nreturn state;\n}", context);
-  const mount = vm.runInContext("fileNavMount", context);
+  const mount: (...args: any[]) => import("@codemirror/state").EditorState = vm.runInContext("fileNavMount", context);
   const fileStates = [true, false].map(plain => mount({ _filenav: {} }, "File only\nsecond line", false, null, plain));
   for (const original of [composer, ...fileStates]) {
     const binding = original.facet(C.keymap).flat().find(key => (key.mac || key.key) === "Mod-a");
     assert.ok(binding, "editor keeps its select-all binding");
     let state = original;
-    assert.equal(binding.run({ get state() { return state; }, dispatch(spec) { state = state.update(spec).state; } }), true);
+    assert.equal(binding.run!({ get state() { return state; }, dispatch(spec: import("@codemirror/state").TransactionSpec) { state = state.update(spec).state; } } as unknown as import("@codemirror/view").EditorView), true);
     assert.equal(state.selection.main.from, 0);
     assert.equal(state.selection.main.to, original.doc.length);
     assert.equal(state.doc.toString(), original.doc.toString());

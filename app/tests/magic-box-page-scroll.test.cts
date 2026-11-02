@@ -4,40 +4,40 @@
 // motion (card-logic.js) does the rest, so the speed and the hold are the card's. Run from the pages' own
 // source, no browser: the page's script and the box's view are run in a bare context, and the wiring in
 // index.html is read as written.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = process.env.MAGIC_BOX_SOURCE_ROOT || path.join(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const HTML = read("index.html");
-const cut = (from, to) => {
+const cut = (from: string, to: string) => {
   const a = HTML.indexOf(from), b = HTML.indexOf(to, a);
   assert.ok(a >= 0 && b > a, `${from} ... ${to}`);
   return HTML.slice(a, b);
 };
-const fn = name => cut(`function ${name}(`, "\n}\n") + "\n}\n";
-const MagicBox = (() => { const s = vm.createContext({}); vm.runInContext(read("magic-box.js"), s); return s.MagicBox; })();
-const plain = value => JSON.parse(JSON.stringify(value));
+const fn: (name: string) => string = name => cut(`function ${name}(`, "\n}\n") + "\n}\n";
+const MagicBox: MagicBoxApi = (() => { const s = vm.createContext({}); vm.runInContext(read("magic-box.js"), s); return s.MagicBox; })();
+const plain: (value: unknown) => any = value => JSON.parse(JSON.stringify(value));
 
 // the page's side: its own script, with a window made of what it touches
 function pageSide() {
   const hello = [...MagicBox.pageDoc("<p>x</p>", "w", true).matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])[1];
-  const posted = [], listeners = [], timers = [], went = [], animated = [];
-  const root = { scrollTop: 40, scrollHeight: 5000, clientHeight: 650, scrollTo: o => { went.push(o); root.scrollTop = o.top; } };
-  const parent = { postMessage: (...a) => posted.push(a) };
+  const posted: string[][] = [], listeners: MagicBoxPageScrollListener[] = [], timers: (() => void)[] = [], went: MagicBoxPageScrollAsk[] = [], animated: unknown[][] = [];
+  const root: MagicBoxPageScrollRoot = { scrollTop: 40, scrollHeight: 5000, clientHeight: 650, scrollTo: o => { went.push(o); root.scrollTop = o.top; } };
+  const parent = { postMessage: (...a: string[]) => posted.push(a) };
   const ctx = vm.createContext({ parent, setTimeout: f => timers.push(f),
     addEventListener: (type, f, capture) => listeners.push({ type, f, capture }),
     document: { addEventListener() {}, body: null, scrollingElement: root,
-      documentElement: { animate: (...a) => { animated.push(a); return { cancel() {} }; } } } });
+      documentElement: { animate: (...a) => { animated.push(a); return { cancel() {} }; } } } } satisfies MagicBoxPageScrollWindow);
   ctx.window = ctx;
   ctx.MutationObserver = class { observe() {} };
   vm.runInContext(hello, ctx);
   return {
     listeners, root, went, animated, parent, ctx,
-    send: (type, event) => listeners.filter(l => l.type === type).forEach(l => l.f(event)),
+    send: (type: string, event: unknown) => listeners.filter(l => l.type === type).forEach(l => l.f(event)),
     said: () => posted.splice(0).map(p => p[0]).filter(m => m !== "w"),
     flush: () => timers.splice(0).forEach(f => f()),
   };
@@ -105,28 +105,28 @@ test("a page in the Mac's box says control+S and its release, never what else is
 });
 
 // the board's side: the page as the thing the hold-to-scroll motion scrolls
-function boardSide(hooks = {}) {
+function boardSide(hooks: MagicBoxPageScrollHooks = {}): MagicBoxPageScrollBoard {
   const view = read("card-logic.js");
-  let onMessage = null;
-  const body = { style: { setProperty() {}, removeProperty() {} }, textContent: "", dataset: {}, append() {},
+  let onMessage: MagicBoxPageScrollOnMessage | null = null;
+  const body: MagicBoxPageScrollBody = { style: { setProperty() {}, removeProperty() {} }, textContent: "", dataset: {}, append() {},
     addEventListener() {}, querySelector() { return null; } };
-  const sent = [], heard = [];
-  const win = { postMessage: (...a) => sent.push(a) };
+  const sent: unknown[][] = [], heard: MagicBoxPageScrollKey[] = [];
+  const win = { postMessage: (...a: unknown[]) => sent.push(a) };
   const vctx = vm.createContext({
-    MagicBox: { pageDoc: () => "", holderDoc: page => page }, getComputedStyle: () => ({ getPropertyValue: () => "0" }), setTimeout() {}, Date, JSON,
+    MagicBox: { pageDoc: () => "", holderDoc: page => page } as Pick<MagicBoxApi, "pageDoc" | "holderDoc">, getComputedStyle: () => ({ getPropertyValue: () => "0" }), setTimeout() {}, Date, JSON,
     document: { id: "document", body: { id: "body" } },
-    addEventListener: (type, f) => { if (type === "message") onMessage = f; },
+    addEventListener: (type: string, f: MagicBoxPageScrollOnMessage) => { if (type === "message") onMessage = f; },
     h: () => ({ setAttribute() {}, addEventListener() {}, clientWidth: 398, contentWindow: win, isConnected: true }),
   });
-  vm.runInContext(view.match(/function magicView\(el, hooks = \{\}\)\{[\s\S]*?\n  return view;\n\}/)[0] + ";this.magicView = magicView;", vctx);
-  const el = { ownerDocument: vctx.document, querySelector: s => s === ".mbbody" ? body : null, lastElementChild: null };
-  const v = vctx.magicView(el, { sized: true, placed() {}, key: e => heard.push(e), ...hooks });
+  vm.runInContext(view.match(/function magicView\(el, hooks = \{\}\)\{[\s\S]*?\n  return view;\n\}/)![0] + ";this.magicView = magicView;", vctx);
+  const el: MagicBoxPageScrollBox = { ownerDocument: vctx.document, querySelector: s => s === ".mbbody" ? body : null, lastElementChild: null };
+  const v = vctx.magicView(el, { sized: true, placed() {}, key: e => heard.push(e), ...hooks } satisfies MagicBoxPageScrollHooks);
   v.draw({ kind: "html", html: "<p>x</p>" });
   body.dataset.kind = "html";
   const run = v.page;
   return { v, run, win, sent, heard, body, el,
-    tell: (text, source = win) => onMessage({ source, data: run.word + " " + text }),
-    hear: message => onMessage(message) };
+    tell: (text, source = win) => onMessage!({ source, data: run.word + " " + text }),
+    hear: message => onMessage!(message) };
 }
 
 test("the board scrolls an agent's page through the page: it reads where the page stands, asks it to go, and a late report does not undo the ask", () => {

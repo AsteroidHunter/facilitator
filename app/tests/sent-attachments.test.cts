@@ -8,17 +8,17 @@
 // send's flying copy included: a picture its own file, a video the frame its
 // tray square drew. how it looks on screen is not claimed here; the recordings
 // say that. every file and message below is invented.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const DESKTOP = readFileSync(path.join(ROOT, "index.html"), "utf8");
 const TOKENS = readFileSync(path.join(ROOT, "card-tokens.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-const markdown = require("../card-markdown.js");
+const markdown: CardMarkdownApi = require("../card-markdown.js");
 
 const PICTURE = "/uploads/1791398534302337010-garden.jpg";
 const SECOND = "/uploads/1791398534302337011-porch.png";
@@ -27,24 +27,24 @@ const WORDS = "Here is the one from this morning";
 
 // ---- the stand-in dom ---------------------------------------------------------
 const VOID = new Set(["br", "img", "hr", "input", "source", "wbr"]);
-const ENTITIES = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
-function textNode(text) {
-  const node = { nodeType: 3, textContent: text, parentNode: null,
+const ENTITIES: Record<string, string> = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
+function textNode(text: string) {
+  const node: SentAttachmentsText = { nodeType: 3, textContent: text, parentNode: null,
     remove() { const p = node.parentNode; if (p) { p.childNodes.splice(p.childNodes.indexOf(node), 1); node.parentNode = null; } } };
   return node;
 }
 function styleOf() {
-  const style = {
+  const style: SentAttachmentsStyle = {
     setProperty(name, value) { style[name] = String(value); },
     getPropertyValue(name) { return style[name] || ""; },
     removeProperty(name) { delete style[name]; },
   };
   return style;
 }
-function element(tag) {
-  const attrs = new Map(), classes = new Set(), kids = [], listeners = {};
+function element(tag: string) {
+  const attrs = new Map<string, string>(), classes = new Set<string>(), kids: SentAttachmentsNode[] = [], listeners: Record<string, SentAttachmentsListener[]> = {};
   let markup = "";
-  const el = {
+  const el: SentAttachmentsElement = {
     tagName: String(tag).toUpperCase(), nodeType: 1, parentNode: null, dataset: {}, style: styleOf(), childNodes: kids,
     get parentElement() { return el.parentNode; },
     get children() { return kids.filter(k => k.nodeType === 1); },
@@ -56,7 +56,7 @@ function element(tag) {
       toggle: (c, on) => { const want = on === undefined ? !classes.has(c) : !!on; if (want) classes.add(c); else classes.delete(c); return want; },
     },
     setAttribute(name, value) { if (name === "class") el.className = value; else attrs.set(name, String(value)); },
-    getAttribute(name) { return name === "class" ? el.className : attrs.has(name) ? attrs.get(name) : null; },
+    getAttribute(name) { return name === "class" ? el.className : attrs.has(name) ? attrs.get(name)! : null; },
     hasAttribute: name => attrs.has(name),
     removeAttribute: name => { attrs.delete(name); },
     appendChild(kid) { if (kid.parentNode) kid.remove(); kids.push(kid); kid.parentNode = el; return kid; },
@@ -79,7 +79,7 @@ function element(tag) {
     set textContent(text) { kids.length = 0; el.appendChild(textNode(String(text))); },
     querySelectorAll: selector => all(el).filter(node => matches(node, selector)),
     querySelector: selector => all(el).find(node => matches(node, selector)) || null,
-    closest(selector) { for (let at = el; at; at = at.parentNode) if (at.nodeType === 1 && matches(at, selector)) return at; return null; },
+    closest(selector) { for (let at: SentAttachmentsElement | null = el; at; at = at.parentNode) if (at.nodeType === 1 && matches(at, selector)) return at; return null; },
     cloneNode(deep) {
       const copy = element(tag);
       for (const [name, value] of attrs) copy.setAttribute(name, value);
@@ -92,28 +92,28 @@ function element(tag) {
   if (el.tagName === "VIDEO") Object.assign(el, { readyState: 0, currentTime: 0, videoWidth: 0, videoHeight: 0 });
   if (el.tagName === "CANVAS") Object.assign(el, {
     width: 300, height: 150, drawn: [],
-    getContext: () => ({ drawImage: (source, x, y, w, h) => el.drawn.push({ source, w, h }) }),
+    getContext: () => ({ drawImage: (source, x, y, w, h) => el.drawn!.push({ source, w, h }) }),
     toBlob: (done, type, quality) => done({ type, quality, width: el.width, height: el.height }),
-  });
+  } satisfies SentAttachmentsCanvasParts);
   return el;
 }
-function all(node) {
+function all(node: SentAttachmentsElement): SentAttachmentsElement[] {
   const out = [];
   for (const kid of node.children) out.push(kid, ...all(kid));
   return out;
 }
 // tags, classes, an attribute that is present, and a node under another
-function matchesOne(node, part) {
+function matchesOne(node: SentAttachmentsElement, part: string) {
   if (part === "*") return true;
   const wanted = [...part.matchAll(/\[([\w-]+)\]/g)].map(m => m[1]);
   const [tag, ...cls] = part.replace(/\[[^\]]*\]/g, "").split(".");
   if (tag && node.tagName !== tag.toUpperCase()) return false;
   return cls.every(c => node.classList.contains(c)) && wanted.every(name => node.getAttribute(name) !== null);
 }
-function matches(node, selector) {
+function matches(node: SentAttachmentsElement, selector: string) {
   return selector.split(",").map(s => s.trim()).some(part => {
     const chain = part.split(/\s+/);
-    if (!matchesOne(node, chain.pop())) return false;
+    if (!matchesOne(node, chain.pop()!)) return false;
     let at = node.parentNode;
     for (let i = chain.length - 1; i >= 0; i--) {
       while (at && !matchesOne(at, chain[i])) at = at.parentNode;
@@ -125,22 +125,22 @@ function matches(node, selector) {
 }
 // the tags of an html string, nested as written, with their attributes, and the
 // text between them as text nodes
-function build(parent, html) {
+function build(parent: SentAttachmentsElement, html: string) {
   const stack = [parent];
   const tags = /<(\/?)([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
   let last = 0;
   for (let m = tags.exec(html); m; m = tags.exec(html)) {
-    if (m.index > last) stack.at(-1).appendChild(textNode(html.slice(last, m.index)));
+    if (m.index > last) stack.at(-1)!.appendChild(textNode(html.slice(last, m.index)));
     last = tags.lastIndex;
     const [, closing, tag, attrs, selfClosing] = m;
     if (closing) { if (stack.length > 1) stack.pop(); continue; }
     const node = element(tag);
     for (const a of attrs.matchAll(/([\w-]+)(?:\s*=\s*"([^"]*)")?/g))
       node.setAttribute(a[1], (a[2] || "").replace(/&amp;|&quot;|&#39;|&lt;|&gt;/g, e => ENTITIES[e]));
-    stack.at(-1).appendChild(node);
+    stack.at(-1)!.appendChild(node);
     if (!selfClosing && !VOID.has(tag.toLowerCase())) stack.push(node);
   }
-  if (last < html.length) stack.at(-1).appendChild(textNode(html.slice(last)));
+  if (last < html.length) stack.at(-1)!.appendChild(textNode(html.slice(last)));
 }
 
 // ---- the sandbox ------------------------------------------------------------------
@@ -149,7 +149,7 @@ function build(parent, html) {
 // 1600 by 1200
 function sandbox() {
   const body = element("body");
-  const urls = { made: 0, revoked: [] };
+  const urls: { made: number; revoked: string[] } = { made: 0, revoked: [] };
   const context = vm.createContext({
     console, Promise, Date, AbortSignal, crypto: require("node:crypto").webcrypto,
     CardMarkdown: markdown,
@@ -163,7 +163,7 @@ function sandbox() {
     },
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0, matchMedia: () => ({ matches: false }),
-  });
+  } satisfies SentAttachmentsGlobals) as SentAttachmentsContext;
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   const at = DESKTOP.indexOf("function deskMessage(");
   assert.ok(at >= 0, "the desktop's message no longer has its own function");
@@ -173,7 +173,7 @@ function sandbox() {
 }
 // a panel the way answeredPanel builds one, sent (a bubble at the card's foot)
 // or not (the panel over the answer), standing in the page
-function panelIn(s, sent) {
+function panelIn(s: SentAttachmentsSandbox, sent: boolean) {
   const panel = element("div");
   panel.className = sent ? "answered sent" : "answered kept";
   const clip = element("div"); clip.className = "answclip";
@@ -181,16 +181,16 @@ function panelIn(s, sent) {
   clip.appendChild(stack); panel.appendChild(clip); s.body.appendChild(panel);
   return panel;
 }
-function draw(s, sent, text) {
+function draw(s: SentAttachmentsSandbox, sent: boolean, text: string) {
   const panel = panelIn(s, sent);
   s.context.stackAnswered(panel, [{ text }]);
   return panel;
 }
 // what the panel's message shows, in the order it stands: picture, video and
 // words, each run of one kind said once. a file's name is not words
-function kinds(panel) {
-  const out = [];
-  const walk = node => {
+function kinds(panel: SentAttachmentsElement) {
+  const out: string[] = [];
+  const walk: (node: SentAttachmentsElement) => void = node => {
     for (const kid of node.childNodes) {
       if (kid.nodeType === 3) {
         if (kid.textContent.trim() && !(kid.parentNode && kid.parentNode.closest(".attachment-name"))) out.push("words");
@@ -199,10 +199,10 @@ function kinds(panel) {
       else walk(kid);
     }
   };
-  walk(panel.querySelector(".answmsg"));
+  walk(panel.querySelector(".answmsg")!);
   return out.filter((kind, i) => kind !== out[i - 1]);
 }
-const done = (...urls) => ({ trayItems: urls.map(url => ({ state: "done", url, kind: /\.(jpg|png)$/.test(url) ? "image" : "video" })) });
+const done = (...urls: string[]) => ({ trayItems: urls.map(url => ({ state: "done", url, kind: /\.(jpg|png)$/.test(url) ? "image" : "video" })) });
 
 // ---- 1. one order for words and files ----------------------------------------------------
 test("a sent bubble lays a picture and a video over the words, whichever page sent them", () => {
@@ -216,7 +216,7 @@ test("a sent bubble lays a picture and a video over the words, whichever page se
       assert.deepEqual(kinds(bubble), [kind, "words"], `${page}: a sent ${kind} does not stand over the words`);
       // what the message holds is what was sent, so the board and the bubble
       // still match it word for word
-      assert.equal(bubble.querySelector(".answmsg").dataset.text, text, `${page}: the bubble's message is not the words sent`);
+      assert.equal(bubble.querySelector(".answmsg")!.dataset.text, text, `${page}: the bubble's message is not the words sent`);
     }
     // the panel over the answer draws a message as it was sent: its look is not changed
     assert.deepEqual(kinds(draw(s, false, mac)), ["words", kind], `the panel over the answer laid the Mac's ${kind} out again`);
@@ -231,7 +231,7 @@ test("the Mac's pictures stand as the card's grid, then the video, then the word
   assert.equal(s.context.sentOrder(phone), phone, "the phone's message was laid out again");
   const bubble = draw(s, true, mac);
   assert.deepEqual(kinds(bubble), ["picture", "video", "words"]);
-  assert.match(bubble.querySelector(".answmsg").innerHTML, /<span class="shotgrid" data-n="2">/, "the two pictures are not the card's grid");
+  assert.match(bubble.querySelector(".answmsg")!.innerHTML, /<span class="shotgrid" data-n="2">/, "the two pictures are not the card's grid");
 });
 
 test("only a line of nothing but uploaded files moves; words, links and code stay where they are", () => {
@@ -259,7 +259,7 @@ test("a sent bubble prints no name under a player; the panel over the answer and
     .flatMap(([, selector]) => selector.split(",").map(one => one.trim()));
   assert.ok(hiding.length, "nothing in the sheet takes a file's name away");
   for (const selector of hiding) assert.match(selector, /^\.answered\.sent /, `a name is taken away outside a sent bubble: ${selector}`);
-  const hidden = node => hiding.some(selector => matches(node, selector));
+  const hidden: (node: SentAttachmentsElement) => boolean = node => hiding.some(selector => matches(node, selector));
   const s = sandbox();
   const audio = "/uploads/1791398534302337013-memo.wav", pdf = "/uploads/1791398534302337014-report.pdf";
   for (const [file, kind] of [[VIDEO, "video"], [audio, "audio"], [pdf, "document"]]) {
@@ -269,17 +269,17 @@ test("a sent bubble prints no name under a player; the panel over the answer and
     assert.ok(name, `${kind}: the renderer drew no name to take away`);
     if (kind === "document") assert.equal(hidden(name), false, "a document's name, its link, is taken away");
     else assert.equal(hidden(name), true, `${kind}: the sent bubble still prints the file's name`);
-    assert.equal(hidden(panel.querySelector(".attachment-name")), false, `${kind}: the panel over the answer lost the name`);
+    assert.equal(hidden(panel.querySelector(".attachment-name")!), false, `${kind}: the panel over the answer lost the name`);
   }
 });
 
 // ---- 3. what the bubble shows of a file picked on the page ---------------------------------
 // a picture or a video picked into the tray, as trayAdd makes one, and the
 // square's own picture or player
-function picked(s, kind = "video") {
+function picked(s: SentAttachmentsSandbox, kind = "video") {
   const sq = element("div"), face = element("div"), veil = element("span"), arc = element("circle");
   face.appendChild(veil);
-  const it = { key: "op-1", file: {}, name: kind === "video" ? "clip.mov" : "garden.jpg", kind, ext: "X", total: 5587872,
+  const it: SentAttachmentsTrayItem = { key: "op-1", file: {}, name: kind === "video" ? "clip.mov" : "garden.jpg", kind, ext: "X", total: 5587872,
     sent: 0, tries: 1, measured: false, urls: [], state: "up", sq, face, veil, arc };
   s.context.trayPreview(it);
   const pic = face.querySelector(kind === "video" ? "video" : "img");
@@ -287,16 +287,16 @@ function picked(s, kind = "video") {
   return { it, pic, el: { trayItems: [it], tick() {}, trayHold: null } };
 }
 // the square has drawn its picture: a video's player its frame, a picture its file
-function drawnSquare({ pic, it }, width = 1080, height = 1920) {
+function drawnSquare({ pic, it }: ReturnType<typeof picked>, width = 1080, height = 1920) {
   if (it.kind === "video") { Object.assign(pic, { videoWidth: width, videoHeight: height, readyState: 2 }); pic.fire("loadeddata"); }
-  else pic.onload();
+  else pic.onload!();
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test("what the square drew is kept once it has drawn it, out of the urls the tray lets go", async () => {
   const s = sandbox();
   const video = picked(s, "video");
-  assert.match(video.pic.src, new RegExp("#t=" + s.context.read("TRAY_STILL_AT") + "$"), "the square's player is not sent to the still's frame");
+  assert.match(video.pic.src!, new RegExp("#t=" + s.context.read("TRAY_STILL_AT") + "$"), "the square's player is not sent to the still's frame");
   drawnSquare(video);
   const picture = picked(s, "image");
   drawnSquare(picture);
@@ -306,7 +306,7 @@ test("what the square drew is kept once it has drawn it, out of the urls the tra
   assert.ok(picture.it.still, "nothing was kept of the picture's file");
   assert.deepEqual([picture.it.still.width, picture.it.still.height], [1600, 1200], "the picture is not kept at its own size");
   for (const { it } of [video, picture]) {
-    assert.ok(!it.urls.includes(it.still.url), it.kind + ": what was kept is among the urls the tray lets go when the square leaves");
+    assert.ok(!it.urls.includes(it.still!.url), it.kind + ": what was kept is among the urls the tray lets go when the square leaves");
     assert.ok(it.sq.classList.contains("drawn"), it.kind + ": the square no longer wears its picture");
   }
 });
@@ -319,20 +319,20 @@ test("a file picked on the page shows its picture from the bubble's first draw, 
   s.context.trayLanded(video.el, video.it, 200, { url: VIDEO });
   s.context.trayLanded(picture.el, picture.it, 200, { url: PICTURE });
   // the sends: each bubble is drawn in the press's own task, before any frame
-  const player = draw(s, true, s.context.trayMessage(video.el, WORDS)).querySelector("video");
-  assert.equal(player.getAttribute("poster"), video.it.still.url, "the bubble's player has nothing to show until the board sends the file");
+  const player = draw(s, true, s.context.trayMessage(video.el, WORDS)).querySelector("video")!;
+  assert.equal(player.getAttribute("poster"), video.it.still!.url, "the bubble's player has nothing to show until the board sends the file");
   assert.equal(player.style.aspectRatio, "1080 / 1920", "the bubble's player does not stand in the video's shape");
-  const shot = draw(s, true, s.context.trayMessage(picture.el, WORDS)).querySelector("img");
-  assert.equal(shot.getAttribute("srcset"), picture.it.still.url + " 1x", "the bubble's picture waits for the board's copy");
+  const shot = draw(s, true, s.context.trayMessage(picture.el, WORDS)).querySelector("img")!;
+  assert.equal(shot.getAttribute("srcset"), picture.it.still!.url + " 1x", "the bubble's picture waits for the board's copy");
   assert.equal(shot.getAttribute("src"), PICTURE, "the picture's address is no longer the board's, which the link menu reads");
-  for (const [node, attribute] of [[player, "poster"], [shot, "srcset"]]) {
+  for (const [node, attribute] of [[player, "poster"], [shot, "srcset"]] as const) {
     const copy = s.context.sentSnapshot(node.closest(".answered"));
     assert.equal(copy.querySelector(node.tagName.toLowerCase()).getAttribute(attribute), node.getAttribute(attribute),
       "the flight's copy flies with the " + node.tagName.toLowerCase() + "'s place empty");
   }
   // the panel over the answer is drawn as it always was
-  assert.equal(draw(s, false, VIDEO).querySelector("video").getAttribute("poster"), null, "the panel over the answer was given the still");
-  assert.equal(draw(s, false, PICTURE).querySelector("img").getAttribute("srcset"), null, "the panel over the answer was given the file");
+  assert.equal(draw(s, false, VIDEO).querySelector("video")!.getAttribute("poster"), null, "the panel over the answer was given the still");
+  assert.equal(draw(s, false, PICTURE).querySelector("img")!.getAttribute("srcset"), null, "the panel over the answer was given the file");
 });
 
 test("a send pressed before the square had its picture wears it the moment it is kept", async () => {
@@ -340,32 +340,32 @@ test("a send pressed before the square had its picture wears it the moment it is
   const video = picked(s, "video"), picture = picked(s, "image");
   s.context.trayLanded(video.el, video.it, 200, { url: VIDEO });
   s.context.trayLanded(picture.el, picture.it, 200, { url: PICTURE });
-  const player = draw(s, true, s.context.trayMessage(video.el, WORDS)).querySelector("video");
-  const shot = draw(s, true, s.context.trayMessage(picture.el, WORDS)).querySelector("img");
+  const player = draw(s, true, s.context.trayMessage(video.el, WORDS)).querySelector("video")!;
+  const shot = draw(s, true, s.context.trayMessage(picture.el, WORDS)).querySelector("img")!;
   assert.equal(player.getAttribute("poster"), null);
   assert.equal(shot.getAttribute("srcset"), null);
   drawnSquare(video, 1920, 1080); drawnSquare(picture);
   await settle();
-  assert.equal(player.getAttribute("poster"), video.it.still.url, "the standing bubble's player did not take the still");
+  assert.equal(player.getAttribute("poster"), video.it.still!.url, "the standing bubble's player did not take the still");
   assert.equal(player.style.aspectRatio, "1920 / 1080");
-  assert.equal(shot.getAttribute("srcset"), picture.it.still.url + " 1x", "the standing bubble's picture did not take the file");
+  assert.equal(shot.getAttribute("srcset"), picture.it.still!.url + " 1x", "the standing bubble's picture did not take the file");
 });
 
 test("a sent player with no still on this page is sent to the square's frame once it knows the file, so WebKit draws one", () => {
   const s = sandbox();
   const at = s.context.read("TRAY_STILL_AT");
   // a bubble drawn after a reload, or sent from the other page: no still here
-  const video = draw(s, true, VIDEO + "\n\n" + WORDS).querySelector("video");
+  const video = draw(s, true, VIDEO + "\n\n" + WORDS).querySelector("video")!;
   assert.equal(video.getAttribute("poster"), null);
   Object.assign(video, { readyState: 1 });
   video.fire("loadedmetadata");
   assert.equal(video.currentTime, at, "a player that has only the file's metadata is left with nothing to draw");
   // one that already has its frame is left where it is
-  const ready = draw(s, true, VIDEO).querySelector("video");
+  const ready = draw(s, true, VIDEO).querySelector("video")!;
   Object.assign(ready, { readyState: 2 });
   ready.fire("loadedmetadata");
   assert.equal(ready.currentTime, 0);
   // and the panel over the answer is not touched
-  const panel = draw(s, false, VIDEO).querySelector("video");
+  const panel = draw(s, false, VIDEO).querySelector("video")!;
   assert.equal(panel.listening("loadedmetadata"), 0, "the panel over the answer was changed");
 });
