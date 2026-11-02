@@ -1240,3 +1240,123 @@ test("--delete-data with a data/ that is a link leaves the link, the data and th
   assert.equal(existsNow(path.join(outside, "uploads-old", "keep.png")), true);
   assert.equal(existsNow(bundle), false, "the app itself still goes");
 });
+
+// what facilitator app install leaves behind: the build files in desktop/electron (the
+// packages, the Electron download, what was built) go on every uninstall; the app's own
+// folder in the home folder (its window cookie, page storage, settings, window and
+// terminal state) goes only together with deleted board data
+async function appLeftovers(dir: string) {
+  const project = path.join(dir, "..", "desktop", "electron");
+  const built = [path.join(project, "node_modules", "electron", "package.json"),
+                 path.join(project, ".cache", "electron", "electron.zip"),
+                 path.join(project, "out", "test", "Facilitator.app", "x")];
+  for (const file of [...built, path.join(project, "package.json")]) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "x");
+  }
+  const profile = path.join(dir, "home", "Library", "Application Support", "Facilitator");
+  await mkdir(profile, { recursive: true });
+  await writeFile(path.join(profile, "app-settings.json"), "{}");
+  return { project, built, profile, source: path.join(project, "package.json") };
+}
+
+test("uninstall removes the app's build files whatever it does with the data, and keeps the app's settings with kept data", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  await installApp(dir);
+  const left = await appLeftovers(dir);
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + snapshot("cli.cmd_uninstall(['uninstall', '--keep-data'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.ok(keptAll(res.files), JSON.stringify(res.files));
+  for (const file of left.built) assert.equal(existsNow(file), false, `${file} stayed`);
+  for (const name of ["node_modules", ".cache", "out"])
+    assert.match(res.out, new RegExp(`Removed desktop/electron/${name.replace(".", "\\.")}\\.`), res.out);
+  assert.equal(existsNow(left.source), true, "the app's source went");
+  assert.equal(existsNow(path.join(left.profile, "app-settings.json")), true, "the app's settings went with kept data");
+  assert.doesNotMatch(res.out, /Application Support/);
+});
+
+test("--delete-data takes the app's settings with the board's data", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  const bundle = await installApp(dir);
+  const left = await appLeftovers(dir);
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + answering("y\n") + "\n"
+    + snapshot("cli.cmd_uninstall(['uninstall', '--delete-data'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.ok(keptNone(res.files), JSON.stringify(res.files));
+  assert.equal(existsNow(left.profile), false, "the app's settings stayed with deleted data");
+  assert.match(res.out, /Removed .*Library\/Application Support\/Facilitator\./, res.out);
+  for (const file of left.built) assert.equal(existsNow(file), false, `${file} stayed`);
+  assert.equal(existsNow(bundle), false);
+  // and with no app installed at all, deleted data still takes its settings
+  const again = await freshClone();
+  await run(again, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(again);
+  const alone = await appLeftovers(again);
+  const solo = await run(again, stubs() + "\n" + answering("y\n") + "\n" + snapshot("cli.cmd_uninstall(['uninstall', '--delete-data'])"));
+  assert.equal(solo.exit, null, solo.out);
+  assert.equal(existsNow(alone.profile), false, "the app's settings stayed with deleted data and no app");
+});
+
+test("--delete-data with a data/ that is a link deletes no data, so the app's settings stay and the build files still go", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  await installApp(dir);
+  const left = await appLeftovers(dir);
+  const outside = path.join(dir, "..", "..", "elsewhere-data-settings");
+  await rename(data(dir), outside);
+  await symlink(outside, data(dir));
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + answering("y\n") + "\n"
+    + snapshot("cli.cmd_uninstall(['uninstall', '--delete-data'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.ok(keptAll(res.files), JSON.stringify(res.files));
+  assert.equal(existsNow(path.join(left.profile, "app-settings.json")), true, "the app's settings went with data that was not deleted");
+  for (const file of left.built) assert.equal(existsNow(file), false, `${file} stayed`);
+});
+
+test("an app built for another checkout is left in place with its settings, even when the data goes", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  const bundle = await installApp(dir);
+  await writeFile(path.join(bundle, "Contents", "Resources", "facilitator-app.json"), JSON.stringify({ checkout: path.join(dir, "..", "..", "another") }));
+  const left = await appLeftovers(dir);
+
+  const res = await run(dir, stubs() + "\n" + APP_NOT_RUNNING + "\n" + answering("y\n") + "\n"
+    + snapshot("cli.cmd_uninstall(['uninstall', '--delete-data'])"));
+  assert.equal(res.exit, null, res.out);
+  assert.ok(keptNone(res.files), JSON.stringify(res.files));
+  assert.match(res.out, /Kept the Facilitator app at .*it was built for another checkout\./);
+  assert.equal(existsNow(bundle), true);
+  assert.equal(existsNow(path.join(left.profile, "app-settings.json")), true, "the settings of an app that was left went");
+  for (const file of left.built) assert.equal(existsNow(file), false, `${file} stayed`);
+});
+
+test("a uninstall with no app and nothing of it left says nothing about the app's files, and a linked build folder is unlinked, never followed", async () => {
+  const dir = await freshClone();
+  await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  await fabricateData(dir);
+  const none = await run(dir, stubs() + "\n" + snapshot("cli.cmd_uninstall(['uninstall', '--keep-data'])"));
+  assert.equal(none.exit, null, none.out);
+  assert.doesNotMatch(none.out, /desktop\/electron|Application Support/, none.out);
+
+  const again = await freshClone();
+  await run(again, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
+  const outside = path.join(again, "..", "..", "elsewhere-build");
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, "keep.txt"), "mine");
+  await mkdir(path.join(again, "..", "desktop", "electron"), { recursive: true });
+  await symlink(outside, path.join(again, "..", "desktop", "electron", "out"));
+  const linked = await run(again, stubs() + "\n" + snapshot("cli.cmd_uninstall(['uninstall', '--keep-data'])"));
+  assert.equal(linked.exit, null, linked.out);
+  assert.match(linked.out, /Removed desktop\/electron\/out\./);
+  assert.equal(existsNow(path.join(again, "..", "desktop", "electron", "out")), false, "the link stayed");
+  assert.equal(existsNow(path.join(outside, "keep.txt")), true, "the build folder's target was followed");
+});

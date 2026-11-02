@@ -849,6 +849,12 @@ DESKTOP_APP = DATA / "desktop-app.json"
 APP_WAIT = 40.0          # seconds run gives the app to bring the board up
 APP_QUIT_WAIT = 15.0     # seconds stop gives the app to quit and free both ports
 APP_FOLDER = Path.home() / "Applications"
+# what the app stores for itself: its window cookie, page storage, settings, and
+# window and terminal state
+APP_PROFILE = Path.home() / "Library" / "Application Support" / "Facilitator"
+# what facilitator app install makes in desktop/electron: the packages, the Electron
+# download and what was built
+APP_BUILD_FILES = ("node_modules", ".cache", "out")
 # run with no app: the board is up for the phone and agents, and only the app shows it
 NO_APP_LINE = "To see the board on your Mac, install the Facilitator app: facilitator app install"
 # run, after open_desktop_app's own line when macOS would not open the app
@@ -3769,11 +3775,12 @@ def remove_board_data():
     of uninstall has already dealt with, then data/ itself when that leaves
     it empty. A link in data/, or data/ itself when it is a link, is left
     alone rather than followed, and rmtree unlinks any link deeper in without
-    following it, so nothing outside data/ goes."""
+    following it, so nothing outside data/ goes. True once the data is deleted,
+    False for a data/ that is a link."""
     if DATA.is_symlink():
         skipped(f"Kept link {DATA}.")
         print("A link is not followed. Remove it by hand.")
-        return
+        return False
     links = []
     for path in sorted(DATA.iterdir()):
         if path.name == ".venv":
@@ -3790,6 +3797,7 @@ def remove_board_data():
     for path in links:
         skipped(f"Kept link {path}.")
         print("A link is not followed. Remove it by hand.")
+    return True
 
 
 def bundle_checkout(bundle):
@@ -3802,17 +3810,21 @@ def bundle_checkout(bundle):
     return checkout if isinstance(checkout, str) and checkout else None
 
 
-def remove_desktop_app(app, keep_data=True):
+def remove_desktop_app(app, keep_data=True, delete_profile=False):
     """The app's record goes, unless the board's data is being deleted (the data
     step takes it with the rest, and a data/ that is a link is left whole), and
     the app itself when it was built for this checkout and nothing runs from it;
-    otherwise where it is is said. macOS keeps its own Login Items list, which
-    only the person changes."""
+    otherwise where it is is said. delete_profile, which is for deleted board
+    data, takes the app's stored settings too, unless an app is left in place
+    that may still use them. macOS keeps its own Login Items list, which only
+    the person changes."""
     bundle = app["bundle"]
     if keep_data and (DESKTOP_APP.exists() or DESKTOP_APP.is_symlink()):
         DESKTOP_APP.unlink()
         ok("Removed the Facilitator app's record.")
     if not bundle or not os.path.isdir(bundle):
+        if delete_profile:
+            remove_app_profile()
         return
     checkout = bundle_checkout(bundle)
     built_here = bool(checkout) and os.path.realpath(checkout) == os.path.realpath(CLONE)
@@ -3821,10 +3833,27 @@ def remove_desktop_app(app, keep_data=True):
     if built_here and not running:
         remove_path(Path(bundle))
         ok(f"Removed the Facilitator app at {bundle}.")
+        if delete_profile:
+            remove_app_profile()
     else:
         skipped(f"Kept the Facilitator app at {bundle}: "
                 + ("it is running." if running else "it was built for another checkout."))
     print("If Facilitator is still listed in System Settings > General > Login Items, remove it there.")
+
+
+def remove_app_build_files():
+    """What facilitator app install made in desktop/electron goes on every
+    uninstall, whatever is done with the board's data. A link is unlinked,
+    never followed."""
+    for name in APP_BUILD_FILES:
+        if remove_path(APP_PROJECT / name):
+            ok(f"Removed desktop/electron/{name}.")
+
+
+def remove_app_profile():
+    """The folder the app stores its settings in; a link is unlinked, never followed."""
+    if remove_path(APP_PROFILE):
+        ok(f"Removed {APP_PROFILE}.")
 
 
 def cmd_uninstall(args):
@@ -3899,10 +3928,10 @@ def cmd_uninstall(args):
     if INSTALL_RECORD.exists():
         INSTALL_RECORD.unlink()
 
-    if not keep:
-        remove_board_data()
+    deleted = not keep and remove_board_data()
 
-    remove_desktop_app(app, keep)
+    remove_app_build_files()
+    remove_desktop_app(app, keep, deleted)
 
     note = bridge_note(port)
     if note:
