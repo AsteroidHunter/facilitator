@@ -10,17 +10,17 @@
 // Target.createTarget, never brings one forward, closes only those, clears
 // what the board copy's pages kept for its own origin and leaves the browser
 // running. Port 8877 is never touched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const puppeteer = require("puppeteer-core");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const CDP_URL = process.env.CHROME_CDP_URL || "http://127.0.0.1:9222";
 const EXTRA = ["board-settings.js", "mac-phone-view.js", "board-line.js", "board-line-worker.js", "magic-box.js",
   "hover-labels.js", "home-widgets.js"];
-const settle = ms => new Promise(resolve => setTimeout(resolve, ms));
-let browser, session, board;
-const made = [], cards = [];
+const settle: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
+let browser: SettingsOtherWindowBrowser, session: import("puppeteer-core").CDPSession, board: BoardFixture;
+const made: string[] = [], cards: string[] = [];
 
 before(async () => {
   try {
@@ -53,7 +53,7 @@ async function open() {
   const { targetId } = await session.send("Target.createTarget", { url: "about:blank", newWindow: true, background: true });
   made.push(targetId);
   const target = await browser.waitForTarget(t => t._targetId === targetId);
-  const page = await target.page();
+  const page = await target.page() as import("puppeteer-core").Page;
   const cdp = await page.createCDPSession();
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await page.setViewport({ width: 1512, height: 949 });
@@ -65,25 +65,25 @@ async function open() {
   return page;
 }
 // a switch in Settings, pressed as a reader presses it, in its own section
-async function flip(page, id) {
+async function flip(page: import("puppeteer-core").Page, id: string) {
   await page.click("#setbtn");
   await page.waitForFunction(() => document.querySelector(".sp-veil.open"));
   await page.evaluate(id => {
-    const section = document.getElementById(id).closest(".sp-pane").id.slice("settings-".length);
-    document.querySelector('.sp-item[data-section="' + section + '"]').click();
+    const section = document.getElementById(id)!.closest(".sp-pane")!.id.slice("settings-".length);
+    document.querySelector<HTMLElement>('.sp-item[data-section="' + section + '"]')!.click();
   }, id);
-  await page.waitForFunction(id => document.getElementById(id).offsetParent, {}, id);
+  await page.waitForFunction(id => document.getElementById(id)!.offsetParent, {}, id);
   await page.click("#" + id);
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => !document.querySelector(".sp-veil.open") && !boardSettings.busy);
 }
 // the other window has fetched the board's settings as they now stand
-async function caughtUp(page) {
+async function caughtUp(page: import("puppeteer-core").Page) {
   const rev = (await (await fetch(board.origin + "/settings")).json()).rev;
   await page.waitForFunction(rev => boardSettings.rev >= rev, { timeout: 10000 }, rev);
 }
-const order = page => page.evaluate(ids => [...document.querySelectorAll('.tikpane[data-view="todo"] .trow.yours')]
-  .map(r => r.dataset.id).filter(id => ids.includes(id)), cards);
+const order: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.evaluate(ids => [...document.querySelectorAll('.tikpane[data-view="todo"] .trow.yours')]
+  .map(r => r.dataset.id!).filter(id => ids.includes(id)), cards);
 
 test("another window takes the New layout and the waiting order once it has read them", async () => {
   const one = await open(), two = await open();

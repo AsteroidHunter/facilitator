@@ -4,20 +4,20 @@
 // are real ones, posted to a throwaway board, and reach the page through its own
 // readings of the board. The page's clock is moved forward to cross the two minute
 // gap and the window's front or back is set by the page's own two questions.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const { launch } = require("./resp-harness.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const VIEW = { width: 1512, height: 982 };
 const SHOTS = process.env.CHIME_SHOTS || "";
 const MINUTE = 60 * 1000;
 
-let fx;
-let garden;
-let orchard;
+let fx: RespHarness;
+let garden: string;
+let orchard: string;
 let made = 0;
 
 before(async () => {
@@ -28,7 +28,7 @@ before(async () => {
 after(async () => { if (fx) await fx.stop(); });
 
 // runs in the page before its own scripts
-function installStubs(armed) {
+function installStubs(armed: boolean) {
   const real = Date.now.bind(Date);
   window.__skew = 0;
   Date.now = () => real() + window.__skew;
@@ -37,16 +37,21 @@ function installStubs(armed) {
   Object.defineProperty(document, "visibilityState", { configurable: true,
     get: () => (window.__front.visible ? "visible" : "hidden") });
 
-  const audio = { gesture: !!armed, made: 0, resumes: 0, contexts: [] };
+  const audio: ReplyChimeAudio = { gesture: !!armed, made: 0, resumes: 0, contexts: [] };
   window.__audio = audio;
   for (const type of ["pointerdown", "keydown", "click"])
     addEventListener(type, () => { audio.gesture = true; }, true);
-  const param = () => ({ value: 0, calls: [],
+  const param: () => ReplyChimeParam = () => ({ value: 0, calls: [],
     setValueAtTime(v, t) { this.calls.push(["set", v, t]); return this; },
     linearRampToValueAtTime(v, t) { this.calls.push(["linear", v, t]); return this; },
     exponentialRampToValueAtTime(v, t) { this.calls.push(["exp", v, t]); return this; } });
-  const node = extra => Object.assign({ to: [], connect(next) { this.to.push(next); return next; } }, extra);
+  const node: (extra: ReplyChimeNodeParts) => ReplyChimeNode = extra => Object.assign<ReplyChimeNodeLinks, ReplyChimeNodeParts>({ to: [], connect(next) { this.to.push(next); return next; } }, extra);
   class Context {
+    declare state: AudioContextState;
+    declare currentTime: number;
+    declare destination: { kind: string };
+    declare gains: ReplyChimeNode[];
+    declare oscs: ReplyChimeNode[];
     constructor() {
       audio.made++;
       this.state = audio.gesture ? "running" : "suspended";
@@ -65,13 +70,13 @@ function installStubs(armed) {
     }
     resume() { audio.resumes++; if (audio.gesture) this.state = "running"; return Promise.resolve(); }
   }
-  window.AudioContext = Context;
-  window.webkitAudioContext = Context;
+  window.AudioContext = Context as unknown as typeof AudioContext;
+  window.webkitAudioContext = Context as unknown as typeof AudioContext;
   audio.rings = () => audio.contexts.flatMap(c => c.gains.filter(g => g.to.includes(c.destination))
     .map(master => ({
-      volume: master.gain.value,
+      volume: master.gain!.value,
       notes: c.oscs.filter(o => o.to.some(g => g.to.includes(master))).map(o => ({
-        type: o.type, freq: o.frequency.value, start: o.startAt, stop: o.stopAt, env: o.to[0].gain.calls })),
+        type: o.type, freq: o.frequency!.value, start: o.startAt, stop: o.stopAt, env: o.to[0].gain.calls })),
     })));
 }
 
@@ -80,20 +85,20 @@ function installSpy() {
   window.__front = { focus: true, visible: true };
   document.hasFocus = () => window.__front.focus;
   const Real = window.AudioContext;
-  const seen = { made: 0, oscillators: 0, ctx: null };
+  const seen: { made: number; oscillators: number; ctx: AudioContext | null } = { made: 0, oscillators: 0, ctx: null };
   window.__spy = seen;
   window.AudioContext = class extends Real {
-    constructor(...args) { super(...args); seen.made++; seen.ctx = this; }
-    createOscillator() { seen.oscillators++; return super.createOscillator(); }
+    constructor(...args: ConstructorParameters<typeof AudioContext>) { super(...args); seen.made++; seen.ctx = this; }
+    override createOscillator() { seen.oscillators++; return super.createOscillator(); }
   };
 }
 
-const withStubs = armed => new Function("(" + installStubs.toString() + ")(" + !!armed + ");");
-const withSpy = () => new Function("(" + installSpy.toString() + ")();");
+const withStubs: (armed: boolean) => () => unknown = armed => new Function("(" + installStubs.toString() + ")(" + !!armed + ");") as () => unknown;
+const withSpy = () => new Function("(" + installSpy.toString() + ")();") as () => unknown;
 
-async function open({ armed = true, prep, storage = null, viewport = VIEW } = {}) {
+async function open({ armed = true, prep, storage = null, viewport = VIEW }: ReplyChimeOpenOptions = {}) {
   const { context, page } = await fx.openBoard(storage, viewport, prep || withStubs(armed));
-  const problems = [];
+  const problems: string[] = [];
   page.on("console", m => {
     if (m.type() === "error" && !/fonts\.g(oogleapis|static)|Failed to load resource/.test(m.text())) problems.push(m.text());
   });
@@ -101,15 +106,15 @@ async function open({ armed = true, prep, storage = null, viewport = VIEW } = {}
   return { context, page, problems };
 }
 
-async function create(owner) {
+async function create(owner: string): Promise<string> {
   return (await fx.post("/create?owner=" + encodeURIComponent(owner), `Chime card ${++made}`)).id;
 }
 
-const turnOf = (page, id) => page.evaluate(
+const turnOf = (page: import("puppeteer-core").Page, id: string) => page.evaluate(
   id => (lastState.boxes.find(b => b.id === id) || {}).turnTs || 0, id);
 
 // the agent answers each card; resolves once the page has read every answer
-async function answer(page, ids) {
+async function answer(page: import("puppeteer-core").Page, ids: string[]) {
   const before = await Promise.all(ids.map(id => turnOf(page, id)));
   for (const id of ids) await fx.post(`/reply?box=${id}`, "An answer.");
   await page.waitForFunction((ids, before) => ids.every((id, i) => {
@@ -118,27 +123,27 @@ async function answer(page, ids) {
   }), { timeout: 8000 }, ids, before);
 }
 
-async function replies(page, owner, n = 1) {
-  const ids = [];
+async function replies(page: import("puppeteer-core").Page, owner: string, n = 1) {
+  const ids: string[] = [];
   for (let i = 0; i < n; i++) ids.push(await create(owner));
   await answer(page, ids);
   return ids;
 }
 
-const rings = page => page.evaluate(() => window.__audio.rings().length);
-const nap = ms => new Promise(resolve => setTimeout(resolve, ms));
-const skew = (page, ms) => page.evaluate(ms => { window.__skew = ms; }, ms);
-const front = (page, focus, visible = true) => page.evaluate((focus, visible) => {
+const rings: (page: import("puppeteer-core").Page) => Promise<number> = page => page.evaluate(() => window.__audio.rings().length);
+const nap: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
+const skew = (page: import("puppeteer-core").Page, ms: number) => page.evaluate(ms => { window.__skew = ms; }, ms);
+const front = (page: import("puppeteer-core").Page, focus: boolean, visible = true) => page.evaluate((focus, visible) => {
   window.__front = { focus, visible };
 }, focus, visible);
-const touch = page => page.mouse.click(VIEW.width / 2, 18);   // empty bar: a click and nothing else
+const touch: (page: import("puppeteer-core").Page) => Promise<void> = page => page.mouse.click(VIEW.width / 2, 18);   // empty bar: a click and nothing else
 
-async function show(page, owner) {
+async function show(page: import("puppeteer-core").Page, owner: string) {
   await page.click(`#tabbar .ptab[data-owner="${owner}"]`);
   await page.waitForFunction(o => activeOwner === o, {}, owner);
 }
 
-async function beside(page) {
+async function beside(page: import("puppeteer-core").Page) {
   await nap(1500);   // long enough for a reading of the board to come in
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
@@ -147,9 +152,9 @@ test("the pencil is gone, the edit code is kept, and the speaker is a glass circ
   const { context, page, problems } = await open();
   try {
     const bar = await page.evaluate(() => {
-      const dress = el => {
+      const dress: (el: Element) => ReplyChimeDress = el => {
         const cs = getComputedStyle(el), box = el.getBoundingClientRect();
-        const svg = el.querySelector("svg, .squidmark").getBoundingClientRect();
+        const svg = el.querySelector("svg, .squidmark")!.getBoundingClientRect();
         return { color: cs.color, background: cs.backgroundColor, border: cs.borderTopStyle, shadow: cs.boxShadow,
           radius: cs.borderRadius, glass: el.classList.contains("qn-glass"),
           padding: cs.padding, mark: Math.round(svg.width) + "x" + Math.round(svg.height),
@@ -157,32 +162,32 @@ test("the pencil is gone, the edit code is kept, and the speaker is a glass circ
           w: box.width, h: box.height, mid: box.top + box.height / 2, left: box.left, right: box.right,
           inBar: !!el.closest(".bar") };
       };
-      const style = el => {
-        const s = el.querySelector("svg");
+      const style: (el: Element) => (string | null)[] = el => {
+        const s = el.querySelector("svg")!;
         return ["viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin"].map(a => s.getAttribute(a));
       };
-      const shown = sel => getComputedStyle(document.querySelector(sel)).display;
-      const ink = document.querySelector("#chimebtn svg").getBBox();
-      return { speaker: dress(document.getElementById("chimebtn")), gear: dress(document.getElementById("setbtn")),
+      const shown: (sel: string) => string = sel => getComputedStyle(document.querySelector(sel)!).display;
+      const ink = document.querySelector<SVGSVGElement>("#chimebtn svg")!.getBBox();
+      return { speaker: dress(document.getElementById("chimebtn")!), gear: dress(document.getElementById("setbtn")!),
         pencil: document.getElementById("editbtn"),
         waves: shown("#chimebtn .chime-waves"), x: shown("#chimebtn .chime-slash"),
         wavePaths: document.querySelectorAll("#chimebtn .chime-waves path").length,
         xPaths: document.querySelectorAll("#chimebtn .chime-slash").length,
         bodyPaths: document.querySelectorAll("#chimebtn svg > path").length,
         leftovers: document.querySelectorAll("#chimebtn mask .chime-gap").length,
-        speakerStyle: style(document.getElementById("chimebtn")),
+        speakerStyle: style(document.getElementById("chimebtn")!),
         ink: { l: ink.x, t: ink.y, r: ink.x + ink.width, b: ink.y + ink.height },
-        label: document.getElementById("chimebtn").getAttribute("aria-label"),
-        title: document.getElementById("chimebtn").getAttribute("title"),
-        tip: document.getElementById("chimebtn").dataset.tip,
-        pressed: document.getElementById("chimebtn").getAttribute("aria-pressed"),
+        label: document.getElementById("chimebtn")!.getAttribute("aria-label"),
+        title: document.getElementById("chimebtn")!.getAttribute("title"),
+        tip: document.getElementById("chimebtn")!.dataset.tip,
+        pressed: document.getElementById("chimebtn")!.getAttribute("aria-pressed"),
         editCode: typeof setEditMode };
     });
     assert.equal(bar.pencil, null, "the pencil is still on the bar");
     assert.equal(bar.speaker.inBar, true);
     assert.equal(bar.speaker.color, bar.gear.color, "the speaker is not the gear's ink");
     // the speaker and the squid each stand in a 32px circle of the same glass
-    for (const [name, b] of [["speaker", bar.speaker], ["squid", bar.gear]]) {
+    for (const [name, b] of [["speaker", bar.speaker], ["squid", bar.gear]] as const) {
       assert.equal(b.glass, true, `the ${name} is not on the glass`);
       assert.equal(b.w, 32, `the ${name}'s circle is not 32px across`);
       assert.equal(b.h, 32, `the ${name}'s circle is not 32px tall`);
@@ -250,20 +255,20 @@ test("the sound is the chosen one: two sine notes, C5 then G5, at 60 percent", a
   const { context, page } = await open();
   try {
     await replies(page, garden);
-    const all = await page.evaluate(() => window.__audio.rings());
+    const all: ReplyChimeRing[] = await page.evaluate(() => window.__audio.rings());
     assert.equal(all.length, 1);
     const [ring] = all;
     assert.equal(ring.volume, 0.6);
     assert.equal(ring.notes.length, 2);
-    const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs ${b}`);
+    const near = (a: number, b: number, msg: string) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs ${b}`);
     const when = 12.5 + 0.03;
     [[523.25, 0], [783.99, 0.23]].forEach(([freq, offset], i) => {
       const note = ring.notes[i];
       const start = when + offset;
       assert.equal(note.type, "sine");
       assert.equal(note.freq, freq);
-      near(note.start, start, "start");
-      near(note.stop, start + 0.66 + 0.03, "stop");
+      near(note.start!, start, "start");
+      near(note.stop!, start + 0.66 + 0.03, "stop");
       assert.equal(note.env.length, 4);
       assert.deepEqual(note.env.map(c => [c[0], c[1]]), [["set", 0], ["linear", 0.24], ["exp", 0.0001], ["linear", 0]]);
       near(note.env[0][2], start, "envelope start");
@@ -330,7 +335,7 @@ test("the gap is two minutes exactly", async () => {
     assert.equal(await rings(page), 1);
     const last = Number(await page.evaluate(() => localStorage.getItem("chimelast")));
     assert.ok(last > 0, "the chime did not note when it rang");
-    const at = ms => page.evaluate((t, ms) => {
+    const at: (ms: number) => Promise<void> = ms => page.evaluate((t, ms) => {
       const real = Date.now;
       Date.now = () => t + ms;
       try { chimeRing(); } finally { Date.now = real; }
@@ -391,13 +396,13 @@ test("the speaker mutes and unmutes: waves and slash, label and state follow, no
   const { context, page, problems } = await open({ viewport: { ...VIEW, deviceScaleFactor: 3 } });
   try {
     const look = () => page.evaluate(() => {
-      const b = document.getElementById("chimebtn");
+      const b = document.getElementById("chimebtn")!;
       return { pressed: b.getAttribute("aria-pressed"), title: b.getAttribute("title"), tip: b.dataset.tip,
-        waves: getComputedStyle(b.querySelector(".chime-waves")).display,
-        x: getComputedStyle(b.querySelector(".chime-slash")).display,
+        waves: getComputedStyle(b.querySelector(".chime-waves")!).display,
+        x: getComputedStyle(b.querySelector(".chime-slash")!).display,
         stored: (globalThis.boardSettings || localStorage).getItem("chimemuted"), label: b.getAttribute("aria-label") };
     });
-    const bar = async name => {
+    const bar: (name: string) => Promise<void> = async name => {
       if (!SHOTS) return;
       fs.mkdirSync(SHOTS, { recursive: true });
       await page.mouse.move(5, 500);
@@ -446,7 +451,7 @@ test("the speaker mutes and unmutes: waves and slash, label and state follow, no
   } finally { await context.close(); }
 });
 
-const settled = page => page.waitForFunction(() => !globalThis.boardSettings || !boardSettings.busy);
+const settled: (page: import("puppeteer-core").Page) => Promise<unknown> = page => page.waitForFunction(() => !globalThis.boardSettings || !boardSettings.busy);
 const onBoard = async () => (await (await fetch(fx.origin + "/settings")).json()).values.chimemuted;
 
 test("the choice to mute is the board's setting and is kept across a reload, and so is being on", async () => {
@@ -457,9 +462,9 @@ test("the choice to mute is the board's setting and is kept across a reload, and
     assert.equal(await onBoard(), "1", "the mute did not reach the board's settings");
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState);
-    const pressed = () => page.evaluate(() => document.getElementById("chimebtn").getAttribute("aria-pressed"));
+    const pressed = () => page.evaluate(() => document.getElementById("chimebtn")!.getAttribute("aria-pressed"));
     assert.equal(await pressed(), "false", "the speaker came back on after a reload");
-    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#chimebtn .chime-slash")).display), "inline");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#chimebtn .chime-slash")!).display), "inline");
     await replies(page, garden);
     assert.equal(await rings(page), 0, "a muted board rang after a reload");
 
@@ -476,7 +481,7 @@ test("the choice to mute is the board's setting and is kept across a reload, and
 });
 
 test("a window that is not the one clicked takes the new choice within a reading", async () => {
-  const first = await open();
+  const first = await open() as ReplyChimeLaunchedBoard;
   try {
     const second = await first.context.newPage();
     await second.setViewport(VIEW);
@@ -484,7 +489,7 @@ test("a window that is not the one clicked takes the new choice within a reading
     await second.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState);
     await second.click("#chimebtn");
     // the first window is behind now, so the wait asks on a timer, not on frames
-    await first.page.waitForFunction(() => document.getElementById("chimebtn").getAttribute("aria-pressed") === "false",
+    await first.page.waitForFunction(() => document.getElementById("chimebtn")!.getAttribute("aria-pressed") === "false",
       { timeout: 5000, polling: 200 });
     // the choice is the board's, so it is put back for the tests after this one
     await second.click("#chimebtn");

@@ -4,15 +4,15 @@
 // project this browser has never opened must start on doing. The same record
 // is checked on the three surfaces that draw the list: the board, the phone's
 // drawer and the page view's document, whose two sets of buttons share it.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { homedir, tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { homedir, tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -29,16 +29,16 @@ const B = "greenhouse";           // the project the pick must not follow
 const C = "done";                 // a lane whose id is one of the view names
 const D = "2026-q1-review";       // the lane no test opens until it has to
 
-let browser;
-let child;
-let fixtureDir;
-let laneDirs = [];
-let origin;
-const cards = {};                 // "<lane> <shape> <n>" -> the id the board gave it
+let browser: import("puppeteer-core").Browser;
+let child: BoardCopyChild;
+let fixtureDir: string;
+let laneDirs: string[] = [];
+let origin: string;
+const cards: Record<string, string> = {};                 // "<lane> <shape> <n>" -> the id the board gave it
 
 function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
+  return new Promise<number>((resolve, reject) => {
+    const server = createServer() as BoardCopyPortProbe;
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address();
@@ -49,17 +49,17 @@ function freePort() {
 
 const settle = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function post(route, body) {
+async function post(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function state() {
+async function state(): Promise<BoardState> {
   return (await fetch(origin + "/state")).json();
 }
 
 // one card in a lane, put into the shape the view it belongs to needs
-async function makeCard(owner, shape, n) {
+async function makeCard(owner: string, shape: string, n: number) {
   const title = `${owner} ${shape} ${n}`;
   const made = await post(`/create?owner=${encodeURIComponent(owner)}`, title);
   assert.equal(made.status, 200, `card ${title} was refused`);
@@ -71,23 +71,23 @@ async function makeCard(owner, shape, n) {
 
 // what a lane's list is expected to hold, newest card of the view on top: the
 // board sorts every group by its stamp, and these are made oldest first
-const expected = {
+const expected: Record<ProjectListViewName, (owner: string) => string[]> = {
   todo: owner => [`${owner} todo 2`, `${owner} todo 1`],
   deferred: owner => [`${owner} deferred 1`],
   done: owner => [`${owner} done 2`, `${owner} done 1`],
 };
 // the page view's document keeps the board's own order instead, which is the
 // order the cards were made in
-const docExpected = {
+const docExpected: Record<ProjectListViewName, (owner: string) => string[]> = {
   todo: owner => [`${owner} todo 1`, `${owner} todo 2`],
   deferred: owner => [`${owner} deferred 1`],
   done: owner => [`${owner} done 1`, `${owner} done 2`],
 };
 
-async function openPage(route, viewport, storage) {
+async function openPage(route: string, viewport: import("puppeteer-core").Viewport, storage?: Record<string, string>) {
   const context = await browser.createBrowserContext();
-  const page = await context.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await context.newPage();
+  const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;
@@ -108,29 +108,29 @@ async function openPage(route, viewport, storage) {
   return { page, problems, context };
 }
 
-const openBoard = storage => openPage("/", DESK, storage);
-const openPhone = storage => openPage("/m", PHONE, storage);
-const openPageView = storage => openPage("/page", DESK, storage);
+const openBoard: (storage?: Record<string, string>) => ReturnType<typeof openPage> = storage => openPage("/", DESK, storage);
+const openPhone: (storage?: Record<string, string>) => ReturnType<typeof openPage> = storage => openPage("/m", PHONE, storage);
+const openPageView: (storage?: Record<string, string>) => ReturnType<typeof openPage> = storage => openPage("/page", DESK, storage);
 
 // the button standing lit, the rows the list is showing, and the set the arrow
 // keys walk: the three that have to agree. the board's names are capitalised
 // (Doing, Deferred, Done) while the phone and the page keep them lower case, so
 // the lit name is compared case-blind
-const litButton = page => page.$$eval("#tikhead .tvb.on", buttons => buttons.map(b => b.textContent.toLowerCase()));
+const litButton: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.$$eval("#tikhead .tvb.on", buttons => buttons.map(b => b.textContent.toLowerCase()));
 // the board and phone now draw all three sections of the sheet at once, so the
 // rows on show are the current section's pane; the page's document view keeps its
 // single hidden list. read whichever holds the shown view's cards.
-const rowTitles = page => page.evaluate(() => {
+const rowTitles: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.evaluate(() => {
   const sheet = document.getElementById("tiksheet");
   const view = typeof curView === "function" ? curView() : null;
   const scope = sheet && view ? sheet.querySelector('.tikpane[data-view="' + view + '"]') : document.getElementById("tiklist");
   return scope ? [...scope.querySelectorAll(".trow .ttl")].map(r => r.textContent) : [];
 });
-const walkTitles = page => page.evaluate(() => viewPool(lastState).map(b => b.title));
-const openTab = page => page.evaluate(() => activeOwner);
-const stored = (page, owner) => page.evaluate(key => localStorage.getItem(key), "tikview." + owner);
+const walkTitles: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.evaluate(() => viewPool(lastState).map(b => b.title));
+const openTab: (page: import("puppeteer-core").Page) => Promise<string> = page => page.evaluate(() => activeOwner);
+const stored = (page: import("puppeteer-core").Page, owner: string) => page.evaluate(key => localStorage.getItem(key), "tikview." + owner);
 
-async function clickTab(page, owner) {
+async function clickTab(page: import("puppeteer-core").Page, owner: string) {
   await page.click(`#tabbar .ptab[data-owner="${owner}"]`);
   await settle(350);
   assert.equal(await openTab(page), owner, `the bar did not switch to ${owner}`);
@@ -139,7 +139,7 @@ async function clickTab(page, owner) {
 // the phone's projects are rows of the list its capsule in the row of buttons
 // opens: a tap on the capsule, then the finger on the project's row, brought
 // into the list's view first since a long list scrolls
-async function tapTab(page, owner) {
+async function tapTab(page: import("puppeteer-core").Page, owner: string) {
   await page.tap("#projbtn");
   await settle(400);
   const selector = `#projlist .projrow[data-owner="${owner}"]`;
@@ -152,20 +152,20 @@ async function tapTab(page, owner) {
   assert.equal(await openTab(page), owner, `the phone's project list did not switch to ${owner}`);
 }
 
-async function clickView(page, view) {
+async function clickView(page: import("puppeteer-core").Page, view: string) {
   await page.click("#tv-" + view);
   await settle(350);
 }
 
 // one project's whole list state in one read, so a failure says which of the
 // three disagreed rather than only that something did
-async function listState(page) {
+async function listState(page: import("puppeteer-core").Page) {
   return { lit: await litButton(page), rows: await rowTitles(page), walk: await walkTitles(page) };
 }
 
 // the lane is showing exactly the view named: its button is lit alone, its rows
 // are that view's cards, and the arrow keys walk exactly those rows
-async function assertShowing(page, owner, view, where) {
+async function assertShowing(page: import("puppeteer-core").Page, owner: string, view: ProjectListViewName, where: string) {
   const label = { todo: "doing", deferred: "deferred", done: "done" }[view];
   const { lit, rows, walk } = await listState(page);
   assert.deepEqual(lit, [label], `${where}: ${owner} lit ${lit.join()} instead of ${label}`);
@@ -242,7 +242,7 @@ before(async () => {
   // five cards per lane, oldest first, so every view has something in it and
   // two of them have enough for the arrow keys to walk
   for (const owner of [A, B, C, D]) {
-    for (const [shape, n] of [["todo", 1], ["todo", 2], ["deferred", 1], ["done", 1], ["done", 2]]) {
+    for (const [shape, n] of [["todo", 1], ["todo", 2], ["deferred", 1], ["done", 1], ["done", 2]] as const) {
       await makeCard(owner, shape, n);
     }
   }
@@ -299,11 +299,11 @@ test("the board: three projects hold three views through switches in both direct
     await clickTab(page, C);          // picked for nothing: this one stays on doing
 
     for (let round = 0; round < 2; round++) {
-      for (const [owner, view] of [[A, "done"], [B, "deferred"], [C, "todo"]]) {
+      for (const [owner, view] of [[A, "done"], [B, "deferred"], [C, "todo"]] as const) {
         await clickTab(page, owner);
         await assertShowing(page, owner, view, `round ${round} forwards`);
       }
-      for (const [owner, view] of [[C, "todo"], [B, "deferred"], [A, "done"]]) {
+      for (const [owner, view] of [[C, "todo"], [B, "deferred"], [A, "done"]] as const) {
         await clickTab(page, owner);
         await assertShowing(page, owner, view, `round ${round} backwards`);
       }
@@ -326,7 +326,7 @@ test("the board: the arrow keys walk the rows the open project is showing", asyn
     // the list itself and never leave it
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
     const rows = await rowTitles(page);
-    const walked = [];
+    const walked: string[] = [];
     for (let step = 0; step < rows.length + 1; step++) {
       await page.keyboard.press("ArrowRight");
       await settle(120);
@@ -340,7 +340,7 @@ test("the board: the arrow keys walk the rows the open project is showing", asyn
     await clickTab(page, A);
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
     const doneRows = await rowTitles(page);
-    const doneWalk = [];
+    const doneWalk: string[] = [];
     for (let step = 0; step < doneRows.length; step++) {
       await page.keyboard.press("ArrowRight");
       await settle(120);
@@ -483,13 +483,13 @@ test("the phone: the drawer's tabs are one project's choice, not the phone's", a
 });
 
 test("the page view: the document's tabs and the list panel share one choice per project", async () => {
-  const docLit = page => page.$$eval("#doctabs button.on", buttons => buttons.map(b => b.textContent));
-  const docRows = page => page.$$eval("#docoutline .docrow .rttl", rows => rows.map(r => r.textContent));
+  const docLit: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.$$eval("#doctabs button.on", buttons => buttons.map(b => b.textContent));
+  const docRows: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.$$eval("#docoutline .docrow .rttl", rows => rows.map(r => r.textContent));
   // the document view's own scrolling wrapper is laid over its left column at
   // every window size, so a pointer never reaches these three buttons: that is
   // this page's own layout and older than this test, and the button's click is
   // raised directly instead of waiting on it
-  const clickDocTab = async (page, view) => {
+  const clickDocTab = async (page: import("puppeteer-core").Page, view: string) => {
     await page.$eval(`#doctabs button[data-page="${view}"]`, button => button.click());
     await settle(350);
   };

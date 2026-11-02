@@ -1,13 +1,13 @@
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "../data/.venv/bin/python3");
@@ -15,19 +15,19 @@ const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PHONE = { width:375, height:812, deviceScaleFactor:3, isMobile:true, hasTouch:true };
 const SHOTS = process.env.PWA_COLOR_SHOTS || "";
 const FONT_CACHE = process.env.PWA_COLOR_FONT_CACHE || "";
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-let browser, child, fixture, origin, page, cdp;
+const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
+let browser: import("puppeteer-core").Browser, child: import("node:child_process").ChildProcess, fixture: string, origin: string, page: import("puppeteer-core").Page, cdp: import("puppeteer-core").CDPSession;
 
 async function freePort(){
-  const server=createServer(); await new Promise((ok,no)=>{server.once("error",no);server.listen(0,"127.0.0.1",ok)});
+  const server=createServer() as BoardCopyPortProbe; await new Promise<void>((ok,no)=>{server.once("error",no);server.listen(0,"127.0.0.1",ok)});
   const port=server.address().port; await new Promise(ok=>server.close(ok)); return port;
 }
-async function api(route, body){ return fetch(origin+route,{method:"POST",body}); }
-async function create(title){ return (await (await api("/create?owner=facilitator",title)).json()).id; }
-async function touch(type,x,y){
+async function api(route: string, body: string){ return fetch(origin+route,{method:"POST",body}); }
+async function create(title: string): Promise<string>{ return (await (await api("/create?owner=facilitator",title)).json()).id; }
+async function touch(type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",x: number,y: number){
   await cdp.send("Input.dispatchTouchEvent", {type, touchPoints:type === "touchEnd" || type === "touchCancel" ? [] : [{x,y}]});
 }
-async function drag(from,to,{cancel=false,hold=false}={}){
+async function drag(from: { x: number; y: number },to: { x: number; y: number },{cancel=false,hold=false}={}){
   await touch("touchStart",from.x,from.y); await touch("touchMove",to.x,to.y);
   if (hold) return;
   await touch(cancel?"touchCancel":"touchEnd",to.x,to.y); await new Promise(r=>setTimeout(r,330));
@@ -69,9 +69,9 @@ before(async()=>{
   page=await browser.newPage(); await page.setViewport(PHONE);
   if (FONT_CACHE) {
     const manifest = JSON.parse(await readFile(path.join(FONT_CACHE,"manifest.json"),"utf8"));
-    const responses = new Map();
+    const responses = new Map<string, { contentType: string; body: Buffer }>();
     for (const sheet of manifest.stylesheets) responses.set(sheet.source_url,{contentType:"text/css",body:await readFile(path.join(FONT_CACHE,sheet.original))});
-    for (const [url,file] of Object.entries(manifest.font_assets)) responses.set(url,{contentType:"font/woff2",body:await readFile(path.join(FONT_CACHE,file))});
+    for (const [url,file] of Object.entries<string>(manifest.font_assets)) responses.set(url,{contentType:"font/woff2",body:await readFile(path.join(FONT_CACHE,file))});
     await page.setRequestInterception(true);
     page.on("request",request=>{
       const cached=responses.get(request.url());
@@ -96,23 +96,23 @@ before(async()=>{
 });
 after(async()=>{if(browser)await browser.close();if(child&&child.exitCode===null){child.kill("SIGTERM");await once(child,"exit")}if(fixture)await rm(path.dirname(fixture),{recursive:true,force:true})});
 
-async function capture(name, side="left"){
-  const state=await page.evaluate(side=>{
+async function capture(name: string, side="left"){
+  const state: PwaColorsState=await page.evaluate(side=>{
     // the page's paper shows above the card, under the status bar, read clear of
     // the card's shadow; the gap between the card's foot and the row of buttons
     // is the same paper but carries both their shadows
-    const sheet=document.getElementById("page"), pane=document.getElementById("pane");
+    const sheet=document.getElementById("page")!, pane=document.getElementById("pane")!;
     const ps=getComputedStyle(sheet), bs=getComputedStyle(document.body),
       sr=sheet.getBoundingClientRect();
-    const scrim=getComputedStyle(document.getElementById("scrim"));
+    const scrim=getComputedStyle(document.getElementById("scrim")!);
     return {pageFill:ps.backgroundColor,pageImage:ps.backgroundImage,bodyFill:bs.backgroundColor,
       cardFill:getComputedStyle(pane).backgroundColor,
-      listFill:getComputedStyle(document.getElementById("tickets")).backgroundColor,
+      listFill:getComputedStyle(document.getElementById("tickets")!).backgroundColor,
       drawerItems:[...document.querySelectorAll(".trow")].map(el=>({id:el.dataset.id,classes:el.className,fill:getComputedStyle(el).backgroundColor})),
       scrimFill:scrim.backgroundColor,scrimOpacity:Number(scrim.opacity),pageTop:sr.top,pageScale:new DOMMatrix(ps.transform).a,
       drawerOpen:drawerOpen(),settingsOpen:settings.classList.contains("open"),
-      paneReplyLength:document.querySelector(".box.sel .reply").textContent.length,
-      transitions:document.getAnimations().filter(a=>["page","pane","tickets","settings","scrim"].includes(a.effect?.target?.id)).length,
+      paneReplyLength:document.querySelector(".box.sel .reply")!.textContent.length,
+      transitions:document.getAnimations().filter(a=>["page","pane","tickets","settings","scrim"].includes(a.effect?.target?.id as string)).length,
       points:{canvas:{x:innerWidth/2,y:6},
         abovePage:{x:side==="right"?18:innerWidth-18,y:0.2},
         insidePage:{x:side==="right"?18:innerWidth-18,y:20}}};
@@ -121,24 +121,24 @@ async function capture(name, side="left"){
   state.pixels=await page.evaluate(async({png,points})=>{
     const picture=new Image();picture.src="data:image/png;base64,"+png;await picture.decode();
     const canvas=document.createElement("canvas");canvas.width=picture.naturalWidth;canvas.height=picture.naturalHeight;
-    const ctx=canvas.getContext("2d");ctx.drawImage(picture,0,0);
+    const ctx=canvas.getContext("2d")!;ctx.drawImage(picture,0,0);
     return Object.fromEntries(Object.entries(points).map(([name,p])=>[name,
       [...ctx.getImageData(Math.floor(p.x*devicePixelRatio),Math.floor(p.y*devicePixelRatio),1,1).data].slice(0,3)]));
   },{png:Buffer.from(bytes).toString("base64"),points:state.points});
   return {name,...state};
 }
-function unified(state){
+function unified(state: PwaColorsShot){
   assert.equal(state.pageFill,"rgb(255, 255, 255)");
   assert.equal(state.bodyFill,state.pageFill);
   assert.equal(state.pageImage,"none","a page-only highlight creates the recession seam");
   assert.equal(state.cardFill,"rgb(255, 255, 255)","card's intentional white changed");
   assert.equal(state.listFill,"rgba(0, 0, 0, 0)","the card list paints a panel of its own over the paper");
   assert.equal(state.scrimFill,"rgba(33, 29, 23, 0.18)","drawer dimming changed");
-  const seam=state.pixels.abovePage.map((v,i)=>Math.abs(v-state.pixels.insidePage[i]));
+  const seam=state.pixels!.abovePage.map((v,i)=>Math.abs(v-state.pixels!.insidePage[i]));
   assert.ok(Math.max(...seam)<=1,`top seam in ${state.name}: ${JSON.stringify(state.pixels)}`);
   if(state.name.endsWith("normal")||state.name.endsWith("closed")){
     for(const key of ["canvas"]){
-      const pixel=state.pixels[key];assert.ok(pixel.every(v=>Math.abs(v-255)<=1),`${state.name} ${key} differs: ${pixel}`);
+      const pixel=state.pixels![key];assert.ok(pixel.every(v=>Math.abs(v-255)<=1),`${state.name} ${key} differs: ${pixel}`);
     }
   }
 }
@@ -147,7 +147,7 @@ test("workspace paper remains connected across tabs, the card list's frames and 
   const dense=await page.evaluate(()=>navigationPool(lastState).find(b=>els[b.id]?.reply.textContent.length>400).id);
   const sparse=await create("A quiet garden card");
   await page.waitForFunction(id=>!!els[id],{},sparse);
-  const evidence=[];
+  const evidence: PwaColorsShot[]=[];
   for(const [kind,id] of [["populated",dense],["sparse",sparse]]){
     await page.evaluate(id=>select(id),id);await pause(360);
     evidence.push(await capture(kind+"-normal"));
@@ -164,9 +164,9 @@ test("workspace paper remains connected across tabs, the card list's frames and 
   await page.evaluate(()=>hideMenu(settings));await pause(650);
   if(SHOTS)await writeFile(path.join(SHOTS,"color-evidence.json"),JSON.stringify(evidence,null,2));
   for(const state of evidence)unified(state);
-  assert.ok(evidence.find(s=>s.name==="populated-normal").paneReplyLength>400);
-  assert.equal(evidence.find(s=>s.name==="sparse-normal").paneReplyLength,0);
-  const inRun=s=>s.name.endsWith("opening")||s.name.endsWith("closing");
+  assert.ok(evidence.find(s=>s.name==="populated-normal")!.paneReplyLength>400);
+  assert.equal(evidence.find(s=>s.name==="sparse-normal")!.paneReplyLength,0);
+  const inRun: (s: PwaColorsShot) => boolean=s=>s.name.endsWith("opening")||s.name.endsWith("closing");
   // the card list draws the page back not at all and the shade not at all: the card goes down and the box comes in
   assert.ok(evidence.filter(s=>inRun(s)&&s.name.includes("drawer")).every(s=>s.transitions>0&&s.pageScale===1&&s.scrimOpacity===0),"did not inspect actual card list animation frames");
   assert.ok(evidence.filter(s=>s.name.endsWith("-drawer-open")).every(s=>s.pageScale===1&&s.scrimOpacity===0&&s.drawerOpen));

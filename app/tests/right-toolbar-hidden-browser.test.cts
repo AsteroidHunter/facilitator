@@ -2,12 +2,12 @@
 // in the page, the right margin matches the other three sides, the gear's circle sits in
 // the top right corner as the house's sits in the top left, and a stored choice opens
 // nothing.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
 
-let fx;
-let projectId;
+let fx: RespHarness;
+let projectId: string;
 
 const VIEW = { width: 1512, height: 982 };
 const NEAR = 0.6;
@@ -18,19 +18,19 @@ before(async () => {
 });
 after(async () => { if (fx) await fx.stop(); });
 
-const near = (a, b, msg) => assert.ok(Math.abs(a - b) <= NEAR, `${msg}: ${a} vs ${b}`);
+const near = (a: number, b: number, msg: string) => assert.ok(Math.abs(a - b) <= NEAR, `${msg}: ${a} vs ${b}`);
 
-async function settled(page) {
+async function settled(page: import("puppeteer-core").Page) {
   await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState);
-  await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")).visibility === "visible");
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
   await page.waitForFunction(() => document.getAnimations()
     .every(a => !(a instanceof CSSTransition) || a.playState === "finished"));
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
 
-const look = page => page.evaluate(() => {
-  const $ = s => document.querySelector(s);
-  const R = el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; };
+const look: (page: import("puppeteer-core").Page) => Promise<RightToolbarHiddenLook> = page => page.evaluate(() => {
+  const $: (s: string) => Element | null = s => document.querySelector(s);
+  const R: (el: Element | null) => RightToolbarHiddenBox = el => { const r = el!.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; };
   return {
     absent: ["#toolbar", "#tool-notes", "#railpanel", "#railnotes"].filter(s => $(s)),
     toolButtons: document.querySelectorAll(".tool").length,
@@ -43,9 +43,9 @@ const look = page => page.evaluate(() => {
     bell: R($("#chimebtn")),
   };
 });
-const middle = r => [r.x + r.w / 2, r.y + r.h / 2];
+const middle: (r: RightToolbarHiddenBox) => number[] = r => [r.x + r.w / 2, r.y + r.h / 2];
 
-function expectHidden(g, label) {
+function expectHidden(g: RightToolbarHiddenLook, label: string) {
   assert.deepEqual(g.absent, [], label + ": no toolbar, notes button or drawer in the page");
   assert.equal(g.toolButtons, 0, label + ": no tool buttons");
   assert.equal(g.railTool, "undefined", label + ": no railTool entry point");
@@ -60,7 +60,7 @@ function expectHidden(g, label) {
   near(g.gear.right, g.frame.right, label + ": the gear's circle stands over the pane's right edge");
   near(g.gear.y, g.house.y, label + ": the gear and the house share a top inset");
   near(g.house.y, g.frame.x, label + ": the circles stand the pane's margin under the window's top");
-  for (const [mark, box, name] of [[g.houseMark, g.house, "house"], [g.gearMark, g.gear, "gear"]]) {
+  for (const [mark, box, name] of [[g.houseMark, g.house, "house"], [g.gearMark, g.gear, "gear"]] as const) {
     near(middle(mark)[0], middle(box)[0], label + `: the ${name}'s mark is centred across its circle`);
     near(middle(mark)[1], middle(box)[1], label + `: the ${name}'s mark is centred down its circle`);
   }
@@ -85,7 +85,7 @@ test("the page has no toolbar or Notes drawer on a project tab or on the home pa
 
 test("a stored toolbar choice opens nothing", async () => {
   const plain = await fx.openBoard(null, VIEW);
-  let without;
+  let without: RightToolbarHiddenLook;
   try { await settled(plain.page); without = await look(plain.page); } finally { await plain.context.close(); }
   const { context, page } = await fx.openBoard({ railtool: "notes" }, VIEW);
   try {

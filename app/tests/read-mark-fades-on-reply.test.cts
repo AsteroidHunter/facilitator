@@ -6,36 +6,36 @@
 // message sent after the newest reply keeps its "Delivered" and "Read" until a
 // reply comes after it. Every frame of the fade is read from inside the page, so a
 // slow machine cannot miss it. Every card, message and answer below is invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
-let browser, child, fixtureDir, origin;
+let browser: import("puppeteer-core").Browser, child: BoardCopyChild, fixtureDir: string, origin: string;
 
 async function wait(ms = 120){ await new Promise(resolve => setTimeout(resolve, ms)); }
 async function freePort(){
-  const server = createServer();
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  const server = createServer() as BoardCopyPortProbe;
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const port = server.address().port;
   await new Promise(resolve => server.close(resolve));
   return port;
 }
-async function api(route, body){
+async function api(route: string, body: string){
   const response = await fetch(origin + route, { method:"POST", body });
   assert.equal(response.status, 200, `${route} returned ${response.status}`);
   return response.json();
 }
-async function claim(id){
+async function claim(id: string){
   const response = await fetch(origin + "/wait?owner=facilitator&timeout=1&agent=read-fade");
   assert.equal(response.status, 200);
   const delivery = await response.json();
@@ -74,14 +74,14 @@ after(async () => {
 });
 
 // a card with one message that an agent has picked up, so the panel says Read
-async function readCard(kind, text){
+async function readCard(kind: string, text: string): Promise<string>{
   const id = (await api("/create?owner=facilitator", `Invented read mark card ${kind}`)).id;
   await api(`/send?box=${id}`, text);
   await claim(id);
   return id;
 }
 
-async function drawn(page, kind, id, reload){
+async function drawn(page: import("puppeteer-core").Page, kind: string, id: string, reload: boolean){
   if (reload) await page.reload({ waitUntil:"domcontentloaded" });
   else await page.goto(origin + (kind === "phone" ? "/m" : "/"), { waitUntil:"domcontentloaded" });
   await page.waitForFunction(card => typeof lastState !== "undefined" && lastState && typeof els !== "undefined" && els[card], {}, id);
@@ -98,7 +98,7 @@ async function drawn(page, kind, id, reload){
 
 // a page that notes every change to a word's attribute, and every fade, from the
 // first line of the page on, so a mark that shows for one frame is not missed
-async function openPage(kind, id){
+async function openPage(kind: string, id: string){
   const page = await browser.newPage();
   await page.setViewport(kind === "phone"
     ? { width:375, height:812, isMobile:true, hasTouch:true, deviceScaleFactor:2 }
@@ -108,7 +108,7 @@ async function openPage(kind, id){
     localStorage.setItem("facilitator-selected", card);
     window.__marks = [];
     new MutationObserver(records => {
-      for (const r of records){
+      for (const r of records as ReadMarkAttributeRecord[]){
         if (r.attributeName === "data-mark") window.__marks.push(`data-mark ${r.oldValue} to ${r.target.getAttribute("data-mark")}`);
         else if (/markgone/.test((r.oldValue || "") + " " + r.target.className)) window.__marks.push("markgone");
       }
@@ -118,9 +118,9 @@ async function openPage(kind, id){
   return page;
 }
 
-const markOf = (page, id) => page.evaluate(card => {
+const markOf = (page: import("puppeteer-core").Page, id: string) => page.evaluate(card => {
   const el = els[card];
-  const read = panel => panel ? { mark: panel.dataset.mark ?? null, tag: panel.dataset.tag ?? null, kept: panel.classList.contains("kept"),
+  const read: (panel: HTMLElement | null) => ReadMarkPanel | null = panel => panel ? { mark: panel.dataset.mark ?? null, tag: panel.dataset.tag ?? null, kept: panel.classList.contains("kept"),
     after: getComputedStyle(panel, "::after").content } : null;
   return { sent: read(el.sent), answ: read(el.answ), words: document.querySelectorAll(`#box-${card} [data-mark]`).length };
 }, id);
@@ -146,7 +146,7 @@ function watchSheet(){
 }
 
 // the reply lands while the page is on show: every frame of the sheet is read
-async function landReply(page, id, text, said){
+async function landReply(page: import("puppeteer-core").Page, id: string, text: string, said: string){
   await page.evaluate(watchSheet);
   await api(`/reply?box=${id}`, text);
   await page.waitForFunction((card, word) => els[card].reply.textContent.includes(word) && !document.querySelector(".turnsheet"), {}, id, said);
@@ -154,7 +154,7 @@ async function landReply(page, id, text, said){
   return page.evaluate(() => { window.__watching = false; return window.__frames; });
 }
 
-function assertFades(kind, frames){
+function assertFades(kind: string, frames: ReadMarkFrame[]){
   const ramp = frames.filter(f => f.gone);
   assert.ok(frames.some(f => f.content.includes("Read")), `${kind}: the picture of the messages never showed Read`);
   assert.ok(ramp.length >= 3, `${kind}: caught ${ramp.length} frames of the fade`);
@@ -163,7 +163,7 @@ function assertFades(kind, frames){
   for (let i = 1; i < ramp.length; i++)
     assert.ok(ramp[i].opacity <= ramp[i - 1].opacity + 0.001, `${kind}: the word got stronger part way through the fade`);
   assert.equal(ramp[ramp.length - 1].opacity, 0, `${kind}: the word was still on show when the sheet went`);
-  const first = ramp.find(f => f.opacity === 0);
+  const first = ramp.find(f => f.opacity === 0)!;
   assert.ok(first.at - ramp[0].at >= 340, `${kind}: the word went in ${Math.round(first.at - ramp[0].at)}ms, about 400 was asked`);
   assert.ok(ramp.every(f => f.props === "opacity"), `${kind}: the fade runs more than strength: ${ramp[0].props}`);
   assert.equal(new Set(frames.map(f => f.size)).size, 1, `${kind}: the picture changed size while the word went`);
@@ -177,7 +177,7 @@ for (const kind of ["phone", "desktop"]){
     try {
       await page.waitForFunction(card => els[card].sent && els[card].sent.dataset.mark === "Read", {}, id);
       const before = await markOf(page, id);
-      assert.equal(before.sent.mark, "Read");
+      assert.equal(before.sent!.mark, "Read");
       assert.equal(before.answ, null);
       const sentRoom = await page.evaluate(card => parseFloat(getComputedStyle(els[card].sent).marginBottom), id);
       assert.ok(sentRoom > 10, `the word has no room under the panel: ${sentRoom}`);
@@ -187,10 +187,10 @@ for (const kind of ["phone", "desktop"]){
 
       const live = await markOf(page, id);
       assert.equal(live.sent, null, "the sent panel is still on the card");
-      assert.equal(live.answ.mark, null, "the panel over the reply still carries a word");
-      assert.equal(live.answ.after, "none", "the panel over the reply still draws a word");
+      assert.equal(live.answ!.mark, null, "the panel over the reply still carries a word");
+      assert.equal(live.answ!.after, "none", "the panel over the reply still draws a word");
       assert.equal(live.words, 0, "a word is still on the card");
-      assert.ok(live.answ.kept, "the room for the word was given up");
+      assert.ok(live.answ!.kept, "the room for the word was given up");
 
       // the room stays, so the reply stands exactly where it stood with the word
       // under the panel, and it would stand higher with neither
@@ -217,10 +217,10 @@ for (const kind of ["phone", "desktop"]){
       await drawn(page, kind, id, true);
       const reloaded = await markOf(page, id);
       assert.equal(reloaded.sent, null);
-      assert.equal(reloaded.answ.mark, null, "a card drawn with its reply shows a word");
-      assert.equal(reloaded.answ.after, "none");
+      assert.equal(reloaded.answ!.mark, null, "a card drawn with its reply shows a word");
+      assert.equal(reloaded.answ!.after, "none");
       assert.equal(reloaded.words, 0);
-      assert.ok(reloaded.answ.kept);
+      assert.ok(reloaded.answ!.kept);
       assert.deepEqual(await page.evaluate(() => window.__marks), [], "a word or a fade showed on the page drawn with its reply");
       const reloadedTop = await page.evaluate(card => els[card].reply.getBoundingClientRect().top - els[card].box.getBoundingClientRect().top, id);
       assert.ok(Math.abs(reloadedTop - replyTop) <= 0.5, `the reply stands differently drawn fresh: ${reloadedTop} against ${replyTop}`);
@@ -233,26 +233,26 @@ for (const kind of ["phone", "desktop"]){
     const page = await openPage(kind, id);
     try {
       let now = await markOf(page, id);
-      assert.equal(now.answ.mark, null, "the first reply is drawn with a word");
+      assert.equal(now.answ!.mark, null, "the first reply is drawn with a word");
       assert.equal(now.words, 0);
 
       await api(`/send?box=${id}`, "Invented second message sent after the first reply.");
       await page.waitForFunction(card => els[card].sent && els[card].sent.dataset.mark === "Delivered", {}, id);
       now = await markOf(page, id);
-      assert.equal(now.sent.mark, "Delivered");
-      assert.equal(now.answ.mark, null, "the panel over the first reply carries a word");
+      assert.equal(now.sent!.mark, "Delivered");
+      assert.equal(now.answ!.mark, null, "the panel over the first reply carries a word");
 
       await claim(id);
       await page.waitForFunction(card => els[card].sent && els[card].sent.dataset.mark === "Read", {}, id);
       now = await markOf(page, id);
-      assert.equal(now.sent.mark, "Read");
-      assert.equal(now.answ.mark, null);
+      assert.equal(now.sent!.mark, "Read");
+      assert.equal(now.answ!.mark, null);
 
       // drawn fresh with the first reply above it, the later message is still marked
       await drawn(page, kind, id, true);
       now = await markOf(page, id);
-      assert.equal(now.sent.mark, "Read", "a message sent after the newest reply lost its word on a reload");
-      assert.equal(now.answ.mark, null);
+      assert.equal(now.sent!.mark, "Read", "a message sent after the newest reply lost its word on a reload");
+      assert.equal(now.answ!.mark, null);
 
       const frames = await landReply(page, id, "Invented second reply that answers the second message.", "second message");
       assertFades(kind, frames);

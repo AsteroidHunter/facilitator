@@ -7,15 +7,15 @@
 // case below samples through the change rather than looking once when it is
 // over, because a seat that is wrong only while the window is settling is still
 // wrong on the screen.
-const assert = require("node:assert/strict");
-const { after, before, beforeEach, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, beforeEach, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -27,14 +27,14 @@ const BIG = { width: 1440, height: 1000 };
 const SHORT = { width: 1280, height: 800 };
 const GAP = 8;   // the number seatPagePill seats against
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: BoardCopyChild;
+let fixtureDir: string;
+let origin: string;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as BoardCopyPortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -45,16 +45,16 @@ async function freePort() {
 
 const settle = (ms = 200) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function post(route) {
+async function post(route: string) {
   const response = await fetch(origin + route, { method: "POST" });
   return { status: response.status, body: await response.json() };
 }
 
-async function pagesOf(owner) {
+async function pagesOf(owner: string) {
   return (await (await fetch(origin + "/state")).json()).pages[owner];
 }
 
-async function until(check, ms = 4000) {
+async function until(check: () => Promise<unknown>, ms = 4000) {
   const deadline = Date.now() + ms;
   let last;
   while (Date.now() < deadline) {
@@ -97,11 +97,11 @@ const SEAT_PROBE = `(() => {
   };
 })()`;
 
-const seat = page => page.evaluate(SEAT_PROBE);
+const seat: (page: import("puppeteer-core").Page) => Promise<PageSwitcherSeatReading | null> = page => page.evaluate<[], () => PageSwitcherSeatReading | null>(SEAT_PROBE);
 
 // every frame for a stretch, so a seat that is only wrong while the window
 // settles is caught as well as one that is wrong when it stops
-async function through(page, ms, act) {
+async function through(page: import("puppeteer-core").Page, ms: number, act: () => unknown): Promise<PageSwitcherSeatReading[]> {
   await page.evaluate(probe => {
     window.__seatWatch = [];
     const tick = () => {
@@ -124,7 +124,7 @@ async function through(page, ms, act) {
 }
 
 // the seat contract, in one place
-function seated(s, where) {
+function seated(s: PageSwitcherSeatReading | null, where: string): asserts s is PageSwitcherSeatReading {
   assert.ok(s, `${where}: there was no switcher to look at`);
   assert.ok(s.onScreen, `${where}: the switcher left the window ${JSON.stringify(s)}`);
   assert.ok(s.lowerHalf,
@@ -143,12 +143,12 @@ function seated(s, where) {
 }
 const RAIL_H = 23;   // the rail's own height, the most the switcher ever steps
 
-const allSeated = (samples, where) => samples.forEach((s, i) => seated(s, `${where} frame ${i}`));
+const allSeated = (samples: PageSwitcherSeatReading[], where: string) => samples.forEach((s, i) => seated(s, `${where} frame ${i}`));
 
 async function openBoard() {
   const context = await browser.createBrowserContext();
-  const page = await context.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await context.newPage();
+  const problems: string[] = [];
   page.on("console", m => {
     if (m.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(m.text())) return;
@@ -166,13 +166,13 @@ async function openBoard() {
   return { page, problems, context };
 }
 
-async function addPage(page) {
+async function addPage(page: import("puppeteer-core").Page) {
   await page.click("#pagepill .pageadd");
   await until(async () => (await page.evaluate(() => pageBusy)) === false);
   await settle(350);
 }
 
-async function startServer(port) {
+async function startServer(port: number) {
   child = spawn("python3", [path.join(fixtureDir, "server.py")], {
     cwd: fixtureDir,
     env: { ...process.env, FACILITATOR_TEST_PORT: String(port),
@@ -217,7 +217,7 @@ before(async () => {
   }));
   await startServer(port);
   browser = await puppeteer.launch({
-    executablePath: CHROME, headless: "new",
+    executablePath: CHROME, headless: "new" as unknown as boolean,
     args: ["--no-first-run", "--no-default-browser-check"],
   });
 });
@@ -232,7 +232,7 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  for (const [owner, list] of Object.entries(
+  for (const [owner, list] of Object.entries<{ id: string }[]>(
     (await (await fetch(origin + "/state")).json()).pages)) {
     for (const p of list) if (p.id !== "pg1") await post(`/pages/del?owner=${owner}&id=${p.id}`);
   }
@@ -267,7 +267,7 @@ test("many window shapes, and the same shapes again, all seat the same way", asy
     { width: 1440, height: 1000 },
   ];
   try {
-    const seen = {};
+    const seen: Record<string, number> = {};
     for (let round = 0; round < 2; round++) {
       for (const shape of shapes) {
         const samples = await through(page, 420, () => page.setViewport(shape));
@@ -293,7 +293,7 @@ test("many window shapes, and the same shapes again, all seat the same way", asy
 
 test("fullscreen, entered and left, keeps the switcher at the foot", async () => {
   const { page, problems, context } = await openBoard();
-  const notes = {};
+  const notes: { entering?: string; reallyFullscreen?: boolean; problems?: string[] } = {};
   try {
     // the real thing, if this browser will do it. The API needs a gesture, so
     // it is asked for from inside a real click
@@ -333,7 +333,7 @@ test("fullscreen, entered and left, keeps the switcher at the foot", async () =>
     const bare = await seat(page);
     await page.evaluate(() => document.dispatchEvent(new Event("fullscreenchange")));
     await settle(250);
-    assert.equal((await seat(page)).bottom, bare.bottom,
+    assert.equal((await seat(page))!.bottom, bare!.bottom,
       "a bare fullscreenchange moved the switcher");
     notes.problems = problems;
     assert.deepEqual(problems, []);
@@ -360,9 +360,9 @@ test("adding, switching and deleting a page after a resize all keep the foot", a
 
       // and the same after one goes
       const row = await pagesOf("facilitator");
-      const doomed = row[row.length - 1].id;
+      const doomed: string = row[row.length - 1].id;
       const at = await page.$$eval("#pagepill .pdot", (ds, id) => {
-        const d = ds.find(x => x.dataset.page === id).getBoundingClientRect();
+        const d = ds.find(x => x.dataset.page === id)!.getBoundingClientRect();
         return { x: d.x + d.width / 2, y: d.y + d.height / 2 };
       }, doomed);
       await page.mouse.click(at.x, at.y, { button: "right" });
@@ -426,7 +426,7 @@ test("the card gives up the footer room in a short window and takes it back", as
     const back = await through(page, 600, () => page.setViewport(BIG));
     allSeated(back, "growing back");
     const again = await seat(page);
-    assert.equal(again.cardHeight, tall.cardHeight,
+    assert.equal(again!.cardHeight, tall.cardHeight,
       "the card did not take its height back when the window could hold it");
     assert.deepEqual(problems, []);
   } finally {
@@ -445,7 +445,7 @@ test("a narrow window keeps the whole switcher inside it", async () => {
       const samples = await through(page, 420, () => page.setViewport(shape));
       allSeated(samples, `${shape.width}x${shape.height}`);
       const s = await seat(page);
-      assert.ok(s.left >= 0 && s.right <= shape.width,
+      assert.ok(s!.left >= 0 && s!.right <= shape.width,
         `the switcher hangs out of a ${shape.width}px window ${JSON.stringify(s)}`);
     }
     assert.deepEqual(problems, []);

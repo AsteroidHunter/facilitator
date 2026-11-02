@@ -5,15 +5,15 @@
 // peek, no card chip, no overlay, nothing restored from browser storage).
 // The notes are made with the feature on, in a copy of the server, and the hidden
 // server is then started on the same state.json. Every card and note is invented.
-const assert = require("node:assert/strict");
-const { after, before, describe, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { launch } = require("./resp-harness.cts");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, describe, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
@@ -27,8 +27,8 @@ const wait = (ms = 25) => new Promise(resolve => setTimeout(resolve, ms));
 // ---- the server --------------------------------------------------------------------
 
 describe("the server", () => {
-  let dir, origin, child, made, stored;
-  const noteRoutes = [
+  let dir: string, origin: string, child: BoardCopyChild, made: any[], stored: string;
+  const noteRoutes: ["GET" | "POST", string][] = [
     ["GET", "/quicknotes"],
     ["POST", "/quicknote/new"],
     ["POST", "/quicknote/save?id=qn1"],
@@ -39,7 +39,7 @@ describe("the server", () => {
     ["GET", "/quicknote/del?id=qn1"],
   ];
 
-  async function startServer(file) {
+  async function startServer(file: string) {
     child = spawn(PYTHON, [path.join(dir, file)], {
       cwd: dir,
       env: { ...process.env, FACILITATOR_TEST_PORT: String(new URL(origin).port), FACILITATOR_LOG_DIR: path.join(dir, "logs") },
@@ -61,21 +61,21 @@ describe("the server", () => {
     child.kill("SIGTERM");
     await new Promise(resolve => child.once("exit", resolve));
   }
-  async function call(method, route, body) {
+  async function call(method: string, route: string, body?: string) {
     const response = await fetch(origin + route, { method, body: method === "POST" ? (body ?? "") : undefined });
     return { status: response.status, type: response.headers.get("content-type"), text: await response.text() };
   }
-  const json = async route => JSON.parse((await call("GET", route)).text);
+  const json: (route: string) => Promise<any> = async route => JSON.parse((await call("GET", route)).text);
   const stateText = () => readFile(path.join(dataOf(dir), "state.json"), "utf8");
   // the notes' own lines of state.json, from their key to the closing bracket
-  function notesOf(raw) {
+  function notesOf(raw: string) {
     const at = raw.indexOf('\n "quicknotes": [');
     assert.ok(at >= 0, "state.json has no quicknotes list");
     const end = raw.indexOf("\n ]", at);
     assert.ok(end > at, "the quicknotes list does not close");
     return raw.slice(at, end + 3);
   }
-  const counterOf = raw => /\n "next_qnid": \d+/.exec(raw)[0];
+  const counterOf: (raw: string) => string = raw => /\n "next_qnid": \d+/.exec(raw)![0];
 
   before(async () => {
     dir = appFolder("facilitator-qnhidden-");
@@ -140,7 +140,7 @@ describe("the server", () => {
     assert.notEqual(after, stored, "state.json was not written");
     assert.equal(notesOf(after), notesOf(stored), "the quicknotes list changed");
     assert.equal(counterOf(after), counterOf(stored), "the note counter changed");
-    assert.equal(JSON.parse(after).boxes.some(box => box.id === "0"), false, "the card was not removed");
+    assert.equal(JSON.parse(after).boxes.some((box: { id: string }) => box.id === "0"), false, "the card was not removed");
   });
 
   test("turning the switch back on brings every route and the notes back unchanged", async () => {
@@ -148,7 +148,7 @@ describe("the server", () => {
     const listed = await json("/quicknotes");
     assert.deepEqual(listed.notes, made);
     assert.equal(listed.notes[0].text, FIRST);
-    const state = await json("/state");
+    const state: { quicknotes: { id: string }[] } = await json("/state");
     assert.deepEqual(state.quicknotes.map(note => note.id), ["qn1", "qn2"]);
     assert.equal((await call("POST", "/quicknote/new", "one more")).status, 200);
   });
@@ -157,14 +157,14 @@ describe("the server", () => {
 // ---- the pages ---------------------------------------------------------------------
 
 describe("the pages", () => {
-  let fx;
+  let fx: RespHarness;
   before(async () => { fx = await launch(); });
   after(async () => { if (fx) await fx.stop(); });
 
   // the page's own part of the quick note, in its markup, its styles and its script
   const PAGE_TRACES = [/qnpeek/, /qnchip/, /syncQuickNoteChip\(/, /quickNoteOverlay\(/, /quickNotesByCard\(/, /\/quicknote/];
 
-  const entryPoints = page => page.evaluate(() => ({
+  const entryPoints: (page: import("puppeteer-core").Page) => Promise<QuickNotesHiddenEntryPoints> = page => page.evaluate(() => ({
     peek: document.querySelectorAll(".qnpeek, .qnchip").length,
     overlay: document.querySelectorAll(".qn-veil:not(.sp-veil), .qn-card, .qn-text").length,
     open: document.querySelectorAll(".qn-veil.open:not(.sp-veil)").length,

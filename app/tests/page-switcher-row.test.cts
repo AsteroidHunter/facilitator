@@ -6,30 +6,30 @@
 // browser, and check that the very same element is still there and still has the
 // keys, that only a mark that has actually arrived plays the entrance, and that
 // the marks say where they now stand.
-const assert = require("node:assert/strict");
-const { after, before, beforeEach, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, beforeEach, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const DESK = { width: 1440, height: 1000 };
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
-let port;
+let browser: import("puppeteer-core").Browser;
+let child: BoardCopyChild;
+let fixtureDir: string;
+let origin: string;
+let port: number;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as BoardCopyPortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -40,16 +40,16 @@ async function freePort() {
 
 const settle = (ms = 200) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function post(route) {
+async function post(route: string) {
   const response = await fetch(origin + route, { method: "POST" });
   return { status: response.status, body: await response.json() };
 }
 
-async function pagesOf(owner) {
+async function pagesOf(owner: string) {
   return (await (await fetch(origin + "/state")).json()).pages[owner];
 }
 
-async function until(check, ms = 6000) {
+async function until(check: () => Promise<unknown>, ms = 6000) {
   const deadline = Date.now() + ms;
   let last;
   while (Date.now() < deadline) {
@@ -62,8 +62,8 @@ async function until(check, ms = 6000) {
 
 async function openBoard() {
   const context = await browser.createBrowserContext();
-  const page = await context.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await context.newPage();
+  const problems: string[] = [];
   page.on("console", m => {
     if (m.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(m.text())) return;
@@ -81,7 +81,7 @@ async function openBoard() {
   return { page, problems, context };
 }
 
-async function addPage(page) {
+async function addPage(page: import("puppeteer-core").Page) {
   await page.click("#pagepill .pageadd");
   await until(async () => (await page.evaluate(() => pageBusy)) === false);
   await settle(400);
@@ -89,37 +89,37 @@ async function addPage(page) {
 
 // every mark that ever carries the entrance class, whether it was inserted
 // already wearing it or had it put on afterwards
-const watchEntrance = page => page.evaluate(() => {
+const watchEntrance: (page: import("puppeteer-core").Page) => Promise<void> = page => page.evaluate(() => {
   window.__grew = [];
-  const note = n => {
-    if (n && n.classList && n.classList.contains("fresh") && !window.__grew.includes(n.dataset.page))
-      window.__grew.push(n.dataset.page);
+  const note: (n: Node & Partial<Pick<HTMLElement, "classList" | "dataset">>) => void = n => {
+    if (n && n.classList && n.classList.contains("fresh") && !window.__grew.includes(n.dataset!.page))
+      window.__grew.push(n.dataset!.page);
   };
   new MutationObserver(muts => {
     for (const m of muts) {
       for (const n of m.addedNodes || []) note(n);
       if (m.type === "attributes") note(m.target);
     }
-  }).observe(document.getElementById("pagepill"),
+  }).observe(document.getElementById("pagepill")!,
     { attributes: true, attributeFilter: ["class"], subtree: true, childList: true });
 });
 
 // mark the element the keys are on, so the same element can be recognised later
-const tagFocused = page => page.evaluate(() => {
-  const el = document.activeElement;
+const tagFocused: (page: import("puppeteer-core").Page) => Promise<PageSwitcherRowHeld> = page => page.evaluate(() => {
+  const el = document.activeElement!;
   el.dataset.probe = "held";
   return { page: el.dataset.page, tag: el.tagName, cls: el.className };
 });
 
-const focusedNow = page => page.evaluate(() => {
-  const el = document.activeElement;
+const focusedNow: (page: import("puppeteer-core").Page) => Promise<PageSwitcherRowFocused> = page => page.evaluate(() => {
+  const el = document.activeElement!;
   return { probe: el.dataset ? el.dataset.probe || null : null,
            page: el.dataset ? el.dataset.page || null : null,
            cls: el.className || null,
            stillInPill: !!el.closest && !!el.closest("#pagepill") };
 });
 
-const rowNow = page => page.evaluate(() => [...document.querySelectorAll("#pagepill .pdot")]
+const rowNow: (page: import("puppeteer-core").Page) => Promise<PageSwitcherRowMark[]> = page => page.evaluate(() => [...document.querySelectorAll("#pagepill .pdot")]
   .map(d => ({ page: d.dataset.page, label: d.getAttribute("aria-label"),
                probe: d.dataset.probe || null })));
 
@@ -183,7 +183,7 @@ before(async () => {
   }));
   await startServer();
   browser = await puppeteer.launch({
-    executablePath: CHROME, headless: "new",
+    executablePath: CHROME, headless: "new" as unknown as boolean,
     args: ["--no-first-run", "--no-default-browser-check"],
   });
 });
@@ -195,7 +195,7 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  const pages = (await (await fetch(origin + "/state")).json()).pages;
+  const pages: Record<string, { id: string }[]> = (await (await fetch(origin + "/state")).json()).pages;
   if (Object.values(pages).some(list => !list.some(p => p.id === "pg1"))) {
     await resetBoard();
     return;
@@ -337,8 +337,8 @@ test("the plus keeps the keys through an outside row change as well", async () =
   try {
     await page.focus("#pagepill .pageadd");
     const held = await page.evaluate(() => {
-      document.activeElement.dataset.probe = "plus";
-      return document.activeElement.className;
+      document.activeElement!.dataset.probe = "plus";
+      return document.activeElement!.className;
     });
     assert.equal(held, "pageadd");
     const made = await post("/pages/new?owner=facilitator");

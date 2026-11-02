@@ -3,32 +3,32 @@
 // same throw over and over, the card that was open at the time, and the page
 // view's sandbox, which reports nothing because it asks the board for nothing.
 // The suite never touches port 8877 and opens no window.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 
-let browser;
-let child;
-let outer;
-let fixtureDir;
-let logs;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: BoardCopyChild;
+let outer: string;
+let fixtureDir: string;
+let logs: string;
+let origin: string;
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as BoardCopyPortProbe;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -37,12 +37,12 @@ async function freePort() {
   return chosen;
 }
 
-async function api(route, body) {
+async function api(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title) {
+async function create(title: string): Promise<string> {
   const made = await api("/create?owner=facilitator", title);
   assert.equal(made.status, 200);
   return made.body.id;
@@ -50,7 +50,7 @@ async function create(title) {
 
 // every report the pages have sent so far
 async function reports() {
-  const out = [];
+  const out: PageErrorReportsLine[] = [];
   for (const name of (await readdir(logs)).sort()) {
     if (!name.startsWith("client-")) continue;
     for (const line of (await readFile(path.join(logs, name), "utf8")).split("\n")) {
@@ -65,7 +65,7 @@ let readSoFar = 0;
 // the reports this case has caused, once the ones it is waiting for are there.
 // A batch is sent by a beacon and written by another process, so a case waits
 // for what it asked for rather than for a length of time
-async function newReports(match = () => true, wanted = 1, ms = 15000) {
+async function newReports(match: (report: PageErrorReportsLine) => boolean = () => true, wanted = 1, ms = 15000) {
   const deadline = Date.now() + ms;
   for (;;) {
     const all = await reports();
@@ -92,7 +92,7 @@ async function settleReports() {
 
 // a page in its own browsing context, so one test's storage is never the next
 // test's starting point
-async function open(route, viewport, agent) {
+async function open(route: string, viewport?: import("puppeteer-core").Viewport | null, agent?: string) {
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
   if (viewport) await page.setViewport(viewport);
@@ -111,7 +111,7 @@ async function open(route, viewport, agent) {
 }
 
 // the page going away, which is when a batch is sent
-async function hide(page) {
+async function hide(page: import("puppeteer-core").Page) {
   await page.evaluate(() => dispatchEvent(new Event("pagehide")));
 }
 
@@ -119,7 +119,7 @@ async function hide(page) {
 // the developer tools is cross-origin to the document, so the browser masks its
 // errors as "Script error." with no file and no line; an inline script in the
 // page throws the way a card failing to draw throws.
-async function throwInPage(page, message, times = 1) {
+async function throwInPage(page: import("puppeteer-core").Page, message: string, times = 1) {
   const before = await page.evaluate(() => window.thrown);
   await page.addScriptTag({
     content: "(function () { const trip = () => { throw new Error(" +
@@ -337,7 +337,7 @@ const APP_AGENTS = {
 };
 
 // the browser prefixes a throw's message, and some lines have no message at all
-const saying = text => report => typeof report.message === "string" && report.message.includes(text);
+const saying: (text: string) => (report: PageErrorReportsLine) => boolean = text => report => typeof report.message === "string" && report.message.includes(text);
 
 test("a line from a Chrome window says chrome and carries an id for that page load", async () => {
   await settleReports();
@@ -346,7 +346,7 @@ test("a line from a Chrome window says chrome and carries an id for that page lo
     await throwInPage(page, "which window threw this");
     await hide(page);
     const fresh = await newReports(report => /which window threw this/.test(report.message));
-    const thrown = fresh.find(report => /which window threw this/.test(report.message));
+    const thrown = fresh.find(report => /which window threw this/.test(report.message))!;
     assert.equal(thrown.client, "chrome");
     assert.match(thrown.window, /^[a-f0-9]{16}$/);
     assert.ok(!JSON.stringify(thrown).includes("Mozilla"), "the user agent reached the file");
@@ -367,7 +367,7 @@ test("one page load keeps one id across batches, and a second load has its own",
     await throwInPage(second.page, "load two, batch one");
     await hide(second.page);
     const fresh = await newReports(report => /load (one|two), batch/.test(report.message), 3);
-    const idOf = message => fresh.find(saying(message)).window;
+    const idOf: (message: string) => string = message => fresh.find(saying(message))!.window;
     assert.equal(idOf("load one, batch one"), idOf("load one, batch two"), "one load changed its id");
     assert.notEqual(idOf("load one, batch one"), idOf("load two, batch one"), "two loads shared an id");
   } finally {
@@ -378,7 +378,7 @@ test("one page load keeps one id across batches, and a second load has its own",
 
 for (const [name, agent] of Object.entries(APP_AGENTS)) {
   test(`a page whose user agent is the ${name}'s says ${name}, and the phone page says the same`, async () => {
-    for (const [route, viewport, pageName] of [["/", null, "board"], ["/m", PHONE, "phone"]]) {
+    for (const [route, viewport, pageName] of [["/", null, "board"], ["/m", PHONE, "phone"]] as const) {
       await settleReports();
       const message = `thrown under the ${name} agent on ${pageName}`;
       const { page, context } = await open(route, viewport, agent);
@@ -386,7 +386,7 @@ for (const [name, agent] of Object.entries(APP_AGENTS)) {
         await throwInPage(page, message);
         await hide(page);
         const fresh = await newReports(saying(message));
-        const thrown = fresh.find(saying(message));
+        const thrown = fresh.find(saying(message))!;
         assert.equal(thrown.page, pageName);
         assert.equal(thrown.client, name);
         assert.match(thrown.window, /^[a-f0-9]{16}$/);
@@ -398,7 +398,7 @@ for (const [name, agent] of Object.entries(APP_AGENTS)) {
 }
 
 test("the page view and the phone page, in Chrome, say chrome and carry an id", async () => {
-  for (const [route, viewport, pageName] of [["/page", null, "page"], ["/m", PHONE, "phone"]]) {
+  for (const [route, viewport, pageName] of [["/page", null, "page"], ["/m", PHONE, "phone"]] as const) {
     await settleReports();
     const message = `${pageName} in chrome names its window`;
     const { page, context } = await open(route, viewport);
@@ -406,7 +406,7 @@ test("the page view and the phone page, in Chrome, say chrome and carry an id", 
       await throwInPage(page, message);
       await hide(page);
       const fresh = await newReports(saying(message));
-      const thrown = fresh.find(saying(message));
+      const thrown = fresh.find(saying(message))!;
       assert.equal(thrown.page, pageName);
       assert.equal(thrown.client, "chrome");
       assert.match(thrown.window, /^[a-f0-9]{16}$/);
@@ -428,7 +428,7 @@ const UNREACHABLE =
 
 // the poll's fetch, refused at the browser: the same thing the page sees when
 // the server is down, without taking the server away from the other tests
-async function cutTheWire(page, off) {
+async function cutTheWire(page: import("puppeteer-core").Page, off: boolean) {
   if (!off) {
     await page.setRequestInterception(true);
     page.on("request", request => {
@@ -440,14 +440,14 @@ async function cutTheWire(page, off) {
   await page.setRequestInterception(false);
 }
 
-async function banner(page) {
+async function banner(page: import("puppeteer-core").Page) {
   return page.evaluate(() => ({
     shown: document.body.classList.contains("offline"),
     said: (document.getElementById("offline") || {}).textContent || "",
   }));
 }
 
-async function untilBanner(page, shown, ms = 8000) {
+async function untilBanner(page: import("puppeteer-core").Page, shown: boolean, ms = 8000) {
   const deadline = Date.now() + ms;
   for (;;) {
     const now = await banner(page);
@@ -463,7 +463,7 @@ async function untilBanner(page, shown, ms = 8000) {
 for (const [name, route, viewport, readRoute, saidWhenGone] of [
   ["board", "/", null, "/state", UNREACHABLE],
   ["phone page", "/m", PHONE, "/m/state", null],
-]) {
+] as const) {
   test(`a render that throws on the ${name} leaves the banner alone and is reported`, async () => {
     await settleReports();
     const { page, context } = await open(route, viewport);
@@ -545,7 +545,7 @@ for (const [name, route, viewport, readRoute, saidWhenGone] of [
 // a block has to run longer than a tick plus the two second bar, or whether it
 // is reported depends on where in the second it started: a tick due in a
 // moment leaves only what is left of the block to count as lateness
-async function blockFor(page, ms) {
+async function blockFor(page: import("puppeteer-core").Page, ms: number) {
   await page.evaluate(howLong => {
     const until = Date.now() + howLong;
     while (Date.now() < until) { /* the thread is busy, which is the point */ }

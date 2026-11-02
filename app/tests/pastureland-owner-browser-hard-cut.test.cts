@@ -2,23 +2,23 @@
 // does not have falls back to facilitator, a ?project lock naming a lane the
 // board does not have is refused, and neither ever issues an owner-scoped
 // request for the lane it could not use. Invented lane names only.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const { createServer } = require("node:http");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { createServer }: typeof import("node:http") = require("node:http");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PROJECT = "orchard";   // a project lane the board does have
 
-let browser;
-let server;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let server: BoardCopyPortProbe;
+let origin: string;
 
-const box = (id, owner, title) => ({
+const box = (id: string, owner: string, title: string) => ({
   id, bucket: "meta", title, reply: "", done: false, replies: 0,
   ball: "you", parked: false, ts: 0, context: "", owner,
   pending: 0, pendingTexts: [], pendingStamps: [], ws: "w1", task: null,
@@ -26,7 +26,7 @@ const box = (id, owner, title) => ({
   state: "new", queuePos: 0,
 });
 
-const workspace = owner => ({
+const workspace: (owner: string) => Workspace = owner => ({
   id: "w1", name: "main", started: 0, goal: `${owner} goal`, tasks: [], current: null,
 });
 
@@ -54,8 +54,8 @@ const STATE = {
 before(async () => {
   server = createServer(async (req, res) => {
     try {
-      const url = new URL(req.url, "http://127.0.0.1");
-      const shared = {
+      const url = new URL(req.url!, "http://127.0.0.1");
+      const shared: Record<string, string> = {
         "/card-markdown.js": "text/javascript; charset=utf-8",
         "/card-tokens.css": "text/css; charset=utf-8",
         "/card-logic.js": "text/javascript; charset=utf-8",
@@ -68,7 +68,7 @@ before(async () => {
         res.end(await readFile(path.join(ROOT, url.pathname.slice(1))));
         return;
       }
-      const files = {
+      const files: Record<string, string | null> = {
         "/": "index.html",
         "/index.html": "index.html",
         "/page": "page.html",
@@ -79,7 +79,7 @@ before(async () => {
         res.setHeader("content-type", "text/html; charset=utf-8");
         res.end(files[url.pathname] === null
           ? "<!doctype html><title>setup</title>"
-          : await readFile(path.join(ROOT, files[url.pathname])));
+          : await readFile(path.join(ROOT, files[url.pathname]!)));
         return;
       }
       if (url.pathname === "/state") {
@@ -108,8 +108,8 @@ before(async () => {
       res.statusCode = 500;
       res.end(String(error));
     }
-  });
-  await new Promise((resolve, reject) => {
+  }) as BoardCopyPortProbe;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -126,20 +126,20 @@ after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
 });
 
-async function preparedPage(storage, options = {}) {
+async function preparedPage(storage: Record<string, string>, options: { holdState?: boolean } = {}) {
   const page = await browser.newPage();
   await page.goto(`${origin}/setup.html`, { waitUntil: "domcontentloaded" });
   await page.evaluate(entries => {
     localStorage.clear();
     for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value);
   }, storage);
-  const requests = [];
+  const requests: string[] = [];
   page.on("request", request => requests.push(request.url()));
-  let heldState = null;
-  let stateSeen = null;
+  let heldState: import("puppeteer-core").HTTPRequest | null = null;
+  let stateSeen: Promise<void> | null = null;
   if (options.holdState) {
     await page.setRequestInterception(true);
-    stateSeen = new Promise(resolve => {
+    stateSeen = new Promise<void>(resolve => {
       page.on("request", request => {
         if (!heldState && new URL(request.url()).pathname === "/state") {
           heldState = request;
@@ -163,7 +163,7 @@ async function preparedPage(storage, options = {}) {
   };
 }
 
-function ownerRequests(requests, owner) {
+function ownerRequests(requests: string[], owner: string) {
   return requests.filter(raw => {
     const url = new URL(raw);
     return url.searchParams.get("owner") === owner ||

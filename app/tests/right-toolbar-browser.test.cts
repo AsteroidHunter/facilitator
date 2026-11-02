@@ -2,15 +2,15 @@
 // Clicking one moves the frame's inner right edge inward to reveal that tool's
 // panel between the frame and the toolbar; clicking again, or Escape from inside
 // the panel, moves it back. The open tool is remembered across reloads.
-const assert = require("node:assert/strict");
-const { after, before, describe, test } = require("node:test");
-const { launch } = require("./resp-harness.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, describe, test }: typeof import("node:test") = require("node:test");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
 
 // Hidden for v0: the toolbar and its Notes drawer are not in the page. The suite is kept
 // whole, and skipped as a suite so its fixtures never start.
 describe("the right toolbar", { skip: "feature hidden for v0" }, () => {
-  let fx;
-  let projectId;
+  let fx: RespHarness;
+  let projectId: string;
 
   const VIEW = { width: 1512, height: 982 };
   const NEAR = 0.6;
@@ -21,18 +21,18 @@ describe("the right toolbar", { skip: "feature hidden for v0" }, () => {
   });
   after(async () => { if (fx) await fx.stop(); });
 
-  const raf2 = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const raf2: (page: import("puppeteer-core").Page) => Promise<unknown> = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 
   // wait for the running transitions to finish, then let the refit land
-  async function settled(page) {
+  async function settled(page: import("puppeteer-core").Page) {
     await page.waitForFunction(() => document.getAnimations()
       .every(a => !(a instanceof CSSTransition) || a.playState === "finished"));
     await raf2(page);
   }
 
-  const geo = page => page.evaluate(() => {
-    const $ = s => document.querySelector(s);
-    const R = el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; };
+  const geo: (page: import("puppeteer-core").Page) => Promise<RightToolbarGeo> = page => page.evaluate(() => {
+    const $: (s: string) => Element = s => document.querySelector(s)!;
+    const R: (el: Element) => RightToolbarBox = el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; };
     const root = getComputedStyle(document.documentElement);
     const scale = Number(getComputedStyle($("#stage")).transform.replace(/^matrix\(/, "").split(",")[0]);
     return {
@@ -48,21 +48,21 @@ describe("the right toolbar", { skip: "feature hidden for v0" }, () => {
     };
   });
 
-  const near = (a, b, msg) => assert.ok(Math.abs(a - b) <= NEAR, `${msg}: ${a} vs ${b}`);
+  const near = (a: number, b: number, msg: string) => assert.ok(Math.abs(a - b) <= NEAR, `${msg}: ${a} vs ${b}`);
 
-  async function ready(page) {
+  async function ready(page: import("puppeteer-core").Page) {
     await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState);
-    await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")).visibility === "visible");
+    await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
     await settled(page);
   }
 
   test("the toolbar sits right of the frame on every tab and on the home page", async () => {
     const { context, page } = await fx.openBoard(null, VIEW);
     try {
-      const check = async label => {
+      const check: (label: string) => Promise<RightToolbarGeo> = async label => {
         const g = await geo(page);
         const shown = await page.evaluate(() => {
-          const t = document.getElementById("toolbar"), b = document.getElementById("tool-notes");
+          const t = document.getElementById("toolbar")!, b = document.getElementById("tool-notes")!;
           const r = b.getBoundingClientRect();
           const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
           return { display: getComputedStyle(t).display, visibility: getComputedStyle(t).visibility,
@@ -103,8 +103,8 @@ describe("the right toolbar", { skip: "feature hidden for v0" }, () => {
     const { context, page } = await fx.openBoard(null, VIEW);
     try {
       const look = await page.evaluate(() => {
-        const one = sel => {
-          const b = document.querySelector(sel), s = b.querySelector("svg"), cs = getComputedStyle(b);
+        const one: (sel: string) => RightToolbarIcon = sel => {
+          const b = document.querySelector(sel)!, s = b.querySelector("svg")!, cs = getComputedStyle(b);
           return { w: s.getAttribute("width"), h: s.getAttribute("height"), sw: s.getAttribute("stroke-width"),
             cap: s.getAttribute("stroke-linecap"), join: s.getAttribute("stroke-linejoin"), fill: s.getAttribute("fill"),
             color: cs.color, padding: cs.padding, box: b.getBoundingClientRect().width };
@@ -140,7 +140,7 @@ describe("the right toolbar", { skip: "feature hidden for v0" }, () => {
       near(open.panel.h, open.frame.h, "the panel is as tall as the workspace");
       near(open.toolbar.x, closed.toolbar.x, "the toolbar does not move");
       near(open.button.y, closed.button.y, "the button does not move");
-      for (const k of ["house", "tabs", "pen", "gear"]) {
+      for (const k of ["house", "tabs", "pen", "gear"] as const) {
         near(open.bar[k].x, closed.bar[k].x, "top bar " + k + " x");
         near(open.bar[k].y, closed.bar[k].y, "top bar " + k + " y");
       }
@@ -195,9 +195,9 @@ describe("the right toolbar", { skip: "feature hidden for v0" }, () => {
 
       // mid-move the frame edge is strictly between its closed and open places
       const closed = await geo(page);
-      const mid = await page.evaluate(() => new Promise(resolve => {
-        document.getElementById("tool-notes").click();
-        setTimeout(() => resolve(document.getElementById("appframe").getBoundingClientRect().right), 150);
+      const mid = await page.evaluate(() => new Promise<number>(resolve => {
+        document.getElementById("tool-notes")!.click();
+        setTimeout(() => resolve(document.getElementById("appframe")!.getBoundingClientRect().right), 150);
       }));
       await settled(page);
       const open = await geo(page);
@@ -257,7 +257,7 @@ describe("the right toolbar", { skip: "feature hidden for v0" }, () => {
       // focus outside the panel and toolbar: Escape is not the toolbar's key
       await page.evaluate(() => window.railTool.open("notes"));
       await settled(page);
-      await page.evaluate(() => { document.activeElement.blur(); });
+      await page.evaluate(() => { document.activeElement!.blur(); });
       await page.keyboard.press("Escape");
       await settled(page);
       assert.equal((await geo(page)).rail, "notes", "Escape with focus elsewhere leaves the panel open");
@@ -269,9 +269,9 @@ describe("the right toolbar", { skip: "feature hidden for v0" }, () => {
     try {
       await ready(page);
       const info = await page.evaluate(() => {
-        const room = document.getElementById("railnotes");
-        return { inPanel: room.parentElement.id, tool: room.dataset.tool, children: room.children.length,
-          text: room.textContent.trim(), hidden: room.hidden, glass: document.getElementById("railpanel").classList.contains("qn-glass") };
+        const room = document.getElementById("railnotes")!;
+        return { inPanel: room.parentElement!.id, tool: room.dataset.tool, children: room.children.length,
+          text: room.textContent.trim(), hidden: room.hidden, glass: document.getElementById("railpanel")!.classList.contains("qn-glass") };
       });
       assert.equal(info.inPanel, "railpanel");
       assert.equal(info.tool, "notes");
@@ -285,7 +285,7 @@ describe("the right toolbar", { skip: "feature hidden for v0" }, () => {
       let g = await geo(page);
       assert.equal(g.rail, "notes");
       assert.equal(await page.evaluate(() => window.railTool.current), "notes");
-      assert.equal(await page.evaluate(() => document.getElementById("railnotes").hidden), false);
+      assert.equal(await page.evaluate(() => document.getElementById("railnotes")!.hidden), false);
       near(g.panel.w, g.panelW, "opened from code");
 
       await page.evaluate(() => window.railTool.toggle("notes"));

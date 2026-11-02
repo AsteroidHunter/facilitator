@@ -19,16 +19,16 @@
 // key, and each browser holds the window's cookie for the port it opens, as
 // `facilitator run` leaves one in Chrome. The cookie is the window's sign-in
 // and holds no setting.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const fs = require("node:fs");
-const http = require("node:http");
-const os = require("node:os");
-const path = require("node:path");
-const { execFile } = require("node:child_process");
-const { promisify } = require("node:util");
-const puppeteer = require("puppeteer-core");
-const box = require("./board-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const http: typeof import("node:http") = require("node:http");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { promisify }: typeof import("node:util") = require("node:util");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const box: import("./board-sandbox.cts").Api = require("./board-sandbox.cts");
 
 const execFileAsync = promisify(execFile);
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -37,7 +37,7 @@ const VIEW = { width: 1440, height: 900 };
 const REGIONS = ["main", "clockbox", "tickets", "rail", "magic1", "magic2", "magic3", "magic4", "goalbox"];
 const SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-library-read user-library-modify";
 // what an older browser had kept for this board in its own storage
-const OLD = {
+const OLD: Record<string, string> = {
   "magicrename.1": "1", "layoutsync.1": "1", "layoutvisibility.1": "1", "layoutvisibility.2": "1",
   "pos.facilitator.main": JSON.stringify({ x: 547.2, y: 74.88 }),
   "size.facilitator.tickets": JSON.stringify({ w: 380.16, h: 541.44 }),
@@ -49,20 +49,20 @@ const OLD = {
   "spot.expires": String(Date.now() + 3600e3), "spot.scopes": SCOPES,
 };
 
-let place, base, browser, profile, other;
+let place: BoardSandbox, base: number, browser: import("puppeteer-core").Browser, profile: string, other: import("node:http").Server;
 // the board is locked as a real one is, so each call carries its agent key
-const fetch = (where, init = {}) => globalThis.fetch(where, { ...init, headers: { ...box.keyed(place), ...init.headers } });
+const fetch = (where: string, init: { headers?: Record<string, string> } = {}) => globalThis.fetch(where, { ...init, headers: { ...box.keyed(place), ...init.headers } });
 
 // the window's cookie for the board on this port, put in a browser context
 // before it opens the board
-async function windowed(context, port) {
+async function windowed(context: import("puppeteer-core").BrowserContext, port: number) {
   const cookie = await box.windowCookie(place, port);
   const at = cookie.indexOf("=");
   await context.setCookie({ name: cookie.slice(0, at), value: cookie.slice(at + 1), domain: "127.0.0.1",
                             path: "/", httpOnly: true, sameSite: "Strict" });
 }
 
-async function cli(lines) {
+async function cli(lines: string[]) {
   const code = [
     "import importlib.machinery, importlib.util",
     `loader = importlib.machinery.SourceFileLoader("facilitator_cli", ${JSON.stringify(path.join(place.app, "facilitator"))})`,
@@ -76,25 +76,25 @@ async function cli(lines) {
   return stdout.split("\n").filter(Boolean);
 }
 
-async function ready(page) {
+async function ready(page: import("puppeteer-core").Page) {
   await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState,
                              { timeout: 20000 });
-  await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")).visibility === "visible");
+  await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
   await settled(page);
 }
 
-async function settled(page) {
+async function settled(page: import("puppeteer-core").Page) {
   await page.waitForFunction(() => !globalThis.boardSettings || !boardSettings.busy, { timeout: 10000 });
   await new Promise(resolve => setTimeout(resolve, 300));
 }
 
 // what the board page shows, in stage pixels, and the settings it runs on
-async function boardFacts(page) {
+async function boardFacts(page: import("puppeteer-core").Page) {
   return page.evaluate(ids => {
-    const stage = document.getElementById("stage").getBoundingClientRect();
+    const stage = document.getElementById("stage")!.getBoundingClientRect();
     const scale = stage.width / 1440;
-    const round = v => Math.round(v * 100) / 100;
-    const regions = {};
+    const round: (v: number) => number = v => Math.round(v * 100) / 100;
+    const regions: Record<string, SettingsMoveRegion> = {};
     for (const id of ids) {
       const el = document.querySelector(id === "main" ? "main" : "#" + id);
       if (!el) continue;
@@ -105,14 +105,14 @@ async function boardFacts(page) {
     }
     return { regions,
              paper: document.body.style.getPropertyValue("--paper"),
-             picker: document.getElementById("bgpick").value,
+             picker: document.getElementById<HTMLInputElement>("bgpick")!.value,
              tocw: document.documentElement.style.getPropertyValue("--tocw"),
              format: ComposeFormat.enabled(),
-             formatSwitch: document.getElementById("setformat").checked };
+             formatSwitch: document.getElementById<HTMLInputElement>("setformat")!.checked };
   }, REGIONS);
 }
 
-async function typedFacts(page) {
+async function typedFacts(page: import("puppeteer-core").Page): Promise<SettingsMoveTyped> {
   return page.evaluate(() => ({
     tasks: docTasks.load("facilitator"),
     // the task headings drawn in the document flow
@@ -125,7 +125,7 @@ async function typedFacts(page) {
 
 // the typed page draws each card's folder line from its second reading on,
 // so it is given two before anything is compared or pictured
-async function openTyped(page, origin) {
+async function openTyped(page: import("puppeteer-core").Page, origin: string) {
   await page.goto(origin + "/page", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => typeof lastState !== "undefined" && lastState && typeof docTasks === "object", { timeout: 20000 });
   await settled(page);

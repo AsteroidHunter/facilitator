@@ -3,31 +3,31 @@
 // explicit constraint), a width change re-fits, and drag stays under the pointer
 // while the stage is scaled below 1:1. These drive user-visible invariants, not
 // the fit's internal numbers.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
 
-let fx;
+let fx: RespHarness;
 const DESIGN_CONTENT_BOTTOM = 789;   // the default board's real foot, in design px
 
-function scaleOf(matrix) { return Number(matrix.replace(/^matrix\(/, "").split(",")[0]); }
+function scaleOf(matrix: string) { return Number(matrix.replace(/^matrix\(/, "").split(",")[0]); }
 
-async function regionRects(page) {
+async function regionRects(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const ids = ["clockbox", "tickets", "magic1", "main"];
-    const out = {};
+    const out: Record<string, ResponsiveWorkspaceRect> = {};
     for (const id of ids) {
       const el = id === "main" ? document.querySelector("main") : document.getElementById(id);
-      const r = el.getBoundingClientRect();
+      const r = el!.getBoundingClientRect();
       out[id] = { x: r.x, y: r.y, right: r.right, bottom: r.bottom, w: r.width, h: r.height };
     }
     return out;
   });
 }
-async function transform(page) {
-  return page.evaluate(() => getComputedStyle(document.getElementById("stage")).transform);
+async function transform(page: import("puppeteer-core").Page) {
+  return page.evaluate(() => getComputedStyle(document.getElementById("stage")!).transform);
 }
-function clipped(rects, iw, ih) {
+function clipped(rects: Record<string, ResponsiveWorkspaceRect>, iw: number, ih: number) {
   return Object.entries(rects)
     .filter(([, r]) => r.bottom > ih + 0.5 || r.right > iw + 0.5 || r.y < -0.5 || r.x < -0.5)
     .map(([k]) => k);
@@ -104,7 +104,7 @@ test("a region a user dragged low is still fully visible after fitting", async (
     { width: 1440, height: 820 });
   try {
     const rects = await page.evaluate(() => {
-      const c = document.getElementById("clockbox").getBoundingClientRect();
+      const c = document.getElementById("clockbox")!.getBoundingClientRect();
       return { clockBottom: c.bottom };
     });
     assert.ok(rects.clockBottom <= 820 + 0.5,
@@ -156,13 +156,13 @@ test("leaving fullscreen refits at constant width, though a bare height shrink s
 });
 
 // ---- two-pane (near 6:5) --------------------------------------------------
-async function twoPaneSnap(page) {
+async function twoPaneSnap(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const nav = document.getElementById("respnav");
-    const rectOf = id => {
+    const rectOf: (id: string) => ResponsiveWorkspacePaneRect = id => {
       const el = id === "main" ? document.querySelector("main") : document.getElementById(id);
-      const r = el.getBoundingClientRect();
-      const sr = document.getElementById("stage").getBoundingClientRect();
+      const r = el!.getBoundingClientRect();
+      const sr = document.getElementById("stage")!.getBoundingClientRect();
       const scale = sr.width / 1440;
       return {
         onScreen: r.right > 0.5 && r.left < innerWidth - 0.5,
@@ -265,13 +265,13 @@ test("option-drag keeps the box under the pointer while the stage is scaled", as
   const { context, page } = await fx.openBoard(null, { width: 1280, height: 700 });
   try {
     const result = await page.evaluate(() => {
-      const el = document.getElementById("magic1");
+      const el = document.getElementById("magic1")!;
       const before = el.getBoundingClientRect();
-      const stage = document.getElementById("stage").getBoundingClientRect();
+      const stage = document.getElementById("stage")!.getBoundingClientRect();
       const scale = stage.width / 1440;
       const startX = before.x + 8, startY = before.y + 8;
       const dx = 140, dy = 60;   // screen-pixel drag
-      const fire = (type, x, y) => el.dispatchEvent(new PointerEvent(type,
+      const fire = (type: string, x: number, y: number) => el.dispatchEvent(new PointerEvent(type,
         { clientX: x, clientY: y, altKey: true, bubbles: true, button: 0 }));
       fire("pointerdown", startX, startY);
       // pointermove is bound on window; dispatch there so it is heard
