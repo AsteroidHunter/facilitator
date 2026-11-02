@@ -8,11 +8,11 @@
 // are broken by a fixed rule (a letter is 0.56em, a space 0.28em, words wrap
 // greedily, a <br> breaks), so every size and line count here is exact.
 // No browser, layout engine, server or live board is involved.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const logic = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
@@ -20,7 +20,7 @@ const mac = readFileSync(path.join(ROOT, "index.html"), "utf8");
 const phone = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const runbook = readFileSync(path.join(ROOT, "RUNBOOK.md"), "utf8");
 
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b + end.length);
@@ -36,19 +36,20 @@ const SHEETS = {
 const LETTER = 0.56, SPACE = 0.28;
 
 // ---- a small document -------------------------------------------------------
-function world(sheet) {
-  let body = null;
-  const sel = { range: null, get rangeCount() { return this.range ? 1 : 0; }, getRangeAt() { return this.range; },
-    removeAllRanges() { this.range = null; }, addRange(r) { this.range = r; },
+function world(sheet: TitleFitSheet) {
+  let body: Elem | null = null;
+  const sel = { range: null as Range | null, get rangeCount() { return this.range ? 1 : 0; }, getRangeAt() { return this.range; },
+    removeAllRanges() { this.range = null; }, addRange(r: Range) { this.range = r; },
     get focusNode() { return this.range && this.range.endContainer; }, get focusOffset() { return this.range && this.range.endOffset; } };
-  const doc = { activeElement: null };
+  const doc: { activeElement: { focus(): void; oninput?: () => void } | null } = { activeElement: null };
 
   class Node {
+    declare parentNode: any;
     get nextSibling() {
       const p = this.parentNode;
       return p ? p.childNodes[p.childNodes.indexOf(this) + 1] || null : null;
     }
-    get isConnected() { for (let n = this; n; n = n.parentNode) if (n === body) return true; return false; }
+    get isConnected() { for (let n: Node | null = this; n; n = n.parentNode) if (n === body) return true; return false; }
     remove() {
       if (!this.parentNode) return;
       this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1);
@@ -56,19 +57,23 @@ function world(sheet) {
     }
   }
   class Text extends Node {
-    constructor(data) { super(); this.nodeType = 3; this.data = data; this.parentNode = null; }
+    declare nodeType: 3;
+    declare data: string;
+    constructor(data: string) { super(); this.nodeType = 3; this.data = data; this.parentNode = null; }
     get textContent() { return this.data; }
     cloneNode() { return new Text(this.data); }
   }
   class Frag {
+    declare nodeType: 11;
+    declare childNodes: (Text | Elem)[];
     constructor() { this.nodeType = 11; this.childNodes = []; }
-    appendChild(n) { this.childNodes.push(n); n.parentNode = this; return n; }
+    appendChild(n: Text | Elem) { this.childNodes.push(n); n.parentNode = this; return n; }
   }
   const style = () => {
-    const props = new Map();
+    const props = new Map<string, string>();
     return {
-      setProperty(k, v) { props.set(k, String(v)); }, removeProperty(k) { props.delete(k); },
-      getPropertyValue(k) { return props.get(k) || ""; },
+      setProperty(k: string, v: unknown) { props.set(k, String(v)); }, removeProperty(k: string) { props.delete(k); },
+      getPropertyValue(k: string) { return props.get(k) || ""; },
       get maxHeight() { return props.get("max-height") || ""; },
       get cssText() { return [...props].map(([k, v]) => `${k}:${v}`).join("; "); },
       set cssText(v) {
@@ -81,15 +86,27 @@ function world(sheet) {
     };
   };
   class Elem extends Node {
-    constructor(tag, sheetOf) {
+    declare nodeType: 1;
+    declare tagName: string;
+    declare childNodes: (Text | Elem)[];
+    declare attributes: Record<string, string>;
+    declare style: ReturnType<typeof style>;
+    declare sheet: TitleFitSheet | null;
+    declare listeners: Record<string, ((event?: unknown) => void)[] | undefined>;
+    declare hidden: boolean;
+    declare classList: { contains(name: string): boolean; add(name: string): void; remove(name: string): void; toggle(name: string, on?: boolean): boolean };
+    declare oninput?: () => void;
+    declare onkeydown?: (event: object) => void;
+    declare scrollTop?: number;
+    constructor(tag: string, sheetOf?: TitleFitSheet | null) {
       super();
       this.nodeType = 1; this.tagName = String(tag).toUpperCase(); this.childNodes = []; this.parentNode = null;
       this.attributes = {}; this.style = style(); this.sheet = sheetOf || null; this.listeners = {}; this.hidden = false;
-      const names = new Set();
+      const names = new Set<string>();
       this.classList = { contains: n => names.has(n), add: n => names.add(n), remove: n => names.delete(n),
         toggle: (n, on) => ((on ?? !names.has(n)) ? names.add(n) : names.delete(n), names.has(n)) };
     }
-    get textContent() { return this.childNodes.map(n => n.textContent).join(""); }
+    get textContent(): string { return this.childNodes.map(n => n.textContent).join(""); }
     set textContent(v) {
       for (const n of this.childNodes) n.parentNode = null;
       this.childNodes = [];
@@ -97,10 +114,10 @@ function world(sheet) {
     }
     get firstChild() { return this.childNodes[0] || null; }
     get isContentEditable() { return "contenteditable" in this.attributes; }
-    setAttribute(k, v) { this.attributes[k] = String(v); }
-    removeAttribute(k) { delete this.attributes[k]; }
-    appendChild(n) { return this.insertBefore(n, null); }
-    insertBefore(n, ref) {
+    setAttribute(k: string, v: unknown) { this.attributes[k] = String(v); }
+    removeAttribute(k: string) { delete this.attributes[k]; }
+    appendChild<T extends Text | Elem | Frag>(n: T) { return this.insertBefore(n, null); }
+    insertBefore<T extends Text | Elem | Frag>(n: T, ref: Text | Elem | null): T {
       if (n.nodeType === 11) { for (const c of [...n.childNodes]) this.insertBefore(c, ref); n.childNodes = []; return n; }
       if (n.parentNode && n.parentNode.nodeType !== 11) n.remove();
       const i = ref ? this.childNodes.indexOf(ref) : -1;
@@ -108,16 +125,16 @@ function world(sheet) {
       n.parentNode = this;
       return n;
     }
-    replaceChild(n, old) { this.insertBefore(n, old); old.remove(); return old; }
-    contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
-    cloneNode(deep) {
+    replaceChild(n: Text | Elem, old: Text | Elem) { this.insertBefore(n, old); old.remove(); return old; }
+    contains(n: Node | null) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
+    cloneNode(deep?: boolean) {
       const c = new Elem(this.tagName, this.sheet);
       Object.assign(c.attributes, this.attributes);
       c.style.cssText = this.style.cssText;
       if (deep) for (const k of this.childNodes) c.appendChild(k.cloneNode(true));
       return c;
     }
-    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+    addEventListener(type: string, fn: (event?: unknown) => void) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
     getClientRects() {
       for (let n = this; n; n = n.parentNode) if (n.hidden) return [];
       return this.isConnected ? [{ top: 0, bottom: 1, height: 1, width: 1 }] : [];
@@ -125,8 +142,8 @@ function world(sheet) {
     focus() { doc.activeElement = this; }
   }
 
-  const computed = el => {
-    const s = el.style, sh = el.sheet || {};
+  const computed: (el: Elem) => { fontSize: string; lineHeight: string; width: string } = el => {
+    const s = el.style, sh: Partial<TitleFitSheet> = el.sheet || {};
     return {
       fontSize: s.getPropertyValue("font-size") || sh.fontSize + "px",
       lineHeight: s.getPropertyValue("line-height") || sh.lineHeight + "px",
@@ -135,7 +152,7 @@ function world(sheet) {
   };
   // the line boxes of an element's words: runs split at <br>, words laid greedily.
   // each line also says where in the words it starts (from), for a caret
-  function lineBoxes(el) {
+  function lineBoxes(el: Elem) {
     const runs = [""];
     (function walk(n) {
       for (const c of n.childNodes) {
@@ -167,30 +184,34 @@ function world(sheet) {
   }
 
   class Range {
+    declare startContainer: Text | Elem | null;
+    declare endContainer: Text | Elem | null;
+    declare startOffset: number;
+    declare endOffset: number;
     constructor() { this.startContainer = this.endContainer = null; this.startOffset = this.endOffset = 0; }
     // as in the DOM, a start set past the end (or with no end yet) collapses the range there
-    setStart(n, o) {
+    setStart(n: Text | Elem, o: number) {
       this.startContainer = n; this.startOffset = o;
       if (!this.endContainer || (this.endContainer === n && this.endOffset < o)) this.setEnd(n, o);
     }
-    setEnd(n, o) { this.endContainer = n; this.endOffset = o; }
-    selectNodeContents(n) { this.setStart(n, 0); this.setEnd(n, n.nodeType === 3 ? n.data.length : n.childNodes.length); }
+    setEnd(n: Text | Elem, o: number) { this.endContainer = n; this.endOffset = o; }
+    selectNodeContents(n: Text | Elem) { this.setStart(n, 0); this.setEnd(n, n.nodeType === 3 ? n.data.length : n.childNodes.length); }
     same() { assert.equal(this.startContainer, this.endContainer, "the model keeps a range inside one node"); }
     toString() {
       this.same();
-      const c = this.startContainer;
+      const c = this.startContainer!;
       return c.nodeType === 3 ? c.data.slice(this.startOffset, this.endOffset)
         : c.childNodes.slice(this.startOffset, this.endOffset).map(n => n.textContent).join("");
     }
     deleteContents() {
       this.same();
-      const c = this.startContainer;
+      const c = this.startContainer!;
       if (c.nodeType === 3) c.data = c.data.slice(0, this.startOffset) + c.data.slice(this.endOffset);
       else for (const n of c.childNodes.slice(this.startOffset, this.endOffset)) n.remove();
       this.setEnd(c, this.startOffset);
     }
-    insertNode(n) {
-      const c = this.startContainer;
+    insertNode(n: Text | Elem) {
+      const c = this.startContainer!;
       if (c.nodeType === 3) {
         const rest = new Text(c.data.slice(this.startOffset));
         c.data = c.data.slice(0, this.startOffset);
@@ -199,7 +220,7 @@ function world(sheet) {
       } else c.insertBefore(n, c.childNodes[this.startOffset] || null);
     }
     getClientRects() {
-      const c = this.startContainer;
+      const c = this.startContainer!;
       if (c === this.endContainer && this.startOffset === this.endOffset) {
         // a caret in a title's words: the box of the line its offset stands on; a
         // caret between elements has none, as in the browsers
@@ -208,16 +229,16 @@ function world(sheet) {
         for (const l of lineBoxes(c.parentNode)) if (l.from <= this.startOffset) on = l;
         return on ? [on] : [];
       }
-      return lineBoxes(c);
+      return lineBoxes(c as Elem);
     }
     getBoundingClientRect() { return { top: 0, bottom: 0, height: 0, width: 0 }; }
   }
 
   // the editor's own insertion where the selection stands, the caret after it
-  function put(text) {
-    const r = sel.range;
+  function put(text: string) {
+    const r = sel.range!;
     r.deleteContents();
-    const c = r.startContainer;
+    const c = r.startContainer!;
     if (c.nodeType === 3) {
       c.data = c.data.slice(0, r.startOffset) + text + c.data.slice(r.startOffset);
       const o = r.startOffset + text.length;
@@ -228,7 +249,7 @@ function world(sheet) {
     }
   }
   function backspace() {
-    const r = sel.range, c = r.startContainer;
+    const r = sel.range!, c = r.startContainer!;
     if (r.startOffset !== r.endOffset) { r.deleteContents(); return; }
     if (c.nodeType === 3 && r.startOffset > 0) {
       c.data = c.data.slice(0, r.startOffset - 1) + c.data.slice(r.startOffset);
@@ -236,9 +257,9 @@ function world(sheet) {
     }
   }
 
-  const observers = [];
-  const posts = [];
-  const execs = [];
+  const observers: any[] = [];
+  const posts: { url: string; body: string | undefined }[] = [];
+  const execs: string[] = [];
   const context = vm.createContext({
     Date, setTimeout, clearTimeout, setInterval, clearInterval, console,
     document: {
@@ -258,10 +279,10 @@ function world(sheet) {
     },
     getComputedStyle: computed,
     getSelection: () => sel,
-    ResizeObserver: class { constructor(cb) { this.cb = cb; this.watched = []; observers.push(this); } observe(n) { this.watched.push(n); } },
+    ResizeObserver: class { constructor(cb: (entries: { target: unknown }[]) => void) { (this as any).cb = cb; (this as any).watched = []; observers.push(this); } observe(n: unknown) { (this as any).watched.push(n); } },
     fetch: (url, opts) => { posts.push({ url, body: opts && opts.body }); return Promise.resolve({}); },
     poll() {}, lastState: null, els: {}, selectedId: "7",
-  });
+  } satisfies TitleFitSandbox);
   context.window = context;
   vm.runInContext(logic, context, { filename: "card-logic.js" });
 
@@ -274,7 +295,7 @@ function world(sheet) {
   context.els["7"] = el;
 
   // the caret at a place in the title's one run of words, and where each line starts
-  const caretAt = o => {
+  const caretAt: (o: number) => void = o => {
     const r = new Range(), n = title.childNodes[0];
     r.setStart(n, o); r.setEnd(n, o);
     sel.range = r;
@@ -288,8 +309,8 @@ function world(sheet) {
   };
   // an input the reader makes: beforeinput to the title's listeners, then the
   // editor's own change and input unless a listener held it back
-  function input(inputType, data, dataTransfer) {
-    const r = sel.range;
+  function input(inputType: string, data?: string | null, dataTransfer?: { getData(type: string): string }) {
+    const r = sel.range!;
     const e = {
       inputType, data: data === undefined ? null : data, dataTransfer, isComposing: false, defaultPrevented: false,
       preventDefault() { this.defaultPrevented = true; },
@@ -299,16 +320,16 @@ function world(sheet) {
     for (const fn of title.listeners.beforeinput || []) fn(e);
     if (e.defaultPrevented) return e;
     if (inputType === "deleteContentBackward") backspace();
-    else put(data != null ? data : dataTransfer.getData("text/plain"));
+    else put(data != null ? data : dataTransfer!.getData("text/plain"));
     if (title.oninput) title.oninput();
     return e;
   }
-  const type = text => { let kept = 0; for (const ch of text) if (!input("insertText", ch).defaultPrevented) kept++; return kept; };
-  const key = (k, mods = {}) => {
+  const type: (text: string) => number = text => { let kept = 0; for (const ch of text) if (!input("insertText", ch).defaultPrevented) kept++; return kept; };
+  const key = (k: string, mods: Record<string, boolean> = {}) => {
     const e = { key: k, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, isComposing: false,
       defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; },
       stopPropagation() { this.stopped = true; }, ...mods };
-    title.onkeydown(e);
+    title.onkeydown!(e);
     return e;
   };
   // what the title shows: its size, its lines, whether it is cut
@@ -319,7 +340,7 @@ function world(sheet) {
     cut: title.style.getPropertyValue("max-height"), overflow: title.style.getPropertyValue("overflow"),
   });
   // the lines `text` takes at `px` in this title, or in a room of another width
-  const linesAt = (text, px, room) => {
+  const linesAt = (text: string, px: number, room?: number) => {
     const probe = title.cloneNode(false);
     probe.textContent = text;
     probe.style.cssText = `font-size:${px}px; line-height:${px * sheet.lineHeight / sheet.fontSize}px` +
@@ -328,17 +349,17 @@ function world(sheet) {
   };
   // the two cards the limit holds a title to, as the shared file states them, and
   // whether a text sits on two lines at 20px on both
-  const cards = vm.runInContext("TITLE_CARDS", context), spare = vm.runInContext("TITLE_SPARE", context);
-  const fitsBoth = text => cards.every(c => linesAt(text, 20, c.room - spare) <= 2);
+  const cards: TitleFitCard[] = vm.runInContext("TITLE_CARDS", context), spare = vm.runInContext("TITLE_SPARE", context);
+  const fitsBoth: (text: string) => boolean = text => cards.every(c => linesAt(text, 20, c.room - spare) <= 2);
   return { context, title, box, el, sel, caretAt, lineStarts, caretAtEnd, input, type, key, lines, size, shown, linesAt,
     cards, fitsBoth, observers, posts, execs, put, Text, Elem, body: () => body };
 }
 
 const WORDS = ("the reply about the board keeps its title on two lines while the owner types more words into it " +
   "and every word after that waits for a shorter name so nothing runs on to a third line").split(" ");
-const words = n => Array.from({ length: n }, (_, i) => WORDS[i % WORDS.length]).join(" ");
+const words: (n: number) => string = n => Array.from({ length: n }, (_, i) => WORDS[i % WORDS.length]).join(" ");
 // the shortest run of WORDS that takes `want` lines at `px` on this sheet
-function wordsFor(w, want, px) {
+function wordsFor(w: ReturnType<typeof world>, want: number, px: number) {
   for (let n = 1; n < 200; n++) if (w.linesAt(words(n), px) >= want) return words(n);
   throw new Error("no text found");
 }
@@ -401,7 +422,7 @@ for (const [name, sheet] of Object.entries(SHEETS)) {
     // full: it sits on two lines at 20px on both cards, and the first key held back
     // would not have, where it was typed
     assert.ok(w.fitsBoth(full), "the title kept fits both cards at 20px");
-    assert.ok(w.fitsBoth(stop.before) && !w.fitsBoth(stop.before + stop.ch), "the key held back did not fit both cards at 20px");
+    assert.ok(w.fitsBoth(stop!.before) && !w.fitsBoth(stop!.before + stop!.ch), "the key held back did not fit both cards at 20px");
     assert.equal(w.lines(), 2);
     // the phone's card, the narrower, is the one that fills: the phone shows the full
     // title within a letter's worth of 20px, and the Mac with room to spare
@@ -440,7 +461,7 @@ for (const [name, sheet] of Object.entries(SHEETS)) {
     assert.equal(w.title.style.getPropertyValue("font-size"), "", "back to the sheet's own size");
     // a selection typed over with a shorter word goes in
     w.type(" " + words(60));
-    const r = w.sel.range, c = r.startContainer;
+    const r = w.sel.range!, c = r.startContainer as InstanceType<typeof w.Text>;
     r.setStart(c, c.data.length - 10);
     const e = w.input("insertText", "a");
     assert.equal(e.defaultPrevented, false);
@@ -466,7 +487,7 @@ for (const [name, sheet] of Object.entries(SHEETS)) {
     assert.match(next, /^ \S/, "the cut falls between two words");
     assert.equal(w.lines(), 2);
     assert.ok(w.fitsBoth(text), "what went in fits both cards at 20px");
-    assert.ok(!w.fitsBoth(text + next.match(/^ \S+/)[0]), "the next word would not fit both cards at 20px");
+    assert.ok(!w.fitsBoth(text + next.match(/^ \S+/)![0]), "the next word would not fit both cards at 20px");
     // a paste that fits goes in by the editor's own hand
     const v = world(sheet);
     v.title.textContent = "Short";
@@ -548,12 +569,12 @@ for (const [name, sheet] of Object.entries(SHEETS)) {
     const starts = w.lineStarts();
     assert.equal(starts.length, 4, "four lines at 20px, two of them past the cut");
     // the browser leaves the box somewhere; the title's own listener answers
-    const scrolled = top => {
+    const scrolled: (top: number) => number = top => {
       w.title.scrollTop = top;
       for (const fn of w.title.listeners.scroll || []) fn();
       return w.title.scrollTop;
     };
-    const near = (a, b, why) => assert.ok(Math.abs(a - b) < 1e-9, `${why}: ${a} for ${b}`);
+    const near = (a: number, b: number, why: string) => assert.ok(Math.abs(a - b) < 1e-9, `${why}: ${a} for ${b}`);
     // at rest no scroll listener is on it yet
     assert.equal(w.title.listeners.scroll, undefined);
     w.context.editTitle("7");
@@ -611,7 +632,7 @@ test("the phone starts from its own title size, the Mac from 30px, and both stop
 // the same keys typed on the Mac page and on the phone page stop at the same letter,
 // whichever card fills first; the limit is read off the two cards in the shared file
 // and not off the page or window in hand
-function typedOn(sheet, start, keys) {
+function typedOn(sheet: TitleFitSheet, start: string, keys: string) {
   const w = world(sheet);
   w.title.textContent = start;
   w.context.editTitle("7");
@@ -649,7 +670,7 @@ test("the limit is the narrower card's: a Mac title stops where the phone's card
   const w = world(SHEETS.mac);
   assert.ok(w.linesAt(onMac.text.trimEnd() + " " + words(2), 20) <= 2, "the Mac card alone would take more words");
   // the phone's card at 20px is the one that is full
-  const phone = w.cards.find(c => c.card === "phone");
+  const phone = w.cards.find(c => c.card === "phone")!;
   assert.ok(w.linesAt(onMac.text, 20, phone.room) <= 2);
   assert.ok(w.linesAt(onMac.text.trimEnd() + "x", 20, phone.room) > 2);
 });
@@ -670,22 +691,22 @@ test("the same paste on the Mac and on the phone puts in the same words", () => 
   }
 });
 
-test("his 78 character title fits the Mac card uncut, takes no more letters there, and can be cut down", () => {
-  const his = "For non-new cards and cards with a title, first tab should land on compose bar";
-  assert.equal(his.length, 78);
+test("a 78 character title fits the Mac card uncut, takes no more letters there, and can be cut down", () => {
+  const long = "On old cards, and any card with a name, the first Tab press goes to the reply.";
+  assert.equal(long.length, 78);
   const onMac = world(SHEETS.mac);
-  onMac.title.textContent = his;
+  onMac.title.textContent = long;
   onMac.context.fitTitle(onMac.title);
   // the model's widths make it fit the Mac card above 20px and not the phone's at 20px,
   // as the two pages draw it
   assert.ok(onMac.size() > 20 && onMac.shown().cut === "", `on the Mac at ${onMac.size()}px, uncut`);
-  assert.ok(!onMac.fitsBoth(his), "past the phone's two lines at 20px");
+  assert.ok(!onMac.fitsBoth(long), "past the phone's two lines at 20px");
   onMac.context.editTitle("7");
   onMac.caretAtEnd();
   assert.equal(onMac.type("s"), 0, "no letter goes in on the Mac");
   assert.equal(onMac.input("deleteContentBackward").defaultPrevented, false, "but it can be cut down");
   const onPhone = world(SHEETS.phone);
-  onPhone.title.textContent = his;
+  onPhone.title.textContent = long;
   onPhone.context.fitTitle(onPhone.title);
   assert.equal(onPhone.size(), 20);
   assert.notEqual(onPhone.shown().cut, "", "cut at the foot of the second line on the phone, as before");
@@ -719,12 +740,12 @@ test("each card's edge is its room less the spare, halfway between two sixty-fou
   // both engines lay lines out in sixty-fourths and round a width half of one apart:
   // an edge on a sixty-fourth is where a line can end exactly, and the two disagree
   const { context, cards } = world(SHEETS.mac);
-  const edge = card => vm.runInContext(`titleEdge(${JSON.stringify(card)})`, context);
+  const edge: (card: TitleFitCard) => number = card => vm.runInContext(`titleEdge(${JSON.stringify(card)})`, context);
   assert.equal(vm.runInContext("TITLE_SPARE", context), 0.1);
   const [macEdge, phoneEdge] = cards.map(c => edge({ ...c }));
   assert.equal(phoneEdge, 332.5078125);
   assert.equal(macEdge, 428.9765625);
-  for (const [e, c] of [[macEdge, cards[0]], [phoneEdge, cards[1]]]) {
+  for (const [e, c] of [[macEdge, cards[0]], [phoneEdge, cards[1]]] satisfies [number, TitleFitCard][]) {
     assert.equal((e * 64) % 1, 0.5, "halfway between two sixty-fourths");
     // the half step over the room less the spare, cut down to a sixty-fourth: at most
     // a hundred-and-twenty-eighth over it, so at least 0.092px of the room stays spare
@@ -763,7 +784,7 @@ test("the cut and the scroll go by the lines as laid out, where an engine rounds
   assert.equal(w.shown().cut, "50px", "two lines as they stand, not 50.76px, so no sliver of the third shows");
   w.context.editTitle("7");
   w.title.scrollTop = 23;
-  for (const fn of w.title.listeners.scroll) fn();
+  for (const fn of w.title.listeners.scroll!) fn();
   assert.equal(w.title.scrollTop, 25, "a whole laid out line down");
 });
 
@@ -776,8 +797,8 @@ test("the rename asks the keyboard for no grey guess at the word, before the tit
   const focus = w.title.focus;
   w.title.focus = function () { atFocus = { ...this.attributes }; return focus.call(this); };
   w.context.editTitle("7");
-  assert.equal(atFocus.writingsuggestions, "false");
-  assert.equal(atFocus.contenteditable, "plaintext-only");
+  assert.equal(atFocus!.writingsuggestions, "false");
+  assert.equal(atFocus!.contenteditable, "plaintext-only");
 });
 
 test("an Option+Enter break counts as a line, and another past two lines adds nothing", () => {
@@ -787,7 +808,7 @@ test("an Option+Enter break counts as a line, and another past two lines adds no
   w.caretAtEnd();
   assert.equal(w.context.titleRoomAt(w.title, "\n"), "\n", "one line may break to two");
   // the editor puts a <br> in, as in WebKit; the title is then two lines
-  const r = w.sel.range;
+  const r = w.sel.range!;
   r.insertNode(new w.Elem("br"));
   w.title.appendChild(new w.Text("Second"));
   w.caretAtEnd();
@@ -800,14 +821,14 @@ test("an Option+Enter break counts as a line, and another past two lines adds no
 test("the fit and the room are plain rules: continuous to a twentieth of a pixel, whole words for a paste", () => {
   const { context } = world(SHEETS.mac);
   // lines as a width over a room: 900 units of words at 1px into a 480 room
-  const linesAt = need => size => Math.ceil(need * size / 480);
+  const linesAt: (need: number) => (size: number) => number = need => size => Math.ceil(need * size / 480);
   assert.deepEqual({ ...context.titleFitSize(linesAt(30), 30) }, { size: 30, over: false });
   const fit = context.titleFitSize(linesAt(40), 30);
   assert.equal(fit.over, false);
   assert.ok(Math.abs(fit.size - 24) <= 0.05 && Math.ceil(40 * fit.size / 480) <= 2, String(fit.size));
   assert.deepEqual({ ...context.titleFitSize(linesAt(60), 30) }, { size: 20, over: true });
   // the room: a key goes in whole or not at all
-  const fits = max => part => part.length <= max;
+  const fits: (max: number) => (part: string) => boolean = max => part => part.length <= max;
   assert.equal(context.titleRoom(fits(5), "a", 0), "a");
   assert.equal(context.titleRoom(fits(0), "a", 0), "");
   assert.equal(context.titleRoom(fits(12), "alpha beta gamma", 0), "alpha beta");
@@ -836,7 +857,7 @@ test("the Mac's paste cuts a long paste at the last whole word that fits", () =>
   assert.equal(w.title.textContent, "Short name " + put);
   assert.equal(w.lines(), 2);
   assert.ok(w.size() >= 20);
-  assert.ok(!w.fitsBoth(w.title.textContent + next.match(/^ \S+/)[0]), "the next word would not fit both cards at 20px");
+  assert.ok(!w.fitsBoth(w.title.textContent + next.match(/^ \S+/)![0]), "the next word would not fit both cards at 20px");
 });
 
 test("both pages fit the title where its words or its card change, and the RUNBOOK asks for two lines", () => {

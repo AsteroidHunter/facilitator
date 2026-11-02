@@ -1,13 +1,13 @@
 // Section ordering, using the shared logic with no browser.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 
 // ---- the rule, on its own ---------------------------------------------------------
-function logicWith(state) {
-  const sandbox = {
+function logicWith(state: { boxes: object[] }) {
+  const sandbox: TabOrderSandbox = {
     console, Date, setTimeout, clearTimeout, setInterval, clearInterval,
     document: { createElement: () => ({}), body: {} },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -21,13 +21,13 @@ function logicWith(state) {
   vm.runInContext(require("node:fs").readFileSync(path.join(ROOT, "card-logic.js"), "utf8"), sandbox, { filename: "card-logic.js" });
   return sandbox;
 }
-const card = (id, extra) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+const card = (id: string, extra?: Record<string, unknown>) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
   replies: 1, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, parkedTs: 0, doneTs: 0, ...extra });
-const docked = (id, dockedTs, extra) => card(id, { docked: true, dockedTs, ...extra });
-const deferred = (id, parkedTs, extra) => card(id, { parked: true, state: "parked", parkedTs, ...extra });
-const finished = (id, doneTs, extra) => card(id, { done: true, state: "done", doneTs, ...extra });
-const ids = list => [...list].map(b => b.id);
-const shuffles = list => [list, [...list].reverse(), [...list.slice(3), ...list.slice(0, 3)], [...list.slice(1), list[0]]];
+const docked = (id: string, dockedTs: number, extra?: Record<string, unknown>) => card(id, { docked: true, dockedTs, ...extra });
+const deferred = (id: string, parkedTs: number, extra?: Record<string, unknown>) => card(id, { parked: true, state: "parked", parkedTs, ...extra });
+const finished = (id: string, doneTs: number, extra?: Record<string, unknown>) => card(id, { done: true, state: "done", doneTs, ...extra });
+const ids: (list: Iterable<{ id: string }>) => string[] = list => [...list].map(b => b.id);
+const shuffles: <T>(list: T[]) => T[][] = list => [list, [...list].reverse(), [...list.slice(3), ...list.slice(0, 3)], [...list.slice(1), list[0]]];
 
 test("Deferred runs by when each card was deferred and Done by when each was marked done, newest first", () => {
   const boxes = [

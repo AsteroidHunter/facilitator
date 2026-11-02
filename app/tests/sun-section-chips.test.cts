@@ -3,21 +3,21 @@
 // ships them (the chips' construction and the pass that paints them) and run
 // with the real card-logic.js over a small DOM, and every request a click
 // makes is caught by a recording fetch instead of going anywhere.
-const assert = require("node:assert/strict");
-const { readFile } = require("node:fs/promises");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 
 // ---- the small DOM -------------------------------------------------------------
-function element(tag) {
-  const attrs = new Map();
-  const classes = new Set();
-  const listeners = {};
+function element(tag: string) {
+  const attrs = new Map<string, string>();
+  const classes = new Set<string>();
+  const listeners: Record<string, ((event: object) => void)[]> = {};
   let text = "";
-  const el = {
+  const el: SunChipsElement = {
     tagName: String(tag).toUpperCase(),
     children: [], parentNode: null, dataset: {}, style: {},
     innerHTML: "", title: "", type: "", tabIndex: -1,
@@ -31,7 +31,7 @@ function element(tag) {
         return want;
       },
     },
-    getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+    getAttribute(name) { return attrs.has(name) ? attrs.get(name)! : null; },
     setAttribute(name, value) { attrs.set(name, String(value)); },
     removeAttribute(name) { attrs.delete(name); },
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
@@ -60,14 +60,14 @@ function element(tag) {
   });
   return el;
 }
-function detach(node) {
+function detach(node: SunChipsElement) {
   const parent = node.parentNode;
   if (parent) parent.children.splice(parent.children.indexOf(node), 1);
   node.parentNode = null;
 }
 
 // ---- cutting the real lines out of a page -----------------------------------------
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const from = source.indexOf(start);
   assert.ok(from >= 0, `start marker missing: ${start}`);
   const to = source.indexOf(end, from);
@@ -77,9 +77,9 @@ function between(source, start, end) {
 
 // ---- one page's context: card-logic.js with the names a page declares --------------
 async function context() {
-  const requests = [];
-  const store = new Map();
-  const sandbox = {
+  const requests: SunChipsRequest[] = [];
+  const store = new Map<string, string>();
+  const sandbox: SunChipsSandbox = {
     console, Date, setTimeout, clearTimeout, setInterval, clearInterval,
     document: { createElement: element, body: element("body") },
     localStorage: {
@@ -103,30 +103,30 @@ async function context() {
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
 
 // one card in each section, and the one a board can hold both ways
-const CARDS = {
+const CARDS: Record<string, { id: string; state: string; done: boolean; parked: boolean; docked?: boolean }> = {
   doing: { id: "m1", state: "yours", done: false, parked: false },
   docked: { id: "m6", state: "yours", done: false, parked: false, docked: true },
   deferred: { id: "m2", state: "parked", done: false, parked: true },
   done: { id: "m3", state: "done", done: true, parked: false },
   both: { id: "m4", state: "done", done: true, parked: true },
 };
-function card(kind) {
+function card(kind: string) {
   return { bucket: "meta", owner: "facilitator", title: "card " + kind, ball: "you", replies: 1,
            agentTs: 1, ts: 1, pending: 0, ...CARDS[kind] };
 }
-function board(ctx) {
+function board(ctx: SunChipsContext) {
   ctx.lastState = { boxes: Object.keys(CARDS).map(card), now: Date.now() / 1000, fetchedAt: Date.now() };
   return ctx.lastState;
 }
 // what a request asked for, in the terms a reader cares about
-function asked(request) {
+function asked(request: SunChipsRequest): SunChipsAsked {
   const url = new URL(request.url, "http://board");
   return { path: url.pathname, box: url.searchParams.get("box"), v: url.searchParams.get("v"), method: request.method };
 }
-function offOf(chips) {
+function offOf(chips: SunChipsMounted) {
   return Object.fromEntries(["sun", "dock", "arc", "x"].map(name => [name, chips[name].getAttribute("aria-disabled") === "true"]));
 }
-const EXPECTED_OFF = {
+const EXPECTED_OFF: Record<string, Record<string, boolean>> = {
   doing: { sun: true, dock: false, arc: false, x: false },
   docked: { sun: false, dock: true, arc: false, x: false },
   deferred: { sun: false, dock: false, arc: true, x: false },
@@ -135,7 +135,7 @@ const EXPECTED_OFF = {
 };
 
 // ---- the three surfaces, each built from its own page's lines ------------------------
-async function desktopLarge() {
+async function desktopLarge(): Promise<SunChipsSurface> {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
   const build = between(html, '    const x = h("button", "xbtn", "×");', "    topbar.insertBefore(dock, arc);");
   const paint = between(html, "    const cs = cardState(b);   // one state", "    paintSectionChips(el, b);");
@@ -155,11 +155,11 @@ async function desktopLarge() {
       paintCard(el, b);
       return el;
     },
-    order: el => el.topbar.children.filter(node => [el.sun, el.dock, el.arc, el.x].includes(node)),
+    order: el => el.topbar!.children.filter(node => [el.sun, el.dock, el.arc, el.x].includes(node)),
   };
 }
 
-async function desktopMini() {
+async function desktopMini(): Promise<SunChipsSurface> {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
   const build = between(html, '      const sun = sunChip("msun", b.id);', "        poll();\n      });");
   const paint = between(html, '    el.box.classList.toggle("mwait", !!b.pending);', "    paintSectionChips(el, b);");
@@ -181,7 +181,7 @@ async function desktopMini() {
   };
 }
 
-async function phone() {
+async function phone(): Promise<SunChipsSurface> {
   const html = await readFile(path.join(ROOT, "m.html"), "utf8");
   const icon = between(html, "const MOON_ICON = ", "</svg>';");
   const close = between(html, "function closeCard(id){", "\n}");
@@ -203,7 +203,7 @@ async function phone() {
       paintCard(el, b);
       return el;
     },
-    order: el => el.topbar.children.filter(node => [el.sun, el.dock, el.arc, el.x].includes(node)),
+    order: el => el.topbar!.children.filter(node => [el.sun, el.dock, el.arc, el.x].includes(node)),
   };
 }
 
@@ -222,7 +222,7 @@ test("a card's section is read off the tabs' own filter, done ahead of parked", 
 });
 
 // ---- the sun on every surface -----------------------------------------------------------
-for (const [name, make] of [["desktop large card", desktopLarge], ["desktop small card", desktopMini], ["phone card", phone]]) {
+for (const [name, make] of [["desktop large card", desktopLarge], ["desktop small card", desktopMini], ["phone card", phone]] satisfies [string, () => Promise<SunChipsSurface>][]) {
   test(`${name} carries a sun built like the moon, left of it`, async () => {
     const surface = await make();
     board(surface.env.ctx);
@@ -233,7 +233,7 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["desktop smal
     assert.equal(el.sun.dataset.tip, "Doing (Ctrl + Shift + [)");
     assert.equal(el.sun.getAttribute("aria-label"), "move to doing");
     // the same inline svg approach at the same glyph size as the moon beside it
-    const size = svg => /viewBox="0 0 24 24" width="9" height="9"/.test(svg);
+    const size: (svg: string) => boolean = svg => /viewBox="0 0 24 24" width="9" height="9"/.test(svg);
     if (name !== "desktop small card") {
       // the big card on either page sizes both glyphs in css, by the top row's one mark size, so
       // its moon carries no size of its own and the sun's shared one is overruled
@@ -261,7 +261,7 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["desktop smal
     const marks = [...d.matchAll(/M([\d.]+) ([\d.]+)L([\d.]+) ([\d.]+)/g)]
       .map(m => [[+m[1], +m[2]], [+m[3], +m[4]]]);
     assert.equal(marks.length, 8, "the sun's marks are not eight plain segments");
-    const from = ([x, y]) => Math.hypot(x - 12, y - 12);
+    const from = ([x, y]: number[]) => Math.hypot(x - 12, y - 12);
     for (const [a, b] of marks) {
       const near = Math.min(from(a), from(b));
       assert.ok(near - half - outer > 1.7, `a mark comes within ${(near - half - outer).toFixed(2)} of the ring`);
@@ -296,7 +296,7 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["desktop smal
 
   test(`${name}: the sun wakes a deferred card by clearing park and a done card by done v=0`, async () => {
     const surface = await make();
-    const cases = [
+    const cases: [string, SunChipsAsked[]][] = [
       ["deferred", [{ path: "/park", box: "m2", v: "0", method: "POST" }]],
       ["done", [{ path: "/done", box: "m3", v: "0", method: "POST" }]],
       // shown as done, held parked too: both come off, so it lands in doing
@@ -327,7 +327,7 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["desktop smal
 
   test(`${name}: the live moon and cross do what they did before`, async () => {
     const surface = await make();
-    const cases = [
+    const cases: [string, SunChipName, Pick<SunChipsAsked, "path" | "v">][] = [
       ["doing", "arc", { path: "/park", v: "1" }],
       ["done", "arc", { path: "/park", v: "1" }],
       // the cross always asks the board to close; the board itself deletes an
@@ -350,8 +350,8 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["desktop smal
   // each asks the board exactly what that section's chip asks, which is
   // nothing where the chip is faded
   test(`${name}: each section key asks what its chip asks, and nothing where the chip is faded`, async () => {
-    const CHIP = { doing: "sun", docked: "dock", deferred: "arc", done: "x" };
-    const requestsOf = async (kind, act) => {
+    const CHIP: Record<string, SunChipName> = { doing: "sun", docked: "dock", deferred: "arc", done: "x" };
+    const requestsOf = async (kind: string, act: (surface: SunChipsSurface, el: SunChipsMounted) => void) => {
       const surface = await make();
       board(surface.env.ctx);
       const el = surface.mount(card(kind));
@@ -377,7 +377,7 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["desktop smal
 
 // one key press through a surface's own section move, with the surface's
 // selected card set the way its page sets it
-function pressSection(surface, id, el, section, prevent) {
+function pressSection(surface: SunChipsSurface, id: string, el: SunChipsMounted, section: string, prevent: () => void) {
   const { ctx } = surface.env;
   const move = {
     "desktop large card": "function boardSectionMove(e, section){",
@@ -393,7 +393,7 @@ function pressSection(surface, id, el, section, prevent) {
   ctx.miniId = id;
   ctx.miniEls = { [id]: el };
   const event = { preventDefault: prevent, stopPropagation() {} };
-  const fn = /function (\w+)/.exec(move)[1];
+  const fn = /function (\w+)/.exec(move)![1];
   ctx[fn](event, section);
 }
 
@@ -402,7 +402,7 @@ function pressSection(surface, id, el, section, prevent) {
 // chip lands on, through the chip's own selectNextCard, and a key that moves a
 // card into doing, or changes nothing, stays. every key is a real key event sent
 // through the page's own action table, cut out of the page as written
-const HOP_KEYS = {
+const HOP_KEYS: Record<string, Record<string, SunChipsKey>> = {
   doing: {
     "control+shift+[": { key: "{", code: "BracketLeft", ctrlKey: true, shiftKey: true },
     "[": { key: "[", code: "BracketLeft" },
@@ -429,7 +429,7 @@ const REMOVED_KEYS = {
   "command+shift+[": { key: "{", code: "BracketLeft", metaKey: true, shiftKey: true },
   "command+shift+]": { key: "}", code: "BracketRight", metaKey: true, shiftKey: true },
 };
-const HOP_CHIP = { doing: "sun", docked: "dock", deferred: "arc", done: "x" };
+const HOP_CHIP: Record<string, SunChipName> = { doing: "sun", docked: "dock", deferred: "arc", done: "x" };
 // the page's own key handling: its action table and what it calls, from the
 // first line to the table's end, and the scope its listener dispatches in
 const TABLES = {
@@ -440,7 +440,7 @@ const TABLES = {
   "phone card": { from: "function phoneSectionMove(e, section){", to: "const phoneShortcutActions = {",
                   table: "phoneShortcutActions", scope: "card" },
 };
-function keyTable(surface) {
+function keyTable(surface: SunChipsSurface) {
   const { from, to, table } = TABLES[surface.name];
   const start = surface.html.indexOf(from);
   const at = surface.html.indexOf(to, start);
@@ -454,13 +454,13 @@ function keyTable(surface) {
 // one surface with a card of the given kind selected in the doing view, a
 // second doing card to land on, and every selection recorded. selected names
 // the large card's selection, which the small card's own card is not
-async function hopWorld(make, kind, selected) {
+async function hopWorld(make: () => Promise<SunChipsSurface>, kind: string, selected?: string) {
   const surface = await make();
   const { ctx } = surface.env;
   const state = board(ctx);
   state.boxes.push({ ...card("doing"), id: "m5", title: "the other doing card" });
   const el = surface.mount(card(kind));
-  const landed = [];
+  const landed: (string | null)[] = [];
   ctx.select = id => landed.push(id);
   ctx.deselect = () => landed.push(null);
   ctx.miniFocused = surface.name === "desktop small card";
@@ -470,14 +470,14 @@ async function hopWorld(make, kind, selected) {
   return { surface, ctx, el, landed };
 }
 
-async function byChip(make, kind, section, selected) {
+async function byChip(make: () => Promise<SunChipsSurface>, kind: string, section: string, selected?: string) {
   const w = await hopWorld(make, kind, selected);
   w.el[HOP_CHIP[section]].click();
   await flush();
   return { requests: w.surface.env.requests.map(asked), landed: w.landed };
 }
 
-async function byKey(make, kind, keyEvent, selected) {
+async function byKey(make: () => Promise<SunChipsSurface>, kind: string, keyEvent: SunChipsKey, selected?: string) {
   const w = await hopWorld(make, kind, selected);
   const actions = keyTable(w.surface);
   const e = { target: w.ctx.document.body, altKey: false, metaKey: false, ctrlKey: false, shiftKey: false,
@@ -488,7 +488,7 @@ async function byKey(make, kind, keyEvent, selected) {
   return { requests: w.surface.env.requests.map(asked), landed: w.landed, prevented: e.defaultPrevented };
 }
 
-for (const [name, make] of [["desktop large card", desktopLarge], ["phone card", phone]]) {
+for (const [name, make] of [["desktop large card", desktopLarge], ["phone card", phone]] satisfies [string, () => Promise<SunChipsSurface>][]) {
   test(`${name}: a key taking the card out of doing hops exactly where its chip hops, and a key into doing stays`, async () => {
     for (const kind of Object.keys(CARDS)) {
       for (const [section, keys] of Object.entries(HOP_KEYS)) {
@@ -497,7 +497,7 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["phone card",
         const hops = (["docked", "deferred"].includes(section) && kind === "doing") ||
           (section === "done" && (kind === "doing" || kind === "docked" || kind === "deferred"));
         assert.equal(chip.landed.length, hops ? 1 : 0, `${HOP_CHIP[section]} on a ${kind} card`);
-        if (hops) assert.ok(["m1", "m2", "m3", "m5"].includes(chip.landed[0]) && chip.landed[0] !== CARDS[kind].id,
+        if (hops) assert.ok(["m1", "m2", "m3", "m5"].includes(chip.landed[0]!) && chip.landed[0] !== CARDS[kind].id,
           `${HOP_CHIP[section]} on a ${kind} card landed on ${chip.landed[0]}`);
         for (const [keyName, keyEvent] of Object.entries(keys)) {
           const key = await byKey(make, kind, keyEvent);
@@ -530,7 +530,7 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["phone card",
       assert.equal(surface.env.ctx.curView(), "deferred");
       return surface;
     };
-    for (const [section, keys] of [["deferred", HOP_KEYS.deferred], ["done", HOP_KEYS.done]]) {
+    for (const [section, keys] of [["deferred", HOP_KEYS.deferred], ["done", HOP_KEYS.done]] satisfies [string, Record<string, SunChipsKey>][]) {
       const chip = await byChip(inDeferredView, "doing", section);
       assert.equal(chip.landed.length, section === "done" ? 1 : 0, `${HOP_CHIP[section]} outside the doing view`);
       for (const [keyName, keyEvent] of Object.entries(keys)) {
@@ -586,7 +586,7 @@ test("the desktop bar lays the chips out sun, moon, cross", async () => {
   assert.match(html, /body\.focus \.box\.sel \.arcbtn\{grid-area:moon\}/);
   assert.match(html, /body\.focus \.box\.sel \.xbtn\{\s*grid-area:cross; position:relative;/);
   assert.match(html, /body\.focus \.box\.sel \.xbtn\{[^}]*width:var\(--bar-sq\); height:var\(--bar-sq\)/);
-  assert.equal(html.match(/--bar-sq:/g).length, 1, "the top row's square is named in more than one place");
+  assert.equal(html.match(/--bar-sq:/g)!.length, 1, "the top row's square is named in more than one place");
   const chipRule = between(html, "  body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{", "}");
   assert.doesNotMatch(chipRule, /[\s;{]order:/);
   assert.match(chipRule, /width:var\(--bar-sq\); height:var\(--bar-sq\); border-radius:var\(--sq\)/);
@@ -600,7 +600,7 @@ test("the desktop bar lays the chips out sun, moon, cross", async () => {
 
 test("the small card seats the round yellow sun one seat left of the moon", async () => {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
-  const right = cls => Number(new RegExp(`#magic2 \\.${cls}\\{position:absolute; top:9px; right:(\\d+)px`).exec(html)?.[1]);
+  const right: (cls: string) => number = cls => Number(new RegExp(`#magic2 \\.${cls}\\{position:absolute; top:9px; right:(\\d+)px`).exec(html)?.[1]);
   assert.ok(right("msun") > right("marc") && right("marc") > right("mx"), "the small card's chips are not sun, moon, cross");
   assert.equal(right("msun") - right("mdock"), right("marc") - right("mx"), "the sun is not one seat along");
   const sun = between(html, "  #magic2 .msun{", "}");
@@ -612,7 +612,7 @@ test("the small card seats the round yellow sun one seat left of the moon", asyn
   // the entry the pass paints carries all three chips, and only doing cards are listed
   assert.match(html, /miniEls\[b\.id\] = \{ box, title, reply, ta, sun, dock, arc, x,/);
   const { ctx } = await context();
-  const pick = vm.runInContext(`(state => { ${between(html, "  const cards = state.boxes.filter(", ");")} return cards; })`, ctx);
+  const pick: (state: { boxes: object[] }) => { id: string }[] = vm.runInContext(`(state => { ${between(html, "  const cards = state.boxes.filter(", ");")} return cards; })`, ctx);
   const listed = pick({ boxes: Object.keys(CARDS).map(card) }).map(b => b.id);
   assert.deepEqual(listed, ["m1"], "the small card lists a card outside doing");
 });
@@ -621,7 +621,7 @@ test("the phone bar and its entry carry the sun", async () => {
   const html = await readFile(path.join(ROOT, "m.html"), "utf8");
   const chipRule = between(html, "  .sunbtn, .dockbtn, .arcbtn, .xbtn{", "}");
   assert.match(chipRule, /width:var\(--bar-sq\); height:var\(--bar-sq\)/);
-  assert.equal(html.match(/--bar-sq:/g).length, 1, "the top row's square is named in more than one place");
+  assert.equal(html.match(/--bar-sq:/g)!.length, 1, "the top row's square is named in more than one place");
   assert.match(html, /grid-template-areas:"hist sun dock moon cross"/);
   assert.match(html, /\.sunbtn\{grid-area:sun\}\s*\.dockbtn\{grid-area:dock\}\s*\.arcbtn\{grid-area:moon\}\s*\.xbtn\{grid-area:cross\}/);
   assert.doesNotMatch(chipRule, /[\s;{]order:/);
@@ -646,7 +646,7 @@ test("a faded chip is lighter than a waiting one, keeps no hover, and is off for
   assert.ok(phonePage.includes('.box :is(.sunbtn, .dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]:active{background:var(--card)}'));
 });
 
-for (const [name, make] of [["desktop large card", desktopLarge], ["phone card", phone]]) {
+for (const [name, make] of [["desktop large card", desktopLarge], ["phone card", phone]] satisfies [string, () => Promise<SunChipsSurface>][]) {
   test(`${name}: Done chord cancels deletion inside the composer, including an already Done card`, async () => {
     for (const kind of ["doing", "docked", "done"]) for (const key of ["Backspace", "Delete"]) {
       const w = await hopWorld(make, kind);

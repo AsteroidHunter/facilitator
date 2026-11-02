@@ -7,12 +7,12 @@
 // newest first and absent for oldest first), and each page's own wiring is run
 // in a vm with the store, the board and the elements replaced by small fakes.
 // No browser and no server.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const { create, isSetting } = require("../board-settings.js");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const { create, isSetting }: BoardSettingsModule = require("../board-settings.js");
 
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
@@ -20,7 +20,7 @@ const MAC = readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const settle = async () => { for (let n = 0; n < 20; n++) await new Promise(resolve => setImmediate(resolve)); };
 
-function between(source, from, to) {
+function between(source: string, from: string, to: string) {
   const start = source.indexOf(from);
   const end = source.indexOf(to, start + from.length);
   assert.ok(start >= 0 && end > start, `${from} ... ${to} is not in the page`);
@@ -28,9 +28,9 @@ function between(source, from, to) {
 }
 
 // ---- the order, on its own ---------------------------------------------------------
-function logicWith(state, newest) {
-  const calls = [];
-  const sandbox = {
+function logicWith(state: { boxes: object[] }, newest?: string) {
+  const calls: string[] = [];
+  const sandbox: WaitOrderSandbox = {
     console, Date, setTimeout, clearTimeout, setInterval, clearInterval,
     document: { createElement: () => ({}), body: {} },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -47,7 +47,7 @@ function logicWith(state, newest) {
   if (newest !== undefined) vm.runInContext(`waitNewestFirst = () => ${newest}`, sandbox);
   return { sandbox, calls };
 }
-const card = (id, extra) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+const card = (id: string, extra: Record<string, unknown>) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
   replies: 1, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, ...extra });
 
 function board() {
@@ -69,7 +69,7 @@ function board() {
     card("p2", { parked: true, state: "parked", parkedTs: 100, agentTs: 3 }),
   ] };
 }
-const idsOf = (sandbox, state) => [...sandbox.poolOf(state).map(b => b.id)];
+const idsOf = (sandbox: WaitOrderSandbox, state: { boxes: object[] }) => [...sandbox.poolOf!(state).map(b => b.id)];
 
 const OLDEST = ["newer", "fresh", "early", "tie-a", "tie-b", "ts-only", "late", "bare", "q2", "q1", "w2", "w1",
                 "k2", "k1", "p2", "p1", "d2", "d1"];
@@ -86,7 +86,7 @@ test("newest first turns the waiting cards over and nothing else, equal turns ke
   const state = board();
   const order = idsOf(logicWith(state, "true").sandbox, state);
   assert.deepEqual(order, NEWEST);
-  const rest = list => list.filter(id => !["early", "tie-a", "tie-b", "ts-only", "late", "bare"].includes(id));
+  const rest: (list: string[]) => string[] = list => list.filter(id => !["early", "tie-a", "tie-b", "ts-only", "late", "bare"].includes(id));
   assert.deepEqual(rest(order), rest(OLDEST), "a group other than the waiting cards moved");
 });
 
@@ -99,22 +99,22 @@ test("a card that cannot be aged leads the list when newest first, and trails it
 test("the section lists draw the same order the pool does", () => {
   const state = board();
   const old = logicWith(state, "false").sandbox, fresh = logicWith(state, "true").sandbox;
-  const todo = sandbox => [...sandbox.viewPoolFor(state, "todo").map(b => b.id)];
+  const todo: (sandbox: WaitOrderSandbox) => string[] = sandbox => [...sandbox.viewPoolFor!(state, "todo").map(b => b.id)];
   assert.deepEqual(todo(old), OLDEST.slice(0, 12));
   assert.deepEqual(todo(fresh), NEWEST.slice(0, 12));
-  const docked = sandbox => [...sandbox.viewPoolFor(state, "docked").map(b => b.id)];
+  const docked: (sandbox: WaitOrderSandbox) => string[] = sandbox => [...sandbox.viewPoolFor!(state, "docked").map(b => b.id)];
   assert.deepEqual(docked(fresh), docked(old), "Docked changed with the option");
 });
 
 test("the jump after a send lands on the same card, whichever way the list is drawn", () => {
   const state = board();
-  const landings = newest => {
+  const landings: (newest: string | undefined) => string[] = newest => {
     const { sandbox, calls } = logicWith(state, newest);
-    const list = sandbox.viewPoolFor(state, "todo");
-    for (const from of ["late", "early", "tie-a", "tie-b", "bare", "ts-only", "w1"]) sandbox.jumpNextYellow(from, null, list);
+    const list = sandbox.viewPoolFor!(state, "todo");
+    for (const from of ["late", "early", "tie-a", "tie-b", "bare", "ts-only", "w1"]) sandbox.jumpNextYellow!(from, null, list);
     // and from the page's own pool, as the Mac asks it
     vm.runInContext("lastState = " + JSON.stringify(state), sandbox);
-    for (const from of ["late", "early", "tie-a"]) sandbox.jumpNextYellow(from, null);
+    for (const from of ["late", "early", "tie-a"]) sandbox.jumpNextYellow!(from, null);
     return calls;
   };
   const oldest = landings("false");
@@ -132,12 +132,12 @@ test("waitnewest is a setting of the board, in the browser file and in the serve
 });
 
 test("the store keeps it like its neighbours: set, read back, removed, and sent to the board", () => {
-  const sent = [], local = new Map();
+  const sent: [string, unknown][] = [], local = new Map<string, string>();
   const store = create({
     seed: { rev: 1, values: { usagecounts: "0" } },
     local: { getItem: k => local.has(k) ? local.get(k) : null, setItem: (k, v) => local.set(k, v), removeItem: k => local.delete(k),
-             key: i => [...local.keys()][i] ?? null, get length() { return local.size; } },
-    fetch: async (url, init) => { sent.push([url, JSON.parse(init.body)]); return { ok: true, json: async () => ({ rev: 2, values: {} }) }; },
+             key: i => [...local.keys()][i] ?? null, get length() { return local.size; } } as Partial<Storage> as Storage,
+    fetch: async (url, init) => { sent.push([url, JSON.parse(init!.body as string)]); return { ok: true, json: async () => ({ rev: 2, values: {} }) } as Response; },
     later: fn => fn(),
   });
   assert.equal(store.getItem("waitnewest"), null, "a board with nothing stored is not newest first");
@@ -150,7 +150,7 @@ test("the store keeps it like its neighbours: set, read back, removed, and sent 
 });
 
 // ---- the row, on both pages ------------------------------------------------------------
-function row(source, from, to) {
+function row(source: string, from: string, to: string) {
   const html = between(source, from, to);
   const group = /<div data-section="appearance" data-label="Appearance">[\s\S]*?<\/div>\s*<\/div>/.exec(html);
   assert.ok(group, "no Appearance section");
@@ -174,14 +174,14 @@ for (const [name, find] of Object.entries(ROWS)) {
   });
 }
 
-function macPage(stored = {}) {
+function macPage(stored: Record<string, string> = {}) {
   const store = new Map(Object.entries(stored));
-  const elements = new Map();
-  const repaints = [];
-  const element = id => {
+  const elements = new Map<string, WaitOrderMacElement>();
+  const repaints: unknown[] = [];
+  const element: (id: string) => WaitOrderMacElement = id => {
     if (!elements.has(id)) elements.set(id, { id, checked: false, textContent: id === "setwaitnote" ? "Oldest first" : "", events: {},
       closest: () => ({}), setAttribute() {}, addEventListener(type, fn) { this.events[type] = fn; } });
-    return elements.get(id);
+    return elements.get(id)!;
   };
   const context = vm.createContext({
     document: { getElementById: element, body: { classList: { add() {}, remove() {} } } },
@@ -195,14 +195,14 @@ function macPage(stored = {}) {
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),   // the bar's bug and its sheet, tested there too
     controlShiftEnter: () => false, bareControlEnter: () => false,
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cjs
-  });
+  } satisfies WaitOrderMacSandbox);
   // the page's own line that answers for the option, then its settings block
   vm.runInContext(between(MAC, "waitNewestFirst = () =>", "\n") + "\n", context);
   vm.runInContext(between(MAC, "// ---- settings ----", "function buildHandles()"), context);
   const wait = element("setwait"), note = element("setwaitnote");
   return {
     store, wait, note, repaints, answer: () => context.waitNewestFirst(),
-    flip(on) { wait.checked = on; wait.events.change(); },
+    flip(on: boolean) { wait.checked = on; wait.events.change(); },
     open() { element("setbtn").events.click(); },
   };
 }
@@ -232,12 +232,12 @@ test("on the Mac page the switch is off until the board says 1, and a flip write
   assert.equal(newest.note.textContent, "Oldest first");
 });
 
-function phonePage({ values = {}, refuse = false } = {}) {
-  const board = { values: { ...values }, calls: [], refuse };
-  const wait = { checked: false, events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
+function phonePage({ values = {}, refuse = false }: { values?: Record<string, string>; refuse?: boolean } = {}) {
+  const board: { values: Record<string, unknown>; calls: [string, string, unknown][]; refuse: boolean } = { values: { ...values }, calls: [], refuse };
+  const wait: WaitOrderSwitch = { checked: false, events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
   const note = { textContent: "Oldest first" };
-  const item = { events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
-  const repaints = [];
+  const item: WaitOrderListening = { events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
+  const repaints: unknown[] = [];
   const context = vm.createContext({
     document: {
       getElementById: id => (id === "setwait" ? wait : id === "setwaitnote" ? note : null),
@@ -248,17 +248,17 @@ function phonePage({ values = {}, refuse = false } = {}) {
       board.calls.push([url, init.method || "GET", init.body ? JSON.parse(init.body) : null]);
       if (init.method === "POST") {
         if (board.refuse) return { ok: false, status: 500 };
-        for (const [k, v] of Object.entries(JSON.parse(init.body))) {
+        for (const [k, v] of Object.entries(JSON.parse(init.body!))) {
           if (v === null) delete board.values[k]; else board.values[k] = v;
         }
       }
       return { ok: true, json: async () => ({ rev: 1, values: { ...board.values } }) };
     },
-  });
+  } satisfies WaitOrderPhoneSandbox);
   vm.runInContext(between(PHONE, "// the order of the cards waiting on the reader", "// the editor it is drawn with"), context);
   return {
     board, wait, note, repaints, answer: () => context.waitNewestFirst(),
-    async flip(on) { wait.checked = on; wait.events.change(); await settle(); },
+    async flip(on: boolean) { wait.checked = on; wait.events.change(); await settle(); },
     async openSection() { item.events.click(); await settle(); },
   };
 }

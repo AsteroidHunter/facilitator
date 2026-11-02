@@ -5,18 +5,18 @@
 // started the update, which can come once more while it stops, never reloads
 // it. Run in a vm with a few fake elements and a hand-turned clock; nothing
 // here asks a real board.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const PHONE = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
-const plain = v => JSON.parse(JSON.stringify(v));
+const plain: (v: unknown) => any = v => JSON.parse(JSON.stringify(v));
 
-function between(text, from, to) {
+function between(text: string, from: string, to: string) {
   const start = text.indexOf(from);
   assert.ok(start >= 0, `missing: ${from}`);
   const end = text.indexOf(to, start);
@@ -26,11 +26,11 @@ function between(text, from, to) {
 
 // the elements the view builds, enough of each to drive it
 function fakeDocument() {
-  const doc = { activeElement: null, listeners: {} };
+  const doc = { activeElement: null, listeners: {} } as UpdateViewFakeDocument;
   doc.addEventListener = (type, fn) => { doc.listeners[type] = fn; };
   doc.createElement = tag => {
-    const classes = new Set(), on = {}, kids = [];
-    const el = {
+    const classes = new Set<string>(), on: Record<string, (event: object) => void> = {}, kids: UpdateViewFakeElement[] = [];
+    const el: UpdateViewFakeElement = {
       tag, kids, on, dataset: {}, style: {}, attrs: {}, hidden: false, isConnected: true, textContent: "",
       set className(v) { classes.clear(); for (const c of String(v).split(/\s+/)) if (c) classes.add(c); },
       get className() { return [...classes].join(" "); },
@@ -54,12 +54,12 @@ function fakeDocument() {
 
 // card-logic.js with that document, a clock turned by hand and the view's
 // four calls answered by the test
-function harness() {
+function harness(): UpdateViewHarness {
   const document = fakeDocument();
-  const timers = [];
+  const timers: UpdateViewTimer[] = [];
   let now = 1000;
   class Clock extends Date {
-    static now() { return now; }
+    static override now() { return now; }
   }
   const context = vm.createContext({
     console, document, AbortController,
@@ -67,12 +67,12 @@ function harness() {
     setTimeout: (fn, ms) => { timers.push({ fn, at: now + ms }); return timers.length; },
     clearTimeout: id => { if (timers[id - 1]) timers[id - 1].done = true; },
     setInterval: () => 0, clearInterval() {},
-  });
+  } satisfies UpdateViewSandbox);
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   const host = document.createElement("body");
   const calls = { ask: 0, start: 0, later: 0, reload: 0 };
-  const answers = [];
-  let startWith = null;
+  const answers: unknown[] = [];
+  let startWith: ((answer: unknown) => void) | null = null;
   const view = vm.runInContext("updateView", context)(host, {
     ask: async () => { calls.ask++; return answers.length ? answers.shift() : null; },
     start: () => { calls.start++; return new Promise(done => { startWith = done; }); },
@@ -87,7 +87,7 @@ function harness() {
   const settle = () => new Promise(done => setImmediate(done));
   return {
     context, document, view, calls, answers, veil, box, work, title, line, later, yes, words,
-    answerStart: async answer => { startWith(answer); await settle(); },
+    answerStart: async answer => { startWith!(answer); await settle(); },
     // the clock on by ms, running every timer that falls due, each one settled
     async pass(ms) {
       now += ms;
@@ -97,11 +97,11 @@ function harness() {
   };
 }
 
-const RUN = (epoch, stage) => ({ epoch, version: "v0.2.513", state: "running", stage });
+const RUN = (epoch: string, stage: string) => ({ epoch, version: "v0.2.513", state: "running", stage });
 
 test("the epoch wait: an answer from the board that started the update never reloads the page", () => {
   const { context } = harness();
-  const next = (epoch, answer, quiet = 0) => plain(vm.runInContext("updateNext", context)(epoch, answer, quiet));
+  const next = (epoch: string, answer: object | null, quiet = 0) => plain(vm.runInContext("updateNext", context)(epoch, answer, quiet));
   assert.deepEqual(next("E0", RUN("E0", "setting-up")), { do: "stage", stage: "setting-up", epoch: "E0" });
   // the old board, answering once more after it said Restarting
   assert.deepEqual(next("E0", RUN("E0", "restarting")), { do: "stage", stage: "restarting", epoch: "E0" });
@@ -121,7 +121,7 @@ test("the epoch wait: an answer from the board that started the update never rel
 
 test("a window that learned of the update from a reading waits on the run that answers it running", () => {
   const { context } = harness();
-  const next = (epoch, answer) => plain(vm.runInContext("updateNext", context)(epoch, answer, 0));
+  const next = (epoch: string | null, answer: object | null) => plain(vm.runInContext("updateNext", context)(epoch, answer, 0));
   assert.deepEqual(next(null, RUN("E0", "downloading")), { do: "stage", stage: "downloading", epoch: "E0" });
   assert.deepEqual(next(null, { epoch: "E1", state: "idle" }), { do: "reload" }, "the update had already ended");
   assert.deepEqual(next(null, { epoch: "E0", state: "done" }), { do: "reload" });
@@ -232,11 +232,11 @@ test("nothing goes up while the onboarding covers the board, and another window'
 
 test("the phone reloads onto a new version, once, and not while a box holds the caret", () => {
   const block = between(PHONE, "// A NEW VERSION OF THE BOARD", "// the fetch and the render each get");
-  const listeners = {};
+  const listeners: Record<string, () => void> = {};
   const reloads = [];
-  const document = { activeElement: { tagName: "BODY" }, addEventListener: (type, fn) => { listeners[type] = fn; } };
+  const document: { activeElement: { tagName: string }; addEventListener(type: string, fn: () => void): void } = { activeElement: { tagName: "BODY" }, addEventListener: (type, fn) => { listeners[type] = fn; } };
   const context = vm.createContext({ document, location: { reload: () => reloads.push(1) },
-    setTimeout: fn => fn() });
+    setTimeout: fn => fn() } satisfies UpdateViewPhoneSandbox);
   vm.runInContext(block, context);
   const seen = vm.runInContext("versionSeen", context);
   seen("v0.2.513");

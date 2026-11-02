@@ -6,12 +6,12 @@
 // key that used to do nothing in these boxes is pressed here through the
 // pages' real handlers, beside the keys that stay with the box on purpose.
 // No browser (see hotkey-pages.cjs).
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { macPage, phonePage } = require("./hotkey-pages.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { macPage, phonePage }: import("./hotkey-pages.cts").Api = require("./hotkey-pages.cts");
 
 // place, key, what the page does with the key there
-const MAC_FIXED = [
+const MAC_FIXED: [string, string, string[]][] = [
   ["title", "cmd+t", ["create one"]],
   ["title", "cmd+2", ["tab two"]],
   ["title", "ctrl+shift+right", ["navigate 1"]],
@@ -34,7 +34,7 @@ const MAC_FIXED = [
   ["goal editor", "ctrl+r", ["random c2"]],
 ];
 
-const PHONE_FIXED = [
+const PHONE_FIXED: [string, string, string[]][] = [
   ["title", "cmd+t", ["create"]],
   ["title", "cmd+2", ["tab two"]],
   ["title", "ctrl+shift+right", ["navigate 1"]],

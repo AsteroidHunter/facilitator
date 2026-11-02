@@ -6,19 +6,19 @@
 // page's #setsrc, which the shared settings page in card-logic.js builds its
 // sections from, and each page's own wiring is run in a vm with the store, the
 // board and the elements replaced by small fakes. No browser and no server.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const { test } = require("node:test");
-const vm = require("node:vm");
-const { isSetting } = require("../board-settings.js");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+const { isSetting }: BoardSettingsModule = require("../board-settings.js");
 
 const ROOT = path.resolve(__dirname, "..");
 const MAC = readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const settle = async () => { for (let n = 0; n < 20; n++) await new Promise(resolve => setImmediate(resolve)); };
 
-function between(source, from, to) {
+function between(source: string, from: string, to: string) {
   const start = source.indexOf(from);
   const end = source.indexOf(to, start + from.length);
   assert.ok(start >= 0 && end > start, `${from} ... ${to} is not in the page`);
@@ -26,13 +26,13 @@ function between(source, from, to) {
 }
 
 // the settings groups a page holds, in order, each with its own markup
-function groups(setsrc) {
+function groups(setsrc: string) {
   const found = [...setsrc.matchAll(/<div data-section="([^"]+)" data-label="([^"]+)">/g)];
   return found.map((m, i) => ({ section: m[1], label: m[2],
                                 html: setsrc.slice(m.index, i + 1 < found.length ? found[i + 1].index : undefined) }));
 }
 
-function theSwitch(html) {
+function theSwitch(html: string) {
   const input = /<input\b[^>]*\bid="setusage"[^>]*>/.exec(html);
   assert.ok(input, "no setusage control in the Improvements section");
   const label = /<label class="setlabel" for="setusage"><span>([^<]+)<\/span>/.exec(html);
@@ -50,7 +50,7 @@ for (const [name, view] of Object.entries(VIEWS)) {
   test(`the ${name} settings have an Improvements section holding the switch, on by default`, () => {
     const all = groups(view.setsrc());
     assert.deepEqual(all.map(g => g.section), view.sections);
-    const improvements = all.find(g => g.section === "improvements");
+    const improvements = all.find(g => g.section === "improvements")!;
     assert.equal(improvements.label, "Improvements");
     const { tag, label } = theSwitch(improvements.html);
     assert.equal(label, "Share daily usage counts");
@@ -73,14 +73,14 @@ test("the switch is one of the board's settings on the Mac page, as on the board
 });
 
 // the Mac page's settings block, with its store, overlay and composer fakes
-function macPage(stored = {}) {
+function macPage(stored: Record<string, string> = {}) {
   const store = new Map(Object.entries(stored));
-  const elements = new Map(), classes = new Set();
+  const elements = new Map<string, UsageCountsMacElement>(), classes = new Set<string>();
   let overlay = null;
-  const element = id => {
+  const element: (id: string) => UsageCountsMacElement = id => {
     if (!elements.has(id)) elements.set(id, { id, checked: id === "setusage", events: {},
       closest: () => ({}), setAttribute() {}, addEventListener(type, fn) { this.events[type] = fn; } });
-    return elements.get(id);
+    return elements.get(id)!;
   };
   const context = vm.createContext({
     document: { getElementById: element, body: { classList: { add: c => classes.add(c), remove: c => classes.delete(c) } } },
@@ -94,12 +94,12 @@ function macPage(stored = {}) {
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),   // the bar's bug and its sheet, tested there too
     controlShiftEnter: () => false, bareControlEnter: () => false,
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cjs
-  });
+  } satisfies UsageCountsMacSandbox);
   vm.runInContext(between(MAC, "// ---- settings ----", "function buildHandles()"), context);
   const usage = element("setusage");
   return {
     store, usage,
-    flip(on) { usage.checked = on; usage.events.change(); },
+    flip(on: boolean) { usage.checked = on; usage.events.change(); },
     open() { element("setbtn").events.click(); },
   };
 }
@@ -120,10 +120,10 @@ test("on the Mac page the switch is on until the board's setting says 0, and a f
 });
 
 // the phone's block, with the board answering /settings
-function phonePage({ values = {}, refuse = false } = {}) {
-  const board = { values: { ...values }, calls: [], refuse };
-  const usage = { checked: true, events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
-  const item = { events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
+function phonePage({ values = {}, refuse = false }: { values?: Record<string, string>; refuse?: boolean } = {}) {
+  const board: { values: Record<string, unknown>; calls: [string, string, unknown][]; refuse: boolean } = { values: { ...values }, calls: [], refuse };
+  const usage: UsageCountsSwitch = { checked: true, events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
+  const item: UsageCountsListening = { events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
   const context = vm.createContext({
     document: {
       getElementById: id => (id === "setusage" ? usage : null),
@@ -133,17 +133,17 @@ function phonePage({ values = {}, refuse = false } = {}) {
       board.calls.push([url, init.method || "GET", init.body ? JSON.parse(init.body) : null]);
       if (init.method === "POST") {
         if (board.refuse) return { ok: false, status: 500 };
-        for (const [k, v] of Object.entries(JSON.parse(init.body))) {
+        for (const [k, v] of Object.entries(JSON.parse(init.body!))) {
           if (v === null) delete board.values[k]; else board.values[k] = v;
         }
       }
       return { ok: true, json: async () => ({ rev: 1, values: { ...board.values } }) };
     },
-  });
+  } satisfies UsageCountsPhoneSandbox);
   vm.runInContext(between(PHONE, "// the daily usage counts: the one switch here", "// the order of the cards waiting"), context);
   return {
     board, usage,
-    async flip(on) { usage.checked = on; usage.events.change(); await settle(); },
+    async flip(on: boolean) { usage.checked = on; usage.events.change(); await settle(); },
     async openSection() { item.events.click(); await settle(); },
   };
 }

@@ -11,18 +11,18 @@
 // and driven through a small DOM: the house opens home, the widgets are
 // ready before Home opens, the panel asks the route for its days, and every project
 // tab leaves it. every count below is invented; nothing renders a pixel
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 // the sheet draws each length in --u, which the board leaves at 1px, so on the board
 // calc(N * var(--u, 1px)) is N px: the tests read the sheet's lengths as plain px
-const plainPx = css => css.replace(/calc\(([\d.]+) \* var\(--u, 1px\)\)/g, "$1px")
+const plainPx: (css: string) => string = css => css.replace(/calc\(([\d.]+) \* var\(--u, 1px\)\)/g, "$1px")
   .replace(/([\d.]+) \* var\(--u, 1px\)/g, "$1px");
-const read = name => {
+const read: (name: string) => string = name => {
   const text = fs.readFileSync(path.join(ROOT, name), "utf8");
   return name === "home-widgets.css" ? plainPx(text) : text;
 };
@@ -33,7 +33,38 @@ const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => 
 
 // ---- a small DOM ---------------------------------------------------------------------
 class El {
-  constructor(tag, doc) {
+  declare tagName: string;
+  declare ownerDocument: TokenHomeDocument<El>;
+  declare children: El[];
+  declare parentElement: El | null;
+  declare className: string;
+  declare dataset: Record<string, string>;
+  declare style: Record<string, string>;
+  declare attrs: Record<string, string>;
+  declare listeners: Record<string, ((event?: unknown) => void)[]>;
+  declare hidden: boolean;
+  declare _text: string;
+  declare _html: string;
+  declare _parts: Record<string, El> | null | undefined;
+  declare scrollWidth: number;
+  declare clientWidth: number;
+  declare scrollLeft: number;
+  declare viewWidth?: number;
+  declare type?: string;
+  declare disabled?: boolean;
+  declare tabIndex?: number;
+  declare alt?: string;
+  declare src?: string;
+  declare width?: number;
+  declare height?: number;
+  declare onload?: () => void;
+  declare onerror?: () => void;
+  declare getContext?: () => unknown;
+  declare toBlob?: (fn: (blob: object) => void) => void;
+  declare animate?: (frames: Record<string, any>[], opts: { duration: number; easing?: string; fill?: string }) => TokenHomeRun<El>;
+  declare decode?: () => unknown;
+  declare tkModel?: { kind: "heatmap"; model: HeatmapModel } | { kind: "line"; model: LineModel } | null;
+  constructor(tag: string, doc: TokenHomeDocument<El>) {
     this.tagName = String(tag).toUpperCase();
     this.ownerDocument = doc;
     this.children = [];
@@ -49,7 +80,7 @@ class El {
   }
   get classList() {
     const names = () => this.className.split(/\s+/).filter(Boolean);
-    const list = {
+    const list: TokenHomeClassList = {
       add: (...n) => { this.className = [...new Set([...names(), ...n])].join(" "); },
       remove: (...n) => { this.className = names().filter(x => !n.includes(x)).join(" "); },
       contains: n => names().includes(n),
@@ -61,33 +92,33 @@ class El {
     };
     return list;
   }
-  get textContent() { return this._text + this.children.map(c => c.textContent).join(""); }
+  get textContent(): string { return this._text + this.children.map(c => c.textContent).join(""); }
   set textContent(v) { this._text = String(v); this._html = ""; this.children = []; }
   get innerHTML() { return this._html; }
   set innerHTML(v) { this._html = String(v); this._text = ""; this.children = []; this._parts = null; }
-  appendChild(c) { c.parentElement = this; this.children.push(c); return c; }
+  appendChild(c: El) { c.parentElement = this; this.children.push(c); return c; }
   get firstChild() { return this.children[0] || null; }
-  insertBefore(c, ref) {
+  insertBefore(c: El, ref: El | null) {
     c.parentElement = this;
-    const at = this.children.indexOf(ref);
+    const at = this.children.indexOf(ref as El);
     if (at < 0) this.children.push(c); else this.children.splice(at, 0, c);
     return c;
   }
-  append(...cs) { for (const c of cs) this.appendChild(c); }
+  append(...cs: El[]) { for (const c of cs) this.appendChild(c); }
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(x => x !== this); }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
-  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
-  removeAttribute(k) { delete this.attrs[k]; }
-  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  setAttribute(k: string, v: unknown) { this.attrs[k] = String(v); }
+  getAttribute(k: string) { return k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k: string) { delete this.attrs[k]; }
+  addEventListener(type: string, fn: (event?: unknown) => void) { (this.listeners[type] ||= []).push(fn); }
   click() { this.fire("click"); }
-  fire(type) { for (const fn of this.listeners[type] || []) fn({ target: this }); }
-  contains(n) { for (let x = n; x; x = x.parentElement) if (x === this) return true; return false; }
+  fire(type: string) { for (const fn of this.listeners[type] || []) fn({ target: this }); }
+  contains(n: El | null) { for (let x = n; x; x = x.parentElement) if (x === this) return true; return false; }
   blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body; }
   // the two parts of a chart's view the scroller reads, made from the markup
   // this element was last given: the chart is as wide as its first svg says,
   // the view as wide as the test says the panel is (540 unless told), and
   // scrollLeft is held between nothing and the room there is, as a browser does
-  querySelector(sel) {
+  querySelector(sel: ".tk-lane" | ".tk-scroll") {
     const cls = { ".tk-lane": "tk-lane", ".tk-scroll": "tk-scroll" }[sel];
     if (!cls || !this._html.includes(`class="${cls}"`)) return null;
     this._parts ||= {};
@@ -95,7 +126,7 @@ class El {
       const part = new El("div", this.ownerDocument);
       part.className = cls;
       if (cls === "tk-scroll") {
-        part.scrollWidth = Number(/<svg[^>]* width="(\d+)"/.exec(this._html)[1]);
+        part.scrollWidth = Number(/<svg[^>]* width="(\d+)"/.exec(this._html)![1]);
         part.clientWidth = this.viewWidth ?? 540;
         let left = 0;
         Object.defineProperty(part, "scrollLeft", { get: () => left,
@@ -108,17 +139,17 @@ class El {
   querySelectorAll() { return []; }
 }
 // a reader moving a view by hand: the browser sets the place, then says so
-function scrollTo(view, left) {
+function scrollTo(view: El, left: number) {
   view.scrollLeft = left;
   view.fire("scroll");
 }
-function walk(el, out = []) {
+function walk(el: El, out: El[] = []) {
   for (const c of el.children) { out.push(c); walk(c, out); }
   return out;
 }
-const activeLayer = root => walk(root).find(n => n.classList.contains("tk-layer") && n.classList.contains("on"));
+const activeLayer: (root: El) => El = root => walk(root).find(n => n.classList.contains("tk-layer") && n.classList.contains("on"))!;
 function makeDocument() {
-  const doc = { listeners: {}, hidden: false };
+  const doc = { listeners: {}, hidden: false } as TokenHomeDocument<El>;
   doc.createElement = tag => new El(tag, doc);
   doc.body = new El("body", doc);
   doc.head = new El("head", doc);
@@ -126,13 +157,13 @@ function makeDocument() {
   doc.addEventListener = (type, fn) => { (doc.listeners[type] ||= []).push(fn); };
   return doc;
 }
-function makeStore(seed = {}) {
+function makeStore(seed: Record<string, string> = {}): TokenHomeStore {
   const m = new Map(Object.entries(seed));
   return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)),
            removeItem: k => m.delete(k), map: m };
 }
-function widgets(extra = {}) {
-  const ctx = { console, ...extra };
+function widgets(extra: TokenHomeSandboxExtra = {}): { ctx: Record<string, any>; W: TokenHomeWidgets<El> } {
+  const ctx: Record<string, any> = { console, ...extra };
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(WIDGETS, ctx);
@@ -141,7 +172,7 @@ function widgets(extra = {}) {
 
 // ---- invented days ---------------------------------------------------------------------
 // n days ending on `last`, oldest first, in the route's own shape
-function daysEnding(last, n, total = i => (i % 5 === 0 ? 0 : (i + 1) * 1000)) {
+function daysEnding(last: string, n: number, total: (k: number) => number = i => (i % 5 === 0 ? 0 : (i + 1) * 1000)) {
   const end = Date.parse(last + "T00:00:00Z");
   return Array.from({ length: n }, (_, k) => {
     const i = n - 1 - k;
@@ -149,8 +180,8 @@ function daysEnding(last, n, total = i => (i % 5 === 0 ? 0 : (i + 1) * 1000)) {
     return { date, total: total(k), input: 0, cache_write: 0, cache_read: 0, output: 0, claude: 0, codex: 0 };
   });
 }
-const weekday = date => new Date(date + "T00:00:00Z").getUTCDay();
-function hsl(hex) {
+const weekday: (date: string) => number = date => new Date(date + "T00:00:00Z").getUTCDay();
+function hsl(hex: string) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
   const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
   const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
@@ -170,7 +201,7 @@ test("the heatmap draws one square per day from January 1, in week columns of 7"
     const sinceJan = days.filter(d => d.date >= "2026-01-01").length;
     assert.equal(model.cells.length, sinceJan, "January 1 to today, not a rolling year");
     assert.equal(model.cells[0].date, "2026-01-01", "the first square is January 1");
-    assert.equal(model.cells.at(-1).date, last, "the last square is today");
+    assert.equal(model.cells.at(-1)!.date, last, "the last square is today");
     // January 1, 2026 is a Thursday: its week is the first column
     const weeks = Math.floor((4 + sinceJan - 1) / 7) + 1;
     assert.equal(model.weeks, weeks);
@@ -269,7 +300,7 @@ test("the colour scale runs light to deep red-orange, and a day with nothing is 
   const sc = W.scale(values);
   assert.equal(sc.level(0), 0);
   assert.equal(sc.colour(0), W.PALETTE[0]);
-  assert.equal(sc.level(values.at(-1)), 6);
+  assert.equal(sc.level(values.at(-1)!), 6);
   assert.equal(sc.level(1e4), 1);
   const levels = values.map(sc.level);
   for (let i = 1; i < levels.length; i++) assert.ok(levels[i] >= levels[i - 1]);
@@ -314,7 +345,7 @@ test("the line draws a light column for each day under a curved 7-day line, in t
   const model = W.lineModel(days);
   assert.equal(model.points.length, 270, "January 1 to September 27, not 365 days");
   assert.equal(model.points[0].date, "2026-01-01");
-  assert.equal(model.points.at(-1).date, "2026-09-27");
+  assert.equal(model.points.at(-1)!.date, "2026-09-27");
   for (let i = 1; i < model.points.length; i++) assert.ok(model.points[i].x > model.points[i - 1].x);
   const { box } = model;
   for (const p of model.points) {
@@ -327,7 +358,7 @@ test("the line draws a light column for each day under a curved 7-day line, in t
   assert.equal(model.runs.length, 2);
   assert.ok(model.points.filter(p => p.gap).every(p => p.avg === 0 && p.span === 0));
   // the day after the gap averages only itself, the days in the gap left out
-  const after = model.points.find((p, i) => i && model.points[i - 1].gap && !p.gap);
+  const after = model.points.find((p, i) => i && model.points[i - 1].gap && !p.gap)!;
   assert.deepEqual([after.avg, after.span, after.from], [after.total, 1, after.date]);
   // the axis ends at the next half step past the busiest day, with lines at whole steps only
   assert.equal(model.top, 8e6);
@@ -367,7 +398,7 @@ test("the line draws a light column for each day under a curved 7-day line, in t
   assert.equal(W.DAILY_DASH, undefined);
   assert.equal(W.DAILY_ALPHA, undefined);
   // a mark on the column and on the line where the pointer is, never smaller than 8px across
-  const radius = cls => Number(new RegExp(`<circle class="${cls}" r="([\\d.]+)"`).exec(svg)[1]);
+  const radius: (cls: string) => number = cls => Number(new RegExp(`<circle class="${cls}" r="([\\d.]+)"`).exec(svg)![1]);
   assert.ok(2 * radius("tk-dot") >= 8 && 2 * radius("tk-dot avg") >= 8);
   assert.match(svg, /<circle class="tk-dot avg"[^>]*fill="#FFFFFF" stroke="#C9401B"/);
   // the count names sit on their gridlines at the left, drawn apart with the
@@ -429,15 +460,15 @@ test("a busy, steady year draws its daily marks smaller and paler under a bolder
   assert.match(svg, new RegExp(`class="tk-avg"[^>]*stroke-width="${Math.round(calm.line * 10) / 10}"`));
   const el = new El("div", makeDocument());
   W.drawLine(el, days);
-  assert.match(/<span class="tk-legend">(.*?)<\/span>/.exec(el.innerHTML)[1], new RegExp(`fill-opacity="${calm.alpha}"`));
+  assert.match(/<span class="tk-legend">(.*?)<\/span>/.exec(el.innerHTML)![1], new RegExp(`fill-opacity="${calm.alpha}"`));
 });
 
 test("the count axis tops at the next half step past the busiest day, with lines at whole steps only", () => {
   const { W } = widgets();
-  const axis = max => { const a = W.niceAxis(max); return { top: a.top, step: a.step, ticks: Array.from(a.ticks) }; };
+  const axis: (max: number) => TokenAxis = max => { const a = W.niceAxis(max); return { top: a.top, step: a.step, ticks: Array.from(a.ticks) }; };
   // the busiest day of 3.06B: lines at 0, 1B, 2B and 3B, the top at 3.5B, none at the half step
   assert.deepEqual(axis(3.06e9), { top: 3.5e9, step: 1e9, ticks: [0, 1e9, 2e9, 3e9] }, "3.06B");
-  const cases = [
+  const cases: [number, number, number, number[]][] = [
     [1.35e9, 1.5e9, 5e8, [0, 5e8, 1e9, 1.5e9]],
     [8.7e8, 9e8, 2e8, [0, 2e8, 4e8, 6e8, 8e8]],
     [3.5e9, 4e9, 1e9, [0, 1e9, 2e9, 3e9, 4e9]],
@@ -461,7 +492,7 @@ test("the count axis tops at the next half step past the busiest day, with lines
     assert.ok(ticks.length >= 3 && ticks.length <= 5, `${max} has ${ticks.length} lines`);
     const lead = step / Math.pow(10, Math.floor(Math.log10(step)));
     assert.ok([1, 2, 5].some(x => Math.abs(lead - x) < 1e-9), `${max} steps by ${step}`);
-    assert.ok(ticks.every((t, i) => Math.abs(t - i * step) < step * 1e-9) && ticks.at(-1) <= top);
+    assert.ok(ticks.every((t, i) => Math.abs(t - i * step) < step * 1e-9) && ticks.at(-1)! <= top);
   }
   // a busiest day right on a half step goes one half step higher
   assert.equal(axis(3.5e9).top, 4e9);
@@ -479,7 +510,7 @@ test("the view opens a chart on its latest weeks, keeps a place scrolled back to
   const width = W.geometry(W.VIEW_H, W.yearWeeks(days)).width, room = width - 540;
   assert.match(el.innerHTML, new RegExp(`^<div class="tk-view"><div class="tk-lane"><div class="tk-scroll"><div class="tk-chart"><svg class="tk-heat" width="${width}"`));
   assert.match(el.innerHTML, /<div class="tk-pin" style="width:34px"><svg width="34"/);
-  let view = el.querySelector(".tk-scroll"), lane = el.querySelector(".tk-lane");
+  let view = el.querySelector(".tk-scroll")!, lane = el.querySelector(".tk-lane")!;
   assert.equal(view.scrollWidth, width, "the row at its own width, wider than the 540px view");
   assert.equal(view.scrollLeft, room, "it opens at the right end, on the latest weeks");
   assert.ok(lane.classList.contains("more-left") && !lane.classList.contains("more-right"), "more only to the left");
@@ -487,27 +518,27 @@ test("the view opens a chart on its latest weeks, keeps a place scrolled back to
   // a place of its own, followed as the reader scrolls
   const spot = { end: true, left: 0 };
   W.drawHeatmap(el, days, spot);
-  assert.equal(el.querySelector(".tk-scroll").scrollLeft, room);
-  scrollTo(el.querySelector(".tk-scroll"), 100);
+  assert.equal(el.querySelector(".tk-scroll")!.scrollLeft, room);
+  scrollTo(el.querySelector(".tk-scroll")!, 100);
   assert.deepEqual({ ...spot }, { end: false, left: 100 });
-  lane = el.querySelector(".tk-lane");
+  lane = el.querySelector(".tk-lane")!;
   assert.ok(lane.classList.contains("more-left") && lane.classList.contains("more-right"), "more on both sides");
   // a redraw, as the five-minute refresh does, puts the view back where it stood
   W.drawHeatmap(el, days, spot);
-  assert.equal(el.querySelector(".tk-scroll").scrollLeft, 100);
-  scrollTo(el.querySelector(".tk-scroll"), 0);
-  lane = el.querySelector(".tk-lane");
+  assert.equal(el.querySelector(".tk-scroll")!.scrollLeft, 100);
+  scrollTo(el.querySelector(".tk-scroll")!, 0);
+  lane = el.querySelector(".tk-lane")!;
   assert.ok(!lane.classList.contains("more-left") && lane.classList.contains("more-right"), "at the start, more only to the right");
   // back at the end, a view stays at the end whatever room a redraw leaves it
-  scrollTo(el.querySelector(".tk-scroll"), room);
+  scrollTo(el.querySelector(".tk-scroll")!, room);
   assert.equal(spot.end, true);
   el.viewWidth = 400;
   W.drawHeatmap(el, days, spot);
-  assert.equal(el.querySelector(".tk-scroll").scrollLeft, width - 400);
+  assert.equal(el.querySelector(".tk-scroll")!.scrollLeft, width - 400);
   // a panel as wide as the chart has nothing to scroll and nothing to fade
   el.viewWidth = 1400;
   W.drawLine(el, days, { end: true, left: 0 });
-  view = el.querySelector(".tk-scroll"); lane = el.querySelector(".tk-lane");
+  view = el.querySelector(".tk-scroll")!; lane = el.querySelector(".tk-lane")!;
   assert.equal(view.scrollLeft, 0);
   assert.ok(!lane.classList.contains("more-left") && !lane.classList.contains("more-right"));
   // the line's view is the same, its count names pinned in their own 48px
@@ -516,19 +547,19 @@ test("the view opens a chart on its latest weeks, keeps a place scrolled back to
 });
 
 // a wheel or pointer event as the browser gives one, with what the handler did to it
-function wheelAt(target, deltaY, deltaX = 0, deltaMode = 0) {
-  const e = { type: "wheel", target, deltaY, deltaX, deltaMode, prevented: false };
+function wheelAt(target: El, deltaY: number, deltaX = 0, deltaMode = 0) {
+  const e = { type: "wheel", target, deltaY, deltaX, deltaMode, prevented: false } as TokenHomeWheel<El>;
   e.preventDefault = () => { e.prevented = true; };
   return e;
 }
-const fire = (el, type, e) => { for (const fn of el.listeners[type] || []) fn(e); return e; };
+const fire = <T,>(el: El, type: string, e: T) => { for (const fn of el.listeners[type] || []) fn(e); return e; };
 
 test("the wheel moves a chart sideways anywhere over it, and the mouse can drag it", () => {
   const { W } = widgets();
   const doc = makeDocument();
   const el = new El("div", doc);
   W.drawHeatmap(el, daysEnding("2026-09-27", 371));
-  const view = el.querySelector(".tk-scroll"), lane = el.querySelector(".tk-lane");
+  const view = el.querySelector(".tk-scroll")!, lane = el.querySelector(".tk-lane")!;
   const room = view.scrollWidth - view.clientWidth;
   scrollTo(view, 300);
   // the wheel, or a two-finger swipe up or down: down for later days, taken
@@ -558,7 +589,7 @@ test("the wheel moves a chart sideways anywhere over it, and the mouse can drag 
   // the mouse takes hold and drags: nothing moves until it has gone 4px, then
   // the chart follows it, marked as held, and lets go when the button comes up
   scrollTo(view, 300);
-  const at = (type, x, extra = {}) => fire(el, type, { type, target: view, pointerId: 7, pointerType: "mouse",
+  const at = (type: string, x: number, extra: Record<string, unknown> = {}) => fire(el, type, { type, target: view, pointerId: 7, pointerType: "mouse",
     button: 0, buttons: 1, clientX: x, ...extra });
   at("pointerdown", 500);
   at("pointermove", 498);
@@ -587,9 +618,9 @@ test("each chart keeps its own place when the pill switches, and a refresh keeps
   const data = { days: daysEnding("2026-09-27", 371), found: { claude: true, codex: true } };
   const root = new El("div", doc);
   const p = W.panel(root, { load: async () => data, store });
-  const stage = walk(root).find(n => n.className === "tk-stage");
+  const stage = walk(root).find(n => n.className === "tk-stage")!;
   const [heat, line] = walk(root).filter(n => n.dataset.view);
-  const view = () => activeLayer(stage).querySelector(".tk-scroll");
+  const view = () => activeLayer(stage).querySelector(".tk-scroll")!;
   const room = W.geometry(W.VIEW_H, W.yearWeeks(data.days)).width - 540;
   await p.refresh();
   assert.equal(view().scrollLeft, room, "the line opens on its latest weeks");
@@ -609,7 +640,7 @@ test("each chart keeps its own place when the pill switches, and a refresh keeps
   const q = W.panel(again, { load: async () => data, store });
   await q.refresh();
   assert.equal(q.view(), "heatmap");
-  assert.equal(activeLayer(again).querySelector(".tk-scroll").scrollLeft, room);
+  assert.equal(activeLayer(again).querySelector(".tk-scroll")!.scrollLeft, room);
 });
 
 test("a chart at its latest end stays there when its own scroll lands after a resize has narrowed its lane", () => {
@@ -619,7 +650,7 @@ test("a chart at its latest end stays there when its own scroll lands after a re
   const days = daysEnding("2026-09-27", 371);
   const spot = { end: true, left: 0 };
   W.drawHeatmap(el, days, spot);
-  let view = el.querySelector(".tk-scroll");
+  let view = el.querySelector(".tk-scroll")!;
   assert.equal(view.scrollLeft, view.scrollWidth - view.clientWidth, "drawn at its latest end");
   // the window is dragged narrower before the scroll the drawing set off arrives
   view.clientWidth = 500;
@@ -628,7 +659,7 @@ test("a chart at its latest end stays there when its own scroll lands after a re
   // the drawing the narrower lane brings stands at the latest end, the last month whole
   el.viewWidth = 500;
   W.drawHeatmap(el, days, spot);
-  view = el.querySelector(".tk-scroll");
+  view = el.querySelector(".tk-scroll")!;
   assert.equal(view.scrollLeft, view.scrollWidth - view.clientWidth);
   // and a move the reader makes is still the reader's
   scrollTo(view, 10);
@@ -639,7 +670,7 @@ test("a chart at its latest end stays there when its own scroll lands after a re
 test("the box stands in the home page's wide part, the charts fill it and scroll natively with no bar", () => {
   const { W } = widgets();
   const css = read("home-widgets.css").replace(/\/\*[\s\S]*?\*\//g, "");
-  const rule = sel => {
+  const rule: (sel: string) => string = sel => {
     const m = new RegExp("(?:^|\\})\\s*" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\{([^}]*)\\}").exec(css);
     assert.ok(m, `no rule for ${sel}`);
     return m[1];
@@ -699,22 +730,22 @@ test("the box stands in the home page's wide part, the charts fill it and scroll
   // --home-w wide with the token box --home-chart-h tall and scaled by
   // --home-t, which homeFit sets from the window (35% of the frame until it
   // has); the panel fills the box
-  const parts = /body\.focus\.home :is\(#homeside, #homelist\)\{([^}]*)\}/.exec(HTML)[1];
+  const parts = /body\.focus\.home :is\(#homeside, #homelist\)\{([^}]*)\}/.exec(HTML)![1];
   assert.match(parts, /position:fixed;/);
   assert.match(parts, /top:calc\(var\(--app-inset\) \+ var\(--bar-h\) - 1px - var\(--edge-drawn\)\); bottom:var\(--app-inset\)/);
-  const side = /body\.focus\.home #homeside\{([^}]*)\}/.exec(HTML)[1];
+  const side = /body\.focus\.home #homeside\{([^}]*)\}/.exec(HTML)![1];
   assert.match(side, /left:var\(--app-inset\);/);
   assert.match(side, /right:calc\(var\(--app-inset\) \+ \(100vw - 2 \* var\(--app-inset\)\) \* var\(--home-split, \.33333\)\);/);
   assert.match(side, /align-items:center; justify-content:center/);
-  const pair = /body\.focus\.home #homepair\{([^}]*)\}/.exec(HTML)[1];
+  const pair = /body\.focus\.home #homepair\{([^}]*)\}/.exec(HTML)![1];
   assert.match(pair, /width:var\(--home-w, calc\(\(100vw - 2 \* var\(--app-inset\)\) \* \.35\)\);/);
   assert.match(pair, /transform:translate\(var\(--home-x, 0px\), var\(--home-y, 0px\)\) scale\(var\(--home-t, 1\)\)/);
-  const home = /body\.focus\.home #home\{([^}]*)\}/.exec(HTML)[1];
+  const home = /body\.focus\.home #home\{([^}]*)\}/.exec(HTML)![1];
   assert.match(home, /flex:none; height:var\(--home-chart-h, /);
   assert.doesNotMatch(home, /position|transform|left|top/, "the column places it");
-  assert.match(HTML, /const HOME_LOOK = \{[^}]*chartW: \.35, chartH: \.35[,\s]/, "the box is 35% of his frame both ways");
+  assert.match(HTML, /const HOME_LOOK = \{[^}]*chartW: \.35, chartH: \.35[,\s]/, "the box is 35% of the frame both ways");
   // the frame the quarter is taken from is the one the page draws
-  const frame = /body\.focus #appframe\{([^}]*)\}/.exec(HTML.replace(/\/\*[\s\S]*?\*\//g, ""))[1];
+  const frame = /body\.focus #appframe\{([^}]*)\}/.exec(HTML.replace(/\/\*[\s\S]*?\*\//g, ""))![1];
   assert.match(frame, /top:calc\(var\(--app-inset\) \+ var\(--bar-h\) - 1px - var\(--edge-drawn\)\);/);
   assert.match(frame, /left:var\(--app-inset\); right:var\(--app-inset\); bottom:var\(--app-inset\);/);
   assert.match(HTML, /body\.focus\.home #homeplot\{height:100%; --tk-panel-h:100%\}/);
@@ -785,7 +816,7 @@ test("the line's tip names the day, its total and its 7-day average, and nothing
   const model = W.lineModel(days);
   assert.equal(model.top, 1.5e9, "the axis ends at the next round tick past the busiest day, 1.35B");
   assert.match(W.linePin(model), />1\.5B<\/text>/);
-  const p = model.points.find(x => x.date === "2026-09-21");
+  const p = model.points.find(x => x.date === "2026-09-21")!;
   const tip = W.lineTip(p);
   assert.match(tip, /^<b>Mon, Sep 21, 2026<\/b>/);
   const rows = [...tip.matchAll(/<span class="tk-row"><svg class="tk-key"[^>]*>.*?<\/svg>([^<]+)<em>([^<]+)<\/em><\/span>/g)]
@@ -808,7 +839,7 @@ test("the line's tip names the day, its total and its 7-day average, and nothing
     assert.ok(q.total <= model.top && q.avg <= model.top, `${q.date} stands above the axis`);
   }
   // the busy week's first day follows the gap, so it averages itself alone
-  assert.deepEqual(["2026-09-15", "2026-09-16", "2026-09-21"].map(d => model.points.find(q => q.date === d).span), [1, 2, 7]);
+  assert.deepEqual(["2026-09-15", "2026-09-16", "2026-09-21"].map(d => model.points.find(q => q.date === d)!.span), [1, 2, 7]);
   // where a reading begins, the average says how few days it holds
   const short = W.lineModel(daysEnding("2026-09-27", 3, () => 3e6));
   assert.match(W.lineTip(short.points[0]), /^<b>Fri, Sep 25, 2026<\/b>.*Daily<em>3M<\/em>.*1-day average<em>3M<\/em>/);
@@ -816,13 +847,13 @@ test("the line's tip names the day, its total and its 7-day average, and nothing
   // the legend under the line names both, beside the same strokes, and the
   // words on its left give this year's total and no tool's name
   const doc = makeDocument();
-  const footOf = set => {
+  const footOf: (set: object[]) => string = set => {
     const el = new El("div", doc);
     W.drawLine(el, set);
-    return /<div class="tk-foot">(.*?)<\/div>/.exec(el.innerHTML)[1];
+    return /<div class="tk-foot">(.*?)<\/div>/.exec(el.innerHTML)![1];
   };
-  const text = html => html.replace(/<[^>]+>/g, "");
-  const split = (claude, codex) => days.map(d => ({ ...d, claude: d.total * claude, codex: d.total * codex }));
+  const text: (html: string) => string = html => html.replace(/<[^>]+>/g, "");
+  const split = (claude: number, codex: number) => days.map(d => ({ ...d, claude: d.total * claude, codex: d.total * codex }));
   const total = W.compact(days.slice(W.yearStart(days)).reduce((n, d) => n + d.total, 0));
   for (const mix of [split(1, 0), split(0, 1), split(0.5, 0.5), split(0, 0)]) {
     const foot = footOf(mix);
@@ -850,7 +881,7 @@ test("the line and the heatmap both run from January 1 to today; the foot words 
   assert.equal(W.yearStart([]), 0);
   // both totals are the days they show, this year's
   assert.equal(W.totalLine(56.2e9), "<b>56.2B</b> tokens this year");
-  const footOf = draw => { const el = new El("div", makeDocument()); draw(el, days); return /<span class="tk-sum">(.*?)<\/span>/.exec(el.innerHTML)[1]; };
+  const footOf: (draw: (el: El, days: object[]) => void) => string = draw => { const el = new El("div", makeDocument()); draw(el, days); return /<span class="tk-sum">(.*?)<\/span>/.exec(el.innerHTML)![1]; };
   assert.equal(footOf(W.drawHeatmap), "<b>270K</b> tokens this year");
   assert.equal(footOf(W.drawLine), "<b>270K</b> tokens this year");
   assert.doesNotMatch(WIDGETS, /in the last year/);
@@ -867,13 +898,13 @@ test("the line and the heatmap both run from January 1 to today; the foot words 
 test("the panel's line foot gives this year's total and no tool names", async () => {
   const { W } = widgets();
   const doc = makeDocument();
-  const footText = async mix => {
+  const footText: (mix: { claude: number; codex: number }) => Promise<string> = async mix => {
     const days = daysEnding("2026-09-27", 371).map(d => ({ ...d, claude: d.total && mix.claude, codex: d.total && mix.codex }));
     const root = new El("div", doc);
     const p = W.panel(root, { load: async () => ({ days, found: { claude: true, codex: true } }), store: makeStore({ "home.chart": "line" }) });
     await p.refresh();
-    const stage = walk(root).find(n => n.className === "tk-stage");
-    const sum = /<span class="tk-sum">(.*?)<\/span>(?=<span class="tk-legend">)/.exec(activeLayer(stage).innerHTML)[1];
+    const stage = walk(root).find(n => n.className === "tk-stage")!;
+    const sum = /<span class="tk-sum">(.*?)<\/span>(?=<span class="tk-legend">)/.exec(activeLayer(stage).innerHTML)![1];
     return sum.replace(/<[^>]+>/g, "");
   };
   for (const mix of [{ claude: 5, codex: 0 }, { claude: 0, codex: 5 }, { claude: 5, codex: 5 }, { claude: 0, codex: 0 }])
@@ -886,7 +917,7 @@ test("the panel's heading reads Token consumption per day, with no line under it
   const root = new El("div", doc);
   W.panel(root, { load: async () => ({ days: daysEnding("2026-09-27", 371), found: { claude: true, codex: false } }), store: null });
   const nodes = walk(root);
-  const title = nodes.find(n => n.className === "tk-title");
+  const title = nodes.find(n => n.className === "tk-title")!;
   assert.deepEqual(title.children.map(n => [n.className, n.textContent]), [["tk-name", "Token consumption per day"]]);
   assert.equal(title.textContent, "Token consumption per day");
   assert.ok(!nodes.some(n => n.className === "tk-what"), "no subtitle");
@@ -911,7 +942,7 @@ test("one pill switches the panel between the two charts and the choice is remem
   assert.deepEqual(opts.map(b => [b.tagName, b.type, b.dataset.view, b.textContent]),
                    [["BUTTON", "button", "heatmap", "Heatmap"], ["BUTTON", "button", "line", "Line"]]);
   assert.equal(pills[0].dataset.on, "line", "opens on the line when no chart was chosen");
-  const stage = walk(box).find(n => n.className === "tk-stage");
+  const stage = walk(box).find(n => n.className === "tk-stage")!;
   const asking = p.refresh();
   assert.match(stage.textContent, /Counting tokens/);
   await asking;
@@ -1001,12 +1032,12 @@ test("the board's markup, sheet and routes carry the home page", () => {
 });
 
 // the page's own home block, run against the small DOM
-function homeBlock({ serve = true, stored = {} } = {}) {
+function homeBlock({ serve = true, stored = {} }: { serve?: boolean; stored?: Record<string, string> } = {}) {
   const start = HTML.indexOf("// ---- the home page ----");
   const end = HTML.indexOf("// ---- the project's pages ----");
   assert.ok(start > 0 && end > start, "the home block was not found");
   const doc = makeDocument();
-  const byId = {};
+  const byId: Record<string, El> = {};
   for (const id of ["homeico", "homeplot", "stage"]) byId[id] = new El(id === "homeico" ? "button" : "div", doc);
   doc.getElementById = id => byId[id] || null;
   const inside = new El("textarea", doc);
@@ -1015,9 +1046,9 @@ function homeBlock({ serve = true, stored = {} } = {}) {
   // the chart picked is one of the board's settings (board-settings.js);
   // whether home is open stays in the window's own storage
   const settings = makeStore({});
-  const fetched = [], tabs = [], timers = new Map();
+  const fetched: string[] = [], tabs: unknown[] = [], timers = new Map<number, { fn: () => void; ms: number }>();
   let nextTimer = 0;
-  const ctx = {
+  const ctx: TokenHomeBlockContext = {
     console, document: doc, localStorage: store, settingsStore: settings, FOCUS: true, editMode: false, lastState: { rev: 1 },
     setEditMode: on => { ctx.editMode = on; },
     renderTabs: st => tabs.push(st),
@@ -1038,14 +1069,14 @@ function homeBlock({ serve = true, stored = {} } = {}) {
       doc.head.appendChild(n);
       if (n.tagName !== "SCRIPT") continue;
       queueMicrotask(() => {
-        if (serve) { vm.runInContext(WIDGETS, ctx); n.onload(); } else n.onerror();
+        if (serve) { vm.runInContext(WIDGETS, ctx); n.onload!(); } else n.onerror!();
       });
     }
   };
   vm.createContext(ctx);
   if (serve) vm.runInContext(WIDGETS, ctx);
   vm.runInContext(HTML.slice(start, end), ctx);
-  const is = name => vm.runInContext(name, ctx);
+  const is: (name: string) => any = name => vm.runInContext(name, ctx);
   return { ctx, doc, byId, inside, store, fetched, tabs, timers, is };
 }
 
@@ -1067,7 +1098,7 @@ test("the house opens its prepared widgets and a project tab leaves it", async (
   assert.deepEqual(h.fetched, ["/tokens/daily?days=371"]);
   const panel = h.byId.homeplot.children[0];
   assert.equal(panel.className, "tk-panel");
-  const stage = walk(panel).find(n => n.className === "tk-stage");
+  const stage = walk(panel).find(n => n.className === "tk-stage")!;
   assert.match(activeLayer(stage).innerHTML, /class="tk-line"/);
   assert.equal([...h.timers.values()].filter(t => t.ms === 5 * 60 * 1000).length, 1, "asks again every five minutes");
 
@@ -1117,7 +1148,7 @@ test("a download button stands beside the pill, in one box with it, drawn from L
   const days = daysEnding("2026-09-27", 371);
   const p = W.panel(root, { load: async () => ({ days }), store: null });
   const nodes = walk(root);
-  const head = nodes.find(n => n.className === "tk-head");
+  const head = nodes.find(n => n.className === "tk-head")!;
   assert.deepEqual(head.children.map(n => n.className), ["tk-title", "tk-tools"], "the heading and one box for the tools");
   const tools = head.children[1];
   assert.deepEqual(tools.children.map(n => n.className), ["tk-pill", "tk-save"], "the button right after the pill");
@@ -1149,9 +1180,9 @@ test("the foot is one line that never wraps, and the phone leaves the tools the 
 
 // a canvas context that writes down what is painted on it
 function recording() {
-  const calls = [];
-  const ctx = new Proxy({}, {
-    get: (t, k) => {
+  const calls: any[][] = [];
+  const ctx = new Proxy<Record<string | symbol, any>>({}, {
+    get: (t, k): TokenHomeCanvasPart => {
       if (k === "measureText") return s => ({ width: String(s).length * 7, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
                                               actualBoundingBoxLeft: 0, actualBoundingBoxRight: String(s).length * 7 });
       if (k === "createLinearGradient") return () => ({ addColorStop() {} });
@@ -1164,13 +1195,13 @@ function recording() {
   const texts = () => calls.filter(c => c[0] === "fillText").map(c => c[1]);
   return { ctx, calls, texts };
 }
-const paintOf = (W, kind, pick, days, installed = null, calm) => {
+const paintOf = (W: TokenHomeWidgets<El>, kind: string, pick: number, days: object[], installed: string | null = null, calm?: number) => {
   const r = recording();
   W.paintLook(r.ctx, kind, pick, days, installed, W.LOOK, null, calm);
   return r;
 };
 // a look's place among the dice's, by its name: pickOf(W, "line", "poster band")
-const pickOf = (W, kind, named) => {
+const pickOf = (W: TokenHomeWidgets<El>, kind: string, named: string) => {
   const at = W.DICE[kind].findIndex(p => p.join(" ") === named);
   assert.ok(at >= 0, `${kind} has ${named}`);
   return at;
@@ -1241,7 +1272,7 @@ test("Poster puts the year's total over the title, so it never reads as a day's,
   for (const [kind, named] of [["line", "poster band"], ["line", "poster dots"], ["heatmap", "poster"]]) {
     const pick = pickOf(W, kind, named);
     const r = paintOf(W, kind, pick, days);
-    const at = words => r.calls.find(c => c[0] === "fillText" && c[1] === words);
+    const at: (words: string) => any[] = words => r.calls.find(c => c[0] === "fillText" && c[1] === words)!;
     assert.ok(at(total)[3] < at("Token consumption per day")[3], `${kind}: the total stands over the title`);
     assert.ok(at(" tokens this year")[3] === at(total)[3], "with tokens this year beside it");
   }
@@ -1258,7 +1289,7 @@ test("Poster puts the year's total over the title, so it never reads as a day's,
 test("the picture's line marks the install day, and leaves the mark out when that day is not among the days shown or not a week old", () => {
   const { W } = widgets();
   const days = daysEnding("2026-09-27", 371);
-  const inside = days.at(-100).date;
+  const inside = days.at(-100)!.date;
   const S = W.seriesOf(days, W.pictureStart(days), inside);
   assert.equal(S.shown[S.install].date, inside, "on that day's own place");
   for (const named of ["editorial daily", "editorial band", "lab daily", "lab dots"]) {
@@ -1267,7 +1298,7 @@ test("the picture's line marks the install day, and leaves the mark out when tha
   }
   for (const named of ["poster band", "poster dots"])
     assert.ok(paintOf(W, "line", pickOf(W, "line", named), days, inside).texts().includes("Facilitator installed"), `${named}: Poster's tag`);
-  const marks = installed => paintOf(W, "line", 0, days, installed).calls.some(c => c[1] === "Facilitator installed");
+  const marks: (installed: string | null) => boolean = installed => paintOf(W, "line", 0, days, installed).calls.some(c => c[1] === "Facilitator installed");
   assert.equal(marks(days[3].date), false, "before the days shown (the days fetched ahead of them are not shown)");
   assert.equal(marks("2027-01-01"), false, "after the last day");
   assert.equal(marks(null), false, "a board that has not said");
@@ -1277,7 +1308,7 @@ test("the picture's line marks the install day, and leaves the mark out when tha
   // label and no room kept for them, the picture painted as with no install
   // day at all; 7 days after, the mark is there
   assert.equal(W.MARK_AFTER, 7);
-  const ago = n => days.at(-1 - n).date;
+  const ago: (n: number) => string = n => days.at(-1 - n)!.date;
   assert.equal(marks(ago(0)), false, "started today");
   assert.equal(marks(ago(3)), false, "three days ago");
   W.DICE.line.forEach((look, pick) => {
@@ -1305,10 +1336,10 @@ test("the install mark stands on whichever day the route names, run.config.json'
   // the picture's range, numbers and total are the same whichever day it marks
   assert.equal(at.unset.first.slice(0, 7), "2026-04");
   for (const S of [at.unset, at.set]) assert.equal(S.total, days.slice(W.yearStart(days)).reduce((n, d) => n + d.total, 0));
-  const plain = S => JSON.stringify({ ...S, install: null });
+  const plain: (S: object) => string = S => JSON.stringify({ ...S, install: null });
   assert.equal(plain(at.set), plain(at.unset));
   const MONTH = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/;
-  const tags = r => r.calls.filter(c => c[0] === "fillText" && c[1] === "Facilitator installed");
+  const tags: (r: { calls: any[][] }) => any[][] = r => r.calls.filter(c => c[0] === "fillText" && c[1] === "Facilitator installed");
   W.DICE.line.forEach((look, pick) => {
     const named = look.join(" "), before = paintOf(W, "line", pick, days, unset), after = paintOf(W, "line", pick, days, set);
     assert.equal(tags(after).length, 1, `${named}: marked once`);
@@ -1331,7 +1362,7 @@ test("the install mark stands on whichever day the route names, run.config.json'
       const root = new El("div", makeDocument());
       const p = W.panel(root, { load: async () => ({ days, installed }), store: makeStore({ "home.chart": view }), cacheStore: makeStore() });
       await p.refresh();
-      drawn.push(JSON.stringify(activeLayer(root).tkModel.model));
+      drawn.push(JSON.stringify(activeLayer(root).tkModel!.model));
     }
     assert.equal(new Set(drawn).size, 1, `${view} on the screen`);
   }
@@ -1341,13 +1372,13 @@ test("a board first started not long ago keeps its install label inside the pict
   const { W } = widgets();
   // use growing all year, so the high point is the last days, just after the install day
   const days = daysEnding("2026-09-27", 371, k => Math.round(1e6 * 10 ** (k / 120)));
-  const ago = n => days.at(-1 - n).date;
+  const ago: (n: number) => string = n => days.at(-1 - n)!.date;
   // the boxes of the words painted, at the recording canvas's 7px a letter
-  const boxes = r => r.calls.filter(c => c[0] === "fillText").map(([, s, x, y, align]) => {
+  const boxes: (r: { calls: any[][] }) => TokenHomeWordBox[] = r => r.calls.filter(c => c[0] === "fillText").map(([, s, x, y, align]) => {
     const w = String(s).length * 7, left = align === "right" ? x - w : align === "center" ? x - w / 2 : x;
     return { s, x0: left, x1: left + w, y0: y - 12, y1: y + 3 };
   });
-  const meet = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  const meet = (a: TokenHomeWordBox, b: TokenHomeWordBox) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
   for (const n of [7, 10, 14]) W.DICE.line.forEach((look, pick) => {
     const named = `${look.join(" ")}, installed ${n} days ago`;
     const words = boxes(paintOf(W, "line", pick, days, ago(n)));
@@ -1368,22 +1399,22 @@ test("a board first started not long ago keeps its install label inside the pict
     }
   });
   // an install day well back in the year keeps Lab's label right of its line, as the mock has it
-  const lab = paintOf(W, "line", pickOf(W, "line", "lab daily"), days, ago(100)).calls.find(c => c[0] === "fillText" && c[1] === "Facilitator installed");
+  const lab = paintOf(W, "line", pickOf(W, "line", "lab daily"), days, ago(100)).calls.find(c => c[0] === "fillText" && c[1] === "Facilitator installed")!;
   assert.equal(lab.at(-1), "left");
 });
 
 // a reading whose days have use where `on` says, `level` tokens each
-const usedOn = (last, n, on, level = 5e6) => daysEnding(last, n).map(d => ({ ...d, total: on(d.date) ? level : 0 }));
-const pictureDays = (W, days, installed = null) => W.seriesOf(days, W.pictureStart(days), installed);
+const usedOn = (last: string, n: number, on: (date: string) => unknown, level = 5e6) => daysEnding(last, n).map(d => ({ ...d, total: on(d.date) ? level : 0 }));
+const pictureDays = (W: TokenHomeWidgets<El>, days: object[], installed: string | null = null) => W.seriesOf(days, W.pictureStart(days), installed);
 
 test("the line's picture starts where use began, on each year the rule was chosen on and on the real days", () => {
   const { W } = widgets();
   // each year as runs of days without and with use, and the start the research found for it
-  const { years } = JSON.parse(read("tests/fixtures/chart-start-years.json"));
+  const { years }: { years: TokenHomeStartYear[] } = JSON.parse(read("tests/fixtures/chart-start-years.json"));
   assert.equal(years.length, 24);
   assert.equal(W.MIN_SILENCE, 30);
   assert.equal(W.MIN_SHOWN, 28);
-  const reading = y => {
+  const reading: (y: TokenHomeStartYear) => ReturnType<typeof daysEnding> = y => {
     const used = y.runs.flatMap((n, k) => Array(n).fill(k % 2 === 1));
     assert.equal(used.length, y.days, y.name);
     const last = new Date(Date.parse(y.first + "T00:00:00Z") + (y.days - 1) * 864e5).toISOString().slice(0, 10);
@@ -1397,8 +1428,8 @@ test("the line's picture starts where use began, on each year the rule was chose
   }
   // the real days as the panel reads them: the picture starts on April 1, the
   // screen keeps January 1, and the total is still the year's
-  const real = reading(years.find(y => y.name.startsWith("real daily totals")));
-  assert.equal(real.at(-1).date, "2026-10-19");
+  const real = reading(years.find(y => y.name.startsWith("real daily totals"))!);
+  assert.equal(real.at(-1)!.date, "2026-10-19");
   assert.equal(real[W.pictureStart(real)].date, "2026-04-01");
   const S = pictureDays(W, real, "2026-08-03");
   assert.equal(S.first, "2026-04-01");
@@ -1451,10 +1482,10 @@ test("the line's picture skips an early trial but not a holiday, and always show
 // a canvas context that writes down each path it strokes or fills, with its
 // colour, as the points it was built through
 function pathed() {
-  const strokes = [], fills = [];
-  let path = [];
-  const ctx = new Proxy({}, {
-    get: (t, k) => {
+  const strokes: { colour: any; points: number[][] }[] = [], fills: { colour: any; points: number[][] }[] = [];
+  let path: number[][] = [];
+  const ctx = new Proxy<Record<string | symbol, any>>({}, {
+    get: (t, k): TokenHomeCanvasPart => {
       if (k === "measureText") return s => ({ width: String(s).length * 7, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
                                               actualBoundingBoxLeft: 0, actualBoundingBoxRight: String(s).length * 7 });
       if (k === "createLinearGradient") return () => ({ addColorStop() {} });
@@ -1486,12 +1517,12 @@ test("every line picture with a 7-day line draws the screen's own average, day f
   const live = W.lineModel(days).points.filter(p => p.date >= start);
   const drawn = live.filter(p => !p.gap);
   assert.equal(live.length - drawn.length, 9, "the nine days off are the one gap");
-  assert.deepEqual([drawn[0].avg, drawn[0].span], [days.find(d => d.date === start).total, 1], "its first day averages that day alone");
+  assert.deepEqual([drawn[0].avg, drawn[0].span], [days.find(d => d.date === start)!.total, 1], "its first day averages that day alone");
   // the band, its median and its 1 sigma range of the two weeks around each day
   const S = W.spreadOf(W.seriesOf(days, W.pictureStart(days)));
   const band = S.band.filter((_, i) => !S.gap[i]);
   assert.ok(band.some((b, i) => Math.abs(b.mid - drawn[i].avg) > 1e6), "the median is not the 7-day average on these days");
-  const floors = { editorial: 484, lab: 474, poster: 528 };
+  const floors: Record<string, number> = { editorial: 484, lab: 474, poster: 528 };
   const lined = W.DICE.line.filter(([, shows]) => shows !== "dots");
   assert.deepEqual(Array.from(lined, p => p.join(" ")), ["poster band", "editorial daily", "editorial band", "lab daily"]);
   W.DICE.line.forEach(([look, shows], pick) => {
@@ -1504,11 +1535,11 @@ test("every line picture with a 7-day line draws the screen's own average, day f
     assert.equal(points.length, drawn.length, `${named}: one point for each day the screen draws`);
     // every point stands at its day across and at the screen's average up, on
     // one scale with zero on the look's floor
-    const dayOf = p => live.indexOf(p), end = drawn.length - 1;
+    const dayOf: (p: LinePoint) => number = p => live.indexOf(p), end = drawn.length - 1;
     const xk = (points[end][0] - points[0][0]) / (dayOf(drawn[end]) - dayOf(drawn[0]));
     const high = drawn.reduce((m, p, i) => (p.avg > drawn[m].avg ? i : m), 0);
     const yk = (floors[look] - points[high][1]) / drawn[high].avg;
-    const up = y => (floors[look] - y) / yk;
+    const up: (y: number) => number = y => (floors[look] - y) / yk;
     drawn.forEach((p, i) => {
       assert.ok(Math.abs(points[i][0] - (points[0][0] + xk * (dayOf(p) - dayOf(drawn[0])))) < 1e-6, `${named}: ${p.date} across`);
       assert.ok(Math.abs(up(points[i][1]) - p.avg) < 1e-3, `${named}: ${p.date} is the screen's ${p.avg}`);
@@ -1532,7 +1563,7 @@ test("every line picture with a 7-day line draws the screen's own average, day f
   // Poster's note: the highest 7-day average and its day
   const said = paintOf(W, "line", 0, days, "2026-04-14").texts();
   const top = drawn.reduce((m, p) => (p.avg > m.avg ? p : m));
-  const short = d => `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+d.slice(5, 7) - 1]} ${+d.slice(8)}`;
+  const short: (d: string) => string = d => `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+d.slice(5, 7) - 1]} ${+d.slice(8)}`;
   assert.ok(said.includes("Highest 7-day average"));
   assert.ok(said.includes(`${W.compact(top.avg)} on ${short(top.date)}`), "the note names the highest 7-day average and its day");
 });
@@ -1540,10 +1571,10 @@ test("every line picture with a 7-day line draws the screen's own average, day f
 // a canvas context that writes down each fill and stroke with the colour it
 // is made in, keeping the colours across save and restore as a canvas does
 function inked() {
-  const marks = [], kept = [];
+  const marks: { op: string; colour: any; args: any[] }[] = [], kept: object[] = [];
   const state = { fillStyle: "#000000", strokeStyle: "#000000" };
-  const ctx = new Proxy(state, {
-    get: (t, k) => {
+  const ctx = new Proxy<Record<string | symbol, any>>(state, {
+    get: (t, k: string): TokenHomeCanvasPart => {
       if (k === "measureText") return s => ({ width: String(s).length * 7, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
                                               actualBoundingBoxLeft: 0, actualBoundingBoxRight: String(s).length * 7 });
       if (k === "createLinearGradient") return () => ({ addColorStop() {} });
@@ -1564,8 +1595,8 @@ test("every picture stands on pure white, and everything in it painted with the 
   const { W } = widgets();
   assert.equal(W.LOOK.paper, "#FFFFFF");
   // the board's page paper is a warm off-white; the pictures do not take it
-  const page = { "--paper": "#F5F4F1", "--ink": "#211D17", "--sub": "#75695A" };
-  const node = { ownerDocument: { defaultView: { getComputedStyle: () => ({ getPropertyValue: n => page[n] || "" }) } } };
+  const page: Record<string, string> = { "--paper": "#F5F4F1", "--ink": "#211D17", "--sub": "#75695A" };
+  const node: TokenHomeLookNode = { ownerDocument: { defaultView: { getComputedStyle: () => ({ getPropertyValue: n => page[n] || "" }) } } };
   const face = W.lookOf(node);
   assert.equal(face.paper, "#FFFFFF");
   assert.deepEqual([face.ink, face.sub], ["#211D17", "#75695A"], "the inks are still the page's");
@@ -1577,7 +1608,7 @@ test("every picture stands on pure white, and everything in it painted with the 
   // and a high point at the end, so every look draws its rings, haloes, tags,
   // notes and dots
   const days = daysEnding("2026-09-27", 371, k => (k < 150 ? 0 : k < 163 ? 2e5 : Math.round(1e6 * 10 ** ((k - 163) / 80))));
-  const installed = days.at(-60).date;
+  const installed = days.at(-60)!.date;
   for (const kind of ["line", "heatmap"]) W.DICE[kind].forEach((look, pick) => {
     const named = `${kind} ${look.join(" ")}`;
     const r = inked();
@@ -1635,7 +1666,7 @@ test("a picture's file is facilitator_, the day as eight figures and the first n
   assert.equal(count.next(day), 1, "reading counts nothing");
   assert.deepEqual([count.take(day), count.take(day), count.take(day)], [1, 2, 3], "three files in a row on one day");
   assert.equal(count.next(day), 4);
-  assert.deepEqual(JSON.parse(store.getItem(W.PICTURES_KEY)), { day: "20261020", count: 3 });
+  assert.deepEqual(JSON.parse(store.getItem(W.PICTURES_KEY)!), { day: "20261020", count: 3 });
   assert.equal(W.pictureCount(store).next(day), 4, "a page opened again goes on counting");
   assert.equal(count.next(day + 864e5), 1, "a new day starts again at the first");
   assert.equal(count.take(day + 864e5), 1);
@@ -1649,13 +1680,13 @@ test("a picture's file is facilitator_, the day as eight figures and the first n
 
 // a panel with a reading, a page that records what it downloads and shares,
 // timers fired by hand, and a profile that names Robin
-async function savingPanel({ share = false, canShare = true, closed = false, name = "Robin Example", view = "line", installedAgo = 99 } = {}) {
-  class FakeFile { constructor(parts, n, opts) { this.name = n; this.type = opts.type; } }
+async function savingPanel({ share = false, canShare = true, closed = false, name = "Robin Example", view = "line", installedAgo = 99 }: { share?: boolean; canShare?: boolean; closed?: boolean; name?: string | Error | null; view?: string; installedAgo?: number } = {}) {
+  class FakeFile { constructor(parts: unknown[], n: string, opts: { type: string }) { (this as any).name = n; (this as any).type = opts.type; } }
   const days = daysEnding("2026-09-27", 371);
   const { W } = widgets({ File: FakeFile, setTimeout: () => 0, URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} } });
   const doc = makeDocument();
   doc.removeEventListener = () => {};
-  const seen = { shared: [], clicked: [], canvases: [], states: [], asked: 0, painted: [] };
+  const seen: TokenHomeSaving = { shared: [], clicked: [], canvases: [], states: [], asked: 0, painted: [] };
   doc.defaultView = {
     navigator: canShare ? { canShare: d => d.files.length === 1, share: async d => {
       if (closed) throw Object.assign(new Error("closed"), { name: "AbortError" });
@@ -1675,16 +1706,16 @@ async function savingPanel({ share = false, canShare = true, closed = false, nam
     if (tag === "a") node.remove = () => {};
     return node;
   };
-  const queue = [];
+  const queue: [() => void, number][] = [];
   const flush = async () => { for (let i = 0; i < 10; i++) await settle(); const next = queue.splice(0); next.forEach(([fn]) => fn()); for (let i = 0; i < 10; i++) await settle(); return next.map(([, ms]) => ms); };
   const cacheStore = makeStore();
   const root = new El("div", doc);
-  const p = W.panel(root, { load: async () => ({ days, installed: days.at(-1 - installedAgo).date }), store: makeStore({ "home.chart": view }),
+  const p = W.panel(root, { load: async () => ({ days, installed: days.at(-1 - installedAgo)!.date }), store: makeStore({ "home.chart": view }),
     cacheStore, share, now: () => new Date(2026, 9, 16, 12).getTime(),
     profile: async () => { seen.asked++; if (name instanceof Error) throw name; return name; },
     later: (fn, ms) => { queue.push([fn, ms]); return queue.length; }, cancel: () => {} });
   await p.refresh();
-  const save = walk(root).find(n => n.className === "tk-save");
+  const save = walk(root).find(n => n.className === "tk-save")!;
   seen.start = save.dataset.state;
   const first = p.download(), second = p.download();
   seen.states.push(save.dataset.state);
@@ -1783,11 +1814,11 @@ test("a phone that can share keeps the picture for the share sheet, and saves an
 });
 
 test("the download marks the install day only once 7 days have passed since it, in the picture and in every look the dice turns up", async () => {
-  const marked = r => r.calls.some(c => (c[0] === "fillText" || c[0] === "strokeText") && c[1] === "Facilitator installed");
+  const marked: (r: { calls: any[][] }) => boolean = r => r.calls.some(c => (c[0] === "fillText" || c[0] === "strokeText") && c[1] === "Facilitator installed");
   const six = await savingPanel({ installedAgo: 6 }), seven = await savingPanel({ installedAgo: 7 });
   assert.equal(marked(six.seen.painted[0]), false, "6 days after install: the downloaded picture has no mark");
   assert.equal(marked(seven.seen.painted[0]), true, "7 days after install: it is marked");
-  for (const [run, want] of [[six, false], [seven, true]]) {
+  for (const [run, want] of [[six, false], [seven, true]] satisfies [Awaited<ReturnType<typeof savingPanel>>, boolean][]) {
     for (let i = 0; i < 5; i++) { run.shot.dice.click(); await run.flush(); }
     assert.equal(run.seen.painted.length, 6, "the download and the five other line looks");
     run.seen.painted.forEach((r, i) => assert.equal(marked(r), want, `picture ${i}`));
@@ -1797,21 +1828,21 @@ test("the download marks the install day only once 7 days have passed since it, 
 // ---- the picture's overlay -----------------------------------------------------------
 // a page for the overlay alone: the small DOM, its focus listeners and a
 // navigator the test describes
-function shotPage(nav = {}) {
+function shotPage(nav: TokenHomeNavigator = {}) {
   const doc = makeDocument();
   doc.removeEventListener = (type, fn) => { doc.listeners[type] = (doc.listeners[type] || []).filter(f => f !== fn); };
   doc.defaultView = { navigator: nav };
   return doc;
 }
 // one event to a node's own listeners, as the browser would hand it over
-function send(node, type, fields = {}) {
+function send(node: El, type: string, fields: Record<string, unknown> = {}) {
   const e = { target: node, isComposing: false, stopped: false, prevented: false,
     stopPropagation() { e.stopped = true; }, preventDefault() { e.prevented = true; }, ...fields };
   for (const fn of node.listeners[type] || []) fn(e);
   return e;
 }
-function openShot(extra = {}, doc = shotPage()) {
-  const timers = [], revoked = [], made = [], kept = [], shared = [];
+function openShot(extra: Record<string, unknown> = {}, doc = shotPage()) {
+  const timers: [() => void, number][] = [], revoked: string[] = [], made: string[] = [], kept: string[] = [], shared: [string, string | null | undefined][] = [];
   const { W } = widgets({ URL: { createObjectURL: b => "blob:" + b.id, revokeObjectURL: url => revoked.push(url) } });
   let luck = 0;
   const shot = W.overlay(doc, { blob: { size: 1, id: "first" }, name: "facilitator_20261020_Robin.png", kind: "line", saved: true,
@@ -1989,13 +2020,13 @@ test("the dice tumbles and swaps in each of the chart's other looks in turn, and
 // straight line; the frame is as tall as the picture in its flow, the line's
 // 466 and the heatmap's a third of 932, unless a run holds it. still asks for
 // reduced motion, and decode, when given, is each new picture's decode()
-function motionPage({ still = false, decode } = {}) {
-  const doc = shotPage(), runs = [];
+function motionPage({ still = false, decode }: { still?: boolean; decode?: (img: El) => unknown } = {}) {
+  const doc = shotPage(), runs: TokenHomeRun<El>[] = [];
   const make = doc.createElement;
   doc.createElement = tag => {
     const node = make(tag);
     node.animate = (frames, opts) => {
-      const run = { node, frames, opts, currentTime: 0, playState: "running", onfinish: null,
+      const run: TokenHomeRun<El> = { node, frames, opts, currentTime: 0, playState: "running", onfinish: null,
         cancel() { run.playState = "idle"; },
         finish() { run.currentTime = opts.duration; run.playState = "finished"; if (run.onfinish) run.onfinish(); } };
       runs.push(run);
@@ -2004,7 +2035,7 @@ function motionPage({ still = false, decode } = {}) {
     if (tag === "img" && decode) node.decode = () => decode(node);
     return node;
   };
-  const value = (node, prop) => {
+  const value = (node: El, prop: string): number => {
     const run = runs.filter(r => r.node === node && r.playState !== "idle" && prop in r.frames[0]).at(-1);
     if (run && (run.playState === "running" || run.opts.fill === "forwards")) {
       const k = run.playState === "finished" ? 1 : Math.min(1, run.currentTime / run.opts.duration);
@@ -2016,14 +2047,14 @@ function motionPage({ still = false, decode } = {}) {
     const flow = node.children.find(n => n.tagName === "IMG" && !n.classList.contains("going"));
     return flow ? value(flow, "height") : 0;
   };
-  doc.defaultView.getComputedStyle = node => ({ height: value(node, "height") + "px", opacity: String(value(node, "opacity")) });
-  doc.defaultView.matchMedia = q => ({ matches: still && q === "(prefers-reduced-motion: reduce)" });
-  const on = node => runs.filter(r => r.node === node && r.playState !== "idle");
-  const at = ms => { for (const r of runs) if (r.playState === "running") r.currentTime = Math.min(ms, r.opts.duration); };
+  doc.defaultView!.getComputedStyle = node => ({ height: value(node, "height") + "px", opacity: String(value(node, "opacity")) });
+  doc.defaultView!.matchMedia = q => ({ matches: still && q === "(prefers-reduced-motion: reduce)" });
+  const on: (node: El) => TokenHomeRun<El>[] = node => runs.filter(r => r.node === node && r.playState !== "idle");
+  const at: (ms: number) => void = ms => { for (const r of runs) if (r.playState === "running") r.currentTime = Math.min(ms, r.opts.duration); };
   const finish = () => { for (const r of runs.slice()) if (r.playState === "running") r.finish(); };
   return { doc, runs, on, at, finish, value };
 }
-const plain = v => JSON.parse(JSON.stringify(v));
+const plain: (v: unknown) => any = v => JSON.parse(JSON.stringify(v));
 const HEAT_H = 932 / 3;
 
 test("the pill glides the box to the other chart's height on a card picture's time and curve, the old picture fading off the new", async () => {
@@ -2061,9 +2092,9 @@ test("the pill glides the box to the other chart's height on a card picture's ti
   // and back up, the heatmap fading off the line
   shot.kinds.line.click();
   await settle();
-  const up = m.on(shot.frame).at(-1);
+  const up = m.on(shot.frame).at(-1)!;
   assert.deepEqual(plain(up.frames), [{ height: HEAT_H + "px" }, { height: "466px" }]);
-  assert.deepEqual(plain(m.on(heat).at(-1).frames), [{ opacity: 1 }, { opacity: 0 }]);
+  assert.deepEqual(plain(m.on(heat).at(-1)!.frames), [{ opacity: 1 }, { opacity: 0 }]);
   assert.equal(shot.image().src, "blob:first", "the line's picture, already made");
 });
 
@@ -2083,10 +2114,10 @@ test("pressed again mid-glide the switch turns round from where it is, in the ti
   assert.ok(heat.classList.contains("going") && !line.classList.contains("going"));
   assert.equal(line.getAttribute("aria-hidden"), null);
   assert.deepEqual([grow.playState, fade.playState], ["idle", "idle"], "the glide and the fade are let go");
-  const back = m.on(shot.frame).at(-1);
+  const back = m.on(shot.frame).at(-1)!;
   assert.deepEqual(plain(back.frames), [{ height: now + "px" }, { height: "466px" }], "from where the frame had got to");
   assert.equal(back.opts.duration, 120, "in the 120ms it had spent");
-  const going = m.on(heat).at(-1);
+  const going = m.on(heat).at(-1)!;
   assert.equal(going.frames[0].opacity.toFixed(6), (0.4).toFixed(6), "the heatmap over the line shows what the line did not: 1 less 0.6");
   assert.equal(going.opts.duration, 120);
   // a turn soon after the press takes no less than .4 of the whole
@@ -2095,7 +2126,7 @@ test("pressed again mid-glide the switch turns round from where it is, in the ti
   m.at(10);
   shot.kinds.line.click();
   await settle();
-  assert.equal(m.on(shot.frame).at(-1).opts.duration, 120);
+  assert.equal(m.on(shot.frame).at(-1)!.opts.duration, 120);
   m.finish();
   assert.deepEqual(shot.frame.children.map(n => n.src || n.className), ["blob:first", "tk-shot-cover"]);
   assert.deepEqual(o.made, ["heatmap-0"], "nothing is made twice");
@@ -2151,7 +2182,7 @@ test("the dice covers the picture with the paper and a spinner until the next lo
   assert.notEqual(next, first);
   assert.equal(next.src, `blob:line-${shot.at().pick}`);
   assert.equal(shot.cover.classList.contains("on"), false);
-  const away = m.on(shot.cover).at(-1), fade = m.on(first).at(-1);
+  const away = m.on(shot.cover).at(-1)!, fade = m.on(first).at(-1)!;
   assert.deepEqual(plain(away.frames), [{ opacity: 1 }, { opacity: 0 }], "the cover goes from where it is");
   assert.deepEqual(plain(fade.frames), [{ opacity: 1 }, { opacity: 0 }], "the look on show fades off the next");
   for (const r of [away, fade]) assert.deepEqual([r.opts.duration, r.opts.easing], [300, "cubic-bezier(0.25, 1, 0.5, 1)"]);
@@ -2181,14 +2212,14 @@ test("with reduced motion the box takes its new size at once and the pictures an
   assert.match(read("index.html"), /BIG_FADE_MS = 160;/);
   m.finish();
   shot.dice.click();
-  assert.deepEqual(plain(m.on(shot.cover).at(-1).opts), { duration: 180, easing: "cubic-bezier(.42,.06,.38,1)" });
+  assert.deepEqual(plain(m.on(shot.cover).at(-1)!.opts), { duration: 180, easing: "cubic-bezier(.42,.06,.38,1)" });
   await settle(); m.finish(); o.run(); await settle();
-  assert.deepEqual(plain(m.on(shot.cover).at(-1).opts), { duration: 160, easing: "ease" });
+  assert.deepEqual(plain(m.on(shot.cover).at(-1)!.opts), { duration: 160, easing: "ease" });
   assert.deepEqual(m.on(shot.frame), []);
 });
 
 test("a picture is decoded before it goes in, so it never comes in blank", async () => {
-  const held = [];
+  const held: { node: El; done: (value?: unknown) => void }[] = [];
   const m = motionPage({ decode: node => new Promise(done => held.push({ node, done })) }), o = openShot({}, m.doc), { shot } = o;
   shot.kinds.heatmap.click();
   await settle();
@@ -2204,7 +2235,7 @@ test("a picture is decoded before it goes in, so it never comes in blank", async
 
 test("the frame holds each picture at its own shape over its middle, and the cover is the paper with a turning spinner", () => {
   const css = read("home-widgets.css").replace(/\/\*[\s\S]*?\*\//g, "");
-  const rule = sel => (css.match(new RegExp("(?:^|\\})\\s*" + sel.replace(/[.[\]"=():,*]/g, "\\$&") + "\\{([^}]*)\\}")) || [])[1] || "";
+  const rule: (sel: string) => string = sel => (css.match(new RegExp("(?:^|\\})\\s*" + sel.replace(/[.[\]"=():,*]/g, "\\$&") + "\\{([^}]*)\\}")) || [])[1] || "";
   assert.match(rule(".tk-shot-frame"), /position:relative; display:flex; flex-direction:column; justify-content:center;/);
   assert.match(rule(".tk-shot-frame"), /border-radius:7px; overflow:hidden; background:#fff$/, "white under a white picture, so no band shows as it glides");
   assert.match(rule(".tk-shot-pic"), /^flex:none;/, "a picture keeps its height in a frame that is gliding");
@@ -2246,7 +2277,7 @@ test("the download button saves the chart on show as a new file, with the spinne
   await settle(); o.run(); await settle();
   o.shot.share.click();
   await settle();
-  assert.equal(o.shared.at(-1)[1], null);
+  assert.equal(o.shared.at(-1)![1], null);
   const failed = openShot({ keep: async () => { throw new Error("no"); } });
   failed.shot.keep.click();
   await settle(); failed.run(); await settle();
@@ -2255,21 +2286,21 @@ test("the download button saves the chart on show as a new file, with the spinne
 });
 
 test("Share hands the file to the share sheet where the browser can, and otherwise copies the picture and says so", async () => {
-  class FakeFile { constructor(parts, name, opts) { this.parts = parts; this.name = name; this.type = opts.type; } }
-  class FakeItem { constructor(items) { this.items = items; } }
+  class FakeFile { constructor(parts: unknown[], name: string, opts: { type: string }) { (this as any).parts = parts; (this as any).name = name; (this as any).type = opts.type; } }
+  class FakeItem { constructor(items: Record<string, unknown>) { (this as any).items = items; } }
   const blob = { size: 1 };
-  const outcome = async nav => {
+  const outcome: (nav: TokenHomeNavigator) => Promise<string> = async nav => {
     const { W } = widgets({ File: FakeFile, ClipboardItem: FakeItem });
     return W.sharePicture({ navigator: nav }, blob, "facilitator_20261020_Robin.png");
   };
-  const sent = [], wrote = [];
+  const sent: TokenHomeShareData[] = [], wrote: any[][] = [];
   assert.equal(await outcome({ canShare: d => d.files[0].type === "image/png", share: async d => sent.push(d) }), "shared");
   assert.equal(sent[0].files[0].name, "facilitator_20261020_Robin.png");
   assert.equal(sent[0].files[0].parts[0], blob);
   assert.equal(sent[0].title, "Token consumption per day");
   assert.equal(await outcome({ canShare: () => true, share: async () => { throw Object.assign(new Error("x"), { name: "AbortError" }); } }),
     "closed", "a sheet put away unsent");
-  const clipboard = { write: async items => wrote.push(items) };
+  const clipboard: { write(items: any[]): Promise<unknown> } = { write: async items => wrote.push(items) };
   assert.equal(await outcome({ canShare: () => false, clipboard }), "copied", "no file sharing: the clipboard");
   assert.equal(await outcome({ clipboard }), "copied", "no Web Share at all: the clipboard");
   assert.equal(wrote[0][0].items["image/png"], blob, "the picture itself, as a PNG");
@@ -2299,7 +2330,7 @@ test("Share hands the file to the share sheet where the browser can, and otherwi
 
 test("the overlay's box is only as tall as what it holds, the picture let in flat, Share in the middle of its row", () => {
   const css = read("home-widgets.css").replace(/\/\*[\s\S]*?\*\//g, "");
-  const rule = sel => (css.match(new RegExp("(?:^|\\})\\s*" + sel.replace(/[.[\]"=():,*]/g, "\\$&") + "\\{([^}]*)\\}")) || [])[1] || "";
+  const rule: (sel: string) => string = sel => (css.match(new RegExp("(?:^|\\})\\s*" + sel.replace(/[.[\]"=():,*]/g, "\\$&") + "\\{([^}]*)\\}")) || [])[1] || "";
   const box = rule(".tk-shot");
   assert.match(box, /--shot-w:min\(960px, calc\(100vw - 96px\), calc\(\(100vh - 196px\) \* 2\)\); --shot-m:14px/);
   assert.match(box, /display:flex; flex-direction:column; gap:var\(--shot-m\);/);
@@ -2322,13 +2353,13 @@ test("the overlay's box is only as tall as what it holds, the picture let in fla
   assert.match(HTML, /body\.focus #projpill\{[^}]*height:32px;[^}]*border-radius:16px;[^}]*font:400 14px\/17px var\(--sans\)/s);
   assert.match(css, /\.tk-shot-dice\.rolling \.tk-die\{animation:tk-die-roll \.65s/);
   // on a phone the three are centred as one row, at a finger's height
-  const phone = /@media \(max-width:600px\)\{([^@]*?)\n\}/.exec(css)[1];
+  const phone = /@media \(max-width:600px\)\{([^@]*?)\n\}/.exec(css)![1];
   assert.match(phone, /\.tk-shot-foot\{display:flex; flex-wrap:wrap; justify-content:center\}/);
   assert.match(phone, /height:44px/);
   // the sizes the board's window gives it: the line's box is its picture's
   // height and 108px, the heatmap's shorter by the height the wider picture saves
   const w = 960, m = 14, head = 26, foot = 32;
-  const height = pic => 2 * m + head + foot + 2 * m + pic;
+  const height: (pic: number) => number = pic => 2 * m + head + foot + 2 * m + pic;
   assert.equal(height((w - 2 * m) / 2), 580);
   assert.ok(Math.abs(height((w - 2 * m) / 3) - 424.7) < 0.1);
   // nothing new in colour: the board's inks, its glass and the panel's own marks
