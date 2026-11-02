@@ -182,6 +182,17 @@
   // page that answers Escape itself (by preventDefault) keeps it
   const PAGE_ESCAPE = "addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing)" +
     " setTimeout(() => { if (!e.defaultPrevented) parent.postMessage(W + ' escape', '*'); }); }, true);";
+  // the phone's input trail (card-report.js inputTrail) records where each
+  // key went, and one typed in the page never reaches the board: the page says
+  // its kind and never the key, the word, a space, "trail", a space, one of
+  // letter, digit, enter, backspace, arrow, escape or other, and the modifier
+  // keys held (ctrl, alt, shift, meta, joined by +) when there are any
+  const PAGE_TRAIL = "addEventListener('keydown', e => { if (!e.isTrusted) return; const k = typeof e.key === 'string' ? e.key : '';" +
+    "const kind = k === 'Enter' ? 'enter' : k === 'Backspace' ? 'backspace' : k === 'Escape' ? 'escape'" +
+    " : /^Arrow(Up|Down|Left|Right)$/.test(k) ? 'arrow' : [...k].length === 1 && /\\p{L}/u.test(k) ? 'letter'" +
+    " : /^\\p{Nd}$/u.test(k) ? 'digit' : 'other';" +
+    "const m = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'meta'].filter(Boolean).join('+');" +
+    "parent.postMessage(W + ' trail ' + kind + (m ? ' ' + m : ''), '*'); }, true);";
   // command+T, the board's key for a new card, typed in the page would never
   // reach the board either, and Chrome would open a tab for it: the page stops
   // it and says it to the board, the word, a space and "create". Command alone,
@@ -342,15 +353,15 @@
   // sized: the page says its own height too (PAGE_HEIGHT), and relays the
   // board's keys a sealed frame keeps (PAGE_BACK, PAGE_CREATE, PAGE_ESCAPE) and
   // scrolls and says its keys for control+S (PAGE_SCROLL); the Mac's box asks
-  // for it. tall: the page says its height and Escape and nothing more, for the
-  // phone's drawer, which lays the page out that tall and scrolls the box, and
-  // keeps a second tap from zooming (TAPS). widget: the page is a widget and is
-  // given its way to talk with the board (WIDGET), after the word, so the word
-  // is said first on load. every page with a word goes quiet while the board
+  // for it. tall: the page says its height, Escape and the kind of each key
+  // (PAGE_TRAIL) and nothing more, for the phone's drawer, which lays the page
+  // out that tall and scrolls the box, and keeps a second tap from zooming
+  // (TAPS). widget: the page is a widget and is given its way to talk with the
+  // board (WIDGET), after the word, so the word is said first on load. every page with a word goes quiet while the board
   // keeps it out of sight (PAGE_HUSH)
   function pageDoc(html, word, sized, tall, widget) {
     const W = JSON.stringify(String(word)).replace(/</g, "\\u003c");
-    const told = PAGE_HUSH + (sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT + PAGE_ESCAPE : "");
+    const told = PAGE_HUSH + (sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT + PAGE_ESCAPE + PAGE_TRAIL : "");
     const hello = word ? '<script>addEventListener("load", () => parent.postMessage(' + W + ', "*"))' +
       (told ? ';(() => { const W = ' + W + '; ' + told + ' })()' : "") + (widget ? ";" + WIDGET : "") + '</script>' : "";
     return '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_POLICY + '">' +

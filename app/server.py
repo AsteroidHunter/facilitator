@@ -837,6 +837,15 @@ Endpoints:
                                each gap over 20 s and each open and loss with
                                why, sent in developer mode every 5 minutes on
                                screen and once when the app is put away.
+                               An inputtrail (phone only, developer mode)
+                               says where the keys went: each key's kind and
+                               never the key, the modifier keys held and the
+                               place that held the keys, focus moving, the
+                               app's own focus, the keyboard's height for 3 s
+                               after each close and the bottom row hiding and
+                               showing with why, at most 128 entries each at
+                               ms after its start, sent at most once a minute
+                               on screen and once when the app is put away.
                                Six more kinds come from the phone alone, each
                                with fixed fields and nothing else: pushreceived
                                (its worker's record of one push, shown or
@@ -1721,7 +1730,7 @@ def _log_file() -> Path:
 # counters die on reload, so a page throwing during boot and reloading in a
 # cycle has fresh counters every time and only the server's cap is a cap.
 CLIENT_PAGES = ("board", "phone", "page")
-CLIENT_KINDS = ("error", "rejection", "fetch", "render", "slow", "incident", "linereport",
+CLIENT_KINDS = ("error", "rejection", "fetch", "render", "slow", "incident", "linereport", "inputtrail",
                 "pushreceived", "notifycheck", "notifylost",
                 "notifytapready", "notifytap", "notifyarrive", "notifyresult")
 # the kind of window a page is open in, and its id for one page load: the same
@@ -2102,6 +2111,86 @@ def _line_report_valid(page: str, report: dict) -> bool:
     return True
 
 
+# The phone's input trail (card-report.js inputTrail, in developer mode): where
+# the keys went, sent at most once a minute on screen and once when the app is
+# put away. Fixed words and bounded numbers only: a key's kind and never the
+# key, the modifier keys held, the place that held the keys, focus and the
+# app's own focus, the keyboard's height after a close and the bottom row of
+# buttons hiding and showing with why. Each entry is at ms after the batch's
+# start (the phone's clock, ms since 1970). Anything else refuses the batch
+TRAIL_FIELDS = ("kind", "v", "n", "start", "lost", "reason", "events")
+TRAIL_REASONS = ("period", "hidden", "pagehide")
+TRAIL_EVENTS = 128             # entries in one batch
+TRAIL_SPAN = 600000            # the latest entry's ms after the batch's start
+TRAIL_KB_SAMPLES = 16          # keyboard height readings after one close
+TRAIL_KEYS = ("letter", "digit", "enter", "backspace", "arrow", "escape", "other")
+TRAIL_PLACES = ("reply", "field", "frame", "body", "none")
+TRAIL_MODS = ("ctrl", "alt", "shift", "meta")
+TRAIL_ROW_WHY = ("keyboard", "settle", "touch", "field")
+# each event's fields, those it must have and those it may have
+TRAIL_ENTRY = {"key": ({"at", "e", "k", "to"}, {"m", "n", "ms"}), "focus": ({"at", "e", "to"}, set()),
+               "blur": ({"at", "e", "from"}, set()), "app": ({"at", "e", "s"}, set()),
+               "kb": ({"at", "e", "h"}, set()), "row": ({"at", "e", "s"}, {"why"})}
+TRAIL_STATES = {"app": ("focus", "blur", "hidden", "shown"), "row": ("hide", "show", "held")}
+
+
+def _trail_words(value, words) -> bool:
+    """One or more of words joined by +, each once and in the order given."""
+    if not isinstance(value, str) or not value:
+        return False
+    parts = value.split("+")
+    return all(p in words for p in parts) and [words.index(p) for p in parts] == sorted({words.index(p) for p in parts})
+
+
+def _trail_valid(page: str, report: dict) -> bool:
+    """Exactly the fields a trail has and each entry exactly its own, every one
+    a fixed word or a bounded number. Anything else refuses the batch."""
+    if (page != "phone" or set(report) != set(TRAIL_FIELDS)
+            or type(report["v"]) is not int or report["v"] != 1
+            or not _incident_integer(report["n"], 1, 1000000000)
+            or not _incident_integer(report["start"], 0, 10000000000000)
+            or not _incident_integer(report["lost"], 0, 1000000000)
+            or report["reason"] not in TRAIL_REASONS
+            or not isinstance(report["events"], list) or not 1 <= len(report["events"]) <= TRAIL_EVENTS):
+        return False
+    for entry in report["events"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("e"), str) or entry["e"] not in TRAIL_ENTRY:
+            return False
+        must, may = TRAIL_ENTRY[entry["e"]]
+        if not must <= set(entry) <= must | may or not _incident_integer(entry["at"], 0, TRAIL_SPAN):
+            return False
+        kind = entry["e"]
+        if kind == "key":
+            if (entry["k"] not in TRAIL_KEYS or entry["to"] not in TRAIL_PLACES
+                    or ("m" in entry and not _trail_words(entry["m"], TRAIL_MODS))
+                    or ("n" in entry) != ("ms" in entry)
+                    or ("n" in entry and not _incident_integer(entry["n"], 2, 1000000))
+                    or ("ms" in entry and not _incident_integer(entry["ms"], 0, TRAIL_SPAN))):
+                return False
+        elif kind == "focus" or kind == "blur":
+            if entry["to" if kind == "focus" else "from"] not in TRAIL_PLACES:
+                return False
+        elif kind == "kb":
+            h = entry["h"]
+            if not isinstance(h, list) or not 1 <= len(h) <= TRAIL_KB_SAMPLES:
+                return False
+            previous = 0
+            for sample in h:
+                if (not isinstance(sample, list) or len(sample) != 2
+                        or not _incident_integer(sample[0], previous, 60000)
+                        or not _incident_integer(sample[1], 0, 10000)):
+                    return False
+                previous = sample[0]
+        else:
+            if entry["s"] not in TRAIL_STATES[kind]:
+                return False
+            if kind == "row" and (entry["s"] == "show") == ("why" in entry):
+                return False
+            if "why" in entry and not _trail_words(entry["why"], TRAIL_ROW_WHY):
+                return False
+    return True
+
+
 # the page reports that still reach the client file when the level is error: the
 # page's throws, and the phone marker someone asked for by hand
 CLIENT_ERROR_KINDS = ("error", "rejection", "incident")
@@ -2133,6 +2222,8 @@ def _client_key(page: str, report: dict) -> str:
         return "incident|phone"
     if report["kind"] == "linereport":
         return "linereport|phone"
+    if report["kind"] == "inputtrail":
+        return "inputtrail|phone"
     return "|".join(str(report.get(part, "")) for part in
                     ("kind", "message", "file", "line")) + "|" + page
 
@@ -2145,6 +2236,13 @@ def _client_fields(report: dict) -> dict:
         return {k: report[k] for k in (*names, "build", "worker", "session", "timing") if k in report}
     if report["kind"] == "linereport":
         return {k: report[k] for k in LINE_REPORT_FIELDS if k != "kind"}
+    if report["kind"] == "inputtrail":
+        # the batch's start as a time too, so a minute the person names is
+        # found by eye; each entry is at ms after it
+        start = report["start"] / 1000
+        started = (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(start))
+                   + f".{report['start'] % 1000:03d}Z")
+        return {"started": started, **{k: report[k] for k in TRAIL_FIELDS if k != "kind"}}
     if report["kind"] in NOTICE_FIELDS:
         # a card's id is the line's own box, written beside the kind
         out = {k: report[k] for k in NOTICE_FIELDS[report["kind"]] if k in report and k not in ("ago", "box")}
@@ -2215,7 +2313,7 @@ def _client_batch(page: str, reports: list, who: dict) -> tuple:
                 lost[key] = (count + 1, report)
                 continue
             fields = _client_fields(report)
-            if report["kind"] in ("incident", "linereport"):
+            if report["kind"] in ("incident", "linereport", "inputtrail"):
                 # written and flushed before the answer, so the phone's written
                 # count is the file's and not the logging module's hope
                 record = CLIENT_LOGGER.makeRecord(CLIENT_LOGGER.name, logging.INFO, "", 0, report["kind"], (), None,
@@ -8629,6 +8727,8 @@ def _post_clientlog(q: Query, raw: bytes):
         return 400, {"error": "bad notification report"}
     if any(r["kind"] == "linereport" and not _line_report_valid(page, r) for r in reports):
         return 400, {"error": "bad line report"}
+    if any(r["kind"] == "inputtrail" and not _trail_valid(page, r) for r in reports):
+        return 400, {"error": "bad input trail"}
     if (_usage_sender is not None and who.get("client") == "phone"
             and any(r["kind"] == "notifycheck" for r in reports)):
         # the phone app opened or came back: kept for the daily usage counts

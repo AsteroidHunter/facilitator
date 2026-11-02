@@ -215,6 +215,7 @@
         incidents = phoneHistory(window.fetch, options.phoneHistory !== false);
         window.phoneHistory = incidents;
       } catch (_) { incidents = null; }
+      try { window.inputTrail = inputTrail(options.inputTrail === true); } catch (_) {}
     }
     watchFetch();
     watchFreeze();
@@ -1189,6 +1190,276 @@
           if (navigator.sendBeacon("/clientlog", new Blob([bodyOf(report)], { type: "application/json" })))
             beaconed = report;
         }
+      }),
+    };
+  }
+
+  // The phone's input trail: a small running record of where the keys went,
+  // kept so a freeze the person names by its minute can be traced in the
+  // board's client log with nothing for them to do. It holds, in fixed words
+  // and numbers only:
+  //   key    each key press: its kind (letter, digit, enter, backspace, arrow,
+  //          escape or other, never the key itself), the modifier keys held,
+  //          and what held the keys (to). Presses alike, to the same place,
+  //          each within RUN_GAP of the one before, are one entry with a count
+  //          (n) and the time they spanned (ms), so typing stays small and a
+  //          stretch where the keys stopped still shows as a gap
+  //   focus  the keys moving to a place (to), and blur, leaving one (from)
+  //   app    the app gaining or losing the window's focus, hidden or shown
+  //   kb     the keyboard's height in px for KB_WATCH after each close, as
+  //          [ms since the close, height] each time it changed, and the last
+  //   row    the bottom row of buttons hiding, showing or held for other
+  //          reasons, with what holds it (why), as m.html's syncDock says
+  // A place is reply (the reply box), field (anything else on the board that
+  // holds the keys), frame (a box page), body or none. No text, no field's
+  // contents and no pasted words are ever read.
+  //
+  // Entries wait in memory, at most ENTRIES of them and none older than AGE;
+  // past either the oldest go and are counted (lost). While the app is on
+  // screen a batch goes at most once every PERIOD, and only when something was
+  // recorded; when the app is put away what is held goes at once by beacon,
+  // the one send that survives the page going. A board that refuses the kind
+  // (one from before it) is not sent to again on this page load.
+  function inputTrail(enabled) {
+    const PERIOD = 60000, AGE = 300000, ENTRIES = 150, BATCH_EVENTS = 120, BYTES = 12 * 1024;
+    const RUN_GAP = 2000, KB_WATCH = 3000, KB_STEP = 250, KB_SAMPLES = 16, SENDS_PER_MINUTE = 6;
+    const MODS = ["ctrl", "alt", "shift", "meta"];
+    const kinds = new Set(["letter", "digit", "enter", "backspace", "arrow", "escape", "other"]);
+    const arrows = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+    let pending = [], lost = 0, n = 0, timer = null, busy = false, refused = false, sends = [];
+    let isReply = () => false, keyboard = () => 0, rowWhy = "", watch = null, era = 0;
+    let inFrame = false;   // the keys went into a box page, which the window hears as its own blur
+    const cap = (value, max) => Math.min(max, Math.max(0, Math.round(value)));
+
+    function keyKind(key) {
+      key = typeof key === "string" ? key : "";
+      if (key === "Enter") return "enter";
+      if (key === "Backspace") return "backspace";
+      if (key === "Escape") return "escape";
+      if (arrows.has(key)) return "arrow";
+      if ([...key].length === 1 && /\p{L}/u.test(key)) return "letter";
+      if (/^\p{Nd}$/u.test(key)) return "digit";
+      return "other";
+    }
+    function modsOf(e) {
+      return MODS.filter((_, i) => [e.ctrlKey, e.altKey, e.shiftKey, e.metaKey][i] === true).join("+");
+    }
+    // where the keys are: the reply box (m.html says which fields are its),
+    // a box page's frame, the page itself, or anything else on the board
+    function place(el) {
+      if (!el) return "none";
+      if (el === document.body || el === document.documentElement) return "body";
+      if (el.tagName === "IFRAME") return "frame";
+      try { if (isReply(el)) return "reply"; } catch (_) {}
+      return "field";
+    }
+    function drop(count) { lost = cap(lost + count, 1000000000); }
+    function prune(now) {
+      let old = 0;
+      while (old < pending.length && now - pending[old].time > AGE) old++;
+      const over = Math.max(0, pending.length - old - ENTRIES);
+      if (old + over) { pending.splice(0, old + over); drop(old + over); }
+    }
+    function schedule() {
+      if (timer !== null || refused || !pending.length || document.hidden) return;
+      timer = setTimeout(() => { timer = null; send("period"); }, PERIOD);
+    }
+    function add(entry) {
+      if (!enabled || refused) return;
+      const now = Date.now();
+      entry.time = now;
+      prune(now);
+      pending.push(entry);
+      prune(now);
+      schedule();
+    }
+    function key(kind, mods, to) {
+      if (!enabled || refused || !kinds.has(kind)) return;
+      const last = pending.at(-1), now = Date.now();
+      if (last && last.e === "key" && last.k === kind && (last.m || "") === mods && last.to === to &&
+          now - (last.until || last.time) <= RUN_GAP && now >= last.time) {
+        last.n = cap((last.n || 1) + 1, 1000000);
+        last.until = now;
+        return;
+      }
+      const entry = { e: "key", k: kind, to };
+      if (mods) entry.m = mods;
+      add(entry);
+    }
+    // the keyboard's height, read on each change of the visual viewport and
+    // every KB_STEP for KB_WATCH after a close. A thread that was blocked shows
+    // as a reading later than the step it was due at
+    function finishWatch() {
+      if (!watch) return;
+      const w = watch;
+      watch = null;
+      clearTimeout(w.timer);
+      try { window.visualViewport?.removeEventListener("resize", w.read); } catch (_) {}
+      w.read(true);
+      add(w.entry);
+      w.entry.time = w.began;
+    }
+    function closed() {
+      if (!enabled || refused) return;
+      finishWatch();
+      const began = Date.now(), from = performance.now();
+      const entry = { e: "kb", h: [] };
+      const w = watch = { entry, began, timer: null, read: null };
+      w.read = last => {
+        let px = 0;
+        try { px = cap(Number(keyboard()) || 0, 10000); } catch (_) {}
+        const ms = cap(performance.now() - from, 60000);
+        const h = entry.h;
+        if (last === true) {
+          if (h.length && h.at(-1)[0] === ms) h.at(-1)[1] = px;
+          else if (h.length >= KB_SAMPLES) h[KB_SAMPLES - 1] = [ms, px];
+          else h.push([ms, px]);
+        } else if ((!h.length || h.at(-1)[1] !== px) && h.length < KB_SAMPLES - 1) h.push([ms, px]);
+      };
+      w.read(false);
+      try { window.visualViewport?.addEventListener("resize", w.read, { passive: true }); } catch (_) {}
+      const step = () => {
+        if (watch !== w) return;
+        if (performance.now() - from >= KB_WATCH) { finishWatch(); return; }
+        w.read(false);
+        w.timer = setTimeout(step, KB_STEP);
+      };
+      w.timer = setTimeout(step, KB_STEP);
+    }
+    function row(why) {
+      if (!enabled || refused) return;
+      why = String(why || "");
+      if (why === rowWhy) return;
+      const was = rowWhy;
+      rowWhy = why;
+      const entry = { e: "row", s: !why ? "show" : !was ? "hide" : "held" };
+      if (why) entry.why = why;
+      add(entry);
+    }
+    function permit() {
+      const now = performance.now();
+      sends = sends.filter(t => now - t < 60000);
+      if (sends.length >= SENDS_PER_MINUTE) return false;
+      sends.push(now);
+      return true;
+    }
+    // the oldest entries that fit in one batch, as the board's line will hold
+    // them: each at ms after the batch's start, the phone's clock
+    function batch(reason) {
+      pending.sort((a, b) => a.time - b.time);
+      let items = pending.slice(0, BATCH_EVENTS);
+      for (;;) {
+        const start = items[0].time;
+        const report = { kind: "inputtrail", v: 1, n: n + 1, start, lost, reason,
+          events: items.map(({ time, until, ...rest }) => {
+            const out = { at: cap(time - start, 600000), ...rest };
+            if (rest.e === "key" && rest.n > 1) out.ms = cap(until - time, 600000);
+            return out;
+          }) };
+        const body = batchOf([report]);
+        if (body.length <= BYTES || items.length <= 1) return { items, body, lost };
+        items = items.slice(0, Math.ceil(items.length / 2));
+      }
+    }
+    // the entries a batch carries leave the queue as it goes, and the drops it
+    // counted with them
+    function taken(items, lostThen) {
+      const gone = new Set(items);
+      pending = pending.filter(entry => !gone.has(entry));
+      lost = Math.max(0, lost - lostThen);
+      n = cap(n + 1, 1000000000);
+    }
+    function send(reason) {
+      clearTimeout(timer); timer = null;
+      if (!enabled || refused) return;
+      if (reason !== "period") finishWatch();
+      prune(Date.now());
+      if (!pending.length || (reason === "period" && busy) || navigator.onLine === false || !permit()) {
+        schedule(); return;
+      }
+      const { items, body, lost: lostThen } = batch(reason);
+      if (reason !== "period") {
+        let queued = false;
+        try { queued = !!navigator.sendBeacon?.("/clientlog", new Blob([body], { type: "application/json" })); } catch (_) {}
+        if (queued) taken(items, lostThen);
+        return;
+      }
+      if (!plainFetch) return;
+      busy = true;
+      taken(items, lostThen);
+      // a batch the board did not take comes back to the queue's front, still
+      // under its caps; one it refused as too large is dropped and counted
+      const epoch = era;
+      const back = () => {
+        if (!enabled || refused || epoch !== era) return;
+        pending = [...items, ...pending];
+        lost = cap(lost + lostThen, 1000000000);
+        prune(Date.now());
+      };
+      plainFetch("/clientlog", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true })
+        .then(answer => {
+          if (answer.ok) return;
+          if (answer.status === 400) { refused = true; pending = []; }
+          else if (answer.status === 413) drop(items.length);
+          else back();
+        }, back)
+        .then(() => { busy = false; schedule(); });
+    }
+    function setEnabled(value) {
+      const next = value === true;
+      if (next === enabled) return;
+      enabled = next;
+      era++;
+      clearTimeout(timer); timer = null;
+      if (watch) { clearTimeout(watch.timer); try { window.visualViewport?.removeEventListener("resize", watch.read); } catch (_) {} }
+      watch = null; pending = []; lost = 0; rowWhy = "";
+    }
+    const quiet = fn => function () { try { fn.apply(this, arguments); } catch (_) {} };
+    addEventListener("keydown", quiet(e => {
+      if (!enabled || !e.isTrusted) return;
+      key(keyKind(e.key), modsOf(e), place(document.activeElement));
+    }), { capture: true, passive: true });
+    document.addEventListener("focusin", quiet(e => {
+      if (enabled && e.target !== window && e.target !== document) add({ e: "focus", to: place(e.target) });
+    }), true);
+    document.addEventListener("focusout", quiet(e => {
+      if (enabled && e.target !== window && e.target !== document) add({ e: "blur", from: place(e.target) });
+    }), true);
+    // the window losing its focus to a box page's frame is the keys moving
+    // there, not the app losing them, and its focus coming back after is the
+    // keys leaving the frame
+    addEventListener("blur", quiet(e => {
+      if (e.target !== window) return;
+      inFrame = place(document.activeElement) === "frame";
+      add(inFrame ? { e: "focus", to: "frame" } : { e: "app", s: "blur" });
+    }));
+    addEventListener("focus", quiet(e => {
+      if (e.target !== window) return;
+      add(inFrame ? { e: "blur", from: "frame" } : { e: "app", s: "focus" });
+      inFrame = false;
+    }));
+    document.addEventListener("visibilitychange", quiet(() => {
+      if (document.hidden) { add({ e: "app", s: "hidden" }); send("hidden"); }
+      else { add({ e: "app", s: "shown" }); }
+    }));
+    addEventListener("pagehide", quiet(() => send("pagehide")));
+    const safely = (fn, fallback) => (...args) => { try { return fn(...args); } catch (_) { return fallback; } };
+    return {
+      setEnabled: safely(setEnabled),
+      // m.html's own knowledge: which fields are the reply box, and the
+      // keyboard's height as its viewport reading has it
+      configure: safely(hooks => {
+        if (typeof hooks?.reply === "function") isReply = hooks.reply;
+        if (typeof hooks?.keyboard === "function") keyboard = hooks.keyboard;
+      }),
+      closed: safely(closed),
+      row: safely(row),
+      // a key typed in a box page, which the board never hears: its kind and
+      // modifier keys as the page said them (MagicBox.pageDoc)
+      frameKey: safely((kind, mods) => {
+        const held = String(mods || "").split("+").filter(Boolean);
+        if (held.some((m, i) => MODS.indexOf(m) < 0 || (i && MODS.indexOf(m) <= MODS.indexOf(held[i - 1])))) return;
+        key(kind, held.join("+"), "frame");
       }),
     };
   }
