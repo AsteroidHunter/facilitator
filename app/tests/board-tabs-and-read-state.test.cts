@@ -3,26 +3,26 @@
 // been read. Both live in state.json rather than in one browser, so the board
 // and the phone show the same bar and the same read marks. Server side only:
 // the round trips, the refusals, and what survives a restart.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
-let child;
-let fixtureDir;
-let logs;
-let origin;
-let port;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
+let fixtureDir: string;
+let logs: string;
+let origin: string;
+let port: number;
 
 async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
+  const server = createServer() as PortProbeHttpServer;
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -35,22 +35,22 @@ async function settle(ms = 25) {
   await new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function post(route, body) {
+async function post(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
-async function state() {
+async function state(): Promise<BoardTabsState> {
   return (await fetch(origin + "/state")).json();
 }
 
-async function seenOf(id) {
-  return (await state()).boxes.find(box => box.id === id).seen;
+async function seenOf(id: string) {
+  return (await state()).boxes.find(box => box.id === id)!.seen;
 }
 
 // every line the board has written, in order
 async function events() {
-  const out = [];
+  const out: any[] = [];
   for (const name of (await readdir(logs)).sort()) {
     for (const line of (await readFile(path.join(logs, name), "utf8")).split("\n")) {
       if (line !== "") out.push(JSON.parse(line));
@@ -214,17 +214,17 @@ test("an empty or misshapen read record is refused", async () => {
 test("both records are still there after the server is restarted", async () => {
   await post("/tabs", JSON.stringify({ order: ["pastureland", "facilitator"], closed: ["qchat"] }));
   await post("/seen", JSON.stringify({ "0": 4, "1.1": 2 }));
-  const saved = JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
+  const saved: { tabs: BoardTabsRecord; boxes: { id: string; seen: number }[] } = JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8"));
   assert.deepEqual(saved.tabs, { order: ["pastureland", "facilitator"], closed: ["qchat"] });
-  assert.equal(saved.boxes.find(box => box.id === "0").seen, 4);
+  assert.equal(saved.boxes.find(box => box.id === "0")!.seen, 4);
 
   await stopServer();
   await startServer();
 
   const back = await state();
   assert.deepEqual(back.tabs, { order: ["pastureland", "facilitator"], closed: ["qchat"] });
-  assert.equal(back.boxes.find(box => box.id === "0").seen, 4);
-  assert.equal(back.boxes.find(box => box.id === "1.1").seen, 2);
+  assert.equal(back.boxes.find(box => box.id === "0")!.seen, 4);
+  assert.equal(back.boxes.find(box => box.id === "1.1")!.seen, 2);
 });
 
 test("a card made after the records existed carries a read count of its own", async () => {
@@ -239,7 +239,7 @@ test("the phone app's name is the saved board title, and nothing else moves", as
   const written = JSON.parse(await readFile(path.join(ROOT, "m-manifest.json"), "utf8"));
   const served = await fetch(origin + "/m-manifest.json");
   assert.equal(served.status, 200);
-  assert.match(served.headers.get("content-type"), /manifest\+json/);
+  assert.match(served.headers.get("content-type")!, /manifest\+json/);
   const body = await served.json();
   assert.equal(body.name, "Tabs And Read State");
   assert.equal(body.short_name, "Tabs And Read State");

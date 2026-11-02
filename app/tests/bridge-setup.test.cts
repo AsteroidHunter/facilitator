@@ -5,17 +5,17 @@
 // checkout with fake commands on PATH (see installer-sandbox.cjs); the output
 // is compared with what ./install.sh itself printed in the same sandbox, so
 // the two cannot drift apart.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const { sandbox } = require("./installer-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const { sandbox }: import("./installer-sandbox.cts").Api = require("./installer-sandbox.cts");
 
 const PASSWORD = "Sandbox-pass-2026!";
 const PHONE = "Would you like to use the phone client? (y / n) ";
 const BOTH = "Is Tailscale installed on both your devices? (y / n) ";
 const ANSWER = "answer: ";
-const PASSWORDS = [["App password (input hidden): ", PASSWORD + "\n"], ["Confirm app password (input hidden): ", PASSWORD + "\n"]];
+const PASSWORDS: [string, string][] = [["App password (input hidden): ", PASSWORD + "\n"], ["Confirm app password (input hidden): ", PASSWORD + "\n"]];
 const BANNER_LINES = 6; // five rows of letters and the line under them
 // what Facilitator is, under the banner: plain, flush left, a blank line
 // before each paragraph, broken by hand like every other long line
@@ -29,28 +29,28 @@ const ABOUT = [
 ];
 const HEAD_LINES = BANNER_LINES + ABOUT.length;
 
-async function using(options, body) {
+async function using(options: Parameters<typeof sandbox>[0], body: (f: Awaited<ReturnType<typeof sandbox>>) => Promise<void>) {
   const f = await sandbox(options);
   // the phone step never reaches Tailscale; a fake one on PATH records any call
   await fs.writeFile(path.join(f.tools, "tailscale"), `#!/bin/sh\necho "tailscale $*" >> "${path.join(f.dir, "calls.log")}"\n`, { mode: 0o755 });
   try { await body(f); } finally { await f.clean(); }
 }
 
-const head = text => text.split("\n").slice(0, HEAD_LINES).join("\n");
-const about = text => text.split("\n").slice(BANNER_LINES, HEAD_LINES);
+const head: (text: string) => string = text => text.split("\n").slice(0, HEAD_LINES).join("\n");
+const about: (text: string) => string[] = text => text.split("\n").slice(BANNER_LINES, HEAD_LINES);
 // the installer's own "4. Mobile app" step, up to the Chrome graphics step after it
-const mobileApp = text => {
+const mobileApp: (text: string) => string = text => {
   const from = text.indexOf("\n4. Mobile app\n");
   assert.ok(from >= 0, "no Mobile app step:\n" + text);
   const to = text.indexOf("\n5. Chrome graphics\n", from);
   assert.ok(to > from, "no end to the Mobile app step:\n" + text);
   return text.slice(from, to);
 };
-const nothingElse = text => assert.doesNotMatch(text,
+const nothingElse: (text: string) => void = text => assert.doesNotMatch(text,
   /Claude Code|Codex|Chrome|3\. Python|uv |Board settings|command and agent skill|Facilitator is ready|Next steps/,
   "a part of the installer other than the phone step ran:\n" + text);
 
-async function assertOnlyPhoneStep(f, before) {
+async function assertOnlyPhoneStep(f: Awaited<ReturnType<typeof sandbox>>, before: number) {
   const calls = (await f.calls()).slice(before);
   assert.deepEqual(calls, [], "the setup looked up or ran something other than the phone step: " + calls.join(" | "));
 }

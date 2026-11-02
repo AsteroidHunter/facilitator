@@ -7,12 +7,12 @@
 // wait. The same calls with no browser headers, as curl and the scripts send
 // them, claim and fetch as ever. One fixture board on a free pair of ports; the
 // suite never touches 8877. Every card and message is invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { request } = require("node:http");
-const { readFile, readdir, writeFile } = require("node:fs/promises");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { request }: typeof import("node:http") = require("node:http");
+const { readFile, readdir, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const SEED = { title: "agent routes board", items: [
   { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
@@ -20,12 +20,12 @@ const SEED = { title: "agent routes board", items: [
 ] };
 const REFUSED = { error: "only the lane's agent asks this" };
 
-let board;
+let board: BoardFixture;
 // what Chrome sends for a board link opened as a page, and for a script on the
 // board's own page; the Origin is filled in once the port is known
 const OPENED = { "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-User": "?1" };
 const SCRIPT = { Origin: "", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" };
-const PAGES = [["a board link opened as a page", OPENED], ["a script on the board's own page", SCRIPT]];
+const PAGES: [string, Record<string, string>][] = [["a board link opened as a page", OPENED], ["a script on the board's own page", SCRIPT]];
 
 before(async () => {
   // these cases are about who may ask, not the typing hold (typing-hold.test.cjs),
@@ -43,11 +43,11 @@ before(async () => {
 after(async () => { if (board) await board.stop(); });
 
 // one GET on the board's own port with exactly these headers and no others
-function get(route, headers = {}) {
+function get(route: string, headers: Record<string, string> = {}): Promise<{ status?: number; body: any }> {
   return new Promise((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port: board.port, method: "GET", path: route,
       headers: { Host: `127.0.0.1:${board.port}`, ...headers } }, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on("data", chunk => chunks.push(chunk));
       res.on("end", () => {
         const text = Buffer.concat(chunks).toString("utf8");
@@ -59,19 +59,19 @@ function get(route, headers = {}) {
   });
 }
 // the agent's own writes, with no browser headers
-async function agentPost(route, body = "") {
+async function agentPost(route: string, body = "") {
   const response = await fetch(board.origin + route, { method: "POST", body });
   assert.equal(response.status, 200, route);
   return response.json();
 }
 const saved = () => readFile(path.join(board.data, "state.json"), "utf8");
 async function card() {
-  const state = JSON.parse(await saved());
-  return { box: state.boxes.find(b => b.id === "4"), busy: state.busy.pastureland || null,
+  const state: { boxes: AgentRoutesSavedCard[]; busy: Record<string, string | null>; claimed: Record<string, number[]> } = JSON.parse(await saved());
+  return { box: state.boxes.find(b => b.id === "4")!, busy: state.busy.pastureland || null,
     claimed: state.claimed.pastureland || [] };
 }
 async function refusals() {
-  const out = [];
+  const out: any[] = [];
   for (const name of (await readdir(board.logs)).sort())
     for (const line of (await readFile(path.join(board.logs, name), "utf8")).split("\n"))
       if (line !== "") {

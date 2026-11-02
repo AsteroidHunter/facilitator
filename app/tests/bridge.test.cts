@@ -1,17 +1,17 @@
 // The persistent bridge command against a stateful fake Tailscale binary.
 // Every server and file is invented, and the OS assigns every port. These
 // tests never query or mutate the machine's real Tailscale state.
-const assert = require("node:assert/strict");
-const { after, before, beforeEach, test } = require("node:test");
-const { execFile } = require("node:child_process");
-const { createServer } = require("node:http");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, beforeEach, test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
 const {
   chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile,
-} = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+}: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const run = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -24,17 +24,17 @@ const CONNECTED = {
   Self: { DNSName: HOST + "." },
 };
 
-let board;
-let gate;
+let board: PortProbeHttpServer;
+let gate: import("node:http").Server;
 let gateConfigured = true;
-let boardPort;
-let fixtureDir;
-let binDir;
-let fakeDir;
-let cli;
-let logsDir;
+let boardPort: number;
+let fixtureDir: string;
+let binDir: string;
+let fakeDir: string;
+let cli: string;
+let logsDir: string;
 
-function clone(value) {
+function clone(value: unknown) {
   return JSON.parse(JSON.stringify(value));
 }
 
@@ -42,7 +42,7 @@ function boardProxy(port = boardPort + 1) {
   return `http://127.0.0.1:${port}`;
 }
 
-function servingBoard(extraHandlers = {}) {
+function servingBoard(extraHandlers = {}): BridgeServeConfig {
   return {
     TCP: { "443": { HTTPS: true } },
     Web: {
@@ -53,7 +53,7 @@ function servingBoard(extraHandlers = {}) {
   };
 }
 
-function unrelatedConfig() {
+function unrelatedConfig(): BridgeServeConfig {
   return {
     TCP: {
       "443": { HTTPS: true },
@@ -92,11 +92,11 @@ function unrelatedConfig() {
   };
 }
 
-async function writeJson(file, value) {
+async function writeJson(file: string, value: unknown) {
   await writeFile(file, JSON.stringify(value));
 }
 
-async function resetFake({ status = CONNECTED, serve = {}, control = {} } = {}) {
+async function resetFake({ status = CONNECTED, serve = {}, control = {} }: { status?: object; serve?: object; control?: object } = {}) {
   gateConfigured = true;
   await rm(fakeDir, { recursive: true, force: true });
   await mkdir(fakeDir, { recursive: true });
@@ -110,13 +110,13 @@ async function resetFake({ status = CONNECTED, serve = {}, control = {} } = {}) 
 async function fakeCalls() {
   try {
     return (await readFile(path.join(fakeDir, "calls.jsonl"), "utf8"))
-      .trim().split("\n").filter(Boolean).map(JSON.parse);
+      .trim().split("\n").filter(Boolean).map(JSON.parse as (line: string) => string[]);
   } catch {
     return [];
   }
 }
 
-function mutations(calls) {
+function mutations(calls: string[][]) {
   return calls.filter(args => args[0] === "serve" && args[1] !== "status");
 }
 
@@ -127,10 +127,10 @@ async function serveState() {
 async function bridgeLogs() {
   try {
     const names = (await readdir(logsDir)).filter(name => name.startsWith("bridge-")).sort();
-    const lines = [];
+    const lines: any[] = [];
     for (const name of names) {
       const text = await readFile(path.join(logsDir, name), "utf8");
-      lines.push(...text.split("\n").filter(Boolean).map(JSON.parse));
+      lines.push(...text.split("\n").filter(Boolean).map(JSON.parse as (line: string) => any));
     }
     return lines;
   } catch {
@@ -138,7 +138,7 @@ async function bridgeLogs() {
   }
 }
 
-async function bridge(args = [], options = {}) {
+async function bridge(args: string[] = [], options: { cli?: string; env?: Record<string, string> } = {}) {
   const env = {
     ...process.env,
     PATH: binDir + path.delimiter + process.env.PATH,
@@ -176,7 +176,7 @@ async function expectedEnableOutput() {
     "\nRun `facilitator bridge off` to sever the phone session.\n";
 }
 
-function assertPrivateOutputHidden(result) {
+function assertPrivateOutputHidden(result: { stdout: string; stderr: string }) {
   assert.doesNotMatch(result.stdout + result.stderr,
     /PRIVATE_(?:STATUS|SERVE_STATUS|MUTATION|SUCCESS)/);
 }
@@ -198,19 +198,19 @@ before(async () => {
   board = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ boxes: [], queued: 0, listening: {}, listenerGap: {}, busy: {} }));
-  });
+  }) as PortProbeHttpServer;
   gate = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ authenticated: false, configured: gateConfigured }));
   });
   for (;;) {
-    await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       board.once("error", reject);
       board.listen(0, "127.0.0.1", resolve);
     });
     boardPort = board.address().port;
     try {
-      await new Promise((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
         gate.once("error", reject);
         gate.listen(boardPort + 1, "127.0.0.1", resolve);
       });
@@ -468,8 +468,8 @@ test("HTTPS disabled and board down are actionable refusals with no Serve mutati
     "Tailscale HTTPS is off for this tailnet: switch on HTTPS certificates under DNS in the Tailscale admin console, then run facilitator bridge again.\n");
   assert.equal(mutations(await fakeCalls()).length, 0);
 
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as PortProbeHttpServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -538,7 +538,7 @@ test("root, same-endpoint Funnel, foreground, and enhanced-handler conflicts are
   };
   const unusualListener = servingBoard();
   unusualListener.TCP["443"].ExtraBehavior = true;
-  const cases = [
+  const cases: [string, object, string[], RegExp][] = [
     ["foreign root", foreignRoot, ["on"], /another service owns the HTTPS root/],
     ["same endpoint Funnel", sameFunnel, ["on"], /Funnel is using HTTPS port 443/],
     ["owned root plus Funnel toggle", ownedRootWithFunnel, [], /Funnel is using HTTPS port 443/],
@@ -624,7 +624,7 @@ const KNOWN = [
   "11111110111101101011110000010",
 ];
 
-function qr(text) {
+function qr(text: string): Promise<boolean[][]> {
   return run(PYTHON, ["-c",
     "import json, qr, sys; print(json.dumps(qr.encode(sys.argv[1])))", text],
   { cwd: ROOT }).then(result => JSON.parse(result.stdout));
@@ -635,7 +635,7 @@ test("the QR encoder reproduces the known decodable symbol", async () => {
   assert.deepEqual(matrix.map(row => row.map(value => value ? "1" : "0").join("")), KNOWN);
 });
 
-function bch(value, poly, total) {
+function bch(value: number, poly: number, total: number) {
   const top = poly.toString(2).length - 1;
   for (let i = total - 1; i >= top; i--) {
     if (value & (1 << i)) value ^= poly << (i - top);
@@ -644,12 +644,12 @@ function bch(value, poly, total) {
 }
 
 test("every QR size carries valid finders, timing, format, and version fields", async () => {
-  for (const [text, version] of [["A", 1], ["x".repeat(120), 7], ["y".repeat(200), 10]]) {
+  for (const [text, version] of [["A", 1], ["x".repeat(120), 7], ["y".repeat(200), 10]] as [string, number][]) {
     const matrix = await qr(text);
     const size = 17 + 4 * version;
     assert.equal(matrix.length, size, `version ${version} size`);
     assert.ok(matrix.every(row => row.length === size));
-    const finder = (top, left) => {
+    const finder = (top: number, left: number) => {
       for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
         const ring = y === 0 || y === 6 || x === 0 || x === 6;
         const core = y >= 2 && y <= 4 && x >= 2 && x <= 4;

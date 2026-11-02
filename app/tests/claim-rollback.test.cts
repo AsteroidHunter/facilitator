@@ -6,32 +6,32 @@
 // stale; and the lane's queue is still handed out in order. The guard is
 // driven directly through the patched module, the rest through a real
 // fixture server on a free port. The suite never touches port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFile, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const net = require("node:net");
-const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFile, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const net: typeof import("node:net") = require("node:net");
+const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const ACK_GRACE_S = 1.5;   // ACK_GRACE in this fixture
 
-let outer;
-let app;
-let logs;
-let port;
-let origin;
-let child;
+let outer: string;
+let app: string;
+let logs: string;
+let port: number;
+let origin: string;
+let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as PortProbeHttpServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -40,7 +40,7 @@ async function freePort() {
   return chosen;
 }
 
-function patch(source, from, to) {
+function patch(source: string, from: string, to: string) {
   const out = source.replace(from, to);
   assert.notEqual(out, source, `fixture patch did not apply: ${from}`);
   return out;
@@ -68,17 +68,17 @@ async function startServer() {
   }
 }
 
-async function api(route, options = {}) {
+async function api(route: string, options: RequestInit = {}) {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
 
-async function post(route, body) {
+async function post(route: string, body?: string) {
   return api(route, { method: "POST", body });
 }
 
 async function events() {
-  const out = [];
+  const out: any[] = [];
   for (const name of (await readdir(logs)).sort()) {
     for (const line of (await readFile(path.join(logs, name), "utf8")).split("\n")) {
       if (line !== "") out.push(JSON.parse(line));
@@ -87,7 +87,7 @@ async function events() {
   return out;
 }
 
-async function stateUntil(check, ms = 5000, why = "the board never reached the expected state") {
+async function stateUntil(check: (state: ClaimRollbackState) => boolean, ms = 5000, why = "the board never reached the expected state"): Promise<ClaimRollbackState> {
   const deadline = Date.now() + ms;
   for (;;) {
     const state = (await api("/state")).body;
@@ -99,7 +99,7 @@ async function stateUntil(check, ms = 5000, why = "the board never reached the e
 
 // one run of python against the patched module, in its own folder, so the
 // guard can be driven straight without a socket
-async function probe(code) {
+async function probe(code: string) {
   // a checkout of its own inside the sandbox: app/, with its data/ beside it
   const dir = path.join(await mkdtemp(path.join(outer, "probe-")), "app");
   await mkdir(dir);
@@ -109,7 +109,7 @@ async function probe(code) {
     cwd: dir,
     env: { ...process.env, FACILITATOR_TEST_PORT: "1", FACILITATOR_LOG_DIR: path.join(dir, "logs") },
   });
-  return JSON.parse(stdout.trim().split("\n").at(-1));
+  return JSON.parse(stdout.trim().split("\n").at(-1)!);
 }
 
 const GUARD_SETUP = [
@@ -232,7 +232,7 @@ test("a card handed to a listener that never reads comes back, and its token goe
   // clock brings the card back
   const big = "y".repeat(300 * 1024);
   assert.equal((await post("/send?box=m2", big)).status, 200);
-  const stalled = await new Promise((resolve, reject) => {
+  const stalled = await new Promise<import("node:net").Socket>((resolve, reject) => {
     const socket = net.connect(port, "127.0.0.1");
     socket.on("error", () => {});
     socket.once("connect", () => {
@@ -241,10 +241,10 @@ test("a card handed to a listener that never reads comes back, and its token goe
     });
   });
   const claimed = await stateUntil(s => s.busy.facilitator === "m2", 3000, "the deaf listener was never handed the card");
-  assert.equal(claimed.boxes.find(b => b.id === "m2").state, "working");
-  const back = await stateUntil(s => s.busy.facilitator === null && s.boxes.find(b => b.id === "m2").queuePos === 1,
+  assert.equal(claimed.boxes.find(b => b.id === "m2")!.state, "working");
+  const back = await stateUntil(s => s.busy.facilitator === null && s.boxes.find(b => b.id === "m2")!.queuePos === 1,
     (ACK_GRACE_S + 6) * 1000, "the unconfirmed hand-off never came back");
-  assert.equal(back.boxes.find(b => b.id === "m2").state, "queued", "the card came back yellow or green rather than queued grey");
+  assert.equal(back.boxes.find(b => b.id === "m2")!.state, "queued", "the card came back yellow or green rather than queued grey");
   stalled.destroy();
   const bounced = (await events()).filter(e => e.kind === "bounce");
   assert.equal(bounced.length, 1);
@@ -262,7 +262,7 @@ test("the lane's queue is handed out in order, one claim at a time, through acks
   for (const [id, text] of [["m1", "one"], ["m2", "two"], ["m3", "three"]]) {
     assert.equal((await post(`/send?box=${id}`, text)).status, 200);
   }
-  const order = [];
+  const order: string[] = [];
   for (let n = 0; n < 3; n++) {
     const claim = await api("/wait?owner=facilitator&timeout=3&agent=orderly");
     order.push(claim.body.box);

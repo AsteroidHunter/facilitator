@@ -3,12 +3,12 @@
 // A board that kept its first copy showed an old squid and an old version on the
 // install page until it was restarted. The gate is driven in its own Python
 // process from a copy of its files; no server or browser is started.
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { execFileSync } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+const assert: typeof import("node:assert/strict") = require('node:assert/strict');
+const { test }: typeof import("node:test") = require('node:test');
+const { execFileSync }: typeof import("node:child_process") = require('node:child_process');
+const fs: typeof import("node:fs") = require('node:fs');
+const os: typeof import("node:os") = require('node:os');
+const path: typeof import("node:path") = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || 'python3';
@@ -57,7 +57,7 @@ print(json.dumps({
   "missing_is_first": missing == first,
 }))
 `, app], { encoding: 'utf8' });
-    assert.deepEqual(JSON.parse(out.trim().split('\n').pop()), {
+    assert.deepEqual(JSON.parse(out.trim().split('\n').pop()!), {
       first_has_steps: true, changed_line: true, changed_version: true, missing_is_first: true,
     });
   } finally {

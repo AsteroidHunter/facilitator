@@ -4,12 +4,12 @@
 // Off with Chrome open it prints where to turn it on and asks y or l, and never
 // quits or waits for Chrome. No terminal asks nothing and changes nothing. The
 // fake Chrome holds a SingletonLock to its own pid, as Chrome does.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { spawn } = require("node:child_process");
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const { sandbox } = require("./installer-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const { sandbox }: import("./installer-sandbox.cts").Api = require("./installer-sandbox.cts");
 
 const PHONE = "Would you like to use the phone client? (y / n) ";
 const ASK = "Turn on Chrome graphics acceleration?\n\n  y - yes (recommended)\n  n - no\n\nanswer: ";
@@ -21,12 +21,12 @@ const IS_ON = "✓ Chrome graphics acceleration is on.";
 const REOPEN = "Quit and reopen Chrome for graphics acceleration to take place.";
 const COMMAND = "✓ facilitator command and agent skill installed";
 
-async function withChrome(mode, body, options = {}) {
+async function withChrome(mode: string, body: (run: ChromeAccelerationRun) => Promise<void>, options: Parameters<typeof sandbox>[0] = {}) {
   const f = await sandbox(options);
   const folder = path.join(f.home, "Library", "Application Support", "Google", "Chrome");
   const file = path.join(folder, "Local State");
   await fs.mkdir(folder, { recursive: true });
-  const state = { browser: { enabled_labs_experiments: [] }, profile: { info_cache: { Default: { name: "Ünïcode" } } } };
+  const state: { browser: object; profile: object; hardware_acceleration_mode?: { enabled: boolean } } = { browser: { enabled_labs_experiments: [] }, profile: { info_cache: { Default: { name: "Ünïcode" } } } };
   if (mode !== "absent") state.hardware_acceleration_mode = { enabled: mode === "on" };
   const original = JSON.stringify(state);
   await fs.writeFile(file, original);
@@ -39,14 +39,14 @@ async function withChrome(mode, body, options = {}) {
 }
 
 // a stand-in for Chrome on that folder, running until quit() is called
-async function fakeChrome(folder) {
+async function fakeChrome(folder: string) {
   const quitFile = path.join(folder, "..", "quit-chrome");
   const lock = path.join(folder, "SingletonLock");
   const child = spawn("sh", ["-c", `while [ ! -f "${quitFile}" ]; do sleep 0.1; done`], { stdio: "ignore" });
   await fs.symlink(`Sandbox-Mac.local-${child.pid}`, lock);
   const exited = new Promise(resolve => child.on("exit", resolve));
   return {
-    alive: () => { try { process.kill(child.pid, 0); return true; } catch { return false; } },
+    alive: () => { try { process.kill(child.pid!, 0); return true; } catch { return false; } },
     quit: async () => { await fs.writeFile(quitFile, ""); await exited; },
   };
 }
@@ -85,7 +85,7 @@ test("on with no terminal: the same one check line", async () => {
 });
 
 test("off, Chrome closed, y: backed up beside it, switched on, everything else kept, one check line", async () => {
-  for (const python of APPLE_PYTHON ? ["system", "apple"] : ["system"]) {
+  for (const python of APPLE_PYTHON ? ["system", "apple"] as const : ["system"] as const) {
     await withChrome("off", async ({ f, original, read, backup }) => {
       const { code, text, unsent } = await f.terminal([[PHONE, "n"], ["answer: ", "y"]]);
       assert.equal(code, 0, text);

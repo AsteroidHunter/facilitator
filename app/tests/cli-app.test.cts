@@ -11,36 +11,36 @@
 // read back as running from inside a bundle. Opening the app, Chrome and the phone link
 // are stubbed, so nothing outside the folder is opened, asked or changed; each test
 // stops only what it started.
-const assert = require("node:assert/strict");
-const { after, afterEach, before, test } = require("node:test");
-const { execFile, spawn } = require("node:child_process");
-const { createServer } = require("node:net");
-const { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, afterEach, before, test }: typeof import("node:test") = require("node:test");
+const { execFile, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:net") = require("node:net");
+const { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const DARWIN = process.platform === "darwin";
 
-let nest;        // everything here lives inside this folder
-let clone;       // the checkout: app/facilitator copied, app/server.py a stand-in, data/
-let cli;
-let bundle;      // a stand-in app's bundle; the app itself is /bin/sleep (appRunning)
-let port;
-const started = [];   // every process these tests spawned
-const appPids = [];   // the stand-in apps among them
+let nest: string;        // everything here lives inside this folder
+let clone: string;       // the checkout: app/facilitator copied, app/server.py a stand-in, data/
+let cli: string;
+let bundle: string;      // a stand-in app's bundle; the app itself is /bin/sleep (appRunning)
+let port: number;
+const started: (number | undefined)[] = [];   // every process these tests spawned
+const appPids: (number | undefined)[] = [];   // the stand-in apps among them
 
-function listenOn(number) {
-  const server = createServer();
+function listenOn(number: number): Promise<PortProbeNetServer> {
+  const server = createServer() as PortProbeNetServer;
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(number, "127.0.0.1", () => resolve(server));
   });
 }
 
-async function canBind(number) {
+async function canBind(number: number) {
   try {
     const server = await listenOn(number);
     await new Promise(resolve => server.close(resolve));
@@ -60,8 +60,8 @@ async function freePair() {
   throw new Error("no free pair of ports");
 }
 
-const sleep = ms => new Promise(done => setTimeout(done, ms));
-async function until(check, ms, what) {
+const sleep: (ms: number) => Promise<void> = ms => new Promise(done => setTimeout(done, ms));
+async function until(check: () => unknown, ms: number, what: string) {
   const deadline = Date.now() + ms;
   for (;;) {
     const got = await check();
@@ -71,7 +71,7 @@ async function until(check, ms, what) {
   }
 }
 
-function alive(pid) {
+function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
@@ -172,7 +172,7 @@ function loadCli() {
 
 // a CLI command in a python of its own: its printed lines and exit status, and the
 // JSON the last code line prints
-async function py(code, env = {}) {
+async function py(code: string, env: Record<string, string> = {}) {
   try {
     const got = await execFileAsync("python3", ["-c", `${loadCli()}\n${code}`],
       { cwd: clone, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(nest, "logs"),
@@ -183,7 +183,7 @@ async function py(code, env = {}) {
   }
 }
 // a command run as main() would, catching its exit
-const command = (call, after = "") => [
+const command = (call: string, after = "") => [
   "try:",
   `    ${call}`,
   "    code = 0",
@@ -192,9 +192,9 @@ const command = (call, after = "") => [
   after,
   "print(json.dumps({'exit': code if isinstance(code, (int, type(None))) else str(code), 'opened': OPENED}))",
 ].join("\n");
-const lastJson = out => JSON.parse(String(out).trim().split("\n").at(-1));
+const lastJson: (out: string) => any = out => JSON.parse(String(out).trim().split("\n").at(-1)!);
 
-function spawnTracked(argv, env = {}) {
+function spawnTracked(argv: string[], env: Record<string, string> = {}) {
   const child = spawn(argv[0], argv.slice(1), { env: { ...process.env, ...env }, stdio: "ignore", detached: true });
   child.unref();
   started.push(child.pid);
@@ -202,7 +202,7 @@ function spawnTracked(argv, env = {}) {
 }
 
 // the app and its guard running, with the record the guard would have written
-async function appRunning({ mode = "normal" } = {}) {
+async function appRunning({ mode = "normal" }: { mode?: string } = {}) {
   const marker = path.join(nest, `marker-${Date.now()}.txt`);
   const app = spawnTracked(["/bin/sleep", "600"]);
   appPids.push(app.pid);
@@ -222,14 +222,14 @@ async function appRunning({ mode = "normal" } = {}) {
   return { app, guard, marker, seen: lastJson(wrote.out) };
 }
 
-async function marks(marker) {
+async function marks(marker: string) {
   try { return (await readFile(marker, "utf8")).split("\n").filter(Boolean); } catch { return []; }
 }
 
 async function stopAll() {
   while (started.length) {
     const pid = started.pop();
-    try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    try { process.kill(pid!, "SIGKILL"); } catch { /* gone */ }
   }
   // servers the stand-in guards started are in sessions of their own: stopped by port
   const pids = await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])
@@ -282,7 +282,7 @@ test("run opens the app and waits for the board it brings up; no Chrome, no serv
     assert.deepEqual(said.opened, [bundle]);
     assert.match(got.out, new RegExp(`Board up on http://127\\.0\\.0\\.1:${port}`));
     assert.match(got.out, /Facilitator is live!/);
-    assert.ok(alive(board.pid));
+    assert.ok(alive(board.pid!));
     // a dry run says what it would open, and opens nothing
     const dry = await py(command("cli.cmd_run(['run', '--dry-run'])"));
     assert.deepEqual(lastJson(dry.out).opened, [bundle], "the dry run reached the opener, which says it");
@@ -321,7 +321,7 @@ test("stop asks the app to quit, waits for it and both ports, and says so", { sk
   assert.equal(said.exit, 0, got.out + got.err);
   assert.match(got.out, /Board stopped\. Facilitator quit\./);
   assert.deepEqual(await marks(running.marker), ["usr2"]);
-  assert.equal(alive(running.app.pid), false);
+  assert.equal(alive(running.app.pid!), false);
   assert.ok(await canBind(port) && await canBind(port + 1));
 });
 
@@ -342,7 +342,7 @@ test("in the app's own terminal stop refuses and signals nothing", { skip: !DARW
   assert.equal(lastJson(got.out).exit,
                "This is Facilitator's own terminal: quit Facilitator (Command + Q) to stop the board.");
   assert.deepEqual(await marks(running.marker), []);
-  assert.ok(alive(running.app.pid));
+  assert.ok(alive(running.app.pid!));
 });
 
 test("status says the app runs the board", { skip: !DARWIN }, async () => {
@@ -369,9 +369,9 @@ test("a stale record is not believed: dead pids, or a pid whose start time diffe
   ].join("\n"));
   assert.deepEqual(lastJson(got.out), { fresh: true, moved: false, not_app: false, installed: true });
   // and once the processes are gone the record still names them, and is not believed
-  process.kill(running.guard.pid, "SIGKILL");
-  process.kill(running.app.pid, "SIGKILL");
-  await until(() => !alive(running.guard.pid) && !alive(running.app.pid), 5000, "the stand-ins to go");
+  process.kill(running.guard.pid!, "SIGKILL");
+  process.kill(running.app.pid!, "SIGKILL");
+  await until(() => !alive(running.guard.pid!) && !alive(running.app.pid!), 5000, "the stand-ins to go");
   const gone = await py("print(json.dumps(cli.desktop_app()))");
   assert.equal(lastJson(gone.out).running, false);
 });
@@ -391,7 +391,7 @@ test("app install builds, installs and writes the record that run then honours",
     "print(json.dumps({'ran': RAN, 'record': rec, 'mode': mode}))",
   ].join("\n")));
   const lines = String(got.out).trim().split("\n");
-  const facts = JSON.parse(lines.at(-2));
+  const facts = JSON.parse(lines.at(-2)!);
   assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
   const project = path.join(clone, "desktop", "electron");
   const apps = path.join(nest, "Applications");

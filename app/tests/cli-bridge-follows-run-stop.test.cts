@@ -8,28 +8,28 @@
 // Tailscale is tests/fixtures/fake-tailscale.py, first on PATH, and the CLI is
 // driven through its own functions with the window and Chrome stubbed out, so
 // nothing real is signalled, opened or served.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const http = require("node:http");
-const net = require("node:net");
-const path = require("node:path");
-const { execFile, execFileSync } = require("node:child_process");
-const { promisify } = require("node:util");
-const box = require("./board-sandbox.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const http: typeof import("node:http") = require("node:http");
+const net: typeof import("node:net") = require("node:net");
+const path: typeof import("node:path") = require("node:path");
+const { execFile, execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const { promisify }: typeof import("node:util") = require("node:util");
+const box: import("./board-sandbox.cts").Api = require("./board-sandbox.cts");
 
 const execFileAsync = promisify(execFile);
 const PASS = "correct-horse-7!";
 const ROOT = box.ROOT;
 
-const up = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!"];
-const ON_LINE = why => `The phone link is off (${why}). Run facilitator bridge on when that is fixed.`;
-const OFF_LINE = why => `The phone link could not be taken off (${why}). Run facilitator bridge off when that is fixed.`;
+const up: (port: number) => string[] = port => [`Board up on http://127.0.0.1:${port}`, "Facilitator is live!"];
+const ON_LINE: (why: string) => string = why => `The phone link is off (${why}). Run facilitator bridge on when that is fixed.`;
+const OFF_LINE: (why: string) => string = why => `The phone link could not be taken off (${why}). Run facilitator bridge off when that is fixed.`;
 const NOTE = "A phone bridge is active. Turn it off with: facilitator bridge off";
-const MOVED = (old, next) => `Board moved to port ${next}: something else is using ${old} or ${old + 1}. ` +
+const MOVED = (old: number, next: number) => `Board moved to port ${next}: something else is using ${old} or ${old + 1}. ` +
   `It stays on ${next}, and run.config.json now says so.`;
 
-async function canBind(port) {
+async function canBind(port: number): Promise<boolean> {
   const probe = net.createServer();
   return new Promise(resolve => {
     probe.once("error", () => resolve(false));
@@ -38,7 +38,7 @@ async function canBind(port) {
 }
 
 // a run of n ports that can all be bound right now
-async function freeBlock(n) {
+async function freeBlock(n: number) {
   for (let attempt = 0; attempt < 200; attempt++) {
     const base = await box.freePortPair();
     if (base + n > 65535) continue;
@@ -50,13 +50,13 @@ async function freeBlock(n) {
 }
 
 // something else serving the web on a port: not a board
-async function webApp(port) {
+async function webApp(port: number) {
   const server = http.createServer((req, res) => res.end("<html>another program</html>"));
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
   return server;
 }
 
-function servingRule(phonePort) {
+function servingRule(phonePort: number) {
   return { TCP: { "443": { HTTPS: true } },
            Web: { [`${box.HOST}:443`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${phonePort}` } } } } };
 }
@@ -74,25 +74,25 @@ const OTHER_SERVE = {
   Services: { "svc:docs": { TCP: { "443": { HTTPS: true } } } },
 };
 
-function rootTarget(place) {
+function rootTarget(place: BoardSandbox) {
   const web = box.serveState(place).Web || {};
   const root = web[`${box.HOST}:443`]?.Handlers?.["/"];
   return root ? root.Proxy : null;
 }
 
-function mutations(place) {
+function mutations(place: BoardSandbox) {
   return box.tailscaleCalls(place).filter(c => c[0] === "serve" && c[1] !== "status");
 }
 
-function bridgeLog(place) {
+function bridgeLog(place: BoardSandbox) {
   if (!fs.existsSync(place.logs)) return [];
   return fs.readdirSync(place.logs).filter(name => name.startsWith("bridge-"))
-    .flatMap(name => fs.readFileSync(path.join(place.logs, name), "utf8").split("\n").filter(Boolean).map(JSON.parse));
+    .flatMap(name => fs.readFileSync(path.join(place.logs, name), "utf8").split("\n").filter(Boolean).map(JSON.parse as (line: string) => any));
 }
 
 // a sandbox board that is not running, on a pair of its own; a password makes
 // it a checkout whose phone client is set up
-async function board(name, { password = true, serve = {}, status, control, port } = {}) {
+async function board(name: string, { password = true, serve = {}, status, control, port }: { password?: boolean; serve?: Record<string, unknown>; status?: Record<string, unknown>; control?: Record<string, unknown>; port?: number } = {}) {
   port = port || await box.freePortPair();
   const place = box.sandbox(name, { config: { port } });
   if (password) {
@@ -106,7 +106,7 @@ async function board(name, { password = true, serve = {}, status, control, port 
 // the CLI loaded as a module in a sandbox, with the window and Chrome stubbed:
 // every page it would open is recorded instead. change_bridge is watched: each
 // Serve change is written down with whether the board answered at that moment
-async function cli(place, port, lines, extra = {}) {
+async function cli(place: BoardSandbox, port: number, lines: string[], extra: Record<string, string> = {}): Promise<CliBridgeFollowsRun> {
   const code = [
     "import importlib.machinery, importlib.util, json, sys",
     `loader = importlib.machinery.SourceFileLoader("facilitator_cli", ${JSON.stringify(path.join(place.app, "facilitator"))})`,
@@ -133,7 +133,7 @@ async function cli(place, port, lines, extra = {}) {
   const done = await execFileAsync(box.PYTHON, ["-c", code], { cwd: place.app, env: box.env(place, extra), timeout: 90000 })
     .then(ok => ({ code: 0, ...ok }), error => error);
   const all = String(done.stdout || "").split("\n");
-  const take = prefix => {
+  const take: (prefix: string) => any = prefix => {
     const at = all.findIndex(line => line.startsWith(prefix));
     return at === -1 ? [] : JSON.parse(all[at].slice(prefix.length));
   };
@@ -142,16 +142,16 @@ async function cli(place, port, lines, extra = {}) {
            windows: take("WINDOWS "), seen: take("SEEN ") };
 }
 
-const run = (place, port, flags = []) => cli(place, port, [`cli.cmd_run(${JSON.stringify(["run", ...flags])})`]);
-const stop = (place, port, flags = [], extra = []) =>
+const run = (place: BoardSandbox, port: number, flags: string[] = []) => cli(place, port, [`cli.cmd_run(${JSON.stringify(["run", ...flags])})`]);
+const stop = (place: BoardSandbox, port: number, flags: string[] = [], extra: string[] = []) =>
   cli(place, port, [...extra, `cli.cmd_stop(${JSON.stringify(["stop", ...flags])})`]);
 
-function serverPid(place) {
+function serverPid(place: BoardSandbox) {
   return JSON.parse(fs.readFileSync(path.join(place.data, "server.lock"), "utf8")).pid;
 }
 
 // a sandbox's own server, ended for certain even when it ignores SIGTERM
-function killOwnServer(place) {
+function killOwnServer(place: BoardSandbox) {
   try {
     const pid = serverPid(place);
     const line = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
@@ -159,7 +159,7 @@ function killOwnServer(place) {
   } catch {}
 }
 
-async function answers(port) {
+async function answers(port: number) {
   return fetch(`http://127.0.0.1:${port}/state`).then(() => true, () => false);
 }
 
@@ -218,7 +218,7 @@ test("run keeps other Serve entries, whatever it does to the root", async () => 
   }
 });
 
-const CANNOT = [
+const CANNOT: [string, { status?: Record<string, unknown> }, Record<string, unknown>, string][] = [
   ["Tailscale not connected", { status: { ...box.CONNECTED, BackendState: "Stopped" } }, {},
     ON_LINE("tailscale: not connected; no changes made")],
   ["HTTPS certificates off", { status: { ...box.CONNECTED, CertDomains: [] } }, {},
@@ -269,7 +269,7 @@ test("with no Tailscale installed, run says the link is off and stop has nothing
 
 test("run on a checkout with no phone password touches nothing and says nothing about the bridge", async () => {
   // the one call left is the server's own, a read of the Serve rules before it binds
-  for (const [label, status] of [["connected", undefined], ["stopped", { ...box.CONNECTED, BackendState: "Stopped" }]]) {
+  for (const [label, status] of [["connected", undefined], ["stopped", { ...box.CONNECTED, BackendState: "Stopped" }]] as [string, Record<string, unknown> | undefined][]) {
     const { place, port } = await board("follow-run-nopass", { password: false, status });
     try {
       const started = await run(place, port);
@@ -536,7 +536,7 @@ test("restart still touches no bridge, and the usage says what run and stop now 
 
   const opening = source.indexOf('"""');
   const usage = source.slice(opening, source.indexOf('"""', opening + 3));
-  const part = (from, to) => usage.slice(usage.indexOf(from), usage.indexOf(to));
+  const part = (from: string, to: string) => usage.slice(usage.indexOf(from), usage.indexOf(to));
   const runUsage = part("  facilitator run ", "  facilitator restart ");
   const restartUsage = part("  facilitator restart ", "  facilitator stop ");
   const stopUsage = part("  facilitator stop ", "  facilitator status");

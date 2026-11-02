@@ -1,5 +1,5 @@
 """A real-TCP write-stall probe for the transport regression, run from
-bridge-transport.test.cjs. The Node test runner cannot set a socket's receive
+bridge-transport.test.cts. The Node test runner cannot set a socket's receive
 buffer, and this machine's loopback will buffer a whole large answer, so a
 non-reading Node socket cannot force the server's write to pause here. Python
 can: it clamps the client receive buffer small, so the server's write pauses

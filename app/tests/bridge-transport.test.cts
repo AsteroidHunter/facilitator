@@ -14,17 +14,17 @@
 // deadlines are patched down so the suite runs in seconds, and the response
 // targets are loopback numbers, not what a phone sees through a tunnel. The
 // suite never touches port 8877.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFile, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { createServer } = require("node:http");
-const net = require("node:net");
-const { mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFile, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const { createServer }: typeof import("node:http") = require("node:http");
+const net: typeof import("node:net") = require("node:net");
+const { mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsyncLocal = promisify(execFile);
 
@@ -36,16 +36,16 @@ const BODY_READ_S = 1.0;         // BODY_READ_TIMEOUT in this fixture
 const WAIT_SLOTS = 2;            // WAIT_SLOTS in this fixture
 const BIG = "x".repeat(900 * 1024);   // one reply under the 1 MB body cap; four of them, three fields each, make the board ~11 MB
 
-let outer;
-let app;
-let logs;
-let port;
-let origin;
-let child;
+let outer: string;
+let app: string;
+let logs: string;
+let port: number;
+let origin: string;
+let child: BridgeTransportServer;
 
 async function freePort() {
-  const probe = createServer();
-  await new Promise((resolve, reject) => {
+  const probe = createServer() as PortProbeHttpServer;
+  await new Promise<void>((resolve, reject) => {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", resolve);
   });
@@ -54,13 +54,13 @@ async function freePort() {
   return chosen;
 }
 
-function patch(source, from, to) {
+function patch(source: string, from: string, to: string) {
   const out = source.replace(from, to);
   assert.notEqual(out, source, `fixture patch did not apply: ${from}`);
   return out;
 }
 
-async function startServer(extraEnv = {}) {
+async function startServer(extraEnv: Record<string, string> = {}) {
   child = spawn("python3", [path.join(app, "server.py")], {
     cwd: app,
     env: { ...process.env, FACILITATOR_TEST_PORT: String(port), FACILITATOR_LOG_DIR: logs,
@@ -92,7 +92,7 @@ async function stopServer() {
 }
 
 async function events() {
-  const out = [];
+  const out: any[] = [];
   for (const name of (await readdir(logs)).sort()) {
     for (const line of (await readFile(path.join(logs, name), "utf8")).split("\n")) {
       if (line !== "") out.push(JSON.parse(line));
@@ -101,7 +101,7 @@ async function events() {
   return out;
 }
 
-async function eventsUntil(test, ms = 5000) {
+async function eventsUntil(test: (event: any) => boolean, ms = 5000) {
   const deadline = Date.now() + ms;
   for (;;) {
     const seen = await events();
@@ -120,7 +120,7 @@ async function eventsUntil(test, ms = 5000) {
 // request the moment it is called, and hands back the status, the parsed body
 // and the headers plainly. That keeps a long poll opened here honestly on the
 // wire and a reset from ever escaping as an unhandled rejection.
-function httpReq(method, pathname, body) {
+function httpReq<T = any>(method: string, pathname: string, body?: string): Promise<BridgeTransportAnswer<T>> {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const data = body == null ? null : Buffer.from(body);
@@ -143,19 +143,19 @@ function httpReq(method, pathname, body) {
     request.end();
   });
 }
-function httpGet(pathname) {
-  return httpReq("GET", pathname);
+function httpGet<T = any>(pathname: string) {
+  return httpReq<T>("GET", pathname);
 }
-async function post(route, body) {
+async function post(route: string, body?: string) {
   return httpReq("POST", route, body);
 }
 
 // a raw connection: the request goes out as bytes and nothing is ever read
 // back, so the kernel's receive buffer fills and the server's send stalls
-function openStalledReader(request) {
+function openStalledReader(request: string): Promise<{ socket: import("node:net").Socket; closed: Promise<number> }> {
   return new Promise((resolve, reject) => {
     const socket = net.connect(port, "127.0.0.1");
-    const closed = new Promise(done => {
+    const closed = new Promise<number>(done => {
       socket.on("close", () => done(Date.now()));
       socket.on("error", () => {});   // a reset is the expected end of this socket
     });
@@ -234,10 +234,10 @@ test("a reader that stops reading a large board holds no command or claim up, an
   assert.ok(claim.ms < LOCAL_TARGET_MS, `/wait took ${claim.ms} ms behind a stalled reader`);
   assert.equal((await post(`/ack?owner=facilitator&token=${claim.body.ack}`)).status, 200);
   assert.equal((await post("/reply?box=0", "answered behind a stalled reader")).status, 200);
-  const again = await httpGet("/state");
+  const again = await httpGet<BridgeTransportState>("/state");
   assert.equal(again.status, 200, "a second reader could not read while the first stalled");
-  assert.deepEqual(again.body.boxes.find(b => b.id === "0").pendingTexts, [], "the send behind the stall did not land");
-  assert.equal(again.body.boxes.find(b => b.id === "0").replyFull, "answered behind a stalled reader");
+  assert.deepEqual(again.body.boxes.find(b => b.id === "0")!.pendingTexts, [], "the send behind the stall did not land");
+  assert.equal(again.body.boxes.find(b => b.id === "0")!.replyFull, "answered behind a stalled reader");
 
   // the stalled connection does not leak on the peer resetting it either, which
   // is what a phone dropping off the tunnel looks like. (Node cannot set a small
@@ -263,7 +263,7 @@ test("a real stalled reader is cut at the write deadline, in both clock ordering
     const { stdout } = await execFileAsyncLocal(
       "python3", [path.join(__dirname, "transport_stall_probe.py"), path.join(ROOT, "server.py"), String(stall), String(keepalive)],
       { env: process.env, maxBuffer: 8 * 1024 * 1024, timeout: 60000 });
-    const seen = JSON.parse(stdout.trim().split("\n").at(-1));
+    const seen = JSON.parse(stdout.trim().split("\n").at(-1)!);
     const label = `stall ${stall}s, keep-alive ${keepalive}s`;
     assert.ok(seen.board_bytes > 8 * 1024 * 1024, `${label}: board only ${seen.board_bytes} bytes`);
     assert.equal(seen.established_during, 1, `${label}: the stalled reader did not hold a connection`);
@@ -342,7 +342,7 @@ test("the write-stall deadline cuts a stuck write even while the transport is cl
     "    print(json.dumps(out))",
     "asyncio.run(main())",
   ].join("\n")], { cwd: app, env: { ...process.env, FACILITATOR_TEST_PORT: String(port) } });
-  const out = JSON.parse(stdout.trim().split("\n").at(-1));
+  const out = JSON.parse(stdout.trim().split("\n").at(-1)!);
   assert.equal(out.first_timer_armed, true, "a new connection did not arm the first-request timer");
   assert.equal(out.stall_timer_armed, true, "a paused write did not arm the stall deadline");
   assert.equal(out.aborted_when_stuck, true, "a write paused past the deadline was not cut");
@@ -356,7 +356,7 @@ test("the write-stall deadline cuts a stuck write even while the transport is cl
 });
 
 test("a body over the cap is refused before it is read, and one that never arrives is refused on its clock", async () => {
-  const tooBig = await new Promise((resolve, reject) => {
+  const tooBig = await new Promise<string>((resolve, reject) => {
     const socket = net.connect(port, "127.0.0.1", () => {
       socket.write("POST /send?box=0 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2000000\r\n\r\n");
     });
@@ -372,7 +372,7 @@ test("a body over the cap is refused before it is read, and one that never arriv
   assert.match(tooBig, /connection: close/i, "a refused body leaves the connection open with unread bytes on it");
 
   const started = Date.now();
-  const never = await new Promise((resolve, reject) => {
+  const never = await new Promise<string>((resolve, reject) => {
     const socket = net.connect(port, "127.0.0.1", () => {
       socket.write("POST /send?box=0 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\n");
     });
@@ -386,13 +386,13 @@ test("a body over the cap is refused before it is read, and one that never arriv
   const took = (Date.now() - started) / 1000;
   assert.match(never, /^HTTP\/1\.1 408 /, never.split("\r\n")[0] || "no answer at all");
   assert.ok(took >= BODY_READ_S * 0.8 && took < BODY_READ_S + 3, `the body clock ran ${took.toFixed(2)} s against ${BODY_READ_S} s`);
-  const state = (await httpGet("/state")).body;
-  assert.deepEqual(state.boxes.find(b => b.id === "0").pendingTexts, [], "a refused body left a message behind");
+  const state = (await httpGet<BridgeTransportState>("/state")).body;
+  assert.deepEqual(state.boxes.find(b => b.id === "0")!.pendingTexts, [], "a refused body left a message behind");
 });
 
 test("a connection that opens and never asks is closed on the first-request clock", async () => {
   const started = Date.now();
-  const closedAt = await new Promise((resolve, reject) => {
+  const closedAt = await new Promise<number | null>((resolve, reject) => {
     const socket = net.connect(port, "127.0.0.1");
     socket.on("close", () => resolve(Date.now()));
     socket.on("error", reject);
@@ -405,7 +405,7 @@ test("a connection that opens and never asks is closed on the first-request cloc
 
 test("the listeners' seats are counted: past them a wait is told to come back, and commands are never counted", async () => {
   // each slot-filling wait on its own socket, dispatched at once
-  const waiting = [];
+  const waiting: Promise<BridgeTransportAnswer>[] = [];
   for (let n = 0; n < WAIT_SLOTS; n++) {
     waiting.push(httpGet(`/wait?owner=pastureland&timeout=4&agent=seat${n}`));
   }
@@ -438,15 +438,15 @@ test("the listeners' seats are counted: past them a wait is told to come back, a
 });
 
 test("a burst of readers and senders is answered whole, in order, with no refusal", async () => {
-  const burst = [];
+  const burst: Promise<number | undefined>[] = [];
   for (let n = 0; n < 20; n++) {
     burst.push(httpGet("/state").then(r => r.status));
     burst.push(post("/send?box=0", `burst ${n}`).then(r => r.status));
   }
   const statuses = await Promise.all(burst);
   assert.ok(statuses.every(s => s === 200), statuses.join(","));
-  const state = (await httpGet("/state")).body;
-  const texts = state.boxes.find(b => b.id === "0").pendingTexts;
+  const state = (await httpGet<BridgeTransportState>("/state")).body;
+  const texts = state.boxes.find(b => b.id === "0")!.pendingTexts;
   assert.equal(texts.length, 20);
   assert.deepEqual([...texts].sort(), texts.map((_, i) => `burst ${i}`).sort());
   assert.equal((await post("/dismiss?box=0")).status, 200);
@@ -472,10 +472,10 @@ test("a stop sends a waiting listener home at once and leaves within its grace",
   assert.deepEqual(answer, { idle: true }, JSON.stringify(answer));
   const [code] = await once(child, "exit");
   const took = Date.now() - started;
-  assert.equal(code, 0, child.output());
+  assert.equal(code, 0, child.output!());
   assert.ok(took < 5000, `the stop took ${took} ms`);
   const stops = (await events()).filter(e => e.kind === "stop");
   assert.equal(stops.length, 1);
   assert.equal(stops[0].reason, "SIGTERM");
-  assert.equal(child.output(), "");
+  assert.equal(child.output!(), "");
 });

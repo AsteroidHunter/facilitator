@@ -7,19 +7,19 @@
 // checkout, with uv faked by a stand-in for subprocess.run that makes the
 // files uv would make. Every board lookup is stubbed, so nothing here asks a
 // real port, installs a Python or touches a real .venv.
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const { execFile } = require("node:child_process");
-const fs = require("node:fs/promises");
-const os = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs/promises") = require("node:fs/promises");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
 
 const exec = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const UV = "/fake/uv";
-const dirs = [];
+const dirs: string[] = [];
 
 after(async () => {
   for (const dir of dirs) await fs.rm(dir, { recursive: true, force: true });
@@ -37,12 +37,12 @@ async function checkout() {
 }
 
 // the checkout's data/, where its .venv is
-const data = dir => path.join(dir, "..", "data");
+const data: (dir: string) => string = dir => path.join(dir, "..", "data");
 
 // a .venv in the folder given, as a past install left it: python3 is "exec"
 // (a real executable file), "missing", "dangling" (a link to nothing) or
 // "plain" (not executable)
-async function makeVenv(dir, { version = "3.10.16", key = "version_info", python3 = "exec" } = {}) {
+async function makeVenv(dir: string, { version = "3.10.16", key = "version_info", python3 = "exec" }: { version?: string | null; key?: string; python3?: string } = {}) {
   const bin = path.join(dir, ".venv", "bin");
   await fs.mkdir(bin, { recursive: true });
   if (version !== null) await fs.writeFile(path.join(dir, ".venv", "pyvenv.cfg"), `home = /old\n${key} = ${version}\n`);
@@ -101,7 +101,7 @@ def finish(call):
         "old": (venv / "old-marker").exists(), "stopped_flag": cli.env_stopped_board}))
 `;
 
-async function drive(dir, body) {
+async function drive(dir: string, body: string): Promise<AppPythonResult> {
   const code = `${SETUP}\n${body}`;
   const env = { ...process.env, HOME: path.join(dir, "home"), FACILITATOR_LOG_DIR: path.join(dir, "logs") };
   const { stdout } = await exec(PYTHON, ["-c", code, path.join(dir, "facilitator")], { cwd: dir, env, timeout: 30000 })
@@ -113,11 +113,11 @@ async function drive(dir, body) {
 
 const VENV_CALL = `${UV} venv --clear --managed-python --python 3.14 .venv`;
 const INSTALL_CALL = `${UV} python install --no-bin 3.14`;
-const SYNC_CALL = dir => `${UV} pip sync --require-hashes --python .venv/bin/python ${path.join(dir, "requirements.txt")}`;
-const lines = res => res.calls.map(c => c.join(" "));
+const SYNC_CALL: (dir: string) => string = dir => `${UV} pip sync --require-hashes --python .venv/bin/python ${path.join(dir, "requirements.txt")}`;
+const lines: (res: AppPythonResult) => string[] = res => res.calls.map(c => c.join(" "));
 
 test("the Python .venv is on is read from pyvenv.cfg, and a python3 that cannot run reads as none", async () => {
-  const cases = [
+  const cases: [{ version: string | null; key?: string; python3?: string }, string | null][] = [
     [{ version: "3.14.0" }, "3.14"],
     [{ version: "3.10.16", key: "version" }, "3.10"],
     [{ version: "3.9.6" }, "3.9"],
@@ -141,7 +141,7 @@ test("a .venv on another Python is rebuilt on 3.14 after uv installs it, and say
     [{ version: "3.10.16" }, "it was on Python 3.10"],
     [{ version: "3.13.5" }, "it was on Python 3.13"],
     [{ version: "3.14.0", python3: "dangling" }, "its Python is missing or broken"],
-  ]) {
+  ] as [{ version: string; python3?: string }, string][]) {
     const dir = await checkout();
     await makeVenv(data(dir), venv);
     const res = await drive(dir, `finish(lambda: cli.ensure_env(UV, quiet=True))`);
@@ -207,7 +207,7 @@ test("a .venv that is a link is never cleared through it", async () => {
 
 // the board as the stubs describe it: where server.lock points, what answers
 // there, and what the safe stop finds and does
-function board({ pwd = "HERE", refuse = null, stopRefuse = null, listening = true } = {}) {
+function board({ pwd = "HERE", refuse = null, stopRefuse = null, listening = true }: { pwd?: string; refuse?: string | null; stopRefuse?: string | null; listening?: boolean } = {}) {
   return [
     "cli.lock_port = lambda: 9100",
     `cli.board_state = lambda port: (EVENTS.append("state " + str(port)), {"pwd": ${pwd === "HERE" ? "str(cli.CLONE)" : JSON.stringify(pwd)}, "boxes": []})[1]`,
@@ -309,11 +309,11 @@ except SystemExit as stop:
 `;
   const { stdout } = await exec(PYTHON, ["-c", code, path.join(dir, "server.py")],
     { cwd: dir, env: { ...process.env, FACILITATOR_LOG_DIR: logs }, timeout: 30000 });
-  const res = JSON.parse(stdout.trim().split("\n").find(l => l.startsWith("RESULT ")).slice("RESULT ".length));
+  const res = JSON.parse(stdout.trim().split("\n").find(l => l.startsWith("RESULT "))!.slice("RESULT ".length));
   assert.equal(res.exit, "facilitator's server needs Python 3.11 or newer and this is 3.10.4. Start it with "
     + "facilitator run, which uses the Python 3.14 in .venv, or run ./install.sh to rebuild .venv.");
   assert.equal(res.libraries, false, "starlette was imported before the refusal");
-  const written = [];
+  const written: any[] = [];
   for (const name of await fs.readdir(logs)) {
     for (const line of (await fs.readFile(path.join(logs, name), "utf8")).split("\n")) if (line) written.push(JSON.parse(line));
   }
@@ -327,7 +327,7 @@ test("the pin is one Python and one uv, named the same in the command and the in
   const sh = await fs.readFile(path.join(ROOT, "..", "install.sh"), "utf8");
   assert.match(cli, /^APP_PYTHON = "3\.14"/m);
   assert.match(sh, /^MANAGED_PYTHON='3\.14'/m);
-  const [, major, minor, patch] = cli.match(/^UV_MIN = \((\d+), (\d+), (\d+)\)/m);
+  const [, major, minor, patch] = cli.match(/^UV_MIN = \((\d+), (\d+), (\d+)\)/m)!;
   assert.match(sh, new RegExp(`^UV_MIN='${major}\\.${minor}\\.${patch}'`, "m"));
   // every environment uv makes is made on the pinned, uv-managed Python
   const made = cli.match(/\[uv, "venv"[^\]]*\]/g);
@@ -344,11 +344,11 @@ test("the command itself still runs on the python3 macOS ships", { skip: !requir
   const dir = await checkout();
   await fs.copyFile(path.join(ROOT, "shell_integration.py"), path.join(dir, "shell_integration.py"));
   const cli = path.join(dir, "facilitator");
-  const run = args => exec("/usr/bin/python3", [cli, ...args], { cwd: dir }).then(ok => ({ code: 0, ...ok }), error => error);
+  const run: (args: string[]) => Promise<any> = args => exec("/usr/bin/python3", [cli, ...args], { cwd: dir }).then(ok => ({ code: 0, ...ok }), error => error);
   const nonsense = await run(["nonsense"]);
   assert.equal(nonsense.code, 1);
   assert.match(nonsense.stderr, /facilitator update/);
-  for (const [args, usage] of [[["update", "--help"], /usage: facilitator update/], [["uninstall", "--help"], /usage: facilitator uninstall/]]) {
+  for (const [args, usage] of [[["update", "--help"], /usage: facilitator update/], [["uninstall", "--help"], /usage: facilitator uninstall/]] as [string[], RegExp][]) {
     const done = await run(args);
     assert.equal(done.code, 0, `${args.join(" ")}: ${done.stderr}`);
     assert.match(done.stdout, usage);

@@ -7,19 +7,19 @@
 // with fakes that create the same files those tools would, so the test checks
 // the orchestration and the file set before and after rather than downloading
 // anything. state is stubbed too, so nothing here ever touches a real port.
-const assert = require("node:assert/strict");
-const { after, test } = require("node:test");
-const { execFile } = require("node:child_process");
-const { copyFile, cp, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, cp, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const UV = "/fake/uv";
 const NPM = "/fake/npm";
-const dirs = [];
+const dirs: string[] = [];
 
 // a pristine clone: only the tracked files install needs, laid out as the
 // repository is: the launcher and .agents/ at the top, the program in app/.
@@ -47,7 +47,7 @@ async function freshClone() {
 }
 
 // the clone's data/ beside its app/
-function data(dir) {
+function data(dir: string) {
   return path.join(dir, "..", "data");
 }
 
@@ -55,7 +55,7 @@ function data(dir) {
 // no and then yes. Its attachments are in data/uploads and, from before they
 // left the repo, data/uploads-old; a folder of someone's own notes sits
 // beside the clone
-async function fabricateData(dir) {
+async function fabricateData(dir: string) {
   await mkdir(data(dir), { recursive: true });
   await writeFile(path.join(data(dir), "state.json"), "{}");
   await writeFile(path.join(data(dir), "settings.json"), "{}");
@@ -78,7 +78,7 @@ async function fabricateData(dir) {
   await writeFile(path.join(data(dir), "logs", "server-20260915.log"), "line");
 }
 
-function uploads(dir) {
+function uploads(dir: string) {
   return path.join(data(dir), "uploads");
 }
 
@@ -87,7 +87,7 @@ after(async () => {
 });
 
 // the CLI is a command with no .py on the end, so it is loaded by name and path
-function loadCli(dir) {
+function loadCli(dir: string) {
   return [
     "import importlib.machinery, importlib.util, io, json, os, subprocess, sys, types, contextlib",
     `loader = importlib.machinery.SourceFileLoader("facilitator_cli", ${JSON.stringify(path.join(dir, "facilitator"))})`,
@@ -109,9 +109,9 @@ function loadCli(dir) {
 // uv installer script, run by sh, prints its lines and then exits with an error;
 // either way it prints progress lines of its own, as the real one does.
 function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 0.11.18 (fake)",
-  installer = "good", sha256sum = "/fake/sha256sum", shasum = null, npmFails = false, shFails = false } = {}) {
+  installer = "good", sha256sum = "/fake/sha256sum", shasum = null, npmFails = false, shFails = false }: { uv?: boolean; node?: boolean; brew?: boolean; up?: boolean | "refused"; uvSays?: string; installer?: "good" | "tampered" | "empty"; sha256sum?: string | null; shasum?: string | null; npmFails?: boolean; shFails?: boolean } = {}) {
   const served = { good: "INSTALLER", tampered: "b'#!/bin/sh\\necho changed\\n'", empty: "b''" }[installer];
-  const tool = path => path ? JSON.stringify(path) : "None";
+  const tool: (path: string | null) => string = path => path ? JSON.stringify(path) : "None";
   return [
     "import hashlib",
     `UV = ${JSON.stringify(UV)}`,
@@ -185,7 +185,7 @@ function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 
 }
 
 // run one command with stdout captured, then report the file set and the calls
-function snapshot(callLine) {
+function snapshot(callLine: string) {
   return [
     "buf = io.StringIO()",
     "result_exit = None",
@@ -225,9 +225,9 @@ function snapshot(callLine) {
   ].join("\n");
 }
 
-async function run(dir, body, env = {}) {
+async function run<T = CliInstallResult>(dir: string, body: string, env: Record<string, string> = {}): Promise<T> {
   let stdout;
-  const isolatedEnv = { ...process.env, HOME: path.join(dir, "home"), FACILITATOR_LOG_DIR: path.join(data(dir), "logs") };
+  const isolatedEnv: NodeJS.ProcessEnv = { ...process.env, HOME: path.join(dir, "home"), FACILITATOR_LOG_DIR: path.join(data(dir), "logs") };
   for (const name of ["ZDOTDIR", "BASH_ENV", "ENV"]) delete isolatedEnv[name];
   try {
     ({ stdout } = await execFileAsync("python3", ["-c", `${loadCli(dir)}\n${body}`], {
@@ -243,9 +243,9 @@ async function run(dir, body, env = {}) {
   return JSON.parse(line.slice("RESULT ".length));
 }
 
-const installed = files => files.venv && files.run_config && files.seed;
+const installed: (files: Record<string, boolean>) => boolean = files => files.venv && files.run_config && files.seed;
 const NPM_CI = [NPM, "ci", "--ignore-scripts", "--no-audit", "--no-fund"];
-const npmRuns = calls => calls.filter(c => c[0] === NPM);
+const npmRuns: (calls: string[][]) => string[][] = calls => calls.filter(c => c[0] === NPM);
 
 test("install uses the script while uninstall remains a command", async () => {
   const dir = await freshClone();
@@ -290,7 +290,7 @@ test("install creates the environment and the config in one run, and no test pac
   // the app's Python comes from uv and nowhere else, before the environment
   // that stands on it, which stands before the packages go in
   const lines = res.calls.map(c => c.join(" "));
-  const at = line => lines.indexOf(line);
+  const at: (line: string) => number = line => lines.indexOf(line);
   assert.ok(at(`${UV} python install --no-bin 3.14`) >= 0, lines.join(" | "));
   assert.ok(at(`${UV} python install --no-bin 3.14`) < at(`${UV} venv --clear --managed-python --python 3.14 .venv`), lines.join(" | "));
   assert.ok(at(`${UV} venv --clear --managed-python --python 3.14 .venv`) < at(`${UV} pip sync --require-hashes --python .venv/bin/python ${path.join(dir, "requirements.txt")}`), lines.join(" | "));
@@ -442,12 +442,12 @@ test("install takes --dev and nothing else", async () => {
 test("the test packages are one exact version, locked with a fingerprint on every file, and kept out of git", async () => {
   const manifest = JSON.parse(await readFile(path.join(ROOT, "tests", "package.json"), "utf8"));
   const lock = JSON.parse(await readFile(path.join(ROOT, "tests", "package-lock.json"), "utf8"));
-  const wanted = Object.entries(manifest.dependencies);
+  const wanted = Object.entries<string>(manifest.dependencies);
   assert.ok(wanted.length >= 1 && !manifest.devDependencies && !manifest.optionalDependencies && !manifest.scripts, "an unexpected section in tests/package.json");
   for (const [name, version] of wanted) assert.match(version, /^\d+\.\d+\.\d+$/, `${name} is not one exact version: ${version}`);
   assert.equal(lock.lockfileVersion, 3);
   assert.deepEqual(lock.packages[""].dependencies, manifest.dependencies, "the lockfile was made for other packages");
-  for (const [place, entry] of Object.entries(lock.packages)) {
+  for (const [place, entry] of Object.entries<{ integrity: string; resolved: string; version: string; hasInstallScript?: boolean }>(lock.packages)) {
     if (!place) continue;
     assert.match(entry.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, `${place} has no sha512 fingerprint`);
     assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/[^?#]+\.tgz$/, `${place} does not come from the npm registry by name`);
@@ -477,7 +477,7 @@ test("install writes the config files and its record into data/, and nothing bes
   assert.equal(res.exit, null, res.out);
   for (const name of ["run.config.json", "seed.json", ".facilitator-install.json"])
     await readFile(path.join(data(dir), name), "utf8");
-  const after = (await require("node:fs/promises").readdir(dir)).filter(n => n !== "__pycache__").sort();
+  const after = (await require("node:fs/promises").readdir(dir) as string[]).filter(n => n !== "__pycache__").sort();
   assert.deepEqual(after, before, "install wrote beside the code");
   assert.equal((await require("node:fs/promises").stat(data(dir))).mode & 0o777, 0o700, "data/ is not private");
   // the example's own words, with the port install picked
@@ -552,7 +552,7 @@ test("a failed step's held output is cut to its last ten lines, without colour, 
     "  'none': cli.held_lines('uv', '', b'\\n \\n', None),",
     "}))",
   ].join("\n");
-  const res = await run(dir, body);
+  const res = await run<{ lines: string[]; redraw: string[]; none: string[] }>(dir, body);
   assert.deepEqual(res.lines, ["Last lines from uv:", ...[6, 7, 8, 9, 10, 11, 12, 13, 14].map(n => `  line ${n}`), "  error: it broke"]);
   assert.deepEqual(res.redraw, ["Last lines from uv:", "  100% done"]);
   assert.deepEqual(res.none, []);
@@ -576,7 +576,7 @@ test("the uv installer is one exact version, fetched over https only and run onl
 });
 
 test("a uv installer that does not match its fingerprint is refused and never run", async () => {
-  for (const installer of ["tampered", "empty"]) {
+  for (const installer of ["tampered", "empty"] as const) {
     const dir = await freshClone();
     const res = await run(dir, stubs({ uv: false, installer }) + "\n" + snapshot("cli.cmd_install(['install'])"));
     assert.ok(typeof res.exit === "string", `${installer}: the install went on`);
@@ -586,7 +586,7 @@ test("a uv installer that does not match its fingerprint is refused and never ru
   }
   const dir = await freshClone();
   const res = await run(dir, stubs({ uv: false, installer: "tampered" }) + "\n" + snapshot("cli.cmd_install(['install'])"));
-  assert.equal(res.exit.trim(), "⚠ The uv installer from astral.sh is not the one this checkout expects.\n  Nothing was run. Install uv yourself, then run ./install.sh again.");
+  assert.equal(res.exit!.trim(), "⚠ The uv installer from astral.sh is not the one this checkout expects.\n  Nothing was run. Install uv yourself, then run ./install.sh again.");
 });
 
 test("uv's installer checks its own downloads on a Mac, which has shasum and no sha256sum", {
@@ -595,10 +595,10 @@ test("uv's installer checks its own downloads on a Mac, which has shasum and no 
   const dir = await freshClone();
   const res = await run(dir, stubs({ uv: false, sha256sum: null, shasum: "/usr/bin/shasum" }) + "\n" + snapshot("cli.cmd_install(['install'])"));
   assert.equal(res.exit, null, res.out);
-  assert.match(res.sh.shim, /shasum/, "no sha256sum was provided to the installer");
+  assert.match(res.sh.shim!, /shasum/, "no sha256sum was provided to the installer");
   // the same line a sha256sum prints for the file holding one letter
-  assert.equal(res.sh.shim_says.split(" ")[0], require("node:crypto").createHash("sha256").update("x").digest("hex"));
-  assert.match(res.sh.shim_says, / \*.*probe\.txt\n$/, "the shim did not answer in sha256sum's format");
+  assert.equal(res.sh.shim_says!.split(" ")[0], require("node:crypto").createHash("sha256").update("x").digest("hex"));
+  assert.match(res.sh.shim_says!, / \*.*probe\.txt\n$/, "the shim did not answer in sha256sum's format");
 });
 
 test("where sha256sum already exists the installer is given no stand-in, and with no way to check at all it is not run", async () => {
@@ -608,7 +608,7 @@ test("where sha256sum already exists the installer is given no stand-in, and wit
   assert.equal(have.sh.shim, undefined, "a stand-in hid the real sha256sum");
 
   const none = await run(dir, stubs({ uv: false, sha256sum: null, shasum: null }) + "\n" + snapshot("cli.cmd_install(['install'])"));
-  assert.equal(none.exit.trim(), "⚠ Cannot check what the uv installer downloads: neither sha256sum nor shasum is here.\n  Nothing was run. Install uv yourself, then run ./install.sh again.");
+  assert.equal(none.exit!.trim(), "⚠ Cannot check what the uv installer downloads: neither sha256sum nor shasum is here.\n  Nothing was run. Install uv yourself, then run ./install.sh again.");
   assert.equal(none.calls.some(c => c[0] === "sh"), false);
 });
 
@@ -618,7 +618,7 @@ test("a uv older than 0.9.0, or one that cannot say its version, stops install i
     ["found", { uvSays: "uv 0.8.19 (Homebrew 2025-09-19)" }, "uv 0.8.19"],
     ["just installed", { uv: false, uvSays: "uv 0.8.19" }, "uv 0.8.19"],
     ["unreadable", { uvSays: "something else" }, `The uv at ${UV}, whose version could not be read,`],
-  ]) {
+  ] as [string, { uv?: boolean; uvSays?: string }, string][]) {
     const dir = await freshClone();
     const res = await run(dir, stubs(options) + "\n" + snapshot("cli.cmd_install(['install'])"));
     assert.ok(typeof res.exit === "string" && res.exit.trim() === `⚠ ${who}${TAIL}`, `${label}: ${JSON.stringify(res.exit)}`);
@@ -682,7 +682,7 @@ test("uninstall still takes back test packages that an older install put in the 
   await mkdir(path.join(top, "node_modules", "puppeteer-core"), { recursive: true });
   await writeFile(path.join(top, "package.json"), manifest);
   await writeFile(path.join(top, "package-lock.json"), lock);
-  const sum = text => require("node:crypto").createHash("sha256").update(text).digest("hex");
+  const sum: (text: string) => string = text => require("node:crypto").createHash("sha256").update(text).digest("hex");
   const recordPath = path.join(data(dir), ".facilitator-install.json");
   const record = JSON.parse(await readFile(recordPath, "utf8"));
   Object.assign(record, { node_modules: "directory", "package.json": sum(manifest), "package-lock.json": sum(lock) });
@@ -698,8 +698,8 @@ test("uninstall still takes back test packages that an older install put in the 
 // and every other way through uninstall keeps all of it
 const BOARD_DATA = ["state", "transcript", "settings", "profile", "uploads", "old_uploads", "magic_boxes",
   "logs", "vapid", "bridge_auth", "backups"];
-const keptAll = files => BOARD_DATA.every(key => files[key]);
-const keptNone = files => BOARD_DATA.every(key => !files[key]);
+const keptAll: (files: Record<string, boolean>) => boolean = files => BOARD_DATA.every(key => files[key]);
+const keptNone: (files: Record<string, boolean>) => boolean = files => BOARD_DATA.every(key => !files[key]);
 const FIRST = "Keep your board's data (cards, attachments, settings, logs, phone sign-in and backups)? [Y/n] ";
 const SURE = "Are you sure? Your cards, attachments, settings, logs, phone sign-in and backups will be deleted for good. [y/N] ";
 
@@ -779,7 +779,7 @@ test("uninstall --wipe is refused like any unknown option and deletes no board d
 });
 
 // a terminal on stdin that answers the questions with the given text
-function answering(text) {
+function answering(text: string) {
   return [
     "class Tty(io.StringIO):",
     "    def isatty(self):",
@@ -956,7 +956,7 @@ test("a board that never ran has no data to ask about", async () => {
 // another copy of the board beside this one: before data/, copies in one
 // parent folder shared the attachments folder beside them; now each keeps its
 // own in its data/, so uninstall asks once and touches nothing of theirs
-async function addCopy(dir, name = "facilitator-second") {
+async function addCopy(dir: string, name = "facilitator-second") {
   const copy = path.join(dir, "..", "..", name);
   await mkdir(path.join(copy, "data", "uploads"), { recursive: true });
   await writeFile(path.join(copy, "server.py"), "");
@@ -1071,7 +1071,7 @@ test("uninstall removes owned skill links but keeps another personal skill", asy
 // an older install named the script where it then was, at the checkout's top;
 // the record, moved into data/ with the rest, is still this checkout's own
 for (const [where, script] of [["the checkout's top, before app/", dir => path.join(dir, "..", "claude-statusline.py")],
-                               ["app/", dir => path.join(dir, "claude-statusline.py")]]) {
+                               ["app/", dir => path.join(dir, "claude-statusline.py")]] as [string, (dir: string) => string][]) {
   test(`uninstall takes back a Claude limits entry, even with its script at ${where}`, async () => {
     const dir = await freshClone();
     const home = path.join(dir, "home");
@@ -1086,7 +1086,7 @@ for (const [where, script] of [["the checkout's top, before app/", dir => path.j
       "install adds the entry");
 
     const older = require("./fixtures/older-statusline-installs.json")["made from nothing"];
-    const fill = text => text.split("@SCRIPT@").join(script(dir)).split("@SETTINGS@").join(settings);
+    const fill: (text: string) => string = text => text.split("@SCRIPT@").join(script(dir)).split("@SETTINGS@").join(settings);
     await writeFile(settings, fill(older.after));
     await writeFile(path.join(data(dir), ".facilitator-statusline.json"), fill(older.record));
     const removed = await run(dir, stubs() + "\n" + snapshot("cli.cmd_uninstall(['uninstall'])"), env);
@@ -1113,7 +1113,7 @@ test("uninstall refuses while the board answers on the port, and removes nothing
 
   const res = await run(dir, stubs({ up: true }) + "\n" + snapshot("cli.cmd_uninstall(['uninstall'])"));
   assert.equal(typeof res.exit, "string", "a running board did not stop the uninstall");
-  assert.match(res.exit, /^\n⚠ The board is up on port \d+\.\n  Stop that server first, then run uninstall again\.$/, res.exit);
+  assert.match(res.exit!, /^\n⚠ The board is up on port \d+\.\n  Stop that server first, then run uninstall again\.$/, res.exit!);
   assert.doesNotMatch(res.out, /Keep your board's data/, "a refused uninstall asked about the board's data");
   // nothing was removed
   assert.ok(installed(res.files), "files were removed while the board was up");
@@ -1125,7 +1125,7 @@ test("uninstall refuses while the port turns this folder's key away, and removes
 
   const res = await run(dir, stubs({ up: "refused" }) + "\n" + snapshot("cli.cmd_uninstall(['uninstall'])"));
   assert.equal(typeof res.exit, "string", "a board that refused the key did not stop the uninstall");
-  assert.match(res.exit, /^\n⚠ Something is up on port \d+ and turned away this folder's key \(.*agent\.key\)\.\n  Stop that server first, then run uninstall again\.$/, res.exit);
+  assert.match(res.exit!, /^\n⚠ Something is up on port \d+ and turned away this folder's key \(.*agent\.key\)\.\n  Stop that server first, then run uninstall again\.$/, res.exit!);
   assert.doesNotMatch(res.out, /Keep your board's data/, "a refused uninstall asked about the board's data");
   assert.ok(installed(res.files), "files were removed while a board was up");
 });

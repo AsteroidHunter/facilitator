@@ -21,17 +21,17 @@
 // browser context is made, and only the tabs made here are closed, never the
 // window's last one. A tab drawn as on screen is asked to be by focus
 // emulation. Port 8877 is never touched.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFileSync } = require("node:child_process");
-const fs = require("node:fs");
-const path = require("node:path");
-const { startBoard } = require("./board-fixture.cts");
-const { windowOpens } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
+const { windowOpens }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ENDPOINT = (process.env.FACILITATOR_CDP_ENDPOINT || "").replace(/\/$/, "");
 const skip = ENDPOINT ? false : "set FACILITATOR_CDP_ENDPOINT to a running Chrome's debugging address";
-const settle = ms => new Promise(r => setTimeout(r, ms));
+const settle: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms));
 
 // the board's copy answers the line with 503 while app/events-off exists
 const REFUSE = [
@@ -43,12 +43,17 @@ const REFUSE = [
 ];
 
 class Browser {
-  constructor(ws){
+  declare ws: WebSocket;
+  declare id: number;
+  declare wait: Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>;
+  declare handlers: ((m: any) => void)[];
+  declare mine: Set<string>;
+  constructor(ws: WebSocket){
     this.ws = ws; this.id = 0; this.wait = new Map(); this.handlers = []; this.mine = new Set();
     ws.addEventListener("message", e => {
       const m = JSON.parse(e.data);
       if (m.id && this.wait.has(m.id)){
-        const { resolve, reject } = this.wait.get(m.id);
+        const { resolve, reject } = this.wait.get(m.id)!;
         this.wait.delete(m.id);
         m.error ? reject(new Error(m.error.message)) : resolve(m.result);
       } else if (m.method) for (const h of [...this.handlers]) h(m);
@@ -60,17 +65,17 @@ class Browser {
     await new Promise((res, rej) => { ws.addEventListener("open", res); ws.addEventListener("error", rej); });
     return new Browser(ws);
   }
-  send(method, params = {}, sessionId){
+  send<T = any>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T>{
     const id = ++this.id;
     this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     return new Promise((resolve, reject) => this.wait.set(id, { resolve, reject }));
   }
-  async tab(url, { shown = true } = {}){
+  async tab(url: string, { shown = true }: { shown?: boolean } = {}){
     const { targetId } = await this.send("Target.createTarget", { url: "about:blank", background: true, newWindow: false });
     this.mine.add(targetId);
     const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
-    const s = (m, p) => this.send(m, p, sessionId);
-    const requests = [];
+    const s = (m: string, p?: Record<string, unknown>) => this.send(m, p, sessionId);
+    const requests: { url: string; at: number }[] = [];
     this.handlers.push(m => {
       if (m.sessionId === sessionId && m.method === "Network.requestWillBeSent")
         requests.push({ url: m.params.request.url, at: Date.now() });
@@ -80,7 +85,7 @@ class Browser {
     await s("Network.enable");
     if (shown) await s("Emulation.setFocusEmulationEnabled", { enabled: true });
     await s("Page.navigate", { url });
-    const t = {
+    const t: BoardLineTab = {
       targetId, requests,
       async eval(fn, arg){
         const r = await s("Runtime.evaluate", { expression: "(" + fn + ")(" + JSON.stringify(arg) + ")", awaitPromise: true, returnByValue: true });
@@ -102,7 +107,7 @@ class Browser {
   // only a tab made here, and never the window's last tab
   async closeMine(){
     for (const targetId of [...this.mine]){
-      const { targetInfos } = await this.send("Target.getTargets");
+      const { targetInfos } = await this.send<{ targetInfos: BoardLineTargetInfo[] }>("Target.getTargets");
       if (!targetInfos.some(x => x.type === "page" && !this.mine.has(x.targetId))) break;
       await this.send("Target.closeTarget", { targetId }).catch(() => {});
       this.mine.delete(targetId);
@@ -113,7 +118,7 @@ class Browser {
 
 // the sockets the board's process holds open: every answer closes its
 // connection, so at rest these are the lines and nothing else
-function openSockets(pid){
+function openSockets(pid: number | undefined){
   try {
     const out = execFileSync("lsof", ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:ESTABLISHED"], { encoding: "utf8" });
     return out.trim().split("\n").slice(1).length;
@@ -129,7 +134,7 @@ const refusing = () => startBoard({ prepare: ({ app }) => {
   fs.writeFileSync(file, source.replace(REFUSE[0], REFUSE[1]));
 } });
 
-let browser, board, refused, locked;
+let browser: Browser, board: BoardFixture, refused: BoardFixture, locked: BoardFixture;
 before(async () => {
   if (skip) return;
   browser = await Browser.connect();
@@ -146,7 +151,7 @@ test("the board serves the line's two files as scripts", { skip }, async () => {
   for (const name of ["/board-line.js", "/board-line-worker.js"]){
     const r = await fetch(board.origin + name);
     assert.equal(r.status, 200, name);
-    assert.match(r.headers.get("content-type"), /^application\/javascript/, name);
+    assert.match(r.headers.get("content-type")!, /^application\/javascript/, name);
     assert.ok((await r.text()).includes("BoardLine"), name);
   }
 });
@@ -155,21 +160,21 @@ test("two board windows and a /page view share one line, and a change is drawn i
   const shown = await browser.tab(board.origin + "/");
   const hidden = await browser.tab(board.origin + "/", { shown: false });
   const view = await browser.tab(board.origin + "/page");
-  const up = name => `() => typeof ${name} !== "undefined" && !!${name} && ${name}.up && !!lastState`;
+  const up: (name: string) => string = name => `() => typeof ${name} !== "undefined" && !!${name} && ${name}.up && !!lastState`;
   await shown.until(up("deskLine"), "the line on the board on screen");
   await hidden.until(up("deskLine"), "the line on the hidden board");
   await view.until(up("pageLine"), "the line on the /page view");
   assert.equal(await shown.eval(() => document.hidden), false);
   assert.equal(await hidden.eval(() => document.hidden), true);
-  for (const [t, timer] of [[shown, "deskTicker"], [hidden, "deskTicker"], [view, "pageTicker"]])
+  for (const [t, timer] of [[shown, "deskTicker"], [hidden, "deskTicker"], [view, "pageTicker"]] as [BoardLineTab, string][])
     assert.equal(await t.eval(n => globalThis.eval(n), timer), 0, "a page with the line up still runs its timer");
-  const { targetInfos } = await browser.send("Target.getTargets");
+  const { targetInfos } = await browser.send<{ targetInfos: BoardLineTargetInfo[] }>("Target.getTargets");
   const workers = targetInfos.filter(x => x.type === "shared_worker" && x.url.startsWith(board.origin));
   assert.equal(workers.length, 1, "the pages did not share one worker");
   assert.equal(workers[0].url, board.origin + "/board-line-worker.js");
   // the board holds one line open for all three pages
   let sockets = 0;
-  for (let i = 0; i < 40 && (sockets = openSockets(board.child.pid)) !== 1; i++) await settle(250);
+  for (let i = 0; i < 40 && (sockets = openSockets(board.child!.pid)) !== 1; i++) await settle(250);
   assert.equal(sockets, 1, `the board holds ${sockets} connections open for three pages`);
   // at rest none of them reads the board, once each has read on its line's
   // opening (at most a second after it)
@@ -224,7 +229,7 @@ test("under the board's lock the worker's line carries the window's cookie", { s
   // the stand-in open is given it, and this browser opens what it was given
   const r = await fetch(locked.origin + "/window/open", { method: "POST", headers: locked.keyed() });
   assert.equal(r.status, 200);
-  const app = windowOpens(locked.windowDir).at(-1).find(arg => arg.startsWith("--app="));
+  const app = windowOpens(locked.windowDir).at(-1)!.find(arg => arg.startsWith("--app="))!;
   const first = await browser.tab(app.slice("--app=".length));
   await first.until(() => typeof deskLine !== "undefined" && !!deskLine && deskLine.up && !!lastState, "the line on the locked board");
   assert.equal(await first.eval(() => location.pathname + location.search), "/");

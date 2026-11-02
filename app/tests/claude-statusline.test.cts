@@ -2,18 +2,18 @@
 // plan windows for the limits box. Each run is on a copy of the script in an
 // app/ folder of its own, since the script writes into data/ beside that
 // folder. The input is what Claude Code sends on stdin, with invented numbers.
-const assert = require("node:assert/strict");
-const { after, beforeEach, test } = require("node:test");
-const { spawnSync } = require("node:child_process");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { ROOT, PYTHON } = require("./limits-fixture.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, beforeEach, test }: typeof import("node:test") = require("node:test");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { ROOT, PYTHON }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;
 const PAST = 1000000000;
-const folders = [];
-let dir, script, out;
+const folders: string[] = [];
+let dir: string, script: string, out: string;
 
 beforeEach(() => {
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-statusline-")));
@@ -27,14 +27,14 @@ beforeEach(() => {
 after(() => { for (const d of folders) fs.rmSync(d, { recursive: true, force: true }); });
 
 // the input of one Claude Code reply: much more than the limits, all of which stays out of the file
-const session = rate => JSON.stringify({
+const session: (rate?: Record<string, unknown>) => string = rate => JSON.stringify({
   session_id: "abc-123", transcript_path: "/invented/session.jsonl", cwd: "/invented/project",
   model: { id: "claude-invented", display_name: "Invented" },
   workspace: { current_dir: "/invented/project", project_dir: "/invented/project" },
   version: "9.9.9", cost: { total_cost_usd: 1.25 }, context_window: { used_percentage: 12 },
   ...(rate === undefined ? {} : { rate_limits: rate }),
 });
-const run = (input, ...args) => {
+const run = (input: string, ...args: string[]) => {
   const done = spawnSync(PYTHON, [script, ...args], { input, encoding: "utf8", timeout: 20000 });
   assert.equal(done.status, 0, `exit ${done.status}: ${done.stderr}`);
   return done;
@@ -63,7 +63,7 @@ test("nothing else of the input reaches the file, not even inside a window", () 
   }));
   const text = fs.readFileSync(out, "utf8");
   assert.deepEqual(Object.keys(JSON.parse(text)), ["five_hour", "seven_day"]);
-  for (const w of Object.values(JSON.parse(text))) assert.deepEqual(Object.keys(w), ["used_percentage", "resets_at"]);
+  for (const w of Object.values<object>(JSON.parse(text))) assert.deepEqual(Object.keys(w), ["used_percentage", "resets_at"]);
   assert.doesNotMatch(text, /invented|abc-123|opus|sonnet|cwd|cost/);
 });
 

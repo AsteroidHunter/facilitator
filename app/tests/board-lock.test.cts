@@ -15,20 +15,20 @@
 // starts no browser and opens no window: the board's open and osascript are
 // stand-ins (stubWindow) that write down what they were given. Every card and
 // message is invented.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFile } = require("node:child_process");
-const { createServer, request } = require("node:http");
-const { chmod, copyFile, readFile, readdir, rm, stat, writeFile } = require("node:fs/promises");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const vm = require("node:vm");
-const { ROOT, startBoard } = require("./board-fixture.cts");
-const { sendArguments, windowOpens, windowSends } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { createServer, request }: typeof import("node:http") = require("node:http");
+const { chmod, copyFile, readFile, readdir, rm, stat, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
+const vm: typeof import("node:vm") = require("node:vm");
+const { ROOT, startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
+const { sendArguments, windowOpens, windowSends }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const LIFE = 2;   // seconds a launch code lives in this copy, so its end can be waited for
-let board;
+let board: BoardFixture;
 
 before(async () => {
   board = await startBoard({ lock: true, prepare: async ({ app }) => {
@@ -45,20 +45,20 @@ before(async () => {
 after(async () => { if (board) await board.stop(); });
 
 // one request on a port with exactly these headers and no others
-function raw(method, route, { body, headers = {}, port = board.port } = {}) {
+function raw(method: string, route: string, { body, headers = {}, port = board.port }: { body?: string; headers?: Record<string, string>; port?: number } = {}): Promise<BoardLockAnswer> {
   return new Promise((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port, method, path: route,
       headers: { Host: `127.0.0.1:${port}`, ...headers } }, res => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       res.on("data", chunk => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
+      res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers,
         text: Buffer.concat(chunks).toString("utf8") }));
     });
     req.on("error", reject);
     req.end(body);
   });
 }
-const json = r => JSON.parse(r.text);
+const json: <T = any>(r: { text: string }) => T = r => JSON.parse(r.text);
 const key = () => ({ Authorization: `Bearer ${board.key()}` });
 const cookieName = () => `facilitator_window_${board.port}`;
 // what Chrome sends for the window's page opening, and for a script on it
@@ -71,9 +71,9 @@ const REFUSAL = "this board answers only its own window and agents that carry it
 // every launch code the board has given Chrome so far, through the stand-in
 // open and osascript, in the order given
 function codesGiven() {
-  const addresses = [...windowOpens(board.windowDir).map(argv => argv.find(a => a.startsWith("--app=")).slice(6)),
-                     ...windowSends(board.windowDir).map(([, , , goal]) => goal)];
-  return addresses.map(a => new URL(a).searchParams.get("launch")).filter(Boolean);
+  const addresses = [...windowOpens(board.windowDir).map(argv => argv.find(a => a.startsWith("--app="))!.slice(6)),
+                     ...windowSends(board.windowDir).map(([, , , goal]) => goal!)];
+  return addresses.map(a => new URL(a).searchParams.get("launch")).filter(Boolean) as string[];
 }
 
 // the board opens its window, as facilitator run asks it to, and the code it
@@ -84,7 +84,7 @@ async function launchCode() {
   assert.deepEqual([r.status, json(r)], [200, { opened: true }], r.text);
   const opens = windowOpens(board.windowDir);
   assert.equal(opens.length, before + 1, "the board did not open one window");
-  return new URL(opens.at(-1).find(a => a.startsWith("--app=")).slice(6)).searchParams.get("launch");
+  return new URL(opens.at(-1)!.find(a => a.startsWith("--app="))!.slice(6)).searchParams.get("launch")!;
 }
 
 // a window's cookie, got the way the window gets it
@@ -115,7 +115,7 @@ test("no key and no cookie is a 401 on every route, and the route never runs", a
     ["POST", "/remote/pair/new?name=lab"], ["GET", "/settings"], ["GET", "/sw.js"], ["POST", "/window/launch"],
     ["POST", "/window/open"], ["POST", "/window/relaunch", JSON.stringify({ tabs: [[1, 1, `${board.origin}/`]] })]];
   for (const [method, route, body] of asked) {
-    for (const headers of [{}, { "User-Agent": "curl/8.7.1" }, page(), OPEN]) {
+    for (const headers of [{}, { "User-Agent": "curl/8.7.1" }, page(), OPEN] as Record<string, string>[]) {
       const r = await raw(method, route, { body, headers });
       assert.equal(r.status, 401, `${method} ${route} ${JSON.stringify(headers)}: ${r.text}`);
       assert.deepEqual(json(r), { error: REFUSAL });
@@ -124,7 +124,7 @@ test("no key and no cookie is a 401 on every route, and the route never runs", a
   }
   // a key that is not the board's, and the key as some other scheme, are no key
   for (const headers of [{ Authorization: "Bearer " + "x".repeat(43) }, { Authorization: `Basic ${board.key()}` },
-                         { Cookie: `${cookieName()}=made-up` }])
+                         { Cookie: `${cookieName()}=made-up` }] as Record<string, string>[])
     assert.equal((await raw("GET", "/state", { headers })).status, 401, JSON.stringify(headers));
   const thread = json(await raw("GET", "/thread?box=1.1", { headers: key() }));
   assert.equal(JSON.stringify(thread).includes("from another account"), false, "a refused send was stored");
@@ -140,7 +140,7 @@ test("a page open of / or /m without the cookie gets the page saying to open it 
   for (const route of ["/", "/m", "/?code=abc"]) {
     const r = await raw("GET", route, { headers: OPEN });
     assert.equal(r.status, 401, route);
-    assert.match(r.headers["content-type"], /^text\/html/);
+    assert.match(r.headers["content-type"]!, /^text\/html/);
     assert.match(r.text, /Open the board with facilitator run/);
     assert.doesNotMatch(r.text, /<script>/, "a page opened from this Mac opens itself again");
     assert.doesNotMatch(r.text, /Standing meta card|fixture board/, "the board's own page leaked");
@@ -161,7 +161,7 @@ test("the agent key opens every route, and what it sends is an agent's", async (
   assert.equal(sent.status, 200, sent.text);
   const keyedPage = await raw("POST", "/send?box=1.1", { body: "the key with page headers", headers: { ...key(), ...page() } });
   assert.equal(keyedPage.status, 200, keyedPage.text);
-  const box = json(await raw("GET", "/state", { headers: key() })).boxes.find(b => b.id === "1.1");
+  const box = json<{ boxes: { id: string; pendingBy: ("agent" | null)[] }[] }>(await raw("GET", "/state", { headers: key() })).boxes.find(b => b.id === "1.1")!;
   assert.deepEqual(box.pendingBy.slice(-2), ["agent", "agent"]);
   assert.equal((await raw("GET", "/fresh?owner=pastureland", { headers: key() })).status, 200);
   // and the agent-only routes still refuse the window
@@ -184,7 +184,7 @@ test("the window's cookie opens the board, and what the window sends is the pers
   assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: crowded } })).status, 200);
   const said = await raw("POST", "/send?box=1.1", { body: "typed in the window", headers: { ...page(), Cookie: cookie } });
   assert.equal(said.status, 200, said.text);
-  const box = json(await raw("GET", "/state", { headers: key() })).boxes.find(b => b.id === "1.1");
+  const box = json<{ boxes: { id: string; pendingBy: ("agent" | null)[] }[] }>(await raw("GET", "/state", { headers: key() })).boxes.find(b => b.id === "1.1")!;
   assert.equal(box.pendingBy.at(-1), null, "the window's message was not stored as the person's");
   // the cookie alone opens no window and sends no tab on
   const opens = windowOpens(board.windowDir).length, sends = windowSends(board.windowDir).length;
@@ -196,10 +196,10 @@ test("the window's cookie opens the board, and what the window sends is the pers
 // a page's own reading code, cut from its file between start and end and run
 // in a vm against this board, with read set up by tail. Its asks carry the
 // window cookie cookie() gives, if any; its opens and its tab's marks are kept
-function pageCode(source, start, end, tail, cookie) {
+function pageCode(source: string, start: string, end: string, tail: string, cookie: () => string) {
   const block = source.slice(source.indexOf(start), source.indexOf(end));
   assert.ok(source.includes(start) && source.includes(end) && block.length > 200, `${start} was not found`);
-  const opened = [], marks = new Map();
+  const opened: string[] = [], marks = new Map<string, string>();
   const ctx = vm.createContext({
     MessageChannel,
     reportProblem() {},
@@ -210,7 +210,7 @@ function pageCode(source, start, end, tail, cookie) {
       const r = await raw("GET", route, { headers: { ...page(), ...(cookie() ? { Cookie: cookie() } : {}) } });
       return { status: r.status, ok: r.status >= 200 && r.status < 300, json: async () => JSON.parse(r.text) };
     },
-  });
+  } as BoardLockPageSandbox);
   vm.runInContext(block + "\n" + tail, ctx);
   return { read: () => ctx.read(), opened, marks };
 }
@@ -265,7 +265,7 @@ test("a launch code works once, as a page, sets the cookie and sends the window 
   const opened = await raw("GET", `/?launch=${given.code}`, { headers: OPEN });
   assert.equal(opened.status, 303);
   assert.equal(opened.headers.location, "/");
-  const [set] = opened.headers["set-cookie"];
+  const [set] = opened.headers["set-cookie"]!;
   const parts = set.split(";").map(s => s.trim());
   assert.match(parts[0], new RegExp(`^${cookieName()}=[A-Za-z0-9_-]{43}$`));
   for (const part of ["Path=/", "HttpOnly", "SameSite=Strict"]) assert.ok(parts.includes(part), `${part} in ${set}`);
@@ -297,7 +297,7 @@ test("a launch code sends the window on to its own query, a pulled-out project's
   assert.equal(opened.status, 303, opened.text);
   assert.equal(opened.headers.location, "/?project=pastureland&x=1");
   assert.ok(opened.headers["set-cookie"], "the window got no cookie");
-  const cookie = opened.headers["set-cookie"][0].split(";")[0];
+  const cookie = opened.headers["set-cookie"]![0].split(";")[0];
   // one that has the cookie lands there too, and a code spelt another way in
   // the address is still a code and is never sent on, so nothing loops
   const fresh = { code: await launchCode() };
@@ -305,7 +305,7 @@ test("a launch code sends the window on to its own query, a pulled-out project's
     { headers: { ...OPEN, Cookie: cookie } });
   assert.deepEqual([kept.status, kept.headers.location, kept.headers["set-cookie"]],
     [303, "/?project=pastureland", undefined]);
-  const landed = await raw("GET", kept.headers.location, { headers: { ...OPEN, Cookie: cookie } });
+  const landed = await raw("GET", kept.headers.location!, { headers: { ...OPEN, Cookie: cookie } });
   assert.equal(landed.status, 200);
   assert.match(landed.text, /id="npversion"/);
 });
@@ -351,7 +351,7 @@ test("a restart keeps the key and the window's cookie, and puts back a loosened 
 
 // the command, beside the board as on an install: what it asks the board
 // carries the key, and the window it opens is opened on a launch code
-function cli(code) {
+function cli(code: string) {
   const where = path.join(board.app, "facilitator");
   return execFileAsync("python3", ["-c", [
     "import importlib.machinery, importlib.util, json",
@@ -382,11 +382,11 @@ test("the command's calls carry the key", async () => {
 
 // the address the stand-in open was last given, and its launch code
 function lastOpen() {
-  const argv = windowOpens(board.windowDir).at(-1);
-  const app = new URL(argv.find(a => a.startsWith("--app=")).slice(6));
-  return { argv, app, code: app.searchParams.get("launch") };
+  const argv = windowOpens(board.windowDir).at(-1)!;
+  const app = new URL(argv.find(a => a.startsWith("--app="))!.slice(6));
+  return { argv, app, code: app.searchParams.get("launch")! };
 }
-const setConfig = extra => writeFile(path.join(board.data, "run.config.json"),
+const setConfig: (extra: Record<string, unknown>) => Promise<void> = extra => writeFile(path.join(board.data, "run.config.json"),
   JSON.stringify({ port: board.port, lanes: [], ...extra }));
 
 test("the board opens its own window: a chromeless app window on its page, with a code only Chrome gets", async () => {
@@ -414,7 +414,7 @@ test("the board opens its own window: a chromeless app window on its page, with 
 
 // an address opened as Chrome opens it: a request to the host and port the
 // address names, whoever listens there
-function asChrome(address) {
+function asChrome(address: string): Promise<{ status?: number; headers: import("node:http").IncomingHttpHeaders }> {
   const where = new URL(address);
   return new Promise((resolve, reject) => {
     const req = request({ host: where.hostname.replace(/^\[|\]$/g, ""), port: where.port,
@@ -432,7 +432,7 @@ test("a page named as [::1], localhost or 127.0.0.2 opens on 127.0.0.1, so no co
   // board's port, which the board, on 127.0.0.1 alone, leaves free, and names
   // that address, or another loopback spelling, to open or send a tab to
   await noWindowLetIn();
-  const heard = [];
+  const heard: (string | undefined)[] = [];
   const listener = createServer((req, res) => { heard.push(req.url); res.end(); });
   const bound = await new Promise(resolve => {
     listener.once("error", () => resolve(false));
@@ -447,7 +447,7 @@ test("a page named as [::1], localhost or 127.0.0.2 opens on 127.0.0.1, so no co
     const r = await raw("POST", "/window/relaunch", { headers: key(), body: JSON.stringify({ tabs: [
       [7, 1, spellings[0]], [7, 2, spellings[1]], [7, 3, spellings[2]], [7, 4, chosen]] }) });
     assert.deepEqual([r.status, json(r)], [200, { sent: ["SENT", "SENT", "SENT", "SENT"] }]);
-    const goals = windowSends(board.windowDir).slice(before).map(([, , , goal]) => goal);
+    const goals = windowSends(board.windowDir).slice(before).map(([, , , goal]) => goal!);
     const codes = goals.map(goal => new URL(goal).searchParams.get("launch"));
     assert.deepEqual(goals, [`${board.origin}/?launch=${codes[0]}`, `${board.origin}/?launch=${codes[1]}`,
                              `${board.origin}/?launch=${codes[2]}`, `${board.origin}/?project=pastureland&launch=${codes[3]}`],
@@ -526,7 +526,7 @@ test("a relaunch once a window has been let in makes no code: each tab just load
                              ["7", "3", pulled, `${board.origin}/?project=pastureland`]],
       "a tab was sent on with a code, or an old code was kept");
     assert.equal(codesGiven().length, codes, "a relaunch made a code once a window was let in");
-    return sends;
+    return sends as string[][];
   };
   for (const [, , , goal] of await relaunch()) {
     // opened as Chrome opens it, with no cookie, the page lets nobody in
@@ -556,19 +556,19 @@ test("a relaunch before any window was let in, as after an update from before th
   const sends = windowSends(board.windowDir).slice(before);
   assert.deepEqual(sends.map(([wid, place, expected]) => [wid, place, expected]), [["7", "2", own], ["7", "3", pulled]],
     "a tab not the board's was sent on, or the board's own was not");
-  const [first, second] = sends.map(([, , , goal]) => new URL(goal));
+  const [first, second] = sends.map(([, , , goal]) => new URL(goal!));
   assert.equal(first.href, `${own}?launch=${first.searchParams.get("launch")}`);
   assert.equal(second.href,
     `${board.origin}/?project=pastureland&launch=${second.searchParams.get("launch")}`,
     "the tab's project was not kept, or an old code was kept");
   assert.notEqual(first.searchParams.get("launch"), second.searchParams.get("launch"), "two tabs shared a code");
-  for (const goal of [first, second]) assert.equal(r.text.includes(goal.searchParams.get("launch")), false);
+  for (const goal of [first, second]) assert.equal(r.text.includes(goal.searchParams.get("launch")!), false);
   // each one lets its window in, with nothing for the person to do
   const opened = await raw("GET", second.pathname + second.search, { headers: OPEN });
   assert.deepEqual([opened.status, opened.headers.location], [303, "/?project=pastureland"]);
   assert.ok(opened.headers["set-cookie"], "the code sent on set no cookie");
-  const cookie = opened.headers["set-cookie"][0].split(";")[0];
-  const landed = await raw("GET", opened.headers.location, { headers: { ...OPEN, Cookie: cookie } });
+  const cookie = opened.headers["set-cookie"]![0].split(";")[0];
+  const landed = await raw("GET", opened.headers.location!, { headers: { ...OPEN, Cookie: cookie } });
   assert.equal(landed.status, 200);
   assert.match(landed.text, /id="npversion"/);
   // and from then on a relaunch makes no code
@@ -596,7 +596,7 @@ test("a send that does not end SENT cancels its code at once, and osascript is g
   const argsBefore = sendArguments(board.windowDir).length;
   // a tab that does not exist (GONE), one showing another page (CHANGED), and
   // an osascript that says nothing the board knows (Chrome not asked)
-  for (const [said, want] of [["GONE", "GONE"], ["CHANGED", "CHANGED"], ["execution error", null]]) {
+  for (const [said, want] of [["GONE", "GONE"], ["CHANGED", "CHANGED"], ["execution error", null]] as [string, string | null][]) {
     const before = windowSends(board.windowDir).length;
     await writeFile(answer, said + "\n");
     let r;
@@ -608,7 +608,7 @@ test("a send that does not end SENT cancels its code at once, and osascript is g
     assert.deepEqual([r.status, json(r)], [200, { sent: [want] }], said);
     const sends = windowSends(board.windowDir).slice(before);
     assert.deepEqual(sends.map(([wid, place, expected]) => [wid, place, expected]), [["424242", "1", own]], said);
-    const code = new URL(sends[0][3]).searchParams.get("launch");
+    const code = new URL(sends[0][3]!).searchParams.get("launch")!;
     assert.match(code, /^[A-Za-z0-9_-]{32}$/, said);
     // someone else who got hold of that code, as Chrome would open it
     const taken = await raw("GET", `/?launch=${code}`, { headers: OPEN });
@@ -627,7 +627,7 @@ test("a send that does not end SENT cancels its code at once, and osascript is g
   assert.equal(sends.length, 1, "a page that is not printable ASCII was written into a script");
   assert.equal(sends[0][2], quoted);
   assert.equal(sends[0][3],
-    `${board.origin}/?project=a%22b%5Cc&launch=${new URL(sends[0][3]).searchParams.get("launch")}`);
+    `${board.origin}/?project=a%22b%5Cc&launch=${new URL(sends[0][3]!).searchParams.get("launch")}`);
   // osascript was given no argument but the "-" that names its standard input
   const argv = sendArguments(board.windowDir).slice(argsBefore);
   assert.equal(argv.length, 4);
@@ -653,7 +653,7 @@ test("no route answers with a launch code: the old one says so, and nothing the 
   for (const route of reads) {
     for (const headers of [key(), { ...page(), Cookie: cookie }]) {
       const r = await Promise.race([raw("GET", route, { headers }),
-                                    new Promise(resolve => setTimeout(() => resolve({ text: "" }), 3000))]);
+                                    new Promise<{ text: string }>(resolve => setTimeout(() => resolve({ text: "" }), 3000))]);
       for (const code of codes) assert.equal(r.text.includes(code), false, `GET ${route} answered with a code`);
     }
   }
@@ -670,7 +670,7 @@ test("no route answers with a launch code: the old one says so, and nothing the 
 });
 
 // the command, through this board: what it asks the board and what it runs
-function commandWith(code) {
+function commandWith(code: string) {
   return cli([
     "ran = []",
     "class Done:",
@@ -699,7 +699,7 @@ test("the command has the board open its window, and opens any other page itself
   assert.deepEqual(JSON.parse(stdout.trim()), [["open", "-na", "Google Chrome", "--args", "--app=https://board.example.com/"]]);
   const opened = await raw("GET", `/?launch=${code}`, { headers: OPEN });
   assert.equal(opened.status, 303);
-  assert.ok(opened.headers["set-cookie"][0].startsWith(`${cookieName()}=`));
+  assert.ok(opened.headers["set-cookie"]![0].startsWith(`${cookieName()}=`));
 });
 
 test("a window the board could not open is the command's same one line", async () => {

@@ -4,16 +4,16 @@
 // any route but the page opens; wrong passwords lock out only the phone
 // address that sent them. A copied server on spare ports
 // with its own state folder, log folder and a password made for this run.
-const assert = require("node:assert/strict");
-const { test, before, after } = require("node:test");
-const { spawn, execFileSync } = require("node:child_process");
-const { once } = require("node:events");
-const crypto = require("node:crypto");
-const fs = require("node:fs");
-const http = require("node:http");
-const os = require("node:os");
-const path = require("node:path");
-const { copyBridgeFiles, freePortPair } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test, before, after }: typeof import("node:test") = require("node:test");
+const { spawn, execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
+const crypto: typeof import("node:crypto") = require("node:crypto");
+const fs: typeof import("node:fs") = require("node:fs");
+const http: typeof import("node:http") = require("node:http");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { copyBridgeFiles, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "../data/.venv/bin/python3");
@@ -24,14 +24,14 @@ const DESKTOP = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537
 // the copy's home folder, by name: what the folder picker's /machines names
 const STUB = "stub-folder-for-test";
 const CROSS = { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "User-Agent": PHONE };
-let fixture;
+let fixture: BridgeGateCookieFixture;
 
-function request(port, route, method = "GET", body = null, headers = {}) {
+function request(port: number, route: string, method = "GET", body: string | null = null, headers: Record<string, string> = {}): Promise<BridgeGateCookieAnswer> {
   return new Promise((resolve, reject) => {
     const bytes = body == null ? null : Buffer.from(body);
     const req = http.request({ hostname: "127.0.0.1", port, path: route, method,
       headers: { ...(bytes ? { "content-length": bytes.length } : {}), ...headers } }, res => {
-      const parts = [];
+      const parts: Buffer[] = [];
       res.on("data", part => parts.push(part));
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
         cookies: res.headers["set-cookie"] || [], text: Buffer.concat(parts).toString() }));
@@ -43,7 +43,7 @@ function request(port, route, method = "GET", body = null, headers = {}) {
 
 const refusals = () => {
   const folder = path.join(fixture.outer, "logs");
-  const file = fs.readdirSync(folder).find(name => name.startsWith("server-"));
+  const file = fs.readdirSync(folder).find(name => name.startsWith("server-"))!;
   const text = fs.readFileSync(path.join(folder, file), "utf8");
   return { text, lines: text.split("\n").filter(Boolean).map(line => JSON.parse(line))
     .filter(line => line.kind === "signinrefused") };
@@ -51,9 +51,9 @@ const refusals = () => {
 // the board's files are in data/, beside the copy's app/
 const sessions = () => JSON.parse(fs.readFileSync(path.join(fixture.outer, "data", "bridge-auth.json"), "utf8")).sessions.length;
 const board = () => fs.readFileSync(path.join(fixture.outer, "data", "state.json"), "utf8");
-const write = (route, body) => request(fixture.bridge, route, "POST", body, { ...fixture.cookie, Origin: fixture.origin });
-const read = (route, extra, method = "GET") => request(fixture.bridge, route, method, null, { ...fixture.cookie, ...extra });
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const write = (route: string, body?: string) => request(fixture.bridge, route, "POST", body, { ...fixture.cookie, Origin: fixture.origin });
+const read = (route: string, extra?: Record<string, string>, method = "GET") => request(fixture.bridge, route, method, null, { ...fixture.cookie, ...extra });
+const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 before(async () => {
   const outer = fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-gate-cookie-"));
@@ -82,7 +82,7 @@ before(async () => {
   const child = spawn(PYTHON, [path.join(app, "server.py")], { cwd: app, env, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.on("data", data => { output += data; });
-  fixture = { outer, app, port, bridge: port + 1, child, origin: `http://127.0.0.1:${port + 1}`, home: fs.realpathSync(home) };
+  fixture = { outer, app, port, bridge: port + 1, child, origin: `http://127.0.0.1:${port + 1}`, home: fs.realpathSync(home) } as BridgeGateCookieFixture;
   for (let i = 0; ; i++) {
     if (child.exitCode !== null) throw new Error(`fixture server exited:\n${output}`);
     try { if ((await request(port + 1, "/auth/check")).status === 200) break; } catch {}
@@ -168,7 +168,7 @@ test("a signed-in /m open sends the same session again as Lax; polls and other r
 test("a cross-origin write is refused with the Lax cookie present, and changes nothing", async () => {
   const boxes = async () => JSON.parse((await request(fixture.bridge, "/state", "GET", null, fixture.cookie)).text).boxes.length;
   const start = await boxes();
-  const foreign = [
+  const foreign: Record<string, string>[] = [
     { Origin: "https://other.example" },
     { Origin: "https://other.example", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "cors" },
     { Origin: `http://127.0.0.1:${fixture.port}` },
@@ -305,7 +305,7 @@ test("a cross-site open of the phone page or / is served with the cookie recogni
 
 test("same-origin, typed-address and header-less GETs of the same routes still work", async () => {
   const before = refusals().lines.length;
-  for (const site of [{ "Sec-Fetch-Site": "same-origin" }, { "Sec-Fetch-Site": "none" }, { "Sec-Fetch-Site": "same-site" }, {}]) {
+  for (const site of [{ "Sec-Fetch-Site": "same-origin" }, { "Sec-Fetch-Site": "none" }, { "Sec-Fetch-Site": "same-site" }, {}] as Record<string, string>[]) {
     for (const route of ["/m/state", "/state", "/m", "/"]) {
       const answer = await read(route, site);
       assert.equal(answer.status, 200, `${route} ${JSON.stringify(site)}`);
@@ -328,7 +328,7 @@ test("a typing report through the phone's door is a write of its own page, as a 
   const before = board();
   assert.equal((await request(fixture.bridge, route, "POST", null, { Origin: fixture.origin })).status, 401);
   for (const extra of [{ Origin: "https://other.example" }, { Origin: `http://127.0.0.1:${fixture.port}` },
-    { Origin: "null" }, {}]) {
+    { Origin: "null" }, {}] as Record<string, string>[]) {
     const answer = await request(fixture.bridge, route, "POST", null, { ...fixture.cookie, ...extra });
     assert.equal(answer.status, 403, JSON.stringify(extra));
     assert.match(answer.text, /origin refused/);
@@ -338,7 +338,7 @@ test("a typing report through the phone's door is a write of its own page, as a 
 });
 
 test("wrong passwords lock out only the phone address that sent them", async () => {
-  const signIn = (password, address) => request(fixture.bridge, "/auth/login", "POST", JSON.stringify({ password }),
+  const signIn = (password: string, address: string) => request(fixture.bridge, "/auth/login", "POST", JSON.stringify({ password }),
     { Origin: fixture.origin, "X-Forwarded-For": address });
   for (let n = 0; n < 5; n++) assert.equal((await signIn("Wrong-guess-1", "100.64.7.1")).status, 401, `try ${n}`);
   const locked = await signIn(PASS, "100.64.7.1");

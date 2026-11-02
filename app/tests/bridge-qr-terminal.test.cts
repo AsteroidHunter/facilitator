@@ -1,11 +1,11 @@
 // the bridge qr as a terminal draws it. show_qr is loaded straight from the
 // cli script and handed a fake stdout, so nothing touches tailscale, the
 // network or a server; the address is invented
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { execFile } = require("node:child_process");
-const path = require("node:path");
-const { promisify } = require("node:util");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
 
 const run = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -16,7 +16,7 @@ const URL = "https://example-mac.tail0000.ts.net/m";
 const PAINT = "\x1b[38;5;16;48;5;231m";
 const RESET = "\x1b[0m";
 
-async function showQr(tty) {
+async function showQr(tty: boolean) {
   const result = await run(PYTHON, ["-c", [
     "import importlib.machinery, importlib.util, io, json, sys",
     "loader = importlib.machinery.SourceFileLoader('facilitator_cli', sys.argv[1])",
@@ -36,7 +36,7 @@ async function showQr(tty) {
   return JSON.parse(result.stdout);
 }
 
-async function rendered() {
+async function rendered(): Promise<string[]> {
   const result = await run(PYTHON, ["-c",
     "import json, qr, sys; print(json.dumps(qr.render(qr.encode(sys.argv[1]))))", URL],
   { cwd: ROOT });
