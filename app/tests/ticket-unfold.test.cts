@@ -19,21 +19,31 @@
 // (server-testing.test.cjs). checked here are the row each surface paints once
 // the marker is down, the repaint, and that no sheet draws on a ticket's inner
 // layers but the fold's own.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const HTML = { desktop: read("index.html"), phone: read("m.html"), page: read("page.html") };
 
 // ---- a small document -------------------------------------------------------------
 // rows stack 72px apart, 300 by 64 each, so a click can be placed on a row's corner
 const ROW = { w: 300, h: 64, gap: 72 };
 class FakeElement {
-  constructor(tag, className = "", text = "") {
+  declare tagName: string;
+  declare className: string;
+  declare dataset: Record<string, string>;
+  declare style: Record<string, string>;
+  declare children: FakeElement[];
+  declare parentElement: FakeElement | null;
+  declare scrollTop: number;
+  declare listeners: Record<string, ((e: TicketRowClick) => void)[]>;
+  declare _text: string;
+  declare classList: TicketRowClassList;
+  constructor(tag: string, className = "", text = "") {
     this.tagName = String(tag).toUpperCase();
     this.className = className || "";
     this.dataset = {};
@@ -55,14 +65,14 @@ class FakeElement {
     };
   }
   get textContent() { return this._text; }
-  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
-  appendChild(child) { child.parentElement = this; this.children.push(child); return child; }
+  set textContent(v: unknown) { this._text = String(v ?? ""); this.children = []; }
+  appendChild(child: FakeElement) { child.parentElement = this; this.children.push(child); return child; }
   get firstElementChild() { return this.children[0] || null; }
-  get nextElementSibling() {
+  get nextElementSibling(): FakeElement | null {
     const at = this.parentElement ? this.parentElement.children.indexOf(this) : -1;
-    return at < 0 ? null : this.parentElement.children[at + 1] || null;
+    return at < 0 ? null : this.parentElement!.children[at + 1] || null;
   }
-  insertBefore(child, ref) {
+  insertBefore(child: FakeElement, ref: FakeElement | null) {
     child.parentElement = this;
     const at = ref ? this.children.indexOf(ref) : -1;
     if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
@@ -74,27 +84,27 @@ class FakeElement {
     this.parentElement = null;
   }
   setAttribute() {}
-  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  addEventListener(type: string, fn: (e: TicketRowClick) => void) { (this.listeners[type] ||= []).push(fn); }
   get offsetHeight() { return ROW.h; }
   getBoundingClientRect() {
     const top = (this.parentElement ? this.parentElement.children.indexOf(this) : 0) * ROW.gap;
     return { left: 0, right: ROW.w, width: ROW.w, top, bottom: top + ROW.h, height: ROW.h };
   }
-  querySelector(selector) {
+  querySelector(selector: string) {
     if (selector !== ".trow.on") throw new Error(`unsupported selector: ${selector}`);
     return this.children.find(c => c.classList && c.classList.contains("trow") && c.classList.contains("on")) || null;
   }
   scrollIntoView() {}
 }
-const h = (tag, className, text) => new FakeElement(tag, className, text);
+const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
 const noop = () => {};
 
 // what the pages would have asked of the board and of themselves
-const calls = [];
-const record = name => (...a) => { calls.push([name, ...a]); };
+const calls: any[][] = [];
+const record: (name: string) => (...a: unknown[]) => void = name => (...a) => { calls.push([name, ...a]); };
 let foldPx = 16;   // what the row's --fold computes to, per surface
 
-const sandbox = {
+const sandbox: TicketLogicSandbox = {
   document: { createElement: tag => new FakeElement(tag), getElementById: () => null, querySelector: () => null,
     querySelectorAll: () => [], addEventListener: noop, body: new FakeElement("body") },
   setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
@@ -107,10 +117,10 @@ const sandbox = {
 sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
-const logic = name => vm.runInContext(`typeof ${name} === "function" ? ${name} : undefined`, sandbox);
+const logic: (name: string) => any = name => vm.runInContext(`typeof ${name} === "function" ? ${name} : undefined`, sandbox);
 const { cardState, queueState, testReady, appendOmniRowArt } = sandbox;
 
-function functionSource(html, name, nextName) {
+function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
   const end = html.indexOf(`\nfunction ${nextName}(`, start);
   assert.ok(start >= 0 && end > start, `${name} source was not found`);
@@ -137,55 +147,55 @@ const phonePainter = () => new Function("queueState", "cardState", "h", "seenRep
   "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
   "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen",
   `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
-)(queueState, cardState, h, {}, () => "5m", b => b.agentTs || 0, () => SPIN[0], "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
+)(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
   record("select"), record("closeDrawer"), logic("onFold"), logic("unfoldTicket"), false, record("setHome"), () => false);
 
 // each surface's painter, handed one pool and the view it is drawing, answers
 // with the rows it drew
 const PAINT = {
-  desktop: (pool, view = "todo") => {
+  desktop: (pool: Partial<BoardBox>[], view = "todo") => {
     const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket",
       `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
-    )(DateStub, queueState, cardState, h, {}, () => "5m", b => b.agentTs || 0, () => SPIN[0], () => view, "none", null, testReady,
+    )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], () => view, "none", null, testReady,
       appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"));
     const pane = new FakeElement("div");
     paint(pane, pool, view, { agents: {} }, "lane");
     return pane.children;
   },
-  phone: (pool, view = "todo") => {
+  phone: (pool: Partial<BoardBox>[], view = "todo") => {
     const pane = new FakeElement("div");
     phonePainter()(pane, pool, view, { agents: {} }, noop);
     return pane.children;
   },
-  page: (pool, view = "todo") => {
+  page: (pool: Partial<BoardBox>[], view = "todo") => {
     const tiklist = new FakeElement("div"), chips = new FakeElement("div");
-    const document = { getElementById: id => ({ tiklist, chips })[id] };
+    const document: { getElementById(id: "tiklist" | "chips"): FakeElement } = { getElementById: id => ({ tiklist, chips })[id] };
     const own = pageHelpers();
     const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
       "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeOwner",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket",
       `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
-    )(document, DateStub, () => null, state => state.boxes, () => true, queueState, cardState, h, {},
+    )(document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
       () => "5m", noop, SPIN, 0, "lane", () => view, noop, "none", null, testReady, appendOmniRowArt,
       record("select"), own.onFold, own.unfoldTicket);
     render({ agents: {}, boxes: pool });
     return tiklist.children;
   },
 };
-const SURFACES = Object.keys(PAINT);
-const rowOf = (rows, id) => rows.find(r => r.dataset.id === id);
-const classes = row => row.className.split(/\s+/);
+const SURFACES = Object.keys(PAINT) as (keyof typeof PAINT)[];
+const rowOf = (rows: FakeElement[], id: string) => rows.find(r => r.dataset.id === id)!;
+const classes: (row: FakeElement) => string[] = row => row.className.split(/\s+/);
 
 // a card whose change is ready to try: a completed reply awaits the reader
 const reply = { ball: "you", replies: 1, agentTs: NOW - 300, pending: 0 };
-const card = extra => ({ id: "m1", title: "Ready to test", owner: "lane", bg: false, task: "", state: "yours",
+const card: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "Ready to test", owner: "lane", bg: false, task: "", state: "yours",
   ...reply, testing: true, ...extra });
 // the same card as the board reads it once the close has landed: done, and the
 // marker lowered by _mark_box_done
-const closed = extra => card({ done: true, state: "done", testing: false, ...extra });
+const closed: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => card({ done: true, state: "done", testing: false, ...extra });
 
 for (const where of SURFACES) {
   test(`${where}: marking a folded card done unfolds it, and it stays unfolded when brought back`, () => {
@@ -209,12 +219,12 @@ for (const where of SURFACES) {
 // ---- a click on the folded corner, or control+u -----------------------------------
 const settle = () => new Promise(r => setImmediate(r));
 const asked = () => calls.filter(c => c[0] === "fetch").map(c => c[1] + " " + c[2]);
-const named = name => calls.filter(c => c[0] === name).map(c => c.slice(1));
-function key(k, modifiers = {}) {
+const named: (name: string) => any[][] = name => calls.filter(c => c[0] === name).map(c => c.slice(1));
+function key(k: string, modifiers = {}) {
   return { key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
     defaultPrevented: false, isComposing: false, repeat: false, ...modifiers };
 }
-const resolve = (e, scope) => { const s = sandbox.cardShortcut(e, scope); return s && { action: s.action, value: s.value }; };
+const resolve = (e: ReturnType<typeof key>, scope?: string) => { const s = sandbox.cardShortcut(e, scope); return s && { action: s.action, value: s.value }; };
 
 test("control+u is the unfold key, with control alone and not composing, and only on the card pages", () => {
   for (const k of ["u", "U"]) {
@@ -268,12 +278,12 @@ test("unfolding asks the board to lower the marker, then reads the board again",
 test("control+u unfolds the selected card only while it wears the fold, from where the section chords may come", async () => {
   const unfoldSelected = logic("unfoldSelected");
   const body = { closest: () => null };
-  const ta = { tagName: "TEXTAREA", closest: sel => (sel === ".cm-editor" ? null : ta) };
+  const ta: { tagName: string; closest(sel: string): object | null } = { tagName: "TEXTAREA", closest: sel => (sel === ".cm-editor" ? null : ta) };
   // the card's own title while it is renamed, and a field of another panel
-  const title = { tagName: "SPAN", closest: sel => (sel === ".cm-editor" ? null : title), contains: n => n === title };
-  const field = { tagName: "INPUT", closest: sel => (sel === ".cm-editor" ? null : field) };
+  const title: { tagName: string; closest(sel: string): object | null; contains(n: unknown): boolean } = { tagName: "SPAN", closest: sel => (sel === ".cm-editor" ? null : title), contains: n => n === title };
+  const field: { tagName: string; closest(sel: string): object | null } = { tagName: "INPUT", closest: sel => (sel === ".cm-editor" ? null : field) };
   const el = { ta, titleEl: title };
-  const press = target => ({ target, prevented: false, preventDefault() { this.prevented = true; } });
+  const press: (target: unknown) => { target: unknown; prevented: boolean; preventDefault(): void } = target => ({ target, prevented: false, preventDefault() { this.prevented = true; } });
   sandbox.lastState = { boxes: [card(), card({ id: "m2", testing: false })] };
   for (const [target, where] of [[body, "the board"], [ta, "the card's own composer"], [title, "the card's own title"]]) {
     calls.length = 0;
@@ -285,7 +295,7 @@ test("control+u unfolds the selected card only while it wears the fold, from whe
   }
   calls.length = 0;
   for (const [e, id, why] of [[press(field), "m1", "from another panel's field"], [press(body), "m2", "on a card with no fold"],
-    [press(body), null, "with no card selected"], [press(body), "gone", "on a card the board no longer has"]]) {
+    [press(body), null, "with no card selected"], [press(body), "gone", "on a card the board no longer has"]] as [ReturnType<typeof press>, string | null, string][]) {
     assert.equal(unfoldSelected(e, id, el), false, `control+u acted ${why}`);
     assert.equal(e.prevented, false, `control+u was cancelled ${why}`);
   }
@@ -295,7 +305,7 @@ test("control+u unfolds the selected card only while it wears the fold, from whe
 });
 
 // a click on a row, at a point measured from its top right corner
-function click(row, fromRight, fromTop) {
+function click(row: FakeElement, fromRight: number, fromTop: number) {
   const box = row.getBoundingClientRect();
   for (const fn of row.listeners.click || []) fn({ clientX: box.right - fromRight, clientY: box.top + fromTop });
 }
@@ -327,18 +337,18 @@ for (const where of SURFACES) {
 
 // the object a page hands its key table's actions to, built from the page's own
 // source with the names its unfold action reads
-function actionsOf(html, name, names, values) {
+function actionsOf(html: string, name: string, names: string[], values: unknown[]) {
   const start = html.indexOf(`const ${name} = {`);
   const end = html.indexOf("\n};", start);
   assert.ok(start >= 0 && end > start, `${name} was not found`);
   return new Function(...names, `${html.slice(start, end + 3)} return ${name};`)(...values);
 }
 test("each card page hands control+u to its unfold action, for the selected card", () => {
-  const seen = [];
-  const unfoldSelected = (...a) => { seen.push(a); return true; };
+  const seen: unknown[][] = [];
+  const unfoldSelected = (...a: unknown[]) => { seen.push(a); return true; };
   const el = { ta: {} };
   const e = key("u", { ctrlKey: true });
-  const desktop = mini => actionsOf(HTML.desktop, "boardShortcutActions",
+  const desktop: (mini: boolean) => object = mini => actionsOf(HTML.desktop, "boardShortcutActions",
     ["miniFocused", "unfoldSelected", "selectedId", "els"], [mini, unfoldSelected, "m1", { m1: el }]);
   assert.equal(sandbox.dispatchCardShortcut(e, desktop(false)), true);
   assert.deepEqual(seen.splice(0), [[e, "m1", el]], "the board did not unfold its selected card");
@@ -355,12 +365,12 @@ test("the typed page answers control+u itself, from where nothing is typed or it
   const start = html.indexOf('addEventListener("keydown", e => {\n  if (!FOCUS) return;');
   const end = html.indexOf("\n});", start);
   assert.ok(start >= 0 && end > start, "the typed page's key handler was not found");
-  const unfolds = [];
+  const unfolds: string[] = [];
   const ta = { tagName: "TEXTAREA" }, other = { tagName: "INPUT" }, body = { tagName: "BODY" };
-  const handler = (selectedId, boxes) => new Function("FOCUS", "lastState", "selectedId", "els", "testReady", "unfoldTicket",
+  const handler = (selectedId: string, boxes: Partial<BoardBox>[]) => new Function("FOCUS", "lastState", "selectedId", "els", "testReady", "unfoldTicket",
     `return ${html.slice(start + 'addEventListener("keydown", '.length, end + 2)};`,
-  )(true, { boxes }, selectedId, { m1: { ta } }, testReady, id => unfolds.push(id));
-  const press = (target, modifiers = { ctrlKey: true }) =>
+  )(true, { boxes }, selectedId, { m1: { ta } }, testReady, (id: string) => unfolds.push(id));
+  const press = (target: { tagName: string }, modifiers: Record<string, boolean> = { ctrlKey: true }) =>
     ({ ...key("u", modifiers), target, prevented: false, preventDefault() { this.prevented = true; } });
   for (const target of [body, ta]) {
     const e = press(target);
@@ -385,7 +395,7 @@ test("the typed page answers control+u itself, from where nothing is typed or it
 // ---- once unfolded, nothing remains -----------------------------------------------
 // what a row draws: the names on it and on everything inside it, with their
 // text, so two rows can be compared whole
-const drawn = el => ({ names: classes(el), text: el._text, inside: el.children.map(drawn) });
+const drawn: (el: FakeElement) => TicketUnfoldDrawn = el => ({ names: classes(el), text: el._text, inside: el.children.map(drawn) });
 for (const where of SURFACES) {
   test(`${where}: an unfolded ticket keeps nothing of the fold, drawn or under the hand`, async () => {
     foldPx = where === "phone" ? 12 : 16;
@@ -407,11 +417,11 @@ for (const where of SURFACES) {
 
 // the signature a list is repainted on, for one pool: the board and the typed
 // page keep it on the list they paint
-const SIG = {
-  desktop: pool => PAINT.desktop(pool)[0].parentElement.dataset.sig,
-  page: pool => PAINT.page(pool)[0].parentElement.dataset.sig,
+const SIG: Record<"desktop" | "page", (pool: Partial<BoardBox>[]) => string> = {
+  desktop: pool => PAINT.desktop(pool)[0].parentElement!.dataset.sig,
+  page: pool => PAINT.page(pool)[0].parentElement!.dataset.sig,
 };
-for (const where of Object.keys(SIG)) {
+for (const where of Object.keys(SIG) as (keyof typeof SIG)[]) {
   test(`${where}: an unfold repaints the row, so the fold does not stay on screen`, () => {
     const folded = SIG[where]([card()]);
     const unfolded = SIG[where]([card({ testing: false })]);
@@ -437,9 +447,9 @@ test("phone: an unfold changes the row in place, so the fold does not stay on sc
 });
 
 // ---- the sheets: each rule's selectors, as in ticket-test-fold.test.cjs -----------
-function rulesOf(css) {
+function rulesOf(css: string) {
   css = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const out = [], stack = [];
+  const out = [], stack: string[] = [];
   let buf = "";
   for (let i = 0; i < css.length; i++) {
     const c = css[i];
@@ -457,7 +467,7 @@ function rulesOf(css) {
   }
   return out;
 }
-const styleOf = html => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
+const styleOf: (html: string) => string = html => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
 const TOKENS = read("card-tokens.css");
 // each page's own sheet, then the shared one where the page links it
 const SHEETS = { desktop: styleOf(HTML.desktop) + "\n" + TOKENS, phone: styleOf(HTML.phone) + "\n" + TOKENS, page: styleOf(HTML.page) };
@@ -475,10 +485,10 @@ test("ticket inner layers carry only the fold and the phone drawer's keyboard gl
 
 test("the picked phone ticket keeps both fold layers above the glass without changing their shape", () => {
   const rules = rulesOf(styleOf(HTML.phone));
-  const fold = rules.find(r => r.sels.includes("#tickets .trow.drawer-pick.testc > .trowin::before"));
+  const fold = rules.find(r => r.sels.includes("#tickets .trow.drawer-pick.testc > .trowin::before"))!;
   assert.deepEqual(fold.sels, ["#tickets .trow.drawer-pick.testc::after", "#tickets .trow.drawer-pick.testc > .trowin::before"]);
   assert.equal(fold.body.trim(), "z-index:2");
-  const face = rules.find(r => r.sels.includes("#tickets .trow.drawer-pick > .trowin::after"));
+  const face = rules.find(r => r.sels.includes("#tickets .trow.drawer-pick > .trowin::after"))!;
   assert.match(face.body, /z-index:0/);
   assert.match(face.body, /pointer-events:none/);
 });

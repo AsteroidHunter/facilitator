@@ -6,19 +6,19 @@
 // so a renamed incoming keyframe cannot pass as a continuous sheet. Reduced
 // motion places the section with no traversal, and a reversal mid-travel returns
 // without a reset jump.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { launch } = require("./resp-harness.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
 
-let fx;
-const settle = ms => new Promise(r => setTimeout(r, ms));
+let fx: RespHarness;
+const settle: (ms: number) => Promise<unknown> = ms => new Promise(r => setTimeout(r, ms));
 
-async function revealTab(page, name) {
+async function revealTab(page: BrowserFixturePage, name: string) {
   if (await page.$eval("#tv-" + name, el => el.inert)) {
     // Paging slides only the names. Keep that 240ms out of the sheet sampler's
     // budget: the subsequent three-section journey can itself take 620ms.
     const selection = () => ({ view: curView(), card: selectedId,
-      target: document.getElementById("tiksheet").style.transform });
+      target: document.getElementById("tiksheet")!.style.transform });
     const before = await page.evaluate(selection);
     await clickHeaderControl(page, name === "todo" || name === "docked" ? "tik-page-back" : "tik-page");
     await page.$eval("#tiklabels", el => Promise.all(el.getAnimations().map(a => a.finished)));
@@ -27,12 +27,12 @@ async function revealTab(page, name) {
   assert.equal(await page.$eval("#tv-" + name, el => el.inert), false, `${name} is still on the hidden label page`);
   await headerControlPoint(page, "tv-" + name);
 }
-async function headerControlPoint(page, id) {
+async function headerControlPoint(page: BrowserFixturePage, id: string) {
   const box = await page.evaluate(id => {
-    const el = document.getElementById(id); const r = el.getBoundingClientRect();
+    const el = document.getElementById(id)!; const r = el.getBoundingClientRect();
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
     const hit = document.elementFromPoint(x, y);
-    const names = document.getElementById("tiknames").getBoundingClientRect();
+    const names = document.getElementById("tiknames")!.getBoundingClientRect();
     return { x, y, width: r.width, height: r.height, inert: el.inert,
       hit: hit?.id, insideNames: x > names.left && x < names.right && y > names.top && y < names.bottom };
   }, id);
@@ -41,19 +41,19 @@ async function headerControlPoint(page, id) {
   assert.equal(box.insideNames, !id.startsWith("tik-page"), `${id} is on the wrong side of the clipped names viewport`);
   return box;
 }
-async function clickHeaderControl(page, id) {
+async function clickHeaderControl(page: BrowserFixturePage, id: string) {
   const box = await headerControlPoint(page, id);
   await page.mouse.click(box.x, box.y);
 }
-async function realClickTab(page, name) {
+async function realClickTab(page: BrowserFixturePage, name: string) {
   await clickHeaderControl(page, "tv-" + name);
   assert.equal(await page.evaluate(() => curView()), name, `the ${name} click did not select its list`);
 }
 // start a non-blocking rAF sampler of the sheet's section position for ms
-async function startSampler(page, ms) {
+async function startSampler(page: BrowserFixturePage, ms: number) {
   await page.evaluate(dur => {
     window.__sec = [];
-    const sheet = document.getElementById("tiksheet");
+    const sheet = document.getElementById("tiksheet")!;
     const read = () => {
       const t = getComputedStyle(sheet).transform;
       const m = t && t.match(/matrix\(([^)]+)\)/); if (!m) return 0;
@@ -64,8 +64,8 @@ async function startSampler(page, ms) {
     (function tick() { window.__sec.push(+read().toFixed(4)); if (performance.now() - t0 < dur) requestAnimationFrame(tick); })();
   }, ms);
 }
-const readSamples = page => page.evaluate(() => window.__sec);
-function stats(s) {
+const readSamples: (page: BrowserFixturePage) => Promise<number[]> = page => page.evaluate(() => window.__sec);
+function stats(s: number[]) {
   const dir = Math.sign(s[s.length - 1] - s[0]) || 1;
   let back = 0;
   for (let i = 1; i < s.length; i++) { const step = (s[i] - s[i - 1]) * dir; if (step < 0) back = Math.max(back, -step); }
@@ -170,7 +170,7 @@ test("a reversal mid-travel returns without a reset jump and without reaching do
     // Reveal Doing while the sheet travels. Waiting another 120ms before
     // starting this label slide needlessly spends the reversal's time budget.
     await revealTab(page, "todo");
-    const before = (await readSamples(page)).at(-1);
+    const before = (await readSamples(page)).at(-1)!;
     assert.ok(before > 0.1 && before < 2.85, `not partway toward Done before reversal: ${before}`);
     await realClickTab(page, "todo");
     await settle(760);

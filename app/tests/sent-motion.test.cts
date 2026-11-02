@@ -1,30 +1,30 @@
 // Motion contracts and frame-by-frame behavior without a browser or a board.
 // Layout rectangles are synthetic. These checks cannot assess visual smoothness.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { test } = require("node:test");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { test }: typeof import("node:test") = require("node:test");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const LOGIC = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const CSS = readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 const PAGES = ["index.html", "m.html"].map(name => [name, readFileSync(path.join(ROOT, name), "utf8")]);
 const code = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
-function rule(selector) {
+function rule(selector: string) {
   const start = code.indexOf(selector + "{");
   assert.ok(start >= 0, "missing CSS rule: " + selector);
   return code.slice(start + selector.length + 1, code.indexOf("}", start));
 }
 // every rule a selector opens, joined: the sent panel has one for its preview
 // and one for the room its mark stands in
-function rulesOf(selector) {
+function rulesOf(selector: string) {
   const out = [];
   for (let at = code.indexOf("\n" + selector + "{"); at >= 0; at = code.indexOf("\n" + selector + "{", at + 1))
     out.push(code.slice(at + selector.length + 2, code.indexOf("}", at)));
   assert.ok(out.length, "missing CSS rule: " + selector);
   return out.join(";");
 }
-function load(extra = {}) {
+function load(extra = {}): { context: import("node:vm").Context; run: <T = any>(source: string) => T } {
   const context = vm.createContext({ console, ...extra });
   vm.runInContext(LOGIC, context);
   return { context, run: source => vm.runInContext(source, context) };
@@ -40,7 +40,7 @@ test("the send's lengths are shared by both pages: the flight, its compress, the
   assert.equal(run("SENT_GLIDE_MS"), 340);
   assert.equal(run("SENT_GLIDE_EASE"), "cubic-bezier(.24,.1,.15,1)");
   // the curve an earlier flight's seat glides on is that same curve
-  assert.equal(run("SENT_GLIDE_EASE"), "cubic-bezier(" + run("SENT_GLIDE").map(n => String(n).replace(/^0\./, ".")).join(",") + ")");
+  assert.equal(run("SENT_GLIDE_EASE"), "cubic-bezier(" + run<number[]>("SENT_GLIDE").map(n => String(n).replace(/^0\./, ".")).join(",") + ")");
   // the flight is handed to the browser as keyframes joined straight, within
   // 0.1px of its curves on every ms
   assert.equal(run("SENT_TRUE_PX"), .1);
@@ -100,7 +100,7 @@ test("the track runs in time from the typing box to the exact landing, and its s
   // share goes on the sideways curve and the rest of each one's on the size;
   // its top on the up curve
   const from = { left: 0, top: 100, width: 300, height: 40 }, to = { left: 200, top: 0, width: 150, height: 50 };
-  const out = (left, down, size, seat = to) => ({ ...context.sentMorphBox(from, seat, { left, down, size }) });
+  const out = (left: number, down: number, size: number, seat = to) => ({ ...context.sentMorphBox(from, seat, { left, down, size }) });
   assert.deepEqual(out(0, 0, 0), from, "the box does not start as the typing box");
   assert.deepEqual(out(1, 1, 1), to, "the box does not land on the seat");
   // the right end has 50 to go and the left edge 200: they share 50

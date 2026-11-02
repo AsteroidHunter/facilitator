@@ -8,19 +8,28 @@
 // it, a progress note included) for a done card exactly as for any other, never
 // the word "done". the bottom is the agent: the card's own `agent` when an agent
 // has answered it, else the lane's live agent, else "offline".
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const HTML = { desktop: read("index.html"), phone: read("m.html"), page: read("page.html") };
 
 // ---- a small document -------------------------------------------------------------
 class FakeElement {
-  constructor(tag, className = "", text = "") {
+  declare tagName: string;
+  declare className: string;
+  declare dataset: Record<string, string>;
+  declare style: Record<string, string>;
+  declare children: FakeElement[];
+  declare parentElement: FakeElement | null;
+  declare scrollTop: number;
+  declare _text: string;
+  declare classList: TicketRowClassList;
+  constructor(tag: string, className = "", text = "") {
     this.tagName = String(tag).toUpperCase();
     this.className = className || "";
     this.dataset = {};
@@ -41,14 +50,14 @@ class FakeElement {
     };
   }
   get textContent() { return this._text; }
-  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
-  appendChild(child) { child.parentElement = this; this.children.push(child); return child; }
+  set textContent(v: unknown) { this._text = String(v ?? ""); this.children = []; }
+  appendChild(child: FakeElement) { child.parentElement = this; this.children.push(child); return child; }
   get firstElementChild() { return this.children[0] || null; }
-  get nextElementSibling() {
+  get nextElementSibling(): FakeElement | null {
     const at = this.parentElement ? this.parentElement.children.indexOf(this) : -1;
-    return at < 0 ? null : this.parentElement.children[at + 1] || null;
+    return at < 0 ? null : this.parentElement!.children[at + 1] || null;
   }
-  insertBefore(child, ref) {
+  insertBefore(child: FakeElement, ref: FakeElement | null) {
     child.parentElement = this;
     const at = ref ? this.children.indexOf(ref) : -1;
     if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
@@ -66,16 +75,16 @@ class FakeElement {
     const top = (this.parentElement ? this.parentElement.children.indexOf(this) : 0) * 72;
     return { left: 0, right: 300, width: 300, top, bottom: top + 64, height: 64 };
   }
-  querySelector(selector) {
+  querySelector(selector: string) {
     if (selector !== ".trow.on") throw new Error(`unsupported selector: ${selector}`);
     return this.children.find(c => c.classList.contains("trow") && c.classList.contains("on")) || null;
   }
   scrollIntoView() {}
 }
-const h = (tag, className, text) => new FakeElement(tag, className, text);
+const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
 const noop = () => {};
 
-const sandbox = {
+const sandbox: TicketLogicSandbox = {
   document: { createElement: tag => new FakeElement(tag), getElementById: () => null, querySelector: () => null,
     querySelectorAll: () => [], addEventListener: noop, body: new FakeElement("body") },
   setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
@@ -88,7 +97,7 @@ vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
 const { cardState, queueState, testReady, appendOmniRowArt, shortAge, ticketTs } = sandbox;
 
-function functionSource(html, name, nextName) {
+function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
   const end = html.indexOf(`\nfunction ${nextName}(`, start);
   assert.ok(start >= 0 && end > start, `${name} source was not found`);
@@ -99,7 +108,7 @@ function functionSource(html, name, nextName) {
 // board's agents, answers with the rows it drew
 const SPIN = ["|", "/", "-", "\\"];
 const PAINT = {
-  desktop: (pool, view, agents) => {
+  desktop: (pool: Partial<BoardBox>[], view: string, agents: Record<string, LaneAgent>) => {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket",
@@ -110,7 +119,7 @@ const PAINT = {
     paint(pane, pool, view, { agents }, "lane");
     return pane.children;
   },
-  phone: (pool, view, agents) => {
+  phone: (pool: Partial<BoardBox>[], view: string, agents: Record<string, LaneAgent>) => {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
       "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen",
@@ -121,15 +130,15 @@ const PAINT = {
     paint(pane, pool, view, { agents }, noop);
     return pane.children;
   },
-  page: (pool, view, agents) => {
+  page: (pool: Partial<BoardBox>[], view: string, agents: Record<string, LaneAgent>) => {
     const tiklist = new FakeElement("div"), chips = new FakeElement("div");
-    const document = { getElementById: id => ({ tiklist, chips })[id] };
+    const document: { getElementById(id: "tiklist" | "chips"): FakeElement } = { getElementById: id => ({ tiklist, chips })[id] };
     const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
       "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeOwner",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket",
       `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
-    )(document, Date, () => null, state => state.boxes, () => true, queueState, cardState, h, {},
+    )(document, Date, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
       shortAge, noop, SPIN, 0, "lane", () => view, noop, "none", null, testReady, appendOmniRowArt,
       noop, noop, noop);
     render({ agents, boxes: pool });
@@ -138,24 +147,24 @@ const PAINT = {
 };
 
 // the first element with this class at or under a node
-const find = (node, cls) => {
+const find = (node: FakeElement, cls: string): FakeElement | null => {
   if (node.className.split(/\s+/).includes(cls)) return node;
   for (const child of node.children) { const hit = find(child, cls); if (hit) return hit; }
   return null;
 };
-const ticket = (where, pool, view, agents, id) => {
+const ticket = (where: keyof typeof PAINT, pool: Partial<BoardBox>[], view: string, agents: Record<string, LaneAgent>, id: string) => {
   const row = PAINT[where](pool, view, agents).find(r => r.dataset.id === id);
   assert.ok(row, `${where}: card ${id} is not in the ${view} list`);
-  return { age: find(row, "tage").textContent, agent: find(row, "teng").textContent };
+  return { age: find(row, "tage")!.textContent, agent: find(row, "teng")!.textContent };
 };
 
 const NOW = Date.now() / 1000;
-const live = name => ({ lane: { name, alive: true } });
-const card = extra => ({ id: "m1", title: "A card", owner: "lane", bg: false, task: "", ball: "you",
+const live: (name: string) => Record<string, LaneAgent> = name => ({ lane: { name, alive: true } });
+const card: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", owner: "lane", bg: false, task: "", ball: "you",
   replies: 1, pending: 0, agentTs: NOW - 401 * 86400, state: "yours", ...extra });
-const done = extra => card({ done: true, state: "done", ...extra });
+const done: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => card({ done: true, state: "done", ...extra });
 
-for (const where of Object.keys(PAINT)) {
+for (const where of Object.keys(PAINT) as (keyof typeof PAINT)[]) {
   test(`${where}: a done card shows its age like any other, never the word done`, () => {
     assert.equal(ticket(where, [done()], "done", live("opus"), "m1").age, "401d");
     assert.equal(ticket(where, [card()], "todo", live("opus"), "m1").age, "401d");
@@ -189,7 +198,7 @@ for (const where of Object.keys(PAINT)) {
 
 test("the phone and the typed page draw the same column as the desktop for the same cards", () => {
   const pool = [done({ id: "m1", agent: "astra" }), done({ id: "m2" }), done({ id: "m3", agentTs: 0, agent: "opus" })];
-  const column = where => pool.map(b => ticket(where, pool, "done", live("sonnet"), b.id));
+  const column: (where: keyof typeof PAINT) => ReturnType<typeof ticket>[] = where => pool.map(b => ticket(where, pool, "done", live("sonnet"), b.id!));
   assert.deepEqual(column("phone"), column("desktop"));
   assert.deepEqual(column("page"), column("desktop"));
 });

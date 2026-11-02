@@ -18,20 +18,20 @@
 // here is those keyframes, read back as the browser joins them. Boxes are
 // synthetic viewport rectangles; no layout engine and no browser runs, so
 // nothing here claims how it looks.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { test } = require("node:test");
-const path = require("node:path");
-const vm = require("node:vm");
-const { drawn, running } = require("./sent-flight-drawn.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { test }: typeof import("node:test") = require("node:test");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { drawn, running }: import("./sent-flight-drawn.cts").Api = require("./sent-flight-drawn.cts");
 const LOGIC = readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8");
-const IPHONE = JSON.parse(readFileSync(path.join(__dirname, "fixtures", "iphone-send-readings.json"), "utf8"));
+const IPHONE: SentMotionPhasesReadings = JSON.parse(readFileSync(path.join(__dirname, "fixtures", "iphone-send-readings.json"), "utf8"));
 const FLIGHT_MS = 650;   // sideways by 260ms, up by 430ms, handed over to the bubble at 650ms
 const TRUE_PX = 0.1;     // the keyframes, joined straight, stand this near the curves on every ms
 const PT = 3;            // the recordings' pixels to a point
 
-function bezier([x1, y1, x2, y2]) {
-  const at = (a, b, t) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
+function bezier([x1, y1, x2, y2]: number[]): (f: number) => number {
+  const at = (a: number, b: number, t: number) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
   return f => {
     if (f <= 0) return 0;
     if (f >= 1) return 1;
@@ -58,31 +58,31 @@ const GREY = "#F3F3F3";                                                // --bubb
 const RIGHT = BUBBLE.left + BUBBLE.width;                              // 359.7
 const GROW = TYPED.size / WORDS.size;
 // the compress, the sideways move and the rise: the share of their way at ms
-const COMPRESS = ms => bezier([0.22, 1, 0.36, 1])(ms / 400);
-const SIDEWAYS = ms => bezier([0.3, 0.6, 0.4, 1])(ms / 260);
-const UP = ms => bezier([0.45, 0, 0.25, 1])(ms / 430);
+const COMPRESS: (ms: number) => number = ms => bezier([0.22, 1, 0.36, 1])(ms / 400);
+const SIDEWAYS: (ms: number) => number = ms => bezier([0.3, 0.6, 0.4, 1])(ms / 260);
+const UP: (ms: number) => number = ms => bezier([0.45, 0, 0.25, 1])(ms / 430);
 
 // ---- a stand-in dom, just enough for the flight ------------------------------------
-const kebab = name => name.startsWith("--") ? name : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+const kebab: (name: string) => string = name => name.startsWith("--") ? name : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
 function inline() {
-  const props = {}, prio = {};
+  const props: Record<string, string> = {}, prio: Record<string, string> = {};
   const api = {
-    setProperty(name, value, priority = "") { props[kebab(name)] = String(value); prio[kebab(name)] = priority; },
-    getPropertyValue(name) { return props[kebab(name)] || ""; },
-    getPropertyPriority(name) { return prio[kebab(name)] || ""; },
-    removeProperty(name) { delete props[kebab(name)]; delete prio[kebab(name)]; },
+    setProperty(name: string, value: unknown, priority = "") { props[kebab(name)] = String(value); prio[kebab(name)] = priority; },
+    getPropertyValue(name: string) { return props[kebab(name)] || ""; },
+    getPropertyPriority(name: string) { return prio[kebab(name)] || ""; },
+    removeProperty(name: string) { delete props[kebab(name)]; delete prio[kebab(name)]; },
   };
-  return new Proxy(api, {
+  return new Proxy<SentStandInStyle>(api, {
     get: (target, key) => key in target ? target[key] : props[kebab(String(key))] || "",
     set: (target, key, value) => { props[kebab(String(key))] = String(value); return true; },
   });
 }
-function selects(node, selector) {
+function selects(node: SentMotionPhasesNode, selector: string) {
   return selector.split(",").map(s => s.trim()).some(one =>
     one === "*" || (one.startsWith(".") ? node.classes.has(one.slice(1)) : node.tagName === one.toUpperCase()));
 }
 function element(tag = "div", cls = "") {
-  const node = {
+  const node: SentMotionPhasesNode = {
     tagName: tag.toUpperCase(), classes: new Set(cls.split(/\s+/).filter(Boolean)),
     style: inline(), dataset: {}, attrs: {}, children: [], parentElement: null,
     layout: null, shiftY: 0, offsetWidth: 0, offsetHeight: 0, scrollTop: 0, scrollLeft: 0,
@@ -107,7 +107,7 @@ function element(tag = "div", cls = "") {
     getBoundingClientRect() {
       const r = node.layout || { left: 0, top: 0, width: 0, height: 0 };
       let dy = 0;
-      for (let at = node; at; at = at.parentElement) dy += at.shiftY;
+      for (let at: SentMotionPhasesNode | null = node; at; at = at.parentElement) dy += at.shiftY;
       return { left: r.left, top: r.top + dy, width: r.width, height: r.height,
         right: r.left + r.width, bottom: r.top + dy + r.height };
     },
@@ -123,8 +123,8 @@ function element(tag = "div", cls = "") {
       node.parentElement = null;
     },
     querySelectorAll(selector) {
-      const out = [];
-      const walk = at => at.children.forEach(kid => { if (selects(kid, selector)) out.push(kid); walk(kid); });
+      const out: SentMotionPhasesNode[] = [];
+      const walk: (at: SentMotionPhasesNode) => void = at => at.children.forEach(kid => { if (selects(kid, selector)) out.push(kid); walk(kid); });
       walk(node);
       return out;
     },
@@ -144,8 +144,8 @@ function element(tag = "div", cls = "") {
   };
   return node;
 }
-const DOC = { body: null };
-function box(node, r) {
+const DOC: { body: SentMotionPhasesNode | null } = { body: null };
+function box(node: SentMotionPhasesNode, r: SentStandInRect) {
   node.layout = r;
   node.offsetWidth = r.width;
   node.offsetHeight = r.height;
@@ -157,7 +157,7 @@ function box(node, r) {
 function scene(field = FIELD, typed = TYPED, words = WORDS, engine = "chromium") {
   DOC.body = element("body");
   const clock = { now: 0, still: false };
-  const frames = [];
+  const frames: ((ms: number) => void)[] = [];
   const context = vm.createContext({
     console,
     navigator: engine === "chromium" ? { userAgentData: { brands: [] } } : {},
@@ -178,7 +178,7 @@ function scene(field = FIELD, typed = TYPED, words = WORDS, engine = "chromium")
       getPropertyValue: name => name === "--card" ? "#ffffff" : name === "--answ-fill" ? node.fill :
         name === "--bubble-fill" ? " " + GREY : name === "opacity" ? node.ink : "",
     }),
-  });
+  } satisfies SentStandInWindow<SentMotionPhasesNode>);
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   const card = element("div", "box");
   DOC.body.appendChild(card);
@@ -189,11 +189,11 @@ function scene(field = FIELD, typed = TYPED, words = WORDS, engine = "chromium")
   ta.value = "Looks good, ship it";
   const sentwrap = element("div", "sentwrap");
   card.appendChild(sentwrap);
-  const el = { box: card, ta, sent: null, sentwrap, answwrap: null, reply: null };
+  const el: SentStandInCard<SentMotionPhasesNode> = { box: card, ta, sent: null, sentwrap, answwrap: null, reply: null };
   // a row as stackAnswered draws it: the message's block of words inside it,
   // drawn at half strength while the board has not saved it (card-tokens.css
   // .answmsg.undelivered)
-  function row(text) {
+  function row(text: string) {
     const r = element("div", "answmsg cardmd undelivered");
     Object.assign(r, { font: words.size, line: words.line });
     const block = element("p");
@@ -203,7 +203,7 @@ function scene(field = FIELD, typed = TYPED, words = WORDS, engine = "chromium")
     return r;
   }
   // the panel the page would draw, with its rows; the page appends it, the test lays it out
-  function panel(texts) {
+  function panel(texts: string[]) {
     const p = element("div", "answered sent");
     p.radius = ROUND;
     p.fill = LOCAL;
@@ -217,64 +217,64 @@ function scene(field = FIELD, typed = TYPED, words = WORDS, engine = "chromium")
     return p;
   }
   // every frame waiting, at this moment of the clock
-  const frame = ms => {
+  const frame: (ms: number) => void = ms => {
     clock.now = ms;
     for (const fn of frames.splice(0)) fn(ms);
   };
-  const shell = () => DOC.body.children.find(n => n.classes.has("sentmorph")) || null;
+  const shell: () => SentMotionPhasesShell | null = () => DOC.body!.children.find(n => n.classes.has("sentmorph")) as SentMotionPhasesShell | undefined || null;
   // the shell's layers of words, and the one copy's place in the box and scale,
   // as the browser draws them at the moment of the clock
-  const layers = () => shell().querySelectorAll(".sentmorph-source, .sentmorph-target");
-  const wordsAt = () => drawn(shell(), clock.now).words;
+  const layers = () => shell()!.querySelectorAll(".sentmorph-source, .sentmorph-target");
+  const wordsAt = () => drawn(shell()!, clock.now).words;
   // where the first line of the words starts on the page: the box's left, the
   // copy's place in it, and the row's padding (PAD) scaled with the copy
-  const wordsLeft = () => { const d = drawn(shell(), clock.now); return d.left + d.words.x + PAD.x * d.words.k; };
+  const wordsLeft = () => { const d = drawn(shell()!, clock.now); return d.left + d.words.x + PAD.x * d.words.k; };
   return { context, clock, el, panel, row, frame, shell, layers, words: wordsAt, wordsLeft };
 }
-const px = value => parseFloat(value);
-const near = (actual, expected, label, within = 0.05) =>
+const px: (value: string) => number = value => parseFloat(value);
+const near = (actual: number, expected: number, label: string, within = 0.05) =>
   assert.ok(Math.abs(actual - expected) <= within, `${label}: ${actual} is not ${expected}`);
-function flyFirst(engine = "chromium", dpr) {
+function flyFirst(engine = "chromium", dpr?: number) {
   const s = scene(FIELD, TYPED, WORDS, engine);
   if (dpr) s.context.devicePixelRatio = dpr;
   const motion = s.context.armSentMotion(s.el);
   assert.ok(motion, "a send with a laid-out field must fly");
   const p = s.panel(["Looks good, ship it"]);
   box(p, BUBBLE);
-  box(p.querySelector(".answmsg"), { left: BUBBLE.left + PAD.x, top: BUBBLE.top + PAD.y, width: BUBBLE.width - 2 * PAD.x, height: 21 });
+  box(p.querySelector(".answmsg")!, { left: BUBBLE.left + PAD.x, top: BUBBLE.top + PAD.y, width: BUBBLE.width - 2 * PAD.x, height: 21 });
   motion.play();
-  return { ...s, motion, p, face: () => s.shell().querySelector(".sentmorph-face") };
+  return { ...s, motion, p, face: () => s.shell()!.querySelector(".sentmorph-face")! };
 }
 // a recorded send flown on its own boxes: the typing row is its bar, the seat
 // its landed bubble, and the typed and landed words one size, as on the iPhone
-function flyRecorded(send) {
+function flyRecorded(send: SentMotionPhasesRecordedSend) {
   const bar = { left: send.bar.left, top: send.bar.top, width: send.bar.right - send.bar.left, height: send.bar.bottom - send.bar.top };
   const s = scene(bar, { size: 51, line: 63, padLeft: 0, padTop: 0 }, { size: 51, line: 63 });
   const motion = s.context.armSentMotion(s.el);
   const p = s.panel(["recorded"]);
   const L = send.landed;
   box(p, { left: L.left, top: L.top, width: L.right - L.left, height: L.bottom - L.top });
-  box(p.querySelector(".answmsg"), { left: L.left + 42, top: L.top + 24, width: L.right - L.left - 84, height: 63 });
+  box(p.querySelector(".answmsg")!, { left: L.left + 42, top: L.top + 24, width: L.right - L.left - 84, height: 63 });
   motion.play();
   return s;
 }
 // the box the browser draws at the moment of the clock (ms from the press: the
 // flight's clock starts a frame before the first frame, drawn at 1/60s)
-const edges = s => {
-  const { left, top, width, height } = drawn(s.shell(), s.clock.now);
+const edges: (s: ReturnType<typeof scene>) => SentMotionPhasesEdges = s => {
+  const { left, top, width, height } = drawn(s.shell()!, s.clock.now);
   return { left, right: left + width, top, bottom: top + height, width, height };
 };
 // a value the browser draws against the curve it is on: the keyframes are
 // the curves' own values, and joined straight each edge stands within TRUE_PX
 // of the curves on every ms (a width or height, two edges apart, within twice that)
-const onCurve = (actual, expected, way, ms, label, exact = 1e-6) => near(actual, expected, label, 2 * TRUE_PX + exact);
+const onCurve = (actual: number, expected: number, way: number, ms: number, label: string, exact = 1e-6) => near(actual, expected, label, 2 * TRUE_PX + exact);
 // the moments checked: before the first frame, then every 1/60s to the landing
 // the moments checked: before the first frame, then every 1/60s from the first
 // frame drawn after the press to the landing. the flight's clock starts a frame
 // before its first frame, so with the first frame drawn at exactly 1/60s every
 // moment here is ms from the press
 const FIRST = 1000 / 60;
-const MOMENTS = [null, FIRST];
+const MOMENTS: (number | null)[] = [null, FIRST];
 for (let i = 2; i <= 39; i++) MOMENTS.push(Math.round(i * 1000 / 6) / 10);
 // and every ms, from that first frame to the landing
 const EVERY_MS = [FIRST];
@@ -289,9 +289,9 @@ test("every recorded send, flown on its own boxes, goes sideways and up to its l
   for (const [name, send] of Object.entries(IPHONE.sends)) {
     const s = flyRecorded(send);
     const bar = send.bar, landed = send.landed;
-    const between = (v, a, b) => v >= Math.min(a, b) - 1e-6 && v <= Math.max(a, b) + 1e-6;
+    const between = (v: number, a: number, b: number) => v >= Math.min(a, b) - 1e-6 && v <= Math.max(a, b) + 1e-6;
     for (const ms of MOMENTS.slice(1)) {
-      s.frame(ms);
+      s.frame(ms!);
       const got = edges(s);
       assert.ok(between(got.left, bar.left, landed.left), `${name}: the left edge passed its landing at ${ms}ms (${got.left})`);
       assert.ok(got.right <= landed.right + 1e-6, `${name}: the right end passed its landing at ${ms}ms (${got.right})`);
@@ -299,7 +299,7 @@ test("every recorded send, flown on its own boxes, goes sideways and up to its l
       assert.ok(got.bottom >= landed.bottom - 1e-6, `${name}: the foot rose past its landing at ${ms}ms (${got.bottom})`);
     }
     const end = edges(s);
-    for (const [key, want] of [["left", landed.left], ["right", landed.right], ["top", landed.top], ["bottom", landed.bottom]])
+    for (const [key, want] of [["left", landed.left], ["right", landed.right], ["top", landed.top], ["bottom", landed.bottom]] as [keyof SentMotionPhasesEdgeBox, number][])
       near(end[key], want, `${name}: the ${key} at landing`, 1e-6);
   }
 });
@@ -309,8 +309,8 @@ test("the sideways move goes before the box rises", () => {
   // left edge, most of the way in while the top has barely left the row
   const s = flyFirst();
   const typedLeft = FIELD.left + TYPED.padLeft, landedLeft = BUBBLE.left + PAD.x;
-  const travel = b => ({ across: (s.wordsLeft() - typedLeft) / (landedLeft - typedLeft), up: (FIELD.top - b.top) / (FIELD.top - BUBBLE.top) });
-  let mostlyIn = null, quarterUp = null;
+  const travel: (b: SentMotionPhasesEdges) => { across: number; up: number } = b => ({ across: (s.wordsLeft() - typedLeft) / (landedLeft - typedLeft), up: (FIELD.top - b.top) / (FIELD.top - BUBBLE.top) });
+  let mostlyIn: number | null = null, quarterUp: number | null = null;
   for (const ms of EVERY_MS) {
     s.frame(ms);
     const p = travel(edges(s));
@@ -331,7 +331,7 @@ test("the box starts as the typing box and compresses into the bubble, closing i
   // compress: the box closes in from the left, as in the recording
   const s = flyFirst();
   const start = edges(s);
-  for (const [key, want] of Object.entries(FIELD)) near(start[key], want, `the start box's ${key} (the typing box's)`, 1e-6);
+  for (const [key, want] of Object.entries(FIELD) as [keyof typeof FIELD, number][]) near(start[key], want, `the start box's ${key} (the typing box's)`, 1e-6);
   const fieldRight = FIELD.left + FIELD.width;
   let before = start;
   for (const ms of EVERY_MS) {
@@ -348,7 +348,7 @@ test("the box starts as the typing box and compresses into the bubble, closing i
     assert.ok(b.right >= before.right - 1e-9, `the right end went back at ${ms}ms`);
     before = b;
   }
-  for (const [key, want] of Object.entries(BUBBLE)) near(edges(s)[key], want, `the landing's ${key}`, 1e-6);
+  for (const [key, want] of Object.entries(BUBBLE) as [keyof typeof BUBBLE, number][]) near(edges(s)[key], want, `the landing's ${key}`, 1e-6);
 });
 
 test("the words go once from the typing size to the bubble's, and the box's size goes once from the typing box's to the bubble's", () => {
@@ -400,7 +400,7 @@ test("the words are not scaled sideways or squashed, stand at the bubble's own p
   // compress lands the box's left edge on the bubble's they stand still while
   // the box goes on rising
   const s = flyFirst();
-  let still = null;
+  let still: number | null = null;
   for (const ms of EVERY_MS) {
     s.frame(ms);
     const w = s.words();
@@ -412,7 +412,7 @@ test("the words are not scaled sideways or squashed, stand at the bubble's own p
       near(left, still, `the words moved sideways at ${ms}ms`, 1e-6);
     }
   }
-  near(still, BUBBLE.left + PAD.x, "the words did not stand at the bubble's own place", 1e-6);
+  near(still!, BUBBLE.left + PAD.x, "the words did not stand at the bubble's own place", 1e-6);
 });
 
 test("the box is the bubble's own grey, whole from before the first frame, so the compress is seen while it happens", () => {
@@ -423,7 +423,7 @@ test("the box is the bubble's own grey, whole from before the first frame, so th
   // saved message stands on at every frame, over the row and above it, even
   // while this message is not saved (the panel's own grey is LOCAL here)
   const s = flyFirst();
-  const cut = () => s.shell().querySelector(".answclip");
+  const cut = () => s.shell()!.querySelector(".answclip")!;
   for (const ms of MOMENTS) {
     if (ms !== null) s.frame(ms);
     const at = ms === null ? "before the first frame" : `at ${ms}ms`;
@@ -474,7 +474,7 @@ test("the flying box keeps the bubble's rounded corners at every frame: four cli
   // foot's right and the foot's left. each stands on its own corner at every
   // frame, and the ground inside them stands at the viewport's origin
   const s = flyFirst();
-  const clips = s.shell().querySelectorAll(".sentmorph-clip");
+  const clips = s.shell()!.querySelectorAll(".sentmorph-clip");
   const names = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
   clips.forEach((clip, i) => names.forEach((name, j) =>
     assert.equal(clip.style.getPropertyValue(name), i === j ? ROUND + "px" : "", `clip ${i} rounds the wrong corner (${name})`)));
@@ -483,7 +483,7 @@ test("the flying box keeps the bubble's rounded corners at every frame: four cli
   assert.ok(room.width >= FIELD.width && room.height >= BUBBLE.height, `the clips (${room.width} by ${room.height}) are smaller than the box gets`);
   for (const ms of [0, FIRST, 50, 133.3, 216.7, 400, FLIGHT_MS]) {
     if (ms) s.frame(ms);
-    const d = drawn(s.shell(), s.clock.now);
+    const d = drawn(s.shell()!, s.clock.now);
     near(d.origin.x, 0, `the ground left the viewport's origin across at ${ms}ms`, 1e-9);
     near(d.origin.y, 0, `the ground left the viewport's origin down at ${ms}ms`, 1e-9);
     assert.ok(d.width <= room.width && d.height <= room.height, `the box outgrew its clips at ${ms}ms`);
@@ -502,7 +502,7 @@ test("one copy of the words flies at full strength at every frame, even for a me
     const layers = s.layers();
     assert.equal(layers.length, 1, `the words are not one copy ${at}`);
     assert.equal(layers[0].style.opacity, "1", `the words are not at full strength ${at}`);
-    assert.ok(!s.shell().style.opacity || s.shell().style.opacity === "1", `the box fades ${at}`);
+    assert.ok(!s.shell()!.style.opacity || s.shell()!.style.opacity === "1", `the box fades ${at}`);
     for (const block of layers[0].querySelectorAll("p"))
       assert.equal(block.style.opacity, "1", `the words take the unsaved half strength ${at}`);
   }
@@ -526,7 +526,7 @@ test("the words start on the typed words at the typing size, ride inside the box
   near(start.left, FIELD.left + TYPED.padLeft, "the words' left before the first frame (the typed words')");
   near(start.middle, FIELD.top + TYPED.padTop + TYPED.line / 2, "the first line's middle before the first frame (the typed line's)");
   for (const ms of MOMENTS.slice(1)) {
-    s.frame(ms);
+    s.frame(ms!);
     const got = first();
     assert.ok(got.left > got.box.left && got.left < got.box.right, `the words left the box sideways at ${ms}ms`);
     assert.ok(got.middle > got.box.top && got.middle < got.box.bottom, `the words left the box at ${ms}ms`);
@@ -549,7 +549,7 @@ function flyLater(standing = ["Looks good, ship it"]) {
   const motion = s.context.armSentMotion(s.el);
   const q = s.panel(["One more thing"]);
   box(q, BUBBLE);
-  box(q.querySelector(".answmsg"), { left: BUBBLE.left + PAD.x, top: BUBBLE.top + PAD.y, width: BUBBLE.width - 2 * PAD.x, height: 21 });
+  box(q.querySelector(".answmsg")!, { left: BUBBLE.left + PAD.x, top: BUBBLE.top + PAD.y, width: BUBBLE.width - 2 * PAD.x, height: 21 });
   box(p, { ...BUBBLE, top: BUBBLE.top - BUBBLE.height - ROOM });
   motion.play();
   return { ...s, motion, p, q };
@@ -560,7 +560,7 @@ test("the bubbles that stood before make room on the iPhone's glide, quicker tha
   const { p, q } = flyLater();
   const glide = p.animations.at(-1);
   assert.ok(glide, "the bubble standing did not glide from where it stood");
-  near(+/translate\(0px,([-\d.e]+)px\)/.exec(glide.keys[0].transform)[1], BUBBLE.height + ROOM,
+  near(+/translate\(0px,([-\d.e]+)px\)/.exec(glide.keys[0].transform!)![1], BUBBLE.height + ROOM,
     "the bubble standing did not glide from where it stood", 1e-9);
   assert.equal(q.animations.length, 0, "the new bubble glided as well as flying");
   assert.equal(glide.options.duration, 340, "the glide is not the iPhone's length");
@@ -584,11 +584,11 @@ test("a later send flies into a bubble of its own the way the first send flies, 
     if (ms !== null) { first.frame(ms); later.frame(ms); }
     const at = ms === null ? "before the first frame" : `at ${ms}ms`;
     const a = edges(first), b = edges(later);
-    for (const key of ["left", "right", "top", "bottom"]) near(b[key], a[key], `the later shell's ${key} ${at}`, 1e-9);
+    for (const key of ["left", "right", "top", "bottom"] as (keyof SentMotionPhasesEdgeBox)[]) near(b[key], a[key], `the later shell's ${key} ${at}`, 1e-9);
     const wa = first.words(), wb = later.words();
-    for (const key of ["x", "y", "k"]) near(wb[key], wa[key], `the later words' ${key} ${at}`, 1e-9);
-    assert.equal(later.shell().querySelector(".sentmorph-face").style.opacity,
-      first.shell().querySelector(".sentmorph-face").style.opacity, `the later grey ${at}`);
+    for (const key of ["x", "y", "k"] as ("x" | "y" | "k")[]) near(wb[key], wa[key], `the later words' ${key} ${at}`, 1e-9);
+    assert.equal(later.shell()!.querySelector(".sentmorph-face")!.style.opacity,
+      first.shell()!.querySelector(".sentmorph-face")!.style.opacity, `the later grey ${at}`);
   }
   // it lands whole on the new bubble, and the one standing is never hidden
   near(edges(later).height, BUBBLE.height, "the later send did not land whole");
@@ -606,10 +606,10 @@ test("nothing lands on a bubble standing cut: a later send flies whole to its ow
   const { p, q, frame, layers, shell } = later;
   const rows = p.querySelectorAll(".answmsg");
   for (const ms of MOMENTS.slice(1)) {
-    frame(ms);
+    frame(ms!);
     assert.equal(layers().length, 1, `the words are not one copy at ${ms}ms`);
     assert.equal(layers()[0].style.opacity, "1", `the words fade at ${ms}ms`);
-    assert.ok(!shell().style.opacity || shell().style.opacity === "1", `the box fades at ${ms}ms`);
+    assert.ok(!shell()!.style.opacity || shell()!.style.opacity === "1", `the box fades at ${ms}ms`);
     for (const row of rows) assert.equal(row.style.getPropertyValue("opacity"), "", `a row standing was hidden at ${ms}ms`);
   }
   const landed = edges(later);
@@ -621,39 +621,39 @@ test("nothing lands on a bubble standing cut: a later send flies whole to its ow
 });
 
 // ---- the browser draws the flight ------------------------------------------------------
-const flightLayers = shell => shell.querySelectorAll(".sentmorph-clip, .sentmorph-ground, .sentmorph-target");
-const handed = shell => flightLayers(shell).reduce((n, node) => n + node.animations.length, 0);
+const flightLayers: (shell: SentMotionPhasesNode) => SentMotionPhasesNode[] = shell => shell.querySelectorAll(".sentmorph-clip, .sentmorph-ground, .sentmorph-target");
+const handed: (shell: SentMotionPhasesNode) => number = shell => flightLayers(shell).reduce((n, node) => n + node.animations.length, 0);
 
 test("the whole flight is handed to the browser before the first frame, as transforms alone, and the page's frames hand nothing over again", () => {
   const s = flyFirst();
-  const layers = flightLayers(s.shell());
+  const layers = flightLayers(s.shell()!);
   assert.equal(layers.length, 6, "the flight is not four clips, the ground and the words");
-  assert.equal(handed(s.shell()), 6, "the flight is not one animation a layer");
+  assert.equal(handed(s.shell()!), 6, "the flight is not one animation a layer");
   for (const node of layers) {
-    const run = running(node);
+    const run = running(node)!;
     assert.equal(run.options.duration, FLIGHT_MS, "a layer's flight is not the flight's length");
     assert.equal(run.options.easing, "linear", "a layer's keyframes are eased again on top of their curves");
     assert.equal(run.options.fill, "both", "a layer leaves its landing before the bubble takes over");
-    near(run.currentTime, 1000 / 60, "the flight is not held a frame in until the browser draws it", 1e-9);
+    near(run.currentTime!, 1000 / 60, "the flight is not held a frame in until the browser draws it", 1e-9);
     assert.equal(run.keys[0].offset, 0);
-    assert.equal(run.keys.at(-1).offset, 1);
+    assert.equal(run.keys.at(-1)!.offset, 1);
     for (const key of run.keys)
       assert.deepEqual(Object.keys(key).sort(), ["offset", "transform"], "a keyframe moves something besides the transform");
-    assert.deepEqual(run.keys.map(key => key.offset), running(layers[0]).keys.map(key => key.offset), "the layers' keyframes are not at the same moments");
+    assert.deepEqual(run.keys.map(key => key.offset), running(layers[0])!.keys.map(key => key.offset), "the layers' keyframes are not at the same moments");
     // few keyframes, so handing them over is quick: each one is a whole ms
     assert.ok(run.keys.length <= 60, `the flight is handed over as ${run.keys.length} keyframes`);
-    for (const key of run.keys) near(key.offset * FLIGHT_MS, Math.round(key.offset * FLIGHT_MS), "a keyframe is not on a whole ms", 1e-9);
+    for (const key of run.keys) near(key.offset! * FLIGHT_MS, Math.round(key.offset! * FLIGHT_MS), "a keyframe is not on a whole ms", 1e-9);
   }
   // joined straight, the box the browser draws stands within TRUE_PX of the
   // curves on every ms, and on them at each keyframe
-  const moments = new Set(running(layers[0]).keys.map(key => Math.round(key.offset * FLIGHT_MS)));
+  const moments = new Set(running(layers[0])!.keys.map(key => Math.round(key.offset! * FLIGHT_MS)));
   for (let ms = 0; ms <= FLIGHT_MS; ms++) {
-    const got = drawn(s.shell(), ms), want = s.context.sentMorphBox(FIELD, BUBBLE, s.context.sentTrack(ms));
-    for (const key of ["left", "top", "width", "height"])
+    const got = drawn(s.shell()!, ms), want = s.context.sentMorphBox(FIELD, BUBBLE, s.context.sentTrack(ms));
+    for (const key of ["left", "top", "width", "height"] as ("left" | "top" | "width" | "height")[])
       near(got[key], want[key], `the ${key} drawn at ${ms}ms`, moments.has(ms) ? 1e-9 : 2 * TRUE_PX);
   }
   for (const ms of EVERY_MS) s.frame(ms);
-  assert.equal(handed(s.shell()), 6, "a frame of the page handed the flight over again while the seat stood still");
+  assert.equal(handed(s.shell()!), 6, "a frame of the page handed the flight over again while the seat stood still");
   s.frame(FLIGHT_MS + 17);
   assert.equal(s.shell(), null);
   assert.ok(layers.every(node => node.animations.every(run => run.cancelled)), "an animation outlived the flight");
@@ -665,22 +665,22 @@ test("in WebKit the flight is not held: the browser shows its first frame a fram
   // in Chromium, its first frame stood 39 to 53ms in, a jump. here its first
   // frame comes late, at 500ms, and the page's clock starts there with it
   const s = flyFirst("webkit");
-  const layers = flightLayers(s.shell());
-  for (const node of layers) assert.equal(running(node).currentTime, 0, "WebKit's flight is held");
+  const layers = flightLayers(s.shell()!);
+  for (const node of layers) assert.equal(running(node)!.currentTime, 0, "WebKit's flight is held");
   const FIRST_LATE = 500;
   s.frame(FIRST_LATE);
   for (const ms of [600, 900, FIRST_LATE + FLIGHT_MS - 1]) {
     s.frame(ms);
     assert.ok(s.shell(), `the flight ended early, at ${ms - FIRST_LATE}ms of its own clock`);
   }
-  assert.equal(handed(s.shell()), 6, "the page's frames handed the flight over again");
+  assert.equal(handed(s.shell()!), 6, "the page's frames handed the flight over again");
   s.frame(FIRST_LATE + FLIGHT_MS);
   assert.ok(s.shell(), "the landing frame was not painted before the swap");
   s.frame(FIRST_LATE + FLIGHT_MS + 17);
   assert.equal(s.shell(), null, "the bubble did not take over a frame after the landing");
   // and Chromium's is held a frame in
   const c = flyFirst("chromium");
-  for (const node of flightLayers(c.shell())) near(running(node).currentTime, 1000 / 60, "Chromium's flight is not held a frame in", 1e-9);
+  for (const node of flightLayers(c.shell()!)) near(running(node)!.currentTime!, 1000 / 60, "Chromium's flight is not held a frame in", 1e-9);
 });
 
 test("the flight lands on the seat's edges on whole device pixels, where the bubble's grey is painted, so the hand-over moves nothing", () => {
@@ -689,18 +689,18 @@ test("the flight lands on the seat's edges on whole device pixels, where the bub
   // to a pixel inside the bubble each side and stepped out to it at the
   // hand-over (0.3 to 0.6pt on the iPhone simulator, 3 pixels to a point)
   const s = flyFirst("chromium", 3);
-  const onPixel = v => Math.round(v * 3) / 3;
+  const onPixel: (v: number) => number = v => Math.round(v * 3) / 3;
   const want = { left: onPixel(BUBBLE.left), top: onPixel(BUBBLE.top),
     right: onPixel(BUBBLE.left + BUBBLE.width), bottom: onPixel(BUBBLE.top + BUBBLE.height) };
   for (const ms of EVERY_MS) s.frame(ms);
   const landed = edges(s);
-  for (const key of ["left", "top", "right", "bottom"]) {
+  for (const key of ["left", "top", "right", "bottom"] as (keyof SentMotionPhasesEdgeBox)[]) {
     near(landed[key], want[key], `the landing's ${key} is not on a whole device pixel`, 1e-9);
     near(landed[key] * 3, Math.round(landed[key] * 3), `the landing's ${key} is between device pixels`, 1e-6);
   }
   // the page reads the seat as laid out, between pixels, and sees it standing
   // where the flight goes: nothing is handed over again for the rounding
-  assert.equal(handed(s.shell()), 6, "the flight was handed over again for its seat's rounding");
+  assert.equal(handed(s.shell()!), 6, "the flight was handed over again for its seat's rounding");
   // with no pixels to go by, the landing is the seat as laid out
   const plain = flyFirst();
   for (const ms of EVERY_MS) plain.frame(ms);
@@ -715,17 +715,17 @@ test("a page too busy to run its frames holds nothing still: the box the browser
   // where the curves put it, and a step on from the one before
   const s = flyFirst();
   s.frame(FIRST);
-  let before = drawn(s.shell(), FIRST);
+  let before = drawn(s.shell()!, FIRST);
   for (const ms of [33.3, 50, 66.7, 83.3, 100, 116.7]) {
-    const got = drawn(s.shell(), ms);
+    const got = drawn(s.shell()!, ms);
     const want = s.context.sentMorphBox(FIELD, BUBBLE, s.context.sentTrack(ms));
-    for (const key of ["left", "top", "width", "height"]) near(got[key], want[key], `the ${key} drawn at ${ms}ms with the page busy`, 2 * TRUE_PX);
+    for (const key of ["left", "top", "width", "height"] as ("left" | "top" | "width" | "height")[]) near(got[key], want[key], `the ${key} drawn at ${ms}ms with the page busy`, 2 * TRUE_PX);
     assert.ok(got.left > before.left + 1 && got.width < before.width - 1, `the box stood still at ${ms}ms while the page was busy`);
     before = got;
   }
   s.frame(125);
   near(edges(s).left, s.context.sentMorphBox(FIELD, BUBBLE, s.context.sentTrack(125)).left, "the box once the page came back", 2 * TRUE_PX);
-  assert.equal(handed(s.shell()), 6, "the page's late frame handed the flight over again");
+  assert.equal(handed(s.shell()!), 6, "the page's late frame handed the flight over again");
 });
 
 test("an earlier send still in the air follows its bubble up the glide a later send gives it, taken whole from the glide's first frame", () => {
@@ -736,17 +736,17 @@ test("an earlier send still in the air follows its bubble up the glide a later s
   const s = flyFirst();
   s.frame(FIRST);
   s.frame(100);
-  const firstShell = s.shell();
+  const firstShell = s.shell()!;
   const second = s.context.armSentMotion(s.el);
   const q = s.panel(["One more thing"]);
   box(q, BUBBLE);
-  box(q.querySelector(".answmsg"), { left: BUBBLE.left + PAD.x, top: BUBBLE.top + PAD.y, width: BUBBLE.width - 2 * PAD.x, height: 21 });
+  box(q.querySelector(".answmsg")!, { left: BUBBLE.left + PAD.x, top: BUBBLE.top + PAD.y, width: BUBBLE.width - 2 * PAD.x, height: 21 });
   const rise = BUBBLE.height + ROOM, raised = { ...BUBBLE, top: BUBBLE.top - rise };
   box(s.p, raised);
   second.play();
-  near(+/translate\(0px,([-\d.e]+)px\)/.exec(s.p.animations.at(-1).keys[0].transform)[1], rise, "the first bubble does not glide from where it stood", 1e-9);
+  near(+/translate\(0px,([-\d.e]+)px\)/.exec(s.p.animations.at(-1)!.keys[0].transform!)![1], rise, "the first bubble does not glide from where it stood", 1e-9);
   const glide = bezier([0.24, 0.1, 0.15, 1]), since = 100 + FIRST;
-  const offset = ms => rise * (1 - glide(Math.max(0, (ms - since) / 340)));
+  const offset: (ms: number) => number = ms => rise * (1 - glide(Math.max(0, (ms - since) / 340)));
   const at = [since];
   for (let ms = 118; ms <= FLIGHT_MS; ms++) at.push(ms);
   for (const ms of at) {
@@ -755,12 +755,12 @@ test("an earlier send still in the air follows its bubble up the glide a later s
     s.frame(ms);
     const got = drawn(firstShell, ms), seat = { ...raised, top: raised.top + offset(ms) };
     // (between two keyframes, the later of which may already have the glide's first ms)
-    if (ms === since) for (const key of ["left", "top", "width", "height"])
+    if (ms === since) for (const key of ["left", "top", "width", "height"] as ("left" | "top" | "width" | "height")[])
       near(got[key], held[key], `the first flight jumped as it took the glide (${key})`, 2 * TRUE_PX);
     const want = s.context.sentMorphBox(FIELD, seat, s.context.sentTrack(ms));
-    for (const key of ["left", "top", "width", "height"]) near(got[key], want[key], `the first flight's ${key} at ${ms}ms on its gliding seat`, 2 * TRUE_PX);
+    for (const key of ["left", "top", "width", "height"] as ("left" | "top" | "width" | "height")[]) near(got[key], want[key], `the first flight's ${key} at ${ms}ms on its gliding seat`, 2 * TRUE_PX);
   }
-  for (const key of ["left", "top", "width", "height"]) near(drawn(firstShell, FLIGHT_MS)[key], raised[key], `the first flight did not land on its raised bubble (${key})`, 1e-6);
+  for (const key of ["left", "top", "width", "height"] as ("left" | "top" | "width" | "height")[]) near(drawn(firstShell, FLIGHT_MS)[key], raised[key], `the first flight did not land on its raised bubble (${key})`, 1e-6);
   assert.equal(handed(firstShell), 12, "the first flight was not handed over again exactly once");
   s.frame(FLIGHT_MS + 17);
   assert.equal(firstShell.parentElement, null, "the first flight outlived its landing");

@@ -7,19 +7,29 @@
 // paintTicketPane runs over a fake section with card-logic.js's own shortAge,
 // ticketTs, queueState and testReady on a clock the test turns. Nothing here
 // renders a pixel.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const HTML = read("index.html");
 
 // ---- a small document -------------------------------------------------------------
 class FakeElement {
-  constructor(tag, className = "", text = "") {
+  declare tagName: string;
+  declare className: string;
+  declare dataset: Record<string, string>;
+  declare style: Record<string, string>;
+  declare children: FakeElement[];
+  declare parentElement: FakeElement | null;
+  declare scrollTop: number;
+  declare reveals?: number;
+  declare _text: string;
+  declare classList: TicketRowClassList;
+  constructor(tag: string, className = "", text = "") {
     this.tagName = String(tag).toUpperCase();
     this.className = className || "";
     this.dataset = {};
@@ -40,9 +50,9 @@ class FakeElement {
     };
   }
   get textContent() { return this._text; }
-  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
-  appendChild(child) { child.parentElement = this; this.children.push(child); return child; }
-  replaceChild(next, prev) {
+  set textContent(v: unknown) { this._text = String(v ?? ""); this.children = []; }
+  appendChild(child: FakeElement) { child.parentElement = this; this.children.push(child); return child; }
+  replaceChild(next: FakeElement, prev: FakeElement) {
     this.children[this.children.indexOf(prev)] = next;
     next.parentElement = this; prev.parentElement = null;
     return prev;
@@ -54,20 +64,20 @@ class FakeElement {
     const top = (this.parentElement ? this.parentElement.children.indexOf(this) : 0) * 72 - (this.parentElement?.scrollTop || 0);
     return { left: 0, right: 300, width: 300, top, bottom: top + 64, height: 64 };
   }
-  querySelector(selector) {
+  querySelector(selector: string) {
     if (selector !== ".trow.on") throw new Error(`unsupported selector: ${selector}`);
     return this.children.find(c => c.classList.contains("trow") && c.classList.contains("on")) || null;
   }
   scrollIntoView() { if (this.parentElement) this.parentElement.reveals = (this.parentElement.reveals || 0) + 1; }
 }
-const h = (tag, className, text) => new FakeElement(tag, className, text);
+const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
 const noop = () => {};
 
 // card-logic.js on a clock the test turns, so shortAge reads the same now as
 // the rows are drawn with
 const clock = { now: Date.UTC(2026, 9, 12, 12, 0, 0) };
-class ClockDate extends Date { static now() { return clock.now; } }
-const sandbox = {
+class ClockDate extends Date { static override now() { return clock.now; } }
+const sandbox: TicketLogicSandbox = {
   Date: ClockDate,
   document: { createElement: tag => new FakeElement(tag), getElementById: () => null, querySelector: () => null,
     querySelectorAll: () => [], addEventListener: noop, body: new FakeElement("body") },
@@ -81,7 +91,7 @@ vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
 const { cardState, queueState, testReady, appendOmniRowArt, shortAge, ticketTs } = sandbox;
 
-function functionSource(html, name, nextName) {
+function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
   const end = html.indexOf(`\nfunction ${nextName}(`, start);
   assert.ok(start >= 0 && end > start, `${name} source was not found`);
@@ -91,7 +101,7 @@ function functionSource(html, name, nextName) {
 const SPIN = ["|", "/", "-", "\\"];
 // the board's real painter, with the page's globals handed in. seen holds what
 // the reader has read of each card; selected is the open card
-function painter({ seen = {}, selected = "none", task = null } = {}) {
+function painter({ seen = {}, selected = "none", task = null }: { seen?: Record<string, number>; selected?: string; task?: string | null } = {}) {
   // the painter reads the same clock, should it ever read the time itself
   return new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
@@ -107,7 +117,7 @@ function section() {
   let sig = pane.dataset.sig, rebuilds = 0;
   return {
     pane,
-    paint(paint, pool, view = "done") {
+    paint(paint: (pane: FakeElement, pool: Partial<BoardBox>[], view: string, state: { agents: Record<string, LaneAgent> }, laneSig: string) => void, pool: Partial<BoardBox>[], view = "done") {
       paint(pane, pool, view, { agents: { lane: { name: "claude", alive: true } } }, "claudetrue");
       if (pane.dataset.sig !== sig) { rebuilds++; sig = pane.dataset.sig; return true; }
       return false;
@@ -118,9 +128,9 @@ function section() {
 
 const NOW = () => clock.now / 1000;
 const MIN = 60, HOUR = 3600, DAY = 86400;
-const done = (n, ageSec) => ({ id: "m" + n, title: "Card " + n, owner: "lane", ball: "you", bg: false, writing: false,
+const done = (n: number, ageSec: number): Partial<BoardBox> => ({ id: "m" + n, title: "Card " + n, owner: "lane", ball: "you", bg: false, writing: false,
   task: "", pending: 0, pendingStamps: [], replies: 1, agent: "claude", done: true, state: "done", agentTs: NOW() - ageSec });
-const ages = (pane) => pane.children.map(r => r.children[0].children.find(c => c.className === "tmeta").children[0].textContent);
+const ages = (pane: FakeElement) => pane.children.map(r => r.children[0].children.find(c => c.className === "tmeta")!.children[0].textContent);
 
 test("the same rows with only minutes passing keep their signature while no shown age changes", () => {
   // ages chosen so no row crosses an hour or a day in the next five minutes
@@ -195,10 +205,10 @@ test("a section the size of the owner's Done rebuilds only as often as a shown a
 });
 
 test("everything else a row shows still rebuilds it", () => {
-  const base = () => [done(1, 3 * HOUR), { ...done(2, 3 * HOUR), done: false, state: "yours" }];
+  const base: () => Partial<BoardBox>[] = () => [done(1, 3 * HOUR), { ...done(2, 3 * HOUR), done: false, state: "yours" }];
   const s = section(), paint = painter();
   s.paint(paint, base(), "todo");
-  const cases = {
+  const cases: Record<string, (p: Partial<BoardBox>[]) => void> = {
     "a title": p => { p[0].title = "Renamed"; },
     "the agent's tag": p => { p[0].agent = "codex"; },
     "the ball": p => { p[1].ball = "me"; },
@@ -262,7 +272,7 @@ test("a rebuild keeps the section's scroll and glides the rows that moved", () =
 // then started its glide over from where the page last drew it, which trails the
 // screen, and the ticket dropped back down before it rose again
 test("a reading that lands mid-glide keeps the gliding rows and their glide", () => {
-  const todo = () => Array.from({ length: 6 }, (_, i) => ({ ...done(i + 1, (i + 2) * DAY), done: false, state: "yours" }));
+  const todo: () => Partial<BoardBox>[] = () => Array.from({ length: 6 }, (_, i) => ({ ...done(i + 1, (i + 2) * DAY), done: false, state: "yours" }));
   const s = section();
   s.paint(painter({ selected: "m2" }), todo(), "todo");
   // the second card is moved away while it is open: the list loses it at once
@@ -278,7 +288,7 @@ test("a reading that lands mid-glide keeps the gliding rows and their glide", ()
   assert.ok(s.pane.children.slice(1).every((r, i) => r === gliding[i]), "the gliding rows are the very same nodes");
   assert.ok(gliding.every(r => /^translate 220ms/.test(r.style.transition)), "their glide is left running");
   assert.ok(gliding[0].classList.contains("on"), "the open card's row is marked");
-  assert.equal(gliding[1].children[0].children.find(c => c.className === "ttl").textContent, "Renamed while gliding");
+  assert.equal(gliding[1].children[0].children.find(c => c.className === "ttl")!.textContent, "Renamed while gliding");
   assert.notEqual(s.pane.children[0], still, "a row at rest is drawn anew, as before");
   // once the glide has landed, a reading rebuilds the rows as it always has
   for (const r of s.pane.children) r.style.transition = "";

@@ -20,12 +20,12 @@
 // stand-in lays out no words, so its copies roll whole, each copy's messages
 // inside its own cut, which is the roll a page that cannot read its words
 // makes; the roll word by word is checked frame by frame in a browser.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { test } = require("node:test");
-const path = require("node:path");
-const vm = require("node:vm");
-const { drawn, running, numbers } = require("./sent-flight-drawn.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { test }: typeof import("node:test") = require("node:test");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { drawn, running, numbers }: import("./sent-flight-drawn.cts").Api = require("./sent-flight-drawn.cts");
 const LOGIC = readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8");
 const FLIGHT_MS = 650;
 const SWAP_MS = 200;
@@ -35,8 +35,8 @@ const EDGE_LIMIT = 4;    // px between two frames at 60 a second, against the fl
 const FRAME = 1000 / 60;
 const READ_MS = 100 / 3; // the reading lands two frames into the flight, as the Mac's does (about 35ms)
 
-function bezier([x1, y1, x2, y2]) {
-  const at = (a, b, t) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
+function bezier([x1, y1, x2, y2]: number[]): (f: number) => number {
+  const at = (a: number, b: number, t: number) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
   return f => {
     if (f <= 0) return 0;
     if (f >= 1) return 1;
@@ -65,30 +65,30 @@ const SURFACES = {
 };
 
 // ---- a stand-in dom, just enough for the flight and the bubble ----------------------
-const kebab = name => name.startsWith("--") ? name : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+const kebab: (name: string) => string = name => name.startsWith("--") ? name : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
 function inline() {
-  const props = {}, prio = {};
+  const props: Record<string, string> = {}, prio: Record<string, string> = {};
   const api = {
-    setProperty(name, value, priority = "") { props[kebab(name)] = String(value); prio[kebab(name)] = priority; },
-    getPropertyValue(name) { return props[kebab(name)] || ""; },
-    getPropertyPriority(name) { return prio[kebab(name)] || ""; },
-    removeProperty(name) { delete props[kebab(name)]; delete prio[kebab(name)]; },
+    setProperty(name: string, value: unknown, priority = "") { props[kebab(name)] = String(value); prio[kebab(name)] = priority; },
+    getPropertyValue(name: string) { return props[kebab(name)] || ""; },
+    getPropertyPriority(name: string) { return prio[kebab(name)] || ""; },
+    removeProperty(name: string) { delete props[kebab(name)]; delete prio[kebab(name)]; },
   };
-  return new Proxy(api, {
+  return new Proxy<SentStandInStyle>(api, {
     get: (target, key) => key in target ? target[key] : props[kebab(String(key))] || "",
     set: (target, key, value) => { props[kebab(String(key))] = String(value); return true; },
   });
 }
-function selects(node, selector) {
+function selects(node: SentRewordNode, selector: string) {
   return selector.split(",").map(s => s.trim()).some(one =>
     one === "*" || (one.startsWith(".") ? node.classes.has(one.slice(1)) : node.tagName === one.toUpperCase()));
 }
 // each scene its own page, so a flight with nothing swapped can fly beside
 // one with the swap, frame for frame
 function page() {
-const DOC = { body: null };
+const DOC: { body: SentRewordNode | null } = { body: null };
 function element(tag = "div", cls = "") {
-  const node = {
+  const node: SentRewordNode = {
     tagName: tag.toUpperCase(), classes: new Set(cls.split(/\s+/).filter(Boolean)),
     style: inline(), dataset: {}, attrs: {}, children: [], parentElement: null,
     layout: null, offsetWidth: 0, offsetHeight: 0, scrollTop: 0, scrollLeft: 0,
@@ -119,8 +119,8 @@ function element(tag = "div", cls = "") {
       node.parentElement = null;
     },
     querySelectorAll(selector) {
-      const out = [];
-      const walk = at => at.children.forEach(kid => { if (selects(kid, selector)) out.push(kid); walk(kid); });
+      const out: SentRewordNode[] = [];
+      const walk: (at: SentRewordNode) => void = at => at.children.forEach(kid => { if (selects(kid, selector)) out.push(kid); walk(kid); });
       walk(node);
       return out;
     },
@@ -128,7 +128,7 @@ function element(tag = "div", cls = "") {
     // a row's words drawn again (answeredFill) and its own nodes given back
     // (sentTyped): the bubble's layout follows the words it holds (onFill)
     get childNodes() { return node.children; },
-    set innerHTML(text) {
+    set innerHTML(text: string) {
       for (const kid of [...node.children]) kid.remove();
       const block = element("p");
       block.textContent = String(text);
@@ -158,18 +158,18 @@ function element(tag = "div", cls = "") {
 }
 return { DOC, element };
 }
-function box(node, r) {
+function box(node: SentRewordNode, r: SentStandInRect) {
   node.layout = r;
   node.offsetWidth = Math.round(r.width);
   node.offsetHeight = Math.round(r.height);
 }
 
 // a card with a typing row and a seat, on a surface
-function scene(surface) {
+function scene(surface: SentRewordSurface) {
   const { DOC, element } = page();
   DOC.body = element("body");
   const clock = { now: 0 };
-  const frames = [];
+  const frames: ((ms: number) => void)[] = [];
   const context = vm.createContext({
     console,
     navigator: { userAgentData: { brands: [] } },
@@ -190,7 +190,7 @@ function scene(surface) {
       borderBottomRightRadius: node.radius + "px", borderBottomLeftRadius: node.radius + "px",
       getPropertyValue: name => name === "--card" ? "#ffffff" : name === "--bubble-fill" ? " #F3F3F3" : "",
     }),
-  });
+  } satisfies SentStandInWindow<SentRewordNode>);
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   const card = element("div", "box");
   DOC.body.appendChild(card);
@@ -201,11 +201,11 @@ function scene(surface) {
   ta.value = "that is so fucked";
   const sentwrap = element("div", "sentwrap");
   card.appendChild(sentwrap);
-  const el = { box: card, ta, sent: null, sentwrap, answwrap: null, reply: null };
+  const el: SentStandInCard<SentRewordNode> = { box: card, ta, sent: null, sentwrap, answwrap: null, reply: null };
   // the bubble the page draws for the send, with its one row, laid out on r;
   // typed, for a send whose saved words (text) the page worked out at the
   // press, laid out on typedAt while the row holds the typed words
-  const bubble = (r, text, typed, typedAt) => {
+  const bubble = (r: SentStandInRect, text: string, typed?: string, typedAt?: SentStandInRect) => {
     const p = element("div", "answered sent");
     p.radius = surface.round;
     p.fill = "rgb(243, 243, 243)";
@@ -225,28 +225,28 @@ function scene(surface) {
     p.sentMsgs = [typed ? { text: typed, saved: text, op: "op-1", stage: "local" } : { text, op: "op-1", stage: "sent" }];
     el.sent = p;
     lay(p, r);
-    if (typed) row.onFill = words => lay(p, words === typed ? typedAt : r);
+    if (typed) row.onFill = words => lay(p, words === typed ? typedAt! : r);
     return p;
   };
-  const lay = (p, r) => {
+  const lay = (p: SentRewordNode, r: SentStandInRect) => {
     box(p, r);
-    box(p.querySelector(".answmsg"), { left: r.left + 18, top: r.top + 17, width: r.width - 36, height: surface.words.line });
+    box(p.querySelector(".answmsg")!, { left: r.left + 18, top: r.top + 17, width: r.width - 36, height: surface.words.line });
   };
-  const frame = ms => {
+  const frame: (ms: number) => void = ms => {
     clock.now = ms;
     for (const fn of frames.splice(0)) fn(ms);
   };
-  const shell = () => DOC.body.children.find(n => n.classes.has("sentmorph")) || null;
+  const shell: () => SentRewordShell | null = () => DOC.body!.children.find(n => n.classes.has("sentmorph")) as SentRewordShell | undefined || null;
   return { context, clock, el, bubble, lay, frame, shell };
 }
 
 // the browser's clock on every animation the flight is running, as the page
 // reads it: the stand-in's animations keep whatever time they were last given
-function clockAt(s, ms) {
-  for (const node of s.shell().querySelectorAll("*")) for (const run of node.animations) if (!run.cancelled) run.currentTime = ms;
+function clockAt(s: ReturnType<typeof scene>, ms: number) {
+  for (const node of s.shell()!.querySelectorAll("*")) for (const run of node.animations) if (!run.cancelled) run.currentTime = ms;
 }
 // a send flown to the typed words' bubble; `reading` is what happens at READ_MS
-function fly(surface, reading) {
+function fly(surface: SentRewordSurface, reading?: (s: ReturnType<typeof scene>, p: SentRewordNode) => void) {
   const s = scene(surface);
   const motion = s.context.armSentMotion(s.el);
   assert.ok(motion, "the send must fly");
@@ -254,7 +254,7 @@ function fly(surface, reading) {
   motion.play();
   // the frames drawn before the reading, as they were drawn: a flight handed
   // over again writes its past again too
-  const seen = [];
+  const seen: { ms: number; edges: SentRewordEdges }[] = [];
   for (const ms of [FRAME, READ_MS]) {
     s.frame(ms);
     seen.push({ ms, edges: edgesAt(s, ms) });
@@ -266,12 +266,12 @@ function fly(surface, reading) {
 // the board's reading with the saved words, as syncSent takes it: what the
 // bubble shows is read before its rows are drawn again, and the change is made
 // after
-function saved(s, p, surface, gentle = true) {
+function saved(s: ReturnType<typeof scene>, p: SentRewordNode, surface: SentRewordSurface, gentle = true) {
   p.sentMsgs = [{ text: "that is so [expletive]", op: "op-1", stage: "sent" }];
   const was = gentle ? s.context.sentRewording(s.el, p) : null;
-  const row = p.querySelector(".answmsg");
+  const row = p.querySelector(".answmsg")!;
   row.dataset.text = "that is so [expletive]";
-  row.querySelector("p").textContent = "that is so [expletive]";
+  row.querySelector("p")!.textContent = "that is so [expletive]";
   s.lay(p, surface.savedBox);
   if (was) s.context.sentReword(s.el, p, was);
   return was;
@@ -280,9 +280,9 @@ function saved(s, p, surface, gentle = true) {
 // copy's messages inside its own cut, the copy as it stood up and out and the
 // one as it stands up and in, by the taller of the two, over length ms on the
 // swap's curve from the change's start
-function rolledWhole(copies, length) {
+function rolledWhole(copies: SentRewordNode[], length: number) {
   const way = Math.max(...copies.map(copy => parseFloat(copy.style.height)));
-  const runs = copies.map(copy => running(copy.querySelector(".answstack")));
+  const runs = copies.map(copy => running(copy.querySelector(".answstack")!)!);
   assert.deepEqual(runs.map(run => run && Array.from(run.keys, k => numbers(k.transform)[0])), [[0, -way], [way, 0]],
     "the copies do not roll, the one as it stood up and out and the one as it stands up and in");
   for (const run of runs) {
@@ -295,15 +295,15 @@ function rolledWhole(copies, length) {
   for (const copy of copies) assert.notEqual(copy.style.visibility, "hidden");
   return runs;
 }
-const edgesAt = (s, ms) => {
-  const d = drawn(s.shell(), ms);
+const edgesAt = (s: ReturnType<typeof scene>, ms: number) => {
+  const d = drawn(s.shell()!, ms);
   return { l: d.left, t: d.top, r: d.right, b: d.bottom };
 };
 // the largest move of any edge between two frames, against the flight with
 // nothing swapped, every frame from the first to the landing, each read as it
 // is drawn
-function largestStep(s, plain, end) {
-  let worst = 0, at = null, prev = null;
+function largestStep(s: ReturnType<typeof fly>, plain: ReturnType<typeof fly>, end: number) {
+  let worst = 0, at: { ms: number; edge: string } | null = null, prev: Record<string, number> | null = null;
   const frames = [...s.seen];
   for (let ms = READ_MS + FRAME; ms <= end + 1e-9; ms += FRAME) {
     s.frame(ms);
@@ -311,7 +311,7 @@ function largestStep(s, plain, end) {
   }
   for (const { ms, edges: a } of frames) {
     const b = edgesAt(plain, ms);
-    const d = Object.fromEntries(Object.keys(a).map(k => [k, a[k] - b[k]]));
+    const d: Record<string, number> = Object.fromEntries(Object.keys(a).map(k => [k, a[k as keyof SentRewordEdges] - b[k as keyof SentRewordEdges]]));
     if (prev) for (const k of Object.keys(d)) {
       const step = Math.abs(d[k] - prev[k]);
       if (step > worst) { worst = step; at = { ms: Math.round(ms * 10) / 10, edge: k }; }
@@ -330,7 +330,7 @@ for (const [name, surface] of Object.entries(SURFACES)) {
     assert.ok(worst <= EDGE_LIMIT, `an edge moved ${worst.toFixed(2)}px in one frame at ${JSON.stringify(at)}`);
     // and it lands on the bubble the saved words fill
     const end = edgesAt(s, FLIGHT_MS), want = surface.savedBox;
-    for (const [k, v] of [["l", want.left], ["t", want.top], ["r", want.left + want.width], ["b", want.top + want.height]])
+    for (const [k, v] of [["l", want.left], ["t", want.top], ["r", want.left + want.width], ["b", want.top + want.height]] as [keyof SentRewordEdges, number][])
       assert.ok(Math.abs(end[k] - v) <= 0.5, `the landing's ${k} is ${end[k]}, not the saved words' ${v}`);
   });
 
@@ -346,7 +346,7 @@ for (const [name, surface] of Object.entries(SURFACES)) {
 
   test(`${name}: in the air, the saved words' copy is laid over the typed one, and the typed words roll out as the saved ones roll in, on the flight's clock`, () => {
     const s = fly(surface, (one, p) => saved(one, p, surface));
-    const copies = s.shell().querySelector(".sentmorph-target").children;
+    const copies = s.shell()!.querySelector(".sentmorph-target")!.children;
     assert.equal(copies.length, 2, "the saved words' copy is not laid over the typed one");
     assert.equal(copies[1].style.position, "absolute", "the saved words' copy does not stand on the typed one's origin");
     // from the moment the reading landed, over the box's own length
@@ -375,15 +375,15 @@ for (const [name, surface] of Object.entries(SURFACES)) {
     for (let ms = FRAME; ms <= 550; ms += FRAME) s.frame(ms);
     clockAt(s, 550);
     saved(s, p, surface);
-    const clip = s.shell().querySelector(".sentmorph-clip");
+    const clip = s.shell()!.querySelector(".sentmorph-clip")!;
     const length = s.context.sentSwapMs(surface.typedBox.left - surface.savedBox.left);
     // the box eases over the swap's length, and the words roll over the same
-    assert.equal(running(clip).options.duration, Math.ceil(550 + length), "the flight was not handed over for the swap's run");
+    assert.equal(running(clip)!.options.duration, Math.ceil(550 + length), "the flight was not handed over for the swap's run");
     const end = Math.ceil(550 + length);
     let before = edgesAt(s, 550);
     for (let ms = 550 + FRAME; ms <= end; ms += FRAME) {
       const now = edgesAt(s, ms);
-      for (const k of Object.keys(now)) assert.ok(Math.abs(now[k] - before[k]) <= EDGE_LIMIT, `the ${k} moved ${Math.abs(now[k] - before[k])}px at ${ms}ms`);
+      for (const k of Object.keys(now) as (keyof SentRewordEdges)[]) assert.ok(Math.abs(now[k] - before[k]) <= EDGE_LIMIT, `the ${k} moved ${Math.abs(now[k] - before[k])}px at ${ms}ms`);
       before = now;
     }
     const last = edgesAt(s, end);
@@ -411,31 +411,31 @@ for (const [name, surface] of Object.entries(SURFACES)) {
     const clips = layer.querySelectorAll(".sentmorph-clip");
     assert.equal(clips.length, 4);
     const room = { width: parseFloat(clips[0].style.width), height: parseFloat(clips[0].style.height) };
-    const at = (run, f) => { const a = numbers(run.keys[0].transform), b = numbers(run.keys[1].transform); return a.map((v, i) => v + (b[i] - v) * f); };
-    const boxAt = f => {
-      const [c1, c2, c3] = clips.map(clip => at(running(clip), f));
-      const left = s.p.layout.left + c1[0], top = s.p.layout.top + c1[1];
+    const at = (run: SentFlightDrawnRun, f: number) => { const a = numbers(run.keys[0].transform), b = numbers(run.keys[1].transform); return a.map((v, i) => v + (b[i] - v) * f); };
+    const boxAt: (f: number) => SentRewordEdges = f => {
+      const [c1, c2, c3] = clips.map(clip => at(running(clip)!, f));
+      const left = s.p.layout!.left + c1[0], top = s.p.layout!.top + c1[1];
       return { l: left, t: top, r: left + c2[0] + room.width, b: top + c3[1] + room.height };
     };
     const length = s.context.sentSwapMs(surface.typedBox.left - surface.savedBox.left);
     for (const clip of clips) {
-      assert.equal(running(clip).options.duration, length);
-      assert.equal(running(clip).options.easing, "cubic-bezier(.3,0,.7,1)");
+      assert.equal(running(clip)!.options.duration, length);
+      assert.equal(running(clip)!.options.easing, "cubic-bezier(.3,0,.7,1)");
     }
     const from = boxAt(0), to = boxAt(1), A = surface.typedBox, B = surface.savedBox;
-    for (const [k, v] of [["l", A.left], ["t", A.top], ["r", A.left + A.width], ["b", A.top + A.height]])
+    for (const [k, v] of [["l", A.left], ["t", A.top], ["r", A.left + A.width], ["b", A.top + A.height]] as [keyof SentRewordEdges, number][])
       assert.ok(Math.abs(from[k] - v) <= 1e-6, `the change starts with its ${k} at ${from[k]}, not the bubble's ${v}`);
-    for (const [k, v] of [["l", B.left], ["t", B.top], ["r", B.left + B.width], ["b", B.top + B.height]])
+    for (const [k, v] of [["l", B.left], ["t", B.top], ["r", B.left + B.width], ["b", B.top + B.height]] as [keyof SentRewordEdges, number][])
       assert.ok(Math.abs(to[k] - v) <= 1e-6, `the change ends with its ${k} at ${to[k]}, not the bubble's ${v}`);
     let prev = from;
     for (let ms = FRAME; ms <= length + 1e-9; ms += FRAME) {
       const now = boxAt(SWAP(ms / length));
-      for (const k of Object.keys(now)) assert.ok(Math.abs(now[k] - prev[k]) <= EDGE_LIMIT, `the ${k} moved ${Math.abs(now[k] - prev[k])}px at ${ms}ms`);
+      for (const k of Object.keys(now) as (keyof SentRewordEdges)[]) assert.ok(Math.abs(now[k] - prev[k]) <= EDGE_LIMIT, `the ${k} moved ${Math.abs(now[k] - prev[k])}px at ${ms}ms`);
       prev = now;
     }
     // the words: the copy as it stood rolls out and the copy as it stands
     // rolls in, with the box
-    const copies = layer.querySelector(".sentmorph-target").children;
+    const copies = layer.querySelector(".sentmorph-target")!.children;
     assert.equal(copies.length, 2);
     rolledWhole(copies, length);
     // the bubble is itself again the frame after the run's last one
@@ -459,7 +459,7 @@ test("a reading with the words the bubble shows changes nothing, and one with ot
 });
 
 test("a fifth of a second for a change of up to about 25px, longer for more so no edge moves more than 3px a frame, never past the flight's length", () => {
-  const ms = change => s.context.sentSwapMs(change);
+  const ms: (change: number) => number = change => s.context.sentSwapMs(change);
   const s = scene(SURFACES.mac);
   assert.equal(ms(0), SWAP_MS);
   assert.equal(ms(25), SWAP_MS);
@@ -490,30 +490,30 @@ for (const [name, surface] of Object.entries(SURFACES)) {
     plainMotion.play();
     for (let ms = 0; ms <= FLIGHT_MS + 1e-9; ms += FRAME) {
       const a = edgesAt(s, ms), b = edgesAt(plain, ms);
-      for (const k of Object.keys(a)) assert.ok(Math.abs(a[k] - b[k]) <= 1e-6, `at ${ms.toFixed(1)}ms the ${k} is ${a[k]}, not the clean flight's ${b[k]}`);
+      for (const k of Object.keys(a) as (keyof SentRewordEdges)[]) assert.ok(Math.abs(a[k] - b[k]) <= 1e-6, `at ${ms.toFixed(1)}ms the ${k} is ${a[k]}, not the clean flight's ${b[k]}`);
     }
     const end = edgesAt(s, FLIGHT_MS), want = surface.savedBox;
     assert.ok(Math.abs(end.r - end.l - want.width) <= 1e-6, `the bubble lands ${end.r - end.l}px wide, not the tagged sentence's ${want.width}`);
     // the copies: the typed words' bubble, then the saved words' over it
-    const copies = s.shell().querySelector(".sentmorph-target").children;
+    const copies = s.shell()!.querySelector(".sentmorph-target")!.children;
     assert.equal(copies.length, 2);
     const scale = surface.savedBox.width / Math.round(surface.savedBox.width);
     assert.ok(Math.abs(parseFloat(copies[0].style.width) - surface.typedBox.width / scale) < 1e-9, `the typed copy is ${copies[0].style.width} wide`);
     assert.ok(Math.abs(parseFloat(copies[1].style.width) - surface.savedBox.width / scale) < 1e-9, `the saved copy is ${copies[1].style.width} wide`);
     assert.equal(copies[1].style.position, "absolute");
-    assert.equal(copies[0].querySelector("p").textContent, "that is so fucked");
-    assert.equal(copies[1].querySelector("p").textContent, "that is so [expletive]");
+    assert.equal(copies[0].querySelector("p")!.textContent, "that is so fucked");
+    assert.equal(copies[1].querySelector("p")!.textContent, "that is so [expletive]");
     // the real bubble has its own words back, and its own box
-    assert.equal(p.querySelector(".answmsg").children.length, 1);
-    assert.equal(p.querySelector(".answmsg").children[0].textContent, "that is so [expletive]");
+    assert.equal(p.querySelector(".answmsg")!.children.length, 1);
+    assert.equal(p.querySelector(".answmsg")!.children[0].textContent, "that is so [expletive]");
     assert.deepEqual(p.layout, surface.savedBox);
     // the change, on the flight's own clock from SENT_SWAP_AT_MS over a fifth
     // of a second, all in well before the box is on its seat
     for (const run of rolledWhole(copies, SWAP_MS))
-      assert.ok(Math.abs(run.currentTime - (FRAME - AT_MS)) < 1e-9, `the change starts at ${FRAME - run.currentTime}ms of the flight`);
+      assert.ok(Math.abs(run.currentTime! - (FRAME - AT_MS)) < 1e-9, `the change starts at ${FRAME - run.currentTime!}ms of the flight`);
     assert.ok(AT_MS + SWAP_MS <= UP_MS, "the change is not in before the bubble is on its seat");
     // and the flight hands over at its own length, with nothing left to change
-    assert.equal(running(s.shell().querySelector(".sentmorph-clip")).options.duration, FLIGHT_MS);
+    assert.equal(running(s.shell()!.querySelector(".sentmorph-clip")!)!.options.duration, FLIGHT_MS);
     for (let ms = FRAME; ms <= FLIGHT_MS + 2 * FRAME; ms += FRAME) s.frame(ms);
     assert.ok(s.shell() === null, "the flight did not hand over at its own length");
     assert.ok(s.context.sentRewording(s.el, p) === null, "the bubble would change again when the board's copy says the same words");

@@ -4,30 +4,30 @@
 // whose claim its reply landed on, in both snapshots, and keeps it through a
 // restart. The class-name rules themselves (agent_names.agent_class) are
 // checked in the same file, straight from the module.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { execFile, spawn } = require("node:child_process");
-const { copyFile, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { execFile, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { promisify }: typeof import("node:util") = require("node:util");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
-const { freePortPair } = require("./fixture-auth.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const { freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
-let child, fixtureDir, origin, port;
+let child: TicketServerChild, fixtureDir: string, origin: string, port: number;
 const settle = (ms = 25) => new Promise(r => setTimeout(r, ms));
-async function post(route, body) {
+async function post(route: string, body?: string) {
   const r = await fetch(origin + route, { method: "POST", body: body ?? "" });
   let j = null; try { j = await r.json(); } catch {}
   return { status: r.status, body: j };
 }
-const state = async () => (await fetch(origin + "/state")).json();
-const mstate = async () => (await fetch(origin + "/m/state")).json();
-const boxOf = async id => (await state()).boxes.find(b => b.id === id);
+const state = async (): Promise<BoardState> => (await fetch(origin + "/state")).json();
+const mstate = async (): Promise<PhoneState> => (await fetch(origin + "/m/state")).json();
+const boxOf: (id: string) => Promise<BoardBox> = async id => (await state()).boxes.find(b => b.id === id)!;
 
 async function startServer() {
   child = spawn(PYTHON, [path.join(fixtureDir, "server.py")], {
@@ -54,7 +54,7 @@ async function stopServer() {
 
 // the agent called `name` takes the lane's next claim, which must be the card
 // `id` (the lane's older cards are answered first), and answers it
-async function answerAs(name, id, text = "an invented answer") {
+async function answerAs(name: string, id: string, text = "an invented answer") {
   for (let i = 0; i < 12; i++) {
     const wait = await (await fetch(`${origin}/wait?owner=facilitator&timeout=3&agent=${encodeURIComponent(name)}`)).json();
     if (wait.idle) throw new Error("no queued card to claim for " + id);
@@ -64,9 +64,9 @@ async function answerAs(name, id, text = "an invented answer") {
   }
   throw new Error("card " + id + " was never claimed");
 }
-const create = async title => (await post("/create?owner=facilitator", title)).body.id;
+const create: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).body.id;
 // a card with a message waiting for the lane's agent
-const ask = async title => {
+const ask: (title: string) => Promise<string> = async title => {
   const id = await create(title);
   assert.equal((await post("/send?box=" + id, "an invented question")).status, 200);
   return id;
@@ -98,14 +98,14 @@ after(async () => { await stopServer(); if (fixtureDir) await rm(path.dirname(fi
 test("a card nobody has answered names no agent", async () => {
   const id = await create("Unanswered");
   assert.equal((await boxOf(id)).agent, "");
-  assert.equal((await mstate()).boxes.find(b => b.id === id).agent, "");
+  assert.equal((await mstate()).boxes!.find(b => b.id === id)!.agent, "");
 });
 
 test("a reply credits the class of the agent that took the claim, in both snapshots", async () => {
   const id = await ask("Opus card");
   await answerAs("claude-opus-4", id);
   assert.equal((await boxOf(id)).agent, "opus");
-  assert.equal((await mstate()).boxes.find(b => b.id === id).agent, "opus");
+  assert.equal((await mstate()).boxes!.find(b => b.id === id)!.agent, "opus");
 });
 
 test("each card keeps its own agent when the lane's listener changes", async () => {

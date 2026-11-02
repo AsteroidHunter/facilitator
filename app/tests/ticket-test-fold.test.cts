@@ -12,23 +12,23 @@
 // edge settings, the free edges as borders at --edge like a ticket's and the
 // painted crease at --edge-drawn, the width those borders are drawn at on each
 // screen. nothing here renders a pixel.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const TOKENS = read("card-tokens.css");
-const styleOf = html => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
+const styleOf: (html: string) => string = html => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
 
 // each page's own sheet, then the shared one where the page links it: the
 // order the browser cascades them in
 const SURFACES = {
-  "the desktop board": { file: "index.html", tokens: true, fold: 16 },
-  "the phone": { file: "m.html", tokens: true, fold: 12 },
-  "the typed page": { file: "page.html", tokens: false, fold: 16 },
+  "the desktop board": { file: "index.html", tokens: true, fold: 16 } as TicketTestFoldSurface,
+  "the phone": { file: "m.html", tokens: true, fold: 12 } as TicketTestFoldSurface,
+  "the typed page": { file: "page.html", tokens: false, fold: 16 } as TicketTestFoldSurface,
 };
 for (const s of Object.values(SURFACES)) {
   s.html = read(s.file);
@@ -38,9 +38,9 @@ for (const s of Object.values(SURFACES)) {
 // ---- a small reader for the sheets ------------------------------------------------
 // rules are read as [selector, body, enclosing at-rules]; strings are skipped
 // whole so a brace inside one cannot unbalance the walk
-function rulesOf(css) {
+function rulesOf(css: string) {
   css = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const out = [], stack = [];
+  const out = [], stack: string[] = [];
   let buf = "";
   for (let i = 0; i < css.length; i++) {
     const c = css[i];
@@ -58,7 +58,7 @@ function rulesOf(css) {
   }
   return out;
 }
-function declsOf(body) {
+function declsOf(body: string) {
   const out = [];
   let depth = 0, quote = null, cur = "";
   for (const c of body) {
@@ -75,23 +75,23 @@ function declsOf(body) {
   });
 }
 // every top-level declaration for one exact selector, later ones winning
-function style(css, selector) {
-  const got = {};
+function style(css: string, selector: string) {
+  const got: Record<string, string> = {};
   for (const r of rulesOf(css)) if (!r.at.length && r.sels.includes(selector))
     for (const [p, v] of declsOf(r.body)) got[p] = v;
   return got;
 }
 // a custom property as the sheet leaves it on :root, then on the row
-function custom(css, name, rowSelectors) {
+function custom(css: string, name: string, rowSelectors: string[]) {
   let v;
   for (const sel of [":root", ...rowSelectors]) if (style(css, sel)[name] != null) v = style(css, sel)[name];
   return v;
 }
-const px = v => { const m = /^(-?[\d.]+)px$/.exec(v || ""); return m ? Number(m[1]) : NaN; };
+const px: (v: string | undefined) => number = v => { const m = /^(-?[\d.]+)px$/.exec(v || ""); return m ? Number(m[1]) : NaN; };
 // a length as a count of the page's units: a plain px as it is, or the phone's N * var(--u) as N
-const units = v => { const m = /^calc\((-?[\d.]+) \* var\(--u\)\)$/.exec(v || ""); return m ? Number(m[1]) : px(v); };
+const units: (v: string | undefined) => number = v => { const m = /^calc\((-?[\d.]+) \* var\(--u\)\)$/.exec(v || ""); return m ? Number(m[1]) : px(v); };
 // a length as written, a plain px or a calc() of them, worked out
-function lengthOf(v) {
+function lengthOf(v: string | undefined): number {
   if (v == null) return NaN;
   const t = v.replace(/calc/g, "").replace(/px/g, "");
   assert.match(t, /^[\d\s.+\-*/()]+$/, `an unexpected length: ${v}`);
@@ -99,8 +99,8 @@ function lengthOf(v) {
 }
 // a custom property as a 1x, 2x and 3x screen each sees it: the plain :root
 // value, then every min-resolution step at or under that density, in sheet order
-function perResolution(css, name) {
-  const out = {};
+function perResolution(css: string, name: string) {
+  const out: Record<number, number> = {};
   for (const dppx of [1, 2, 3]) {
     let v;
     for (const r of rulesOf(css)) {
@@ -117,7 +117,7 @@ function perResolution(css, name) {
 // one length term as a number of px: percentages of `whole`, var(--fold),
 // var(--edge) and var(--edge-drawn) swapped for their lengths, the calc()
 // arithmetic worked out
-function measure(term, whole, lengths) {
+function measure(term: string, whole: number, lengths: TicketTestFoldLengths): number {
   const t = term.replace(/var\(--edge-drawn\)/g, lengths.drawn + "px").replace(/var\(--edge\)/g, lengths.edge + "px")
     .replace(/var\(--fold\)/g, lengths.fold + "px")
     .replace(/([\d.]+)%/g, (_, n) => String(Number(n) / 100 * whole) + "px")
@@ -126,7 +126,7 @@ function measure(term, whole, lengths) {
   return Function(`return (${t});`)();
 }
 // split a function's arguments at its top-level commas
-function args(value, name) {
+function args(value: string, name: string) {
   const at = value.indexOf(name + "(");
   assert.ok(at >= 0, `no ${name}() in ${value}`);
   const out = [];
@@ -141,7 +141,7 @@ function args(value, name) {
 }
 // a linear-gradient() as its direction and its stops, each stop's colour and
 // its place as px along the gradient line of the given length
-function gradient(value, length, lengths) {
+function gradient(value: string, length: number, lengths: TicketTestFoldLengths) {
   const [direction, ...stops] = args(value, "linear-gradient");
   return {
     direction,
@@ -153,21 +153,21 @@ function gradient(value, length, lengths) {
   };
 }
 // a box-shadow or a run of drop-shadow() filters as [x, y, blur, colour] layers
-function shades(value) {
+function shades(value: string): [number, number, number, string][] {
   const layers = value.startsWith("drop-shadow(")
     ? [...value.matchAll(/drop-shadow\(([^()]*\([^()]*\)[^()]*|[^()]*)\)/g)].map(m => m[1])
     : value.split(/,(?![^(]*\))/);
   return layers.map(l => {
-    const colour = /rgba?\([^)]*\)/.exec(l)[0];
+    const colour = /rgba?\([^)]*\)/.exec(l)![0];
     const [x, y, blur] = l.replace(colour, "").trim().split(/\s+/).map(n => px(n === "0" ? "0px" : n));
     return [x, y, blur, colour.replace(/\s+/g, "")];
   });
 }
-const luma = hex => { const n = parseInt(hex.slice(1), 16); return .299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255); };
+const luma: (hex: string) => number = hex => { const n = parseInt(hex.slice(1), 16); return .299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255); };
 
 // a polygon() as numbers for one box, each term worked out by measure()
-function polygon(value, box, lengths) {
-  const inner = /polygon\(([\s\S]*)\)/.exec(value)[1];
+function polygon(value: string, box: { w: number; h: number }, lengths: TicketTestFoldLengths) {
+  const inner = /polygon\(([\s\S]*)\)/.exec(value)![1];
   const parts = [];
   let depth = 0, cur = "";
   for (const c of inner) {
@@ -176,7 +176,7 @@ function polygon(value, box, lengths) {
     if (c === "," && depth === 0) { parts.push(cur.trim()); cur = ""; } else cur += c;
   }
   parts.push(cur.trim());
-  const num = (term, whole) => measure(term, whole, lengths);
+  const num = (term: string, whole: number) => measure(term, whole, lengths);
   return parts.map(p => {
     const terms = [];
     let d = 0, c = "";
@@ -190,7 +190,7 @@ function polygon(value, box, lengths) {
     return [num(terms[0], box.w), num(terms[1], box.h)];
   });
 }
-function inside([x, y], poly) {
+function inside([x, y]: number[], poly: number[][]) {
   let hit = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const [xi, yi] = poly[i], [xj, yj] = poly[j];
@@ -198,12 +198,21 @@ function inside([x, y], poly) {
   }
   return hit;
 }
-const near = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-3, `${what}: ${a} is not ${b}`);
+const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1e-3, `${what}: ${a} is not ${b}`);
 
 // ---- the row painters, run over a pool with the card logic the pages load ----------
 const noop = () => {};
 class FakeElement {
-  constructor(tag, className = "", text = "") {
+  declare tagName: string;
+  declare className: string;
+  declare dataset: Record<string, string>;
+  declare style: Record<string, string>;
+  declare children: FakeElement[];
+  declare parentElement: FakeElement | null;
+  declare scrollTop: number;
+  declare _text: string;
+  declare classList: Omit<TicketRowClassList, "toggle">;
+  constructor(tag: string, className = "", text = "") {
     this.tagName = String(tag).toUpperCase();
     this.className = className || "";
     this.dataset = {};
@@ -219,10 +228,10 @@ class FakeElement {
     };
   }
   get textContent() { return this._text; }
-  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
-  appendChild(child) { child.parentElement = this; this.children.push(child); return child; }
+  set textContent(v: unknown) { this._text = String(v ?? ""); this.children = []; }
+  appendChild(child: FakeElement) { child.parentElement = this; this.children.push(child); return child; }
   get firstElementChild() { return this.children[0] || null; }
-  insertBefore(child, ref) {
+  insertBefore(child: FakeElement, ref: FakeElement | null) {
     child.parentElement = this;
     const at = ref ? this.children.indexOf(ref) : -1;
     if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
@@ -232,13 +241,13 @@ class FakeElement {
   addEventListener() {}
   get offsetHeight() { return 40; }
   getBoundingClientRect() { return { top: (this.parentElement ? this.parentElement.children.indexOf(this) : 0) * 40 }; }
-  querySelector(selector) {
+  querySelector(selector: string) {
     if (selector !== ".trow.on") throw new Error(`unsupported selector: ${selector}`);
     return this.children.find(c => c.classList && c.classList.contains("trow") && c.classList.contains("on")) || null;
   }
   scrollIntoView() {}
 }
-const sandbox = {
+const sandbox: TicketLogicSandbox = {
   document: { createElement: tag => new FakeElement(tag), getElementById: () => null, querySelector: () => null,
     querySelectorAll: () => [], addEventListener: noop, body: new FakeElement("body") },
   setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
@@ -249,9 +258,9 @@ sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
 const { cardState, queueState, testReady, appendOmniRowArt } = sandbox;
-const h = (tag, className, text) => new FakeElement(tag, className, text);
+const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
 
-function functionSource(html, name, nextName) {
+function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
   const end = html.indexOf(`\nfunction ${nextName}(`, start);
   assert.ok(start >= 0 && end > start, `${name} source was not found`);
@@ -262,12 +271,12 @@ const DateStub = { now: () => NOW * 1000 };
 const SPIN = ["|", "/", "-", "\\"];
 
 // each surface's painter, handed one pool, answers with the rows it drew
-const PAINT = {
+const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
   "the desktop board": pool => {
     const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       `${functionSource(SURFACES["the desktop board"].html, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
-    )(DateStub, queueState, cardState, h, {}, () => "5m", b => b.agentTs || 0, () => SPIN[0], () => "todo", "none", null, testReady, appendOmniRowArt);
+    )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], () => "todo", "none", null, testReady, appendOmniRowArt);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, "lane");
     return pane.children;
@@ -276,19 +285,19 @@ const PAINT = {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
       `${functionSource(SURFACES["the phone"].html, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
-    )(queueState, cardState, h, {}, () => "5m", b => b.agentTs || 0, () => SPIN[0], "none", testReady, appendOmniRowArt, sandbox.omniRowFace);
+    )(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], "none", testReady, appendOmniRowArt, sandbox.omniRowFace);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, noop);
     return pane.children;
   },
   "the typed page": pool => {
     const tiklist = new FakeElement("div"), chips = new FakeElement("div");
-    const document = { getElementById: id => ({ tiklist, chips })[id] };
+    const document: { getElementById(id: "tiklist" | "chips"): FakeElement } = { getElementById: id => ({ tiklist, chips })[id] };
     const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
       "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeOwner",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       `${functionSource(SURFACES["the typed page"].html, "renderCarousel", "ord")}; return renderCarousel;`,
-    )(document, DateStub, () => null, state => state.boxes, () => true, queueState, cardState, h, {},
+    )(document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
       () => "5m", noop, SPIN, 0, "lane", () => "todo", noop, "none", null, testReady, appendOmniRowArt);
     render({ agents: {}, boxes: pool });
     return tiklist.children;
@@ -300,15 +309,15 @@ const PAINT = {
 // reader is ready to test; the rest keep the flag and must not show it
 const reply = { ball: "you", replies: 1, agentTs: NOW - 300, pending: 0 };
 const POOL = [
-  { id: "m1", title: "Ready to test", state: "yours", ...reply, testing: true },
-  { id: "m2", title: "Awaiting the reader", state: "yours", ...reply, testing: false },
-  { id: "m3", title: "Omni Ticket #2", state: "yours", ...reply, testing: true },
-  { id: "m4", title: "Back at work", state: "working", ball: "me", writing: true, testing: true },
-  { id: "m5", title: "Queued behind a message", state: "queued", ball: "me", pending: 1, agentTs: NOW - 300, testing: true },
-  { id: "m6", title: "A new card", state: "new", ball: "me", testing: true },
-  { id: "m7", title: "Closed", state: "done", done: true, testing: true },
+  { id: "m1", title: "Ready to test", state: "yours" as CardShownState, ...reply, testing: true },
+  { id: "m2", title: "Awaiting the reader", state: "yours" as CardShownState, ...reply, testing: false },
+  { id: "m3", title: "Omni Ticket #2", state: "yours" as CardShownState, ...reply, testing: true },
+  { id: "m4", title: "Back at work", state: "working" as CardShownState, ball: "me", writing: true, testing: true },
+  { id: "m5", title: "Queued behind a message", state: "queued" as CardShownState, ball: "me", pending: 1, agentTs: NOW - 300, testing: true },
+  { id: "m6", title: "A new card", state: "new" as CardShownState, ball: "me", testing: true },
+  { id: "m7", title: "Closed", state: "done" as CardShownState, done: true, testing: true },
 ].map(b => ({ owner: "lane", bg: false, task: "", ...b }));
-const classesOf = rows => Object.fromEntries(rows.filter(r => r.dataset.id).map(r => [r.dataset.id, r.className.split(/\s+/)]));
+const classesOf: (rows: FakeElement[]) => Record<string, string[]> = rows => Object.fromEntries(rows.filter(r => r.dataset.id).map(r => [r.dataset.id, r.className.split(/\s+/)]));
 
 for (const [where, surface] of Object.entries(SURFACES)) {
   test(`${where}: the ready-to-test row alone carries the fold's class, and every other class is as it was`, () => {
@@ -364,7 +373,7 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     // the row's hand-over only works if it comes after every rule of the same
     // weight that sets a row's fill, edge or shade, the omni face's shorthand
     // included, since that shorthand puts the fill's clip back
-    const lastOf = pred => rules.reduce((at, r, i) => (pred(r) ? i : at), -1);
+    const lastOf: (pred: (r: ReturnType<typeof rulesOf>[number]) => boolean) => number = pred => rules.reduce((at, r, i) => (pred(r) ? i : at), -1);
     const handOver = lastOf(r => r.sels.includes(".trow.testc") && /background-clip/.test(r.body));
     for (const sel of [".trow:hover", ".trow.working", ".trow.yours", ".trow.queuedc", ".trow.match", ".trow.on", ".trow.omni-ticket"]) {
       const at = lastOf(r => !r.at.length && r.sels.includes(sel));
@@ -377,7 +386,7 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     // a filter runs before a clip on one element, so the shade follows the cut
     // only because the cut is on ::before and the filter on the row
     const row = style(css, ".trow.testc"), on = style(css, ".trow.testc.on");
-    const key = layers => layers.map(l => l.join(" ")).sort();
+    const key: (layers: (string | number)[][]) => string[] = layers => layers.map(l => l.join(" ")).sort();
     assert.deepEqual(key(shades(row.filter)), key(shades(style(css, ".trow")["box-shadow"])),
       "the ready-to-test row's shade is not the ticket's own");
     assert.equal(on["box-shadow"], "none");
@@ -436,7 +445,7 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     const cut = polygon(face["clip-path"], box, L);
     const onCrease = cut.filter(([x, y]) => Math.abs((x - y) - (w - fold)) < 1e-6);
     assert.equal(onCrease.length, 2, "the cut has no single crease line");
-    const key = pts => pts.map(p => p.map(n => n.toFixed(4)).join(",")).sort();
+    const key: (pts: number[][]) => string[] = pts => pts.map(p => p.map(n => n.toFixed(4)).join(",")).sort();
     assert.deepEqual(key(cut), key([[0, 0], [w - fold, 0], [w, fold], [w, box.h], [0, box.h]]), "the cut takes more than the corner");
 
     // the flap is the corner the cut takes, reflected across the crease, and
@@ -444,8 +453,8 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     // one side or the other, checked on a grid kept off the diagonal
     const flapClip = polygon(flap["clip-path"], { w: fold, h: fold }, L);
     const holeClip = polygon(hole["clip-path"], { w: fold, h: fold }, L);
-    const mirror = ([x, y]) => [y + (w - fold), x - (w - fold)];
-    const toSquare = ([x, y]) => [x - (w - fold), y];
+    const mirror = ([x, y]: number[]) => [y + (w - fold), x - (w - fold)];
+    const toSquare = ([x, y]: number[]) => [x - (w - fold), y];
     for (let i = 0; i < 16; i++) for (let j = 0; j < 16; j++) {
       const p = [w - fold + (i + .37) * fold / 16, (j + .61) * fold / 16];
       const gone = !inside(p, cut);
@@ -464,7 +473,7 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     // white, and the only other colour is the crease line at the crease
     const across = gradient(flap.background, fold * Math.SQRT2, { fold, edge, drawn });
     assert.equal(across.direction, "to bottom left", "the flap's face does not run from the crease to the tip");
-    assert.equal(across.stops.at(-1).colour.toLowerCase(), "#ffffff", "the flap's underside is not #ffffff");
+    assert.equal(across.stops.at(-1)!.colour.toLowerCase(), "#ffffff", "the flap's underside is not #ffffff");
     assert.equal(across.stops.length, 2, "the underside carries a wash besides the crease");
     const crease = across.stops[0].colour;
     assert.equal(crease.toUpperCase(), "#AD9D7F", "the crease is not the approved mock's crease line");
@@ -485,8 +494,8 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     const contact = gradient(hole.background, fold * Math.SQRT2, { fold, edge, drawn });
     assert.equal(contact.direction, "to top right");
     assert.deepEqual(contact.stops.map(s => s.colour), ["rgba(60,45,20,.08)", "rgba(60,45,20,0)"]);
-    near(contact.stops[0].at, fold * Math.SQRT2 / 2, "the contact shade does not start at the crease");
-    assert.ok(contact.stops[1].at - contact.stops[0].at <= fold * Math.SQRT2 / 8, "the contact shade reaches too far");
+    near(contact.stops[0].at!, fold * Math.SQRT2 / 2, "the contact shade does not start at the crease");
+    assert.ok(contact.stops[1].at! - contact.stops[0].at! <= fold * Math.SQRT2 / 8, "the contact shade reaches too far");
   });
 
   test(`${where}: every line the fold draws is the ticket edge, read from the board's own edge settings`, () => {
@@ -526,15 +535,15 @@ for (const [where, surface] of Object.entries(SURFACES)) {
       // exactly one drawn edge wide, the width of the borders it meets
       const e = drawn[dppx], diag = fold * Math.SQRT2;
       const [line, white] = gradient(flap.background, diag, { fold, edge: edge[dppx], drawn: e }).stops;
-      near(line.at - diag / 2, snapped / 2, `at ${dppx}x the crease's solid part`);
-      near(white.at - line.at, snapped, `at ${dppx}x the crease's soft inner side`);
-      near((line.at - diag / 2) + (white.at - line.at) / 2, snapped, `at ${dppx}x the crease is not one drawn edge wide`);
+      near(line.at! - diag / 2, snapped / 2, `at ${dppx}x the crease's solid part`);
+      near(white.at! - line.at!, snapped, `at ${dppx}x the crease's soft inner side`);
+      near((line.at! - diag / 2) + (white.at! - line.at!) / 2, snapped, `at ${dppx}x the crease is not one drawn edge wide`);
     }
   });
 
   test(`${where}: the other ticket states keep their own looks`, () => {
     const css = surface.css;
-    const fills = {
+    const fills: Record<string, [string, string]> = {
       ".trow": ["background", "#fff"],
       ".trow.working": ["background", "#F3FFF0"],
       ".trow.yours": ["background", "#FFFBEB"],
@@ -582,6 +591,6 @@ test("the typed page keeps its fold, its edge settings and its gate in step with
   assert.equal(fold, "16px");
   assert.deepEqual(row, style(TOKENS, ".trow.testc"), "the row's hand-over drifted from card-tokens.css");
   const gate = /function testReady\(b\)\{[^\n]*\}/;
-  assert.equal(gate.exec(SURFACES["the typed page"].html)[0], gate.exec(read("card-logic.js"))[0],
+  assert.equal(gate.exec(SURFACES["the typed page"].html)![0], gate.exec(read("card-logic.js"))![0],
     "the typed page's ready-to-test gate drifted from card-logic.js");
 });

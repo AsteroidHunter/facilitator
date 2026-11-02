@@ -1,12 +1,21 @@
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readFile } = require("node:fs/promises");
-const path = require("node:path");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 
 class FakeElement {
-  constructor(tag, className = "", text = "") {
+  declare tagName: string;
+  declare className: string;
+  declare dataset: Record<string, string>;
+  declare style: Record<string, string>;
+  declare children: FakeElement[];
+  declare parentElement: FakeElement | null;
+  declare scrollTop: number;
+  declare scrollCalls: number;
+  declare _textContent: string;
+  constructor(tag: string, className = "", text = "") {
     this.tagName = tag.toUpperCase();
     this.className = className;
     this.dataset = {};
@@ -19,18 +28,18 @@ class FakeElement {
   }
 
   get textContent() { return this._textContent; }
-  set textContent(value) {
+  set textContent(value: unknown) {
     this._textContent = String(value ?? "");
     this.children = [];
   }
 
-  appendChild(child) {
+  appendChild(child: FakeElement) {
     child.parentElement = this;
     this.children.push(child);
     return child;
   }
 
-  prepend(child) {
+  prepend(child: FakeElement) {
     child.parentElement = this;
     this.children.unshift(child);
   }
@@ -44,7 +53,7 @@ class FakeElement {
     return { top: index * 40 - (this.parentElement?.scrollTop || 0) };
   }
 
-  querySelector(selector) {
+  querySelector(selector: string) {
     if (selector !== ".trow.on") throw new Error(`unsupported selector: ${selector}`);
     return this.children.find(child => {
       const classes = child.className.split(/\s+/);
@@ -59,7 +68,7 @@ class FakeElement {
   }
 }
 
-function functionSource(html, name, nextName) {
+function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
   const end = html.indexOf(`\nfunction ${nextName}(`, start);
   assert.ok(start >= 0 && end > start, `${name} source was not found`);
@@ -70,17 +79,17 @@ function functionSource(html, name, nextName) {
 // is exercised whole. index.html now draws each of the three sheet sections with
 // paintTicketPane, which owns the scroll keep and the reveal guard, so that one
 // function is exercised for the board.
-function pageRendererFrom(html, clock) {
+function pageRendererFrom(html: string, clock: { now: number }) {
   const tiklist = new FakeElement("div");
   const chips = new FakeElement("div");
   const document = {
-    getElementById(id) {
+    getElementById(id: string) {
       if (id === "tiklist") return tiklist;
       if (id === "chips") return chips;
       throw new Error(`unexpected element id: ${id}`);
     },
   };
-  const h = (tag, className, text) => new FakeElement(tag, className, text);
+  const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
   const DateStub = { now: () => clock.now };
   const source = functionSource(html, "renderCarousel", "ord");
   const renderCarousel = new Function(
@@ -90,20 +99,20 @@ function pageRendererFrom(html, clock) {
     "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
     `${source}; return renderCarousel;`,
   )(
-    document, DateStub, () => null, state => state.boxes, () => true,
+    document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true,
     () => "queued", () => "queued", h, {}, () => "1m", () => {},
     ["|", "/", "-", "\\"], 0, "facilitator", () => "todo", () => {},
     "m1", null, () => false, () => null,
   );
   return { renderCarousel, tiklist };
 }
-function paneRendererFrom(html, clock) {
+function paneRendererFrom(html: string, clock: { now: number }) {
   const pane = new FakeElement("div");
-  const h = (tag, className, text) => new FakeElement(tag, className, text);
+  const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
   const DateStub = { now: () => clock.now };
   // the board's section repaints when the age a row shows turns, so its age
   // reads the test's clock the way card-logic.js's shortAge reads the page's
-  const shortAge = ts => {
+  const shortAge: (ts: number) => string = ts => {
     const sec = clock.now / 1000 - ts;
     return sec < 60 ? "now" : sec < 3600 ? Math.floor(sec / 60) + "m" : Math.floor(sec / 3600) + "h";
   };
@@ -114,14 +123,14 @@ function paneRendererFrom(html, clock) {
     "testReady", "appendOmniRowArt",
     `${source}; return paintTicketPane;`,
   )(
-    DateStub, () => "queued", () => "queued", h, {}, shortAge, b => b.agentTs || 0,
+    DateStub, () => "queued", () => "queued", h, {}, shortAge, (b: Partial<BoardBox>) => b.agentTs || 0,
     () => "|", () => "todo", "m1", null,
     () => false, () => null,
   );
   return { paintTicketPane, pane };
 }
 
-function pool(clock) {
+function pool(clock: { now: number }) {
   return Array.from({ length: 20 }, (_, index) => ({
     id: `m${index + 1}`, owner: "facilitator", ball: "me", writing: false, bg: false,
     done: false, pending: 0, task: "", title: `Card ${index + 1}`, agentTs: clock.now / 1000 - 30,

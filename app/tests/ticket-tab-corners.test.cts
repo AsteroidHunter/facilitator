@@ -1,6 +1,6 @@
 // The list tabs (Doing, Deferred, Done) are not browser-style tabs that flare
 // open into the list, and the selected one sits in no pill.
-// 20260922, m807: the Mac board dropped the pill. Its names read Doing, Deferred
+// 20260922: the Mac board dropped the pill. Its names read Doing, Deferred
 // and Done at 14px, the selected one at weight 700 in ink with no fill, border
 // or standing shade, the others at 500; any name dips into a 0.6-depth sunk
 // shade while pressed, for at least 80ms; the list stands on the paper with no
@@ -9,16 +9,16 @@
 // The phone's card drawer follows the board's names and weight, at its own
 // sizes, and draws no recessed well: its rows sit straight on the drawer. Both
 // surfaces are driven headless here so a drift on either is caught.
-const assert = require("node:assert/strict");
-const { after, before, test } = require("node:test");
-const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { tmpdir } = require("node:os");
-const path = require("node:path");
-const puppeteer = require("puppeteer-core");
-const { REST } = require("./phone-rest-geometry.cts");
-const { appFolder, dataOf } = require("./fixture-auth.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { createServer }: typeof import("node:http") = require("node:http");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { REST }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-geometry.cts");
+const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -26,25 +26,25 @@ const CHROME = process.env.CHROME_PATH ||
 const DESK = { width: 1440, height: 900 };
 const PHONE = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 
-let browser;
-let child;
-let fixtureDir;
-let origin;
+let browser: import("puppeteer-core").Browser;
+let child: TicketServerChild;
+let fixtureDir: string;
+let origin: string;
 
 const settle = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 
-function freePort() {
+function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer();
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
+      const { port } = server.address() as import("node:net").AddressInfo;
       server.close(() => resolve(port));
     });
   });
 }
 
-async function post(route, body) {
+async function post(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
@@ -111,15 +111,15 @@ after(async () => {
 
 // a box-shadow as its layers of [alpha, x, y, blur, spread], read off the
 // computed string so a colour serialised a hair differently still compares
-function layers(shadow) {
+function layers(shadow: string) {
   if (shadow === "none") return [];
   return shadow.split(/,(?![^(]*\))/).map(layer => {
-    const alpha = /rgba?\(([^)]+)\)/.exec(layer)[1].split(",").map(Number)[3] ?? 1;
+    const alpha = /rgba?\(([^)]+)\)/.exec(layer)![1].split(",").map(Number)[3] ?? 1;
     const lengths = [...layer.replace(/rgba?\([^)]+\)/, "").matchAll(/(-?[\d.]+)px/g)].map(m => Number(m[1]));
     return [alpha, ...lengths];
   });
 }
-function assertShade(shadow, want, what) {
+function assertShade(shadow: string, want: number[][], what: string) {
   const got = layers(shadow);
   assert.equal(got.length, want.length, `${what}: ${shadow}`);
   got.forEach((layer, i) => layer.forEach((n, j) =>
@@ -127,39 +127,39 @@ function assertShade(shadow, want, what) {
 }
 // --sunk-deep is inset 0 3px 7px .22 over inset 0 1px 2px .14; these are its
 // y offset, blur and alpha scaled by one depth
-const sunkAt = d => [[.22 * d, 0, 3 * d, 7 * d, 0], [.14 * d, 0, 1 * d, 2 * d, 0]];
+const sunkAt: (d: number) => number[][] = d => [[.22 * d, 0, 3 * d, 7 * d, 0], [.14 * d, 0, 1 * d, 2 * d, 0]];
 
 // every name's look and box, and the list's, read in one pass
-const boardTabs = page => page.evaluate(() => [...document.querySelectorAll("#tikhead .tvb:not([inert])")].map(t => {
+const boardTabs: (page: BrowserFixturePage) => Promise<TicketTabCornersName[]> = page => page.evaluate(() => [...document.querySelectorAll("#tikhead .tvb:not([inert])")].map(t => {
   const cs = getComputedStyle(t);
   const r = t.getBoundingClientRect();
-  const drawn = (el, which) => {
+  const drawn = (el: Element, which: string) => {
     const p = getComputedStyle(el, which);
     return p.display === "none" || p.content === "none" || p.content === "normal" ? "none" : p.display;
   };
   return {
     id: t.id, on: t.classList.contains("on"), label: t.textContent,
     weight: cs.fontWeight, size: cs.fontSize, color: cs.color, fill: cs.backgroundColor, shadow: cs.boxShadow,
-    borders: ["Top", "Right", "Bottom", "Left"].map(s => [cs["border" + s + "Width"], cs["border" + s + "Color"]].join(" ")),
+    borders: ["Top", "Right", "Bottom", "Left"].map(s => [cs["border" + s + "Width" as `border${"Top" | "Right" | "Bottom" | "Left"}Width`], cs["border" + s + "Color" as `border${"Top" | "Right" | "Bottom" | "Left"}Color`]].join(" ")),
     // a pseudo with no content draws nothing, whatever its display reads
     before: drawn(t, "::before"), after: drawn(t, "::after"),
     rect: [r.left, r.top, r.width, r.height],
   };
 }));
-const listBox = page => page.evaluate(() => {
-  const w = document.getElementById("tiklist");
+const listBox: (page: BrowserFixturePage) => Promise<TicketTabCornersList> = page => page.evaluate(() => {
+  const w = document.getElementById("tiklist")!;
   const r = w.getBoundingClientRect();
   const cs = getComputedStyle(w);
   return {
     shadow: cs.boxShadow, fill: cs.backgroundColor,
-    borders: ["Top", "Right", "Bottom", "Left"].map(s => cs["border" + s + "Width"]),
+    borders: ["Top", "Right", "Bottom", "Left"].map(s => cs["border" + s + "Width" as `border${"Top" | "Right" | "Bottom" | "Left"}Width`]),
     radius: cs.borderTopLeftRadius, rect: [r.left, r.top, r.width, r.height],
   };
 });
 // the divider under the names, drawn by #tikhead::after, against the lowest
 // name's foot, with the --line colour read off a probe
-const dividerBox = page => page.evaluate(() => {
-  const head = document.getElementById("tikhead");
+const dividerBox: (page: BrowserFixturePage) => Promise<TicketTabCornersDivider> = page => page.evaluate(() => {
+  const head = document.getElementById("tikhead")!;
   const hr = head.getBoundingClientRect();
   const feet = [...document.querySelectorAll("#tikhead .tvb:not([inert])")].map(t => t.getBoundingClientRect().bottom);
   const cs = getComputedStyle(head, "::after");
@@ -176,8 +176,8 @@ const dividerBox = page => page.evaluate(() => {
 });
 
 test("the board's ticket names carry no pill, read by weight, and dip on press", async () => {
-  const page = await browser.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
   try {
     await page.setViewport(DESK);
@@ -213,7 +213,7 @@ test("the board's ticket names carry no pill, read by weight, and dip on press",
     assert.notEqual(before[1].color, ink, "an unselected name is in the selected ink");
     // 700 is a weight the page asks the font service for, not one the browser fakes
     const plex = await page.$eval('link[href*="IBM+Plex+Sans"]', l => l.getAttribute("href"));
-    assert.match(plex, /IBM\+Plex\+Sans:wght@[\d;]*\b700\b/, "IBM Plex Sans is not loaded at 700");
+    assert.match(plex!, /IBM\+Plex\+Sans:wght@[\d;]*\b700\b/, "IBM Plex Sans is not loaded at 700");
 
     // the list stands on the paper: no shade, fill, border or rounding of its own
     assert.equal(listBefore.shadow, "none", "the list carries a shade");
@@ -247,8 +247,8 @@ test("the board's ticket names carry no pill, read by weight, and dip on press",
     // events are dispatched without bubbling so the board's own keys never see them
     for (const id of ["tv-done", "tv-deferred"]) {
       const held = await page.evaluate(async id => {
-        const t = document.getElementById(id);
-        const wait = ms => new Promise(r => setTimeout(r, ms));
+        const t = document.getElementById(id)!;
+        const wait: (ms: number) => Promise<unknown> = ms => new Promise(r => setTimeout(r, ms));
         t.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse" }));
         await wait(200);
         const down = getComputedStyle(t).boxShadow;
@@ -270,9 +270,9 @@ test("the board's ticket names carry no pill, read by weight, and dip on press",
 
     // a quick tap still shows the dip: the press is held for at least 80ms
     const tap = await page.evaluate(async () => {
-      document.getElementById("tik-page-back").click();
-      const t = document.getElementById("tv-todo");
-      const wait = ms => new Promise(r => setTimeout(r, ms));
+      document.getElementById("tik-page-back")!.click();
+      const t = document.getElementById("tv-todo")!;
+      const wait: (ms: number) => Promise<unknown> = ms => new Promise(r => setTimeout(r, ms));
       t.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch" }));
       t.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch" }));
       const at0 = t.classList.contains("pressed");
@@ -289,8 +289,8 @@ test("the board's ticket names carry no pill, read by weight, and dip on press",
 });
 
 test("the phone drawer's names carry no pill and its rows sit in no well", async () => {
-  const page = await browser.newPage();
-  const problems = [];
+  const page: BrowserFixturePage = await browser.newPage();
+  const problems: string[] = [];
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
   try {
     await page.setViewport(PHONE);
@@ -299,7 +299,7 @@ test("the phone drawer's names carry no pill and its rows sit in no well", async
     await settle(400);
     // a project open, chosen in the capsule's list if none is yet
     if (!(await page.$("#projlist .projrow.on"))) {
-      await page.evaluate(() => { openProjects(); document.querySelector("#projlist .projrow").click(); });
+      await page.evaluate(() => { openProjects(); document.querySelector<HTMLElement>("#projlist .projrow")!.click(); });
       await settle(300);
     }
     // the card drawer holds the doing, deferred and done row; open it and pick doing
@@ -328,10 +328,10 @@ test("the phone drawer's names carry no pill and its rows sit in no well", async
 
     // no well: the list paints no fill, edge, corner or shade of its own
     const list = await page.evaluate(() => {
-      const cs = getComputedStyle(document.getElementById("tiklist"));
+      const cs = getComputedStyle(document.getElementById("tiklist")!);
       return {
         fill: cs.backgroundColor, shadow: cs.boxShadow,
-        borders: ["Top", "Right", "Bottom", "Left"].map(s => cs["border" + s + "Width"]),
+        borders: ["Top", "Right", "Bottom", "Left"].map(s => cs["border" + s + "Width" as `border${"Top" | "Right" | "Bottom" | "Left"}Width`]),
         radius: cs.borderTopLeftRadius, margin: cs.margin,
       };
     });

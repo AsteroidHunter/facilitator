@@ -6,19 +6,28 @@
 // queued or answered) or the agent's last reply, whichever is newer. A working
 // card still shows the spinner, and a done card still counts from the agent's
 // last reply. Nothing here renders a pixel.
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
-const read = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const HTML = { desktop: read("index.html"), phone: read("m.html") };
 
 // ---- a small document -------------------------------------------------------------
 class FakeElement {
-  constructor(tag, className = "", text = "") {
+  declare tagName: string;
+  declare className: string;
+  declare dataset: Record<string, string>;
+  declare style: Record<string, string>;
+  declare children: FakeElement[];
+  declare parentElement: FakeElement | null;
+  declare scrollTop: number;
+  declare _text: string;
+  declare classList: TicketRowClassList;
+  constructor(tag: string, className = "", text = "") {
     this.tagName = String(tag).toUpperCase();
     this.className = className || "";
     this.dataset = {};
@@ -39,14 +48,14 @@ class FakeElement {
     };
   }
   get textContent() { return this._text; }
-  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
-  appendChild(child) { child.parentElement = this; this.children.push(child); return child; }
+  set textContent(v: unknown) { this._text = String(v ?? ""); this.children = []; }
+  appendChild(child: FakeElement) { child.parentElement = this; this.children.push(child); return child; }
   get firstElementChild() { return this.children[0] || null; }
-  get nextElementSibling() {
+  get nextElementSibling(): FakeElement | null {
     const at = this.parentElement ? this.parentElement.children.indexOf(this) : -1;
-    return at < 0 ? null : this.parentElement.children[at + 1] || null;
+    return at < 0 ? null : this.parentElement!.children[at + 1] || null;
   }
-  insertBefore(child, ref) {
+  insertBefore(child: FakeElement, ref: FakeElement | null) {
     child.parentElement = this;
     const at = ref ? this.children.indexOf(ref) : -1;
     if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
@@ -64,16 +73,16 @@ class FakeElement {
     const top = (this.parentElement ? this.parentElement.children.indexOf(this) : 0) * 72;
     return { left: 0, right: 300, width: 300, top, bottom: top + 64, height: 64 };
   }
-  querySelector(selector) {
+  querySelector(selector: string) {
     if (selector !== ".trow.on") throw new Error(`unsupported selector: ${selector}`);
     return this.children.find(c => c.classList.contains("trow") && c.classList.contains("on")) || null;
   }
   scrollIntoView() {}
 }
-const h = (tag, className, text) => new FakeElement(tag, className, text);
+const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
 const noop = () => {};
 
-const sandbox = {
+const sandbox: TicketLogicSandbox = {
   document: { createElement: tag => new FakeElement(tag), getElementById: () => null, querySelector: () => null,
     querySelectorAll: () => [], addEventListener: noop, body: new FakeElement("body") },
   setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
@@ -86,7 +95,7 @@ vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
 const { cardState, queueState, testReady, appendOmniRowArt, shortAge, ticketTs } = sandbox;
 
-function functionSource(html, name, nextName) {
+function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
   const end = html.indexOf(`\nfunction ${nextName}(`, start);
   assert.ok(start >= 0 && end > start, `${name} source was not found`);
@@ -96,7 +105,7 @@ function functionSource(html, name, nextName) {
 // each page's painter, handed one pool, answers with the rows it drew. the
 // spinner is a stub that answers one frame, the way the other row tests do
 const SPIN = ["|", "/", "-", "\\"];
-const PAINT = {
+const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[]) => FakeElement[]> = {
   desktop: pool => {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
@@ -121,37 +130,37 @@ const PAINT = {
   },
 };
 
-const find = (node, cls) => {
+const find = (node: FakeElement, cls: string): FakeElement | null => {
   if (node.className.split(/\s+/).includes(cls)) return node;
   for (const child of node.children) { const hit = find(child, cls); if (hit) return hit; }
   return null;
 };
-const age = (where, b) => find(PAINT[where]([b]).find(r => r.dataset.id === b.id), "tage").textContent;
+const age = (where: keyof typeof PAINT, b: Partial<BoardBox>) => find(PAINT[where]([b]).find(r => r.dataset.id === b.id)!, "tage")!.textContent;
 
 const NOW = Date.now() / 1000;
 const MIN = 60, HOUR = 3600;
-// a card the reader has just made: his message is queued and no agent has written to it
-const fresh = extra => ({ id: "m1", title: "A card", owner: "lane", bg: false, task: "", ball: "me",
+// a card the reader has just made: the reader's message is queued and no agent has written to it
+const fresh: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", owner: "lane", bg: false, task: "", ball: "me",
   replies: 0, agentTs: 0, pending: 1, pendingStamps: [NOW - 7 * MIN], state: "queued", ...extra });
-// a card the agent has answered, with nothing of his waiting
-const answered = extra => ({ id: "m1", title: "A card", owner: "lane", bg: false, task: "", ball: "you",
+// a card the agent has answered, with nothing of the reader's waiting
+const answered: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", owner: "lane", bg: false, task: "", ball: "you",
   replies: 1, agentTs: NOW - 2 * HOUR, pending: 0, pendingStamps: [], state: "yours", ...extra });
 
-for (const where of Object.keys(PAINT)) {
-  test(`${where}: a new card with only his message shows the time since that message`, () => {
+for (const where of Object.keys(PAINT) as (keyof typeof PAINT)[]) {
+  test(`${where}: a new card with only the reader's message shows the time since that message`, () => {
     assert.equal(age(where, fresh()), "7m");
     assert.equal(age(where, fresh({ pendingStamps: [NOW - 30] })), "now");
     assert.equal(age(where, fresh({ pendingStamps: [NOW - 3 * HOUR - 5] })), "3h");
   });
 
-  test(`${where}: an agent reply newer than his message counts from the reply`, () => {
+  test(`${where}: an agent reply newer than the reader's message counts from the reply`, () => {
     const b = answered({ agentTs: NOW - 5 * MIN, answered: [{ text: "hi", ts: NOW - 40 * MIN }] });
     assert.equal(age(where, b), "5m");
-    // and his answered message, though older, never pulls the time back
+    // and the reader's answered message, though older, never pulls the time back
     assert.equal(age(where, answered({ agentTs: NOW - 2 * HOUR, answered: [{ text: "hi", ts: NOW - 5 * HOUR }] })), "2h");
   });
 
-  test(`${where}: his follow-up newer than the agent's reply counts from the follow-up`, () => {
+  test(`${where}: the reader's follow-up newer than the agent's reply counts from the follow-up`, () => {
     const b = answered({ ball: "me", state: "queued", pending: 1, pendingStamps: [NOW - 3 * MIN] });
     assert.equal(age(where, b), "3m");
     // the newest of several queued messages is the one counted
@@ -186,7 +195,7 @@ test("ticketTs is one rule: both pages call it, and neither counts from agentTs 
   // the desktop repaints a row when the age it shows turns, counted from the same
   // stamp, not each minute (tests/ticket-list-signature.test.cjs)
   const desk = functionSource(HTML.desktop, "paintTicketPane", "renderCarousel");
-  assert.equal(desk.match(/shortAge\(ticketTs\(b\)\)/g).length, 2, "the signature and the row both read the shown age");
+  assert.equal(desk.match(/shortAge\(ticketTs\(b\)\)/g)!.length, 2, "the signature and the row both read the shown age");
   assert.doesNotMatch(desk, /Date\.now\(\) \/ 1000 - ticketTs\(b\)/);
 });
 

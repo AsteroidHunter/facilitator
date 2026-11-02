@@ -6,38 +6,38 @@
 // Uncut, the flight drew those parts over the card's head and past its edge. The
 // stand-in page here lays out boxes by hand; no layout engine and no browser
 // runs, so nothing here claims how it looks.
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { test } = require("node:test");
-const path = require("node:path");
-const vm = require("node:vm");
-const { drawn } = require("./sent-flight-drawn.cts");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const { test }: typeof import("node:test") = require("node:test");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+const { drawn }: import("./sent-flight-drawn.cts").Api = require("./sent-flight-drawn.cts");
 const ROOT = path.join(__dirname, "..");
 const LOGIC = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const FLIGHT_MS = 650;
 
 // ---- a stand-in page: boxes laid out by hand, each with how it treats overflow ----------
-const kebab = name => name.startsWith("--") ? name : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+const kebab: (name: string) => string = name => name.startsWith("--") ? name : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
 function inline() {
-  const props = {};
+  const props: Record<string, string> = {};
   const api = {
-    setProperty(name, value) { props[kebab(name)] = String(value); },
-    getPropertyValue(name) { return props[kebab(name)] || ""; },
+    setProperty(name: string, value: unknown) { props[kebab(name)] = String(value); },
+    getPropertyValue(name: string) { return props[kebab(name)] || ""; },
     getPropertyPriority() { return ""; },
-    removeProperty(name) { delete props[kebab(name)]; },
+    removeProperty(name: string) { delete props[kebab(name)]; },
   };
-  return new Proxy(api, {
+  return new Proxy<SentStandInStyle>(api, {
     get: (target, key) => key in target ? target[key] : props[kebab(String(key))] || "",
     set: (target, key, value) => { props[kebab(String(key))] = String(value); return true; },
   });
 }
-function selects(node, selector) {
+function selects(node: SentFlightCutNode, selector: string) {
   return selector.split(",").map(s => s.trim()).some(one =>
     one === "*" || (one.startsWith(".") ? node.classes.has(one.slice(1)) : node.tagName === one.toUpperCase()));
 }
-const DOC = { body: null, documentElement: { clientWidth: 1376, clientHeight: 904 } };
+const DOC: { body: SentFlightCutNode | null; documentElement: { clientWidth: number; clientHeight: number } } = { body: null, documentElement: { clientWidth: 1376, clientHeight: 904 } };
 function element(tag = "div", cls = "") {
-  const node = {
+  const node: SentFlightCutNode = {
     tagName: tag.toUpperCase(), classes: new Set(cls.split(/\s+/).filter(Boolean)),
     style: inline(), dataset: {}, attrs: {}, children: [], parentElement: null,
     layout: null, scale: 1, border: 0, overflow: "visible", position: "static",
@@ -75,8 +75,8 @@ function element(tag = "div", cls = "") {
       node.parentElement = null;
     },
     querySelectorAll(selector) {
-      const out = [];
-      const walk = at => at.children.forEach(kid => { if (selects(kid, selector)) out.push(kid); walk(kid); });
+      const out: SentFlightCutNode[] = [];
+      const walk: (at: SentFlightCutNode) => void = at => at.children.forEach(kid => { if (selects(kid, selector)) out.push(kid); walk(kid); });
       walk(node);
       return out;
     },
@@ -96,7 +96,7 @@ function element(tag = "div", cls = "") {
   };
   return node;
 }
-function lay(node, r, scale = 1) {
+function lay(node: SentFlightCutNode, r: SentStandInRect, scale = 1) {
   node.layout = r;
   node.scale = scale;
   node.offsetWidth = r.width / scale;
@@ -104,7 +104,7 @@ function lay(node, r, scale = 1) {
 }
 function context() {
   DOC.body = element("body");
-  const frames = [];
+  const frames: ((ms: number) => void)[] = [];
   const ctx = vm.createContext({
     console,
     navigator: {},
@@ -124,9 +124,9 @@ function context() {
       borderBottomRightRadius: node.radius + "px", borderBottomLeftRadius: node.radius + "px",
       getPropertyValue: name => name === "--card" ? "#ffffff" : name === "--bubble-fill" ? "#F3F3F3" : "",
     }),
-  });
+  } satisfies SentStandInWindow<SentFlightCutNode>);
   vm.runInContext(LOGIC, ctx, { filename: "card-logic.js" });
-  const frame = ms => { for (const fn of frames.splice(0)) fn(ms); };
+  const frame: (ms: number) => void = ms => { for (const fn of frames.splice(0)) fn(ms); };
   return { ctx, frame };
 }
 
@@ -139,10 +139,10 @@ const CARD_LEFT = 466.5, CARD_WIDTH = 507;
 const TALL = { mainTop: 116, mainBottom: 864, bodyTop: 204 };
 const SHORT = { mainTop: 115.9, mainBottom: 355.9, bodyTop: 203.5 };
 const ROW_CAP = 252;   // the row at its cap: a long message
-function mac(card, rowHeight = ROW_CAP, scale = 1) {
+function mac(card: SentFlightCutCard, rowHeight = ROW_CAP, scale = 1) {
   const { ctx, frame } = context();
   const stage = element("div");                                  // #stage, scaled as one piece
-  DOC.body.appendChild(stage);
+  DOC.body!.appendChild(stage);
   const main = element("main");
   Object.assign(main, { overflow: "hidden", position: "fixed", border: 1 });
   lay(main, { left: CARD_LEFT, top: card.mainTop, width: CARD_WIDTH, height: card.mainBottom - card.mainTop }, scale);
@@ -165,7 +165,7 @@ function mac(card, rowHeight = ROW_CAP, scale = 1) {
   lay(ta, { left: 538, top: bodyBottom - rowHeight, width: 369.4, height: rowHeight }, scale);
   ta.value = "a long message";
   pendwrap.appendChild(ta);
-  const el = { box, ta, sentwrap, sent: null };
+  const el: SentStandInCard<SentFlightCutNode> = { box, ta, sentwrap, sent: null };
   // the bubble the page draws for the send, laid out over the one-line row the send leaves
   const land = (top = bodyBottom - 44 - 26 - 84) => {
     const p = element("div", "answered sent");
@@ -185,20 +185,20 @@ function mac(card, rowHeight = ROW_CAP, scale = 1) {
   };
   return { ctx, frame, el, main, body, ta, land, bodyBottom };
 }
-function fly(page) {
+function fly(page: ReturnType<typeof mac>) {
   const motion = page.ctx.armSentMotion(page.el);
   assert.ok(motion, "a long send on a laid-out row must fly");
-  const shell = DOC.body.children.find(n => n.classes.has("sentmorph"));
+  const shell = DOC.body!.children.find(n => n.classes.has("sentmorph"))!;
   const cutAtArm = { ...pick(shell.style) };
   const p = page.land();
   motion.play();
   return { motion, shell, p, cutAtArm };
 }
-const pick = style => ({ left: style.left, top: style.top, width: style.width, height: style.height, overflow: style.overflow });
-const px = v => parseFloat(v);
-const cutOf = shell => ({ left: px(shell.style.left), top: px(shell.style.top),
+const pick: (style: SentStandInStyle) => { left: string; top: string; width: string; height: string; overflow: string } = style => ({ left: style.left, top: style.top, width: style.width, height: style.height, overflow: style.overflow });
+const px: (v: string) => number = v => parseFloat(v);
+const cutOf: (shell: SentFlightCutNode) => { left: number; top: number; right: number; bottom: number } = shell => ({ left: px(shell.style.left), top: px(shell.style.top),
   right: px(shell.style.left) + px(shell.style.width), bottom: px(shell.style.top) + px(shell.style.height) });
-const near = (a, b, label, within = 1e-6) => assert.ok(Math.abs(a - b) <= within, `${label}: ${a} is not ${b}`);
+const near = (a: number, b: number, label: string, within = 1e-6) => assert.ok(Math.abs(a - b) <= within, `${label}: ${a} is not ${b}`);
 // every ms of the flight, from its first frame drawn to the landing
 const EVERY_MS = Array.from({ length: FLIGHT_MS + 1 }, (_, ms) => ms);
 
@@ -213,11 +213,11 @@ test("the cut is the boxes above the seat that clip, met, up to the first box fi
   near(view.top + view.height, page.bodyBottom, "bottom");
   // a box above the fixed card cuts nothing of it: the stage clipping its own box
   // is never met, nor is the body
-  const stage = page.main.parentElement;
+  const stage = page.main.parentElement!;
   stage.overflow = "hidden";
   lay(stage, { left: 0, top: 500, width: 10, height: 10 });
-  DOC.body.overflow = "hidden";
-  lay(DOC.body, { left: 0, top: 0, width: 1376, height: 41 });
+  DOC.body!.overflow = "hidden";
+  lay(DOC.body!, { left: 0, top: 0, width: 1376, height: 41 });
   assert.deepEqual(page.ctx.sentView(page.el.sentwrap), view);
 });
 
@@ -241,7 +241,7 @@ test("nothing above the seat clipping, as on the small card, writes no cut", () 
   assert.equal(shell.style.overflow, "", "a flight with nothing to be cut by is cut");
   assert.equal(shell.style.width, "");
   assert.equal(shell.style.height, "");
-  const view = shell.querySelector(".sentmorph-view");
+  const view = shell.querySelector(".sentmorph-view")!;
   assert.ok(px(view.style.left || 0) === 0 && px(view.style.top || 0) === 0, "the frame moved off the viewport's origin");
 });
 
@@ -250,7 +250,7 @@ test("a long send on a card shorter than the row's cap reaches past what the car
   const view = page.ctx.sentView(page.el.sentwrap);
   const { shell, cutAtArm } = fly(page);
   // what the uncut flight drew: the row's whole box, past the card's head and its top edge
-  const first = drawn(shell, 0);
+  const first = drawn(shell as unknown as SentFlightDrawnShell, 0);
   assert.ok(first.top < SHORT.mainTop - 30, `the long row's box does not reach past the card's top edge (${first.top})`);
   assert.ok(first.bottom > view.top + view.height - 1, "the box does not start on the row");
   // the cut, written as the shell went in and again as the flight was handed over
@@ -258,7 +258,7 @@ test("a long send on a card shorter than the row's cap reaches past what the car
   assert.deepEqual(cutAtArm, want, "the shell was not cut as it went in");
   assert.deepEqual(pick(shell.style), want, "the shell is not cut where the card shows its foot");
   // inside the cut the flight stands where it stood: the frame holds the viewport's origin
-  const frame = shell.querySelector(".sentmorph-view");
+  const frame = shell.querySelector(".sentmorph-view")!;
   near(px(frame.style.left) + view.left, 0, "the frame's left");
   near(px(frame.style.top) + view.top, 0, "the frame's top");
   assert.equal(shell.children.length, 1);
@@ -267,7 +267,7 @@ test("a long send on a card shorter than the row's cap reaches past what the car
   // and what is drawn, the box met with the cut, is inside the card at every ms
   const cut = cutOf(shell);
   for (const ms of EVERY_MS) {
-    const d = drawn(shell, ms);
+    const d = drawn(shell as unknown as SentFlightDrawnShell, ms);
     near(d.origin.x, 0, `the flight left the viewport's origin at ${ms}ms`);
     const seen = { top: Math.max(d.top, cut.top), bottom: Math.min(d.bottom, cut.bottom) };
     if (seen.bottom <= seen.top) continue;
@@ -279,7 +279,7 @@ test("a long send on a card shorter than the row's cap reaches past what the car
 test("the landing hands over what the card shows of the bubble, so the bubble the card cuts is not drawn whole for a frame", () => {
   const page = mac(SHORT);
   const { shell, p } = fly(page);
-  const landed = drawn(shell, FLIGHT_MS), cut = cutOf(shell), bubble = p.getBoundingClientRect();
+  const landed = drawn(shell as unknown as SentFlightDrawnShell, FLIGHT_MS), cut = cutOf(shell), bubble = p.getBoundingClientRect();
   assert.ok(bubble.top < SHORT.bodyTop, "this bubble is not one the card cuts");
   near(landed.top, bubble.top, "the landing's top", 0.5);
   near(Math.max(landed.top, cut.top), Math.max(bubble.top, SHORT.bodyTop), "what is seen of the landing", 0.5);
@@ -290,7 +290,7 @@ test("a card that shows the whole of its foot loses nothing of the flight to the
   const { shell } = fly(page);
   const cut = cutOf(shell);
   for (const ms of EVERY_MS) {
-    const d = drawn(shell, ms), e = 1e-6;
+    const d = drawn(shell as unknown as SentFlightDrawnShell, ms), e = 1e-6;
     assert.ok(d.top >= cut.top - e && d.bottom <= cut.bottom + e && d.left >= cut.left - e && d.right <= cut.right + e,
       `the cut took some of the flight at ${ms}ms on a card that shows it all`);
   }
@@ -302,8 +302,8 @@ test("a seat that moves mid-flight takes the cut with it when the flight is hand
   page.frame(16);
   const before = cutOf(shell);
   // the card's foot comes up 120px (a keyboard on the phone, a card resized), and the bubble with it
-  for (const node of [page.main, page.body]) lay(node, { ...node.layout, height: node.layout.height - 120 });
-  lay(p, { ...p.layout, top: p.layout.top - 120 });
+  for (const node of [page.main, page.body]) lay(node, { ...node.layout!, height: node.layout!.height - 120 });
+  lay(p, { ...p.layout!, top: p.layout!.top - 120 });
   page.frame(120);
   const after = cutOf(shell);
   near(after.bottom, before.bottom - 120, "the cut's foot");
@@ -312,8 +312,8 @@ test("a seat that moves mid-flight takes the cut with it when the flight is hand
 
 // ---- what the pages give the cut to read ------------------------------------------------
 test("each page cuts the seat's column where the card shows it, which is what the cut reads", () => {
-  const css = file => readFileSync(path.join(ROOT, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  const rule = (text, selector) => {
+  const css: (file: string) => string = file => readFileSync(path.join(ROOT, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = (text: string, selector: string) => {
     const at = text.indexOf(selector + "{");
     assert.ok(at >= 0, "no rule " + selector);
     return text.slice(at, text.indexOf("}", at));
@@ -332,7 +332,7 @@ test("each page cuts the seat's column where the card shows it, which is what th
 
 test("the sheet's shell clips nothing by itself; the script writes the cut, and the frame inside it is placed, not given a layer", () => {
   const sheet = readFileSync(path.join(ROOT, "card-tokens.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  const rule = selector => { const at = sheet.indexOf(selector + "{"); return sheet.slice(at, sheet.indexOf("}", at)); };
+  const rule: (selector: string) => string = selector => { const at = sheet.indexOf(selector + "{"); return sheet.slice(at, sheet.indexOf("}", at)); };
   assert.doesNotMatch(rule(".sentmorph"), /overflow/);
   assert.match(rule(".sentmorph-view"), /position:absolute; left:0; top:0/);
   assert.doesNotMatch(rule(".sentmorph-view"), /will-change|transform|overflow/);
