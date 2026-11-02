@@ -2559,8 +2559,9 @@ def restart_through_app(app, port, dry):
         pids = listener_pids(port) or set()
         if len(pids) == 1 and not pids & before and server_identity(next(iter(pids))) is not None \
                 and this_board(board_state(port)):
+            # the app's window loads the board again by itself at the guard's ready
+            # (desktop/electron main.ts), so nothing is asked of the person
             print("Board restarted.")
-            print("Reload the board (command + R).")
             return
         time.sleep(POLL_EVERY)
     sys.exit("restart: the Facilitator app did not bring the board back; see its window.")

@@ -195,7 +195,7 @@ test("with no change to the app, facilitator restart rebuilds nothing and relaun
   Object.assign(out, { before, after: { app: appPid(), board: boardPid() }, said: done.said, cli: done.value,
                        asked: lines.filter(l => l.kind === "replace-asked" || l.kind === "detached"), ready });
   assert.equal(done.value.exit, null, JSON.stringify(done.value));
-  assert.deepEqual(done.said, ["Board restarted.", "Reload the board (command + R)."]);
+  assert.deepEqual(done.said, ["Board restarted."]);
   assert.deepEqual(done.value.opened, []);
   assert.equal(out.after.app, before.app, "the app was relaunched");
   assert.deepEqual(out.asked, []);

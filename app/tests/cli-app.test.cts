@@ -304,7 +304,8 @@ test("restart signals the app's guard, reports the new server, and never asks Ch
   const said = lastJson(got.out);
   assert.equal(said.exit, 0, got.out + got.err);
   assert.match(got.out, /Board restarted\./);
-  assert.match(got.out, /Reload the board \(command \+ R\)\./);
+  assert.doesNotMatch(got.out, /Reload the board/);   // the app's window loads the board again itself
+  assert.equal(got.out.split("\n").filter(l => /^Board restarted\./.test(l)).length, 1);
   assert.deepEqual(said.opened, []);
   assert.deepEqual(await marks(running.marker), ["usr1"]);
   const after = (await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])).stdout.trim();
