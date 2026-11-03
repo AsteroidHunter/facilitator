@@ -1291,7 +1291,37 @@
     const angles = line.text.slice(0, head);
     return text.split("\n").map((part, at) => (at ? angles + part : part)).join("\n");
   }
-  function pasteMarkdown(event, view) {
+  // Plain lines pasted at the head of a list item's words make an item each, as
+  // typing them with a new line between would: the first goes in where the caret
+  // is, and every other line has the marker a new line would carry, counting on
+  // in a numbered list (the items after it follow). A blank line makes no item.
+  // Lines that bring markers of their own are pasted as they are. Null when the
+  // caret is not past an item's own marker, or the paste is one line.
+  const LISTED = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
+  function listPaste(C, state, text) {
+    if (!text.includes("\n")) return null;
+    const range = state.selection.main, found = containers(C, state, range.from);
+    const item = found && found.items.find(it => it.own);
+    if (!found || !item || range.from - found.line.from < item.to || range.to > found.line.to) return null;
+    const parts = text.split("\n").filter(part => part.trim());
+    if (parts.length < 2 || parts.some(part => LISTED.test(part))) return null;
+    const head = found.line.text.slice(0, item.from);
+    const mark = (n) => (item.number == null ? item.mark : String(Math.min(item.number + n, 999999999)) + item.mark) + item.space;
+    const insert = parts[0] + parts.slice(1).map((part, n) => "\n" + head + mark(n + 1) + part).join("");
+    const changes = [{ from: range.from, to: range.to, insert }];
+    if (item.number != null) countOn(state, item.item, item.number, item.number + parts.length - 1, changes);
+    return { changes, selection: { anchor: range.from + insert.length } };
+  }
+  // The change plain pasted words make: one item a line in a list item, every
+  // line inside a quote, or null when the editor is to paste them as they are
+  function pasteChange(C, state, words) {
+    const listed = listPaste(C, state, words);
+    if (listed) return listed;
+    const quoted = quotedPaste(state, words), range = state.selection.main;
+    return quoted == null ? null
+      : { changes: { from: range.from, to: range.to, insert: quoted }, selection: { anchor: range.from + quoted.length } };
+  }
+  function pasteMarkdown(C, event, view) {
     const data = event.clipboardData;
     if (!data || (data.files && data.files.length)) return false;
     const html = data.getData("text/html");
@@ -1299,11 +1329,14 @@
     if (html) {
       try { text = htmlMarkdown(html); } catch (error) { text = null; }
     }
-    // plain words are the editor's own to paste, but in a quote
-    const words = text ?? data.getData("text/plain").replace(/\r\n?/g, "\n");
-    const quoted = quotedPaste(view.state, words);
-    if (quoted == null && text == null) return false;
-    view.dispatch(view.state.replaceSelection(quoted ?? words), { userEvent: "input.paste", scrollIntoView: true });
+    // plain words are the editor's own to paste, but in a list item or a quote
+    if (text == null) {
+      const made = pasteChange(C, view.state, data.getData("text/plain").replace(/\r\n?/g, "\n"));
+      if (!made) return false;
+      view.dispatch(view.state.update({ ...made, userEvent: "input.paste", scrollIntoView: true }));
+      return true;
+    }
+    view.dispatch(view.state.replaceSelection(quotedPaste(view.state, text) ?? text), { userEvent: "input.paste", scrollIntoView: true });
     return true;
   }
 
@@ -1344,7 +1377,7 @@
       // return goes on carrying a quote or a list down and ends a list once;
       // on a line with neither it makes one line and no more.
       C.EditorView.domEventHandlers({
-        paste: pasteMarkdown,
+        paste: (event, view) => pasteMarkdown(C, event, view),
         // A character typed with the caret between a quote's hidden angles,
         // or over a pick that starts or ends at them, goes in where the
         // editor's own caret is. The browser can only stand its caret beside
@@ -2044,5 +2077,7 @@
     // change its new line makes on a state
     freshState,
     newlineChange,
+    // and the change plain pasted words make on a state
+    pasteChange,
   };
 });

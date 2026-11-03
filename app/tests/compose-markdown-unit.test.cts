@@ -62,6 +62,15 @@ function press(text: string, at: number | { anchor: number; head: number }, name
   return { took: false, text: current.doc.toString() };
 }
 
+// A paste of plain words, as the composer makes it: the text it leaves and
+// where the caret is, or took: false when the paste is left to the editor
+function pasted(text: string, words: string, at: number | { anchor: number; head: number }) {
+  const before = state(text, at), made = api.pasteChange(C, before, words);
+  if (!made) return { took: false, text, head: before.selection.main.head };
+  const after = before.update({ changes: made.changes, selection: made.selection }).state;
+  return { took: true, text: after.doc.toString(), head: after.selection.main.head };
+}
+
 // the classes of the line decorations the row draws, a line each
 function lineClasses(text: string) {
   const out: string[] = text.split("\n").map(() => "");
@@ -280,5 +289,34 @@ test("an angle with words straight after it is a quote, as the card reads it", (
   assert.equal(nl(">hi", 3), ">hi\n>");
   assert.equal(nl("> a\n>\n> b", 5), "> a\n\n> b");
   assert.equal(nl(">", 1), ">\n");
+  // lines pasted after the angle stay in the quote
+  assert.deepEqual(pasted(">hi", "a\nb", 3), { took: true, text: ">hia\n>b", head: 7 });
+  assert.equal(pasted(">", "a\nb", 1).took, false);
+  assert.deepEqual(pasted("> ", "a\nb", 2), { took: true, text: "> a\n> b", head: 7 });
+});
+
+// --- lines pasted into a list item ------------------------------------------------------
+
+test("lines pasted into a list item make an item each", () => {
+  assert.deepEqual(pasted("- ", "alpha\nbeta\ngamma", 2), { took: true, text: "- alpha\n- beta\n- gamma", head: 22 });
+  assert.deepEqual(pasted("* ", "a\nb", 2), { took: true, text: "* a\n* b", head: 7 });
+  // a numbered list counts on, and the items after the paste follow
+  assert.equal(pasted("1. ", "alpha\nbeta\ngamma", 3).text, "1. alpha\n2. beta\n3. gamma");
+  assert.equal(pasted("1. a\n2. b", "x\ny", 4).text, "1. ax\n2. y\n3. b");
+  assert.equal(pasted("1) a\n2) b\n3) c", "x\ny\nz", 4).text, "1) ax\n2) y\n3) z\n4) b\n5) c");
+  // a nested item, an item inside a quote, and words after the caret
+  assert.equal(pasted("- a\n  - ", "p\nq", 8).text, "- a\n  - p\n  - q");
+  assert.equal(pasted("> - ", "u\nv", 4).text, "> - u\n> - v");
+  assert.equal(pasted("- x", "a\nb", 2).text, "- a\n- bx");
+  // blank lines make no item, and a trailing line break none either
+  assert.equal(pasted("- ", "a\n\nb\n", 2).text, "- a\n- b");
+  // lines that bring markers of their own, one line, and a caret that is not
+  // past an item's marker are the editor's to paste
+  assert.equal(pasted("- ", "- x\n- y", 2).took, false);
+  assert.equal(pasted("- ", "one line", 2).took, false);
+  assert.equal(pasted("- one", "a\nb", 1).took, false);
+  assert.equal(pasted("plain", "a\nb", 5).took, false);
+  // a pick across more than the line is left alone as well
+  assert.equal(pasted("- a\n- b", "x\ny", { anchor: 2, head: 7 }).took, false);
 });
 
