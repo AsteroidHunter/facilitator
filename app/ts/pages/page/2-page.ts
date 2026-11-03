@@ -215,6 +215,7 @@ addEventListener("mousemove", e => {
     if (Math.abs(dx) > Math.abs(dy)) startReorder();
     else tabDrag.mode = "tear";
   }
+  if (!tabDrag) return;   // starting the slide found the bar drawn again under the grip and ended the drag
   if (tabDrag.mode === "reorder") moveReorder(e);
   else if (!tabDrag.pulled && dy > 40){
     tabDrag.pulled = true;
@@ -2750,11 +2751,11 @@ function docHeadEl(g: DocGroup){
   return el;
 }
 
-// the block an empty line rests under, the same cell the plain line drew for
-// itself out of a pseudo element. one per editor, since a node can stand in
-// only one place
-function restingBlock(): any{
-  return h("span", "docblock");
+// the words an empty line shows: none. compose-format writes this into the
+// editor's placeholder as text, so an element handed back here would be written
+// out as its own name
+function restingBlock(): string{
+  return "";
 }
 
 function docSection(b: PageBox){

@@ -12,7 +12,9 @@ name: tests
 #
 # The runner gets what ./install.sh would make for the tests: data/.venv built
 # by uv on Python 3.14 from app/requirements.txt, checked against its hashes.
-# No npm install: none of the chosen tests loads a package from npm.
+# One npm install: tools/typescript, from its lockfile, for
+# typescript-output.test.cts, which runs the TypeScript build check. No other
+# chosen test loads a package from npm.
 
 on:
   push:
@@ -70,6 +72,12 @@ jobs:
           uv venv --managed-python --python 3.14 .venv
           uv pip sync --require-hashes --python .venv/bin/python ../app/requirements.txt
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install the TypeScript tools
+        # What typescript-output.test.cts reads: the packages the build check
+        # runs with, exactly as the lockfile pins them, and no install scripts.
+        # The command that test gives for a Mac that lacks them
+        run: npm --prefix tools/typescript ci --ignore-scripts --no-audit --no-fund
 
       - name: Node tests
         run: |

@@ -192,6 +192,8 @@ declare var lastRev: any;
 declare var lastState: { boxes: any[]; [field: string]: any };
 declare var lensSwitches: any;
 declare var linkDown: any;
+// LinkGraph: graph.js's sheet, as the board and the tests call it
+declare var LinkGraph: LinkGraphApi;
 declare var linkOpened: any;
 declare var linkTouched: any;
 declare var linkUp: any;
@@ -261,6 +263,8 @@ declare var railTool: any;
 declare var readCalls: any;
 declare var reconcile: any;
 declare var rejected: any;
+// releaseLinks: the hook a test sets on the page to let held links through
+declare var releaseLinks: (() => void) | undefined;
 declare var renderMiniCards: any;
 declare var renderTabs: any;
 declare var renderTickets: any;
