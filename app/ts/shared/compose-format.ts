@@ -258,6 +258,7 @@
       // inside it that stays on one line is still drawn
       const oneLine = (from: number, to: number) => doc.lineAt(from).number === doc.lineAt(to).number;
       const heading = new Map();   // line number -> its heading's level
+      const fenced = new Map<number, ComposeCodeLine>();   // line number -> how it stands in its block of code
       C.syntaxTree(state).iterate({
         enter: node => {
           if (INLINE[node.name]) {
@@ -346,6 +347,25 @@
             const first = doc.lineAt(node.from).number, last = doc.lineAt(node.to).number;
             for (let n = first; n <= last; n++) quote.set(n, (quote.get(n) || 0) + 1);
             return;   // the walk carries on inside it, so quoted words still format
+          }
+          // A block of code is drawn as the card draws one: its lines in the
+          // card's face on the card's tint. A fence line is hidden while the
+          // caret is off it, and its characters come back when the caret is
+          // on it, as in Obsidian. Nothing inside is parsed as Markdown, so the
+          // walk finds only the fence's marks and a quote's angles in it.
+          if (node.name === "FencedCode") {
+            const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
+            const marks = node.node.getChildren("CodeMark");
+            const closing = marks.length > 1 ? marks[marks.length - 1] : null;
+            const close = closing && doc.lineAt(closing.from).number > first.number ? closing : null;
+            for (let n = first.number; n <= last.number; n++)
+              fenced.set(n, { first: n === first.number, last: n === last.number });
+            const fence = (line: CmLine, from: number) => {
+              if (from < line.to && !hot(line.from, line.to)) out.push(hide.range(from, line.to));
+            };
+            if (marks.length) fence(first, marks[0].from);
+            if (close) fence(last, close.from);
+            return;
           }
           if (node.name === "QuoteMark") {
             // Where a line's quote markers actually stand, taken from the parse
@@ -472,9 +492,11 @@
 
       // one line decoration per line the walk marked, and the quote angles
       // taken off every line that is drawn as a quote
-      for (const n of new Set([...quote.keys(), ...hang.keys(), ...heading.keys()])) {
+      for (const n of new Set([...quote.keys(), ...hang.keys(), ...heading.keys(), ...fenced.keys()])) {
         const line = doc.line(n), classes = [], attributes: Record<string, string> = {};
         if (heading.has(n)) classes.push("cf-h" + heading.get(n));
+        const block = fenced.get(n);
+        if (block) classes.push("cf-codeblock" + (block.first ? " cf-codefirst" : "") + (block.last ? " cf-codelast" : ""));
         if (hang.has(n)) {
           classes.push("cf-li");
           // a line further down an item starts on the item's column as well,
@@ -593,6 +615,20 @@
       ".cf-code": { fontFamily: "var(--mono, ui-monospace, monospace)", background: "#F5F4F1",
                     borderRadius: "var(--sq, 3px)" },
       ".cf-link": { textDecoration: "underline", textUnderlineOffset: "2px" },
+      // a block of code, in the face and on the tint the card gives one. The
+      // room the card keeps at each side is a border of the tint's own colour,
+      // so the padding a quote or an item puts on its lines is left alone
+      ".cf-codeblock": {
+        fontFamily: "var(--mono, ui-monospace, monospace)", fontSize: "calc(12.5 * var(--u, 1px))",
+        lineHeight: "1.5", background: "#EFF1F4",
+        borderLeft: "calc(12 * var(--u, 1px)) solid #EFF1F4", borderRight: "calc(12 * var(--u, 1px)) solid #EFF1F4",
+      },
+      ".cf-codefirst": {
+        borderTopLeftRadius: "calc(8 * var(--u, 1px))", borderTopRightRadius: "calc(8 * var(--u, 1px))",
+      },
+      ".cf-codelast": {
+        borderBottomLeftRadius: "calc(8 * var(--u, 1px))", borderBottomRightRadius: "calc(8 * var(--u, 1px))",
+      },
       ".cf-h1": { fontSize: "1.55em", fontWeight: "650" },
       ".cf-h2": { fontSize: "1.35em", fontWeight: "650" },
       ".cf-h3": { fontSize: "1.2em", fontWeight: "650" },
@@ -1195,6 +1231,67 @@
     return true;
   }
 
+  // ---- Tab in a block of code ------------------------------------------------
+  // Inside a fenced block of code Tab indents and Shift+Tab outdents, and the
+  // key stays in the row. With nothing picked Tab puts spaces at the caret, up to
+  // the next stop; with words picked it indents every line of the pick. Spaces
+  // show the same in the card, whatever a tab would be worth there. A fence's
+  // own lines are not code and leave the key to the page. A block that stands
+  // inside an item or a quote keeps what holds it there: the quote's angles, and
+  // the blanks its fence stands on, are never taken off.
+  const CODE_STEP = 4;
+  // the lines of every block of code that are its code, each with how many
+  // blanks the block's fence stands on after the quote's angles
+  function codeLines(C: Cm6, state: CmState) {
+    const found = new Map<number, number>(), doc = state.doc;
+    C.syntaxTree(state).iterate({ enter: node => {
+      if (node.name !== "FencedCode") return;
+      const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
+      const marks = node.node.getChildren("CodeMark");
+      if (!marks.length) return;
+      const closed = marks.length > 1 && doc.lineAt(marks[marks.length - 1].from).number > first.number;
+      const floor = marks[0].from - first.from - QUOTE_HEAD.exec(first.text)![0].length;
+      for (let n = first.number + 1; n <= last.number - (closed ? 1 : 0); n++) found.set(n, floor);
+    } });
+    return found;
+  }
+  function codeIndent(C: Cm6, view: CmView, outward: boolean) {
+    const state = view.state, doc = state.doc, range = state.selection.main;
+    if (state.selection.ranges.length > 1) return false;
+    const code = codeLines(C, state);
+    const first = doc.lineAt(range.from).number;
+    let last = doc.lineAt(range.to).number;
+    // a pick that ends at the head of a line does not take that line
+    if (last > first && doc.lineAt(range.to).from === range.to) last--;
+    for (let n = first; n <= last; n++) if (!code.has(n)) return false;
+    const changes: ComposeChange[] = [];
+    if (!outward && range.empty) {
+      const line = doc.line(first), col = range.head - line.from - QUOTE_HEAD.exec(line.text)![0].length;
+      const pad = " ".repeat(CODE_STEP - (Math.max(col, 0) % CODE_STEP));
+      view.dispatch({ changes: { from: range.head, insert: pad }, selection: { anchor: range.head + pad.length },
+                      scrollIntoView: true, userEvent: "input.indent" });
+      return true;
+    }
+    for (let n = first; n <= last; n++) {
+      const line = doc.line(n), head = line.from + QUOTE_HEAD.exec(line.text)![0].length;
+      const rest = line.text.slice(head - line.from), floor = code.get(n)!;
+      if (!outward) {
+        if (/\S/.test(rest) || first === last) changes.push({ from: head, to: head, insert: " ".repeat(CODE_STEP) });
+        continue;
+      }
+      const blanks = /^[ \t]*/.exec(rest)![0];
+      let drop = 0;
+      while (drop < CODE_STEP && floor + drop < blanks.length && blanks[floor + drop] === " ") drop++;
+      if (!drop && floor < blanks.length && blanks[floor] === "\t") drop = 1;
+      if (drop) changes.push({ from: head + floor, to: head + floor + drop, insert: "" });
+    }
+    if (!changes.length) return true;   // nothing to take off, and the key stays in the row
+    const set = state.changes(changes);
+    view.dispatch({ changes: set, selection: { anchor: set.mapPos(range.anchor, 1), head: set.mapPos(range.head, 1) },
+                    scrollIntoView: true, userEvent: outward ? "delete.dedent" : "input.indent" });
+    return true;
+  }
+
   // ---- pasting words with their formatting ----------------------------------
   // Words copied from a page arrive as markdown, as Obsidian takes them in
   // (its "Convert pasted HTML to Markdown"): bold, italic, struck and code
@@ -1347,7 +1444,8 @@
       ...C.historyKeymap,
       { key: "Backspace", run: deleteOne, shift: deleteOne },
       { key: "Backspace", run: deleteEmojiBackward, shift: deleteEmojiBackward },
-      { key: "Tab", run: view => listIndent(C, view, false), shift: view => listIndent(C, view, true) },
+      { key: "Tab", run: view => codeIndent(C, view, false) || listIndent(C, view, false),
+        shift: view => codeIndent(C, view, true) || listIndent(C, view, true) },
       { mac: "Mod-Backspace", run: view => deleteToRowEdge(C, view, false) },
       { mac: "Mod-Delete", run: view => deleteToRowEdge(C, view, true) },
       { key: "Alt-ArrowUp", run: view => paragraphEdge(view, false), shift: view => paragraphStep(view, false) },

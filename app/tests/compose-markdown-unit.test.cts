@@ -62,6 +62,26 @@ function press(text: string, at: number | { anchor: number; head: number }, name
   return { took: false, text: current.doc.toString() };
 }
 
+// the same, with where the pick ends up as well
+function pressed(text: string, at: number | { anchor: number; head: number }, name: string, shift = false) {
+  let current = state(text, at);
+  const view = {
+    get state() { return current; },
+    dispatch(...specs: any[]) {
+      current = (specs[0] && specs[0].startState ? specs[0] : current.update(...specs)).state;
+    },
+  };
+  for (const binding of current.facet(C.keymap).flat()) {
+    const run = (binding.mac || binding.key) === name ? (shift ? binding.shift : binding.run) : null;
+    if (run && run(view)) {
+      const pick = current.selection.main;
+      return { took: true, text: current.doc.toString(), anchor: pick.anchor, head: pick.head };
+    }
+  }
+  const pick = current.selection.main;
+  return { took: false, text: current.doc.toString(), anchor: pick.anchor, head: pick.head };
+}
+
 // A paste of plain words, as the composer makes it: the text it leaves and
 // where the caret is, or took: false when the paste is left to the editor
 function pasted(text: string, words: string, at: number | { anchor: number; head: number }) {
@@ -318,5 +338,51 @@ test("lines pasted into a list item make an item each", () => {
   assert.equal(pasted("plain", "a\nb", 5).took, false);
   // a pick across more than the line is left alone as well
   assert.equal(pasted("- a\n- b", "x\ny", { anchor: 2, head: 7 }).took, false);
+});
+
+// --- a block of code is drawn as the card draws it, and Tab indents in it -------------------------
+
+test("a block of code is drawn in the card's face with its fences out of sight", () => {
+  const text = "text\n```js\nlet a = 1;\n  b()\n```\nafter";
+  assert.deepEqual(lineClasses(text),
+    ["", "cf-codeblock cf-codefirst", "cf-codeblock", "cf-codeblock", "cf-codeblock cf-codelast", ""]);
+  assert.deepEqual(drawn(text), ["hide ```js", "hide ```"]);
+  // nothing inside a block is Markdown
+  assert.deepEqual(drawn("```\n- a\n> b\n**c**\n```"), ["hide ```", "hide ```"]);
+  // a fence still being typed has nothing to close it, and the block runs on
+  assert.deepEqual(lineClasses("```\ncode\nmore"), ["cf-codeblock cf-codefirst", "cf-codeblock", "cf-codeblock cf-codelast"]);
+  assert.deepEqual(drawn("```\ncode"), ["hide ```"]);
+  // a line of backticks and words is a code span, and not a fence
+  assert.deepEqual(lineClasses("```code``` x"), [""]);
+  // inside a quote the angles are still the quote's
+  assert.deepEqual(lineClasses("> ```\n> code\n> ```"),
+    ["cf-codeblock cf-codefirst cf-quote", "cf-codeblock cf-quote", "cf-codeblock cf-codelast cf-quote"]);
+});
+
+test("Tab indents in a block of code and Shift+Tab outdents, and elsewhere Tab is as it was", () => {
+  const tab = (text: string, at: number | { anchor: number; head: number }, shift = false) => pressed(text, at, "Tab", shift);
+  // nothing picked: spaces to the next stop of four
+  assert.deepEqual(tab("```\n\n```", 4), { took: true, text: "```\n    \n```", anchor: 8, head: 8 });
+  assert.equal(tab("```\nab\n```", 6).text, "```\nab  \n```");
+  assert.equal(tab("```\nabcd\n```", 8).text, "```\nabcd    \n```");
+  // words picked: every line of the pick, the pick kept
+  assert.deepEqual(tab("```\none\ntwo\n```", { anchor: 4, head: 11 }),
+    { took: true, text: "```\n    one\n    two\n```", anchor: 8, head: 19 });
+  // Shift+Tab takes one step off, down to the block's own indent and no further
+  assert.equal(tab("```\n        deep\n```", 13, true).text, "```\n    deep\n```");
+  assert.equal(tab("```\n  two\n```", 9, true).text, "```\ntwo\n```");
+  assert.deepEqual(tab("```\ncode\n```", 8, true), { took: true, text: "```\ncode\n```", anchor: 8, head: 8 });
+  assert.equal(tab("```\n\tcode\n```", 9, true).text, "```\ncode\n```");
+  // inside a list item or a quote what holds the block there stays
+  assert.equal(tab("- a\n  ```\n  code\n  ```", 15, true).text, "- a\n  ```\n  code\n  ```");
+  assert.equal(tab("- a\n  ```\n      code\n  ```", 16, true).text, "- a\n  ```\n  code\n  ```");
+  assert.equal(tab("> ```\n> code\n> ```", 12).text, "> ```\n> code    \n> ```");
+  // the fences are not code, and the key is the page's there as anywhere else
+  assert.equal(tab("```\nx\n```", 3).took, false);
+  assert.equal(tab("```\nx\n```", 9).took, false);
+  assert.equal(tab("words", 5).took, false);
+  assert.equal(tab("words", 5, true).took, false);
+  // and a pick that takes in a fence is not inside the block
+  assert.equal(tab("```\nx\n```", { anchor: 0, head: 6 }).took, false);
 });
 

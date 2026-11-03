@@ -572,7 +572,8 @@ test("an angle that is not a quote keeps every character it was typed with", asy
     assert.equal(read.lines.filter(line => line.quote).length, 0,
       "something that is not a quote was drawn as one: " +
       JSON.stringify(read.lines.filter(line => line.quote).map(line => line.text)));
-    assert.deepEqual(read.lines.map(line => line.text), LITERAL.split("\n"),
+    // a fence's own line is drawn away while the caret is off it
+    assert.deepEqual(read.lines.map(line => line.text), LITERAL.split("\n").map(line => (line === "```" ? "" : line)),
       "a character was taken out of a line nobody asked to format");
     assert.deepEqual(problems, []);
   } finally {

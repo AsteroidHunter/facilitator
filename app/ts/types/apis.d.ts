@@ -419,6 +419,12 @@ interface ComposeRow<T extends HTMLElement = ComposeHost> extends ComposeField<T
   newline: (event: KeyboardEvent) => boolean;
   enterTrace: ((step: string, event: KeyboardEvent, branch: string) => void) | null;
 }
+// how a line of a fenced block of code stands in it (the layer's walk): whether it is the
+// block's first line, which holds the opening fence, and whether it is its last
+interface ComposeCodeLine {
+  first: boolean;
+  last: boolean;
+}
 // the run a line's quote angles take (the layer's walk): where it starts and ends, its
 // space included, whether that space has been typed, and where its last angle stands
 interface ComposeQuoteRun {
