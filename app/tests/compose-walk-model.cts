@@ -407,7 +407,14 @@ function drawing(C: ComposeWalkEditor | null, doc: string, ranges: ComposeWalkRa
     const item = line.kind === "item" || line.kind === "cont";
     if (line.heading) {
       heading = line.heading.level;
-      if (!onLine) hide(line.heading.from, line.heading.to);                   // obsidian
+      if (!onLine) {
+        hide(line.heading.from, line.heading.to);                                // obsidian
+        // box: a closing run of hashes, which the card leaves out, with the
+        // spaces around it
+        const words = doc.slice(line.heading.to, line.to);
+        const closing = /^#+[ \t]*$/.exec(words) || /[ \t]+#+[ \t]*$/.exec(words);
+        if (closing) hide(line.heading.to + closing.index, line.to);
+      }
     }
     if (line.inline != null && !line.code) {
       const start = line.inline;

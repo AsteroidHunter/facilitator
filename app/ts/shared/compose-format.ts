@@ -329,7 +329,17 @@
             const gap = /^[ \t]+/.exec(line.text.slice(mark.to - line.from));
             if (!gap) return;
             heading.set(line.number, +node.name.slice(-1));
-            if (!hot(line.from, line.to)) out.push(hide.range(mark.from, mark.to + gap[0].length));
+            if (hot(line.from, line.to)) return;
+            const words = mark.to + gap[0].length;
+            out.push(hide.range(mark.from, words));
+            // a closing run of hashes, which the card leaves out, goes with the
+            // spaces in front of it and after it
+            const closing = node.node.lastChild;
+            if (closing && closing !== mark && closing.name === "HeaderMark" && closing.from >= words) {
+              let from = closing.from;
+              while (from > words && /[ \t]/.test(doc.sliceString(from - 1, from))) from--;
+              out.push(hide.range(from, line.to));
+            }
             return;
           }
           if (node.name === "Blockquote") {

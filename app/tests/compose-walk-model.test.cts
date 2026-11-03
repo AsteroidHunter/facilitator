@@ -40,6 +40,9 @@ test("a heading's hashes show while the caret is on its line", () => {
   assert.deepEqual(lines("# Title\nbody", 12).map(l => [l.shown, l.heading]), [["Title", 1], ["body", 0]]);
   assert.deepEqual(lines("# Title\nbody", 3)[0].shown, "# Title");
   assert.equal(lines("#Title", 0)[0].heading, 0, "a heading begins once its space is typed");
+  assert.deepEqual(lines("# Title #\nbody", 14)[0].shown, "Title", "closing hashes are left out as the card leaves them");
+  assert.deepEqual(lines("# Title #\nbody", 3)[0].shown, "# Title #");
+  assert.deepEqual(lines("# C#\nbody", 9)[0].shown, "C#", "hashes with no space before them are words");
 });
 
 test("the quote's angles are never shown once their space is typed", () => {

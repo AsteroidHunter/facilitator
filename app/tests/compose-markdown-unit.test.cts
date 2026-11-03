@@ -148,3 +148,13 @@ test("a numbered item brought out counts on from the item it came out of", () =>
   assert.equal(out("- a\n  1. b", 10), "- a\n1. b");
   assert.equal(out("- a\n  - b", 9), "- a\n- b");
 });
+
+// --- a heading's closing hashes ---------------------------------------------------
+
+test("a heading's closing hashes are left out of the row at rest, as the card leaves them", () => {
+  assert.deepEqual(drawn("# Title #"), ["hide # ", "hide  #"]);
+  assert.deepEqual(drawn("## Sub ##  "), ["hide ## ", "hide  ##  "]);
+  assert.deepEqual(drawn("# C#"), ["hide # "], "hashes with no space before them are words");
+  assert.equal(card.render("# Title #"), "<h1>Title</h1>");
+  assert.equal(card.render("# C#"), "<h1>C#</h1>");
+});
