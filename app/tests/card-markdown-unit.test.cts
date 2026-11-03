@@ -62,7 +62,7 @@ test("dash, plus, star and ordered lists support nesting and continuation", () =
     "- second\n\n* star\n* other\n\n3. three\n4. four",
   );
   assert.equal(html,
-    "<ul><li><p>first<br>continued line</p><ul><li>nested one<br>continued nested</li>" +
+    "<ul><li>first<br>continued line<ul><li>nested one<br>continued nested</li>" +
     "<li>nested two</li></ul></li><li>second</li><li>star</li><li>other</li></ul>" +
     '<ol start="3"><li>three</li><li>four</li></ol>');
 });
@@ -175,4 +175,18 @@ test("an address in angle brackets is a link drawn without its brackets", () => 
   assert.equal(markdown.render("<mailto:a@b.c> <javascript:x>"),
     "<p>&lt;mailto:a@b.c&gt; &lt;javascript:x&gt;</p>");
   assert.equal(markdown.render("<b>bold</b>"), "<p>&lt;b&gt;bold&lt;/b&gt;</p>");
+});
+
+test("an item's words sit straight over the list nested under them", () => {
+  assert.equal(markdown.render("- one\n  - two"), "<ul><li>one<ul><li>two</li></ul></li></ul>");
+  assert.equal(markdown.render("- a\n  - b\n    - c\n      - d"),
+    "<ul><li>a<ul><li>b<ul><li>c<ul><li>d</li></ul></li></ul></li></ul></li></ul>");
+  assert.equal(markdown.render("1. one\n   - two"), "<ol><li>one<ul><li>two</li></ul></li></ol>");
+  assert.equal(markdown.render("- one\n  1. two\n- three"),
+    "<ul><li>one<ol><li>two</li></ol></li><li>three</li></ul>");
+  // a blank line in the item keeps its paragraphs, as CommonMark's loose item
+  assert.equal(markdown.render("- one\n\n  - two"), "<ul><li><p>one</p><ul><li>two</li></ul></li></ul>");
+  assert.equal(markdown.render("- one\n\n  second para"), "<ul><li><p>one</p><p>second para</p></li></ul>");
+  // and words after something other than a list keep theirs
+  assert.match(markdown.render("- one\n  ```\n  x\n  ```"), /^<ul><li><p>one<\/p><div class="codeblockwrap"/);
 });

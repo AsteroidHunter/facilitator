@@ -528,9 +528,17 @@
     }).join("");
   }
 
-  function compactListItem(html: string) {
+  // An item of one paragraph is drawn without the paragraph. So are an item's
+  // words with a list right under them when no blank line stands in the item
+  // (a tight item, as CommonMark draws one): a paragraph's margin would open a
+  // gap between the words and the list nested under them.
+  function compactListItem(html: string, tight: boolean) {
     if (html.startsWith("<p>") && html.endsWith("</p>") && html.indexOf("</p>") === html.length - 4) {
       return html.slice(3, -4);
+    }
+    const end = html.indexOf("</p>");
+    if (tight && html.startsWith("<p>") && /^<[ou]l[ >]/.test(html.slice(end + 4))) {
+      return html.slice(3, end) + html.slice(end + 4);
     }
     return html;
   }
@@ -567,7 +575,8 @@
         at++;
       }
       while (item.length && !item[item.length - 1].trim()) item.pop();
-      items.push("<li>" + compactListItem(renderBlocks(item, depth + 1)) + "</li>");
+      const tight = item.every(line => line.trim());
+      items.push("<li>" + compactListItem(renderBlocks(item, depth + 1), tight) + "</li>");
     }
     if (first.ordered) {
       const digits = String(Math.max(first.start, first.start + items.length - 1)).length;

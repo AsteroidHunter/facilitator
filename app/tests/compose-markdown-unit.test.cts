@@ -134,8 +134,7 @@ test("a numbered item tabbed in starts at 1 and the list it left counts on", () 
   // a list written all in ones keeps its ones
   assert.equal(tab("1. a\n1. b\n1. c", 9), "1. a\n   1. b\n1. c");
   // the card numbers it as the row now shows it: 1, an inner 1, then 2
-  assert.match(card.render(tab("1. a\n2. b\n3. c", 9)),
-    /^<ol><li>(<p>)?a(<\/p>)?<ol><li>b<\/li><\/ol><\/li><li>c<\/li><\/ol>$/);
+  assert.equal(card.render(tab("1. a\n2. b\n3. c", 9)), "<ol><li>a<ol><li>b</li></ol></li><li>c</li></ol>");
 });
 
 test("a numbered item brought out counts on from the item it came out of", () => {
