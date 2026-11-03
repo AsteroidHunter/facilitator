@@ -356,6 +356,7 @@ interface ComposeOptions {
 type CmState = import("@codemirror/state").EditorState;
 type CmView = import("@codemirror/view").EditorView;
 type CmLine = import("@codemirror/state").Line;
+type CmText = import("@codemirror/state").Text;
 // the editor's view with its own measuring pass, which the package's typings keep
 // internal (EditorView.measure, there at runtime in the vendored bundle):
 // compose-format.js finishes the editor's measuring with it before it writes a row's

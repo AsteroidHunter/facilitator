@@ -36,17 +36,22 @@ const SHAPES = [
   { id: "quote-bare", raw: ">", drawn: [">"], quotes: 0, angles: 1 },
   { id: "quote-space", raw: "> ", drawn: [""], quotes: 1 },
   { id: "quote-text", raw: "> alpha", drawn: ["alpha"], quotes: 1 },
-  { id: "quote-no-space", raw: ">alpha", drawn: [">alpha"], quotes: 0, angles: 1 },
+  // an angle with words straight after it is a quote, as the card reads it
+  { id: "quote-no-space", raw: ">alpha", drawn: ["alpha"], quotes: 1 },
   { id: "quote-leading-spaces", raw: "  > alpha", drawn: ["alpha"], quotes: 1 },
   { id: "quote-nested-tight", raw: ">> alpha", drawn: ["alpha"], quotes: 1 },
   { id: "quote-nested-spaced", raw: "> > alpha", drawn: ["alpha"], quotes: 1 },
+  { id: "quote-nested-half", raw: "> >alpha", drawn: ["alpha"], quotes: 1 },
   // an unfinished nested angle stays visible inside the completed outer quote
-  { id: "quote-nested-half", raw: "> >alpha", drawn: [">alpha"], quotes: 1, angles: 1 },
   { id: "quote-nested-typing", raw: "> >", drawn: [">"], quotes: 1, angles: 1 },
+  { id: "quote-angles-typing", raw: ">>", drawn: [">>"], quotes: 0, angles: 2 },
   { id: "quote-multiline", raw: "> alpha\n> beta", drawn: ["alpha", "beta"], quotes: 2 },
-  // and a line of the quote whose angle has no space is that angle again
-  { id: "quote-blank-line", raw: "> alpha\n>\n> beta",
-    drawn: ["alpha", ">", "beta"], quotes: 2, angles: 1 },
+  // a lone angle between two quoted lines is the gap between two paragraphs of
+  // the quote and carries the bar; anywhere else it is still the angle typed
+  { id: "quote-blank-line", raw: "> alpha\n>\n> beta", drawn: ["alpha", "", "beta"], quotes: 3 },
+  { id: "quote-blank-runs", raw: "> alpha\n>\n>\n> beta", drawn: ["alpha", "", "", "beta"], quotes: 4 },
+  { id: "quote-angle-last", raw: "> alpha\n>", drawn: ["alpha", ">"], quotes: 1, angles: 1 },
+  { id: "quote-angle-first", raw: ">\n> alpha", drawn: [">", "alpha"], quotes: 1, angles: 1 },
   { id: "quote-inline", raw: "> *alpha* and **beta** tail",
     drawn: ["alpha and beta tail"], quotes: 1, em: 1, strong: 1 },
   { id: "quote-bullet", raw: "> - alpha", drawn: ["- alpha"], quotes: 1, bullets: 1 },
@@ -273,6 +278,43 @@ test("a quote begins at the space and not at the angle", async t => {
   }
 });
 
+// The card quotes a line whose angle has words straight after it (">hi"), so the
+// row draws the bar from the first character after the angle, with the space or
+// without it. The angle alone is still the character it was typed as.
+test("an angle with words straight after it is a quote from its first word", async t => {
+  const { page, problems } = await openCard(SURFACES[0], "The quote with no space");
+  try {
+    await lay(page, "");
+    await caretTo(page, 0);
+    await page.keyboard.press("ArrowRight");
+    await fixture.until(page, () => document.hasFocus(),
+      "the typing target to have keyboard focus", 10000);
+    await settle(180);
+    for (const step of [
+      { typed: ">", payload: ">", quoted: false, drawn: ">" },
+      { typed: "h", payload: ">h", quoted: true, drawn: "h" },
+      { typed: "i", payload: ">hi", quoted: true, drawn: "hi" },
+    ]) {
+      await page.keyboard.type(step.typed);
+      await settle(200);
+      const read = await caretRead(page);
+      const say = `after typing ${JSON.stringify(step.typed)}`;
+      t.diagnostic(JSON.stringify({ typed: step.typed, payload: read.payload, lines: read.lines.map(line => ({ text: line.text, quote: line.quote })) }));
+      assert.equal(read.payload, step.payload, `${say}: the row changed the source`);
+      assert.equal(read.from, step.payload.length, `${say}: the caret is not after what was typed`);
+      assert.equal(read.lines[0].text, step.drawn, `${say}: the line is drawn as ${JSON.stringify(read.lines[0].text)}`);
+      assert.equal(read.lines[0].quote, step.quoted, `${say}: the line ${read.lines[0].quote ? "is" : "is not"} drawn as a quote`);
+      assert.equal(read.lines[0].bar >= 2, step.quoted, `${say}: the bar is ${read.lines[0].bar}px wide`);
+      assert.equal(read.caretLine, 0, `${say}: the caret left the line being edited`);
+      assert.ok(read.caret && read.caret.left >= read.lines[0].column - EDGE,
+        `${say}: the caret is standing on the bar`);
+    }
+    assert.deepEqual(problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
 // On the way back down: the angle and its space are one marker out of sight,
 // which the caret steps over whole, so a pick holding only part of it takes
 // all of it, and the words are left as they were. Typing the marker again
@@ -493,8 +535,9 @@ test("the caret and a picked out passage still count the angles the drawing left
     assert.deepEqual(walk, [2, 0, 0], "the caret did not step over the hidden angles whole");
 
     // Backspace at the head of the words takes the prefix's space and leaves
-    // its angle, as Obsidian takes one character: the bar goes with the space
-    // it was drawn from, and the words are left exactly as they were.
+    // its angle, one character as in a plain field, and the words are left
+    // exactly as they were. An angle with words straight after it is a quote
+    // as well, so the bar stays until the second Backspace takes the angle.
     await caretTo(page, 2);
     await settle(150);
     await page.keyboard.press("Backspace");
@@ -503,9 +546,15 @@ test("the caret and a picked out passage still count the angles the drawing left
     assert.equal(plain.payload, ">text here",
       "a backspace at the head of the words did not take the prefix's space alone");
     assert.equal(plain.from, 1, "the caret is not where the space was");
-    assert.equal(plain.lines.filter(line => line.quote).length, 0,
-      "the bar outlived the space it was drawn from");
-    assert.equal(plain.lines[0].text, ">text here", "the words were not left alone");
+    assert.equal(plain.lines.filter(line => line.quote).length, 1,
+      "the angle with words straight after it stopped being a quote");
+    assert.equal(plain.lines[0].text, "text here", "the words were not left alone");
+    await page.keyboard.press("Backspace");
+    await settle(200);
+    const gone = await rowRead(page);
+    assert.equal(gone.payload, "text here", "the second backspace did not take the angle");
+    assert.equal(gone.lines.filter(line => line.quote).length, 0,
+      "the bar outlived the angle it was drawn from");
     assert.deepEqual(problems, []);
   } finally {
     await page.close();

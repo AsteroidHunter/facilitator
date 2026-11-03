@@ -62,6 +62,20 @@ function press(text: string, at: number | { anchor: number; head: number }, name
   return { took: false, text: current.doc.toString() };
 }
 
+// the classes of the line decorations the row draws, a line each
+function lineClasses(text: string) {
+  const out: string[] = text.split("\n").map(() => "");
+  const doc = state(text).doc;
+  for (const set of state(text).facet(C.EditorView.decorations)) {
+    if (typeof set === "function") continue;
+    set.between(0, text.length, (from: number, to: number, value: any) => {
+      if (from === to && value.spec && value.spec.class !== undefined && doc.lineAt(from).from === from)
+        out[doc.lineAt(from).number - 1] += (out[doc.lineAt(from).number - 1] ? " " : "") + value.spec.class;
+    });
+  }
+  return out.map(classes => classes.split(" ").sort().join(" ").trim());
+}
+
 // --- links in angle brackets ------------------------------------------------
 
 test("an address in angle brackets is a link without its brackets, in the row and the card", () => {
@@ -206,5 +220,36 @@ test("a new line in the middle of an item keeps no space either side of the brea
   // the marker keeps its own space, and a line with no marker breaks as typed
   assert.deepEqual(nl("- one", 2), ["- \n- one", 5]);
   assert.deepEqual(nl("one two", 3), ["one\n two", 4]);
+});
+
+// --- a > with no space is a quote ------------------------------------------------------
+
+test("an angle with words straight after it is a quote, as the card reads it", () => {
+  assert.deepEqual(drawn(">hi"), ["hide >"]);
+  assert.equal(card.render(">hi"), "<blockquote><p>hi</p></blockquote>");
+  assert.deepEqual(lineClasses(">hi"), ["cf-quote"]);
+  assert.deepEqual(drawn(">>x"), ["hide >>"]);
+  assert.deepEqual(drawn("> >x"), ["hide > >"]);
+  // an angle still being typed is the character it was typed as
+  assert.deepEqual(drawn(">"), []);
+  assert.deepEqual(drawn(">>"), []);
+  assert.deepEqual(drawn("> >"), ["hide > "]);
+  assert.deepEqual(lineClasses(">"), [""]);
+  // the line between two paragraphs of a quote is part of it
+  assert.deepEqual(drawn("> a\n>\n> b"), ["hide > ", "hide >", "hide > "]);
+  assert.deepEqual(lineClasses("> a\n>\n> b"), ["cf-quote", "cf-quote", "cf-quote"]);
+  assert.equal(card.render("> a\n>\n> b"), "<blockquote><p>a</p><p>b</p></blockquote>");
+  // and so is a run of them, but not a lone one at the end of the quote
+  assert.deepEqual(lineClasses("> a\n>\n>\n> b"), ["cf-quote", "cf-quote", "cf-quote", "cf-quote"]);
+  assert.deepEqual(lineClasses("> a\n>"), ["cf-quote", ""]);
+  assert.deepEqual(lineClasses(">\n> b"), ["", "cf-quote"]);
+  // a new line carries the angle as it was typed, and an empty one ends the quote
+  const nl = (text: string, at: number) => {
+    const before = state(text, at), spec = api.newlineChange(C, before);
+    return before.update({ changes: spec.changes, selection: spec.selection }).state.doc.toString();
+  };
+  assert.equal(nl(">hi", 3), ">hi\n>");
+  assert.equal(nl("> a\n>\n> b", 5), "> a\n\n> b");
+  assert.equal(nl(">", 1), ">\n");
 });
 

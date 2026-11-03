@@ -359,13 +359,18 @@
             const line = doc.lineAt(node.from);
             let from = node.from, to = node.to;
             // The one space the marker owns, and the whole of what makes it a
-            // marker to look at. An angle with an ordinary space after it is
-            // finished being typed and is markup; an angle with anything else
-            // after it, or with nothing at all, is a character the reader has
-            // put there and is still being written. An unfinished nested
-            // angle stays visible inside any already completed outer quote.
-            const live = line.text[to - line.from] === " ";
-            if (live) to++;
+            // marker to look at. An angle with an ordinary space after it, or
+            // with words straight after it (">hi", which the card quotes as
+            // well), is finished being typed and is markup; an angle with
+            // another angle after it, or with nothing at all, is a character
+            // the reader has put there and is still being written, unless it
+            // stands alone between two quoted lines (bridgesQuote). An
+            // unfinished nested angle stays visible inside any already
+            // completed outer quote.
+            const after = line.text[to - line.from];
+            const live = after === " " || (after !== undefined && after !== ">") ||
+              (after === undefined && bridgesQuote(doc, line.number));
+            if (after === " ") to++;
             // and the indent it stands on, when that indent is the line's own
             // and not room another marker has already been given
             while (from > line.from && /[ \t]/.test(line.text[from - 1 - line.from])) from--;
@@ -674,16 +679,41 @@
   // written all in ones is left the way it was written.
 
   // A quote's angles at the head of a line, the last of them finished by its
-  // space, which is where a quote begins in this row
-  const QUOTED = /^ {0,3}(?:>[ \t]?)*>[ \t]/;
+  // space or by words straight after it (">hi" is a quote in the card), which
+  // is where a quote begins in this row. An angle that has another angle right
+  // after it, or nothing at all, is not finished yet.
+  const QUOTED = /^ {0,3}(?:>[ \t]?)*>(?:[ \t]|(?=[^>]))/;
+  const BARE_ANGLES = /^ {0,3}(?:>[ \t]?)*>$/;
   const ANGLE = / {0,3}>( ?)/y;
+  // Whether a line of angles with nothing after them is the blank line between
+  // two paragraphs of a quote ("> a", ">", "> b"): it has to have a quoted line
+  // above it and one below it, with only other such lines in between. Anywhere
+  // else it is a character still being typed.
+  function bridgesQuote(doc: CmText, number: number) {
+    if (!BARE_ANGLES.test(doc.line(number).text)) return false;
+    const quoted = (step: number) => {
+      for (let n = number + step; n >= 1 && n <= doc.lines; n += step) {
+        const text = doc.line(n).text;
+        if (!BARE_ANGLES.test(text)) return QUOTED.test(text);
+      }
+      return false;
+    };
+    return quoted(-1) && quoted(1);
+  }
+  // How much of a line its finished quote angles take, their space included,
+  // or 0 when it carries none
+  function quoteHead(doc: CmText, number: number) {
+    const text = doc.line(number).text, done = QUOTED.exec(text);
+    if (done) return done[0].length;
+    return bridgesQuote(doc, number) ? text.length : 0;
+  }
 
   // The containers in front of a position, each with where its marker starts
   // and ends, its space included, on its own first line. Null inside code,
   // where a dash, a number or an angle is the code's own character.
   function containers(C: Cm6, state: CmState, pos: number) {
     const doc = state.doc, line = doc.lineAt(pos), quotes: ComposeContainer[] = [], items: ComposeContainer[] = [];
-    const live = QUOTED.exec(line.text), liveTo = live ? live[0].length : 0;
+    const liveTo = quoteHead(doc, line.number);
     for (let at = 0;;) {
       ANGLE.lastIndex = at;
       const m = ANGLE.exec(line.text);
@@ -1235,9 +1265,10 @@
   // was and its paragraphs stay inside it. Null when the caret is in no quote.
   function quotedPaste(state: CmState, text: string) {
     const range = state.selection.main, line = state.doc.lineAt(range.from);
-    const angles = QUOTED.exec(line.text);
-    if (!angles || range.from - line.from < angles[0].length || !text.includes("\n")) return null;
-    return text.split("\n").map((part, at) => (at ? angles[0] + part : part)).join("\n");
+    const head = quoteHead(state.doc, line.number);
+    if (!head || range.from - line.from < head || !text.includes("\n")) return null;
+    const angles = line.text.slice(0, head);
+    return text.split("\n").map((part, at) => (at ? angles + part : part)).join("\n");
   }
   function pasteMarkdown(event: ClipboardEvent, view: CmView) {
     const data = event.clipboardData;
