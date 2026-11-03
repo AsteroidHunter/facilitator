@@ -155,3 +155,13 @@ test("malformed brackets, link parentheses, and deep quotes stay bounded and vis
     "depth guard discarded the unparsed quote text");
   assert.ok(performance.now() - started < 3000, "malformed input took too long");
 });
+
+test("a line opening with a closed run of backticks is a code span, not a fence", () => {
+  assert.equal(markdown.render("```code``` x"), '<p><code class="inlinecode">code</code> x</p>');
+  assert.equal(markdown.render("```code```\nnext line"),
+    '<p><code class="inlinecode">code</code><br>next line</p>');
+  // a label without a backtick still opens a block, and a tilde fence's label
+  // may hold one
+  assert.match(markdown.render("```js\nlet a = 1;\n```"), /^<div class="codeblockwrap" data-language="js"/);
+  assert.match(markdown.render("~~~ a`b\ncode\n~~~"), /^<div class="codeblockwrap" data-language="a`b"/);
+});

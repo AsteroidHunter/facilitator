@@ -336,8 +336,11 @@
     return html;
   }
 
+  // A backtick fence's label cannot hold a backtick (CommonMark), so a line
+  // like "```code``` x" is a code span in a paragraph and not a fence
   function fenceStart(line) {
-    return /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    return fence && fence[1][0] === "`" && fence[2].includes("`") ? null : fence;
   }
 
   function headingStart(line) {
