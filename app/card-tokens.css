@@ -57,6 +57,15 @@
    it stands unchanged every such length is the pixel count it names */
 :root{--u:1px}
 
+/* ---- the text size ------------------------------------------------------- */
+/* --ts is the scale of the words alone: 1 is today's size, and the Text size
+   setting (textSizeApply in card-logic.js) writes the stop the reader chose on
+   the root, one number for the page. the sizes of the words (a card's title and
+   its prose, the messages, the typing box and the words of the card list) are
+   written as their pixels times it, so the lines that go with them follow, and
+   nothing else on the page reads it: no button, bar, icon or measure of space */
+:root{--ts:1}
+
 /* ---- the card's own constants ------------------------------------------- */
 /* --app-inset is the thin margin the app frame keeps from the window's edge.
    --cardbar-h is the card's top bar, and not --bar-h: the status bar at the
@@ -361,6 +370,9 @@
 .cardmd .codeblock{margin:0; padding:calc(10 * var(--u)) calc(12 * var(--u)); border-radius:calc(8 * var(--u));
   background:#EFF1F4; border:0; font:calc(12.5 * var(--u))/1.5 var(--mono); color:var(--ink);
   white-space:pre; overflow-x:auto; user-select:text; -webkit-user-select:text}
+/* the code in the card's own answer and messages is its words and takes the text
+   size; the small card's and the magic box's keep theirs, as their prose does */
+.reply .codeblock, .answmsg .codeblock{font-size:calc(12.5 * var(--u) * var(--ts))}
 /* the wrapper, not the scrolling pre, anchors the copy button: an absolute
    child of a scroller rides the scrolled content, so the button lives one
    level up and stays pinned to the visible corner while the code scrolls.
@@ -1098,6 +1110,35 @@
 @media (prefers-reduced-motion: reduce){
   .sp-pane .setrow input[type="checkbox"], .sp-pane .setrow input[type="checkbox"]::before{transition:none}
 }
+/* a choice among a few steps is a slider: the line grey for its track, a notch at
+   each stop and a round white knob in the switch's own shadow. it is still the
+   row's own range input, drawn over, so the arrow keys, a drag and a press on the
+   track all work. the notches are drawn on the input itself, one to a stop, each
+   placed from the 20px knob so that the knob stands on a notch at every stop: the
+   knob's centre runs from 10px in to 10px short of the far end, a layer placed at
+   n/6 puts its centre n/6 of the way along the width less 2px, and the px term
+   makes up the rest. the track is the pseudo element over them */
+.sp-pane .setrow input[type="range"]{flex:0 1 176px; min-width:0; box-sizing:border-box;
+  height:32px; margin:0; padding:0; border:none; -webkit-appearance:none; appearance:none;
+  --rtrack:var(--line); cursor:pointer;
+  background:
+    linear-gradient(var(--rtrack), var(--rtrack)) calc(0% + 9px) 50% / 2px 12px no-repeat,
+    linear-gradient(var(--rtrack), var(--rtrack)) calc(16.6667% + 6px) 50% / 2px 12px no-repeat,
+    linear-gradient(var(--rtrack), var(--rtrack)) calc(33.3333% + 3px) 50% / 2px 12px no-repeat,
+    linear-gradient(var(--rtrack), var(--rtrack)) calc(50% + 0px) 50% / 2px 12px no-repeat,
+    linear-gradient(var(--rtrack), var(--rtrack)) calc(66.6667% - 3px) 50% / 2px 12px no-repeat,
+    linear-gradient(var(--rtrack), var(--rtrack)) calc(83.3333% - 6px) 50% / 2px 12px no-repeat,
+    linear-gradient(var(--rtrack), var(--rtrack)) calc(100% - 9px) 50% / 2px 12px no-repeat;
+}
+.sp-pane .setslide .setlabel{flex:none}
+.sp-pane .setrow input[type="range"]:focus-visible{outline:2px solid var(--line); outline-offset:1px; border-radius:6px}
+.sp-pane .setrow input[type="range"]::-webkit-slider-runnable-track{height:4px; border-radius:2px; background:var(--rtrack)}
+.sp-pane .setrow input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none; appearance:none;
+  box-sizing:border-box; width:20px; height:20px; margin-top:-8px; border:none; border-radius:50%;
+  background:var(--card); box-shadow:0 1px 2px rgba(0,0,0,.28)}
+.sp-pane .setrow input[type="range"]::-moz-range-track{height:4px; border-radius:2px; background:var(--rtrack)}
+.sp-pane .setrow input[type="range"]::-moz-range-thumb{box-sizing:border-box; width:20px; height:20px;
+  border:none; border-radius:50%; background:var(--card); box-shadow:0 1px 2px rgba(0,0,0,.28)}
 /* a choice in words is a field: the card's white, the line's edge and the
    board's own corner and type, with the ink's edge while it is typed in */
 .sp-pane .setrow .setfield{flex:0 1 280px; min-width:0; box-sizing:border-box; margin:0;
@@ -1228,6 +1269,7 @@
 .sp-mac .setrow .setfield{border-color:rgba(0,0,0,.12)}
 .sp-mac .setrow input[type="checkbox"]{background:#D6D6D6}
 .sp-mac .setrow input[type="checkbox"]:checked{background:var(--ink)}
+.sp-mac .setrow input[type="range"]{--rtrack:#D6D6D6}
 /* the profile's top: a square picture, as tall as the name and the email
    together, which each take half its height beside it */
 .sp-mac .setprofile{--half:52px; display:flex; align-items:stretch; gap:18px; padding:14px 0}

@@ -31,7 +31,7 @@ for (const name of ["index.html", "m.html", "page.html"]){
 // the card's own title and the art beside it, on the two pages that load the
 // shared card logic: [page, the title's font size, the open card's selector
 // prefix and its title size where the page has a separate open-card rule]
-for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel", "30px"]], ["m.html", "24px", null]] as [string, string, [string, string] | null][]){
+for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel", "calc\\(30px \\* var\\(--ts\\)\\)"]], ["m.html", "24px", null]] as [string, string, [string, string] | null][]){
   test(`${name} names the card Omni Card, sizes its art to the title and sweeps it`, () => {
     const html = source(name);
     assert.match(html, /const titleEl = h\("span", "title", omniCardTitle\(b\.title\)\)/,
@@ -42,8 +42,9 @@ for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel
     // the art is one em of the title's own font size, at its natural width
     // (the phone draws its size in the page's own pixel, and keeps its line at whole pixels)
     const plain = size.replace(".", "\\.");
-    const sized = name === "m.html" ? `calc\\(${plain.replace("px", "")} \\* var\\(--u\\)\\)` : plain;
-    const line = name === "m.html" ? `calc\\(1\\.25 \\* ${plain}\\)` : "1\\.25";
+    // (and the text size scales both, the art and the title, by the same --ts)
+    const sized = name === "m.html" ? `calc\\(${plain.replace("px", "")} \\* var\\(--u\\) \\* var\\(--ts\\)\\)` : plain;
+    const line = name === "m.html" ? `calc\\(1\\.25 \\* ${plain} \\* var\\(--ts\\)\\)` : "1\\.25";
     assert.match(html, new RegExp(`\\.title\\{[^}]*font:625 ${sized}/${line}`));
     const art = /\.omni-card-art\{([^}]*)\}/.exec(html)![1];
     assert.match(art, new RegExp(`font-size:${sized}`));

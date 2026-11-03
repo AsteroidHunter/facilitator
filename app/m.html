@@ -812,7 +812,7 @@
   .head{flex:none; padding:var(--titleair) 0 0}
   .title{
     display:block; min-width:0; white-space:normal; overflow-wrap:anywhere;
-    font:625 calc(24 * var(--u))/calc(1.25 * 24px) var(--inter); color:var(--ink);
+    font:625 calc(24 * var(--u) * var(--ts))/calc(1.25 * 24px * var(--ts)) var(--inter); color:var(--ink);
     padding:0 calc(var(--pad-x)*2/3); min-height:1.25em; outline:none;
   }
   .title[contenteditable]:empty::before{content:"Card Name"; color:var(--bubble-fill, #F3F3F3)}
@@ -856,7 +856,7 @@
      stands at its own height and lets the scroller take the overflow */
   .reply{
     flex:none; color:var(--ink);
-    font-size:calc(17 * var(--u)); line-height:calc(1.55 * var(--ln));
+    font-size:calc(17 * var(--u) * var(--ts)); line-height:calc(1.55 * var(--ln));
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) 0 calc(var(--pad-x)*2/3);
   }
   .reply[contenteditable]{outline:none}   /* the response with its caret in it (replyCaret) */
@@ -999,7 +999,7 @@
      16px of air it had and the height of this page's old shut bar, so the 7px
      arrow has 12.5px clear over it and under it */
   .box{
-    --answ-font:400 calc(15 * var(--u))/21px var(--inter); --answ-line:calc(21 * var(--u));
+    --answ-font:400 calc(15 * var(--u) * var(--ts))/calc(21px * var(--ts)) var(--inter); --answ-line:calc(21 * var(--u) * var(--ts));
     --answ-pad-y:calc(16 * var(--u)); --answ-pad-x:calc(18 * var(--u)); --answ-round:calc(18 * var(--u));
     --answ-strip:calc(32 * var(--u));
   }
@@ -1073,7 +1073,7 @@
      the keyboard. the box shrinks at the keyboard's edge, and the script
      brings the caret's line back inside it on that same frame */
   textarea{
-    flex:1; min-width:0; resize:none; font:calc(17 * var(--u))/1.5 var(--sans); color:var(--ink);
+    flex:1; min-width:0; resize:none; font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink);
     background:transparent; border:none; outline:none;
     padding:var(--sp-s) calc(4 * var(--u)); margin:0 calc(-4 * var(--u));
     min-height:var(--row-min); max-height:calc(28vh * var(--rest)); max-height:calc(var(--vvh, 100vh) * .28 * var(--rest)); overflow-y:auto;
@@ -1084,7 +1084,7 @@
      the row had is written on that one element and its box, its scroll and its
      computed face read exactly as the field's did. the outer element is only
      the seat the row keeps in the bar */
-  .cffield{flex:1; min-width:0; font:calc(17 * var(--u))/1.5 var(--sans); color:var(--ink)}
+  .cffield{flex:1; min-width:0; font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink)}
   .compose .cffield .cm-scroller{
     background:transparent; border:none; padding:var(--sp-s) calc(4 * var(--u)); margin:0 calc(-4 * var(--u));
     min-height:var(--row-min); max-height:calc(28vh * var(--rest));
@@ -1544,13 +1544,13 @@
     #tickets .trow{transition:border-color .3s, background-color .3s}
   }
   .trow.seen .ttl{color:#847A6B}
-  .ttl{flex:1; min-width:0; font:500 calc(15 * var(--u))/calc(1.3 * var(--ln)) var(--sans); color:var(--ink);
+  .ttl{flex:1; min-width:0; font:500 calc(15 * var(--u) * var(--ts))/calc(1.3 * var(--ln)) var(--sans); color:var(--ink);
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
   .tmeta{flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:calc(2 * var(--u))}
-  .tmeta .tage{font:600 calc(12.5 * var(--u)) var(--mono); color:var(--sub); font-variant-numeric:tabular-nums; min-height:calc(16 * var(--u))}
-  .tmeta .teng{font:400 calc(10.5 * var(--u)) var(--mono); color:#B4AA99}
+  .tmeta .tage{font:600 calc(12.5 * var(--u) * var(--ts)) var(--mono); color:var(--sub); font-variant-numeric:tabular-nums; min-height:calc(16 * var(--u))}
+  .tmeta .teng{font:400 calc(10.5 * var(--u) * var(--ts)) var(--mono); color:#B4AA99}
   .tnum{font:inherit; font-weight:400; color:#C1C1C1; margin-right:.45em}
-  .tempty{font:italic calc(12.5 * var(--u)) var(--sans); color:#B4AA99; padding:calc(8 * var(--u)) calc(12 * var(--u))}
+  .tempty{font:italic calc(12.5 * var(--u) * var(--ts)) var(--sans); color:#B4AA99; padding:calc(8 * var(--u)) calc(12 * var(--u))}
   .trow.working{background:#F3FFF0; border-color:var(--line)}
   .trow.yours{background:#FFFBEB; border-color:var(--line)}
   .trow.queuedc{background:#F7F7F7; border-color:var(--line)}
@@ -1756,7 +1756,7 @@
   /* the card's art stands exactly as tall as the title's letters are set: its
      font size is the title's own 24px and it is one em high at its natural
      width, riding the title's first line centred in that line's 1.25 height */
-  .box.omni-card .omni-card-art{display:block; flex:none; font-size:calc(24 * var(--u)); width:auto; height:1em;
+  .box.omni-card .omni-card-art{display:block; flex:none; font-size:calc(24 * var(--u) * var(--ts)); width:auto; height:1em;
     align-self:flex-start; margin-top:.125em; object-fit:contain; object-position:center}
   .box.omni-card .title{flex:1 1 0; padding-left:0}
   /* the light a card, or its row in the ticket list, crosses into and out of
@@ -1967,6 +1967,10 @@ for (const type of ["gesturestart", "gesturechange"])
         <div class="setrow setstat"><div class="setlabel"><span>Time zone</span></div><span id="pftz" class="setvalue"></span></div>
       </div>
       <div data-section="appearance" data-label="Appearance">
+        <div class="setrow setslide">
+          <label class="setlabel" for="settextsize"><span>Text size</span></label>
+          <input type="range" id="settextsize" min="1" max="7" step="1" value="4">
+        </div>
         <div class="setrow">
           <label class="setlabel" for="setwait"><span>Cards waiting on you</span>
             <small id="setwaitnote" class="sethelp" role="status" aria-live="polite">Oldest first</small></label>
@@ -2175,6 +2179,10 @@ signoutAsk.addEventListener("keydown", e => {
   e.stopPropagation();
   if (e.key === "Escape"){ e.preventDefault(); putSignOutAskAway(); }
 });
+// the size of the words (Settings, Appearance, Text size): this phone's own, kept
+// in its storage, and worn from the page's first lines. When the Mac's narrow view
+// hosts this page, the storage is the Mac's and the Mac's choice shows
+textSizeStart(document.getElementById("settextsize"));
 async function signOut(){
   const button = document.getElementById("signout");
   const note = document.getElementById("signoutnote");
@@ -5133,6 +5141,8 @@ let cancelMenuDrag;
     suppressCardDrawerClick = false;
     onCard = false; vertical = false;
     const out = menuOut();
+    // a press on a slider (Settings, Text size) is the slider's drag, never a pull
+    if (target?.closest?.('input[type="range"]')){ panel = null; return; }
     if (out){ panel = out; opening = false; }
     // a press on the typing row is a tap on its buttons or a caret put in its
     // words, never a pull: the send square reaches into the right edge's strip

@@ -766,5 +766,5 @@ test("the phone's feedback box is set at 16px, so iOS does not zoom the page whe
   assert.doesNotMatch(rule[1], /width|height|padding|border|margin|transform|zoom/, "more than the type's size changed");
   assert.doesNotMatch(MAC.slice(0, MAC.indexOf("</style>")), /#fbta\{/);
   // as a card's typing box is: a textarea set in --u at 17
-  assert.match(css, /textarea\{\s*flex:1; min-width:0; resize:none; font:calc\(17 \* var\(--u\)\)/);
+  assert.match(css, /textarea\{\s*flex:1; min-width:0; resize:none; font:calc\(17 \* var\(--u\) \* var\(--ts\)\)/);
 });

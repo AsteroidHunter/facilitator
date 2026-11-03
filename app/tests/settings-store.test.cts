@@ -64,6 +64,7 @@ test("unknown keys and long values are refused whole, with nothing stored", asyn
   for (const body of [
     { "spot.access": "a sign-in is not a setting" },
     { selbox: "7" },                                  // which card is open stays per window
+    { textsize: "7" },                                // the text size stays with the device
     { "pos.facilitator.main": "x".repeat(65537) },
     { "pos.facilitator.main": 12 },
     { "tocw": "260", "activeproj": "facilitator" },   // one bad key spoils the batch

@@ -9313,6 +9313,57 @@ function settingsOverlay(host, source, opts){
   return { open: openOverlay, close, isOpen: () => open, page, root: veil };
 }
 
+// ---- the text size ----------------------------------------------------------
+// Settings, Appearance holds a Text size slider, the same on the Mac board and the
+// phone. It has seven stops and the fourth is today's size. The choice is the
+// device's own: it is kept in this browser's localStorage under TEXT_SIZE_KEY and
+// never in the board's settings, so the phone and the Mac each keep theirs. The
+// Mac's narrow phone view is a page of the Mac's own origin, so it reads the same
+// key and follows the Mac's choice, and the Mac follows it. The stop's scale is
+// written on the root as --ts, the number the sizes of the words are multiplied by
+// in card-tokens.css, and nothing else reads it: no button, bar, icon or space.
+const TEXT_SIZE_KEY = "textsize";
+const TEXT_SIZE_STOPS = [0.85, 0.9, 0.95, 1, 1.1, 1.2, 1.3];
+const TEXT_SIZE_MIDDLE = 4;
+// the stop a stored value names, 1 to 7; nothing, or anything else, is today's size
+function textSizeStop(value){
+  return typeof value === "string" && /^[1-7]$/.test(value) ? Number(value) : TEXT_SIZE_MIDDLE;
+}
+function textSizeScale(stop){
+  return TEXT_SIZE_STOPS[textSizeStop(String(stop)) - 1];
+}
+// the page wears a stop: --ts on the root. a change made once the page is up also
+// measures again what is laid out from the words' size: a title is fitted to its
+// two lines from the size it has, and the rest listens for a resize
+function textSizeApply(stop, again, win = window){
+  win.document.documentElement.style.setProperty("--ts", String(textSizeScale(stop)));
+  if (!again) return;
+  for (const card of Object.values(els)) if (card && card.titleEl) fitTitle(card.titleEl);
+  win.dispatchEvent(new Event("resize"));
+}
+// the slider of Settings, Appearance: it shows the stop kept here, a move of it is
+// kept and worn at once, and a change made by another page of this origin is worn
+// here as it is made
+function textSizeStart(slider, win = window){
+  let store = null;
+  try { store = win.localStorage; } catch (_) {}
+  const read = () => { try { return textSizeStop(store && store.getItem(TEXT_SIZE_KEY)); } catch (_) { return TEXT_SIZE_MIDDLE; } };
+  const wear = (stop, again) => {
+    if (slider) slider.value = String(stop);
+    textSizeApply(stop, again, win);
+  };
+  wear(read(), false);
+  if (slider) slider.addEventListener("input", () => {
+    const stop = textSizeStop(slider.value);
+    try {
+      if (stop === TEXT_SIZE_MIDDLE) store.removeItem(TEXT_SIZE_KEY);
+      else store.setItem(TEXT_SIZE_KEY, String(stop));
+    } catch (_) {}
+    textSizeApply(stop, true, win);
+  });
+  win.addEventListener("storage", e => { if (e.key === TEXT_SIZE_KEY || e.key === null) wear(read(), true); });
+}
+
 // ---- the feedback box -------------------------------------------------------
 // Settings, Improvements holds a box to write feedback in, the same on the Mac
 // board and the phone (the markup is each page's own, in its #setsrc). It works

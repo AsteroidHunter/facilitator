@@ -808,7 +808,7 @@
      line, and two numbers for one gap is how the gap stopped being nameable */
   body.focus .box.sel .title{
     order:10; flex:0 0 100%; min-width:0; white-space:normal;
-    font:625 30px/1.25 var(--inter); margin-top:0;
+    font:625 calc(30px * var(--ts))/1.25 var(--inter); margin-top:0;
     padding-left:calc(var(--pad-x)*2/3); padding-right:calc(var(--pad-x)*2/3);
   }
   body.focus .box.sel .wstat{display:none}
@@ -868,7 +868,7 @@
      so it stands at its own height and lets the scroller take the overflow */
   body.focus .box.sel .reply{
     flex:none;
-    font-size:18px; line-height:1.55;
+    font-size:calc(18px * var(--ts)); line-height:1.55;
     padding-left:calc(var(--pad-x)*2/3);
     padding-right:calc(var(--pad-x)*5/3 - var(--sbar));
   }
@@ -1084,7 +1084,7 @@
      14.5px clear over it and under it, a little taller than the old box's own
      shut bar */
   body.focus .box.sel{
-    --answ-font:400 15px/20px var(--inter); --answ-line:20px;
+    --answ-font:400 calc(15px * var(--ts))/calc(20px * var(--ts)) var(--inter); --answ-line:calc(20px * var(--ts));
     --answ-pad-y:18px; --answ-pad-x:18px; --answ-round:18px;
     --answ-strip:36px;
   }
@@ -1135,14 +1135,14 @@
        hidden board-wide and no lane reserved, the words run --sbar into that
        step, which was empty, and nowhere else */
     padding:var(--sp-s) 4px; margin:0 calc(-4px - var(--sbar)) 0 -4px;
-    font-size:17px; line-height:1.5;
+    font-size:calc(17px * var(--ts)); line-height:1.5;
     max-height:calc(var(--ch)*0.28); overflow-y:auto; min-height:var(--row-min);
   }
   /* the same row with its typed formatting on. the type and the step out of
      the column are the seat's, and everything the plain field carried on its
      own box is carried by the editor's scroller */
   body.focus .box.sel .cffield{
-    font-size:17px; line-height:1.5; margin:0 calc(-4px - var(--sbar)) 0 -4px;
+    font-size:calc(17px * var(--ts)); line-height:1.5; margin:0 calc(-4px - var(--sbar)) 0 -4px;
   }
   body.focus .box.sel .cffield .cm-scroller{
     background:transparent; border:none; box-shadow:none;
@@ -1468,17 +1468,17 @@
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%;
     padding:0 var(--sp-x)}
   .trow.seen .ttl{color:#847A6B}   /* read but still awaiting: the title relaxes */
-  .ttl{flex:1; min-width:0; font:500 17px/1.3 var(--sans); color:var(--ink);
+  .ttl{flex:1; min-width:0; font:500 calc(17px * var(--ts))/1.3 var(--sans); color:var(--ink);
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
   .tmeta{flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:2px}
-  .tmeta .tage{font:600 12.5px var(--mono); color:var(--sub); font-variant-numeric:tabular-nums;
+  .tmeta .tage{font:600 calc(12.5px * var(--ts)) var(--mono); color:var(--sub); font-variant-numeric:tabular-nums;
     min-height:16px}
-  .tmeta .teng{font:400 10.5px var(--mono); color:#B4AA99}
+  .tmeta .teng{font:400 calc(10.5px * var(--ts)) var(--mono); color:#B4AA99}
   /* the number lives inside the title text, so it sits on the title's first
      line by construction, wrapped or not. it inherits the title's typeface,
      size and line-height, with a lighter weight and grey colour */
   .tnum{font:inherit; font-weight:400; color:#C1C1C1; margin-right:.45em}
-  .tempty{font:italic 12.5px var(--sans); color:#B4AA99; padding:8px 12px}
+  .tempty{font:italic calc(12.5px * var(--ts)) var(--sans); color:#B4AA99; padding:8px 12px}
   .trow .tt{flex:1; min-width:0; font:500 12.5px/1.25 var(--sans); color:var(--ink);
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .trow .ta{flex:none; font:10px var(--mono); color:var(--sub)}
@@ -1758,7 +1758,7 @@
   #pipebox, #pipebox *{scrollbar-width:none}
   #pipebox::-webkit-scrollbar, #pipebox *::-webkit-scrollbar{display:none}
   #pipebox .mbbody{margin:0; overflow-x:hidden}
-  #pipebox .mbtext{padding:var(--mb-inset); font-size:18px; line-height:1.55}
+  #pipebox .mbtext{padding:var(--mb-inset); font-size:calc(18px * var(--ts)); line-height:1.55}
   #pipebox .mbtext[contenteditable]{outline:none}   /* with the response's caret in it (pipeEnter) */
   /* the brace from the card to it (pipeLine): a { to it on the card's right
      and a } to it on its left, two sets of three straight lines meeting square
@@ -3940,7 +3940,7 @@
     align-self:flex-start; margin-top:.125em; object-fit:contain; object-position:center}
   body.focus .box.sel.omni-card{background:#fff !important}
   body.focus .box.sel.omni-card .head{flex-wrap:nowrap; align-items:center}
-  body.focus .box.sel.omni-card .omni-card-art{order:10; font-size:30px;
+  body.focus .box.sel.omni-card .omni-card-art{order:10; font-size:calc(30px * var(--ts));
     margin-left:calc(var(--pad-x)*2/3)}
   body.focus .box.sel.omni-card .title{flex:1 1 0; padding-left:0}
   /* the light crossing a whole card, or its row in the ticket list, as it
@@ -4058,7 +4058,7 @@
   /* front to back: the list, the typing box, the card. the box is laid from
      inside the card, so it stands over the card by being positioned in it */
   body.focus.newlayout #tickets{z-index:2}
-  body.focus.newlayout #tickets .ttl{font-size:19px}
+  body.focus.newlayout #tickets .ttl{font-size:calc(19px * var(--ts))}
   /* the box is paratrooper's typing field, a rounded rectangle rather than a
      pill: its glass face (an almost white tint over a blur), its hairline and
      white rim drawn inside the edge, its lift and its soft shadow under, its
@@ -4085,7 +4085,7 @@
      and the words scroll inside it once they pass its foot */
   body.focus.newlayout .box.sel .composebox :is(textarea, .cffield){
     flex:1 1 auto; align-self:stretch; height:auto !important; min-height:0; max-height:none; margin:0;
-    font:18px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    font:calc(18px * var(--ts))/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
     color:#000;
   }
   body.focus.newlayout .box.sel .composebox textarea,
@@ -4182,6 +4182,10 @@
     <div class="setrow">
       <label class="setlabel" for="bgpick"><span>Background colour</span></label>
       <input type="color" id="bgpick" value="#F5F4F1">
+    </div>
+    <div class="setrow setslide">
+      <label class="setlabel" for="settextsize"><span>Text size</span></label>
+      <input type="range" id="settextsize" min="1" max="7" step="1" value="4">
     </div>
     <div class="setrow">
       <label class="setlabel" for="setwait"><span>Cards waiting on you</span>
@@ -4402,6 +4406,10 @@ if (typeof noteDoing !== "function") window.noteDoing = () => {};
 // shows the same board. It reads and writes the way localStorage does; a page
 // served without that file goes on with this browser's own storage
 const settingsStore = globalThis.boardSettings || localStorage;
+// the size of the words (Settings, Appearance, Text size): this Mac's own, kept
+// in this browser's storage and not the board's settings, and worn from the
+// page's first lines so no card is drawn at one size and then another
+textSizeStart(document.getElementById("settextsize"));
 const SECTIONS = [["toolmeta", "Tool meta"], ["triagemeta", "Triage meta"],
                   ["now", "Now"], ["done", "Done"], ["later", "Later"]];
 // the two meta sections: the tool's own lane on top, the active project lane

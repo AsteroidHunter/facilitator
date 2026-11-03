@@ -765,7 +765,7 @@ test("the two cards are stated once, the phone's narrower, and both pages draw t
   assert.match(between(phone, ".title{", "}"), /font:625 [^;]*var\(--inter\)/);
   assert.match(between(phone, ".title{", "}"), /overflow-wrap:anywhere/);
   const macTitle = between(mac, "body.focus .box.sel .title{", "}");
-  assert.match(macTitle, /font:625 30px\/1\.25 var\(--inter\)/);
+  assert.match(macTitle, /font:625 calc\(30px \* var\(--ts\)\)\/1\.25 var\(--inter\)/);
   assert.doesNotMatch(macTitle, /overflow-wrap/);
   // the Mac card's room holds in every window: the stage is a fixed 1440 wide and scales
   assert.match(mac, /--cw:1440px; --ch:900px;/);

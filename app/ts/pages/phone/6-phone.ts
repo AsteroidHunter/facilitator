@@ -107,6 +107,10 @@ signoutAsk.addEventListener("keydown", e => {
   e.stopPropagation();
   if (e.key === "Escape"){ e.preventDefault(); putSignOutAskAway(); }
 });
+// the size of the words (Settings, Appearance, Text size): this phone's own, kept
+// in its storage, and worn from the page's first lines. When the Mac's narrow view
+// hosts this page, the storage is the Mac's and the Mac's choice shows
+textSizeStart(document.getElementById<HTMLInputElement>("settextsize"));
 async function signOut(){
   const button = document.getElementById<HTMLButtonElement>("signout")!;
   const note = document.getElementById("signoutnote")!;
@@ -3065,6 +3069,8 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     suppressCardDrawerClick = false;
     onCard = false; vertical = false;
     const out = menuOut();
+    // a press on a slider (Settings, Text size) is the slider's drag, never a pull
+    if (target?.closest?.('input[type="range"]')){ panel = null; return; }
     if (out){ panel = out; opening = false; }
     // a press on the typing row is a tap on its buttons or a caret put in its
     // words, never a pull: the send square reaches into the right edge's strip
