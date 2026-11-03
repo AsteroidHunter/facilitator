@@ -15,11 +15,6 @@
     "why": "the file navigator keeps each place's directory, selection and scroll, and each lane's kind of folder (key \"<lane>|kind\"), in one table under string keys"
   },
   {
-    "file": "app/ts/pages/page/2-page.ts",
-    "text": "function restingBlock(): any",
-    "why": "page.html hands compose-format an element where it now takes words (index.html and m.html were changed, page.html not), so an empty line shows [object HTMLSpanElement]; a known bug, recorded and not fixed, so the type stays open"
-  },
-  {
     "file": "app/ts/shared/home-widgets.ts",
     "text": "limitsAnswer(answer: any)",
     "why": "the /limits answer as parsed, which limitsAnswer checks field by field, by string keys, before it reads any"

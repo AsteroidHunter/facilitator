@@ -4218,11 +4218,11 @@ function docHeadEl(g){
   return el;
 }
 
-// the block an empty line rests under, the same cell the plain line drew for
-// itself out of a pseudo element. one per editor, since a node can stand in
-// only one place
+// the words an empty line shows: none. compose-format writes this into the
+// editor's placeholder as text, so an element handed back here would be written
+// out as its own name
 function restingBlock(){
-  return h("span", "docblock");
+  return "";
 }
 
 function docSection(b){
