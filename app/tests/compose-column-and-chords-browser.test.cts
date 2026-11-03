@@ -549,7 +549,8 @@ test("the edge holds when the row is made narrower and wider again", async () =>
 // An item can run over several source lines, and any of them can be quoted.
 // Every line of it begins on the item's own column: a line carrying a marker or
 // an indent is pulled back by what stands there, and a line carrying neither is
-// not pulled back at all.
+// not pulled back at all. A line with neither, right under an item, is not one
+// of its lines: it is a paragraph of its own, on the margin (compose-markdown-unit).
 const SHAPES = [
   {
     name: "a list item continued on an indented source line keeps one edge",
@@ -557,13 +558,6 @@ const SHAPES = [
     text: "- A bullet with a short first line.\n  Continued words on another source " +
       "line that should stay aligned through every wrap at this phone width.",
     heads: ["- A bullet", "  Continued"],
-  },
-  {
-    name: "a list item continued on an unindented source line keeps one edge",
-    file: "lazy-continuation",
-    text: "- A bullet with a short first line.\nContinued words on another source " +
-      "line that should stay aligned through every wrap at this phone width.",
-    heads: ["- A bullet", "Continued"],
   },
   {
     name: "a quoted list item keeps one edge",

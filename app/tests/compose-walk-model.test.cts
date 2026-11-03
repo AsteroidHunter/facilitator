@@ -25,7 +25,7 @@ test("a dash and a space under a line of text is a bullet at once, as on an empt
   assert.equal(lines("text\n2. a", 9)[1].item, true, "a number other than one starts a list under text too");
   assert.equal(lines("text\n-", 6)[1].bullet, false, "a dash without its space is still a dash");
   assert.deepEqual(nl("text\n- ", 7), M.st("text\n", 5), "a new line on it ends the list");
-  assert.deepEqual(bs("text\n- ", 7), M.st("text\n", 5), "Backspace takes the whole marker");
+  assert.deepEqual(bs("text\n- ", 7), M.st("text\n-", 6), "Backspace takes one character");
 });
 
 test("inline markup shows only while the caret touches its span", () => {
@@ -45,9 +45,67 @@ test("a heading's hashes show while the caret is on its line", () => {
   assert.deepEqual(lines("# C#\nbody", 9)[0].shown, "C#", "hashes with no space before them are words");
 });
 
-test("the quote's angles are never shown once their space is typed", () => {
-  assert.deepEqual(lines("> said", 6)[0], { shown: "said", runs: [], quote: true, item: false, bullet: false, heading: 0 });
-  assert.equal(lines(">said", 5)[0].quote, false);
+test("the quote's angles are never shown once their space or words follow them", () => {
+  assert.deepEqual(lines("> said", 6)[0],
+    { shown: "said", runs: [], quote: true, item: false, bullet: false, heading: 0, code: false });
+  assert.equal(lines(">said", 5)[0].quote, true, "words straight after the angle make a quote, as the card reads it");
+  assert.equal(lines(">said", 5)[0].shown, "said");
+  // an angle still being typed, alone or with another after it, stays on show
+  assert.deepEqual(lines(">", 1)[0].shown, ">");
+  assert.deepEqual(lines(">>", 2)[0].shown, ">>");
+  // and one alone on a line between two quoted lines is part of the quote
+  assert.deepEqual(lines("> a\n>\n> b", 9).map(l => [l.shown, l.quote]), [["a", true], ["", true], ["b", true]]);
+  assert.deepEqual(lines("> a\n>", 5).map(l => [l.shown, l.quote]), [["a", true], [">", false]]);
+  assert.deepEqual(lines(">\n> b", 5).map(l => [l.shown, l.quote]), [[">", false], ["b", true]]);
+});
+
+test("a line with no marker that is not indented under an item ends the list", () => {
+  const kinds = (doc: string) => M.structure(doc).map(l => l.kind);
+  assert.deepEqual(kinds("- milk\n- eggs\nBuy them today"), ["item", "item", "plain"]);
+  assert.deepEqual(kinds("1. a\n2. b\nthen text"), ["item", "item", "plain"]);
+  assert.deepEqual(kinds("- one\n  more"), ["item", "cont"]);
+  assert.deepEqual(kinds("- a\n  - b\n  back in a"), ["item", "item", "cont"]);
+  assert.deepEqual(kinds("> - a\nlazy"), ["item", "plain"]);
+  assert.deepEqual(lines("- milk\n- eggs\nBuy", 18).map(l => l.item), [true, true, false]);
+  // so a new line after it is an ordinary line
+  assert.deepEqual(nl("- milk\nafter", 12), M.st("- milk\nafter\n", 13));
+});
+
+test("a block of code is drawn on its tint with its fences out of sight until the caret is on one", () => {
+  const doc = "text\n```js\nlet a\n```\nafter";
+  assert.deepEqual(lines(doc, 0).map(l => [l.shown, l.code]),
+    [["text", false], ["", true], ["let a", true], ["", true], ["after", false]]);
+  assert.deepEqual(lines(doc, 7).map(l => l.shown), ["text", "```js", "let a", "", "after"]);
+  assert.deepEqual(lines(doc, 12).map(l => l.shown), ["text", "", "let a", "", "after"]);
+  assert.deepEqual(lines(doc, 17).map(l => l.shown), ["text", "", "let a", "```", "after"]);
+  assert.deepEqual(lines("```\ncode", 8).map(l => [l.shown, l.code]), [["", true], ["code", true]], "a block never closed runs on");
+  assert.equal(lines("    four spaces", 0)[0].code, false, "an indented line is not drawn as code");
+});
+
+test("Tab indents in a block of code, Shift+Tab outdents, and a fence's own lines leave the key to the page", () => {
+  const tab = (doc: string, a: number, shift = false, h = a) => M.tab(M.st(doc, a, h), shift, "formatted");
+  assert.deepEqual(tab("```\n\n```", 4).state, M.st("```\n    \n```", 8));
+  assert.deepEqual(tab("```\nab\n```", 6).state, M.st("```\nab  \n```", 8), "up to the next stop of four");
+  assert.deepEqual(tab("```\none\ntwo\n```", 4, false, 11).state, M.st("```\n    one\n    two\n```", 8, 19));
+  assert.deepEqual(tab("```\n        deep\n```", 13, true).state, M.st("```\n    deep\n```", 9));
+  assert.deepEqual(tab("```\ncode\n```", 8, true).state, M.st("```\ncode\n```", 8), "nothing to take off, and the key stays");
+  assert.equal(tab("```\ncode\n```", 8, true).blurred, undefined);
+  assert.equal(tab("```\nx\n```", 3).blurred, true);
+  assert.equal(tab("```\nx\n```", 0, false, 6).blurred, true, "a pick taking in a fence is not in the block");
+  assert.equal(tab("words", 5).blurred, true);
+});
+
+test("lines pasted into a list item make an item each", () => {
+  const paste = (doc: string, at: number, data: ComposeWalkPaste, h = at) => M.paste(M.st(doc, at, h), data, "formatted", C);
+  assert.deepEqual(paste("- ", 2, { plain: "alpha\nbeta\ngamma" }), M.st("- alpha\n- beta\n- gamma", 22));
+  assert.deepEqual(paste("1. ", 3, { plain: "alpha\nbeta\ngamma" }), M.st("1. alpha\n2. beta\n3. gamma", 25));
+  assert.deepEqual(paste("1. a\n2. b", 4, { plain: "x\ny" }), M.st("1. ax\n2. y\n3. b", 10), "the items after follow");
+  assert.deepEqual(paste("- a\n  - ", 8, { plain: "p\nq" }), M.st("- a\n  - p\n  - q", 15));
+  assert.deepEqual(paste("> - ", 4, { plain: "u\nv" }), M.st("> - u\n> - v", 11));
+  assert.deepEqual(paste("- ", 2, { plain: "a\n\nb\n" }), M.st("- a\n- b", 7), "a blank line makes no item");
+  assert.deepEqual(paste("- ", 2, { plain: "- x\n- y" }), M.st("- - x\n- y", 9), "lines with markers of their own go as they are");
+  assert.deepEqual(paste("- ", 2, { plain: "one line" }), M.st("- one line", 10));
+  assert.deepEqual(M.paste(M.st("- ", 2), { plain: "a\nb" }, "plain", C), M.st("- a\nb", 5), "the plain field takes them as they are");
 });
 
 test("a new line carries a list or a quote down and ends it on an empty one", () => {
@@ -67,14 +125,18 @@ test("a new line carries a list or a quote down and ends it on an empty one", ()
   assert.deepEqual(nl("- one", 2, 5), M.st("- \n- ", 5), "picked words make way for the next item");
 });
 
-test("Backspace after a marker takes the marker, as the editor's markdown commands do", () => {
-  assert.deepEqual(bs("- a", 2), M.st("a", 0));
-  assert.deepEqual(bs("- a\n- b", 6), M.st("- a\n  b", 6), "a later item's marker becomes its indent");
+test("Backspace takes a marker one character at a time", () => {
+  assert.deepEqual(bs("- a", 2), M.st("-a", 1));
+  assert.deepEqual(bs("-a", 1), M.st("a", 0));
+  assert.deepEqual(bs("- ", 2), M.st("-", 1));
+  assert.deepEqual(bs("1. ", 3), M.st("1.", 2));
+  assert.deepEqual(bs("- a\n- b", 6), M.st("- a\n-b", 5), "a later item's marker does not become its indent");
   assert.deepEqual(bs("> a", 2), M.st(">a", 1), "after a quote's angles only the space goes");
   assert.deepEqual(bs("> ", 2), M.st(">", 1));
   assert.deepEqual(bs("> hi\n> ", 7), M.st("> hi\n>", 6));
   assert.deepEqual(bs(">> deep", 3), M.st(">>deep", 2));
-  assert.deepEqual(bs("- a\n    b", 8), M.st("- a\n  b", 6));
+  assert.deepEqual(bs(">>x", 2), M.st(">x", 1), "the angles hidden before the caret go one at a time");
+  assert.deepEqual(bs("- a\n    b", 8), M.st("- a\n   b", 7), "the blanks go one at a time too");
   assert.deepEqual(bs("ok \u{1F44D}\u{1F3FD}", 7), M.st("ok ", 3), "an emoji goes whole");
 });
 

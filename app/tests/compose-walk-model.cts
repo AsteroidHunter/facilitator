@@ -90,9 +90,16 @@ function columns(text: string) {
 // ---- what each line is ---------------------------------------------------------
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+// a fence opens a block of code unless it is a run of backticks followed by words
+// with a backtick in them, which is a code span
+function opensFence(text: string) {
+  const opened = FENCE.exec(text);
+  return opened && !(opened[1][0] === "`" && text.slice(opened[0].length).includes("`")) ? opened : null;
+}
 const HEADING = /^(#{1,6})[ \t]+/;                       // obsidian; box: once its space is typed
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
-const QUOTE_LIVE = /^ {0,3}(?:>[ \t]?)*>[ \t]/;          // box: the angles drawn as a bar
+const QUOTE_LIVE = /^ {0,3}(?:>[ \t]?)*>(?:[ \t]|(?=[^>]))/;   // box: the angles drawn as a bar, the last finished by a space or words
+const BARE_ANGLES = /^ {0,3}(?:>[ \t]?)*>$/;           // angles with nothing after them
 const ITEM = /^([-*+]|\d{1,9}[.)])([ \t]+)/;             // obsidian: a marker and its space
 const BARE = /^[ \t]*(?:[-*+]|\d{1,9}[.)])$/;            // a marker whose space is not typed yet
 // a heading, or hashes alone (a heading with no words, which ends a list's
@@ -129,14 +136,14 @@ function structure(doc: string) {
     out.push(rec);
     const text = line.text;
     if (fence) {
-      rec.kind = "code"; rec.code = true; rec.inline = null;
+      rec.kind = "code"; rec.code = true; rec.inline = null; rec.block = { first: false, last: false };
       const close = new RegExp("^ {0,3}" + (fence[0] === "`" ? "`" : "~") + "{" + fence.length + ",}[ \\t]*$");
-      if (close.test(text)) { rec.kind = "fence"; fence = null; }
+      if (close.test(text)) { rec.kind = "fence"; rec.block.last = true; fence = null; }
       continue;
     }
-    const opened = FENCE.exec(text);
+    const opened = opensFence(text);
     if (opened) {
-      rec.kind = "fence"; rec.code = true; rec.inline = null;
+      rec.kind = "fence"; rec.code = true; rec.inline = null; rec.block = { first: true, last: false };
       fence = opened[1]; stacks.clear(); blankAbove = false; openText = false;
       continue;
     }
@@ -154,7 +161,9 @@ function structure(doc: string) {
     // as the angles run with one space at most between them
     let held: { to: number; ready: boolean } | null = null;
     for (const q of rec.quotes) {
-      const ready = !!q.space;
+      // finished by its space, or by words straight after it (the card reads
+      // ">hi" as a quote); an angle with another angle after it waits for that
+      const ready = !!q.space || (text[q.to] !== undefined && text[q.to] !== ">");
       if (!held) held = { to: q.to, ready };
       else if (ready || !held.ready) held.to = Math.max(held.to, q.to);
       held.ready = held.ready || ready;
@@ -233,7 +242,7 @@ function structure(doc: string) {
         // the head of a line is
         const run = chain.length ? /^(?:>[ \t]?)+/.exec(text.slice(off)) : null;
         if (!run) break;
-        const drawnTo = /^(?:>[ \t]?)*>[ \t]/.exec(run[0]);
+        const drawnTo = /^(?:>[ \t]?)*>(?:[ \t]|(?=[^>]))/.exec(text.slice(off));
         const start = off;
         for (let m: RegExpExecArray | null; (m = /^>( ?)/.exec(text.slice(off)));) {
           const own = { quote: true, own: true, from: off, to: off + m[0].length, space: m[1],
@@ -251,17 +260,20 @@ function structure(doc: string) {
       // an item's words are what a lazy line may go on; a heading is not words
       openText = !!text.slice(off).trim() && !HEADING.test(text.slice(off));
       blankAbove = false;
-    } else if (stack.length && (stack.some(entry => indent >= entry.contentCol) ||
-               !(BARE.test(body) || ENDS_TEXT.test(body.trimStart()) || !openText || blankAbove))) {
+    } else if (stack.some(entry => indent > entry.markCol) &&
+               (stack.some(entry => indent >= entry.contentCol) ||
+                !(BARE.test(body) || ENDS_TEXT.test(body.trimStart()) || !openText || blankAbove))) {
       // a line inside a list that is not an item of its own: the item's (card).
-      // Obsidian leaves a line written at the margin outside the list; the
-      // card shows it as the item's, and so does the row. A line indented as
-      // far as an item's words is that item's; one written short of every
-      // item's words has to follow the item's own words to be theirs (a lazy
-      // line), and a heading written there is the list's end instead
+      // Obsidian leaves a line written at the margin outside the list, and so
+      // do the card and the row: a line with no marker that is not indented
+      // under an item ends the list, as a line with no angle ends a quote, and
+      // is a paragraph of its own. Indented past an item's marker it is the
+      // innermost such item's: one that reaches the item's words is that item's,
+      // one that falls short of them has to follow the item's own words to be
+      // theirs (a lazy line)
       let keep = stack.length;
-      while (keep && indent < stack[keep - 1].contentCol) keep--;
-      if (keep) stack.length = keep;
+      while (keep && indent <= stack[keep - 1].markCol) keep--;
+      stack.length = keep;
       const owner = stack[stack.length - 1];
       rec.kind = "cont";
       rec.carried = stack.slice();
@@ -287,6 +299,12 @@ function structure(doc: string) {
         rec.cont = { owner: around[around.length - 1], lazy: false, indent: rec.quotes[0].from };
       }
     }
+    // a fence opened after a quote's angles or a list marker is a block of
+    // code of that one line (the next line is not in the quote or the item, or
+    // is an item of its own, and ends it), its fence drawn away like any other
+    if (rec.kind !== "code" && (rec.quotes.length || rec.items.length) && opensFence(text.slice(off))) {
+      rec.block = { first: true, last: true }; rec.fenceAt = off;
+    }
     // a heading, at the margin or inside a quote or an item; what is drawn
     // away is its hashes and the space after them
     const words = text.slice(rec.inline - line.from);
@@ -305,6 +323,22 @@ function structure(doc: string) {
     }));
     rec.contexts = [...rec.quotes, ...carried, ...chain].sort((a, b) => a.from - b.from);
     for (const q of rec.quotes) q.live = rec.carry >= q.to;
+  }
+  // box: a block of code still open at the end of the words runs to the end
+  if (fence && out.length && out[out.length - 1].block) out[out.length - 1].block!.last = true;
+  // box: angles alone on a line are the blank line between two paragraphs of
+  // a quote when quoted lines stand above and below, with only such lines
+  // between; anywhere else they are a character still being typed
+  const alone: (rec: ComposeWalkLineRecord) => boolean = rec => BARE_ANGLES.test(rec.text);
+  for (const rec of out) {
+    if (!rec.quotes.length || !alone(rec)) continue;
+    const quoted = (step: number) => {
+      for (let n = rec.n + step; n >= 0 && n < out.length; n += step) if (!alone(out[n])) return !!out[n].carry;
+      return false;
+    };
+    if (!quoted(-1) || !quoted(1)) continue;
+    rec.live = rec.text.length; rec.carry = rec.text.length;
+    for (const q of rec.quotes) q.live = true;
   }
   return out;
 }
@@ -399,6 +433,10 @@ function drawing(C: ComposeWalkEditor | null, doc: string, ranges: ComposeWalkRa
     };
     const onLine = touches(ranges, line.from, line.to);
     let quote = false, heading = 0;
+    // box: a block of code is drawn in the card's face on its tint, and a
+    // fence line shows its characters only while the caret is on it
+    if (line.kind === "fence" && !onLine) hide(line.from + line.text.search(/\S/), line.to);
+    if (line.fenceAt != null && !onLine) hide(line.from + line.fenceAt, line.to);
     // box: the angles never show once their space is typed
     if (line.live) { quote = true; hide(line.from, line.from + line.live); }
     for (const inner of line.inners)
@@ -437,7 +475,7 @@ function drawing(C: ComposeWalkEditor | null, doc: string, ranges: ComposeWalkRa
       else if (style) runs.push([ch, style]);
       last = style;
     }
-    return { shown, runs, quote, item, bullet: paint.size > 0, heading };
+    return { shown, runs, quote, item, bullet: paint.size > 0, heading, code: !!line.block };
   });
   return { lines, hidden: all };
 }
@@ -584,40 +622,20 @@ function newline(s: ComposeWalkState) {
 }
 
 // ---- Backspace -----
-// cm: deleteMarkupBackward, read on the lines as Obsidian reads them, then the
-// editor's own one character
+// box: one character, with a marker taken off a character at a time as a
+// quote's angle and a heading's hash are: "- " becomes "-" and then nothing,
+// and a nested item's blanks go singly. Two things the editor's Backspace
+// would take more for are taken singly here as well: the indent unit when only
+// blanks stand before the caret, and a quote's hidden angles, which it steps
+// over whole.
 function backspace(s: ComposeWalkState, face: string): ComposeWalkEdit {
   if (from(s) !== to(s)) return { state: replace(s, from(s), to(s), ""), rule: "delete the selection" };
   const pos = s.head, doc = s.doc;
   if (pos === 0) return { state: s, rule: "nothing before" };
   const lines = structure(doc);
   const line = lineAt(lines, pos);
-  const col = pos - line.from;
-  // box: right after a quote's angles Backspace takes their space and leaves
-  // the angle, so the bar goes
-  const angles = face === "formatted" ? QUOTE_LIVE.exec(line.text) : null;
-  if (angles && col === angles[0].length)
-    return { state: replace(s, pos - 1, pos, ""), rule: "box: Backspace takes a quote's space and leaves its angle" };
-  // cm: only a fenced block keeps its markup from Backspace; a quote holding
-  // indented code is still a quote
-  if (face === "formatted" && !(line.code && !line.quotes.length)) {
-    const contexts = line.contexts.filter(x => x.from < col);
-    if (contexts.length) {
-      const c = contexts[contexts.length - 1];
-      const d = c.to - c.space.length + (c.space ? 1 : 0);
-      if (col > d && !/\S/.test(line.text.slice(d, col)))
-        return { state: replace(s, line.from + d, pos, ""), rule: "cm: back to the marker's own space" };
-      if (col === d && ((c.item && c.own) || /^[\s>]*$/.test(line.text.slice(0, c.to)))) {
-        const p = line.from + c.from;
-        if (c.item && !c.item.first && /\S/.test(line.text.slice(c.from, c.to))) {
-          const fill = " ".repeat(c.to - c.from);
-          return { state: replace(s, p, line.from + c.to, fill, p + fill.length),
-                   rule: "cm: a later item's marker becomes its indent" };
-        }
-        if (p < pos) return { state: replace(s, p, pos, ""), rule: "cm: Backspace takes the marker" };
-      }
-    }
-  }
+  if (face === "formatted" && pos > line.from && atoms(doc).some(([, end]) => end === pos))
+    return { state: replace(s, pos - 1, pos, ""), rule: "box: Backspace takes the one character before a quote's hidden angles" };
   const target = charBackTarget(line, pos, face);
   return { state: replace(s, face === "formatted" ? outOfAtoms(doc, target, false) : target, pos, ""),
            rule: "one character" };
@@ -626,14 +644,9 @@ function backspace(s: ComposeWalkState, face: string): ComposeWalkEdit {
 function charBackTarget(line: ComposeWalkLine, pos: number, face: string) {
   const before = line.text.slice(0, pos - line.from);
   if (pos === line.from) return pos - 1;
-  // cm: inside the indentation Backspace goes back to the last indent stop
-  if (face === "formatted" && !/[^ \t]/.test(before) && pos < line.from + 200) {
-    if (before.endsWith("\t")) return pos - 1;
-    const width = columns(before), drop = width % 2 || 2;
-    let r = pos;
-    for (let d = 0; d < drop && before[before.length - 1 - d] === " "; d++) r--;
-    return r;
-  }
+  // box: in the blanks at a line's start Backspace takes one blank, where the
+  // editor would take an indent unit
+  if (face === "formatted" && !/[^ \t]/.test(before)) return pos - 1;
   const start = clusterBefore(line.text, pos - line.from);
   const cluster = line.text.slice(start, pos - line.from);
   const points = [...cluster];
@@ -788,6 +801,8 @@ function move(s: ComposeWalkState, key: string, shift: boolean, face: string, ro
 // out of, as do the ones after that. A list written all in one number keeps it.
 function tab(s: ComposeWalkState, shift: boolean, face: string): ComposeWalkEdit {
   if (face === "plain") return { blurred: true, state: s, rule: "box: Tab steps out of the box" };
+  const code = codeTab(s, shift);
+  if (code) return code;
   const touched = structure(s.doc).filter(l => l.to >= from(s) && l.from <= to(s) && l.items.length).map(l => l.n);
   if (!touched.length) return { blurred: true, state: s, rule: "box: Tab steps out of the box" };
   let state = s, moved = false;
@@ -842,6 +857,63 @@ function tab(s: ComposeWalkState, shift: boolean, face: string): ComposeWalkEdit
                                              : "box: Tab on a first item does nothing" };
   return { state, rule: shift ? "obsidian: Shift+Tab brings the item out" : "obsidian: Tab nests the item" };
 }
+// ---- Tab in a block of code -----
+// box: inside a fenced block of code Tab indents and Shift+Tab outdents, and
+// the key stays in the row. With nothing picked Tab puts spaces at the caret up
+// to the next stop of four; with words picked it indents every line of the
+// pick. Shift+Tab takes up to four blanks off the head of each line, down to
+// the blanks the block's fence stands on. A fence's own lines are not code and
+// leave the key to the page.
+const CODE_STEP = 4;
+function codeTab(s: ComposeWalkState, shift: boolean): ComposeWalkEdit | null {
+  const lines = structure(s.doc);
+  // the blanks the fence stands on, for each line of code
+  const floors = new Map<number, number>();
+  let floor = 0;
+  for (const l of lines) {
+    if (l.kind === "fence" && l.block && l.block.first) floor = /^ */.exec(l.text)![0].length;
+    else if (l.kind === "code" && l.block) floors.set(l.n, floor);
+  }
+  const first = lineAt(lines, from(s)).n;
+  let last = lineAt(lines, to(s)).n;
+  // a pick that ends at the head of a line does not take that line
+  if (last > first && lines[last].from === to(s)) last--;
+  for (let n = first; n <= last; n++) if (!floors.has(n)) return null;
+  if (!shift && from(s) === to(s)) {
+    const pad = " ".repeat(CODE_STEP - ((s.head - lines[first].from) % CODE_STEP));
+    return { state: replace(s, s.head, s.head, pad), rule: "box: Tab in code puts spaces up to the next stop" };
+  }
+  const edits: ComposeWalkChange[] = [];
+  for (let n = first; n <= last; n++) {
+    const line = lines[n];
+    if (!shift) {
+      if (/\S/.test(line.text) || first === last) edits.push({ from: line.from, to: line.from, insert: " ".repeat(CODE_STEP) });
+      continue;
+    }
+    const blanks = /^[ \t]*/.exec(line.text)![0], at = floors.get(n)!;
+    let drop = 0;
+    while (drop < CODE_STEP && at + drop < blanks.length && blanks[at + drop] === " ") drop++;
+    if (!drop && at < blanks.length && blanks[at] === "\t") drop = 1;
+    if (drop) edits.push({ from: line.from + at, to: line.from + at + drop, insert: "" });
+  }
+  const rule = shift ? "box: Shift+Tab in code takes a step of blanks off" : "box: Tab in code indents the lines";
+  if (!edits.length) return { state: s, rule };
+  // a position at an insertion moves on with the words after it, and one in a
+  // removed run lands where the run began
+  const map: (p: number) => number = p => {
+    let out = p;
+    for (const e of edits) {
+      if (e.from === e.to) { if (p >= e.from) out += e.insert.length; }
+      else if (p >= e.to) out -= e.to - e.from;
+      else if (p > e.from) out -= p - e.from;
+    }
+    return out;
+  };
+  let doc = s.doc;
+  for (const e of [...edits].sort((a, b) => b.from - a.from)) doc = doc.slice(0, e.from) + e.insert + doc.slice(e.to);
+  return { state: st(doc, map(s.anchor), map(s.head)), rule };
+}
+
 // a numbered list written all in one number, as "1." on every item
 function oneNumber(lines: ComposeWalkLineRecord[], entry: ComposeWalkItem) {
   const run: ComposeWalkItem[] = [];
@@ -863,10 +935,31 @@ const URLISH = /^(https?:\/\/|mailto:|xmpp:|www\.)/;
 // box: lines pasted into a quote stay in it, each after the first given the
 // angles the caret's line starts with
 function quotedPaste(s: ComposeWalkState, text: string) {
-  const line = lineAt(splitLines(s.doc), from(s));
-  const angles = QUOTE_LIVE.exec(line.text);
-  if (!angles || from(s) - line.from < angles[0].length || !text.includes("\n")) return text;
-  return text.split("\n").map((part, at) => (at ? angles[0] + part : part)).join("\n");
+  const line = lineAt(structure(s.doc), from(s));
+  const head = line.carry || 0;
+  if (!head || from(s) - line.from < head || !text.includes("\n")) return text;
+  const angles = line.text.slice(0, head);
+  return text.split("\n").map((part, at) => (at ? angles + part : part)).join("\n");
+}
+// box: plain lines pasted at the head of a list item's words make an item
+// each, as typing them with a new line between would: the first goes in where
+// the caret is, every other line has the marker a new line would carry, counting
+// on in a numbered list, and the items after it follow. A blank line makes no
+// item; lines that bring markers of their own are pasted as they are
+const LISTED = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
+function listPaste(s: ComposeWalkState, text: string): ComposeWalkState | null {
+  if (!text.includes("\n")) return null;
+  const lines = structure(s.doc), line = lineAt(lines, from(s));
+  const own = line.items[0];
+  if (line.code || !own || from(s) - line.from < own.to || to(s) > line.to) return null;
+  const parts = text.split("\n").filter(part => part.trim());
+  if (parts.length < 2 || parts.some(part => LISTED.test(part))) return null;
+  const it = own.item, head = line.text.slice(0, own.from);
+  const mark = (n: number) => (it.ordered ? String(Math.min(it.number! + n, 999999999)) + it.closer : it.bullet) + own.space;
+  const insert = parts[0] + parts.slice(1).map((part, n) => "\n" + head + mark(n + 1) + part).join("");
+  const fixes = it.ordered ? renumber(lines, it, parts.length - 2) : [];
+  const a = from(s), b = to(s);
+  return withFixes(replace(s, a, b, insert), [{ from: a, to: b, insert }], fixes);
 }
 function paste(s: ComposeWalkState, data: ComposeWalkPaste, face: string, C: ComposeWalkEditor): ComposeWalkState {
   const plain = String(data.plain || "").replace(/\r\n?/g, "\n");
@@ -877,6 +970,10 @@ function paste(s: ComposeWalkState, data: ComposeWalkPaste, face: string, C: Com
     const a = from(s), b = to(s);
     const doc = s.doc.slice(0, a) + "[" + s.doc.slice(a, b) + "](" + url + ")" + s.doc.slice(b);
     return s.anchor <= s.head ? st(doc, a + 1, b + 1) : st(doc, b + 1, a + 1);
+  }
+  if (face === "formatted") {
+    const listed = listPaste(s, plain);
+    if (listed) return listed;
   }
   return typeText(s, face === "formatted" ? quotedPaste(s, plain) : plain);
 }

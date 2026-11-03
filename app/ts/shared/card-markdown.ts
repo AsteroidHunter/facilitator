@@ -580,12 +580,10 @@
       if (!marker || marker.indent !== first.indent || marker.ordered !== first.ordered) break;
       const item = [marker.content];
       at++;
-      let blank = false;
       while (at < lines.length) {
         const line = lines[at];
         if (!line.trim()) {
           item.push("");
-          blank = true;
           at++;
           continue;
         }
@@ -595,9 +593,11 @@
         if (next && next.indent < first.indent) break;
         if (indent < first.indent) break;
         if (indent === first.indent && blockStart(lines, at)) break;
-        if (blank && indent <= first.indent && !next) break;
-        item.push(indent > first.indent ? removeIndent(line, marker.contentIndent) : line.slice(first.indent));
-        blank = false;
+        // a line that is no item's and is not indented under one is a paragraph
+        // of its own, as a line after a quote is, and not more of the last item
+        // (CommonMark would carry it on)
+        if (indent <= first.indent && !next) break;
+        item.push(removeIndent(line, marker.contentIndent));
         at++;
       }
       while (item.length && !item[item.length - 1].trim()) item.pop();

@@ -258,6 +258,7 @@
       // inside it that stays on one line is still drawn
       const oneLine = (from: number, to: number) => doc.lineAt(from).number === doc.lineAt(to).number;
       const heading = new Map();   // line number -> its heading's level
+      const fenced = new Map<number, ComposeCodeLine>();   // line number -> how it stands in its block of code
       C.syntaxTree(state).iterate({
         enter: node => {
           if (INLINE[node.name]) {
@@ -347,6 +348,25 @@
             for (let n = first; n <= last; n++) quote.set(n, (quote.get(n) || 0) + 1);
             return;   // the walk carries on inside it, so quoted words still format
           }
+          // A block of code is drawn as the card draws one: its lines in the
+          // card's face on the card's tint. A fence line is hidden while the
+          // caret is off it, and its characters come back when the caret is
+          // on it, as in Obsidian. Nothing inside is parsed as Markdown, so the
+          // walk finds only the fence's marks and a quote's angles in it.
+          if (node.name === "FencedCode") {
+            const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
+            const marks = node.node.getChildren("CodeMark");
+            const closing = marks.length > 1 ? marks[marks.length - 1] : null;
+            const close = closing && doc.lineAt(closing.from).number > first.number ? closing : null;
+            for (let n = first.number; n <= last.number; n++)
+              fenced.set(n, { first: n === first.number, last: n === last.number });
+            const fence = (line: CmLine, from: number) => {
+              if (from < line.to && !hot(line.from, line.to)) out.push(hide.range(from, line.to));
+            };
+            if (marks.length) fence(first, marks[0].from);
+            if (close) fence(last, close.from);
+            return;
+          }
           if (node.name === "QuoteMark") {
             // Where a line's quote markers actually stand, taken from the parse
             // and never from the look of the line: an angle in the middle of a
@@ -359,13 +379,18 @@
             const line = doc.lineAt(node.from);
             let from = node.from, to = node.to;
             // The one space the marker owns, and the whole of what makes it a
-            // marker to look at. An angle with an ordinary space after it is
-            // finished being typed and is markup; an angle with anything else
-            // after it, or with nothing at all, is a character the reader has
-            // put there and is still being written. An unfinished nested
-            // angle stays visible inside any already completed outer quote.
-            const live = line.text[to - line.from] === " ";
-            if (live) to++;
+            // marker to look at. An angle with an ordinary space after it, or
+            // with words straight after it (">hi", which the card quotes as
+            // well), is finished being typed and is markup; an angle with
+            // another angle after it, or with nothing at all, is a character
+            // the reader has put there and is still being written, unless it
+            // stands alone between two quoted lines (bridgesQuote). An
+            // unfinished nested angle stays visible inside any already
+            // completed outer quote.
+            const after = line.text[to - line.from];
+            const live = after === " " || (after !== undefined && after !== ">") ||
+              (after === undefined && bridgesQuote(doc, line.number));
+            if (after === " ") to++;
             // and the indent it stands on, when that indent is the line's own
             // and not room another marker has already been given
             while (from > line.from && /[ \t]/.test(line.text[from - 1 - line.from])) from--;
@@ -439,8 +464,13 @@
             // line without an angle of its own, as the card draws it
             let quoted = false;
             for (let up = list.parent; up && !quoted; up = up.parent) quoted = up.name === "Blockquote";
+            // and where the card ends it: a line with no marker that is not
+            // indented past the item's own marker is a paragraph of its own,
+            // which CommonMark would have carried on into the item
+            const quoteLen = QUOTE_HEAD.exec(line.text)![0].length, markCol = mark.from - line.from - quoteLen;
             for (let n = line.number; n <= last; n++) {
               if (quoted && n > line.number && !/^ {0,3}>/.test(doc.line(n).text)) break;
+              if (n > line.number && !isBlank(doc.line(n).text) && !indentedPast(doc.line(n).text, markCol, quoteLen > 0)) break;
               hang.set(n, Math.max(hang.get(n) || 0, column));
             }
             return;
@@ -462,9 +492,11 @@
 
       // one line decoration per line the walk marked, and the quote angles
       // taken off every line that is drawn as a quote
-      for (const n of new Set([...quote.keys(), ...hang.keys(), ...heading.keys()])) {
+      for (const n of new Set([...quote.keys(), ...hang.keys(), ...heading.keys(), ...fenced.keys()])) {
         const line = doc.line(n), classes = [], attributes: Record<string, string> = {};
         if (heading.has(n)) classes.push("cf-h" + heading.get(n));
+        const block = fenced.get(n);
+        if (block) classes.push("cf-codeblock" + (block.first ? " cf-codefirst" : "") + (block.last ? " cf-codelast" : ""));
         if (hang.has(n)) {
           classes.push("cf-li");
           // a line further down an item starts on the item's column as well,
@@ -583,6 +615,20 @@
       ".cf-code": { fontFamily: "var(--mono, ui-monospace, monospace)", background: "#F5F4F1",
                     borderRadius: "var(--sq, 3px)" },
       ".cf-link": { textDecoration: "underline", textUnderlineOffset: "2px" },
+      // a block of code, in the face and on the tint the card gives one. The
+      // room the card keeps at each side is a border of the tint's own colour,
+      // so the padding a quote or an item puts on its lines is left alone
+      ".cf-codeblock": {
+        fontFamily: "var(--mono, ui-monospace, monospace)", fontSize: "calc(12.5 * var(--u, 1px))",
+        lineHeight: "1.5", background: "#EFF1F4",
+        borderLeft: "calc(12 * var(--u, 1px)) solid #EFF1F4", borderRight: "calc(12 * var(--u, 1px)) solid #EFF1F4",
+      },
+      ".cf-codefirst": {
+        borderTopLeftRadius: "calc(8 * var(--u, 1px))", borderTopRightRadius: "calc(8 * var(--u, 1px))",
+      },
+      ".cf-codelast": {
+        borderBottomLeftRadius: "calc(8 * var(--u, 1px))", borderBottomRightRadius: "calc(8 * var(--u, 1px))",
+      },
       ".cf-h1": { fontSize: "1.55em", fontWeight: "650" },
       ".cf-h2": { fontSize: "1.35em", fontWeight: "650" },
       ".cf-h3": { fontSize: "1.2em", fontWeight: "650" },
@@ -674,16 +720,53 @@
   // written all in ones is left the way it was written.
 
   // A quote's angles at the head of a line, the last of them finished by its
-  // space, which is where a quote begins in this row
-  const QUOTED = /^ {0,3}(?:>[ \t]?)*>[ \t]/;
+  // space or by words straight after it (">hi" is a quote in the card), which
+  // is where a quote begins in this row. An angle that has another angle right
+  // after it, or nothing at all, is not finished yet.
+  const QUOTED = /^ {0,3}(?:>[ \t]?)*>(?:[ \t]|(?=[^>]))/;
+  const BARE_ANGLES = /^ {0,3}(?:>[ \t]?)*>$/;
   const ANGLE = / {0,3}>( ?)/y;
+  // the quote angles at the head of a line, finished or not
+  const QUOTE_HEAD = /^(?: {0,3}>[ \t]?)*/;
+  // Whether a line holds only blanks, and whether its first word stands further in
+  // than a column, counted from after the quote's angles when the item it is a
+  // line of stands in a quote, with a tab as four
+  const isBlank = (text: string) => !/\S/.test(text);
+  function indentedPast(text: string, col: number, quoted: boolean) {
+    const rest = quoted ? text.slice(QUOTE_HEAD.exec(text)![0].length) : text;
+    let width = 0;
+    for (const ch of /^[ \t]*/.exec(rest)![0]) width += ch === "\t" ? 4 - (width % 4) : 1;
+    return width > col;
+  }
+  // Whether a line of angles with nothing after them is the blank line between
+  // two paragraphs of a quote ("> a", ">", "> b"): it has to have a quoted line
+  // above it and one below it, with only other such lines in between. Anywhere
+  // else it is a character still being typed.
+  function bridgesQuote(doc: CmText, number: number) {
+    if (!BARE_ANGLES.test(doc.line(number).text)) return false;
+    const quoted = (step: number) => {
+      for (let n = number + step; n >= 1 && n <= doc.lines; n += step) {
+        const text = doc.line(n).text;
+        if (!BARE_ANGLES.test(text)) return QUOTED.test(text);
+      }
+      return false;
+    };
+    return quoted(-1) && quoted(1);
+  }
+  // How much of a line its finished quote angles take, their space included,
+  // or 0 when it carries none
+  function quoteHead(doc: CmText, number: number) {
+    const text = doc.line(number).text, done = QUOTED.exec(text);
+    if (done) return done[0].length;
+    return bridgesQuote(doc, number) ? text.length : 0;
+  }
 
   // The containers in front of a position, each with where its marker starts
   // and ends, its space included, on its own first line. Null inside code,
   // where a dash, a number or an angle is the code's own character.
   function containers(C: Cm6, state: CmState, pos: number) {
     const doc = state.doc, line = doc.lineAt(pos), quotes: ComposeContainer[] = [], items: ComposeContainer[] = [];
-    const live = QUOTED.exec(line.text), liveTo = live ? live[0].length : 0;
+    const liveTo = quoteHead(doc, line.number);
     for (let at = 0;;) {
       ANGLE.lastIndex = at;
       const m = ANGLE.exec(line.text);
@@ -696,6 +779,10 @@
       if (node.name === "FencedCode" || node.name === "CodeBlock") return null;
       if (node.name !== "ListItem") continue;
       const first = doc.lineAt(node.from), at = node.from - first.from;
+      // a line the parse carries on into the item that the card does not is
+      // an ordinary line, and so it is here
+      const head = QUOTE_HEAD.exec(first.text)![0].length;
+      if (first.number !== line.number && !isBlank(line.text) && !indentedPast(line.text, at - head, head > 0)) continue;
       // a marker still waiting for its space is the character it was typed as
       const m = /^(?:(\d{1,9})([.)])|([-+*]))([ \t]+)/.exec(first.text.slice(at));
       if (m) items.unshift({ item: node, own: first.from === line.from, from: at, to: at + m[0].length,
@@ -969,37 +1056,33 @@
     };
   }
 
-  // ---- Backspace after a quote's angle ---------------------------------------
-  // Backspace right after the space that finishes a line's quote angles takes
-  // that space and nothing more. A quote begins at its space here, so the bar
-  // goes and the angle stays, the character it was typed as, as a heading's
-  // hash stays when its space goes. The pack's Backspace below would take the
-  // angle with it.
-  function deleteQuoteSpace(view: CmView) {
+  // ---- Backspace is one character ---------------------------------------------
+  // A marker is taken off a character at a time, as a quote's angle and a
+  // heading's hash are: "- " becomes "-" and then nothing, "3. " becomes "3."
+  // and "3" and nothing, a nested item the same, with no marker taken whole and
+  // no list marker turned into the spaces that hold a line inside the item
+  // above. What is left of the marker is plain text until it is gone.
+  //
+  // Two things the editor's own Backspace would take more than one character
+  // for are the exceptions. It takes a whole indent unit when only blanks
+  // stand before the caret, and it steps over a quote's hidden angles whole.
+  // Here a nested item's blanks, and the one character before a quote's
+  // hidden angles, are taken singly too. Everywhere else the editor's own
+  // Backspace is left to do what it does.
+  function deleteOne(view: CmView) {
     const state = view.state, range = state.selection.main;
     if (state.selection.ranges.length > 1 || !range.empty) return false;
-    const line = state.doc.lineAt(range.head), angles = QUOTED.exec(line.text);
-    if (!angles || range.head - line.from !== angles[0].length) return false;
+    const line = state.doc.lineAt(range.head);
+    if (range.head === line.from) return false;
+    let afterAngles = false;
+    state.field(layerExtension!).atoms.between(range.head, range.head, (from, to) => { if (to === range.head) afterAngles = true; });
+    if (!afterAngles && /[^ \t]/.test(line.text.slice(0, range.head - line.from))) return false;
     view.dispatch(state.update({
       changes: { from: range.head - 1, to: range.head },
       scrollIntoView: true,
       userEvent: "delete.backward",
     }));
     return true;
-  }
-
-  // ---- Backspace after a marker ---------------------------------------------
-  // The pack's own Backspace, which takes a list marker or a quote's angle off
-  // whole when the caret stands right after it (deleteMarkupBackward). Its
-  // keymap is left out of this row for the sake of its return key, so its
-  // Backspace is taken from that keymap and put in the row's own.
-  let markupBack: import("@codemirror/view").Command | null | undefined = null;
-  function deleteMarkupBackward(C: Cm6) {
-    if (markupBack) return markupBack;
-    const probe = C.EditorState.create({ extensions: C.markdown() });
-    for (const set of probe.facet(C.keymap))
-      for (const binding of set) if (binding.key === "Backspace" && !markupBack) markupBack = binding.run;
-    return markupBack || (() => false);
   }
 
   // ---- deleting to the row's edge -------------------------------------------
@@ -1148,6 +1231,156 @@
     return true;
   }
 
+  // ---- Tab in a block of code ------------------------------------------------
+  // Inside a fenced block of code Tab indents and Shift+Tab outdents, and the
+  // key stays in the row. With nothing picked Tab puts spaces at the caret, up to
+  // the next stop; with words picked it indents every line of the pick. Spaces
+  // show the same in the card, whatever a tab would be worth there. A fence's
+  // own lines are not code and leave the key to the page. A block that stands
+  // inside an item or a quote keeps what holds it there: the quote's angles, and
+  // the blanks its fence stands on, are never taken off.
+  const CODE_STEP = 4;
+  // the lines of every block of code that are its code, each with how many
+  // blanks the block's fence stands on after the quote's angles
+  function codeLines(C: Cm6, state: CmState) {
+    const found = new Map<number, number>(), doc = state.doc;
+    C.syntaxTree(state).iterate({ enter: node => {
+      if (node.name !== "FencedCode") return;
+      const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
+      const marks = node.node.getChildren("CodeMark");
+      if (!marks.length) return;
+      const closed = marks.length > 1 && doc.lineAt(marks[marks.length - 1].from).number > first.number;
+      const floor = marks[0].from - first.from - QUOTE_HEAD.exec(first.text)![0].length;
+      for (let n = first.number + 1; n <= last.number - (closed ? 1 : 0); n++) found.set(n, floor);
+    } });
+    return found;
+  }
+  function codeIndent(C: Cm6, view: CmView, outward: boolean) {
+    const state = view.state, doc = state.doc, range = state.selection.main;
+    if (state.selection.ranges.length > 1) return false;
+    const code = codeLines(C, state);
+    const first = doc.lineAt(range.from).number;
+    let last = doc.lineAt(range.to).number;
+    // a pick that ends at the head of a line does not take that line
+    if (last > first && doc.lineAt(range.to).from === range.to) last--;
+    for (let n = first; n <= last; n++) if (!code.has(n)) return false;
+    const changes: ComposeChange[] = [];
+    if (!outward && range.empty) {
+      const line = doc.line(first), col = range.head - line.from - QUOTE_HEAD.exec(line.text)![0].length;
+      const pad = " ".repeat(CODE_STEP - (Math.max(col, 0) % CODE_STEP));
+      view.dispatch({ changes: { from: range.head, insert: pad }, selection: { anchor: range.head + pad.length },
+                      scrollIntoView: true, userEvent: "input.indent" });
+      return true;
+    }
+    for (let n = first; n <= last; n++) {
+      const line = doc.line(n), head = line.from + QUOTE_HEAD.exec(line.text)![0].length;
+      const rest = line.text.slice(head - line.from), floor = code.get(n)!;
+      if (!outward) {
+        if (/\S/.test(rest) || first === last) changes.push({ from: head, to: head, insert: " ".repeat(CODE_STEP) });
+        continue;
+      }
+      const blanks = /^[ \t]*/.exec(rest)![0];
+      let drop = 0;
+      while (drop < CODE_STEP && floor + drop < blanks.length && blanks[floor + drop] === " ") drop++;
+      if (!drop && floor < blanks.length && blanks[floor] === "\t") drop = 1;
+      if (drop) changes.push({ from: head + floor, to: head + floor + drop, insert: "" });
+    }
+    if (!changes.length) return true;   // nothing to take off, and the key stays in the row
+    const set = state.changes(changes);
+    view.dispatch({ changes: set, selection: { anchor: set.mapPos(range.anchor, 1), head: set.mapPos(range.head, 1) },
+                    scrollIntoView: true, userEvent: outward ? "delete.dedent" : "input.indent" });
+    return true;
+  }
+
+  // ---- bold, italic and a link from the keyboard --------------------------------
+  // Command with B wraps the picked words in two stars, with I in one, and with
+  // K makes them the words of a link whose address is typed next, as in
+  // Obsidian. Pressed again over words that are already wrapped it takes the
+  // stars off. A pick over several lines is wrapped a line at a time, since the
+  // card draws a span inside one line and not over a line break, and the
+  // blanks at either end of a line and a line's own list or quote marker stay
+  // outside the stars. With nothing picked the pair goes in with the caret
+  // between: "**|**", "*|*", "[|]()".
+  const STARS = /\*+$/;
+  const LINE_MARKS = /^(?: {0,3}>[ \t]?)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:#{1,6}[ \t]+)?/;
+  // whether a run of this many stars on either side of words includes this mark:
+  // two stars are bold, one is italic, and three are both
+  function starred(run: number, mark: string) {
+    return mark.length === 2 ? run >= 2 : run % 2 === 1;
+  }
+  function starsBefore(state: CmState, at: number) {
+    const line = state.doc.lineAt(at), run = STARS.exec(line.text.slice(0, at - line.from));
+    return run ? run[0].length : 0;
+  }
+  function starsAfter(state: CmState, at: number) {
+    const line = state.doc.lineAt(at), run = /^\*+/.exec(line.text.slice(at - line.from));
+    return run ? run[0].length : 0;
+  }
+  function markWords(view: CmView, mark: string) {
+    const state = view.state, doc = state.doc, range = state.selection.main;
+    if (state.selection.ranges.length > 1) return false;
+    const width = mark.length, changes: ComposeChange[] = [];
+    if (range.empty) {
+      const run = Math.min(starsBefore(state, range.head), starsAfter(state, range.head));
+      if (starred(run, mark)) {
+        changes.push({ from: range.head - width, to: range.head, insert: "" }, { from: range.head, to: range.head + width, insert: "" });
+        view.dispatch({ changes, selection: { anchor: range.head - width }, scrollIntoView: true, userEvent: "input" });
+      } else {
+        view.dispatch({ changes: { from: range.head, insert: mark + mark }, selection: { anchor: range.head + width },
+                        scrollIntoView: true, userEvent: "input" });
+      }
+      return true;
+    }
+    // each line's words: the pick on that line, less its blanks and its markers
+    const spans: { from: number; to: number; wrapped: boolean; inside: boolean }[] = [];
+    for (let n = doc.lineAt(range.from).number, last = doc.lineAt(range.to).number; n <= last; n++) {
+      const line = doc.line(n);
+      let from = Math.max(range.from, line.from), to = Math.min(range.to, line.to);
+      if (from === line.from) from += LINE_MARKS.exec(line.text)![0].length;
+      while (from < to && /[ \t]/.test(doc.sliceString(from, from + 1))) from++;
+      while (to > from && /[ \t]/.test(doc.sliceString(to - 1, to))) to--;
+      if (to <= from) continue;
+      const text = doc.sliceString(from, to);
+      const outside = starred(Math.min(starsBefore(state, from), starsAfter(state, to)), mark);
+      const lead = /^\*+/.exec(text), tail = STARS.exec(text);
+      const inner = starred(Math.min(lead ? lead[0].length : 0, tail ? tail[0].length : 0, Math.floor(text.length / 2)), mark);
+      spans.push({ from, to, wrapped: outside || inner, inside: !outside && inner });
+    }
+    if (!spans.length) return true;
+    const off = spans.every(span => span.wrapped);
+    for (const span of spans) {
+      if (off) {
+        const at = span.inside ? [span.from, span.to - width] : [span.from - width, span.to];
+        changes.push({ from: at[0], to: at[0] + width, insert: "" }, { from: at[1], to: at[1] + width, insert: "" });
+      } else if (!span.wrapped) {
+        changes.push({ from: span.from, to: span.from, insert: mark }, { from: span.to, to: span.to, insert: mark });
+      }
+    }
+    const set = state.changes(changes), back = range.anchor > range.head;
+    const from = set.mapPos(range.from, 1), to = set.mapPos(range.to, -1);
+    view.dispatch({ changes: set, selection: back ? { anchor: to, head: from } : { anchor: from, head: to },
+                    scrollIntoView: true, userEvent: "input" });
+    return true;
+  }
+  function linkWords(view: CmView) {
+    const state = view.state, doc = state.doc, range = state.selection.main;
+    if (state.selection.ranges.length > 1) return false;
+    if (range.empty) {
+      view.dispatch({ changes: { from: range.head, insert: "[]()" }, selection: { anchor: range.head + 1 },
+                      scrollIntoView: true, userEvent: "input" });
+      return true;
+    }
+    // a link is drawn inside one line, so a pick over several is left as it is
+    let { from, to } = range;
+    if (doc.lineAt(from).number !== doc.lineAt(to).number) return true;
+    while (from < to && /[ \t]/.test(doc.sliceString(from, from + 1))) from++;
+    while (to > from && /[ \t]/.test(doc.sliceString(to - 1, to))) to--;
+    if (to <= from) return true;
+    view.dispatch({ changes: [{ from, insert: "[" }, { from: to, insert: "]()" }], selection: { anchor: to + 3 },
+                    scrollIntoView: true, userEvent: "input" });
+    return true;
+  }
+
   // ---- pasting words with their formatting ----------------------------------
   // Words copied from a page arrive as markdown, as Obsidian takes them in
   // (its "Convert pasted HTML to Markdown"): bold, italic, struck and code
@@ -1239,11 +1472,42 @@
   // was and its paragraphs stay inside it. Null when the caret is in no quote.
   function quotedPaste(state: CmState, text: string) {
     const range = state.selection.main, line = state.doc.lineAt(range.from);
-    const angles = QUOTED.exec(line.text);
-    if (!angles || range.from - line.from < angles[0].length || !text.includes("\n")) return null;
-    return text.split("\n").map((part, at) => (at ? angles[0] + part : part)).join("\n");
+    const head = quoteHead(state.doc, line.number);
+    if (!head || range.from - line.from < head || !text.includes("\n")) return null;
+    const angles = line.text.slice(0, head);
+    return text.split("\n").map((part, at) => (at ? angles + part : part)).join("\n");
   }
-  function pasteMarkdown(event: ClipboardEvent, view: CmView) {
+  // Plain lines pasted at the head of a list item's words make an item each, as
+  // typing them with a new line between would: the first goes in where the caret
+  // is, and every other line has the marker a new line would carry, counting on
+  // in a numbered list (the items after it follow). A blank line makes no item.
+  // Lines that bring markers of their own are pasted as they are. Null when the
+  // caret is not past an item's own marker, or the paste is one line.
+  const LISTED = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
+  function listPaste(C: Cm6, state: CmState, text: string) {
+    if (!text.includes("\n")) return null;
+    const range = state.selection.main, found = containers(C, state, range.from);
+    const item = found && found.items.find(it => it.own);
+    if (!found || !item || range.from - found.line.from < item.to || range.to > found.line.to) return null;
+    const parts = text.split("\n").filter(part => part.trim());
+    if (parts.length < 2 || parts.some(part => LISTED.test(part))) return null;
+    const head = found.line.text.slice(0, item.from);
+    const mark = (n: number) => (item.number == null ? item.mark! : String(Math.min(item.number + n, 999999999)) + item.mark) + item.space;
+    const insert = parts[0] + parts.slice(1).map((part, n) => "\n" + head + mark(n + 1) + part).join("");
+    const changes: ComposeChange[] = [{ from: range.from, to: range.to, insert }];
+    if (item.number != null) countOn(state, item.item!, item.number, item.number + parts.length - 1, changes);
+    return { changes, selection: { anchor: range.from + insert.length } };
+  }
+  // The change plain pasted words make: one item a line in a list item, every
+  // line inside a quote, or null when the editor is to paste them as they are
+  function pasteChange(C: Cm6, state: CmState, words: string) {
+    const listed = listPaste(C, state, words);
+    if (listed) return listed;
+    const quoted = quotedPaste(state, words), range = state.selection.main;
+    return quoted == null ? null
+      : { changes: { from: range.from, to: range.to, insert: quoted }, selection: { anchor: range.from + quoted.length } };
+  }
+  function pasteMarkdown(C: Cm6, event: ClipboardEvent, view: CmView) {
     const data = event.clipboardData;
     if (!data || (data.files && data.files.length)) return false;
     const html = data.getData("text/html");
@@ -1251,11 +1515,14 @@
     if (html) {
       try { text = htmlMarkdown(html); } catch (error) { text = null; }
     }
-    // plain words are the editor's own to paste, but in a quote
-    const words = text ?? data.getData("text/plain").replace(/\r\n?/g, "\n");
-    const quoted = quotedPaste(view.state, words);
-    if (quoted == null && text == null) return false;
-    view.dispatch(view.state.replaceSelection(quoted ?? words), { userEvent: "input.paste", scrollIntoView: true });
+    // plain words are the editor's own to paste, but in a list item or a quote
+    if (text == null) {
+      const made = pasteChange(C, view.state, data.getData("text/plain").replace(/\r\n?/g, "\n"));
+      if (!made) return false;
+      view.dispatch(view.state.update({ ...made, userEvent: "input.paste", scrollIntoView: true }));
+      return true;
+    }
+    view.dispatch(view.state.replaceSelection(quotedPaste(view.state, text) ?? text), { userEvent: "input.paste", scrollIntoView: true });
     return true;
   }
 
@@ -1264,10 +1531,13 @@
     const keys: import("@codemirror/view").KeyBinding[] = [
       ...PAGE_CHORDS,
       ...C.historyKeymap,
-      { key: "Backspace", run: deleteQuoteSpace },
-      { key: "Backspace", run: deleteMarkupBackward(C) },
+      { key: "Backspace", run: deleteOne, shift: deleteOne },
       { key: "Backspace", run: deleteEmojiBackward, shift: deleteEmojiBackward },
-      { key: "Tab", run: view => listIndent(C, view, false), shift: view => listIndent(C, view, true) },
+      { key: "Tab", run: view => codeIndent(C, view, false) || listIndent(C, view, false),
+        shift: view => codeIndent(C, view, true) || listIndent(C, view, true) },
+      { key: "Mod-b", run: view => markWords(view, "**") },
+      { key: "Mod-i", run: view => markWords(view, "*") },
+      { key: "Mod-k", run: linkWords },
       { mac: "Mod-Backspace", run: view => deleteToRowEdge(C, view, false) },
       { mac: "Mod-Delete", run: view => deleteToRowEdge(C, view, true) },
       { key: "Alt-ArrowUp", run: view => paragraphEdge(view, false), shift: view => paragraphStep(view, false) },
@@ -1297,7 +1567,7 @@
       // return goes on carrying a quote or a list down and ends a list once;
       // on a line with neither it makes one line and no more.
       C.EditorView.domEventHandlers({
-        paste: pasteMarkdown,
+        paste: (event, view) => pasteMarkdown(C, event, view),
         // A character typed with the caret between a quote's hidden angles,
         // or over a pick that starts or ends at them, goes in where the
         // editor's own caret is. The browser can only stand its caret beside
@@ -1997,5 +2267,7 @@
     // change its new line makes on a state
     freshState,
     newlineChange,
+    // and the change plain pasted words make on a state
+    pasteChange,
   };
 });

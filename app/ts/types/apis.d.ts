@@ -361,6 +361,7 @@ interface ComposeOptions {
 type CmState = import("@codemirror/state").EditorState;
 type CmView = import("@codemirror/view").EditorView;
 type CmLine = import("@codemirror/state").Line;
+type CmText = import("@codemirror/state").Text;
 // the editor's view with its own measuring pass, which the package's typings keep
 // internal (EditorView.measure, there at runtime in the vendored bundle):
 // compose-format.js finishes the editor's measuring with it before it writes a row's
@@ -423,6 +424,12 @@ interface ComposeRow<T extends HTMLElement = ComposeHost> extends ComposeField<T
   newline: (event: KeyboardEvent) => boolean;
   enterTrace: ((step: string, event: KeyboardEvent, branch: string) => void) | null;
 }
+// how a line of a fenced block of code stands in it (the layer's walk): whether it is the
+// block's first line, which holds the opening fence, and whether it is its last
+interface ComposeCodeLine {
+  first: boolean;
+  last: boolean;
+}
 // the run a line's quote angles take (the layer's walk): where it starts and ends, its
 // space included, whether that space has been typed, and where its last angle stands
 interface ComposeQuoteRun {
@@ -482,6 +489,10 @@ interface ComposeFormatApi {
     selection: { anchor: number };
     carries: boolean;
   };
+  pasteChange(C: Cm6, state: import("@codemirror/state").EditorState, words: string): {
+    changes: { from: number; to: number; insert: string }[] | { from: number; to: number; insert: string };
+    selection: { anchor: number };
+  } | null;
 }
 
 // ---- folder-picker.js (FolderPicker) --------------------------------------------------

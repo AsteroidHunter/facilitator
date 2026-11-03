@@ -190,3 +190,18 @@ test("an item's words sit straight over the list nested under them", () => {
   // and words after something other than a list keep theirs
   assert.match(markdown.render("- one\n  ```\n  x\n  ```"), /^<ul><li><p>one<\/p><div class="codeblockwrap"/);
 });
+
+test("a line right after a list is a paragraph of its own unless it is indented under an item", () => {
+  assert.equal(markdown.render("- milk\n- eggs\nBuy them today"),
+    "<ul><li>milk</li><li>eggs</li></ul><p>Buy them today</p>");
+  assert.equal(markdown.render("1. a\n2. b\nthen text"), "<ol><li>a</li><li>b</li></ol><p>then text</p>");
+  assert.equal(markdown.render("- a\n\nafter"), "<ul><li>a</li></ul><p>after</p>");
+  // an indented line is the item's second line, and under a nested item it
+  // is the parent's when it is indented as far as the parent's words
+  assert.equal(markdown.render("- one\n  more"), "<ul><li>one<br>more</li></ul>");
+  assert.equal(markdown.render("- a\n  - b\n  back in a"), "<ul><li>a<ul><li>b</li></ul><p>back in a</p></li></ul>");
+  assert.equal(markdown.render("- a\n  - b\n    deeper"), "<ul><li>a<ul><li>b<br>deeper</li></ul></li></ul>");
+  // a list inside a quote ends where the quote does, and a later list is a new one
+  assert.equal(markdown.render("> - a\nlazy"), "<blockquote><ul><li>a</li></ul></blockquote><p>lazy</p>");
+  assert.equal(markdown.render("- a\nlazy\n- b"), "<ul><li>a</li></ul><p>lazy</p><ul><li>b</li></ul>");
+});
