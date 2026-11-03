@@ -8189,7 +8189,7 @@ function renderMiniCards(state: BoardReading){
       // answers true once the board has the message, false when it did not
       // arrive, and null when there was nothing to send
       const fire = async () => {
-        const text = ta.value.trim();
+        const text = ComposeFormat.outgoing(ta.value);
         if (!text) return null;
         send.disabled = true;
         // the message comes into the sent panel at the press, cut to its preview

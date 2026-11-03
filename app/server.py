@@ -11409,13 +11409,25 @@ def _hearing(fn):
     return heard
 
 
+def _message_words(text: str) -> str:
+    """A message's words as the board keeps them: the blank lines before the
+    first line and the whitespace after the last are cut, the first line's own
+    indent stays (four spaces there are a block of code). A body of nothing
+    but whitespace comes back empty, as strip() made it, and is refused as an
+    empty message is."""
+    return re.sub(r"\A(?:[^\S\n]*\n)+", "", text.rstrip())
+
+
 def _endpoint(fn, body: str = "none", cap: int = MAX_TEXT_BODY,
               too_large: str = "body too large", stateful: bool = False):
     """One route: read the request on the loop, do its work in a thread,
     answer from the loop. body is none for a GET, text for the plain text
     bodies most POSTs carry (utf-8, replacement characters for anything else,
-    stripped, as always) and raw for the routes whose bytes are the content.
-    An agent's request on one of LANE_ROUTES is its lane's agent heard."""
+    stripped, as always), message for the reader's words (the same, but only
+    the blank lines before them and the whitespace after them go, since the
+    first line's own indent is part of what was typed: _message_words) and
+    raw for the routes whose bytes are the content. An agent's request on one
+    of LANE_ROUTES is its lane's agent heard."""
     async def endpoint(request: Request) -> Response:
         q = _query(request.scope)
         route, box = q.path, q.one("box")
@@ -11434,7 +11446,12 @@ def _endpoint(fn, body: str = "none", cap: int = MAX_TEXT_BODY,
                 # nobody to answer; the empty answer below goes nowhere
                 _debug("hungup", box, route=_route_name(route))
                 return Response(status_code=400)
-            payload = raw if body == "raw" else raw.decode("utf-8", "replace").strip()
+            if body == "raw":
+                payload = raw
+            elif body == "message":
+                payload = _message_words(raw.decode("utf-8", "replace"))
+            else:
+                payload = raw.decode("utf-8", "replace").strip()
         try:
             if stateful:
                 outcome = await run_in_threadpool(_run_state_request, work, q, payload)
@@ -12178,7 +12195,7 @@ ROUTES = [
     Route("/upload", _get_upload_receipt, methods=["GET"]),
     Route("/clientlog", _endpoint(_post_clientlog, "raw", CLIENT_MAX_BODY, "report batch too large"), methods=["POST"]),
     Route("/navsave", _endpoint(_post_navsave, "raw", MAX_TEXT_BODY), methods=["POST"]),
-    Route("/send", _state_endpoint(_post_send, "text"), methods=["POST"]),
+    Route("/send", _state_endpoint(_post_send, "message"), methods=["POST"]),
     Route("/typing", _endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
