@@ -1839,6 +1839,24 @@
     return field;
   }
 
+  // ---- what a send takes from the row ---------------------------------------
+  // The end of the words is trimmed, and blank lines at the start, but not the
+  // first line's own indent: four spaces there are a block of code. A marker a
+  // new line carried down under a list item or a quote line and nothing was
+  // typed after (a lone "-", "3." or ">") is the end of the words too, and is
+  // not sent as a stray line of its own. Whichever face the row is wearing.
+  const EMPTY_MARKER = /^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d{1,9}[.)])?$/;
+  const MARKED_LINE = /^[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])/;
+  function outgoing(text: string) {
+    const lines = String(text == null ? "" : text).replace(/\s+$/, "").replace(/^(?:[ \t]*\n)+/, "").split("\n");
+    while (lines.length > 1 && /\S/.test(lines[lines.length - 1]) && EMPTY_MARKER.test(lines[lines.length - 1]) &&
+           MARKED_LINE.test(lines[lines.length - 2])) {
+      lines.pop();
+      lines[lines.length - 1] = lines[lines.length - 1].replace(/\s+$/, "");
+    }
+    return lines.join("\n");
+  }
+
   // The handle a row was attached with, for a caller holding only the field.
   function fieldOf(ta: unknown) {
     for (const field of fields) if (field.ta === ta) return field;
@@ -1862,7 +1880,7 @@
 
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
-    settled, available,
+    settled, available, outgoing,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it
     preload: bundle,

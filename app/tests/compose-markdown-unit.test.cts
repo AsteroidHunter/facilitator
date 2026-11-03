@@ -56,3 +56,31 @@ test("an address in angle brackets is a link without its brackets, in the row an
   assert.equal(card.render("<mailto:a@b.c> z"), "<p>&lt;mailto:a@b.c&gt; z</p>");
   assert.deepEqual(drawn("<a@b.c> z"), []);
 });
+
+// --- what a send takes from the row -------------------------------------------
+
+test("a send leaves a carried empty marker out and keeps a code block's indent", () => {
+  const sent = (text: string) => api.outgoing(text);
+  // the marker a new line carried down, with nothing typed after it
+  assert.equal(sent("- one\n- "), "- one");
+  assert.equal(sent("- one\n-"), "- one");
+  assert.equal(sent("1. a\n   1. b\n   2. "), "1. a\n   1. b");
+  assert.equal(sent("1. a\n2. b\n3. "), "1. a\n2. b");
+  assert.equal(sent("> hi\n> "), "> hi");
+  assert.equal(sent("> - a\n> - "), "> - a");
+  assert.equal(sent("- one  \n- \n"), "- one");
+  // the first line's own indent goes with it; blank lines before it do not
+  assert.equal(sent("    four spaces"), "    four spaces");
+  assert.equal(sent("\n\n  \n    code\n    more\n\n"), "    code\n    more");
+  assert.equal(sent("  \n\t \n"), "");
+  // a marker on its own, or under a line that is no list and no quote, is
+  // what was typed
+  assert.equal(sent("-"), "-");
+  assert.equal(sent("> "), ">");
+  assert.equal(sent("```\n-"), "```\n-");
+  assert.equal(sent("Title\n---"), "Title\n---");
+  assert.equal(sent("- one\n- two"), "- one\n- two");
+  // and the card draws what is sent: a block of code, and no stray marker
+  assert.match(card.render(sent("    four spaces")), /^<div class="codeblockwrap"[^>]*>.*<code>four spaces<\/code>/);
+  assert.equal(card.render(sent("- one\n- ")), "<ul><li>one</li></ul>");
+});

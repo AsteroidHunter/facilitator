@@ -1402,7 +1402,7 @@ function doSend(id: string, opts?: { advance?: boolean }){
   const trace = tracePhone("begin", "send", { box: id });
   const el = ensureCard(id);
   if (!el){ endPhoneTrace(trace); return; }
-  const typed = el.ta.value.trim();
+  const typed = ComposeFormat.outgoing(el.ta.value);
   if (!typed && !traySendable(el)){ endPhoneTrace(trace); return; }
   // a file still on its way holds the send: the words stay in the row and go
   // with their files the moment the last one lands (trayLanded)

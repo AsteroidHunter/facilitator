@@ -468,6 +468,7 @@ interface ComposeFormatApi {
   readerInput(event: Event | null | undefined): boolean;
   settled(): Promise<boolean>;
   available(): boolean;
+  outgoing(text: string): string;
   preload(): Promise<boolean>;
   freshState(C: Cm6, field: object, text: string, at?: number | { anchor?: number; head?: number } | null):
     import("@codemirror/state").EditorState;

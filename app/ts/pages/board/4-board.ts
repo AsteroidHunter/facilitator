@@ -3365,7 +3365,7 @@ function deskMessage(el: CardParts, typed: string){
 async function doSend(id: string, opts: DeskSendOpts){
   opts = opts || {};
   const el = els[id];
-  const typed = el.ta.value.trim();
+  const typed = ComposeFormat.outgoing(el.ta.value);
   if (!typed && !traySendable(el)) return;
   // a file still on its way holds the send: the words stay in the row and go
   // with their files the moment the last one lands (trayLanded)
