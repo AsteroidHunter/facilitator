@@ -1292,6 +1292,95 @@
     return true;
   }
 
+  // ---- bold, italic and a link from the keyboard --------------------------------
+  // Command with B wraps the picked words in two stars, with I in one, and with
+  // K makes them the words of a link whose address is typed next, as in
+  // Obsidian. Pressed again over words that are already wrapped it takes the
+  // stars off. A pick over several lines is wrapped a line at a time, since the
+  // card draws a span inside one line and not over a line break, and the
+  // blanks at either end of a line and a line's own list or quote marker stay
+  // outside the stars. With nothing picked the pair goes in with the caret
+  // between: "**|**", "*|*", "[|]()".
+  const STARS = /\*+$/;
+  const LINE_MARKS = /^(?: {0,3}>[ \t]?)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:#{1,6}[ \t]+)?/;
+  // whether a run of this many stars on either side of words includes this mark:
+  // two stars are bold, one is italic, and three are both
+  function starred(run, mark) {
+    return mark.length === 2 ? run >= 2 : run % 2 === 1;
+  }
+  function starsBefore(state, at) {
+    const line = state.doc.lineAt(at), run = STARS.exec(line.text.slice(0, at - line.from));
+    return run ? run[0].length : 0;
+  }
+  function starsAfter(state, at) {
+    const line = state.doc.lineAt(at), run = /^\*+/.exec(line.text.slice(at - line.from));
+    return run ? run[0].length : 0;
+  }
+  function markWords(view, mark) {
+    const state = view.state, doc = state.doc, range = state.selection.main;
+    if (state.selection.ranges.length > 1) return false;
+    const width = mark.length, changes = [];
+    if (range.empty) {
+      const run = Math.min(starsBefore(state, range.head), starsAfter(state, range.head));
+      if (starred(run, mark)) {
+        changes.push({ from: range.head - width, to: range.head, insert: "" }, { from: range.head, to: range.head + width, insert: "" });
+        view.dispatch({ changes, selection: { anchor: range.head - width }, scrollIntoView: true, userEvent: "input" });
+      } else {
+        view.dispatch({ changes: { from: range.head, insert: mark + mark }, selection: { anchor: range.head + width },
+                        scrollIntoView: true, userEvent: "input" });
+      }
+      return true;
+    }
+    // each line's words: the pick on that line, less its blanks and its markers
+    const spans = [];
+    for (let n = doc.lineAt(range.from).number, last = doc.lineAt(range.to).number; n <= last; n++) {
+      const line = doc.line(n);
+      let from = Math.max(range.from, line.from), to = Math.min(range.to, line.to);
+      if (from === line.from) from += LINE_MARKS.exec(line.text)[0].length;
+      while (from < to && /[ \t]/.test(doc.sliceString(from, from + 1))) from++;
+      while (to > from && /[ \t]/.test(doc.sliceString(to - 1, to))) to--;
+      if (to <= from) continue;
+      const text = doc.sliceString(from, to);
+      const outside = starred(Math.min(starsBefore(state, from), starsAfter(state, to)), mark);
+      const lead = /^\*+/.exec(text), tail = STARS.exec(text);
+      const inner = starred(Math.min(lead ? lead[0].length : 0, tail ? tail[0].length : 0, Math.floor(text.length / 2)), mark);
+      spans.push({ from, to, wrapped: outside || inner, inside: !outside && inner });
+    }
+    if (!spans.length) return true;
+    const off = spans.every(span => span.wrapped);
+    for (const span of spans) {
+      if (off) {
+        const at = span.inside ? [span.from, span.to - width] : [span.from - width, span.to];
+        changes.push({ from: at[0], to: at[0] + width, insert: "" }, { from: at[1], to: at[1] + width, insert: "" });
+      } else if (!span.wrapped) {
+        changes.push({ from: span.from, to: span.from, insert: mark }, { from: span.to, to: span.to, insert: mark });
+      }
+    }
+    const set = state.changes(changes), back = range.anchor > range.head;
+    const from = set.mapPos(range.from, 1), to = set.mapPos(range.to, -1);
+    view.dispatch({ changes: set, selection: back ? { anchor: to, head: from } : { anchor: from, head: to },
+                    scrollIntoView: true, userEvent: "input" });
+    return true;
+  }
+  function linkWords(view) {
+    const state = view.state, doc = state.doc, range = state.selection.main;
+    if (state.selection.ranges.length > 1) return false;
+    if (range.empty) {
+      view.dispatch({ changes: { from: range.head, insert: "[]()" }, selection: { anchor: range.head + 1 },
+                      scrollIntoView: true, userEvent: "input" });
+      return true;
+    }
+    // a link is drawn inside one line, so a pick over several is left as it is
+    let { from, to } = range;
+    if (doc.lineAt(from).number !== doc.lineAt(to).number) return true;
+    while (from < to && /[ \t]/.test(doc.sliceString(from, from + 1))) from++;
+    while (to > from && /[ \t]/.test(doc.sliceString(to - 1, to))) to--;
+    if (to <= from) return true;
+    view.dispatch({ changes: [{ from, insert: "[" }, { from: to, insert: "]()" }], selection: { anchor: to + 3 },
+                    scrollIntoView: true, userEvent: "input" });
+    return true;
+  }
+
   // ---- pasting words with their formatting ----------------------------------
   // Words copied from a page arrive as markdown, as Obsidian takes them in
   // (its "Convert pasted HTML to Markdown"): bold, italic, struck and code
@@ -1446,6 +1535,9 @@
       { key: "Backspace", run: deleteEmojiBackward, shift: deleteEmojiBackward },
       { key: "Tab", run: view => codeIndent(C, view, false) || listIndent(C, view, false),
         shift: view => codeIndent(C, view, true) || listIndent(C, view, true) },
+      { key: "Mod-b", run: view => markWords(view, "**") },
+      { key: "Mod-i", run: view => markWords(view, "*") },
+      { key: "Mod-k", run: linkWords },
       { mac: "Mod-Backspace", run: view => deleteToRowEdge(C, view, false) },
       { mac: "Mod-Delete", run: view => deleteToRowEdge(C, view, true) },
       { key: "Alt-ArrowUp", run: view => paragraphEdge(view, false), shift: view => paragraphStep(view, false) },

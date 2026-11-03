@@ -386,3 +386,44 @@ test("Tab indents in a block of code and Shift+Tab outdents, and elsewhere Tab i
   assert.equal(tab("```\nx\n```", { anchor: 0, head: 6 }).took, false);
 });
 
+// --- Command with B, I and K --------------------------------------------------------------
+
+test("Command with B and I wraps picked words in stars and takes them off again", () => {
+  const key = (name: string, text: string, from: number, to = from) =>
+    pressed(text, { anchor: from, head: to }, name);
+  assert.deepEqual(key("Mod-b", "two words", 4, 9), { took: true, text: "two **words**", anchor: 6, head: 11 });
+  assert.deepEqual(key("Mod-i", "two words", 4, 9), { took: true, text: "two *words*", anchor: 5, head: 10 });
+  // again over the same words, the stars come off
+  assert.equal(key("Mod-b", "two **words**", 6, 11).text, "two words");
+  assert.equal(key("Mod-i", "two *words*", 5, 10).text, "two words");
+  // and over the words with the stars picked as well
+  assert.equal(key("Mod-b", "two **words**", 4, 13).text, "two words");
+  // bold and italic are separate: each is added and taken off alone
+  assert.equal(key("Mod-i", "**words**", 2, 7).text, "***words***");
+  assert.equal(key("Mod-b", "***words***", 3, 8).text, "*words*");
+  assert.equal(key("Mod-i", "***words***", 3, 8).text, "**words**");
+  // the blanks at the ends of the pick stay outside the stars
+  assert.equal(key("Mod-b", "two words ", 3, 10).text, "two **words** ");
+  // a pick over several lines is wrapped a line at a time, markers left out
+  assert.equal(key("Mod-b", "one\ntwo words", 0, 13).text, "**one**\n**two words**");
+  assert.equal(key("Mod-b", "- one\n- two", 0, 11).text, "- **one**\n- **two**");
+  assert.equal(key("Mod-b", "**one**\n**two**", 0, 15).text, "one\ntwo");
+  // nothing picked: the empty pair, caret between, and again the pair goes
+  assert.deepEqual(key("Mod-b", "a ", 2), { took: true, text: "a ****", anchor: 4, head: 4 });
+  assert.deepEqual(key("Mod-i", "a ", 2), { took: true, text: "a **", anchor: 3, head: 3 });
+  assert.deepEqual(key("Mod-b", "a ****", 4), { took: true, text: "a ", anchor: 2, head: 2 });
+  assert.deepEqual(key("Mod-i", "a **", 3), { took: true, text: "a ", anchor: 2, head: 2 });
+  // what the row draws and the card draws is bold
+  assert.deepEqual(drawn("two **words**"), ["hide **", "hide **", "cf-strong **words**"]);
+  assert.equal(card.render("two **words**"), "<p>two <b>words</b></p>");
+});
+
+test("Command with K makes picked words a link and waits for its address", () => {
+  const key = (text: string, from: number, to = from) => pressed(text, { anchor: from, head: to }, "Mod-k");
+  assert.deepEqual(key("see docs", 4, 8), { took: true, text: "see [docs]()", anchor: 11, head: 11 });
+  assert.deepEqual(key("see ", 4), { took: true, text: "see []()", anchor: 5, head: 5 });
+  // the blanks at the ends of the pick stay outside, and a pick over several
+  // lines is no link, though the key stays in the row
+  assert.equal(key("see docs ", 4, 9).text, "see [docs]() ");
+  assert.deepEqual(key("one\ntwo", 0, 7), { took: true, text: "one\ntwo", anchor: 0, head: 7 });
+});
