@@ -222,6 +222,35 @@ test("a new line in the middle of an item keeps no space either side of the brea
   assert.deepEqual(nl("one two", 3), ["one\n two", 4]);
 });
 
+// --- a line right after a list is a paragraph of its own -------------------------------
+
+test("a line right after a list is its own paragraph, in the row and in the card", () => {
+  const items = (text: string) => lineClasses(text).map(classes => /\bcf-li\b/.test(classes));
+  // CommonMark would carry the line on into the last item; the card does not
+  assert.deepEqual(items("- milk\n- eggs\nBuy them today"), [true, true, false]);
+  assert.equal(card.render("- milk\n- eggs\nBuy them today"), "<ul><li>milk</li><li>eggs</li></ul><p>Buy them today</p>");
+  assert.deepEqual(items("1. a\n2. b\nthen text"), [true, true, false]);
+  assert.equal(card.render("1. a\n2. b\nthen text"), "<ol><li>a</li><li>b</li></ol><p>then text</p>");
+  // indented under the item it is the item's second line, as it was
+  assert.deepEqual(items("- one\n  more"), [true, true]);
+  assert.equal(card.render("- one\n  more"), "<ul><li>one<br>more</li></ul>");
+  // under a nested item, indented as far as the parent's words, it is the parent's
+  assert.deepEqual(items("- a\n  - b\n  back in a"), [true, true, true]);
+  assert.equal(card.render("- a\n  - b\n  back in a"), "<ul><li>a<ul><li>b</li></ul><p>back in a</p></li></ul>");
+  // a quote ends the same way, and a list inside one ends where the quote does
+  assert.equal(card.render("> - a\nlazy"), "<blockquote><ul><li>a</li></ul></blockquote><p>lazy</p>");
+  assert.deepEqual(items("> - a\nlazy"), [true, false]);
+  // a new line made after the list is an ordinary line
+  const nl = (text: string, at: number) => {
+    const before = state(text, at), spec = api.newlineChange(C, before);
+    return before.update({ changes: spec.changes, selection: spec.selection }).state.doc.toString();
+  };
+  assert.equal(nl("- milk\nafter", 12), "- milk\nafter\n");
+  // a quote written inside an item belongs to the item, and so do its lines
+  assert.deepEqual(items("1. one\n   > two\n   > three"), [true, true, true]);
+  assert.equal(nl("1. one\n   > two", 15), "1. one\n   > two\n   > ");
+});
+
 // --- a > with no space is a quote ------------------------------------------------------
 
 test("an angle with words straight after it is a quote, as the card reads it", () => {

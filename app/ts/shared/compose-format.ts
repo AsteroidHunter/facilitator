@@ -444,8 +444,13 @@
             // line without an angle of its own, as the card draws it
             let quoted = false;
             for (let up = list.parent; up && !quoted; up = up.parent) quoted = up.name === "Blockquote";
+            // and where the card ends it: a line with no marker that is not
+            // indented past the item's own marker is a paragraph of its own,
+            // which CommonMark would have carried on into the item
+            const quoteLen = QUOTE_HEAD.exec(line.text)![0].length, markCol = mark.from - line.from - quoteLen;
             for (let n = line.number; n <= last; n++) {
               if (quoted && n > line.number && !/^ {0,3}>/.test(doc.line(n).text)) break;
+              if (n > line.number && !isBlank(doc.line(n).text) && !indentedPast(doc.line(n).text, markCol, quoteLen > 0)) break;
               hang.set(n, Math.max(hang.get(n) || 0, column));
             }
             return;
@@ -685,6 +690,18 @@
   const QUOTED = /^ {0,3}(?:>[ \t]?)*>(?:[ \t]|(?=[^>]))/;
   const BARE_ANGLES = /^ {0,3}(?:>[ \t]?)*>$/;
   const ANGLE = / {0,3}>( ?)/y;
+  // the quote angles at the head of a line, finished or not
+  const QUOTE_HEAD = /^(?: {0,3}>[ \t]?)*/;
+  // Whether a line holds only blanks, and whether its first word stands further in
+  // than a column, counted from after the quote's angles when the item it is a
+  // line of stands in a quote, with a tab as four
+  const isBlank = (text: string) => !/\S/.test(text);
+  function indentedPast(text: string, col: number, quoted: boolean) {
+    const rest = quoted ? text.slice(QUOTE_HEAD.exec(text)![0].length) : text;
+    let width = 0;
+    for (const ch of /^[ \t]*/.exec(rest)![0]) width += ch === "\t" ? 4 - (width % 4) : 1;
+    return width > col;
+  }
   // Whether a line of angles with nothing after them is the blank line between
   // two paragraphs of a quote ("> a", ">", "> b"): it has to have a quoted line
   // above it and one below it, with only other such lines in between. Anywhere
@@ -726,6 +743,10 @@
       if (node.name === "FencedCode" || node.name === "CodeBlock") return null;
       if (node.name !== "ListItem") continue;
       const first = doc.lineAt(node.from), at = node.from - first.from;
+      // a line the parse carries on into the item that the card does not is
+      // an ordinary line, and so it is here
+      const head = QUOTE_HEAD.exec(first.text)![0].length;
+      if (first.number !== line.number && !isBlank(line.text) && !indentedPast(line.text, at - head, head > 0)) continue;
       // a marker still waiting for its space is the character it was typed as
       const m = /^(?:(\d{1,9})([.)])|([-+*]))([ \t]+)/.exec(first.text.slice(at));
       if (m) items.unshift({ item: node, own: first.from === line.from, from: at, to: at + m[0].length,
