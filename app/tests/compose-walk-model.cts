@@ -851,9 +851,17 @@ function ones(run: ComposeWalkItem[]) {
 
 // ---- paste ------
 const URLISH = /^(https?:\/\/|mailto:|xmpp:|www\.)/;
+// box: lines pasted into a quote stay in it, each after the first given the
+// angles the caret's line starts with
+function quotedPaste(s: ComposeWalkState, text: string) {
+  const line = lineAt(splitLines(s.doc), from(s));
+  const angles = QUOTE_LIVE.exec(line.text);
+  if (!angles || from(s) - line.from < angles[0].length || !text.includes("\n")) return text;
+  return text.split("\n").map((part, at) => (at ? angles[0] + part : part)).join("\n");
+}
 function paste(s: ComposeWalkState, data: ComposeWalkPaste, face: string, C: ComposeWalkEditor): ComposeWalkState {
   const plain = String(data.plain || "").replace(/\r\n?/g, "\n");
-  if (face === "formatted" && data.markdown != null) return typeText(s, data.markdown);   // obsidian: html arrives as markdown
+  if (face === "formatted" && data.markdown != null) return typeText(s, quotedPaste(s, data.markdown));   // obsidian: html arrives as markdown
   if (face === "formatted" && from(s) !== to(s) && URLISH.test(plain) && linkable(s, C)) {
     // cm and obsidian: a link pasted over words in one run makes them its text
     const url = /^www\./.test(plain) ? "https://" + plain : plain;
@@ -861,7 +869,7 @@ function paste(s: ComposeWalkState, data: ComposeWalkPaste, face: string, C: Com
     const doc = s.doc.slice(0, a) + "[" + s.doc.slice(a, b) + "](" + url + ")" + s.doc.slice(b);
     return s.anchor <= s.head ? st(doc, a + 1, b + 1) : st(doc, b + 1, a + 1);
   }
-  return typeText(s, plain);
+  return typeText(s, face === "formatted" ? quotedPaste(s, plain) : plain);
 }
 
 // cm: only words with no markup of their own in the pick or at its edges, and

@@ -73,6 +73,16 @@ test("Backspace after a marker takes the marker, as the editor's markdown comman
   assert.deepEqual(bs("ok \u{1F44D}\u{1F3FD}", 7), M.st("ok ", 3), "an emoji goes whole");
 });
 
+test("lines pasted into a quote stay in it", () => {
+  const paste = (doc: string, at: number, data: ComposeWalkPaste) => M.paste(M.st(doc, at), data, "formatted", C);
+  assert.deepEqual(paste("> ", 2, { plain: "one\r\ntwo" }), M.st("> one\n> two", 11));
+  assert.deepEqual(paste(">> deep", 7, { plain: "a\nb" }), M.st(">> deepa\n>> b", 13));
+  assert.deepEqual(paste("> ", 2, { plain: "a\nb", html: "<p>a</p><p>b</p>", markdown: "a\n\nb" }),
+                   M.st("> a\n> \n> b", 10), "a paragraph break stays inside the quote");
+  assert.deepEqual(paste("hi", 2, { plain: "a\nb" }), M.st("hia\nb", 5), "outside a quote the words go as they are");
+  assert.deepEqual(M.paste(M.st("> ", 2), { plain: "a\nb" }, "plain", C), M.st("> a\nb", 5), "the plain field takes them as they are");
+});
+
 test("Tab nests a list item and Shift+Tab brings it out; elsewhere Tab leaves the box", () => {
   assert.deepEqual(M.tab(M.st("- a\n- b", 7), false, "formatted").state, M.st("- a\n  - b", 9));
   assert.deepEqual(M.tab(M.st("- a\n  - b", 9), true, "formatted").state, M.st("- a\n- b", 7));
