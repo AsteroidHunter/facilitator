@@ -1103,15 +1103,28 @@
     const text = blocks(body.childNodes, false);
     return formatted && text ? text : null;
   }
+  // Lines pasted into a quote stay in it: every line after the first is given
+  // the angles the caret's line starts with, so the quote goes on as deep as it
+  // was and its paragraphs stay inside it. Null when the caret is in no quote.
+  function quotedPaste(state: CmState, text: string) {
+    const range = state.selection.main, line = state.doc.lineAt(range.from);
+    const angles = QUOTED.exec(line.text);
+    if (!angles || range.from - line.from < angles[0].length || !text.includes("\n")) return null;
+    return text.split("\n").map((part, at) => (at ? angles[0] + part : part)).join("\n");
+  }
   function pasteMarkdown(event: ClipboardEvent, view: CmView) {
     const data = event.clipboardData;
     if (!data || (data.files && data.files.length)) return false;
     const html = data.getData("text/html");
-    if (!html) return false;
-    let text = null;
-    try { text = htmlMarkdown(html); } catch (error) { text = null; }
-    if (text == null) return false;
-    view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+    let text: string | null = null;
+    if (html) {
+      try { text = htmlMarkdown(html); } catch (error) { text = null; }
+    }
+    // plain words are the editor's own to paste, but in a quote
+    const words = text ?? data.getData("text/plain").replace(/\r\n?/g, "\n");
+    const quoted = quotedPaste(view.state, words);
+    if (quoted == null && text == null) return false;
+    view.dispatch(view.state.replaceSelection(quoted ?? words), { userEvent: "input.paste", scrollIntoView: true });
     return true;
   }
 
