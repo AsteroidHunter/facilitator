@@ -7,6 +7,8 @@ const path: typeof import("node:path") = require('node:path');
 const vm: typeof import("node:vm") = require('node:vm');
 const read: (name: string) => string = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
 const logic = read('card-logic.js');
+// what a send takes from the row is the composer's own rule, used as it is
+const { outgoing }: ComposeFormatApi = require('../compose-format.js');
 function between(source: string, start: string, end: string) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
@@ -45,6 +47,7 @@ function fixture(mode: string, extra: DockedReplyKeysCard[] = []) {
     FOCUS: true, phoneDeveloperMode: false, macHost: mode === 'narrow Mac' ? {} : null, innerWidth: desktop ? 1440 : 390,
     selectedId: null, activeOwner: 'one', lastState: { boxes: [card('reply', { docked: true }), card('before', { ts: 30 }), card('after', { ts: 1 }), ...extra] },
     els: {}, hist: null, enterAgain: null, phoneEnterAgain: null, autoNext: null, AUTONEXT_MS: 0,
+    ComposeFormat: { outgoing },
     curWs: () => ({ id: 'work' }), ticketsShown: () => true,
     tracePhone() {}, endPhoneTrace() {}, syncSpinner() {}, h: node,
     // the list's height and the bin can's place under the pointer are painting too

@@ -9,6 +9,8 @@ const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const vm: typeof import("node:vm") = require("node:vm");
+// what a send takes from the row is the composer's own rule, used as it is
+const { outgoing }: ComposeFormatApi = require("../compose-format.js");
 
 const ROOT = process.env.RAIL_SOURCE_ROOT || path.resolve(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
@@ -87,7 +89,7 @@ function page() {
       addEventListener() {} },
     window: { addEventListener() {} },
     getComputedStyle: () => ({ paddingTop: "8px", paddingBottom: "12px" }),
-    ComposeFormat: { focused: () => false },
+    ComposeFormat: { focused: () => false, outgoing },
     els: {},
   } satisfies MacAttachRailWindow);
   vm.runInContext(read("card-markdown.js"), ctx);
@@ -211,9 +213,11 @@ const landed = async (xhr: XHR, name: string) => { xhr.reply(200, OK(name)); awa
 
 test("sending words alone is what it always was", async () => {
   const { ctx, el, sent } = desk();
-  el.ta.value = "  plain words \n";
+  el.ta.value = "\n  plain words \n";
   await ctx.doSend("c1", { advance: false });
-  assert.deepEqual(sent.map(s => s.text), ["plain words"]);
+  // the end and the blank lines at the start are trimmed, and the first line
+  // keeps its own indent, which can be a block of code (ComposeFormat.outgoing)
+  assert.deepEqual(sent.map(s => s.text), ["  plain words"]);
   assert.equal(sent[0].route, "/send?box=c1");
   assert.equal(el.ta.value, "");
 });
