@@ -156,10 +156,33 @@
     return { escaped, nextBracket, parenClose };
   }
 
-  function closingDelimiter(text, delimiter, from, structure) {
+  // CommonMark's flanking rules for an emphasis marker, read off the whole run
+  // of that marker the position stands in: a run opens only with no space after
+  // it and closes only with no space before it (a mark beside it asks for a
+  // space or a mark on its other side), so a star with a space on its inner
+  // side ("2 * 3 * 4", "** a **") is the character it was typed as, as the
+  // composer draws it
+  const PUNCTUATION = /[\p{P}\p{S}]/u;
+  function flanking(text, at, structure) {
+    const marker = text[at];
+    let from = at, to = at;
+    while (from > 0 && text[from - 1] === marker && !structure.escaped[from - 1]) from--;
+    while (to < text.length && text[to] === marker) to++;
+    const before = from > 0 ? text[from - 1] : " ", after = to < text.length ? text[to] : " ";
+    const spaceBefore = /\s/.test(before), spaceAfter = /\s/.test(after);
+    const markBefore = PUNCTUATION.test(before), markAfter = PUNCTUATION.test(after);
+    return {
+      left: !spaceAfter && (!markAfter || spaceBefore || markBefore),
+      right: !spaceBefore && (!markBefore || spaceAfter || markAfter),
+    };
+  }
+
+  function closingDelimiter(text, delimiter, from, structure,
+                            emphasis) {
     let at = text.indexOf(delimiter, from);
     while (at >= 0) {
-      if (!structure.escaped[at] && text.slice(from, at).trim()) return at;
+      if (!structure.escaped[at] && text.slice(from, at).trim() &&
+          (!emphasis || flanking(text, at, structure).right)) return at;
       at = text.indexOf(delimiter, at + delimiter.length);
     }
     return -1;
@@ -290,9 +313,10 @@
       // to render as. Nothing new is accepted here that was not accepted
       // before; the run is only cut in the right place. A triple with no
       // closing triple falls through to the pair below exactly as it did.
-      const both = text.startsWith("***", i) ? "***" : text.startsWith("___", i) ? "___" : null;
+      const opens = (text[i] === "*" || text[i] === "_") && flanking(text, i, structure).left;
+      const both = !opens ? null : text.startsWith("***", i) ? "***" : text.startsWith("___", i) ? "___" : null;
       if (both) {
-        const close = closingDelimiter(text, both, i + 3, structure);
+        const close = closingDelimiter(text, both, i + 3, structure, true);
         if (close >= 0) {
           html += "<em><b>" + renderInline(text.slice(i + 3, close), (depth || 0) + 1) + "</b></em>";
           i = close + 3;
@@ -300,9 +324,9 @@
         }
       }
 
-      const strong = text.startsWith("**", i) ? "**" : text.startsWith("__", i) ? "__" : null;
+      const strong = !opens ? null : text.startsWith("**", i) ? "**" : text.startsWith("__", i) ? "__" : null;
       if (strong) {
-        const close = closingDelimiter(text, strong, i + 2, structure);
+        const close = closingDelimiter(text, strong, i + 2, structure, true);
         if (close >= 0) {
           html += "<b>" + renderInline(text.slice(i + 2, close), (depth || 0) + 1) + "</b>";
           i = close + 2;
@@ -319,10 +343,10 @@
         }
       }
 
-      if (text[i] === "*" || text[i] === "_") {
+      if (opens) {
         const marker = text[i];
         const wordUnderscore = marker === "_" && i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]);
-        const close = wordUnderscore ? -1 : closingDelimiter(text, marker, i + 1, structure);
+        const close = wordUnderscore ? -1 : closingDelimiter(text, marker, i + 1, structure, true);
         if (close >= 0 && !(marker === "_" && /[\p{L}\p{N}]/u.test(text[close + 1] || ""))) {
           html += "<em>" + renderInline(text.slice(i + 1, close), (depth || 0) + 1) + "</em>";
           i = close + 1;

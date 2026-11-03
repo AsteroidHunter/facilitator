@@ -58,12 +58,33 @@ test("a triple inside a block is the same triple", () => {
 // Pinned as they are and not as they ought to be. An unbalanced run has always
 // left a marker standing where a stricter reader would have left none, and this
 // renderer has always read an underscore in the middle of a word as a marker.
-// The first three lines are untouched by the fix above. The fourth is the one
-// place the fix is visible in this laxness rather than beside it: the triple
-// form now does what the pair form has always done in the middle of a word.
+// The first and third lines are untouched by the fix above. The fourth is the
+// one place the fix is visible in this laxness rather than beside it: the
+// triple form now does what the pair form has always done in the middle of a
+// word. The second is the flanking rules below: a run with no word after it
+// closes nothing, so it stays as typed.
 test("the renderer's own long-standing laxness is pinned", () => {
   assert.equal(render("***alpha** tail*"), "<p><b>*alpha</b> tail*</p>");
-  assert.equal(render("***alpha"), "<p><em>*</em>alpha</p>");
+  assert.equal(render("***alpha"), "<p>***alpha</p>");
   assert.equal(render("a__b__c"), "<p>a<b>b</b>c</p>");
   assert.equal(render("a___b___c"), "<p>a<em><b>b</b></em>c</p>");
+});
+
+// A marker with a space on its inner side opens or closes nothing, as
+// CommonMark's flanking rules say and as the composer already draws it: the
+// stars of a sum, and stars spaced off the words, are the characters typed.
+test("a marker with a space on its inner side is a character", () => {
+  assert.equal(render("2 * 3 * 4"), "<p>2 * 3 * 4</p>");
+  assert.equal(render("** a ** and * b *"), "<p>** a ** and * b *</p>");
+  assert.equal(render("__ a __ and _ b _"), "<p>__ a __ and _ b _</p>");
+  assert.equal(render("*** a ***"), "<p>*** a ***</p>");
+  assert.equal(render("a * b*"), "<p>a * b*</p>");
+  // closing needs a word before it, so the first closer that has one is taken
+  assert.equal(render("*a * b*"), "<p><em>a * b</em></p>");
+  assert.equal(render("**a ** b**"), "<p><b>a ** b</b></p>");
+  // beside punctuation a run still opens and closes where CommonMark lets it
+  assert.equal(render("(*a*)"), "<p>(<em>a</em>)</p>");
+  assert.equal(render("**\"a\"**"), "<p><b>&quot;a&quot;</b></p>");
+  assert.equal(render("a*b*c"), "<p>a<em>b</em>c</p>");
+  assert.equal(render("x*(y)*"), "<p>x*(y)*</p>");
 });
