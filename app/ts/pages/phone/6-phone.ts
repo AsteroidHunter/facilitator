@@ -5002,6 +5002,7 @@ const touchScreen = window.matchMedia! ? matchMedia("(pointer: coarse)") : { mat
 let dockAway = false, dockHidden = false, dockTimer: number | null = null, dockInset = 0, dockRise = 0, dockBand = 0;
 // a field that takes typing; a switch or a button focused in the settings does not
 function typingFocus(){
+  if (!document.hasFocus()) return false;   // back from another app the phone gives the page no keys until a tap, so a caret left in the box is not typing
   const a = document.activeElement as PageElement | null;
   if (!a || a === document.body) return false;
   if (a.isContentEditable || a.matches("textarea")) return true;
@@ -5076,6 +5077,7 @@ let wideUp = false, wideStarted = false, wideEnded = false, wideLanded = false, 
 let wideClock: number | null = null, wideRelease: (() => void) | null = null, returningFoot: HTMLElement | null = null, returnTimer: number | null = null;
 
 function focusedFoot(){
+  if (!document.hasFocus()) return null;
   const a = document.activeElement, compose = a && a.closest ? a.closest(".compose") : null;
   return compose ? compose.parentElement : null;
 }
@@ -5250,6 +5252,9 @@ window.addEventListener("resize", () => {
   if (el) el.tick();   // the row wraps at a new width
 });
 window.addEventListener("orientationchange", () => { baseline = 0; reconcile(); });
+// the page getting or losing the keys decides whether a caret left in a box is typing
+for (const type of ["focus", "blur", "pageshow"] as const) window.addEventListener(type, reconcile);
+document.addEventListener("visibilitychange", reconcile);
 // a window scrolled while a field is focused with no keyboard up is the phone
 // fighting the box: back on the same frame. with the keyboard up the close
 // pass owns the residue
