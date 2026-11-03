@@ -116,7 +116,15 @@ interface ComposeWalkLineRecord extends ComposeWalkLine {
   cont?: ComposeWalkCont;
   inline: number | null;
   code: boolean;
+  block?: ComposeWalkBlock;
+  fenceAt?: number;
   contexts: ComposeWalkContainer[];
+}
+// where a line of a fenced block of code stands in it (block): whether it is the first
+// line, with the opening fence, and whether it is the last
+interface ComposeWalkBlock {
+  first: boolean;
+  last: boolean;
 }
 
 // ---- compose-walk-model.cts: what is drawn on each line ------------------------------
@@ -132,7 +140,7 @@ interface ComposeWalkSpan extends ComposeWalkRange {
 }
 // what one line shows (drawn): the characters on show, each run of them in one style,
 // and whether the line carries the quote bar, hangs on an item, paints a bullet round,
-// and its heading level (0 for none)
+// its heading level (0 for none), and whether it is a line of a fenced block of code
 interface ComposeWalkDrawnLine {
   shown: string;
   runs: [string, string][];
@@ -140,6 +148,7 @@ interface ComposeWalkDrawnLine {
   item: boolean;
   bullet: boolean;
   heading: number;
+  code: boolean;
 }
 
 // ---- compose-walk-model.cts: the vendored editor, read for its markdown parser ------

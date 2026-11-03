@@ -233,7 +233,8 @@ function installHelper() {
         }
         const heading = /\bcf-h([1-6])\b/.exec(line.className);
         return { shown, runs, quote: line.classList.contains("cf-quote"), item: line.classList.contains("cf-li"),
-                 bullet: !!line.querySelector(".cf-bullet"), heading: heading ? +heading[1] : 0 };
+                 bullet: !!line.querySelector(".cf-bullet"), heading: heading ? +heading[1] : 0,
+                 code: line.classList.contains("cf-codeblock") };
       });
       return out;
     },
@@ -460,9 +461,9 @@ async function runCell(P: ComposeWalkBrowserTab, shape: string, doc: string, at:
     if (last && !plain) {
       const expected = M.drawn(C, model.doc, [{ from: Math.min(model.anchor, model.head), to: Math.max(model.anchor, model.head) }]);
       const actual = got.lines;
-      // an empty line hangs on an item's column or does not, and either way
-      // there is nothing on it to see
-      const alike = (e: ComposeWalkDrawnLine, a: ComposeWalkDrawnLine | undefined) => !!a && same({ ...e, item: e.shown ? e.item : null }, { ...a, item: e.shown ? a.item : null });
+      // an empty line, or one of blanks, hangs on an item's column or does not,
+      // and either way there is nothing on it to see
+      const alike = (e: ComposeWalkDrawnLine, a: ComposeWalkDrawnLine | undefined) => !!a && same({ ...e, item: e.shown.trim() ? e.item : null }, { ...a, item: e.shown.trim() ? a.item : null });
       if (expected.length !== actual.length || expected.some((line, i) => !alike(line, actual[i]))) {
         const n = expected.findIndex((line, i) => !alike(line, actual[i]));
         return fail("drawing", { line: n + 1, ...expected[n] }, { line: n + 1, ...(actual[n] || null) }, "drawn");

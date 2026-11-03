@@ -27,12 +27,17 @@ const SHAPES = {
   "empty item": "- ",
   "empty number under text": "intro\n2. ",
   "line straight under a list": "- one\nafter",
+  "line straight under numbers": "1. one\n2. two\nafter",
+  "line under a nested item": "- one\n  - two\n  back in one",
   "item with a second line": "- one\n  more",
   "quote": "> quoted words",
   "quote lines": "> one\n> two",
   "quote then text": "> said\nreply",
   "quoted list": "> - item\n> - next",
   "nested quote": ">> deep",
+  "quote with no space": ">hi",
+  "quote with a blank line": "> one\n>\n> two",
+  "angle alone": ">",
   "heading": "# Title",
   "heading and body": "## Sub\nbody text",
   "text then heading": "intro\n# Head",
@@ -44,6 +49,8 @@ const SHAPES = {
   "long wrapped item": "- " + LONG,
   "emoji and accents": "café 👍🏽 naïve 1\ufe0f\u20e3 ok",
   "fenced code": "```\n- code\n```",
+  "fenced code between text": "text\n```js\nlet a\n  b()\n```\nafter",
+  "fenced code never closed": "```\ncode",
   "indented code": "    code line",
 };
 
@@ -282,7 +289,9 @@ function step(s: ComposeWalkState, st: ComposeWalkStep, face: string, layout: Co
       let a = row.from, b = row.to;
       while (a < b && hidden.has(a)) a++;
       while (b > a && hidden.has(b - 1)) b--;
-      return { from: a, to: b };
+      // a row with nothing on show (a quote's blank line, all angles) has its
+      // own edges to go to
+      return a < b ? { from: a, to: b } : row;
     };
   }
   const moved = M.move(s, bare, shift, face, seen);
