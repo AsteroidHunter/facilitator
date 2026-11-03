@@ -201,6 +201,13 @@
     return D.mark({ class: cls, attributes: { style: "--cf-w:" + width + "ch" } });
   }
 
+  // Whether the sent card makes a link of this address: the card's own
+  // renderer is asked (CardMarkdown.safeLinkTarget), on any page that has it
+  function linkable(target) {
+    const card = (globalThis).CardMarkdown;
+    return !card || card.safeLinkTarget(target) != null;
+  }
+
   // The one walk over the tree, collecting what to draw. Written as a state
   // field and not a view plugin for the reason the board's markdown layer is:
   // the state is what the editor measures its own height from.
@@ -271,6 +278,10 @@
           if (node.name === "Link") {
             const marks = node.node.getChildren("LinkMark");
             if (marks.length < 4 || !node.node.getChild("URL") || !oneLine(node.from, node.to)) return;
+            // the card links only an address it trusts and shows any other link
+            // as the characters it was typed as, words and all, so this does too
+            const target = doc.sliceString(marks[2].to, marks[marks.length - 1].from);
+            if (!linkable(target)) return false;
             if (marks[1].from > marks[0].to) out.push(link.range(marks[0].to, marks[1].from));
             if (!hot(node.from, node.to)) {
               out.push(hide.range(node.from, marks[0].to));
