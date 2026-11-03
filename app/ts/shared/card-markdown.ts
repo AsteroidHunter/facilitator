@@ -240,6 +240,17 @@
     return { ...trimmed, end: end - trimmed.trailing.length };
   }
 
+  // The cards a message or a reply names by [[title]]: {title: card id}, as the
+  // board found them when the words were written (server.py, cards named in
+  // messages). render() holds them for the one call it makes. A title with no
+  // entry is the characters it was typed as, and so is every [[ ]] when there
+  // are none, which is what an older board sends. A function stands for the refs
+  // where they are not known yet (a page's own send, before the board has saved
+  // it): it is asked the id of each title the words write out, and answers null for
+  // a title that names no card.
+  let cardRefs: CardRefs | CardResolver | null = null;
+  const CARD_LINK = /\[\[([^\[\]\n]+)\]\]/y;
+
   function plainAlt(label: string) {
     return label.replace(/\\([\\`*_[\]{}()#+\-.!~|])/g, "$1").replace(/[`*_~]/g, "");
   }
@@ -275,6 +286,21 @@
         html += target ? renderAttachment(target, plainAlt(image.label), true) : escapeHTML(image.raw);
         i = image.end;
         continue;
+      }
+
+      // a card named by its title: the title drawn as a link to the card the
+      // board found for it, with the card's id on it for the page to open
+      if (cardRefs && text[i] === "[" && text[i + 1] === "[") {
+        CARD_LINK.lastIndex = i;
+        const named = CARD_LINK.exec(text);
+        const card = !named ? null : typeof cardRefs === "function" ? cardRefs(named[1]) :
+          Object.hasOwn(cardRefs, named[1]) ? cardRefs[named[1]] : null;
+        if (named && card) {
+          html += '<span class="cardlink" role="link" data-card="' + escapeAttribute(card) + '">' +
+                  escapeHTML(named[1]) + "</span>";
+          i += named[0].length;
+          continue;
+        }
       }
 
       const link = text[i] === "[" ? bracketTarget(text, i, false, structure) : null;
@@ -688,8 +714,14 @@
     return html;
   }
 
-  function render(source: unknown) {
-    return renderBlocks(String(source == null ? "" : source).replace(/\r\n?/g, "\n").split("\n"), 0);
+  function render(source: unknown, refs?: CardRefs | CardResolver | null) {
+    const held = cardRefs;
+    cardRefs = refs && (typeof refs === "object" || typeof refs === "function") ? refs : null;
+    try {
+      return renderBlocks(String(source == null ? "" : source).replace(/\r\n?/g, "\n").split("\n"), 0);
+    } finally {
+      cardRefs = held;
+    }
   }
 
   return { render, renderInline, escapeHTML, escapeAttribute, safeLinkTarget, safeImageTarget, copyCodeBlock,

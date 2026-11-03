@@ -1,0 +1,139 @@
+// Cards named in a message, without a browser. The renderer draws [[title]] as a link only
+// for a title the board found a card for (refs), and leaves every other [[ ]] as typed, and
+// draws nothing when there are no refs, which is what an older board sends. The list under
+// [[ in a card's typing row is worked out by two plain functions of card-logic.js: where the
+// brackets are being written, and which titles it offers.
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const vm: typeof import("node:vm") = require("node:vm");
+
+const markdown: CardMarkdownApi = require("../card-markdown.js");
+
+const link = (id: string, title: string) => `<span class="cardlink" role="link" data-card="${id}">${title}</span>`;
+
+test("a title with a card behind it is drawn as a link and no other brackets are", () => {
+  assert.equal(markdown.render("see [[Garden plan]] now", { "Garden plan": "m12" }),
+    `<p>see ${link("m12", "Garden plan")} now</p>`);
+  assert.equal(markdown.render("see [[Nothing]] now", { "Garden plan": "m12" }), "<p>see [[Nothing]] now</p>",
+    "a title the board found no card for stays as typed");
+  assert.equal(markdown.render("see [[Garden plan]] now", {}), "<p>see [[Garden plan]] now</p>");
+  assert.equal(markdown.render("see [[Garden plan]] now", null), "<p>see [[Garden plan]] now</p>");
+  assert.equal(markdown.render("see [[Garden plan]] now"), "<p>see [[Garden plan]] now</p>",
+    "an older board sends no refs and the words read exactly as they did");
+  assert.equal(markdown.render("see [[garden plan]]", { "Garden plan": "m12" }), "<p>see [[garden plan]]</p>",
+    "only the exact title names a card");
+  assert.equal(markdown.render("[[Garden plan]] and [[Garden plan]]", { "Garden plan": "m12" }),
+    `<p>${link("m12", "Garden plan")} and ${link("m12", "Garden plan")}</p>`);
+});
+
+test("a title written in code, behind a backslash or across brackets names nothing", () => {
+  const refs = { "Garden plan": "m12" };
+  assert.equal(markdown.render("`[[Garden plan]]`", refs), '<p><code class="inlinecode">[[Garden plan]]</code></p>');
+  assert.equal(markdown.render("\\[[Garden plan]]", refs), "<p>[[Garden plan]]</p>");
+  assert.doesNotMatch(markdown.render("```\n[[Garden plan]]\n```", refs), /cardlink/);
+  assert.doesNotMatch(markdown.render("    [[Garden plan]]", refs), /cardlink/);
+  assert.doesNotMatch(markdown.render("[[Garden [plan]]", { "Garden [plan": "m1" }), /cardlink/,
+    "a title cannot hold a bracket");
+  assert.doesNotMatch(markdown.render("[[Garden\nplan]]", { "Garden\nplan": "m1" }), /cardlink/,
+    "a title cannot run over a line");
+  assert.doesNotMatch(markdown.render("[[]]", { "": "m1" }), /cardlink/);
+});
+
+test("a title is drawn inside the other things a line can hold, and is only text and an id", () => {
+  const refs = { "Garden plan": "m12", "<b>&": "m3", "constructor": "m4" };
+  assert.match(markdown.render("- item [[Garden plan]]\n- **bold [[Garden plan]]**", refs),
+    new RegExp(`<li>item ${link("m12", "Garden plan")}</li>`));
+  assert.match(markdown.render("# Heading [[Garden plan]]", refs), /<h1>Heading <span class="cardlink"/);
+  assert.match(markdown.render("> quoted [[Garden plan]]", refs), /<blockquote><p>quoted <span class="cardlink"/);
+  assert.match(markdown.render("| a |\n| --- |\n| [[Garden plan]] |", refs), /<td>.*cardlink/);
+  assert.match(markdown.render("**bold [[Garden plan]]**", refs), new RegExp(`<b>bold ${link("m12", "Garden plan")}</b>`));
+  assert.equal(markdown.render("[[<b>&]]", refs), `<p>${link("m3", "&lt;b&gt;&amp;")}</p>`, "the title is escaped");
+  assert.equal(markdown.render("[[x]]", { x: 'm1" onclick="alert(1)' }),
+    '<p><span class="cardlink" role="link" data-card="m1&quot; onclick=&quot;alert(1)">x</span></p>',
+    "the id cannot leave its attribute");
+  assert.doesNotMatch(markdown.render("[[toString]] [[__proto__]]", {}), /cardlink/,
+    "a name every object has is not a title");
+  assert.equal(markdown.render("[[constructor]]", Object.create(null, { constructor: { value: "m4", enumerable: true } })),
+    `<p>${link("m4", "constructor")}</p>`);
+});
+
+test("a function stands for the refs, and is asked only about titles that are written out", () => {
+  const asked: string[] = [];
+  const html = markdown.render("[[A]] `[[B]]` \\[[C]] [[D]]", title => {
+    asked.push(title);
+    return title === "A" ? "m1" : null;
+  });
+  assert.deepEqual([...new Set(asked)], ["A", "D"]);
+  assert.equal(html, `<p>${link("m1", "A")} <code class="inlinecode">[[B]]</code> [[C]] [[D]]</p>`);
+});
+
+test("one render's refs are not another's", () => {
+  const refs = { "Garden plan": "m12" };
+  markdown.render("[[Garden plan]]", refs);
+  assert.equal(markdown.render("[[Garden plan]]"), "<p>[[Garden plan]]</p>");
+  assert.equal(markdown.renderInline("[[Garden plan]]"), "[[Garden plan]]");
+});
+
+// ---- card-logic.js's two plain functions for the list under [[ ----------------------------
+
+const noop = () => {};
+const sandbox: Record<string, any> = {
+  document: { createElement: () => ({ style: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false } }),
+    getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener: noop, body: {} },
+  setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop,
+  requestAnimationFrame: noop, console, localStorage: { getItem: () => null, setItem: noop },
+  navigator: {}, location: {},
+};
+sandbox.window = sandbox; sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(require("node:path").resolve(__dirname, "..", "card-logic.js"), "utf8"), sandbox);
+const { cardLinkQuery, cardLinkMatches } = sandbox;
+
+test("the brackets being written are found at the caret", () => {
+  assert.deepEqual({ ...cardLinkQuery("see [[Gar", 9) }, { from: 6, to: 9, query: "Gar" });
+  assert.deepEqual({ ...cardLinkQuery("[[", 2) }, { from: 2, to: 2, query: "" });
+  assert.deepEqual({ ...cardLinkQuery("a [[Ga\nsecond line", 6) }, { from: 4, to: 6, query: "Ga" });
+  assert.deepEqual({ ...cardLinkQuery("[[Pl]] x", 4) }, { from: 2, to: 6, query: "Pl" },
+    "a title already closed after the caret is part of the pick");
+  assert.deepEqual({ ...cardLinkQuery("[[Pl an]] x", 4) }, { from: 2, to: 9, query: "Pl" });
+  assert.equal(cardLinkQuery("[[Pl]] x", 8), null, "after a closed title the caret is outside the brackets");
+  assert.equal(cardLinkQuery("see Gar", 7), null);
+  assert.equal(cardLinkQuery("a [[x] y", 8), null);
+  assert.equal(cardLinkQuery("\\[[x", 4), null, "a bracket behind a backslash is not a title");
+  assert.equal(cardLinkQuery("[[a\nb", 5), null, "a title does not run over a line");
+  assert.deepEqual({ ...cardLinkQuery("[[A]] and [[B", 13) }, { from: 12, to: 13, query: "B" });
+});
+
+type Card = { id: string; title: string; owner: string; ts?: number };
+const cards: Card[] = [
+  { id: "m1", title: "Garden plan", owner: "facilitator", ts: 10 },
+  { id: "m2", title: "Plan the garden", owner: "pastureland", ts: 30 },
+  { id: "m3", title: "Backyard planning", owner: "facilitator", ts: 20 },
+  { id: "m4", title: "Garden plan", owner: "pastureland", ts: 5 },
+  { id: "m5", title: "…", owner: "facilitator" },
+  { id: "m6", title: "Has [brackets] plan", owner: "facilitator" },
+  { id: "m7", title: "", owner: "facilitator" },
+  { id: "m8", title: "Unrelated", owner: "facilitator" },
+];
+// the sandbox makes its own arrays, which the assertions compare by realm as well as by contents
+const titles = (rows: { title: string }[]) => Array.from(rows, r => r.title);
+
+const ids = (rows: { id: string }[]) => Array.from(rows, r => r.id);
+
+test("the titles offered hold what was typed, the best first", () => {
+  assert.deepEqual(titles(cardLinkMatches(cards, "plan", "m8", "facilitator")),
+    ["Plan the garden", "Backyard planning", "Garden plan"],
+    "titles that begin with it first, then the rest by the lane's own cards, then the newest");
+  assert.deepEqual(ids(cardLinkMatches(cards, "garden", "m8", "facilitator")), ["m1", "m2"],
+    "two cards with one title are one row, the one in the card's own lane");
+  assert.deepEqual(ids(cardLinkMatches(cards, "garden", "m8", "pastureland")), ["m4", "m2"],
+    "and the other card's when the card being written on is in the other lane");
+  assert.deepEqual(titles(cardLinkMatches(cards, "GARDEN PL", "m8", null)), ["Garden plan"], "case is not asked for");
+  assert.deepEqual(ids(cardLinkMatches(cards, "", "m8", "facilitator")), ["m3", "m1", "m2"],
+    "with nothing typed every title is offered, but never the card itself, a card not yet named, " +
+    "one that cannot be written between brackets, or one with no title");
+  assert.deepEqual(ids(cardLinkMatches(cards, "zzz", "m8", null)), []);
+  const many = Array.from({ length: 20 }, (_, i) => ({ id: "n" + i, title: "Plan " + i, owner: "x", ts: i }));
+  assert.equal(cardLinkMatches(many, "plan", null, null).length, 8, "no more than eight rows");
+});

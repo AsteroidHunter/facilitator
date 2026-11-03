@@ -2451,7 +2451,7 @@ function makeBox(b){
   const replyview = h("div", "replyview");
   const reply = h("div", "reply cardmd");
   reply.dataset.raw = replyFull(b);
-  reply.innerHTML = fmt(reply.dataset.raw);
+  reply.innerHTML = fmt(reply.dataset.raw, replyRefs(b));
   // the seat the panel holding what this answer was given is mounted into. it is
   // built with the card and stands empty until the board has a batch to show
   // for the reply the card is showing, so nothing is ever inserted between the
@@ -2524,6 +2524,8 @@ function makeBox(b){
     enterTrace: (step, e, branch) => notePhoneEnter(step, e, branch, ta),
     placeholder: () => composeLine(b.id),
   });
+  // [[ in the row offers the cards' titles (card-logic.js)
+  cardLinkPicker(ta, () => b.id);
   if (editorTrace) endPhoneTrace(editorTrace, { stage: "editor-init", box: b.id,
     editor: true, editorReady: !field.formatted() || !!field.view, formatted: field.formatted() });
   // DOM/editor insertion is complete here. Selection and title focus happen
@@ -2733,7 +2735,7 @@ function drawCard(el, b, state){
       delete histCache[b.id];
       if (hist && hist.id === b.id) histExit(b.id);
       else{
-        el.reply.innerHTML = fmt(rawReply);
+        el.reply.innerHTML = fmt(rawReply, replyRefs(b));
         if (!turn) headOnSwap(el, b);
       }
     }
@@ -2932,7 +2934,7 @@ function sentOf(el, id){
   const batch = el.sentItems.slice();
   for (const op of localSends(id))
     batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
-      badge: opBadge(op), stage: "local" });
+      badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}) });
   return batch;
 }
 function drawSent(el, id, arrive){
@@ -3385,7 +3387,7 @@ function landSend(op, result){
   // saved, which can differ from the typed ones (_curse_free), finds it in the
   // bubble it flew into (sentGroups)
   el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
-    op: op.id, stage: "sent" }];
+    op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}) }];
   drawSent(el, op.box);
   sentCursesRead();   // the next send's saved words, on the board's list as it is now
   el.sendGuard = Date.now();
@@ -3483,7 +3485,10 @@ function doSend(id, opts){
   // to them in the air (sentCurseFree, in card-logic.js); the typed words are
   // what is sent, and what a take back gives back
   const saved = sentCurseFree(text);
-  const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}) });
+  // the cards its words name, as the page finds them before the board has the message, so the
+  // bubble draws them as links from the press (sentRefsFor)
+  const refs = sentRefsFor(saved !== null ? saved : text, id);
+  const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}) });
   if (!op){
     // the store is full: the words stay in the row, and the card says why.
     // this clears on its own once a reading finds room again
@@ -5928,6 +5933,23 @@ function goToBox(id){
   browse(id);
   apply(lastState);
 }
+// a card a message names by [[title]] (card-logic.js), opened by a tap on its title: its project
+// when it is another's, its section, and the card itself, selected. a project the Mac's narrow
+// view does not show is not opened. the list under [[ offers the cards of the projects open here
+function openCardLink(id){
+  const b = lastState?.boxes.find(x => x.id === id);
+  if (!b || !validOwners.has(b.owner) || (macHost && parent.macPhoneProject && b.owner !== parent.macPhoneProject)) return false;
+  if (homeOpen) setHome(false);
+  if (b.owner !== activeOwner) setTab(b.owner);
+  if (activeOwner !== b.owner) return false;
+  const section = cardSection(b);
+  if (section && section !== curView()) setView(section);
+  select(id);
+  return selectedId === id;
+}
+cardLinkOpen = openCardLink;
+cardLinkCards = () => (lastState?.boxes || []).filter(b =>
+  validOwners.has(b.owner) && !(macHost && parent.macPhoneProject && b.owner !== parent.macPhoneProject));
 // what the log is told of a notification tap, from the card reaching this page
 // (notifyarrive) to where it stands once drawn, or two seconds on (notifyresult).
 // the worker's own line (notifytap) shares the tap id. only fixed words, yes and
