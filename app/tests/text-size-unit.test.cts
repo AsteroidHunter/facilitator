@@ -208,6 +208,7 @@ test("--ts is one number on the root, and only the sizes of the words read it", 
     ["the phone typing box", PHONE, /textarea\{[^}]*font:calc\(17 \* var\(--u\) \* var\(--ts\)\)\/1\.5 var\(--sans\)/],
     ["the phone typing box with formatting", PHONE, /\.cffield\{[^}]*font:calc\(17 \* var\(--u\) \* var\(--ts\)\)\/1\.5 var\(--sans\)/],
     ["the phone card list", PHONE, /\.ttl\{[^}]*font:500 calc\(15 \* var\(--u\) \* var\(--ts\)\)\/calc\(1\.3 \* var\(--ln\)\) var\(--sans\)/],
+    ["the typing box's fenced code", read("compose-format.js"), /"\.cf-codeblock": \{\s*fontFamily: [^\n]*fontSize: "calc\(12\.5 \* var\(--u, 1px\) \* var\(--ts, 1\)\)"/],
     ["the answer's code on both", TOKENS, /\.reply \.codeblock, \.answmsg \.codeblock\{font-size:calc\(12\.5 \* var\(--u\) \* var\(--ts\)\)\}/],
   ];
   for (const [what, source, pattern] of words) assert.ok(pattern.test(source), `${what} does not take the text size`);

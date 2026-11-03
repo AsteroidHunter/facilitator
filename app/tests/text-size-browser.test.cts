@@ -67,7 +67,7 @@ after(async () => {
 async function tab(viewport: import("puppeteer-core").Viewport) {
   const { targetId } = await session.send("Target.createTarget", { url: "about:blank", background: true, newWindow: false });
   made.push(targetId);
-  const target = await browser.waitForTarget(t => t._targetId === targetId);
+  const target = await browser.waitForTarget(t => (t as unknown as { _targetId: string })._targetId === targetId);
   const page = await target.page() as import("puppeteer-core").Page;
   const cdp = await page.createCDPSession();
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -107,20 +107,22 @@ async function reading(page: import("puppeteer-core").Page, phone: boolean): Pro
       return [Math.round(r.left * 100) / 100, Math.round(r.top * 100) / 100, Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
     };
     const typing = document.querySelector("article.box.sel textarea, article.box.sel .cffield");
+    const words: Record<string, number> = {
+      title: size("article.box.sel .title"), reply: size("article.box.sel .reply p"), code: size("article.box.sel .reply pre code"),
+      sent: size("article.box.sel .answmsg"), typing: typing ? parseFloat(getComputedStyle(typing).fontSize) : 0,
+    };
+    if (!phone) { words.listTitle = size(".tikpane .trow .ttl"); words.listAge = size(".tikpane .trow .tage"); }
+    const fixed: Record<string, number[] | null> = phone
+      ? { dock: box("#dock"), settings: box("#setbtn"), clip: box("article.box.sel .clipbtn"),
+          bar: box("article.box.sel .topbar"), tabs: box("#tv-todo") }
+      : { newCard: box("#tiknew"), tab: box("#tv-todo"), settings: box("#setbtn"), row: box(".tikpane .trow"), clip: box("article.box.sel .clipbtn"),
+          bar: box("article.box.sel .topbar"), pill: box("#homeico") };
     return {
       ts: getComputedStyle(document.documentElement).getPropertyValue("--ts"),
       slider: (document.querySelector("#settextsize") as HTMLInputElement).value,
       kept: localStorage.getItem("textsize"),
-      words: {
-        title: size("article.box.sel .title"), reply: size("article.box.sel .reply p"), code: size("article.box.sel .reply pre code"),
-        sent: size("article.box.sel .answmsg"), typing: typing ? parseFloat(getComputedStyle(typing).fontSize) : 0,
-        ...(phone ? {} : { listTitle: size(".tikpane .trow .ttl"), listAge: size(".tikpane .trow .tage") }),
-      },
-      fixed: phone
-        ? { dock: box("#dock"), settings: box("#setbtn"), clip: box("article.box.sel .clipbtn"),
-            bar: box("article.box.sel .topbar"), tabs: box("#tv-todo") }
-        : { newCard: box("#tiknew"), tab: box("#tv-todo"), settings: box("#setbtn"), row: box(".tikpane .trow"), clip: box("article.box.sel .clipbtn"),
-            bar: box("article.box.sel .topbar"), pill: box("#homeico") },
+      words,
+      fixed,
       overflow: document.documentElement.scrollWidth > innerWidth || document.body.scrollWidth > innerWidth,
     };
   }, phone);
@@ -191,6 +193,39 @@ for (const [name, phone] of [["the Mac board at 1440x900", false], ["the phone p
     same(back.fixed, shut.fixed, "a measure moved after the reload");
   });
 }
+
+test("the typing box's fenced code takes the stop as the card's own code does", async () => {
+  // the typed formatting is on, so the row is the editor that draws a fence as the card does
+  await board.call("POST", "/settings", JSON.stringify({ composeformat: "1" }));
+  try {
+    const page = await openMac();
+    await page.waitForSelector("article.box.sel .cm-content");
+    await page.focus("article.box.sel .cm-content");
+    const line = async () => { await page.keyboard.down("Shift"); await page.keyboard.press("Enter"); await page.keyboard.up("Shift"); };
+    await page.keyboard.type("Words before the fence"); await line();
+    await page.keyboard.type("```js"); await line();
+    await page.keyboard.type("const typed = 2;"); await line();
+    await page.keyboard.type("```");
+    await page.waitForSelector("article.box.sel .cf-codeblock");
+    const sizes = () => page.evaluate(() => ({
+      typed: parseFloat(getComputedStyle(document.querySelector("article.box.sel .cf-codeblock")!).fontSize),
+      card: parseFloat(getComputedStyle(document.querySelector("article.box.sel .reply pre code")!).fontSize),
+      words: parseFloat(getComputedStyle(document.querySelector("article.box.sel .cm-content")!).fontSize),
+    }));
+    const base = await sizes();
+    assert.equal(base.typed, base.card, "the typed code and the card's code part at today's size");
+    await slider(page);
+    for (const stop of [1, 7, 4]) {
+      await toStop(page, stop);
+      const now = await sizes();
+      assert.ok(Math.abs(now.typed - base.typed * STOPS[stop - 1]) < 0.06, `typed code at stop ${stop} is ${now.typed}px`);
+      assert.equal(now.typed, now.card, `the typed code and the card's code part at stop ${stop}`);
+      assert.ok(Math.abs(now.words - base.words * STOPS[stop - 1]) < 0.06, `typed words at stop ${stop} are ${now.words}px`);
+    }
+  } finally {
+    await board.call("POST", "/settings", JSON.stringify({ composeformat: null }));
+  }
+});
 
 test("the Mac's narrow phone view follows the Mac's choice, and the Mac follows the view's", async () => {
   const page = await tab({ width: 480, height: 900 });

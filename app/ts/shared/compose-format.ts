@@ -615,11 +615,12 @@
       ".cf-code": { fontFamily: "var(--mono, ui-monospace, monospace)", background: "#F5F4F1",
                     borderRadius: "var(--sq, 3px)" },
       ".cf-link": { textDecoration: "underline", textUnderlineOffset: "2px" },
-      // a block of code, in the face and on the tint the card gives one. The
-      // room the card keeps at each side is a border of the tint's own colour,
+      // a block of code, in the face and on the tint the card gives one, and at
+      // the size the card's own code takes, which follows the text size (--ts).
+      // The room the card keeps at each side is a border of the tint's own colour,
       // so the padding a quote or an item puts on its lines is left alone
       ".cf-codeblock": {
-        fontFamily: "var(--mono, ui-monospace, monospace)", fontSize: "calc(12.5 * var(--u, 1px))",
+        fontFamily: "var(--mono, ui-monospace, monospace)", fontSize: "calc(12.5 * var(--u, 1px) * var(--ts, 1))",
         lineHeight: "1.5", background: "#EFF1F4",
         borderLeft: "calc(12 * var(--u, 1px)) solid #EFF1F4", borderRight: "calc(12 * var(--u, 1px)) solid #EFF1F4",
       },
