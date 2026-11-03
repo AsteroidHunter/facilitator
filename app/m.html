@@ -4094,38 +4094,16 @@ document.addEventListener("visibilitychange", () => {
 
 // ---- the capsule: a tap opens the list ----------------------------------------------
 // a tap on the capsule opens the list, and shuts it while it is open. it is
-// pressed as the other three buttons are, and the tap is taken at the finger's
-// lift, as it always was: the phone holds back the click a touch on the
-// capsule makes by about a third of a second, and would then hand it to
-// whatever lies under the finger by then, the list's own shade, which would
-// shut the list again. so the touch's default is refused on the capsule alone,
-// which also keeps the phone's own long-press selection and callout off it;
-// the document's own touch listeners stay passive. a finger that travels
-// before it lifts is not a tap, so a slide along the screen's foot, the
-// phone's own app switcher, opens nothing, and a finger held on the capsule
-// does no more than a tap: its press shows, and its lift opens the list
-const PROJ_SLIP = 10;    // px of travel that make the touch no tap
-let projTap = null;
-projBtn.addEventListener("touchstart", e => e.preventDefault(), { passive: false });
-projBtn.addEventListener("pointerdown", e => {
-  projTap = e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
-});
-projBtn.addEventListener("pointermove", e => {
-  const tap = projTap;
-  if (tap && e.pointerId === tap.id && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > PROJ_SLIP) projTap = null;
-});
-projBtn.addEventListener("pointerup", e => {
-  const tap = projTap;
-  projTap = null;
-  if (!tap || e.pointerId !== tap.id) return;
-  if (projOpen()) closeProjects(); else openProjects();
-});
-projBtn.addEventListener("pointercancel", () => { projTap = null; });
-// a key's press on the capsule, Enter or Space, is a click with no pointer
-projBtn.addEventListener("click", e => {
-  if (e.detail !== 0) return;
-  if (projOpen()) closeProjects(); else openProjects();
-});
+// pressed as the other three buttons are, and like them it takes the tap from
+// the click the phone makes for it, so the list opens under that click and its
+// shade never gets it. the tap was once read off the finger's lift, with the
+// touch's default refused so that no click followed. but a browser lets a page
+// cancel a touch only where its own record of the page's listeners says it
+// may, and a touch it sends uncancellable still brings its click, which landed
+// on the shade of the list the lift had just opened and shut it at once. a
+// slide along the screen's foot, the phone's own app switcher, makes no click
+// and opens nothing. a key's press on the capsule, Enter or Space, is a click too
+projBtn.addEventListener("click", () => { if (projOpen()) closeProjects(); else openProjects(); });
 
 // ---- carrying a project along the list ----------------------------------------------
 // the board reorders its tabs by pressing a tab and sliding it along; here a
