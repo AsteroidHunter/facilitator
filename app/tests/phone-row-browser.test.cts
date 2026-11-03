@@ -422,7 +422,7 @@ test("a finger on the composer fades the row before the focus comes, and a touch
   } finally { await page.close(); }
 });
 
-test("a finger sliding along the capsule opens nothing, and the capsule alone refuses the touch's default", async () => {
+test("a finger sliding along the capsule opens nothing, and a touch on the capsule keeps its default, as on the other buttons", async () => {
   const { page, problems } = await openPhone();
   try {
     const at = await middle(page, "#projbtn");
@@ -434,17 +434,17 @@ test("a finger sliding along the capsule opens nothing, and the capsule alone re
     await settle(800);
     assert.equal((await state(page)).open, false);
     assert.equal((await capsule(page)).pressed, false, "the slide left the capsule pressed");
-    // the touch's own default, which is the click the phone would hand on a
-    // third of a second later to whatever lies under the finger by then (the
-    // list's shade, which would shut the list again) and the phone's
-    // long-press selection and callout, is refused on the capsule alone
+    // the capsule takes its tap from the click, so it holds back no touch: the
+    // touch's own default is left to the phone on the capsule, as on the ticket
+    // and on the card. the phone's long-press selection stays off the capsule
+    // through the buttons' own style
     const touch = await page.evaluate(() => {
       const refused: (el: EventTarget) => boolean = el => !el.dispatchEvent(new TouchEvent("touchstart", { cancelable: true, bubbles: true,
         touches: [new Touch({ identifier: 7, target: el, clientX: 10, clientY: 10 })] }));
       return { onCapsule: refused(projBtn), onTicket: refused(document.getElementById("tikbtn")!),
         onCard: refused(document.querySelector("article.box.sel .reply")!), select: getComputedStyle(projBtn).userSelect };
     });
-    assert.equal(touch.onCapsule, true, "the capsule left the touch's default to the phone");
+    assert.equal(touch.onCapsule, false, "a touch on the capsule had its default taken");
     assert.equal(touch.onTicket, false, "a touch on the ticket had its default taken");
     assert.equal(touch.onCard, false, "a touch on the card had its default taken");
     assert.equal(touch.select, "none");

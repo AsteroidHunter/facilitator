@@ -2045,7 +2045,7 @@ test("both pages seat the sent panel at the foot and hand the turn a pass that d
     // the turn is asked before anything of the new answer is drawn, and handed
     // the new page once both panels have been drawn
     const ask = text.indexOf("const turn = el.reply.dataset.raw !== rawReply ? turnBegin(el, b) : null;");
-    const swap = text.indexOf("el.reply.innerHTML = fmt(rawReply);", ask);
+    const swap = text.indexOf("el.reply.innerHTML = fmt(rawReply, replyRefs(b));", ask);
     const sent = text.search(/syncSent(Phone)?\(el, /);
     const answered = text.indexOf("syncAnswered(el, liveAnswered(b))");
     const go = text.indexOf("turnGo(el, turn);");
@@ -2435,9 +2435,9 @@ test("the panel's list is the board's reading: a note's messages first, read, th
   // the pages draw from it on every reading, and a send lands as sent
   assert.match(DESKTOP, /el\.sentItems = sentFrom\(b\);\s*syncSent\(el, el\.sentItems\);/);
   assert.match(PHONE, /el\.sentItems = sentFrom\(b\);\s*drawSent\(el, b\.id\);/);
-  assert.match(PHONE, /el\.sentItems = \[\.\.\.el\.sentItems, \{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\),\s*op: op\.id, stage: "sent" \}\];/,
+  assert.match(PHONE, /el\.sentItems = \[\.\.\.el\.sentItems, \{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\),\s*op: op\.id, stage: "sent", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\) \}\];/,
     "the phone's landed send does not keep the id the reading finds it by, or the saved words worked out at its press");
-  assert.match(PHONE, /batch\.push\(\{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\), op: op\.id, state: op\.state,\s*badge: opBadge\(op\), stage: "local" \}\);/,
+  assert.match(PHONE, /batch\.push\(\{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\), op: op\.id, state: op\.state,\s*badge: opBadge\(op\), stage: "local", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\) \}\);/,
     "the phone's own messages are not marked as not yet on the board");
   // and the sheet draws the stages: faded words and grey, the one quiet mark in its room
   assert.match(rule(TOKENS, ".answered.undelivered"), /--answ-fill:color-mix\(in srgb, var\(--bubble-fill\) 50%, var\(--card, #fff\)\)/);

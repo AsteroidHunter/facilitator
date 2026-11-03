@@ -139,6 +139,8 @@ interface PhoneSendOp extends PhoneOpBase {
   text: string;
   // the words the board will save, where they are not the words typed (sentCurseFree)
   saved?: string;
+  // the cards its words name by [[title]], as the page found them at the press (sentRefsFor)
+  refs?: CardRefs;
   reopen?: boolean;
   followView?: () => boolean;
   owner?: undefined;

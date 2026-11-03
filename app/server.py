@@ -145,6 +145,18 @@ Endpoints:
                                stored as it came. The receipt's fingerprint is
                                taken over the words as sent. A word list that
                                cannot be read is a 503 and nothing is stored
+                               A title written inside [[ ]] that is the exact
+                               title of a card on the board names that card:
+                               its id is looked up as the message lands and
+                               kept with it as refs ({title: id}, on the
+                               message, its transcript row, the answered batch
+                               and the readings as pendingRefs), and the card
+                               the message is on is linked to it (/link), by
+                               the agent when one sent it. The same holds for
+                               /reply, whose refs are the card's replyRefs and
+                               the history page's refs. A title that names no
+                               card, or sits in code, stays as typed; see
+                               "cards named in messages" below.
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
                                a card with a reply, reply count, or pending
@@ -793,7 +805,11 @@ Endpoints:
                                it opened, each line the board wrote on it (its
                                revision, the time since the one before and
                                whether it moved) and when it was lost and why,
-                               and only these reach back 15 minutes.
+                               and only these reach back 15 minutes. V8 adds
+                               the steps of each key press in a card's name
+                               (its kind, the modifier keys held, never the
+                               key, and the time each step took), the last
+                               sixteen.
                                All versions share four writes per minute across
                                incident reasons. A linereport (schema 7 only)
                                sums the same line up for one stretch on screen:
@@ -1719,7 +1735,8 @@ INCIDENT_EVENTS = frozenset(("create", "select", "focus", "send", "operation", "
 INCIDENT_EVENTS_V3 = INCIDENT_EVENTS | frozenset(("input", "scroll", "frame", "timer", "phase", "poll"))
 INCIDENT_EVENTS_V4 = INCIDENT_EVENTS_V3 | {"enter"}
 INCIDENT_EVENTS_V7 = INCIDENT_EVENTS_V4 | {"beat"}
-INCIDENT_SCHEMA = 7          # what /m/state offers the phone; every older version is still read
+INCIDENT_EVENTS_V8 = INCIDENT_EVENTS_V7 | {"key"}
+INCIDENT_SCHEMA = 8          # what /m/state offers the phone; every older version is still read
 # v7: the phone's live line (GET /events), as m.html's line probe hears it. Two
 # lifecycle words, the line opened and the line lost, the loss saying why, and a
 # beat for each line the board wrote (its revision, ms since the one before,
@@ -1728,6 +1745,14 @@ INCIDENT_SCHEMA = 7          # what /m/state offers the phone; every older versi
 INCIDENT_STREAM_LIFECYCLES = ("stream-open", "stream-lost")
 INCIDENT_STREAM_WHY = ("error", "refused", "dead", "hidden", "pagehide")
 INCIDENT_BEAT_FIELDS = frozenset(("event", "at", "visible", "online", "resume", "rev", "ms", "changed"))
+# v8: one key press in a card's name. Its kind (never the key), the modifier keys held,
+# whether it went to the field that holds the keyboard up before the card exists (early,
+# with no box), how long the event waited for the thread (lag), and the time each step took:
+# keydown to beforeinput (down), beforeinput to input (edit), the last step to the next
+# frame (paint). A step that did not happen is left out
+INCIDENT_KEY_KINDS = ("letter", "digit", "enter", "backspace", "arrow", "escape", "other")
+INCIDENT_KEY_FLAGS = frozenset(("alt", "ctrl", "meta", "shift", "early"))
+INCIDENT_KEY_NUMBERS = {"lag": 600000, "down": 600000, "edit": 600000, "paint": 600000}
 INCIDENT_STREAM_AGE = 900000
 INCIDENT_AGE = 120000
 INCIDENT_REASONS = ("manual", "slow-ui", "slow-request", "invariant", "problem", "freeze")
@@ -1826,12 +1851,12 @@ def _incident_valid(page: str, report: dict) -> bool:
     unknown fields and bad types before any part of a batch reaches a log."""
     version = report.get("v")
     fields = {"kind", "v", "reason", "marked", "box", "lost", "suppressed", "events"}
-    if version in (2, 3, 4, 5, 6, 7): fields.add("build")
-    if version in (3, 4, 5, 6, 7): fields.update(("worker", "session"))
-    if version in (6, 7): fields.add("timing")
-    reasons = INCIDENT_REASONS_V5 if version in (5, 6, 7) else INCIDENT_REASONS
+    if version in (2, 3, 4, 5, 6, 7, 8): fields.add("build")
+    if version in (3, 4, 5, 6, 7, 8): fields.update(("worker", "session"))
+    if version in (6, 7, 8): fields.add("timing")
+    reasons = INCIDENT_REASONS_V5 if version in (5, 6, 7, 8) else INCIDENT_REASONS
     if (page != "phone" or set(report) != fields
-            or type(version) is not int or version not in (1, 2, 3, 4, 5, 6, 7)
+            or type(version) is not int or version not in (1, 2, 3, 4, 5, 6, 7, 8)
             or (version >= 2 and (not isinstance(report["build"], str) or not INCIDENT_BUILD.fullmatch(report["build"])))
             or (version >= 3 and (not isinstance(report["worker"], str) or not INCIDENT_BUILD.fullmatch(report["worker"])
                                   or not isinstance(report["session"], str) or not INCIDENT_SESSION.fullmatch(report["session"])))
@@ -1849,7 +1874,8 @@ def _incident_valid(page: str, report: dict) -> bool:
     for entry in entries:
         if (not isinstance(entry, dict) or not {"event", "at", "visible", "online", "resume"} <= entry.keys()
                 or not isinstance(entry["event"], str)
-                or entry["event"] not in (INCIDENT_EVENTS_V7 if version >= 7 else INCIDENT_EVENTS_V4 if version >= 4
+                or entry["event"] not in (INCIDENT_EVENTS_V8 if version >= 8 else INCIDENT_EVENTS_V7 if version >= 7
+                                          else INCIDENT_EVENTS_V4 if version >= 4
                                           else INCIDENT_EVENTS_V3 if version == 3 else INCIDENT_EVENTS)
                 or not _incident_integer(entry["at"], previous, 20000 if version >= 3 else 0)):
             return False
@@ -1896,6 +1922,15 @@ def _incident_valid(page: str, report: dict) -> bool:
                     return False
             elif version >= 4 and entry["event"] == "enter" and name in INCIDENT_ENTER_CHOICES:
                 if value not in INCIDENT_ENTER_CHOICES[name]:
+                    return False
+            elif entry["event"] == "key" and name in INCIDENT_KEY_NUMBERS:
+                if not _incident_integer(value, 0, INCIDENT_KEY_NUMBERS[name]):
+                    return False
+            elif entry["event"] == "key" and name in INCIDENT_KEY_FLAGS:
+                if type(value) is not bool:
+                    return False
+            elif entry["event"] == "key" and name == "kind":
+                if value not in INCIDENT_KEY_KINDS:
                     return False
             elif version >= 5 and entry["event"] in INCIDENT_SCROLL_EVENTS and name in INCIDENT_SCROLL_NUMBERS:
                 if not _incident_integer(value, 0, INCIDENT_SCROLL_NUMBERS[name]):
@@ -3473,7 +3508,8 @@ def _answered_out(value) -> list | None:
             continue
         ts = rec.get("ts", 0)
         out.append({"text": rec.get("text", ""),
-                    "ts": ts if isinstance(ts, (int, float)) else 0, **_sender(rec)})
+                    "ts": ts if isinstance(ts, (int, float)) else 0, **_sender(rec),
+                    **({"refs": _refs_of(rec)} if _refs_of(rec) else {})})
     return out
 
 
@@ -3495,6 +3531,9 @@ def _row_reply_meta(event: dict) -> dict:
         "id": rid if isinstance(rid, str) and rid else None,
         "ts": ts if isinstance(ts, (int, float)) else 0,
         "answered": _answered_out(event.get("answered")),
+        # the cards the reply names by [[title]], as they were found when it was
+        # written; absent for a page that named none
+        **({"refs": _refs_of(event, "reply_refs")} if _refs_of(event, "reply_refs") else {}),
     }
 
 
@@ -4361,6 +4400,153 @@ def _set_links(card: dict, links: list) -> None:
         card.pop("links", None)
 
 
+def _add_link(card: dict, dst: str, agent: str, ts: float) -> dict | None:
+    """Keep a link from one card to the card with id dst and queue its row.
+    Answers the link made, or None when the card already links to dst: one
+    link is kept however often it is made. Caller holds _lock, has checked that
+    both cards are on the board and saves."""
+    links = _card_links(card)
+    if any(l["to"] == dst for l in links):
+        return None
+    made = {"to": dst, "ts": ts, "agent": agent}
+    _set_links(card, links + [made])
+    _log("link", card["id"], "", log_fields={"to": dst}, to=dst, agent=agent)
+    return made
+
+
+# ---- cards named in messages --------------------------------------------------------
+# A message or a reply that holds [[the exact title of a card]] names that card.
+# The title is looked up once, when the words reach the board, and the card's id
+# is kept with the words as refs, {title: id}: a message, a reply and a
+# transcript row each carry their own, so a card renamed afterwards, or a title
+# given to another card, changes nothing about what was written. The pages draw
+# a title that has an entry in refs as a link to that card and every other
+# [[...]] as the characters it was typed as. Each named card is also linked to,
+# from the card the words are on, by the link store above, with the agent that
+# wrote them (empty for the reader's own words). A title that is not the exact
+# title of a card on the board, in the Bin or deleted, names nothing and is left
+# alone. What counts as a title written out is card-markdown.js's reading, line
+# by line: not in a fenced or indented block of code, not in a code span, and not
+# behind a backslash.
+CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
+_CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
+_CARD_REF_ESCAPABLE = "\\`*_[]{}()#+-.!~|"
+_CARD_REF_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+_CARD_REF_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
+
+
+def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
+    """The distinct titles written inside [[ ]] in some words, in the order they
+    first appear and no more than limit of them, left out where the pages draw
+    no link: inside a fenced block (the opening line may sit in a quote), an
+    indented block, a code span, or behind a backslash."""
+    titles: list = []
+    if "[[" not in str(text or ""):
+        return titles
+    fence = None             # the fence character and length that ends the block
+    prev_blank, in_code, in_list = True, False, False
+    for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = re.sub(r"^(?:[ \t]*>)+[ \t]?", "", raw)
+        if fence is not None:
+            if re.fullmatch(r"[ \t]*" + re.escape(fence[0]) + "{" + str(fence[1]) + r",}[ \t]*", line):
+                fence = None
+            continue
+        opened = _CARD_REF_FENCE.match(line)
+        if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+            fence = (opened.group(1)[0], len(opened.group(1)))
+            prev_blank = in_code = False
+            continue
+        if not line.strip():
+            prev_blank = True
+            continue
+        indented = line.startswith(("    ", "\t"))
+        if _CARD_REF_LIST.match(line):
+            in_list = True
+        elif not indented:
+            in_list = False
+        code = indented and not in_list and (prev_blank or in_code)
+        prev_blank, in_code = False, code
+        if code or "[[" not in line:
+            continue
+        i, n = 0, len(line)
+        while i < n:
+            c = line[i]
+            if c == "\\" and i + 1 < n and line[i + 1] in _CARD_REF_ESCAPABLE:
+                i += 2
+            elif c == "`":
+                run = 1
+                while i + run < n and line[i + run] == "`":
+                    run += 1
+                close = line.find("`" * run, i + run)
+                i = close + run if close >= 0 else i + 1
+            elif c == "[" and line.startswith("[[", i):
+                found = _CARD_REF.match(line, i)
+                if found:
+                    if found.group(1) not in titles:
+                        titles.append(found.group(1))
+                        if len(titles) >= limit:
+                            return titles
+                    i = found.end()
+                else:
+                    i += 1
+            else:
+                i += 1
+    return titles
+
+
+def _card_refs(box: dict, *texts: str) -> dict:
+    """{title: id} for each title written inside [[ ]] in the words that is the
+    exact title of a card on the board. A title two cards share names the one in
+    the same lane as box, else the first on the board. Caller holds _lock."""
+    titles: list = []
+    for text in texts:
+        for title in _card_ref_titles(text):
+            if title not in titles and len(titles) < CARD_REFS_MAX:
+                titles.append(title)
+    refs: dict = {}
+    owner = box.get("owner", "facilitator")
+    for title in titles:
+        if not title.strip() or title == "…":    # a card not yet named reads …
+            continue
+        found = [b for b in _state["boxes"] if b.get("title") == title]
+        if found:
+            refs[title] = next((b for b in found if b.get("owner", "facilitator") == owner), found[0])["id"]
+    return refs
+
+
+def _link_refs(box: dict, refs: dict, agent: str, ts: float) -> None:
+    """Link box to every other card its words name (_card_refs). A card never
+    links to itself; one already linked to is left as it is. Caller holds _lock
+    and saves."""
+    for dst in dict.fromkeys(refs.values()):
+        if dst != box["id"]:
+            _add_link(box, dst, agent, ts)
+
+
+def _refs_of(record: dict | None, field: str = "refs") -> dict:
+    """The refs a stored message, reply or transcript row carries: only entries
+    that are a title and a card id, and nothing for a record from before refs."""
+    refs = record.get(field) if isinstance(record, dict) else None
+    if not isinstance(refs, dict):
+        return {}
+    return {t: i for t, i in refs.items() if isinstance(t, str) and isinstance(i, str)}
+
+
+def _card_refs_reading(b: dict) -> dict:
+    """The refs of a card as a reading carries them, only where there are any, so
+    a card that names no other reads exactly as it always did: pendingRefs, one
+    entry for each queued message (null for one that names none), and replyRefs,
+    the cards the card's reply names."""
+    out: dict = {}
+    pending = [_refs_of(m) or None for m in b["pending"]]
+    if any(pending):
+        out["pendingRefs"] = pending
+    reply = _refs_of(b, "reply_refs")
+    if reply:
+        out["replyRefs"] = reply
+    return out
+
+
 def _drop_links(card: dict) -> None:
     """Every link to and from one card that is gone for good, off the cards on
     the board and in the Bin. Caller holds _lock and saves."""
@@ -4735,6 +4921,8 @@ def _handed_record(m: dict) -> dict:
     if m.get("via"):
         rec["via"] = m["via"]
     rec.update(_sender(m))
+    if _refs_of(m):
+        rec["refs"] = _refs_of(m)
     return rec
 
 
@@ -5440,6 +5628,7 @@ def _phone_box(b: dict) -> dict:
         # note has already taken toward the answer still to come (_pending_states)
         "pendingStates": _pending_states(b),
         "notedTexts": _noted_texts(b),
+        **_card_refs_reading(b),
         "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
         # the card's last COMPLETED reply: its own name, when it was completed,
         # and the messages it was given, which is what the box above the answer
@@ -5684,6 +5873,10 @@ def _ui_state() -> dict:
                 # which are read and no longer queued (_pending_states, _noted_texts)
                 "pendingStates": _pending_states(b),
                 "notedTexts": _noted_texts(b),
+                # the cards the queued messages and the reply name by [[title]],
+                # {title: id} as they were found when each was written, only on
+                # a card that has any (_card_refs_reading)
+                **_card_refs_reading(b),
                 "ws": b.get("ws"), "task": b.get("task"),
                 # the card's own worktree, empty for a card that has never
                 # been moved; the bar reads the lane's standing branch then
@@ -6399,6 +6592,10 @@ def _get_thread(q: Query, _):
                     if e["kind"] == "user":
                         # a message an agent sent for the reader says so here too
                         item.update(_sender(e))
+                        if _refs_of(e):
+                            item["refs"] = _refs_of(e)
+                    elif _refs_of(e, "reply_refs"):
+                        item["refs"] = _refs_of(e, "reply_refs")
                     if e.get("kind") in ("agent", "note"):
                         # Only rows physically before the persisted schema
                         # marker get legacy compatibility. Timestamps never
@@ -8722,6 +8919,13 @@ def _post_send(q: Query, text: str):
                 msg["agent"] = agent
         if op:
             msg["op"] = op
+        # the cards the words name by [[title]], found now and kept with the
+        # message as {title: id} (see cards named in messages); a message that
+        # names none carries no field, so every message stored before it reads
+        # exactly as it was
+        refs = _card_refs(box, text)
+        if refs:
+            msg["refs"] = refs
         box["pending"].append(msg)
         box["docked"] = False
         box["parked"] = False
@@ -8751,7 +8955,8 @@ def _post_send(q: Query, text: str):
         # installed, so a save that failed and rolled the message back leaves
         # no row for a message the board never durably had
         _log("user", bid, text, log_fields={"op": op} if INCIDENT_OP.fullmatch(op) else None,
-             **({"op": op} if op else {}), **_sender(msg))
+             **({"op": op} if op else {}), **({"refs": refs} if refs else {}), **_sender(msg))
+        _link_refs(box, refs, agent, msg["ts"])
         _save()
         # a send is one more change: the reader may be sending a word at a
         # time, so the card goes out TYPING_HOLD after the last key or send.
@@ -8826,6 +9031,15 @@ def _post_reply(q: Query, text: str):
                 return 400, {"error": f"small card reply over 100 words: {words} words"}
         _last_wait[ow] = time.time()  # a reply proves that agent is alive too
         _set_reply_variants(box, text, short)
+        # the cards the reply names by [[title]] in either of its versions, found
+        # now and kept as {title: id} (see cards named in messages). a reply
+        # that names none leaves no field on the card, and the next reply
+        # replaces these either way
+        refs = _card_refs(box, text, box["reply_short"])
+        if refs:
+            box["reply_refs"] = refs
+        else:
+            box.pop("reply_refs", None)
         box["replies"] += 1
         # and the count the history arrows walk, which the aggregate above
         # cannot be: it counts progress notes too. The card is showing this
@@ -8880,7 +9094,9 @@ def _post_reply(q: Query, text: str):
              reply_short=box["reply_short"],
              reply_variants_version=REPLY_VARIANTS_VERSION,
              reply_id=box["reply_id"], reply_ts=now,
-             answered=box["answered"], agent_kind=_agent_kind(answerer))
+             answered=box["answered"], agent_kind=_agent_kind(answerer),
+             **({"reply_refs": refs} if refs else {}))
+        _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now)
         _save()
         return 200, {"ok": True}
 
@@ -9183,13 +9399,10 @@ def _post_link(q: Query, text: str):
             if _box(bid) is None:
                 return 400, {"error": f"no card {bid} on the board"}
         card = _box(src)
-        links = _card_links(card)
-        kept = next((l for l in links if l["to"] == dst), None)
+        kept = next((l for l in _card_links(card) if l["to"] == dst), None)
         if kept is not None:
             return 200, {"ok": True, "added": False, "from": src, **kept}
-        made = {"to": dst, "ts": time.time(), "agent": agent}
-        _set_links(card, links + [made])
-        _log("link", src, "", log_fields={"to": dst}, to=dst, agent=agent)
+        made = _add_link(card, dst, agent, time.time())
         _save()
         return 200, {"ok": True, "added": True, "from": src, **made}
 

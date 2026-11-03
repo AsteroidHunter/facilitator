@@ -124,6 +124,9 @@ interface SentItem {
   // the words the board will save for it, where they are not the words typed
   // (sentCurseFree), which its bubble shows
   saved?: string;
+  // the cards its words name by [[title]], as the page finds them before the board has it
+  // (sentRefsFor)
+  refs?: CardRefs;
 }
 
 // the page's global scope as attach reads the composer off it (globalThis.ComposeFormat):
@@ -203,6 +206,7 @@ interface HistoryMeta {
   id?: string | null;
   ts?: number;
   answered?: PanelMessage[] | null;
+  refs?: CardRefs;
 }
 
 // what each card shortcut's value is (CARD_SHORTCUT_DEFINITIONS): a step of -1 or 1,
@@ -1098,3 +1102,16 @@ interface SentCurses {
 
 // what GET /magic/widget answers (_get_magic_widget): the widget's record, or why not
 type WidgetRecordAnswer = MagicWidgetRecord & { error?: string };
+
+// the list of cards under a [[ in a card's typing row while it stands (cardLinkShown): the row
+// it is for and the card that row is on, the titles it offers, the one picked, what was typed
+// after the brackets to find them and where they start, and the element drawn
+interface CardLinkShown {
+  ta: HTMLTextAreaElement;
+  id: () => string | null;
+  rows: { id: string; title: string }[];
+  at: number;
+  from: number;
+  query: string;
+  list: HTMLElement;
+}

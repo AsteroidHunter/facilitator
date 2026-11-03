@@ -65,6 +65,8 @@ function cardCreateShortcut(e){
 function installCardPageGuard(win = window){
   if (win.cardPageGuardInstalled) return;
   win.cardPageGuardInstalled = true;
+  // first, so the list of cards under [[ hears its keys before any other handler
+  installCardLinks(win);
   const doc = win.document;
   const mac = (/^Mac/.test(win.navigator.platform) || win.navigator.userAgentData?.platform === "macOS") &&
     !win.navigator.maxTouchPoints;
@@ -280,6 +282,204 @@ function installCardPageGuard(win = window){
       if (files || !field || field.disabled || field.readOnly) e.preventDefault();
     }, true);
   }
+}
+
+// ---- cards named in a message, and the list of cards under [[ ------------------------
+// A message or a reply that holds [[the exact title of a card]] draws the title as a link to
+// that card when the board found the card as the words were written (CardRefs, fmt): a
+// click or tap on it opens the card (cardLinkOpen), and a title the board found nothing for
+// stays as typed. Typing [[ in a card's row opens a short list of the cards whose titles
+// match what follows. While the list stands its keys are its own: the up and down arrows move
+// in it, Enter or Tab writes the pick as [[Title]], and Escape shuts it, so Enter does not
+// send, Tab does not walk on and Escape does not leave the row until the list is gone. Every
+// other key is the row's own. The list shuts when the words leave the brackets, on a pick, on
+// Escape, and when the row loses the caret.
+
+// what a page does to show the card a message named: the desktop opens the card's project and
+// section and selects it, the phone goes to its project and card. null leaves a click alone
+let cardLinkOpen = null;
+// the cards the list may offer, where a page narrows them; its reading of the board otherwise
+let cardLinkCards = null;
+
+// where a [[ is being written at the caret: the words typed after it, where they start, and
+// where the pick would end, which is past a title already closed after the caret so a pick
+// made inside [[Title]] takes the whole of it. null when the caret is not inside brackets
+function cardLinkQuery(text, caret){
+  const before = text.slice(0, caret), open = before.lastIndexOf("[[");
+  if (open < 0 || before[open - 1] === "\\") return null;
+  const typed = before.slice(open + 2);
+  if (/[\[\]\n]/.test(typed)) return null;
+  const closed = /^[^\[\]\n]*\]\]/.exec(text.slice(caret));
+  return { from: open + 2, to: caret + (closed ? closed[0].length : 0), query: typed };
+}
+// the titles that hold what was typed, best first: those that begin with it, then those with a
+// word that does, then the rest; the lane of the card being written on before the others, and
+// the card changed last before the rest. a card is never offered to itself, nor one the board
+// has not named, nor a title that cannot be written between the brackets, and two cards with
+// one title are one row, the first of them as the board would name it
+function cardLinkMatches(cards, query, selfId, lane){
+  const wanted = query.toLowerCase(), found = [];
+  for (const card of cards){
+    const title = card.title || "";
+    if (!title || title === "…" || card.id === selfId || /[\[\]\n]/.test(title)) continue;
+    const at = title.toLowerCase().indexOf(wanted);
+    if (at < 0) continue;
+    found.push({ id: card.id, title, rank: at === 0 ? 0 : /[\s\p{P}]/u.test(title[at - 1]) ? 1 : 2,
+      lane: card.owner === lane ? 0 : 1, ts: card.ts || 0 });
+  }
+  found.sort((a, b) => a.rank - b.rank || a.lane - b.lane || b.ts - a.ts || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
+  const seen = new Set();
+  return found.filter(card => !seen.has(card.title) && !!seen.add(card.title)).slice(0, CARD_LINK_ROWS);
+}
+const CARD_LINK_ROWS = 8;
+let cardLinkShown = null;
+// the words Escape shut the list on: it stays shut for them, through the keys and clicks that
+// touch the row without changing them, and opens again once they change
+let cardLinkQuiet = null;
+
+function cardLinkCardsNow(){
+  if (cardLinkCards) return cardLinkCards();
+  const state = lastState;
+  return state && state.boxes ? state.boxes.filter(b => b.owner !== "qchat" && !sampleLane(state, b.owner)) : [];
+}
+function cardLinkList(){
+  let list = document.getElementById("cardlinkpick");
+  if (list) return list;
+  list = h("div", "cardlinkpick");
+  list.id = "cardlinkpick";
+  list.setAttribute("role", "listbox");
+  list.hidden = true;
+  // a press in the list never takes the caret out of the row
+  for (const type of ["mousedown", "pointerdown"])
+    list.addEventListener(type, e => { e.preventDefault(); e.stopPropagation(); });
+  list.addEventListener("click", e => {
+    const row = e.target.closest?.(".cardlinkrow");
+    if (row) cardLinkChoose(Number(row.dataset.at));
+  });
+  list.addEventListener("mousemove", e => {
+    const row = e.target.closest?.(".cardlinkrow");
+    if (row && cardLinkShown && cardLinkShown.at !== Number(row.dataset.at)) cardLinkMark(Number(row.dataset.at));
+  });
+  document.body.appendChild(list);
+  return list;
+}
+function cardLinkClose(){
+  const shown = cardLinkShown;
+  cardLinkShown = null;
+  if (!shown) return;
+  shown.list.hidden = true;
+  shown.list.textContent = "";
+  shown.ta.removeAttribute("aria-expanded");
+}
+// the pick moves to row i, and the list scrolls to keep it in sight
+function cardLinkMark(at){
+  const shown = cardLinkShown;
+  if (!shown) return;
+  shown.at = at;
+  [...shown.list.children].forEach((row, i) => {
+    row.classList.toggle("on", i === at);
+    row.setAttribute("aria-selected", i === at ? "true" : "false");
+  });
+  shown.list.children[at]?.scrollIntoView({ block: "nearest" });
+}
+// the list stands above the row, as wide as the row up to a fixed width, or below it where there
+// is no room above
+function cardLinkPlace(shown){
+  const list = shown.list, box = shown.ta.getBoundingClientRect(), win = window;
+  const wide = Math.min(Math.max(box.width, 220), 360, win.innerWidth - 16);
+  list.style.width = wide + "px";
+  list.style.left = Math.max(8, Math.min(box.left, win.innerWidth - wide - 8)) + "px";
+  const tall = list.offsetHeight, above = box.top - tall - 6;
+  list.style.top = (above >= 8 ? above : Math.max(8, Math.min(box.bottom + 6, win.innerHeight - tall - 8))) + "px";
+}
+// look at the words in the row: open the list for a [[ at the caret that some card's title
+// holds, keep it open, or shut it
+function cardLinkRefresh(ta, id){
+  const caret = ta.selectionStart, text = ta.value;
+  const where = caret != null && caret === ta.selectionEnd && ComposeFormat.focused(ta) ? cardLinkQuery(text, caret) : null;
+  const self = id();
+  const rows = where ? cardLinkMatches(cardLinkCardsNow(), where.query, self, self ? stateBoxOf(self)?.owner : null) : [];
+  if (!where || !rows.length){ cardLinkClose(); return; }
+  const quiet = cardLinkQuiet;
+  if (quiet && quiet.ta === ta && quiet.from === where.from && quiet.query === where.query){ cardLinkClose(); return; }
+  cardLinkQuiet = null;
+  const was = cardLinkShown;
+  const list = cardLinkList();
+  const shown = cardLinkShown = { ta, id, rows, at: was && was.ta === ta && was.query === where.query ? was.at : 0,
+    from: where.from, query: where.query, list };
+  list.textContent = "";
+  rows.forEach((row, i) => {
+    const one = h("div", "cardlinkrow", row.title);
+    one.setAttribute("role", "option");
+    one.dataset.at = String(i);
+    list.appendChild(one);
+  });
+  ta.setAttribute("aria-expanded", "true");
+  list.hidden = false;
+  cardLinkMark(Math.min(shown.at, rows.length - 1));
+  cardLinkPlace(shown);
+}
+// the pick written into the row in place of what was typed, through the editor where the row
+// wears one so its undo and its listeners go on as for any typing
+function cardLinkWrite(ta, from, to, words){
+  const view = ComposeFormat.fieldOf(ta)?.view;
+  if (view){
+    view.dispatch({ changes: { from, to, insert: words }, selection: { anchor: from + words.length },
+      userEvent: "input.complete", scrollIntoView: true });
+    view.focus();
+    return;
+  }
+  ta.focus();
+  ta.setSelectionRange(from, to);
+  if (!document.execCommand("insertText", false, words)){
+    ta.setRangeText(words, from, to, "end");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+}
+function cardLinkChoose(at){
+  const shown = cardLinkShown;
+  const row = shown && shown.rows[at];
+  if (!shown || !row) return;
+  const where = cardLinkQuery(shown.ta.value, shown.ta.selectionStart);
+  cardLinkClose();
+  if (where) cardLinkWrite(shown.ta, where.from, where.to, row.title + "]]");
+}
+// a card's typing row asks for the list. id is the card the row is on, for the list to leave
+// out and to put its own lane first
+function cardLinkPicker(ta, id){
+  const look = () => cardLinkRefresh(ta, id);
+  ta.addEventListener("input", look);
+  ta.addEventListener("keyup", look);
+  ta.addEventListener("click", look);
+  ta.addEventListener("blur", () => { if (cardLinkShown && cardLinkShown.ta === ta) cardLinkClose(); });
+}
+// the keys while the list stands, and the click on a title in a message. both are heard on the
+// window before the page's own handlers, since the page gives these same keys other work
+function installCardLinks(win){
+  win.addEventListener("keydown", e => {
+    const shown = cardLinkShown;
+    if (!shown || e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!ComposeFormat.focused(shown.ta)){ cardLinkClose(); return; }
+    const n = shown.rows.length;
+    if (e.key === "ArrowDown" && !e.shiftKey) cardLinkMark((shown.at + 1) % n);
+    else if (e.key === "ArrowUp" && !e.shiftKey) cardLinkMark((shown.at + n - 1) % n);
+    else if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) cardLinkChoose(shown.at);
+    else if (e.key === "Escape"){
+      cardLinkQuiet = { ta: shown.ta, from: shown.from, query: shown.query };
+      cardLinkClose();
+    } else return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+  win.addEventListener("click", e => {
+    const link = e.target?.closest?.(".cardlink");
+    if (!link || !link.dataset.card || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    // a drag that picked some of the words is a pick and not a press
+    const picked = win.getSelection();
+    if (picked && !picked.isCollapsed && link.contains(picked.anchorNode)) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (cardLinkOpen) cardLinkOpen(link.dataset.card);
+  }, true);
+  win.addEventListener("resize", cardLinkClose);
 }
 
 // ---- a card's picture, opened full screen ---------------------------------------
@@ -1379,8 +1579,20 @@ function h(tag, cls, text){ const e = document.createElement(tag); if (cls) e.cl
 // One renderer and one URL policy serve every card surface. The server exposes
 // short and full reply variants separately, so authored Markdown is never
 // inspected here for transport punctuation.
-function fmt(t){ return CardMarkdown.render(t || ""); }
+function fmt(t, refs){ return CardMarkdown.render(t || "", refs); }
 function replyFull(b){ return b.replyFull == null ? (b.reply || "") : b.replyFull; }
+// the cards a reply names by [[title]], as the board found them when it was written
+// (server.py, cards named in messages): the card's own for the reply on it, and the
+// history entry's for a page of the history. fmt draws a title with an entry here as a
+// link, and every other [[ ]] as typed; an older board sends none
+function replyRefs(b){ return (b && b.replyRefs) || null; }
+function histRefs(list, step){
+  const one = list && list.meta && list.meta[list.length - step];
+  return (one && one.refs) || null;
+}
+// what a drawn message was last drawn with, so a message whose words are the same and whose
+// refs have come in since (the board's copy of a send, after the page's own) is drawn again
+function refsKey(refs){ return refs ? JSON.stringify(refs) : ""; }
 
 // ---- the one state a card's colour and place come from ---------------------------
 function cardState(b){
@@ -3781,8 +3993,9 @@ function sentStills(msg){
 }
 // a row's words drawn into it, a sent bubble's with its files first and its
 // videos' stills (sentOrder, sentStills)
-function answeredFill(msg, text, sent){
-  msg.innerHTML = fmt(sent ? sentOrder(text) : text);
+function answeredFill(msg, text, sent, refs){
+  msg.innerHTML = fmt(sent ? sentOrder(text) : text, refs);
+  msg.dataset.refs = refsKey(refs);
   if (sent) sentStills(msg);
 }
 function stackAnswered(panel, batch){
@@ -3799,8 +4012,11 @@ function stackAnswered(panel, batch){
       const sent = panel.classList.contains("sent");
       msg = h("div", "answmsg cardmd");
       msg.dataset.text = text;
-      answeredFill(msg, text, sent);
+      answeredFill(msg, text, sent, m.refs);
       stack.appendChild(msg);
+    } else if ((msg.dataset.refs || "") !== refsKey(m.refs)){
+      // the same words, now with the cards they name: drawn again in place
+      answeredFill(msg, answeredText(m), panel.classList.contains("sent"), m.refs);
     }
     for (const state of ANSWERED_STATES) msg.classList.toggle(state, m.state === state);
     msg.classList.toggle("undelivered", sentUndelivered(m));
@@ -5050,6 +5266,25 @@ function sentCursesRead(){
   }, () => {});
 }
 
+// the cards a page's own send names, before the board has saved it, as the board will find
+// them (server.py, _card_refs): a title written out inside [[ ]] that is the exact title of a
+// card on the board, the one in the card's own lane first. the bubble draws them as links from
+// the press, and the board's own refs replace these when its copy of the message comes. which
+// titles are written out is the renderer's own reading of the words
+function sentRefsFor(text, id){
+  if (!text.includes("[[")) return null;
+  const state = lastState;
+  if (!state || !state.boxes) return null;
+  const lane = id ? stateBoxOf(id)?.owner : null, found = {};
+  CardMarkdown.render(text, title => {
+    if (!title.trim() || title === "…") return null;
+    const same = state.boxes.filter(b => b.title === title);
+    const card = same.find(b => b.owner === lane) || same[0];
+    if (card) found[title] = card.id;
+    return card ? card.id : null;
+  });
+  return Object.keys(found).length ? found : null;
+}
 // a send on its way to the board, drawn faded from the press: el is the card's
 // page object, which holds its sentItems and its guard. the board's readings
 // are kept from replacing the list for as long as any send is out, since one
@@ -5061,7 +5296,9 @@ function sentCursesRead(){
 // draft and given back
 function sentLaunch(el, text, route){
   const saved = route ? sentCurseFree(text) : null;
-  const item = { text, stage: "local", op: newOpId(), ts: Date.now(), route, ...(saved !== null ? { saved } : {}) };
+  const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
+  const item = { text, stage: "local", op: newOpId(), ts: Date.now(), route, ...(saved !== null ? { saved } : {}),
+    ...(refs ? { refs } : {}) };
   el.sentItems = [...el.sentItems, item];
   el.sendsOut = (el.sendsOut || 0) + 1;
   el.sendGuard = Infinity;
@@ -5207,9 +5444,9 @@ function newOpId(){
 function sentFrom(b){
   const noted = ((b && b.notedTexts) || []).map(text => ({ text, stage: "read" }));
   const texts = (b && b.pendingTexts) || [], states = (b && b.pendingStates) || [];
-  const by = (b && b.pendingBy) || [], ops = (b && b.pendingOps) || [];
+  const by = (b && b.pendingBy) || [], ops = (b && b.pendingOps) || [], refs = (b && b.pendingRefs) || [];
   return noted.concat(texts.map((text, i) => ({ text, stage: states[i] || "", ...(by[i] ? { by: by[i] } : {}),
-    ...(ops[i] ? { op: ops[i] } : {}) })));
+    ...(ops[i] ? { op: ops[i] } : {}), ...(refs[i] ? { refs: refs[i] } : {}) })));
 }
 // the mark's own motion, which the sheet draws (card-tokens.css): a word comes
 // in over the send's run (--answ-come), and one giving way to another goes out
@@ -5420,7 +5657,7 @@ function sentDropPanel(panel){
 // nothing of them. what a run of messages is drawn from: the words, and the
 // state, the badge, the stage and the sender of each
 function sentKeyOf(msgs){
-  return JSON.stringify(msgs.map(m => [answeredText(m), m.op || "", m.state || "", m.badge || "", m.stage || "", sentBy(m)]));
+  return JSON.stringify(msgs.map(m => [answeredText(m), m.op || "", m.state || "", m.badge || "", m.stage || "", sentBy(m), refsKey(m.refs)]));
 }
 function syncSent(el, batch, arrive){
   if (!el || !el.sentwrap) return;
@@ -8314,7 +8551,7 @@ function histExit(id){
   el.histUp.disabled = false;
   el.histDown.disabled = true;
   if (was){
-    el.reply.innerHTML = fmt(el.reply.dataset.raw);
+    el.reply.innerHTML = fmt(el.reply.dataset.raw, replyRefs(stateBoxOf(id)));
     scrollCardTop(el);   // the answer's own scroller back to its top
     // back on the live reply, so the panel over it is the live reply's own batch
     // again. the card is read out of the state the page is holding rather than
@@ -8334,7 +8571,7 @@ async function histStep(id, dir){   // +1 steps older, -1 steps back toward live
   if (!step){ histExit(id); return; }
   hist = { id, step };
   const el = els[id];
-  el.reply.innerHTML = fmt(list[list.length - step]);
+  el.reply.innerHTML = fmt(list[list.length - step], histRefs(list, step));
   scrollCardTop(el);   // the answer's own scroller back to its top
   // this page's own batch, so an older answer is read with the messages it was
   // actually given and never with the live card's

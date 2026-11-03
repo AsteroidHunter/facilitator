@@ -24,8 +24,13 @@ interface MarkdownStructure {
   nextBracket: Int32Array;
   parenClose: Int32Array;
 }
+// the cards a message or a reply names by [[title]], as the board found them when it was
+// written: each title to the id of the card it named
+type CardRefs = Record<string, string>;
+// or, where they are not known yet, what answers the id of the card a title names, or null
+type CardResolver = (title: string) => string | null;
 interface CardMarkdownApi {
-  render(source: unknown): string;
+  render(source: unknown, refs?: CardRefs | CardResolver | null): string;
   renderInline(source: unknown, depth?: number): string;
   escapeHTML(value: unknown): string;
   escapeAttribute(value: unknown): string;

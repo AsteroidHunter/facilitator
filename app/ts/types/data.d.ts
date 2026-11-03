@@ -17,8 +17,14 @@ interface MessageSender {
   agent?: string;
 }
 
+// the cards a message or a reply names by [[title]]: each title to the card's id, as the
+// board found them when the words were written (CardRefs); absent where it named none
+interface MessageRefs {
+  refs?: CardRefs;
+}
+
 // one message a completed reply was given (_answered_out)
-interface AnsweredMessage extends MessageSender {
+interface AnsweredMessage extends MessageSender, MessageRefs {
   text: string;
   ts: number;
 }
@@ -64,6 +70,9 @@ interface BoardBox {
   pendingBy: ("agent" | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
+  // one entry for each queued message, null for one that names no card (_card_refs_reading)
+  pendingRefs?: (CardRefs | null)[];
+  replyRefs?: CardRefs;
   ws: unknown;
   task: unknown;
   worktree: string;
@@ -240,6 +249,8 @@ interface PhoneBox {
   pendingBy: ("agent" | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
+  pendingRefs?: (CardRefs | null)[];
+  replyRefs?: CardRefs;
   agentTs: number;
   agent: string;
   seen: number;
@@ -319,7 +330,7 @@ interface FreshMessages {
 }
 
 // one row of a card's conversation (_get_thread)
-interface ThreadMessage extends MessageSender {
+interface ThreadMessage extends MessageSender, MessageRefs {
   kind: "user" | "agent" | "note";
   text: string;
   ts: number;
@@ -331,7 +342,7 @@ interface ThreadAnswer {
 }
 
 // one history page's identity, completion time and answered batch (_row_reply_meta)
-interface ReplyMeta {
+interface ReplyMeta extends MessageRefs {
   id: string | null;
   ts: number;
   answered: AnsweredMessage[] | null;

@@ -22,6 +22,10 @@
   --must:#A8442A; --must-bg:#F7EAE4;
   --could:#8A6D1F; --could-bg:#F5EFDD;
   --later:#5A6473; --later-bg:#EAEDF1;
+  /* the ink of a card named in a message by [[title]]: a purple-blue, kept for
+     those links alone. 7.6:1 on white, 6.8:1 on the bubble grey and 5.5:1 on
+     the answer's selection grey */
+  --cardlink:#5535CC;
   /* the answer's read-only caret and its selection (see "the answer's read-only
      caret" below) */
   --read-caret:#A8A8A8; --read-select:#DCDCDC;
@@ -338,6 +342,12 @@
 .cardmd h1{font-size:1.55em}.cardmd h2{font-size:1.35em}.cardmd h3{font-size:1.2em}
 .cardmd h4{font-size:1.1em}.cardmd h5{font-size:1em}.cardmd h6{font-size:.92em}
 .cardmd a{color:inherit; text-decoration:underline; text-underline-offset:2px}
+/* a card named by [[title]] in a message or a reply (CardMarkdown): its title in the card-link
+   ink, never underlined, hovered or not. cursor:pointer is also what has iOS send the tap on
+   it a click */
+.cardmd .cardlink{color:var(--cardlink); text-decoration:none; cursor:pointer;
+  -webkit-tap-highlight-color:color-mix(in srgb, var(--cardlink) 18%, transparent)}
+.cardmd .cardlink:hover{color:var(--cardlink); text-decoration:none}
 .cardmd .shot{display:block; max-width:100%; border-radius:calc(6 * var(--u)); margin:calc(8 * var(--u)) auto}
 .cardmd .shotgrid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   gap:calc(8 * var(--u)); margin:calc(8 * var(--u)) 0 calc(9 * var(--u)); align-items:start}
@@ -1300,6 +1310,18 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .app-link-menu button:disabled{opacity:.5; cursor:default}
 .app-link-status{font:12px var(--sans); color:var(--ink); max-width:240px; padding:6px 10px}
 .app-link-status:empty{display:none}
+
+/* the list of cards under [[ in a card's typing row (cardLinkPicker in card-logic.js), in the
+   link menu's shape: above the row, or below it where there is no room, kept in the page's
+   own px so it reads the same at any stage scale */
+.cardlinkpick{position:fixed; z-index:10000; box-sizing:border-box; max-width:calc(100vw - 16px);
+  background:var(--card); border:var(--edge) solid var(--line); border-radius:7px;
+  box-shadow:0 4px 16px rgba(60,45,20,.16); padding:4px; overflow:hidden;
+  font:13px/1.35 var(--sans); color:var(--ink); -webkit-user-select:none; user-select:none}
+.cardlinkpick[hidden]{display:none}
+.cardlinkrow{padding:7px 10px; border-radius:5px; cursor:pointer;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.cardlinkrow.on{background:color-mix(in srgb, var(--ink) 6%, transparent); color:var(--ink)}
 
 /* ---- the update's pop-up and progress (updateView in card-logic.js) ---------
    the Mac board's question when a newer version is out: the settings page's

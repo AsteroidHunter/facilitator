@@ -2936,7 +2936,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     const replyview = h("div", "replyview");
     const reply = h("div", "reply cardmd");
     reply.dataset.raw = replyFull(b);
-    reply.innerHTML = fmt(reply.dataset.raw);
+    reply.innerHTML = fmt(reply.dataset.raw, replyRefs(b));
     // the seat the panel holding what this answer was given is mounted into. it
     // is built with the card and stands empty until the board has a batch to
     // show for the reply the card is showing, so nothing is ever inserted
@@ -3017,6 +3017,8 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     // (wearShownEditor), as the phone's rows do
     const field = ComposeFormat.attach(ta, { held: true, newline: e => e.shiftKey,
       placeholder: () => composeLine(b.id) });
+    // [[ in the row offers the cards' titles (card-logic.js)
+    cardLinkPicker(ta, () => b.id);
 
     // the row's own autosize: back to auto, then up to the content, and the css
     // max-height caps it. the square's seat, its coming and going, and the ramp
@@ -3578,7 +3580,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
       delete histCache[b.id];   // a fresh reply outdates the cached history
       if (hist && hist.id === b.id) histExit(b.id);   // and snaps a history view back to live
       else{
-        el.reply.innerHTML = fmt(rawReply);
+        el.reply.innerHTML = fmt(rawReply, replyRefs(b));
         if (!turn) headOnSwap(el, b);
       }
       // a new answer is a new line count in the same room, so the phase goes
@@ -8186,6 +8188,7 @@ function renderMiniCards(state: BoardReading){
       // as the big one's rows are: a small card wears the editor once it is shown
       const field = ComposeFormat.attach(ta, { held: true, newline: e => e.shiftKey,
         placeholder: () => composeLine(b.id) });
+      cardLinkPicker(ta, () => b.id);
       // answers true once the board has the message, false when it did not
       // arrive, and null when there was nothing to send
       const fire = async () => {
@@ -8272,7 +8275,7 @@ function renderMiniCards(state: BoardReading){
     const waits = turn === TURN_WAIT;
     if (!waits && el.reply.dataset.raw !== shortReply){
       el.reply.dataset.raw = shortReply;
-      el.reply.innerHTML = fmt(shortReply);
+      el.reply.innerHTML = fmt(shortReply, replyRefs(b));
     }
     // the large card's own passes, told to answer to nobody: the small card has
     // no answer to re-snap when a panel opens or is cut back. a reading asked
@@ -10934,6 +10937,10 @@ function openLinkedCard(id: string){
   select(id);
   return selectedId === id;
 }
+// a card a message names by [[title]] opens as one picked on the links sheet does, and the list
+// under [[ offers the cards this window can open (card-logic.js)
+cardLinkOpen = openLinkedCard;
+cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveOwnerIds.has(b.owner!) && (!LOCKED || b.owner === LOCKED));
 // the bar has no links mark for the release (the sheet's code stays), so
 // nothing opens the sheet unless a mark with this id is put back
 const graphBtn = document.getElementById("graphbtn");
