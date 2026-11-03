@@ -589,6 +589,11 @@ function backspace(s: ComposeWalkState, face: string): ComposeWalkEdit {
   const lines = structure(doc);
   const line = lineAt(lines, pos);
   const col = pos - line.from;
+  // box: right after a quote's angles Backspace takes their space and leaves
+  // the angle, so the bar goes
+  const angles = face === "formatted" ? QUOTE_LIVE.exec(line.text) : null;
+  if (angles && col === angles[0].length)
+    return { state: replace(s, pos - 1, pos, ""), rule: "box: Backspace takes a quote's space and leaves its angle" };
   // cm: only a fenced block keeps its markup from Backspace; a quote holding
   // indented code is still a quote
   if (face === "formatted" && !(line.code && !line.quotes.length)) {

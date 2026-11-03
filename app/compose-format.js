@@ -962,6 +962,25 @@
     };
   }
 
+  // ---- Backspace after a quote's angle ---------------------------------------
+  // Backspace right after the space that finishes a line's quote angles takes
+  // that space and nothing more. A quote begins at its space here, so the bar
+  // goes and the angle stays, the character it was typed as, as a heading's
+  // hash stays when its space goes. The pack's Backspace below would take the
+  // angle with it.
+  function deleteQuoteSpace(view) {
+    const state = view.state, range = state.selection.main;
+    if (state.selection.ranges.length > 1 || !range.empty) return false;
+    const line = state.doc.lineAt(range.head), angles = QUOTED.exec(line.text);
+    if (!angles || range.head - line.from !== angles[0].length) return false;
+    view.dispatch(state.update({
+      changes: { from: range.head - 1, to: range.head },
+      scrollIntoView: true,
+      userEvent: "delete.backward",
+    }));
+    return true;
+  }
+
   // ---- Backspace after a marker ---------------------------------------------
   // The pack's own Backspace, which takes a list marker or a quote's angle off
   // whole when the caret stands right after it (deleteMarkupBackward). Its
@@ -1238,6 +1257,7 @@
     const keys = [
       ...PAGE_CHORDS,
       ...C.historyKeymap,
+      { key: "Backspace", run: deleteQuoteSpace },
       { key: "Backspace", run: deleteMarkupBackward(C) },
       { key: "Backspace", run: deleteEmojiBackward, shift: deleteEmojiBackward },
       { key: "Tab", run: view => listIndent(C, view, false), shift: view => listIndent(C, view, true) },

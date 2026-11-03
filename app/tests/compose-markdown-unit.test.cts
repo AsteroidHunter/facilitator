@@ -158,3 +158,15 @@ test("a heading's closing hashes are left out of the row at rest, as the card le
   assert.equal(card.render("# Title #"), "<h1>Title</h1>");
   assert.equal(card.render("# C#"), "<h1>C#</h1>");
 });
+
+// --- Backspace after a quote's angle ----------------------------------------------
+
+test("Backspace after a quote's angles takes the space and leaves the angle", () => {
+  const back = (text: string, at: number) => press(text, at, "Backspace").text;
+  assert.equal(back("> ", 2), ">");
+  assert.equal(back("> hi\n> ", 7), "> hi\n>");
+  assert.equal(back("> hi", 2), ">hi");
+  assert.equal(back(">> deep", 3), ">>deep");
+  // a list marker keeps the editor's own Backspace
+  assert.equal(back("- ", 2), "");
+});

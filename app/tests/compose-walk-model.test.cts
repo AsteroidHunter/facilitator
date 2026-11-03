@@ -68,7 +68,10 @@ test("a new line carries a list or a quote down and ends it on an empty one", ()
 test("Backspace after a marker takes the marker, as the editor's markdown commands do", () => {
   assert.deepEqual(bs("- a", 2), M.st("a", 0));
   assert.deepEqual(bs("- a\n- b", 6), M.st("- a\n  b", 6), "a later item's marker becomes its indent");
-  assert.deepEqual(bs("> a", 2), M.st("a", 0));
+  assert.deepEqual(bs("> a", 2), M.st(">a", 1), "after a quote's angles only the space goes");
+  assert.deepEqual(bs("> ", 2), M.st(">", 1));
+  assert.deepEqual(bs("> hi\n> ", 7), M.st("> hi\n>", 6));
+  assert.deepEqual(bs(">> deep", 3), M.st(">>deep", 2));
   assert.deepEqual(bs("- a\n    b", 8), M.st("- a\n  b", 6));
   assert.deepEqual(bs("ok \u{1F44D}\u{1F3FD}", 7), M.st("ok ", 3), "an emoji goes whole");
 });
