@@ -588,6 +588,7 @@ function paintLegend(){
 
 // ---- the replay -------------------------------------------------------------
 function setStep(step: number, quiet?: boolean){
+  if (!S.m) return;   // the links are still on their way: nothing to step through yet
   const n = S.edges.length;
   const prev = S.step;
   S.step = clamp(Math.round(step), 0, n);
