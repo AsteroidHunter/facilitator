@@ -1683,6 +1683,7 @@ addEventListener("mousemove", e => {
     if (Math.abs(dx) > Math.abs(dy)) startReorder();
     else tabDrag.mode = "tear";
   }
+  if (!tabDrag) return;   // starting the slide found the bar drawn again under the grip and ended the drag
   if (tabDrag.mode === "reorder") moveReorder(e);
   else if (!tabDrag.pulled && dy > 40){
     tabDrag.pulled = true;
