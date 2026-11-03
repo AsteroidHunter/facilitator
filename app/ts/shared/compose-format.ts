@@ -382,9 +382,15 @@
             const text = mark.to + 1;
             // the marker and its separator, given the column they stand for.
             // a dash, a star or a plus is a bullet and wears a round marker; a
-            // number is the list's own and keeps standing as it is
+            // number is the list's own and keeps standing as it is. A bullet
+            // wears the marker the card gives its depth: a disc at the top, a
+            // circle one list down and a square below that, counting every list
+            // above it, numbered ones too
             const dot = /^[-*+]$/.test(source);
-            headBox(line, dot ? "cf-col cf-mark cf-bullet" : "cf-col cf-mark",
+            let depth = 0;
+            for (let up = list.parent; up; up = up.parent) if (up.name === "ListItem") depth++;
+            const shape = depth === 1 ? " cf-bullet2" : depth > 1 ? " cf-bullet3" : "";
+            headBox(line, dot ? "cf-col cf-mark cf-bullet" + shape : "cf-col cf-mark",
                     widest + MARK_STEP, mark.from, text);
             // and the line's own indent, which is spaces, and spaces are
             // narrower than the level they are written for. it starts past any
@@ -570,6 +576,9 @@
         content: '"\\2022"', position: "absolute", left: "0", right: "0",
         textAlign: "center", textIndent: "0", WebkitTextFillColor: "currentColor",
       },
+      // a nested bullet's circle and a deeper one's square, as the card draws them
+      ".cf-bullet2::before": { content: '"\\25E6"' },
+      ".cf-bullet3::before": { content: '"\\25AA"' },
       // the item's own text column. the pull is what stands in front of the
       // first line's words, which is the column on a line that carries a marker
       // or an indent and nothing at all on a line that carries neither
