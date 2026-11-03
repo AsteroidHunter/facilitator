@@ -169,6 +169,27 @@ test("v3 timer detects a visible gap but ignores a resumed page's delayed callba
   assert.equal(latest(resumed).events.some(e => e.event === "freeze" || e.event === "timer"), false);
 });
 
+test("v3 timer ignores a page throttled for a few seconds and then suspended, however long it was away", async () => {
+  const f = fixture(); f.history.capability(3);
+  f.now(100); f.tick(100);
+  f.hidden(true);
+  f.now(3100); f.tick(100);
+  // back: the timer runs before the show event, with the page already reading as shown
+  f.now(60000); f.document.hidden = false; f.tick(100);
+  f.hidden(false);
+  await f.run();
+  assert.equal(f.calls.length, 0, "time spent away saved a freeze");
+  const pending = f.history.mark("settings");
+  f.now(80000); await f.run(); await pending;
+  assert.equal(latest(f).events.some(e => e.event === "timer" || e.event === "freeze"), false);
+  // and a gap while shown is still recorded
+  f.now(80100); f.tick(100);
+  f.now(81500); f.tick(100);
+  f.now(102000); await f.run();
+  assert.equal(latest(f).reason, "freeze");
+  assert.ok(latest(f).events.some(e => e.event === "timer" && e.late >= 1000));
+});
+
 test("frames are asked for only around touches, keys and new board readings, and the watch ends on its own", () => {
   const f = fixture(); f.history.capability(3);
   for (let t = 100; t <= 60000; t += 100) { f.now(t); f.tick(100); }

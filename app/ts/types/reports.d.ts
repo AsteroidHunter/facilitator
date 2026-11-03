@@ -206,6 +206,7 @@ interface PhoneHistory {
   worker(value: unknown): void;
   version(): number;
   observerSample(...what: unknown[]): void;
+  key(step: string, event?: KeyboardEvent, box?: string): void;
   capability(value: unknown): void;
   mark(...what: unknown[]): Promise<{ status: string }>;
   noScroll(...what: unknown[]): boolean;

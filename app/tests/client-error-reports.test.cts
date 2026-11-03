@@ -519,7 +519,7 @@ test("different incident reasons, cards and operation ids share the four-write m
 test("only the three phone operation routes expose a numeric server duration", async () => {
   const state = await fetch(origin + "/m/state");
   assert.match(state.headers.get("x-facilitator-duration-ms")!, /^\d+$/);
-  assert.equal((await state.json()).incidentSchema, 7);
+  assert.equal((await state.json()).incidentSchema, 8);
   const ordinary = await fetch(origin + "/state");
   assert.equal(ordinary.headers.get("x-facilitator-duration-ms"), null);
   await ordinary.arrayBuffer();

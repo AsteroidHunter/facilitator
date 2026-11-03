@@ -38,6 +38,21 @@
     return String(text == null ? "" : text).slice(0, FIELD);
   }
 
+  // what kind of key a press was, never which key: the words the input trail and a
+  // key press in the phone's history both use
+  const kinds = new Set(["letter", "digit", "enter", "backspace", "arrow", "escape", "other"]);
+  const arrows = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+  function keyKind(key) {
+    key = typeof key === "string" ? key : "";
+    if (key === "Enter") return "enter";
+    if (key === "Backspace") return "backspace";
+    if (key === "Escape") return "escape";
+    if (arrows.has(key)) return "arrow";
+    if ([...key].length === 1 && /\p{L}/u.test(key)) return "letter";
+    if (/^\p{Nd}$/u.test(key)) return "digit";
+    return "other";
+  }
+
   // which kind of window this is, as one short word. The user agent is read
   // here and never sent: Electron adds its own token, the Tauri app is the bare
   // system WebKit view (no Version or Safari token, which the Safari browser has),
@@ -163,7 +178,7 @@
   // a sleep with the page still visible, when no page event fires at all
   function watchFreeze() {
     let due = 0, wall = 0;
-    let away = false;   // hidden since the last tick and not shown again since
+    let away = false;   // hidden at the last tick or since it, and not shown again since
     function restart() {
       due = performance.now() + TICK;
       wall = Date.now() + TICK;
@@ -190,7 +205,12 @@
       while (ticks.length && now - ticks[0][0] > MINUTE) ticks.shift();
       due = now + TICK;
       wall = Date.now() + TICK;
-      away = false;
+      // a page still hidden stays away. The first tick after it comes back can run
+      // before the show event has arrived, and the gap it measures began while the
+      // page was put away: the browser throttles a hidden page's timers for a few
+      // seconds and then suspends it, so the last tick before the suspension has
+      // already found the page hidden
+      away = document.hidden;
       if (late > LATE && !skip) {
         add("slow", { message: "the main thread was blocked", late: late,
                       doing: doing, file: "", line: 0 });
@@ -353,11 +373,12 @@
       rev: 1000000000000, boxes: 10000, vh: 10000, vt: 10000, late: 600000,
       count: 1000000, bytes: 16000000, base: 10000, inner: 10000,
       scale: 1000, keyCode: 255,
-      top: 1000000, range: 1000000, view: 10000, lag: 600000, wait: 600000, moved: 1000000 };
+      top: 1000000, range: 1000000, view: 10000, lag: 600000, wait: 600000, moved: 1000000,
+      down: 600000, edit: 600000, paint: 600000 };
     const flags = new Set(["present", "shown", "title", "titled", "emptyTitle", "editing", "known", "kb", "lifting",
       "editor", "editorReady", "inputReady", "selectedDom", "paneBlank", "loading", "connected", "formatted", "active",
       "changed", "persisted", "shift", "repeat", "composing", "prevented", "draft", "minted",
-      "hist", "far", "same"]);
+      "hist", "far", "same", "alt", "ctrl", "meta", "early"]);
     const choices = { phase: ["start", "end"], route: ["/send", "/create", "/m/state"],
       side: ["left", "right"], source: ["settings", "shortcut"],
       action: ["drawer", "card", "response-scroll", "project", "state"],
@@ -377,6 +398,7 @@
       branch: ["seen", "other-key", "composition", "modifier", "send", "shift", "keyboard",
         "repeat", "empty", "held", "row-line", "empty-item", "editor", "no-caret",
         "line-intent", "line-applied"],
+      kind: [...kinds],
       key: ["Enter", "Unidentified", "Other"],
       code: ["Enter", "NumpadEnter", "Unidentified", "Other"],
       target: ["textarea", "editor", "other"], focus: ["textarea", "editor", "other", "none"],
@@ -404,6 +426,10 @@
     const opPattern = /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
     let ring = [], lost = 0, sparseLost = 0, suppressed = 0, seq = 0, generation = 0;
     const important = [], work = [], life = [], pollBuckets = [], observerBuckets = [], stream = [];
+    // the last KEY_PRESSES key presses in a card's name, each one entry that its steps fill in
+    // as they happen (keyStep), and the press whose steps are still arriving
+    const KEY_PRESSES = 16, keys = [];
+    let press = null;
     const collecting = new Set();   // saves still recording their 20 seconds of recovery
     let worker = "unknown", activeRequest = null;
     const session = windowId;
@@ -433,7 +459,8 @@
       timingRows.length = scrollWindows.length = 0;
       timingLost = 0; activeScroll = null;
       configureLongTasks();
-      for (const lane of [important, work, life, pollBuckets, observerBuckets, stream]) lane.length = 0;
+      for (const lane of [important, work, life, pollBuckets, observerBuckets, stream, keys]) lane.length = 0;
+      press = null;
       tally = lineTally(performance.now()); lineSince = null; lineFirst = false;
       lost = sparseLost = suppressed = 0;
       activeRequest = viewport = held = beaconed = null;
@@ -566,11 +593,11 @@
       if (!force && event === "phase" && entry.action === "state" &&
           (entry.phase !== "end" || (entry.ms || 0) < 50)) return;
       if (event === "viewport") return; // coarse viewport state rides the next action or frame anomaly
-      const target = event === "lifecycle" ? life
+      const target = event === "key" ? keys : event === "lifecycle" ? life
         : event === "input" || event === "enter" || event === "scroll" || event === "frame" || event === "timer" || event === "freeze" || event === "mark" ||
           entry.part === "reply-swap" ? important : work;
       target.push(entry);
-      const limit = target === important ? 60 : target === work ? 40 : 8;
+      const limit = target === important ? 60 : target === work ? 40 : target === keys ? KEY_PRESSES : 8;
       let from = collecting.size ? Infinity : entry.time;
       for (const current of collecting) from = Math.min(from, current.markAt);
       const cutoff = from - SPARSE_AGE;
@@ -743,6 +770,42 @@
       bucket.ms = Math.max(bucket.ms, cap(ms, 600000));
       while (observerBuckets.length > 6) observerBuckets.shift();
     }
+    // One key press in a card's name, in steps, for the phone to say which was slow if the page
+    // stalls there. down is the keydown (its kind and the modifier keys held, never the key, and
+    // lag, how long the event waited for the thread); edit the beforeinput and input the input
+    // that follow it; the next frame ends it. Each step writes the time since the one before
+    // into the press's one entry as it arrives, so a press that stalls shows the steps up to
+    // the stall. down is keydown to beforeinput (the keydown handlers and the browser's hand
+    // off), edit is beforeinput to input (its handlers and the edit itself) and paint is the
+    // last step to the next frame (the input handlers, layout and paint). A key that edits
+    // nothing, an arrow, has only down and paint. box is the card, empty while the keys still
+    // go to the field that holds the keyboard up before the card exists
+    function keyStep(step, event, box = "") {
+      if (!enabled || schema < 8) return;
+      const now = performance.now();
+      if (step === "down") {
+        press = null;
+        if (!event || ["Shift", "Alt", "Control", "Meta", "CapsLock"].includes(event.key)) return;
+        const waited = event.timeStamp > 0 && event.timeStamp <= now ? now - event.timeStamp : 0;
+        const entry = { ...clean({ kind: keyKind(event.key), lag: waited,
+          ...(box ? { box } : { early: true }),
+          ...(event.altKey ? { alt: true } : {}), ...(event.ctrlKey ? { ctrl: true } : {}),
+          ...(event.metaKey ? { meta: true } : {}), ...(event.shiftKey ? { shift: true } : {}) }),
+          event: "key", time: now, visible: !document.hidden, online: navigator.onLine !== false,
+          resume: generation };
+        const mine = press = { entry, start: now, edit: null, input: null };
+        sparseKeep(entry);
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(safe(() => {
+          entry.paint = cap(performance.now() - (mine.input ?? mine.edit ?? mine.start), numbers.paint);
+        }));
+      } else if (press && step === "edit") {
+        press.edit = now;
+        press.entry.down = cap(now - press.start, numbers.down);
+      } else if (press && step === "input") {
+        press.input = now;
+        if (press.edit !== null) press.entry.edit = cap(now - press.edit, numbers.edit);
+      }
+    }
     function end(token, detail, response) {
       if (!enabled || !token || token.modeEpoch !== modeEpoch) return;
       if (activeRequest === token) activeRequest = null;
@@ -794,7 +857,8 @@
     }
     function captureSparse(reason, markAt, marked, fallbackMark = null) {
       const earliest = markAt - SPARSE_AGE;
-      let recent = [...important, ...work, ...life, ...pollBuckets, ...observerBuckets]
+      let recent = [...important, ...work, ...life, ...pollBuckets, ...observerBuckets,
+        ...(schema >= 8 ? keys : [])]
         .filter(e => e.time >= earliest && e.time <= markAt + POST_MS &&
           (e.event !== "mark" || e.time === markAt && e.reason === reason))
         .sort((a, b) => a.time - b.time);
@@ -828,7 +892,7 @@
       Object.defineProperty(report, "_markAt", { value: markAt });
       Object.defineProperty(report, "_enterOmitted", { value: enterOmitted });
       Object.defineProperty(report, "_scrollOmitted", { value: scrollOmitted });
-      Object.defineProperty(report, "_timingOmitted", { value: schema < 6 && timingRows.length > 0 });
+      Object.defineProperty(report, "_timingOmitted", { value: (schema < 6 && timingRows.length > 0) || (schema < 8 && keys.length > 0) });
       Object.defineProperty(report, "_streamOmitted", { value: schema < 7 && stream.length > 0 });
       // Reserve room for recovery before a busy page can fill the post window.
       fitReport(report, BYTES - 2048, 112);
@@ -837,7 +901,7 @@
     function finishCollection(initial) {
       const markAt = initial._markAt;
       const post = [...important, ...work, ...life, ...pollBuckets, ...observerBuckets,
-        ...(initial.v >= 7 ? stream : [])]
+        ...(initial.v >= 7 ? stream : []), ...(initial.v >= 8 ? keys : [])]
         .filter(e => e.time > markAt && e.time <= markAt + POST_MS && e.event !== "mark");
       if (activeRequest && activeRequest.time > markAt && activeRequest.time <= markAt + POST_MS)
         post.push({ ...activeRequest.detail, event: "request", phase: "start", seq: activeRequest.seq,
@@ -874,7 +938,7 @@
         if ((body.length <= maxBytes && report.events.length <= maxEvents) ||
             report.events.length <= 1) return body;
         const lastPost = [...report.events].reverse().find(e => e.at > 0 && e.event !== "mark");
-        const essential = e => ["enter", "input", "scroll", "frame", "timer", "freeze"].includes(e.event) ||
+        const essential = e => ["enter", "key", "input", "scroll", "frame", "timer", "freeze"].includes(e.event) ||
           e.part === "reply-swap";
         let index = -1, rank = Infinity;
         for (let i = 0; i < report.events.length; i++) {
@@ -895,6 +959,16 @@
       // The fixed enum/ID alphabet is ASCII. This is also the final bound on a
       // retained retry, after any worker identity added during recovery.
       return fitReport(report, BYTES, report.v >= 3 ? 128 : 40);
+    }
+    // A receiver on schema 7 has no name for a key press's steps; they go
+    function compatibleV7(report) {
+      const events = report.events.filter(e => e.event !== "key");
+      const older = { ...report, v: 7, events };
+      Object.defineProperty(older, "_timingOmitted", { value: events.length < report.events.length || !!report._timingOmitted });
+      Object.defineProperty(older, "_enterOmitted", { value: !!report._enterOmitted });
+      Object.defineProperty(older, "_scrollOmitted", { value: !!report._scrollOmitted });
+      Object.defineProperty(older, "_streamOmitted", { value: !!report._streamOmitted });
+      return older;
     }
     // A receiver on schema 6 has no name for the live line's entries; they go,
     // and so do the ones older than its 120 seconds, which only they can be
@@ -997,7 +1071,8 @@
               signal: job.controller.signal, keepalive: true });
             // A refusal steps down one schema at a time, within the same budget.
             while (current() && response.status === 400 && submitted.v >= 4) {
-              const older = submitted.v === 7 ? compatibleV6(submitted)
+              const older = submitted.v === 8 ? compatibleV7(submitted)
+                : submitted.v === 7 ? compatibleV6(submitted)
                 : submitted.v === 6 ? compatibleV5(submitted)
                 : submitted.v === 5 ? compatibleV4(submitted) : compatibleV3(submitted);
               if (!older) break;
@@ -1133,10 +1208,15 @@
     for (const type of ["touchstart", "touchmove", "touchend", "touchcancel", "pointerdown", "keydown"])
       document.addEventListener(type, watchFrames, { capture: true, passive: true });
     let due = performance.now() + 100;
+    let hiddenBefore = false;   // the last tick found the page hidden
     setInterval(safe(() => {
       const now = performance.now(), late = now - due;
+      // as the freeze watchdog's: the first tick after a hidden page comes back can
+      // run before its show event, and the gap it measures began while it was away
+      const away = hiddenBefore || document.hidden;
+      hiddenBefore = document.hidden;
       due = now + 100;
-      if (enabled && schema >= 3 && !document.hidden && late >= 500 && now - lastResume > late + 100) {
+      if (enabled && schema >= 3 && !away && late >= 500 && now - lastResume > late + 100) {
         note("timer", { late });
         if (late >= 1000) automatic("freeze");
       }
@@ -1150,11 +1230,12 @@
       worker: safe(value => { if (/^[a-z0-9._-]{1,64}$/.test(String(value))) worker = String(value); }),
       version: safe(() => schema, 1),
       observerSample: safe(observerSample),
+      key: safe(keyStep),
       // Follow every successful reading. A server rolled back under an open
       // page omits the capability, so that page must return to strict v1 too.
       capability: safe(value => {
         const offered = Number(value);
-        schema = offered >= 7 ? 7 : offered >= 6 ? 6 : offered >= 5 ? 5 : offered >= 4 ? 4 : offered >= 3 ? 3 : offered >= 2 ? 2 : 1;
+        schema = offered >= 8 ? 8 : offered >= 7 ? 7 : offered >= 6 ? 6 : offered >= 5 ? 5 : offered >= 4 ? 4 : offered >= 3 ? 3 : offered >= 2 ? 2 : 1;
       }),
       mark: safe(mark, Promise.resolve({ status: "failed" })),
       noScroll: safe(noScroll, false),
@@ -1224,23 +1305,11 @@
     const PERIOD = 60000, AGE = 300000, ENTRIES = 150, BATCH_EVENTS = 120, BYTES = 12 * 1024;
     const RUN_GAP = 2000, KB_WATCH = 3000, KB_STEP = 250, KB_SAMPLES = 16, SENDS_PER_MINUTE = 6;
     const MODS = ["ctrl", "alt", "shift", "meta"];
-    const kinds = new Set(["letter", "digit", "enter", "backspace", "arrow", "escape", "other"]);
-    const arrows = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
     let pending = [], lost = 0, n = 0, timer = null, busy = false, refused = false, sends = [];
     let isReply = () => false, keyboard = () => 0, rowWhy = "", watch = null, era = 0;
     let inFrame = false;   // the keys went into a box page, which the window hears as its own blur
     const cap = (value, max) => Math.min(max, Math.max(0, Math.round(value)));
 
-    function keyKind(key) {
-      key = typeof key === "string" ? key : "";
-      if (key === "Enter") return "enter";
-      if (key === "Backspace") return "backspace";
-      if (key === "Escape") return "escape";
-      if (arrows.has(key)) return "arrow";
-      if ([...key].length === 1 && /\p{L}/u.test(key)) return "letter";
-      if (/^\p{Nd}$/u.test(key)) return "digit";
-      return "other";
-    }
     function modsOf(e) {
       return MODS.filter((_, i) => [e.ctrlKey, e.altKey, e.shiftKey, e.metaKey][i] === true).join("+");
     }
