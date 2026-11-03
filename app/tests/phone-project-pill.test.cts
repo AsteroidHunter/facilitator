@@ -52,9 +52,10 @@ function picker() {
   };
   vm.runInNewContext(
     between("function projOpen(){", "// a project chosen in the list") +
-    between("const PROJ_SLIP =", "// ---- carrying a project"), context);
+    between("// ---- the capsule: a tap opens the list", "// ---- carrying a project"), context);
   return {
-    fire: (type: string, values: object = {}) => handlers[type]({ button: 0, pointerId: 1, clientX: 20, clientY: 20, ...values }),
+    fire: (type: string, values: object = {}) => handlers[type]?.({ button: 0, pointerId: 1, clientX: 20, clientY: 20, ...values }),
+    heard: () => Object.keys(handlers),
     open: () => classes.has("projopen"),
     attributes,
   };
@@ -64,32 +65,29 @@ test("tapping the name-only project pill still opens and closes its picker", () 
   assert.match(between('<button id="projbtn"', '\n'), /aria-haspopup="true"[^>]*aria-expanded="false"[^>]*aria-controls="projmenu"><svg id="projico"[^>]*aria-hidden="true">[\s\S]*?<\/svg><span id="projname"><\/span><\/button>/);
   const p = picker();
   assert.equal(p.open(), false);
-  p.fire("pointerdown");
-  p.fire("pointerup");
+  p.fire("click", { detail: 1 });
   assert.equal(p.open(), true);
   assert.equal(p.attributes["aria-expanded"], "true");
-  p.fire("pointerdown");
-  p.fire("pointerup");
+  p.fire("click", { detail: 1 });
   assert.equal(p.open(), false);
   assert.equal(p.attributes["aria-expanded"], "false");
 });
 
-test("keyboard activation opens the picker while moved and cancelled taps do not", () => {
+test("the capsule takes its tap from the click alone, a key's press included, and holds back no touch", () => {
   const p = picker();
+  // a touch's press and lift open nothing by themselves: the click the phone
+  // makes for the tap does, as on the ticket, the plus and the gear
+  assert.deepEqual(p.heard(), ["click"]);
   p.fire("pointerdown");
-  p.fire("pointermove", { clientX: 40 });
   p.fire("pointerup");
   assert.equal(p.open(), false);
-  p.fire("pointerdown");
-  p.fire("pointercancel");
-  p.fire("pointerup");
-  assert.equal(p.open(), false);
+  // Enter or Space on the capsule is a click with no pointer
   p.fire("click", { detail: 0 });
-  assert.equal(p.open(), true);
-  p.fire("click", { detail: 1 });
   assert.equal(p.open(), true);
   p.fire("click", { detail: 0 });
   assert.equal(p.open(), false);
+  // nothing on the capsule may cancel a touch, so the phone never waits on the page for one
+  assert.doesNotMatch(between("// ---- the capsule: a tap opens the list", "// ---- carrying a project"), /passive\s*:\s*false|preventDefault/);
 });
 
 // ---- the markup and the sheet -----------------------------------------------------------
