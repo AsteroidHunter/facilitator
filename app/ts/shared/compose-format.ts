@@ -662,7 +662,8 @@
   //     inside a block of code nothing is carried;
   //   - an item with nothing typed in it ends the list, or moves out a level
   //     when it is nested, and an empty quoted line ends the quote;
-  //   - the spaces before the caret are not kept, but a marker keeps its own;
+  //   - the spaces either side of the caret are not kept, but a marker keeps
+  //     its own;
   //   - picked words make way for the new line, which is read off the line as
   //     it stands.
   // A new numbered item moves the numbers after it on, and an item leaving a
@@ -783,12 +784,15 @@
     if (!inside || /^[\s\d.)\-+*>]*/.exec(line.text)![0].length >= d.to)
       for (let f = 0, last = c.length - 1; f <= last; f++)
         head += f === last && !inside ? marker(c[f]) : blank(c[f], f < last ? c[f + 1].from - head.length : null);
-    let g = pos;
+    let g = pos, e = end;
     if (!picked) {
       const floor = line.from + (inside ? 0 : d.to);
       while (g > floor && /\s/.test(state.sliceDoc(g - 1, g))) g--;
+      // and the ones after it, which would stand between the new marker and
+      // the words it carries down
+      while (e < line.to && /[ \t]/.test(state.sliceDoc(e, e + 1))) e++;
     }
-    const changes = [{ from: g, to: end, insert: "\n" + head }];
+    const changes = [{ from: g, to: e, insert: "\n" + head }];
     if (d.own && d.number != null && end <= line.to) renumber(state, d, 0, changes);
     return { changes, selection: { anchor: g + 1 + head.length }, carries: head !== "" };
   }
@@ -1986,7 +1990,9 @@
     // wearing the editor by the time anybody types in it
     preload: bundle,
     // the state a composer's editor is created with, so a check can read the
-    // keymap a composer really carries without a page around it
+    // keymap a composer really carries without a page around it, and the
+    // change its new line makes on a state
     freshState,
+    newlineChange,
   };
 });

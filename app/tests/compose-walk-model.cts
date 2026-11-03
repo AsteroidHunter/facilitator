@@ -569,12 +569,16 @@ function newline(s: ComposeWalkState) {
       h += f === last && !inside ? marker(c[f]) : blank(c[f], f < last ? c[f + 1].from - h.length : null);
   }
   // box: the marker keeps its own space, where cm would trim it away
+  // box: and the spaces after the caret, between the new marker and its words
   const floor = line.from + (inside ? 0 : d.to);
-  let g = pos;
-  if (!picked) while (g > floor && /\s/.test(doc[g - 1])) g--;
+  let g = pos, e = end;
+  if (!picked) {
+    while (g > floor && /\s/.test(doc[g - 1])) g--;
+    while (e < line.to && /[ \t]/.test(doc[e])) e++;
+  }
   const insert = "\n" + h;
   const fixes = d.item && d.own && d.item.ordered && end <= line.to ? renumber(lines, d.item) : [];
-  return { state: withFixes(replace(s, g, end, insert), [{ from: g, to: end, insert }], fixes),
+  return { state: withFixes(replace(s, g, e, insert), [{ from: g, to: e, insert }], fixes),
            rule: d.quote ? "obsidian: a quote carries its angle" : inside ? "cm: a line inside an item stays in the item"
              : "obsidian: a list carries its marker" };
 }

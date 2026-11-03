@@ -53,6 +53,8 @@ test("the quote's angles are never shown once their space is typed", () => {
 test("a new line carries a list or a quote down and ends it on an empty one", () => {
   assert.deepEqual(nl("- a", 3), M.st("- a\n- ", 6));
   assert.deepEqual(nl("- hel lo", 6), M.st("- hel\n- lo", 8), "the space before the caret is not kept");
+  assert.deepEqual(nl("- hel lo", 5), M.st("- hel\n- lo", 8), "nor the space after it");
+  assert.deepEqual(nl("> one  two", 5), M.st("> one\n> two", 8));
   assert.deepEqual(nl("1. a\n2. b\n3. c", 4), M.st("1. a\n2. \n3. b\n4. c", 8), "the numbers after it count on");
   assert.deepEqual(nl("1. a\n1. b", 4), M.st("1. a\n2. \n1. b", 8), "a list of ones is left as written");
   assert.deepEqual(nl("- a\n  - ", 8), M.st("- a\n- ", 6), "an empty nested item moves out a level");

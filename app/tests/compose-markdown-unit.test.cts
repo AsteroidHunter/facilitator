@@ -170,3 +170,21 @@ test("Backspace after a quote's angles takes the space and leaves the angle", ()
   // a list marker keeps the editor's own Backspace
   assert.equal(back("- ", 2), "");
 });
+
+// --- a new line in the middle of an item --------------------------------------------
+
+test("a new line in the middle of an item keeps no space either side of the break", () => {
+  const nl = (text: string, at: number) => {
+    const before = state(text, at), spec = api.newlineChange(C, before);
+    const after = before.update({ changes: spec.changes, selection: spec.selection }).state;
+    return [after.doc.toString(), after.selection.main.head];
+  };
+  assert.deepEqual(nl("- one two", 5), ["- one\n- two", 8]);
+  assert.deepEqual(nl("- one two", 6), ["- one\n- two", 8]);
+  assert.deepEqual(nl("- one   two", 6), ["- one\n- two", 8]);
+  assert.deepEqual(nl("1. a b\n2. c", 4), ["1. a\n2. b\n3. c", 8]);
+  assert.deepEqual(nl("> one two", 5), ["> one\n> two", 8]);
+  // the marker keeps its own space, and a line with no marker breaks as typed
+  assert.deepEqual(nl("- one", 2), ["- \n- one", 5]);
+  assert.deepEqual(nl("one two", 3), ["one\n two", 4]);
+});

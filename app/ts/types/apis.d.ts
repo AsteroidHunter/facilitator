@@ -472,6 +472,11 @@ interface ComposeFormatApi {
   preload(): Promise<boolean>;
   freshState(C: Cm6, field: object, text: string, at?: number | { anchor?: number; head?: number } | null):
     import("@codemirror/state").EditorState;
+  newlineChange(C: Cm6, state: import("@codemirror/state").EditorState): {
+    changes: { from: number; to: number; insert: string }[] | { from: number; to: number; insert: string };
+    selection: { anchor: number };
+    carries: boolean;
+  };
 }
 
 // ---- folder-picker.js (FolderPicker) --------------------------------------------------
