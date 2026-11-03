@@ -1321,7 +1321,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .cardlinkpick[hidden]{display:none}
 .cardlinkrow{padding:7px 10px; border-radius:5px; cursor:pointer;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-.cardlinkrow.on{background:color-mix(in srgb, var(--cardlink) 11%, transparent); color:var(--cardlink)}
+.cardlinkrow.on{background:color-mix(in srgb, var(--ink) 6%, transparent); color:var(--ink)}
 
 /* ---- the update's pop-up and progress (updateView in card-logic.js) ---------
    the Mac board's question when a newer version is out: the settings page's
