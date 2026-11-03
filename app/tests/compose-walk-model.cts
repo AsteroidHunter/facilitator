@@ -763,41 +763,83 @@ function move(s: ComposeWalkState, key: string, shift: boolean, face: string, ro
 // it back out; anywhere else the board's own Tab steps out of the box (box).
 // The nesting is written in spaces as wide as the marker above, which reads
 // as the same level to Obsidian, the card and the editor alike. box: a first
-// item has nothing above it to go under and stays where it is.
+// item has nothing above it to go under and stays where it is; the lines of a
+// pick are moved one after another, each read as the ones before it left it.
+// box: a numbered item is numbered where it lands, as the card numbers it:
+// going in it starts the list under the item above at 1, or counts on in the
+// one there, and the list it leaves counts on without it; coming out, the
+// items after it go under it from 1 and it counts on from the item it came
+// out of, as do the ones after that. A list written all in one number keeps it.
 function tab(s: ComposeWalkState, shift: boolean, face: string): ComposeWalkEdit {
   if (face === "plain") return { blurred: true, state: s, rule: "box: Tab steps out of the box" };
-  const lines = structure(s.doc);
-  const touched = lines.filter(l => l.to >= from(s) && l.from <= to(s) && l.items.length);
+  const touched = structure(s.doc).filter(l => l.to >= from(s) && l.from <= to(s) && l.items.length).map(l => l.n);
   if (!touched.length) return { blurred: true, state: s, rule: "box: Tab steps out of the box" };
-  const edits: ComposeWalkChange[] = [];
-  for (const l of touched) {
+  let state = s, moved = false;
+  for (const n of touched) {
+    const lines = structure(state.doc), l = lines[n];
+    if (!l || !l.items.length) continue;
     const own = l.items[0], it = own.item;
     const at = l.from + it.quoteLen;            // where the item's indent starts
+    const digits = (value: number) => (value === it.number ? [] :
+      [{ from: own.markerFrom, to: own.markerFrom + String(it.number).length, insert: String(value) }]);
+    const edits: ComposeWalkChange[] = [];
     if (!shift) {
-      // as wide as the marker of the item above it in its list
       const above = it.prev;
-      if (above) edits.push({ from: at, to: at, insert: " ".repeat(above.contentCol - above.markCol) });
+      if (!above) continue;
+      edits.push({ from: at, to: at, insert: " ".repeat(above.contentCol - above.markCol) });
+      if (it.ordered) {
+        const last = above.children[above.children.length - 1];
+        const joined = last && last.ordered && last.closer === it.closer ? last : null;
+        edits.push(...digits(!joined ? 1 : oneNumber(lines, joined) ? joined.number! : joined.number! + 1),
+                   ...renumber(lines, it, -2));
+      }
     } else if (it.parent) {
       edits.push({ from: at + it.parent.markCol, to: at + it.markCol, insert: "" });
+      if (it.ordered) {
+        edits.push(...renumber(lines, it, -it.number! - 1));
+        const up = it.parent;
+        if (up.ordered && up.closer === it.closer) {
+          const ones = oneNumber(lines, up), value = ones ? up.number! : Math.min(up.number! + 1, 999999999);
+          edits.push(...digits(value), ...(ones ? [] : renumber(lines, up, value - up.number! - 1)));
+        }
+      }
     }
+    if (!edits.length) continue;
+    // cm: a position at an insertion moves on with the words after it, one
+    // in a removed or rewritten run lands at its end, and one at the start of
+    // a rewritten run stays in front of it
+    const map: (p: number) => number = p => {
+      let out = p;
+      for (const e of edits) {
+        if (e.from === e.to) { if (p >= e.from) out += e.insert.length; }
+        else if (p >= e.to) out += e.insert.length - (e.to - e.from);
+        else if (p > e.from) out += e.from + e.insert.length - p;
+      }
+      return out;
+    };
+    let doc = state.doc;
+    for (const e of [...edits].sort((a, b) => b.from - a.from || b.to - a.to)) doc = doc.slice(0, e.from) + e.insert + doc.slice(e.to);
+    state = st(doc, map(state.anchor), map(state.head));
+    moved = true;
   }
-  if (!edits.length) return { state: s, rule: shift ? "obsidian: Shift+Tab on an item at the margin does nothing"
-                                                    : "box: Tab on a first item does nothing" };
-  // a position at an insertion moves on with the words after it, and one in a
-  // removed indent lands where the indent was
-  const map: (p: number) => number = p => {
-    let out = p;
-    for (const e of edits) {
-      if (e.insert) { if (p >= e.from) out += e.insert.length; }
-      else if (p >= e.to) out -= e.to - e.from;
-      else if (p > e.from) out -= p - e.from;
-    }
-    return out;
-  };
-  let doc = s.doc;
-  for (const e of [...edits].sort((a, b) => b.from - a.from)) doc = doc.slice(0, e.from) + e.insert + doc.slice(e.to);
-  return { state: st(doc, map(s.anchor), map(s.head)),
-           rule: shift ? "obsidian: Shift+Tab brings the item out" : "obsidian: Tab nests the item" };
+  if (!moved) return { state: s, rule: shift ? "obsidian: Shift+Tab on an item at the margin does nothing"
+                                             : "box: Tab on a first item does nothing" };
+  return { state, rule: shift ? "obsidian: Shift+Tab brings the item out" : "obsidian: Tab nests the item" };
+}
+// a numbered list written all in one number, as "1." on every item
+function oneNumber(lines: ComposeWalkLineRecord[], entry: ComposeWalkItem) {
+  const run: ComposeWalkItem[] = [];
+  for (const l of lines) for (const own of l.items) {
+    const it = own.item;
+    if (it.parent !== entry.parent || it.quoteLen !== entry.quoteLen) continue;
+    if (it.first && run.length && run.includes(entry)) return ones(run);
+    if (it.first) run.length = 0;
+    run.push(it);
+  }
+  return ones(run);
+}
+function ones(run: ComposeWalkItem[]) {
+  return run.length > 1 && run.every(it => it.ordered && it.number === run[0].number);
 }
 
 // ---- paste ------

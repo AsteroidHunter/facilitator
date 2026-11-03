@@ -705,14 +705,26 @@
   // the numbers after a numbered item, counted on from where it now stands:
   // offset 0 for a new item after it, -2 for the item itself leaving the list
   function renumber(state, c, offset, changes) {
-    let count = c.number;
-    for (let next = c.item.nextSibling; next; next = next.nextSibling) {
+    countOn(state, c.item, c.number, c.number + 1 + offset, changes);
+  }
+  // A numbered item's number and where its digits stand, or null for a bullet
+  function numberOf(state, item) {
+    const mark = item && item.firstChild;
+    const digits = mark && mark.name === "ListMark" && /^\d+/.exec(state.sliceDoc(mark.from, mark.to));
+    return digits ? { value: +digits[0], from: mark.from, to: mark.from + digits[0].length } : null;
+  }
+  // The items after a numbered one that count on from its number, `was`, one
+  // by one, written counting on from `now` instead. The count stops at the
+  // first item that does not count on, so a list written all in ones keeps
+  // its ones.
+  function countOn(state, item, was, now, changes) {
+    for (let next = item.nextSibling; next; next = next.nextSibling) {
       if (next.name !== "ListItem") continue;
-      const mark = next.firstChild;
-      const digits = mark && mark.name === "ListMark" && /^\d+/.exec(state.sliceDoc(mark.from, mark.to));
-      if (!digits || +digits[0] !== count + 1 || count + 2 + offset > 999999999) return;
-      count++;
-      changes.push({ from: mark.from, to: mark.from + digits[0].length, insert: String(count + 1 + offset) });
+      const own = numberOf(state, next);
+      if (!own || own.value !== was + 1 || now + 1 > 999999999) return;
+      was++;
+      now++;
+      changes.push({ from: own.from, to: own.to, insert: String(now) });
     }
   }
 
@@ -993,12 +1005,18 @@
   // ---- Tab in a list ---------------------------------------------------------
   // Tab nests a list item under the one above it and Shift+Tab brings it back
   // out a level, as in Obsidian, on every line of the pick that has a marker
-  // of its own. The nesting is written in spaces as wide as the marker above,
-  // which the parser and the card read as the next level down. A first item
-  // has no item above it to go under, so Tab leaves it where it is, as
-  // Shift+Tab leaves an item at the margin. On a line with no marker the key
-  // is left to the page, whose Tab steps out of the box (cardTab in
-  // card-logic.js).
+  // of its own, one line after another. The nesting is written in spaces as
+  // wide as the marker above, which the parser and the card read as the next
+  // level down. A first item has no item above it to go under, so Tab leaves
+  // it where it is, as Shift+Tab leaves an item at the margin. On a line with
+  // no marker the key is left to the page, whose Tab steps out of the box
+  // (cardTab in card-logic.js).
+  //
+  // A numbered item is numbered where it lands, as the card will number it:
+  // going in, it starts the list under the item above at 1, or counts on in
+  // the one already there; coming out, it counts on from the item it came out
+  // of. The items it leaves behind and the ones after it count on to match,
+  // for the lists that count up one by one (renumber).
   const MARKER = /^(?:\d{1,9}[.)]|[-+*])[ \t]+/;
   function markerWidth(state, node) {
     const found = MARKER.exec(state.sliceDoc(node.from, state.doc.lineAt(node.from).to));
@@ -1016,36 +1034,80 @@
     } });
     return found;
   }
-  // The node before this one, past the angles a quote puts between the lines
-  // of a list
+  // the delimiter after a numbered item's digits, a full stop or a bracket
+  function delimiterOf(state, item) {
+    const own = numberOf(state, item);
+    return own ? state.sliceDoc(own.to, own.to + 1) : null;
+  }
+  // a list written all in one number, as "1." on every item: it is left so
+  function oneNumber(state, list) {
+    const values = list.getChildren("ListItem").map(item => numberOf(state, item));
+    return values.length > 1 && values.every(own => own && own.value === values[0].value);
+  }
+  // The node before this one, or the last one inside it, past the angles a
+  // quote puts between the lines of a list
   function before(node) {
     while (node && node.name === "QuoteMark") node = node.prevSibling;
     return node;
   }
-  function listIndent(C, view, outward) {
-    const state = view.state, doc = state.doc, range = state.selection.main, changes = [];
-    let listed = false;
-    for (let n = doc.lineAt(range.from).number, last = doc.lineAt(range.to).number; n <= last; n++) {
-      const line = doc.line(n), item = ownItem(C, state, line);
-      if (!item) continue;
-      listed = true;
-      if (!outward) {
-        // after the quote's angles, where the item's own indent starts
-        const at = line.from + /^(?: {0,3}> ?)*/.exec(line.text)[0].length;
-        const above = before(item.prevSibling);
-        if (!above || above.name !== "ListItem") continue;   // a first item has nothing to go under
-        changes.push({ from: at, insert: " ".repeat(markerWidth(state, above)) });
-        continue;
+  // The changes one line's Tab or Shift+Tab makes, read off the state as the
+  // lines before it in the pick have left it
+  function lineIndent(C, state, line, outward) {
+    const item = ownItem(C, state, line);
+    if (!item) return null;
+    const changes = [], own = numberOf(state, item);
+    if (!outward) {
+      const above = before(item.prevSibling);
+      if (!above || above.name !== "ListItem") return changes;   // a first item has nothing to go under
+      // after the quote's angles, where the item's own indent starts
+      const at = line.from + /^(?: {0,3}> ?)*/.exec(line.text)[0].length;
+      changes.push({ from: at, to: at, insert: " ".repeat(markerWidth(state, above)) });
+      if (own) {
+        // the list it leaves counts on without it, and it starts the list under
+        // the item above at 1, or counts on at the end of the one there
+        countOn(state, item, own.value, own.value - 1, changes);
+        const under = before(above.lastChild);
+        const last = under && under.name === "OrderedList" ? before(under.lastChild) : null;
+        const joined = last && delimiterOf(state, last) === delimiterOf(state, item) ? numberOf(state, last) : null;
+        const value = !joined ? 1 : oneNumber(state, under) ? joined.value : joined.value + 1;
+        if (value !== own.value) changes.push({ from: own.from, to: own.to, insert: String(value) });
       }
-      const parent = item.parent && item.parent.parent;
-      if (!parent || parent.name !== "ListItem") continue;
-      const from = line.from + (parent.from - doc.lineAt(parent.from).from);
-      if (from < item.from) changes.push({ from, to: item.from });
+      return changes;
+    }
+    const parent = item.parent && item.parent.parent;
+    if (!parent || parent.name !== "ListItem") return changes;
+    const from = line.from + (parent.from - state.doc.lineAt(parent.from).from);
+    if (from >= item.from) return changes;
+    changes.push({ from, to: item.from, insert: "" });
+    if (own) {
+      // the items after it in its list are under it now and start at 1, and it
+      // counts on from the item it came out of, as do the ones after that
+      countOn(state, item, own.value, 0, changes);
+      const up = numberOf(state, parent);
+      if (up && delimiterOf(state, parent) === delimiterOf(state, item)) {
+        const ones = oneNumber(state, parent.parent);
+        const value = ones ? up.value : Math.min(up.value + 1, 999999999);
+        if (value !== own.value) changes.push({ from: own.from, to: own.to, insert: String(value) });
+        if (!ones) countOn(state, parent, up.value, value, changes);
+      }
+    }
+    return changes;
+  }
+  function listIndent(C, view, outward) {
+    const range = view.state.selection.main;
+    let state = view.state, all = null, listed = false;
+    for (let n = state.doc.lineAt(range.from).number, last = state.doc.lineAt(range.to).number; n <= last; n++) {
+      const changes = lineIndent(C, state, state.doc.line(n), outward);
+      if (!changes) continue;
+      listed = true;
+      if (!changes.length) continue;
+      const set = state.changes(changes);
+      all = all ? all.compose(set) : set;
+      state = state.update({ changes: set }).state;
     }
     if (!listed) return false;
-    if (!changes.length) return true;   // nothing above to go under, or nowhere further out to go
-    const set = state.changes(changes);
-    view.dispatch({ changes: set, selection: { anchor: set.mapPos(range.anchor, 1), head: set.mapPos(range.head, 1) },
+    if (!all) return true;   // nothing above to go under, or nowhere further out to go
+    view.dispatch({ changes: all, selection: { anchor: all.mapPos(range.anchor, 1), head: all.mapPos(range.head, 1) },
                     scrollIntoView: true, userEvent: outward ? "delete.dedent" : "input.indent" });
     return true;
   }

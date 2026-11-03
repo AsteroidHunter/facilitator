@@ -115,3 +115,36 @@ test("Tab on a first item changes nothing, and keeps the key in the row", () => 
   // a line with no marker is the page's, whose Tab leaves the box
   assert.equal(press("words", 5, "Tab").took, false);
 });
+
+// --- Tab and Shift+Tab on a numbered item ----------------------------------------
+
+test("a numbered item tabbed in starts at 1 and the list it left counts on", () => {
+  const tab = (text: string, at: number | { anchor: number; head: number }) => press(text, at, "Tab").text;
+  assert.equal(tab("1. a\n2. b\n3. c", 9), "1. a\n   1. b\n2. c");
+  assert.equal(tab("1. a\n2. b", 9), "1. a\n   1. b");
+  // every line of a pick, one after another
+  assert.equal(tab("1. a\n2. b\n3. c\n4. d", { anchor: 5, head: 14 }), "1. a\n   1. b\n   2. c\n2. d");
+  // under an item that already has a numbered list, it counts on in it
+  assert.equal(tab("1. a\n   1. x\n2. b\n3. c", 17), "1. a\n   1. x\n   2. b\n2. c");
+  // under bullets it starts a numbered list of its own
+  assert.equal(tab("1. a\n   - x\n2. b", 16), "1. a\n   - x\n   1. b");
+  // the same inside a quote, and with a bracket after the number
+  assert.equal(tab("> 1. a\n> 2. b\n> 3. c", 13), "> 1. a\n>    1. b\n> 2. c");
+  assert.equal(tab("1) a\n2) b\n3) c", 9), "1) a\n   1) b\n2) c");
+  // a list written all in ones keeps its ones
+  assert.equal(tab("1. a\n1. b\n1. c", 9), "1. a\n   1. b\n1. c");
+  // the card numbers it as the row now shows it: 1, an inner 1, then 2
+  assert.match(card.render(tab("1. a\n2. b\n3. c", 9)),
+    /^<ol><li>(<p>)?a(<\/p>)?<ol><li>b<\/li><\/ol><\/li><li>c<\/li><\/ol>$/);
+});
+
+test("a numbered item brought out counts on from the item it came out of", () => {
+  const out = (text: string, at: number) => press(text, at, "Tab", true).text;
+  assert.equal(out("1. a\n   1. b", 11), "1. a\n2. b");
+  // the items after it go under it and start at 1, and the outer list counts on
+  assert.equal(out("1. a\n   1. b\n   2. c\n2. d", 11), "1. a\n2. b\n   1. c\n3. d");
+  assert.equal(out("> 1. a\n>    1. b\n> 2. c", 16), "> 1. a\n> 2. b\n> 3. c");
+  // out of a bullet it keeps its number, and bullets are never numbered
+  assert.equal(out("- a\n  1. b", 10), "- a\n1. b");
+  assert.equal(out("- a\n  - b", 9), "- a\n- b");
+});

@@ -72,11 +72,25 @@ test("Backspace after a marker takes the marker, as the editor's markdown comman
 
 test("Tab nests a list item and Shift+Tab brings it out; elsewhere Tab leaves the box", () => {
   assert.deepEqual(M.tab(M.st("- a\n- b", 7), false, "formatted").state, M.st("- a\n  - b", 9));
-  assert.deepEqual(M.tab(M.st("1. a\n2. b", 9), false, "formatted").state, M.st("1. a\n   2. b", 12));
   assert.deepEqual(M.tab(M.st("- a\n  - b", 9), true, "formatted").state, M.st("- a\n- b", 7));
   assert.deepEqual(M.tab(M.st("- a", 3), false, "formatted").state, M.st("- a", 3), "a first item stays where it is");
+  assert.deepEqual(M.tab(M.st("- a\n- b\n- c", 0, 11), false, "formatted").state, M.st("- a\n  - b\n  - c", 0, 15),
+                   "a pick's lines go one after another");
   assert.equal(M.tab(M.st("hello", 2), false, "formatted").blurred, true);
   assert.equal(M.tab(M.st("- a", 2), false, "plain").blurred, true);
+});
+
+test("a numbered item is numbered where Tab or Shift+Tab puts it", () => {
+  const tab = (doc: string, a: number, shift = false, h = a) => M.tab(M.st(doc, a, h), shift, "formatted").state;
+  assert.deepEqual(tab("1. a\n2. b", 9), M.st("1. a\n   1. b", 12), "it starts the list under the item above at 1");
+  assert.deepEqual(tab("1. a\n2. b\n3. c", 9), M.st("1. a\n   1. b\n2. c", 12), "the list it left counts on");
+  assert.deepEqual(tab("1. a\n2. b", 5), M.st("1. a\n   1. b", 8), "a caret before the marker moves with it");
+  assert.deepEqual(tab("1. a\n   1. x\n2. b\n3. c", 17), M.st("1. a\n   1. x\n   2. b\n2. c", 20));
+  assert.deepEqual(tab("1. a\n1. b\n1. c", 9), M.st("1. a\n   1. b\n1. c", 12), "ones stay ones");
+  assert.deepEqual(tab("1. a\n2. b\n3. c\n4. d", 5, false, 14), M.st("1. a\n   1. b\n   2. c\n2. d", 8, 20));
+  assert.deepEqual(tab("1. a\n   1. b", 11, true), M.st("1. a\n2. b", 8));
+  assert.deepEqual(tab("1. a\n   1. b\n   2. c\n2. d", 11, true), M.st("1. a\n2. b\n   1. c\n3. d", 8));
+  assert.deepEqual(tab("- a\n  1. b", 10, true), M.st("- a\n1. b", 8), "out of a bullet it keeps its number");
 });
 
 test("the matrix places a caret at every kind of marker, angle, hash and span", () => {
