@@ -576,8 +576,11 @@
       ".cf-em": { fontStyle: "italic" },
       ".cf-strong": { fontWeight: "650" },
       ".cf-strike": { textDecoration: "line-through" },
-      // a code span, a link and a heading, at the card's own sizes and faces
-      ".cf-code": { fontFamily: "var(--mono, ui-monospace, monospace)", background: "var(--paper, #F2EFE8)",
+      // a code span, a link and a heading, at the card's own sizes and faces.
+      // The code's tint is its own, the board's paper: the phone page paints
+      // its paper white, the colour of the row, where a span on it would
+      // change only its face
+      ".cf-code": { fontFamily: "var(--mono, ui-monospace, monospace)", background: "#F5F4F1",
                     borderRadius: "var(--sq, 3px)" },
       ".cf-link": { textDecoration: "underline", textUnderlineOffset: "2px" },
       ".cf-h1": { fontSize: "1.55em", fontWeight: "650" },
