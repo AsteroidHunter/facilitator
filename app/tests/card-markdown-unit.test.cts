@@ -165,3 +165,14 @@ test("a line opening with a closed run of backticks is a code span, not a fence"
   assert.match(markdown.render("```js\nlet a = 1;\n```"), /^<div class="codeblockwrap" data-language="js"/);
   assert.match(markdown.render("~~~ a`b\ncode\n~~~"), /^<div class="codeblockwrap" data-language="a`b"/);
 });
+
+test("an address in angle brackets is a link drawn without its brackets", () => {
+  assert.equal(markdown.render("<https://x.y> z"),
+    '<p><a href="https://x.y/" target="_blank" rel="noopener">https://x.y</a> z</p>');
+  assert.equal(markdown.render("see <https://x.y/a_(b)>."),
+    '<p>see <a href="https://x.y/a_(b)" target="_blank" rel="noopener">https://x.y/a_(b)</a>.</p>');
+  // an address the card links nowhere else is left as typed, brackets and all
+  assert.equal(markdown.render("<mailto:a@b.c> <javascript:x>"),
+    "<p>&lt;mailto:a@b.c&gt; &lt;javascript:x&gt;</p>");
+  assert.equal(markdown.render("<b>bold</b>"), "<p>&lt;b&gt;bold&lt;/b&gt;</p>");
+});

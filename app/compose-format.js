@@ -289,6 +289,19 @@
             }
             return;   // the walk carries on inside it, so its words still format
           }
+          // An address in angle brackets is drawn as a link and its brackets
+          // come back while the caret touches it, for an address the card
+          // links; any other stays as typed, brackets and all, as there
+          if (node.name === "Autolink") {
+            const marks = node.node.getChildren("LinkMark"), url = node.node.getChild("URL");
+            if (marks.length < 2 || !url || !linkable(doc.sliceString(url.from, url.to))) return false;
+            out.push(link.range(url.from, url.to));
+            if (!hot(node.from, node.to)) {
+              out.push(hide.range(marks[0].from, marks[0].to));
+              out.push(hide.range(marks[marks.length - 1].from, marks[marks.length - 1].to));
+            }
+            return false;
+          }
           if (node.name === "URL") {
             // an address inside a link over a line break is a bare one, as
             // the card reads that link: a line at a time, so the address runs

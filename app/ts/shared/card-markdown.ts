@@ -230,6 +230,8 @@
     return at === 0 || /[\s(\[{<"'\u2018\u201c]/.test(text[at - 1]);
   }
 
+  const AUTOLINK = /<([a-z][a-z0-9+.-]{1,31}:[^\s<>]*)>/iy;
+
   function bareToken(text: string, start: number) {
     let end = start;
     while (end < text.length && !/[\s<>]/.test(text[end])) end++;
@@ -284,6 +286,20 @@
           : escapeHTML(link.raw);
         i = link.end;
         continue;
+      }
+
+      // an address in angle brackets is a link drawn without its brackets
+      // (a CommonMark autolink), for an address the card links at all
+      if (text[i] === "<" && !structure.escaped[i]) {
+        AUTOLINK.lastIndex = i;
+        const auto = AUTOLINK.exec(text);
+        const target = auto && safeLinkTarget(auto[1]);
+        if (auto && target) {
+          html += '<a href="' + escapeAttribute(target) + '" target="_blank" rel="noopener">' +
+                  escapeHTML(auto[1]) + "</a>";
+          i += auto[0].length;
+          continue;
+        }
       }
 
       if (inlineBoundary(text, i) && /^https?:\/\//i.test(text.slice(i))) {
