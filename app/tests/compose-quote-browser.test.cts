@@ -354,8 +354,16 @@ test("a quote being typed is drawn once, and the angle is not drawn beside it", 
       "the line the bare prefix is on has no height for a caret to stand on");
     await shot(page, "desktop-quote-bare");
 
-    // and the ninth takes the prefix off whole, which is what a backspace on a
-    // marker has always done here, and the bar goes with it
+    // and the ninth takes the prefix's space: the bar goes, since a quote
+    // begins at its space here, and the angle stays as the character it was
+    // typed as. The tenth takes the angle
+    await page.keyboard.press("Backspace");
+    await settle(200);
+    const angle = await rowRead(page);
+    assert.equal(angle.payload, ">", "Backspace did not take the prefix's space alone");
+    assert.equal(angle.lines.filter(line => line.quote).length, 0,
+      "the bar outlived the space it was drawn from");
+    assert.equal(angle.lines[0].text, ">", "the angle was not left on show");
     await page.keyboard.press("Backspace");
     await settle(200);
     const empty = await rowRead(page);
@@ -484,21 +492,20 @@ test("the caret and a picked out passage still count the angles the drawing left
     }
     assert.deepEqual(walk, [2, 0, 0], "the caret did not step over the hidden angles whole");
 
-    // Deleting the prefix from the head of the words takes the whole marker,
-    // which is what a backspace on a marker has always done in this row and
-    // what the native keyboard does. The words are left exactly as they were
-    // and the bar goes with the characters it was drawn from.
+    // Backspace at the head of the words takes the prefix's space and leaves
+    // its angle, as Obsidian takes one character: the bar goes with the space
+    // it was drawn from, and the words are left exactly as they were.
     await caretTo(page, 2);
     await settle(150);
     await page.keyboard.press("Backspace");
     await settle(200);
     const plain = await rowRead(page);
-    assert.equal(plain.payload, "text here",
-      "a backspace at the head of the words did not take the whole prefix");
-    assert.equal(plain.from, 0, "the caret is not where the prefix was");
+    assert.equal(plain.payload, ">text here",
+      "a backspace at the head of the words did not take the prefix's space alone");
+    assert.equal(plain.from, 1, "the caret is not where the space was");
     assert.equal(plain.lines.filter(line => line.quote).length, 0,
-      "the bar outlived the angle it was drawn from");
-    assert.equal(plain.lines[0].text, "text here", "the words were not left alone");
+      "the bar outlived the space it was drawn from");
+    assert.equal(plain.lines[0].text, ">text here", "the words were not left alone");
     assert.deepEqual(problems, []);
   } finally {
     await page.close();
