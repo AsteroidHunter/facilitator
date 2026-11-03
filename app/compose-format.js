@@ -994,9 +994,11 @@
   // Tab nests a list item under the one above it and Shift+Tab brings it back
   // out a level, as in Obsidian, on every line of the pick that has a marker
   // of its own. The nesting is written in spaces as wide as the marker above,
-  // or the item's own with nothing above it, which the parser and the card
-  // read as the next level down. On a line with no marker the key is left to
-  // the page, whose Tab steps out of the box (cardTab in card-logic.js).
+  // which the parser and the card read as the next level down. A first item
+  // has no item above it to go under, so Tab leaves it where it is, as
+  // Shift+Tab leaves an item at the margin. On a line with no marker the key
+  // is left to the page, whose Tab steps out of the box (cardTab in
+  // card-logic.js).
   const MARKER = /^(?:\d{1,9}[.)]|[-+*])[ \t]+/;
   function markerWidth(state, node) {
     const found = MARKER.exec(state.sliceDoc(node.from, state.doc.lineAt(node.from).to));
@@ -1014,6 +1016,12 @@
     } });
     return found;
   }
+  // The node before this one, past the angles a quote puts between the lines
+  // of a list
+  function before(node) {
+    while (node && node.name === "QuoteMark") node = node.prevSibling;
+    return node;
+  }
   function listIndent(C, view, outward) {
     const state = view.state, doc = state.doc, range = state.selection.main, changes = [];
     let listed = false;
@@ -1024,8 +1032,9 @@
       if (!outward) {
         // after the quote's angles, where the item's own indent starts
         const at = line.from + /^(?: {0,3}> ?)*/.exec(line.text)[0].length;
-        const above = item.prevSibling && item.prevSibling.name === "ListItem" ? item.prevSibling : null;
-        changes.push({ from: at, insert: " ".repeat((above && markerWidth(state, above)) || markerWidth(state, item)) });
+        const above = before(item.prevSibling);
+        if (!above || above.name !== "ListItem") continue;   // a first item has nothing to go under
+        changes.push({ from: at, insert: " ".repeat(markerWidth(state, above)) });
         continue;
       }
       const parent = item.parent && item.parent.parent;
@@ -1034,7 +1043,7 @@
       if (from < item.from) changes.push({ from, to: item.from });
     }
     if (!listed) return false;
-    if (!changes.length) return true;   // an item at the margin has nowhere further out to go
+    if (!changes.length) return true;   // nothing above to go under, or nowhere further out to go
     const set = state.changes(changes);
     view.dispatch({ changes: set, selection: { anchor: set.mapPos(range.anchor, 1), head: set.mapPos(range.head, 1) },
                     scrollIntoView: true, userEvent: outward ? "delete.dedent" : "input.indent" });

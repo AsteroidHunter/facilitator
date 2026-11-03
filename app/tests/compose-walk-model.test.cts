@@ -74,6 +74,7 @@ test("Tab nests a list item and Shift+Tab brings it out; elsewhere Tab leaves th
   assert.deepEqual(M.tab(M.st("- a\n- b", 7), false, "formatted").state, M.st("- a\n  - b", 9));
   assert.deepEqual(M.tab(M.st("1. a\n2. b", 9), false, "formatted").state, M.st("1. a\n   2. b", 12));
   assert.deepEqual(M.tab(M.st("- a\n  - b", 9), true, "formatted").state, M.st("- a\n- b", 7));
+  assert.deepEqual(M.tab(M.st("- a", 3), false, "formatted").state, M.st("- a", 3), "a first item stays where it is");
   assert.equal(M.tab(M.st("hello", 2), false, "formatted").blurred, true);
   assert.equal(M.tab(M.st("- a", 2), false, "plain").blurred, true);
 });

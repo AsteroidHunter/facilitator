@@ -762,7 +762,8 @@ function move(s: ComposeWalkState, key: string, shift: boolean, face: string, ro
 // obsidian: Tab nests a list item under the one above it and Shift+Tab brings
 // it back out; anywhere else the board's own Tab steps out of the box (box).
 // The nesting is written in spaces as wide as the marker above, which reads
-// as the same level to Obsidian, the card and the editor alike.
+// as the same level to Obsidian, the card and the editor alike. box: a first
+// item has nothing above it to go under and stays where it is.
 function tab(s: ComposeWalkState, shift: boolean, face: string): ComposeWalkEdit {
   if (face === "plain") return { blurred: true, state: s, rule: "box: Tab steps out of the box" };
   const lines = structure(s.doc);
@@ -773,15 +774,15 @@ function tab(s: ComposeWalkState, shift: boolean, face: string): ComposeWalkEdit
     const own = l.items[0], it = own.item;
     const at = l.from + it.quoteLen;            // where the item's indent starts
     if (!shift) {
-      // as wide as the marker of the item above it in its list, or its own
+      // as wide as the marker of the item above it in its list
       const above = it.prev;
-      const width = above ? above.contentCol - above.markCol : it.contentCol - it.markCol;
-      edits.push({ from: at, to: at, insert: " ".repeat(width) });
+      if (above) edits.push({ from: at, to: at, insert: " ".repeat(above.contentCol - above.markCol) });
     } else if (it.parent) {
       edits.push({ from: at + it.parent.markCol, to: at + it.markCol, insert: "" });
     }
   }
-  if (!edits.length) return { state: s, rule: "obsidian: Shift+Tab on an item at the margin does nothing" };
+  if (!edits.length) return { state: s, rule: shift ? "obsidian: Shift+Tab on an item at the margin does nothing"
+                                                    : "box: Tab on a first item does nothing" };
   // a position at an insertion moves on with the words after it, and one in a
   // removed indent lands where the indent was
   const map: (p: number) => number = p => {

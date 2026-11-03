@@ -29,7 +29,7 @@ function load() {
 const { C, api, card } = load();
 const FIELD = { shellClass: "compose-test", newline: (event: KeyboardEvent) => event.shiftKey, changed() {} };
 
-function state(text: string, at?: number) { return api.freshState(C, FIELD, text, at); }
+function state(text: string, at?: number | { anchor: number; head: number }) { return api.freshState(C, FIELD, text, at); }
 
 // every decoration the row's layer draws over the text, as "class text" or
 // "hide text" for markup taken out of sight
@@ -43,6 +43,23 @@ function drawn(text: string) {
     });
   }
   return out;
+}
+
+// A key as the composer's keymap holds it, run on a stand-in view: the text
+// it leaves and whether a binding took the key at all
+function press(text: string, at: number | { anchor: number; head: number }, name: string, shift = false) {
+  let current = state(text, at);
+  const view = {
+    get state() { return current; },
+    dispatch(...specs: any[]) {
+      current = (specs[0] && specs[0].startState ? specs[0] : current.update(...specs)).state;
+    },
+  };
+  for (const binding of current.facet(C.keymap).flat()) {
+    const run = (binding.mac || binding.key) === name ? (shift ? binding.shift : binding.run) : null;
+    if (run && run(view)) return { took: true, text: current.doc.toString() };
+  }
+  return { took: false, text: current.doc.toString() };
 }
 
 // --- links in angle brackets ------------------------------------------------
@@ -83,4 +100,18 @@ test("a send leaves a carried empty marker out and keeps a code block's indent",
   // and the card draws what is sent: a block of code, and no stray marker
   assert.match(card.render(sent("    four spaces")), /^<div class="codeblockwrap"[^>]*>.*<code>four spaces<\/code>/);
   assert.equal(card.render(sent("- one\n- ")), "<ul><li>one</li></ul>");
+});
+
+// --- Tab on a first item ----------------------------------------------------------
+
+test("Tab on a first item changes nothing, and keeps the key in the row", () => {
+  assert.deepEqual(press("- one", 5, "Tab"), { took: true, text: "- one" });
+  assert.deepEqual(press("1. one", 6, "Tab"), { took: true, text: "1. one" });
+  assert.deepEqual(press("- a\n  - b", 9, "Tab"), { took: true, text: "- a\n  - b" });
+  // a pick from the first item nests the ones under it and leaves it be
+  assert.equal(press("- a\n- b\n- c", { anchor: 0, head: 11 }, "Tab").text, "- a\n  - b\n  - c");
+  // the item above is found past a quote's angles
+  assert.equal(press("> - a\n> - b", 11, "Tab").text, "> - a\n>   - b");
+  // a line with no marker is the page's, whose Tab leaves the box
+  assert.equal(press("words", 5, "Tab").took, false);
 });
