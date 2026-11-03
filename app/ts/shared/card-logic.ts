@@ -9569,13 +9569,27 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // again), out of sight and out of every .mbframe and .mbcover rule
   const kept = new Map<string | null, MagicPage>();
   const keyOf: (box: MagicShown | null | undefined) => string | null = box => box && box.box != null && box.rev != null ? box.box + ":" + box.rev : null;
+  // a box page that held the keys is gone from sight (hidden, dropped, replaced): the
+  // board's own document takes them back at once. blurring the frame is not enough
+  // in WebKit, where the focused frame stays the page's until something in the
+  // board's own frame is focused. the board's body is focused for that, made
+  // focusable for the moment and then as it was, with no scrolling and no field,
+  // so the phone's keyboard does not open
+  const boardKeys = (): void => {
+    const body = document.body;
+    if (!body || typeof body.focus !== "function") return;
+    const had = body.hasAttribute("tabindex");
+    if (!had) body.setAttribute("tabindex", "-1");
+    body.focus({ preventScroll: true });
+    if (!had) body.removeAttribute("tabindex");
+  };
   // a page hidden while it has the keys lets go of them first, so the next
   // key is the board's, as it was when a page left was taken off the page: a
   // frame out of sight keeps them otherwise, and every key typed goes into a
   // page no one can see. hidden, the page is told to go quiet, and shown, to
   // carry on (MagicBox.pageDoc's hush)
   const hide = (run: MagicPage, on: boolean) => {
-    if (on && document.activeElement === run.frame) run.frame.blur();
+    if (on && document.activeElement === run.frame){ run.frame.blur(); boardKeys(); }
     for (const [el, cls] of [[run.frame, "mbframe"], [run.cover, "mbcover"]] as [HTMLElement, string][]){
       if (!el.style) continue;
       el.className = on ? "mbkept" : cls;
@@ -9594,8 +9608,11 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   };
   const drop: (run: MagicPage) => void = run => {
     if (kept.get(run.key) === run) kept.delete(run.key);
+    const held = document.activeElement === run.frame;
+    if (held && run.frame.blur) run.frame.blur();
     if (run.frame.remove) run.frame.remove();
     if (run.cover.remove) run.cover.remove();
+    if (held) boardKeys();
   };
   // the page shown, as its card goes: kept, still loading or loaded, with
   // the oldest let go past hooks.keep, and another revision of the same

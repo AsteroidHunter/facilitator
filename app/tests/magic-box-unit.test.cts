@@ -1539,7 +1539,7 @@ test("every way the box goes on the Mac and the phone passes through the view's 
   assert.match(m, /if \(PB\.id !== id\)\{ phoneMagicSmall\(\); PB\.view\.clear\(\);/);
   // the view hides a page in one place, and nothing else takes a frame out of sight
   assert.equal((logic.match(/"mbkept"/g) || []).length, 1);
-  assert.match(logic, /const hide = \(run, on\) => \{\n    if \(on && document\.activeElement === run\.frame\) run\.frame\.blur\(\);/);
+  assert.match(logic, /const hide = \(run, on\) => \{\n    if \(on && document\.activeElement === run\.frame\)\{ run\.frame\.blur\(\); boardKeys\(\); \}/);
 });
 
 test("a kept page is told to go quiet as it is hidden and to carry on as it is shown; one with frames of its own goes", () => {
@@ -2472,7 +2472,7 @@ test("on the phone a page taller than the box is laid out at its own height, tak
   let onMessage: MagicBoxUnitOnMessage | null = null;
   const frames: unknown[] = [];
   const ctx = vm.createContext({
-    MagicBox: MB, getComputedStyle: () => ({ getPropertyValue: () => "0" }), setTimeout() {}, Date,
+    MagicBox: MB, document: { activeElement: null }, getComputedStyle: () => ({ getPropertyValue: () => "0" }), setTimeout() {}, Date,
     addEventListener: (type, f) => { if (type === "message") onMessage = f; },
     h: () => { const f = { setAttribute() {}, addEventListener() {}, clientHeight: 500, contentWindow: {} }; frames.push(f); return f; },
   } satisfies MagicBoxUnitSandbox);
