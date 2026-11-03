@@ -793,7 +793,11 @@ Endpoints:
                                it opened, each line the board wrote on it (its
                                revision, the time since the one before and
                                whether it moved) and when it was lost and why,
-                               and only these reach back 15 minutes.
+                               and only these reach back 15 minutes. V8 adds
+                               the steps of each key press in a card's name
+                               (its kind, the modifier keys held, never the
+                               key, and the time each step took), the last
+                               sixteen.
                                All versions share four writes per minute across
                                incident reasons. A linereport (schema 7 only)
                                sums the same line up for one stretch on screen:
@@ -1719,7 +1723,8 @@ INCIDENT_EVENTS = frozenset(("create", "select", "focus", "send", "operation", "
 INCIDENT_EVENTS_V3 = INCIDENT_EVENTS | frozenset(("input", "scroll", "frame", "timer", "phase", "poll"))
 INCIDENT_EVENTS_V4 = INCIDENT_EVENTS_V3 | {"enter"}
 INCIDENT_EVENTS_V7 = INCIDENT_EVENTS_V4 | {"beat"}
-INCIDENT_SCHEMA = 7          # what /m/state offers the phone; every older version is still read
+INCIDENT_EVENTS_V8 = INCIDENT_EVENTS_V7 | {"key"}
+INCIDENT_SCHEMA = 8          # what /m/state offers the phone; every older version is still read
 # v7: the phone's live line (GET /events), as m.html's line probe hears it. Two
 # lifecycle words, the line opened and the line lost, the loss saying why, and a
 # beat for each line the board wrote (its revision, ms since the one before,
@@ -1728,6 +1733,14 @@ INCIDENT_SCHEMA = 7          # what /m/state offers the phone; every older versi
 INCIDENT_STREAM_LIFECYCLES = ("stream-open", "stream-lost")
 INCIDENT_STREAM_WHY = ("error", "refused", "dead", "hidden", "pagehide")
 INCIDENT_BEAT_FIELDS = frozenset(("event", "at", "visible", "online", "resume", "rev", "ms", "changed"))
+# v8: one key press in a card's name. Its kind (never the key), the modifier keys held,
+# whether it went to the field that holds the keyboard up before the card exists (early,
+# with no box), how long the event waited for the thread (lag), and the time each step took:
+# keydown to beforeinput (down), beforeinput to input (edit), the last step to the next
+# frame (paint). A step that did not happen is left out
+INCIDENT_KEY_KINDS = ("letter", "digit", "enter", "backspace", "arrow", "escape", "other")
+INCIDENT_KEY_FLAGS = frozenset(("alt", "ctrl", "meta", "shift", "early"))
+INCIDENT_KEY_NUMBERS = {"lag": 600000, "down": 600000, "edit": 600000, "paint": 600000}
 INCIDENT_STREAM_AGE = 900000
 INCIDENT_AGE = 120000
 INCIDENT_REASONS = ("manual", "slow-ui", "slow-request", "invariant", "problem", "freeze")
@@ -1826,12 +1839,12 @@ def _incident_valid(page: str, report: dict) -> bool:
     unknown fields and bad types before any part of a batch reaches a log."""
     version = report.get("v")
     fields = {"kind", "v", "reason", "marked", "box", "lost", "suppressed", "events"}
-    if version in (2, 3, 4, 5, 6, 7): fields.add("build")
-    if version in (3, 4, 5, 6, 7): fields.update(("worker", "session"))
-    if version in (6, 7): fields.add("timing")
-    reasons = INCIDENT_REASONS_V5 if version in (5, 6, 7) else INCIDENT_REASONS
+    if version in (2, 3, 4, 5, 6, 7, 8): fields.add("build")
+    if version in (3, 4, 5, 6, 7, 8): fields.update(("worker", "session"))
+    if version in (6, 7, 8): fields.add("timing")
+    reasons = INCIDENT_REASONS_V5 if version in (5, 6, 7, 8) else INCIDENT_REASONS
     if (page != "phone" or set(report) != fields
-            or type(version) is not int or version not in (1, 2, 3, 4, 5, 6, 7)
+            or type(version) is not int or version not in (1, 2, 3, 4, 5, 6, 7, 8)
             or (version >= 2 and (not isinstance(report["build"], str) or not INCIDENT_BUILD.fullmatch(report["build"])))
             or (version >= 3 and (not isinstance(report["worker"], str) or not INCIDENT_BUILD.fullmatch(report["worker"])
                                   or not isinstance(report["session"], str) or not INCIDENT_SESSION.fullmatch(report["session"])))
@@ -1849,7 +1862,8 @@ def _incident_valid(page: str, report: dict) -> bool:
     for entry in entries:
         if (not isinstance(entry, dict) or not {"event", "at", "visible", "online", "resume"} <= entry.keys()
                 or not isinstance(entry["event"], str)
-                or entry["event"] not in (INCIDENT_EVENTS_V7 if version >= 7 else INCIDENT_EVENTS_V4 if version >= 4
+                or entry["event"] not in (INCIDENT_EVENTS_V8 if version >= 8 else INCIDENT_EVENTS_V7 if version >= 7
+                                          else INCIDENT_EVENTS_V4 if version >= 4
                                           else INCIDENT_EVENTS_V3 if version == 3 else INCIDENT_EVENTS)
                 or not _incident_integer(entry["at"], previous, 20000 if version >= 3 else 0)):
             return False
@@ -1896,6 +1910,15 @@ def _incident_valid(page: str, report: dict) -> bool:
                     return False
             elif version >= 4 and entry["event"] == "enter" and name in INCIDENT_ENTER_CHOICES:
                 if value not in INCIDENT_ENTER_CHOICES[name]:
+                    return False
+            elif entry["event"] == "key" and name in INCIDENT_KEY_NUMBERS:
+                if not _incident_integer(value, 0, INCIDENT_KEY_NUMBERS[name]):
+                    return False
+            elif entry["event"] == "key" and name in INCIDENT_KEY_FLAGS:
+                if type(value) is not bool:
+                    return False
+            elif entry["event"] == "key" and name == "kind":
+                if value not in INCIDENT_KEY_KINDS:
                     return False
             elif version >= 5 and entry["event"] in INCIDENT_SCROLL_EVENTS and name in INCIDENT_SCROLL_NUMBERS:
                 if not _incident_integer(value, 0, INCIDENT_SCROLL_NUMBERS[name]):

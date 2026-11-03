@@ -4816,6 +4816,21 @@ document.addEventListener<"keydown", Targeted<KeyboardEvent, MaybeElement>>("key
 document.addEventListener<"beforeinput", Targeted<InputEvent, MaybeElement>>("beforeinput", event => notePhoneEnterInput("beforeinput", event), true);
 document.addEventListener<"input", Targeted<InputEvent, MaybeElement>>("input", event => notePhoneEnterInput("input", event), true);
 
+// A key press in a card's name, timed step by step in the phone's history (card-report.js,
+// phoneHistory.key), so a stall there shows which step was slow. The name is the card's
+// title while it is being renamed, or titleCatch while the keys still go to the field that
+// holds the keyboard up before the card exists. Nothing is read from the key but its kind
+function noteNameKey(step: string, event: Targeted<Event, MaybeElement>){
+  if (!phoneDeveloperMode) return;
+  const early = event.target === titleCatch;
+  const el = selectedId && els[selectedId];
+  if (!early && !(el && event.target === el.titleEl && el.titleEl.isContentEditable)) return;
+  tracePhone("key", step, event instanceof KeyboardEvent ? event : undefined, early ? "" : selectedId!);
+}
+document.addEventListener<"keydown", Targeted<KeyboardEvent, MaybeElement>>("keydown", event => noteNameKey("down", event), true);
+document.addEventListener<"beforeinput", Targeted<InputEvent, MaybeElement>>("beforeinput", event => noteNameKey("edit", event), true);
+document.addEventListener<"input", Targeted<InputEvent, MaybeElement>>("input", event => noteNameKey("input", event), true);
+
 function editing(){
   const a = document.activeElement as PageElement | null;
   return !!a && a !== document.body && (a.matches("textarea, input:not([type=file])") || a.isContentEditable);
