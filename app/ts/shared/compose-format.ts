@@ -969,37 +969,33 @@
     };
   }
 
-  // ---- Backspace after a quote's angle ---------------------------------------
-  // Backspace right after the space that finishes a line's quote angles takes
-  // that space and nothing more. A quote begins at its space here, so the bar
-  // goes and the angle stays, the character it was typed as, as a heading's
-  // hash stays when its space goes. The pack's Backspace below would take the
-  // angle with it.
-  function deleteQuoteSpace(view: CmView) {
+  // ---- Backspace is one character ---------------------------------------------
+  // A marker is taken off a character at a time, as a quote's angle and a
+  // heading's hash are: "- " becomes "-" and then nothing, "3. " becomes "3."
+  // and "3" and nothing, a nested item the same, with no marker taken whole and
+  // no list marker turned into the spaces that hold a line inside the item
+  // above. What is left of the marker is plain text until it is gone.
+  //
+  // Two things the editor's own Backspace would take more than one character
+  // for are the exceptions. It takes a whole indent unit when only blanks
+  // stand before the caret, and it steps over a quote's hidden angles whole.
+  // Here a nested item's blanks, and the one character before a quote's
+  // hidden angles, are taken singly too. Everywhere else the editor's own
+  // Backspace is left to do what it does.
+  function deleteOne(view: CmView) {
     const state = view.state, range = state.selection.main;
     if (state.selection.ranges.length > 1 || !range.empty) return false;
-    const line = state.doc.lineAt(range.head), angles = QUOTED.exec(line.text);
-    if (!angles || range.head - line.from !== angles[0].length) return false;
+    const line = state.doc.lineAt(range.head);
+    if (range.head === line.from) return false;
+    let afterAngles = false;
+    state.field(layerExtension!).atoms.between(range.head, range.head, (from, to) => { if (to === range.head) afterAngles = true; });
+    if (!afterAngles && /[^ \t]/.test(line.text.slice(0, range.head - line.from))) return false;
     view.dispatch(state.update({
       changes: { from: range.head - 1, to: range.head },
       scrollIntoView: true,
       userEvent: "delete.backward",
     }));
     return true;
-  }
-
-  // ---- Backspace after a marker ---------------------------------------------
-  // The pack's own Backspace, which takes a list marker or a quote's angle off
-  // whole when the caret stands right after it (deleteMarkupBackward). Its
-  // keymap is left out of this row for the sake of its return key, so its
-  // Backspace is taken from that keymap and put in the row's own.
-  let markupBack: import("@codemirror/view").Command | null | undefined = null;
-  function deleteMarkupBackward(C: Cm6) {
-    if (markupBack) return markupBack;
-    const probe = C.EditorState.create({ extensions: C.markdown() });
-    for (const set of probe.facet(C.keymap))
-      for (const binding of set) if (binding.key === "Backspace" && !markupBack) markupBack = binding.run;
-    return markupBack || (() => false);
   }
 
   // ---- deleting to the row's edge -------------------------------------------
@@ -1264,8 +1260,7 @@
     const keys: import("@codemirror/view").KeyBinding[] = [
       ...PAGE_CHORDS,
       ...C.historyKeymap,
-      { key: "Backspace", run: deleteQuoteSpace },
-      { key: "Backspace", run: deleteMarkupBackward(C) },
+      { key: "Backspace", run: deleteOne, shift: deleteOne },
       { key: "Backspace", run: deleteEmojiBackward, shift: deleteEmojiBackward },
       { key: "Tab", run: view => listIndent(C, view, false), shift: view => listIndent(C, view, true) },
       { mac: "Mod-Backspace", run: view => deleteToRowEdge(C, view, false) },

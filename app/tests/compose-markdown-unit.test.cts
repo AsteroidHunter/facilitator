@@ -158,16 +158,36 @@ test("a heading's closing hashes are left out of the row at rest, as the card le
   assert.equal(card.render("# C#"), "<h1>C#</h1>");
 });
 
-// --- Backspace after a quote's angle ----------------------------------------------
+// --- Backspace takes one character ------------------------------------------------
 
-test("Backspace after a quote's angles takes the space and leaves the angle", () => {
+test("Backspace takes a marker one character at a time", () => {
   const back = (text: string, at: number) => press(text, at, "Backspace").text;
+  // a quote's angle
   assert.equal(back("> ", 2), ">");
   assert.equal(back("> hi\n> ", 7), "> hi\n>");
   assert.equal(back("> hi", 2), ">hi");
   assert.equal(back(">> deep", 3), ">>deep");
-  // a list marker keeps the editor's own Backspace
-  assert.equal(back("- ", 2), "");
+  // a bullet: the space, then the dash
+  assert.equal(back("- ", 2), "-");
+  assert.equal(back("-", 1), "");
+  assert.equal(back("- one\n- ", 8), "- one\n-");
+  assert.equal(back("- one\n- two", 8), "- one\n-two");
+  // a number: the space, the stop, the digit
+  assert.equal(back("1. ", 3), "1.");
+  assert.equal(back("1.", 2), "1");
+  assert.equal(back("12) ", 4), "12)");
+  // a nested item, down through its blanks one at a time
+  assert.equal(back("- a\n  - ", 8), "- a\n  -");
+  assert.equal(back("- a\n  -", 7), "- a\n  ");
+  assert.equal(back("- a\n    ", 8), "- a\n   ");
+  assert.equal(back("- a\n  ", 6), "- a\n ");
+  assert.equal(back("- a\n ", 5), "- a\n");
+  // a line's end joins it to the line above, and a character is a character
+  assert.equal(back("- a\n", 4), "- a");
+  assert.equal(back("word", 4), "wor");
+  assert.equal(back("a  b", 3), "a b");
+  // Shift with Backspace does the same
+  assert.equal(press("- ", 2, "Backspace", true).text, "-");
 });
 
 // --- a new line in the middle of an item --------------------------------------------
@@ -187,3 +207,4 @@ test("a new line in the middle of an item keeps no space either side of the brea
   assert.deepEqual(nl("- one", 2), ["- \n- one", 5]);
   assert.deepEqual(nl("one two", 3), ["one\n two", 4]);
 });
+
