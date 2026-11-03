@@ -77,6 +77,24 @@ test("a tick that runs while hidden, or before a show arrives, logs nothing", as
   assert.deepEqual(await f.slow(), []);
 });
 
+test("a page throttled for a few seconds and then suspended logs nothing when its first tick back runs before the show", async () => {
+  const f = fixture();
+  f.pass(1000); f.tick();
+  // put away: the browser keeps the page's timers going for a few seconds, then suspends it
+  f.hidden(true);
+  f.pass(3000); f.tick();
+  f.pass(120000);
+  // back: the timer runs first, the page already reads as shown, and the show event comes after
+  f.document.hidden = false; f.tick();
+  f.hidden(false);
+  f.pass(1000); f.tick();
+  // a real block after it is still logged, and it is the only line
+  f.pass(5000); f.tick();
+  const lines = await f.slow();
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].late, 4000);
+});
+
 test("a skipped gap is only one tick: the next real block is logged", async () => {
   const f = fixture();
   f.hidden(true); f.pass(50000); f.hidden(false);

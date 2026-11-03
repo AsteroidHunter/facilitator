@@ -163,7 +163,7 @@
   // a sleep with the page still visible, when no page event fires at all
   function watchFreeze() {
     let due = 0, wall = 0;
-    let away = false;   // hidden since the last tick and not shown again since
+    let away = false;   // hidden at the last tick or since it, and not shown again since
     function restart() {
       due = performance.now() + TICK;
       wall = Date.now() + TICK;
@@ -190,7 +190,12 @@
       while (ticks.length && now - ticks[0][0] > MINUTE) ticks.shift();
       due = now + TICK;
       wall = Date.now() + TICK;
-      away = false;
+      // a page still hidden stays away. The first tick after it comes back can run
+      // before the show event has arrived, and the gap it measures began while the
+      // page was put away: the browser throttles a hidden page's timers for a few
+      // seconds and then suspends it, so the last tick before the suspension has
+      // already found the page hidden
+      away = document.hidden;
       if (late > LATE && !skip) {
         add("slow", { message: "the main thread was blocked", late: late,
                       doing: doing, file: "", line: 0 });
@@ -1133,10 +1138,15 @@
     for (const type of ["touchstart", "touchmove", "touchend", "touchcancel", "pointerdown", "keydown"])
       document.addEventListener(type, watchFrames, { capture: true, passive: true });
     let due = performance.now() + 100;
+    let hiddenBefore = false;   // the last tick found the page hidden
     setInterval(safe(() => {
       const now = performance.now(), late = now - due;
+      // as the freeze watchdog's: the first tick after a hidden page comes back can
+      // run before its show event, and the gap it measures began while it was away
+      const away = hiddenBefore || document.hidden;
+      hiddenBefore = document.hidden;
       due = now + 100;
-      if (enabled && schema >= 3 && !document.hidden && late >= 500 && now - lastResume > late + 100) {
+      if (enabled && schema >= 3 && !away && late >= 500 && now - lastResume > late + 100) {
         note("timer", { late });
         if (late >= 1000) automatic("freeze");
       }
