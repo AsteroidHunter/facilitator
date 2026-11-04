@@ -29,6 +29,25 @@ hands and the Mac's time zone fixed.
   damaged   a schedule record that is not well formed is left alone and does
             not stop the others
   clock     the board's thread looks as it starts and posts what is due
+  pile-up   a repeat whose last post still waits unanswered (handed to an
+            agent or not) skips its time, counted, and its next post says so
+  ends      a repeat until a day or for a number of times ends there, an end
+            written into a calendar rule is kept the same way, and an end that
+            cannot be kept is refused
+  upcoming  a set answers the next few times; a listing takes a number, a
+            window and pages, with no limit on how far ahead; the lane's
+            listing has every card
+  rules     calendar rules (RFC 5545 RRULE), the last Friday of each month
+            among them, read, put in words, posted and refused with a reason;
+            a board without the library refuses them and runs the rest
+  details   a post opens with a line on its reminder and carries the same as
+            message_reminder in /wait and /fresh; other answers keep their shape
+  pause     pause, resume and edit, on the reminder's own card only
+  done      a post on a card in Done takes it out, as a person's message does
+  zones     the Mac's page and the phone report their zone, the latest wins,
+            reminders are worked out in it through clock changes, and keep
+            their own until an edit moves their time
+  before    a reminder saved before zones and rules keeps working
 
 The server is loaded as a module, every file it writes moved into a temporary
 folder.
@@ -46,6 +65,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zoneinfo
 from pathlib import Path
 from unittest import mock
 
@@ -103,6 +123,12 @@ async def ask(app, method, path, query="", body=b"", headers=None, server=None, 
         return status, json.loads(data) if data else None
     except ValueError:
         return status, data
+
+
+def body(text: str) -> str:
+    """A reminder's post past its opening line: the words it was set with."""
+    head, gap, rest = text.partition("\n\n")
+    return rest if gap and head.startswith("Reminder r") else text
 
 
 def local(year, month, day, hour=0, minute=0) -> float:
@@ -197,6 +223,20 @@ class Base(unittest.TestCase):
 
     def iso(self, ts):
         return S._sched_iso(ts)
+
+    def posted(self, bid="m1"):
+        """The words of each message on the card, past a reminder's opening line."""
+        return [body(m["text"]) for m in S._box(bid)["pending"]]
+
+    def answer(self, bid="m1", owner="facilitator"):
+        """The lane's agent takes the card and replies, which is what takes a
+        reminder's post out of the card's pending list."""
+        status, got = self.wait(f"owner={owner}&timeout=2&agent=claude")
+        self.assertEqual((status, got.get("box")), (200, bid), got)
+        self.assertEqual(self.agent("POST", "/ack", f"owner={owner}&token={got['ack']}")[0], 200)
+        status, said = self.agent("POST", "/reply", f"box={bid}", b"Done.")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box(bid)["pending"], [])
 
 
 class Set(Base):
@@ -465,9 +505,6 @@ class Cancel(Base):
 
 
 class Fires(Base):
-    def posted(self, bid="m1"):
-        return [m["text"] for m in S._box(bid)["pending"]]
-
     def test_it_posts_when_its_time_comes_and_not_before(self):
         self.schedule({"text": "Check the logs", "at": "2026-11-03T10:01"})
         self.assertEqual(self.tick(), 0)
@@ -481,7 +518,7 @@ class Fires(Base):
         self.assertEqual((msg["by"], msg["agent"]), ("agent", "reminder"))
         self.assertIn("m1", S._state["inbox"])
         self.assertEqual(S._box("m1")["ball"], "me")
-        self.assertEqual(self.saved_card()["pending"][0]["text"], "Check the logs")
+        self.assertEqual(body(self.saved_card()["pending"][0]["text"]), "Check the logs")
 
     def test_the_log_line_keeps_its_kind_and_carries_no_words(self):
         self.schedule({"text": "Words that must stay out of the log", "at": "2026-11-03T10:01"})
@@ -512,7 +549,7 @@ class Fires(Base):
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
         self.assertEqual(status, 200, got)
         self.assertEqual(got["box"], "m1")
-        self.assertEqual(got["messages"], ["Look at the logs from the last three days"])
+        self.assertEqual([body(t) for t in got["messages"]], ["Look at the logs from the last three days"])
         self.assertEqual((got["message_by"], got["message_agent"]), (["agent"], ["reminder"]))
 
     def test_each_card_posts_on_its_own_lane(self):
@@ -523,7 +560,7 @@ class Fires(Base):
         self.assertEqual((self.posted("m1"), self.posted("m3"), self.posted("m2")),
                          (["for the main lane"], ["for the demo lane"], []))
         status, got = self.wait("owner=demo&timeout=2&agent=claude")
-        self.assertEqual((got["box"], got["messages"]), ("m3", ["for the demo lane"]))
+        self.assertEqual((got["box"], [body(t) for t in got["messages"]]), ("m3", ["for the demo lane"]))
 
     def test_a_repeat_posts_and_moves_on(self):
         sid = self.schedule({"text": "Every two hours", "every": "2 hours"})[1]["id"]
@@ -534,9 +571,11 @@ class Fires(Base):
         self.assertEqual((row["last"], row["lastDue"]), (self.iso(self.now), self.iso(self.now)))
         self.assertNotIn("missed", row)
         self.assertEqual(self.tick(), 0, "the same time posted twice")
+        self.assertEqual(self.posted(), ["Every two hours"])
+        self.answer()
         self.later(2 * HOUR)
         self.assertEqual(self.tick(), 1)
-        self.assertEqual(self.posted(), ["Every two hours"] * 2)
+        self.assertEqual(self.posted(), ["Every two hours"])
 
     def test_a_late_look_within_the_grace_is_not_a_miss(self):
         self.schedule({"text": "x", "every": "1 hour"})
@@ -553,8 +592,9 @@ class Fires(Base):
             self.now = S._sched_after(S._sched_rule("weekdays at 9:00 AM"), self.now, self.now)
             self.assertEqual(self.tick(), 1)
             days.append(datetime.datetime.fromtimestamp(self.now).strftime("%a"))
+            self.assertEqual(self.posted(), ["Standup"])
+            self.answer()
         self.assertEqual(days, ["Wed", "Thu", "Fri", "Mon", "Tue", "Wed", "Thu", "Fri"])
-        self.assertEqual(len(self.posted()), 8)
 
     def test_two_due_at_once_post_earliest_first(self):
         self.schedule({"text": "second", "at": "2026-11-03T10:20"})
@@ -576,6 +616,7 @@ class Gap(Base):
         # the one it posted late and the four it passed over
         self.assertEqual(row["missed"], 5)
         self.assertEqual(self.tick(), 0)
+        self.answer()
         self.later(50 * MINUTE)
         self.assertEqual(self.tick(), 1)
         self.assertEqual(self.listed()[0]["missed"], 5, "an on-time post counted as a miss")
@@ -585,7 +626,7 @@ class Gap(Base):
         self.later(3 * DAY)
         self.assertEqual(self.tick(), 1)
         self.assertEqual(self.tick(), 0)
-        self.assertEqual([m["text"] for m in S._box("m1")["pending"]], ["Missed"])
+        self.assertEqual(self.posted(), ["Missed"])
         self.assertEqual(self.listed(), [])
 
     def test_a_daily_schedule_after_a_week_away_posts_once_and_lands_on_its_clock_time(self):
@@ -624,7 +665,7 @@ class Gap(Base):
                 worker.join(5)
                 S._STOPPING.clear()
         self.assertFalse(worker.is_alive())
-        self.assertEqual([m["text"] for m in S._box("m1")["pending"]], ["While it was down"])
+        self.assertEqual(self.posted(), ["While it was down"])
         self.assertEqual(len(S._box("m1")["pending"]), 1)
 
 
@@ -642,7 +683,7 @@ class Restart(Base):
         self.assertNotIn(c, (a["id"], b["id"]))
         self.later(3 * HOUR)
         self.assertEqual(self.tick(), 2)
-        self.assertEqual(sorted(m["text"] for m in S._box("m1")["pending"]), ["New", "Once"])
+        self.assertEqual(sorted(self.posted()), ["New", "Once"])
 
     def test_what_a_repeat_has_run_survives_too(self):
         self.schedule({"text": "Often", "every": "1 hour"})
@@ -668,7 +709,7 @@ class Save(Base):
         self.assertNotIn("last", row)
         self.assertEqual(row["next"], self.iso(self.now), "the schedule moved on without posting")
         self.assertEqual(self.tick(), 1)
-        self.assertEqual([m["text"] for m in S._box("m1")["pending"]], ["Careful"])
+        self.assertEqual(self.posted(), ["Careful"])
         self.assertEqual(self.tick(), 0)
 
     def test_the_post_and_the_next_time_are_one_save(self):
@@ -676,7 +717,7 @@ class Save(Base):
         self.later(HOUR)
         self.tick()
         saved = self.saved_card()
-        self.assertEqual([m["text"] for m in saved["pending"]], ["Together"])
+        self.assertEqual([body(m["text"]) for m in saved["pending"]], ["Together"])
         self.assertEqual(saved["schedules"][0]["next"], self.now + HOUR)
         self.assertEqual(saved["schedules"][0]["last"], self.now)
 
@@ -840,7 +881,7 @@ class Damaged(Base):
             S._save()
         self.later(HOUR)
         self.assertEqual(self.tick(), 1)
-        self.assertEqual([m["text"] for m in S._box("m1")["pending"]], ["Fine"])
+        self.assertEqual(self.posted(), ["Fine"])
         self.assertEqual(self.listed(), [])
         self.assertEqual(len(S._box("m1")["schedules"]), 6, "the board dropped records it could not read")
         self.assertEqual(self.page("GET", "/state")[0], 200)
@@ -850,6 +891,595 @@ class Damaged(Base):
             S._box("m1")["schedules"] = bad
             self.assertEqual(S._card_schedules(S._box("m1")), [])
         self.assertEqual(self.tick(), 0)
+
+
+def iso_in(zone, *when) -> str:
+    """A wall clock time in an IANA zone, as the board writes it back."""
+    return datetime.datetime(*when, tzinfo=zoneinfo.ZoneInfo(zone)).isoformat(timespec="seconds")
+
+
+def in_zone(zone, *when) -> float:
+    return datetime.datetime(*when, tzinfo=zoneinfo.ZoneInfo(zone)).timestamp()
+
+
+class Zoned(Base):
+    """A board whose person reported a zone: the profile holds it."""
+    def report(self, zone, phone=False):
+        raw = json.dumps({"timeZone": zone}).encode()
+        if phone:
+            return asyncio.run(ask(self.app, "POST", "/timezone", "", raw, PAGE_WRITE,
+                                   server=("127.0.0.1", S.BRIDGE_PORT)))
+        return self.page("POST", "/timezone", "", raw)
+
+    def kept_zone(self):
+        return json.loads(S.PROFILE_PATH.read_text())["time_zone"]
+
+
+class PileUp(Base):
+    def test_a_repeat_does_not_post_again_while_its_last_message_waits(self):
+        sid = self.schedule({"text": "Check the logs", "every": "1 hour"})[1]["id"]   # 11:00
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1)
+        self.assertTrue(self.listed()[0]["waiting"])
+        for _ in range(2):                                      # 12:00 and 13:00 come with it unanswered
+            self.later(HOUR)
+            self.assertEqual(self.tick(), 0)
+        self.assertEqual(self.posted(), ["Check the logs"], "a second copy piled up")
+        row = self.listed()[0]
+        self.assertEqual((row["skipped"], row["next"]), (2, self.iso(local(2026, 11, 3, 14, 0))))
+        self.assertNotIn("missed", row)
+        self.answer()
+        self.assertNotIn("waiting", self.listed()[0])
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1)
+        text = S._box("m1")["pending"][0]["text"]
+        self.assertTrue(text.startswith(f"Reminder {sid}, due Tue Nov 3, 2:00 PM MST, skipped twice while its last "
+                                        "message waited for an answer."), text)
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.assertEqual((got["message_reminder"][0]["skipped"], got["message_reminder"][0]["missed"]), (2, 0))
+        # the count since the last post starts again; the whole count stays
+        self.assertEqual(self.listed()[0]["skipped"], 2)
+
+    def test_a_message_handed_to_an_agent_and_not_yet_answered_still_waits(self):
+        self.schedule({"text": "Sweep", "every": "1 hour"})
+        self.later(HOUR)
+        self.tick()
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")   # taken, not replied to
+        self.assertEqual(got["box"], "m1")
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0)
+        self.assertEqual(self.listed()[0]["skipped"], 1)
+
+    def test_each_reminder_waits_on_its_own_message(self):
+        self.schedule({"text": "first", "every": "1 hour"})
+        self.schedule({"text": "second", "every": "1 hour", "at": "2026-11-03T11:30"})
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1)                     # first, 11:00
+        self.later(30 * MINUTE)
+        self.assertEqual(self.tick(), 1)                     # second, 11:30, though first's still waits
+        self.assertEqual(self.posted(), ["first", "second"])
+
+    def test_a_person_message_after_it_does_not_answer_it(self):
+        self.schedule({"text": "Ping", "every": "1 hour"})
+        self.later(HOUR)
+        self.tick()
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"I saw it")[0], 200)
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0)
+
+    def test_a_skip_is_saved_and_is_not_activity(self):
+        self.schedule({"text": "Ping", "every": "1 hour"})
+        self.later(HOUR)
+        self.tick()
+        S._last_active = 1000.0
+        try:
+            self.later(HOUR)
+            self.assertEqual(self.tick(), 0)
+            self.assertEqual(S._last_active, 1000.0)
+        finally:
+            S._last_active = None
+        self.assertEqual(self.saved_card()["schedules"][0]["skipped"], 1)
+
+
+class Ends(Base):
+    def test_a_repeat_until_a_day_ends_after_that_day(self):
+        status, said = self.schedule({"text": "Daily", "every": "day at 9:00 AM", "until": "2026-11-05"})
+        self.assertEqual(status, 200, said)
+        self.assertEqual(said["upcoming"], [self.iso(local(2026, 11, 4, 9, 0)), self.iso(local(2026, 11, 5, 9, 0))])
+        self.assertEqual((said["more"], said["until"]), (False, self.iso(local(2026, 11, 5, 23, 59) + 59)))
+        self.now = local(2026, 11, 4, 9, 0)
+        self.assertEqual(self.tick(), 1)
+        self.assertIn("Repeats every day at 9:00 AM until Thu Nov 5, next Thu Nov 5, 9:00 AM MST.",
+                      S._box("m1")["pending"][0]["text"])
+        self.answer()
+        self.now = local(2026, 11, 5, 9, 0)
+        self.assertEqual(self.tick(), 1)
+        text = S._box("m1")["pending"][0]["text"]
+        self.assertIn("Repeats every day at 9:00 AM; that was the last time.", text)
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        meta = got["message_reminder"][0]
+        self.assertEqual((meta["next"], meta["last"]), (None, True))
+        self.assertEqual(self.listed(), [], "an ended repeat was kept")
+        self.later(DAY)
+        self.assertEqual(self.tick(), 0)
+
+    def test_a_repeat_for_a_number_of_times(self):
+        sid = self.schedule({"text": "Three", "every": "2 hours", "count": 3})[1]["id"]
+        row = self.listed()[0]
+        self.assertEqual((row["count"], row["left"], len(row["upcoming"]), row["more"]), (3, 3, 3, False))
+        posts = []
+        for _ in range(4):
+            self.later(2 * HOUR)
+            posts.append(self.tick())
+            if S._box("m1")["pending"]:
+                self.answer()
+        self.assertEqual(posts, [1, 1, 1, 0])
+        self.assertNotIn(sid, [r["id"] for r in self.listed()])
+
+    def test_skipped_and_passed_over_times_count_toward_the_number(self):
+        self.schedule({"text": "Three", "every": "1 hour", "count": 3})
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1)          # the first
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0)          # the second, skipped: the first still waits
+        self.assertEqual(self.listed()[0]["left"], 1)
+        self.answer()
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1)          # the third and last
+        self.assertEqual(self.listed(), [])
+
+    def test_the_end_written_into_a_calendar_rule_is_kept_as_until_or_count(self):
+        status, said = self.schedule({"text": "x", "every": "FREQ=DAILY;COUNT=2;BYHOUR=9;BYMINUTE=0"})
+        self.assertEqual((status, said["every"], said["count"], len(said["upcoming"])),
+                         (200, "FREQ=DAILY;BYHOUR=9;BYMINUTE=0", 2, 2))
+        status, said = self.schedule({"text": "y", "every": "RRULE:FREQ=DAILY;BYHOUR=9;BYMINUTE=0;UNTIL=20261105"})
+        self.assertEqual((status, said["until"], len(said["upcoming"])),
+                         (200, self.iso(local(2026, 11, 5, 23, 59) + 59), 2))
+        status, said = self.schedule({"text": "z", "every": "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;UNTIL=20261105T160000Z"})
+        self.assertEqual(said["upcoming"], [self.iso(local(2026, 11, 4, 9, 0)), self.iso(local(2026, 11, 5, 9, 0))])
+
+    def test_ends_that_cannot_be_kept_are_refused(self):
+        for body, word in (({"text": "x", "every": "1 hour", "until": "2026-11-05", "count": 2}, "not both"),
+                           ({"text": "x", "at": "2026-11-04T09:00", "count": 2}, "go with \"every\""),
+                           ({"text": "x", "every": "1 hour", "count": 0}, "count is how many"),
+                           ({"text": "x", "every": "1 hour", "count": "3"}, "count is how many"),
+                           ({"text": "x", "every": "1 hour", "count": True}, "count is how many"),
+                           ({"text": "x", "every": "1 hour", "until": "soon"}, "until is a date"),
+                           ({"text": "x", "every": "day at 9:00 AM", "until": "2026-11-03"}, "before the first time"),
+                           ({"text": "x", "every": "FREQ=DAILY;COUNT=2", "count": 3}, "give the end once"),
+                           ({"text": "x", "every": "FREQ=DAILY;COUNT=2;UNTIL=20261201"}, "COUNT or UNTIL"),
+                           ({"text": "x", "every": "FREQ=DAILY;UNTIL=2026"}, "UNTIL is a date"),
+                           ({"text": "x", "every": "FREQ=DAILY;UNTIL=20261302"}, "not a real date")):
+            with self.subTest(body=body):
+                status, said = self.schedule(body)
+                self.assertEqual(status, 400, said)
+                self.assertIn(word, said["error"])
+        self.assertEqual(self.listed(), [])
+
+
+class Upcoming(Base):
+    def test_a_set_answers_the_next_few_times(self):
+        status, said = self.schedule({"text": "Standup", "every": "weekdays at 9:00 AM"})
+        self.assertEqual(said["upcoming"], [self.iso(local(2026, 11, d, 9, 0)) for d in (4, 5, 6, 9, 10)])
+        self.assertEqual((said["more"], said["words"], said["every"], said["zone"]),
+                         (True, "on weekdays at 9:00 AM", "weekdays at 9:00 AM", "America/Phoenix"))
+        status, said = self.schedule({"text": "Once", "at": "2026-11-04T09:00"})
+        self.assertEqual((said["upcoming"], said["more"], said["once"]), ([self.iso(local(2026, 11, 4, 9, 0))], False, True))
+
+    def test_a_listing_takes_a_count_and_a_window_and_pages(self):
+        self.schedule({"text": "Daily", "every": "day at 9:00 AM"})
+        status, said = self.agent("GET", "/schedules", "box=m1&upcoming=3")
+        row = said["schedules"][0]
+        self.assertEqual((row["upcoming"], row["more"]),
+                         ([self.iso(local(2026, 11, d, 9, 0)) for d in (4, 5, 6)], True))
+        # the next page asks from just past the last time it has
+        status, said = self.agent("GET", "/schedules", "box=m1&upcoming=3&from=2026-11-06T09:01")
+        self.assertEqual(said["schedules"][0]["upcoming"], [self.iso(local(2026, 11, d, 9, 0)) for d in (7, 8, 9)])
+        status, said = self.agent("GET", "/schedules", "box=m1&upcoming=50&from=2026-12-30&to=2027-01-02")
+        self.assertEqual((said["schedules"][0]["upcoming"], said["schedules"][0]["more"]),
+                         ([self.iso(local(2026, 12, 30, 9, 0)), self.iso(local(2026, 12, 31, 9, 0)),
+                           self.iso(local(2027, 1, 1, 9, 0)), self.iso(local(2027, 1, 2, 9, 0))], False))
+
+    def test_no_cap_on_how_far_ahead(self):
+        self.schedule({"text": "Often", "every": "5 minutes"})
+        self.schedule({"text": "Monthly", "every": "FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0"}, box="m2")
+        status, said = self.agent("GET", "/schedules", "box=m1&upcoming=2&from=2040-01-01")
+        self.assertEqual(said["schedules"][0]["upcoming"],
+                         [self.iso(local(2040, 1, 1, 0, 0)), self.iso(local(2040, 1, 1, 0, 5))])
+        status, said = self.agent("GET", "/schedules", "box=m2&upcoming=1&from=2061-01-01")
+        self.assertEqual(said["schedules"][0]["upcoming"], [self.iso(local(2061, 1, 28, 9, 0))])
+
+    def test_a_listing_refuses_a_window_it_cannot_read(self):
+        self.schedule({"text": "x", "every": "1 hour"})
+        for query, word in (("upcoming=x", "upcoming is how many"), ("upcoming=501", "upcoming is how many"),
+                            ("from=soon", "from is a date"), ("to=later", "until is a date")):
+            with self.subTest(query=query):
+                status, said = self.agent("GET", "/schedules", "box=m1&" + query)
+                self.assertEqual(status, 400, said)
+                self.assertIn(word, said["error"])
+
+    def test_the_lane_listing_has_every_card_soonest_first(self):
+        self.schedule({"text": "later", "at": "2026-11-05T09:00"}, box="m1")
+        self.schedule({"text": "sooner", "at": "2026-11-04T09:00"}, box="m2")
+        self.schedule({"text": "other lane", "at": "2026-11-04T08:00"}, box="m3")
+        status, said = self.agent("GET", "/schedules/all", "owner=facilitator")
+        self.assertEqual(status, 200, said)
+        self.assertEqual([(r["box"], r["title"], r["text"]) for r in said["schedules"]],
+                         [("m2", "Second card", "sooner"), ("m1", "First card", "later")])
+        self.assertEqual([r["text"] for r in self.agent("GET", "/schedules/all", "owner=demo")[1]["schedules"]],
+                         ["other lane"])
+        self.assertEqual(self.agent("GET", "/schedules/all", "owner=nobody")[0], 400)
+        self.assertEqual(self.page("GET", "/schedules/all", "owner=facilitator")[0], 403)
+
+
+class CalendarRules(Base):
+    def test_the_last_friday_of_each_month(self):
+        status, said = self.schedule({"text": "Month end", "every": "FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0"})
+        self.assertEqual(status, 200, said)
+        self.assertEqual(said["upcoming"], [self.iso(local(*day, 9, 0)) for day in
+                                            ((2026, 11, 27), (2026, 12, 25), (2027, 1, 29), (2027, 2, 26), (2027, 3, 26))])
+        self.assertEqual((said["every"], said["words"]),
+                         ("FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0", "every month on the last Friday at 9:00 AM"))
+        self.now = local(2026, 11, 27, 9, 0)
+        self.assertEqual(self.tick(), 1)
+        self.assertTrue(S._box("m1")["pending"][0]["text"].startswith(
+            "Reminder r1, due Fri Nov 27, 9:00 AM MST. Repeats every month on the last Friday at 9:00 AM, "
+            "next Fri Dec 25, 9:00 AM MST.\n\nMonth end"))
+        kept = S._box("m1")["schedules"][0]
+        self.assertEqual((kept["next"], kept["rule"]["from"]), (local(2026, 12, 25, 9, 0), "2026-12-25T09:00:00"))
+
+    def test_rules_are_read_as_calendars_write_them(self):
+        for every, first, words in (
+                ("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;BYHOUR=8;BYMINUTE=30", (2026, 11, 4, 8, 30),
+                 "every 2 weeks on Monday and Wednesday at 8:30 AM"),
+                ("freq=daily;byhour=18;byminute=0", (2026, 11, 3, 18, 0), "every day at 6:00 PM"),
+                ("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=25;BYHOUR=7;BYMINUTE=0", (2026, 12, 25, 7, 0),
+                 "every year in December on the 25th at 7:00 AM"),
+                ("FREQ=MONTHLY;BYMONTHDAY=-1;BYHOUR=17;BYMINUTE=0", (2026, 11, 30, 17, 0),
+                 "every month on the last day at 5:00 PM"),
+                ("FREQ=HOURLY;INTERVAL=2", (2026, 11, 3, 12, 0), "every 2 hours"),
+                ("FREQ=MINUTELY;INTERVAL=15", (2026, 11, 3, 10, 15), "every 15 minutes"),
+                ("FREQ=WEEKLY", (2026, 11, 10, 10, 0), "every week on Tuesday at 10:00 AM"),
+                ("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1;BYHOUR=9;BYMINUTE=0", (2026, 12, 7, 9, 0),
+                 "by the calendar rule FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1;BYHOUR=9;BYMINUTE=0")):
+            with self.subTest(every=every):
+                S._state["boxes"][0].pop("schedules", None)
+                status, said = self.schedule({"text": "x", "every": every})
+                self.assertEqual(status, 200, said)
+                self.assertEqual((said["next"], said["words"]), (self.iso(local(*first)), words))
+
+    def test_a_first_time_named_is_where_a_rule_starts(self):
+        status, said = self.schedule({"text": "x", "every": "FREQ=WEEKLY;BYDAY=FR;BYHOUR=9;BYMINUTE=0",
+                                      "at": "2026-11-20T00:00"})
+        self.assertEqual(said["upcoming"][:2], [self.iso(local(2026, 11, 20, 9, 0)), self.iso(local(2026, 11, 27, 9, 0))])
+
+    def test_rules_that_cannot_be_kept_are_refused_with_the_reason(self):
+        for every, word in (("FREQ=FORTNIGHTLY", "FREQ is one of"),
+                            ("BYDAY=MO", "needs FREQ"),
+                            ("FREQ=DAILY;FOO=1", "FOO is not a part"),
+                            ("FREQ=DAILY;FREQ=WEEKLY", "given twice"),
+                            ("FREQ=DAILY;BYHOUR", "is not NAME=VALUE"),
+                            ("FREQ=DAILY;BYHOUR=25", "BYHOUR takes whole numbers from 0 to 23"),
+                            ("FREQ=DAILY;BYHOUR=-1", "BYHOUR takes whole numbers"),
+                            ("FREQ=DAILY;INTERVAL=0", "INTERVAL is a whole number"),
+                            ("FREQ=WEEKLY;BYDAY=XX", "BYDAY takes days"),
+                            ("FREQ=MONTHLY;BYDAY=60FR", "BYDAY takes days"),
+                            ("FREQ=MONTHLY;BYMONTHDAY=0", "BYMONTHDAY takes whole numbers from 1 to 31"),
+                            ("FREQ=WEEKLY;WKST=MO,TU", "WKST is one day"),
+                            ("FREQ=SECONDLY", "at least 5 minutes"),
+                            ("FREQ=MINUTELY", "at least 5 minutes"),
+                            ("FREQ=MINUTELY;INTERVAL=4", "at least 5 minutes"),
+                            ("FREQ=DAILY;BYHOUR=9;BYMINUTE=0,1", "at least 5 minutes"),
+                            ("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30", "does not come due"),
+                            ("FREQ=MONTHLY;BYDAY=6FR", "does not come due")):
+            with self.subTest(every=every):
+                started = time.monotonic()
+                status, said = self.schedule({"text": "x", "every": every})
+                self.assertEqual(status, 400, said)
+                self.assertIn(word, said["error"])
+                self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(self.listed(), [])
+
+    def test_a_board_without_the_library_refuses_rules_in_words_and_keeps_the_rest(self):
+        self.schedule({"text": "rule", "every": "FREQ=DAILY;BYHOUR=9;BYMINUTE=0"})
+        self.schedule({"text": "words", "every": "day at 9:00 AM"})
+        with mock.patch.object(S, "_rrule_lib", None):
+            status, said = self.schedule({"text": "x", "every": "FREQ=WEEKLY"})
+            self.assertEqual(status, 400)
+            self.assertIn("facilitator update", said["error"])
+            self.assertEqual([r["text"] for r in self.listed()], ["words"])
+            self.now = local(2026, 11, 4, 9, 0)
+            self.assertEqual(self.tick(), 1)
+        self.assertEqual(len(S._box("m1")["schedules"]), 2, "the rule's record was dropped")
+
+
+class Details(Base):
+    def test_the_post_carries_its_details_in_wait_and_in_its_first_line(self):
+        sid = self.schedule({"text": "Look at the logs", "every": "weekdays at 9:00 AM"}, who="opus")[1]["id"]
+        self.now = local(2026, 11, 6, 15, 0)       # Wed, Thu and Fri at 9:00 went by with the board off
+        self.assertEqual(self.tick(), 1)
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.assertEqual(got["message_agent"], ["reminder"])
+        self.assertEqual(got["message_reminder"], [{
+            "id": sid, "due": self.iso(local(2026, 11, 4, 9, 0)), "late": int(2 * DAY + 6 * HOUR),
+            "skipped": 0, "missed": 2, "every": "weekdays at 9:00 AM", "words": "on weekdays at 9:00 AM",
+            "next": self.iso(local(2026, 11, 9, 9, 0)), "last": False, "zone": "America/Phoenix",
+            "by": "opus", "made": self.iso(local(2026, 11, 3, 10, 0))}])
+        self.assertEqual(got["messages"], [
+            f"Reminder {sid}, due Wed Nov 4, 9:00 AM MST, posted 2 days late, missed twice while the board was off. "
+            "Repeats on weekdays at 9:00 AM, next Mon Nov 9, 9:00 AM MST.\n\nLook at the logs"])
+
+    def test_a_once_post_says_it_does_not_repeat(self):
+        sid = self.schedule({"text": "Once", "at": "2026-11-03T10:30"})[1]["id"]
+        self.later(30 * MINUTE)
+        self.tick()
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        meta = got["message_reminder"][0]
+        self.assertEqual((meta["once"], meta["next"], meta["last"], meta["late"]), (True, None, True, 0))
+        self.assertEqual(got["messages"], [f"Reminder {sid}, due Tue Nov 3, 10:30 AM MST. It does not repeat.\n\nOnce"])
+
+    def test_fresh_hands_them_over_mid_work_and_other_answers_read_as_before(self):
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"Start on this")[0], 200)
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.assertNotIn("message_reminder", got, "a claim with no reminder in it changed shape")
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.schedule({"text": "Mid-work", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        status, fresh = self.agent("GET", "/fresh", "owner=facilitator")
+        self.assertEqual([body(t) for t in fresh["messages"]], ["Mid-work"])
+        self.assertEqual(fresh["message_reminder"][0]["id"], "r1")
+        status, fresh = self.agent("GET", "/fresh", "owner=facilitator")
+        self.assertEqual(fresh, {"box": "m1", "messages": [], "message_via": [], "message_by": [], "message_agent": []})
+
+    def test_a_reminder_beside_a_person_message_has_null_beside_that_one(self):
+        self.schedule({"text": "Due", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"and mine")[0], 200)
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.assertEqual([m is None for m in got["message_reminder"]], [False, True])
+
+    def test_the_readings_carry_nothing_of_the_details(self):
+        self.schedule({"text": "Due", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        status, board = self.page("GET", "/state")
+        self.assertNotIn('"reminder"', json.dumps(next(b for b in board["boxes"] if b["id"] == "m1")))
+
+
+class PauseEdit(Base):
+    def test_a_paused_reminder_posts_nothing_and_resumes_after_now(self):
+        sid = self.schedule({"text": "Hourly", "every": "1 hour", "count": 10})[1]["id"]
+        status, said = self.agent("POST", "/schedule/pause", f"id={sid}&box=m1")
+        self.assertEqual((status, said["paused"]), (200, True))
+        self.assertTrue(self.listed()[0]["paused"])
+        self.assertTrue(self.saved_card()["schedules"][0]["paused"])
+        self.later(3 * HOUR + 30 * MINUTE)
+        self.assertEqual(self.tick(), 0)
+        self.assertFalse(S._reminder_waiting(), "a paused reminder kept the board up")
+        status, said = self.agent("POST", "/schedule/resume", f"id={sid}&box=m1")
+        self.assertEqual((status, said["paused"], said["next"]), (200, False, self.iso(local(2026, 11, 3, 14, 0))))
+        self.assertEqual(self.tick(), 0, "a time from while it was paused posted")
+        self.assertEqual(self.listed()[0]["left"], 7)
+        self.later(30 * MINUTE)
+        self.assertEqual(self.tick(), 1)
+
+    def test_a_paused_once_reminder_whose_time_went_by_posts_on_resume(self):
+        sid = self.schedule({"text": "Once", "at": "2026-11-03T11:00"})[1]["id"]
+        self.agent("POST", "/schedule/pause", f"id={sid}&box=m1")
+        self.later(2 * HOUR)
+        self.assertEqual(self.tick(), 0)
+        self.agent("POST", "/schedule/resume", f"id={sid}&box=m1")
+        self.assertEqual(self.tick(), 1)
+        self.assertIn("posted 60 minutes late", S._box("m1")["pending"][0]["text"])
+
+    def test_pause_and_resume_twice_change_nothing_more(self):
+        sid = self.schedule({"text": "x", "every": "1 hour"})[1]["id"]
+        for path, paused in (("pause", True), ("pause", True), ("resume", False), ("resume", False)):
+            status, said = self.agent("POST", f"/schedule/{path}", f"id={sid}&box=m1")
+            self.assertEqual((status, said["paused"]), (200, paused))
+
+    def test_an_edit_of_the_text_keeps_its_times(self):
+        sid = self.schedule({"text": "Old words", "every": "weekdays at 9:00 AM"})[1]["id"]
+        before = self.listed()[0]
+        status, said = self.agent("POST", "/schedule/edit", f"id={sid}&box=m1", json.dumps({"text": "New words"}).encode())
+        self.assertEqual((status, said["edited"], said["id"]), (200, True, sid))
+        after = self.listed()[0]
+        self.assertEqual((after["text"], after["next"], after["upcoming"]), ("New words", before["next"], before["upcoming"]))
+
+    def test_an_edit_of_the_repeat_or_the_time_works_it_out_again(self):
+        sid = self.schedule({"text": "x", "every": "weekdays at 9:00 AM", "count": 5})[1]["id"]
+        status, said = self.agent("POST", "/schedule/edit", f"id={sid}&box=m1",
+                                  json.dumps({"every": "FREQ=WEEKLY;BYDAY=MO;BYHOUR=8;BYMINUTE=0"}).encode())
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["next"], said["count"], said["left"]), (self.iso(local(2026, 11, 9, 8, 0)), 5, 5))
+        status, said = self.agent("POST", "/schedule/edit", f"id={sid}&box=m1",
+                                  json.dumps({"at": "2026-11-23T00:00", "count": None, "until": "2026-12-01"}).encode())
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["upcoming"], said["more"]),
+                         ([self.iso(local(2026, 11, 23, 8, 0)), self.iso(local(2026, 11, 30, 8, 0))], False))
+        self.assertNotIn("count", said)
+        # a repeat made a once reminder
+        status, said = self.agent("POST", "/schedule/edit", f"id={sid}&box=m1",
+                                  json.dumps({"every": None, "until": None, "at": "2026-11-04T12:00"}).encode())
+        self.assertEqual((status, said.get("once"), said["next"]), (200, True, self.iso(local(2026, 11, 4, 12, 0))))
+        self.assertEqual([r["id"] for r in self.listed()], [sid], "an edit made a second schedule")
+
+    def test_an_edit_of_the_end_alone_keeps_its_times(self):
+        sid = self.schedule({"text": "x", "every": "day at 9:00 AM"})[1]["id"]
+        status, said = self.agent("POST", "/schedule/edit", f"id={sid}&box=m1", json.dumps({"count": 2}).encode())
+        self.assertEqual((status, said["upcoming"]), (200, [self.iso(local(2026, 11, 4, 9, 0)), self.iso(local(2026, 11, 5, 9, 0))]))
+        for body, word in (({"until": "2026-11-03", "count": None}, "before its next time"),
+                           ({"until": "2026-11-20"}, "not both"),
+                           ({"every": "fortnightly"}, "every is a step"), ({"text": ""}, "text is the message"),
+                           ({"colour": "red"}, "unknown field"), ({}, "say what to change"),
+                           ({"at": "2026-11-01T09:00"}, "already past")):
+            with self.subTest(body=body):
+                status, said = self.agent("POST", "/schedule/edit", f"id={sid}&box=m1", json.dumps(body).encode())
+                self.assertEqual(status, 400, said)
+                self.assertIn(word, said["error"])
+        self.assertEqual(self.listed()[0]["count"], 2)
+
+    def test_pause_resume_and_edit_name_the_card_as_cancel_does(self):
+        sid = self.schedule({"text": "x", "every": "1 hour"}, box="m1")[1]["id"]
+        for path, body in (("pause", b""), ("resume", b""), ("edit", b'{"text": "y"}')):
+            with self.subTest(path=path):
+                self.assertEqual(self.agent("POST", f"/schedule/{path}", f"id={sid}&box=m2", body)[0], 400)
+                self.assertEqual(self.agent("POST", f"/schedule/{path}", f"id={sid}", body)[0], 400)
+                self.assertEqual(self.agent("POST", f"/schedule/{path}", "id=r99&box=m1", body)[0], 404)
+                self.assertEqual(self.page("POST", f"/schedule/{path}", f"id={sid}&box=m1", body)[0], 403)
+        self.assertEqual(self.listed()[0]["text"], "x")
+
+
+class DoneCards(Base):
+    def test_a_post_on_a_done_card_brings_it_out_of_done(self):
+        self.schedule({"text": "Come back to this", "at": "2026-11-03T10:05"})
+        self.assertEqual(self.page("POST", "/done", "box=m1&v=1")[0], 200)
+        self.assertTrue(S._box("m1")["done"])
+        self.later(5 * MINUTE)
+        self.assertEqual(self.tick(), 1)
+        card = S._box("m1")
+        self.assertEqual((card["done"], card["state"], "done_ts" in card), (False, "queued", False))
+        self.assertIn("m1", S._state["inbox"])
+        self.assertFalse(self.saved_card()["done"])
+        status, board = self.page("GET", "/state")
+        self.assertFalse(next(b for b in board["boxes"] if b["id"] == "m1")["done"])
+
+    def test_it_matches_what_a_person_message_and_the_pages_flip_do(self):
+        self.assertEqual(self.page("POST", "/done", "box=m2&v=1")[0], 200)
+        self.page("POST", "/send", "box=m2", b"back to this")
+        self.page("POST", "/done", "box=m2&v=0")      # the page's flip after its send
+        self.schedule({"text": "x", "at": "2026-11-03T10:05"})
+        self.assertEqual(self.page("POST", "/done", "box=m1&v=1")[0], 200)
+        self.later(5 * MINUTE)
+        self.tick()
+        fields = ("done", "docked", "parked", "state", "ball")
+        self.assertEqual([S._box("m1").get(f) for f in fields], [S._box("m2").get(f) for f in fields])
+
+
+class TimeZones(Zoned):
+    def test_the_mac_page_and_the_phone_report_and_the_latest_wins(self):
+        status, said = self.report("America/Los_Angeles")
+        self.assertEqual((status, said["changed"]), (200, True))
+        self.assertEqual(self.kept_zone(), "America/Los_Angeles")
+        self.assertEqual(self.report("America/Los_Angeles")[1]["changed"], False)
+        status, said = self.report("America/New_York", phone=True)
+        self.assertEqual((status, said["changed"]), (200, True))
+        self.assertEqual(self.kept_zone(), "America/New_York")
+        self.assertEqual(self.page("GET", "/profile")[1]["timeZone"], "America/New_York")
+        self.assertTrue(S._profile_needed(), "a reported zone counted as the onboarding done")
+
+    def test_a_report_that_is_not_a_zone_or_not_a_pages_is_refused(self):
+        for raw in (b"", b"[]", b'{"timeZone": "Mars/Olympus"}', b'{"timeZone": "../etc"}', b'{"timeZone": 5}',
+                    b'{"timeZone": "UTC", "more": 1}'):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.page("POST", "/timezone", "", raw)[0], 400)
+        self.assertEqual(self.agent("POST", "/timezone", "", b'{"timeZone": "UTC"}')[0], 403)
+        self.assertFalse(S.PROFILE_PATH.exists())
+
+    def test_reminders_are_worked_out_in_the_reported_zone(self):
+        self.report("America/Los_Angeles")
+        status, said = self.schedule({"text": "x", "every": "day at 9:00 AM"})
+        self.assertEqual((said["zone"], said["next"]), ("America/Los_Angeles", iso_in("America/Los_Angeles", 2026, 11, 4, 9, 0)))
+        status, said = self.schedule({"text": "y", "at": "2026-11-03T18:00"})
+        self.assertEqual(said["next"], "2026-11-03T18:00:00-08:00")
+        self.now = in_zone("America/Los_Angeles", 2026, 11, 4, 9, 0)
+        self.assertEqual(self.tick(), 2)
+        self.assertTrue(S._box("m1")["pending"][1]["text"].startswith("Reminder r1, due Wed Nov 4, 9:00 AM PST."))
+
+    def test_a_zone_change_leaves_set_reminders_in_theirs_until_edited(self):
+        self.report("America/Los_Angeles")
+        sid = self.schedule({"text": "x", "every": "day at 9:00 AM"})[1]["id"]
+        self.report("America/New_York")
+        row = self.listed()[0]
+        self.assertEqual((row["zone"], row["next"]), ("America/Los_Angeles", iso_in("America/Los_Angeles", 2026, 11, 4, 9, 0)))
+        said = self.schedule({"text": "z", "every": "day at 9:00 AM"})[1]
+        self.assertEqual((said["zone"], said["next"]), ("America/New_York", iso_in("America/New_York", 2026, 11, 4, 9, 0)))
+        # a text edit leaves its zone; a new time moves it to the person's
+        said = self.agent("POST", "/schedule/edit", f"id={sid}&box=m1", b'{"text": "x2"}')[1]
+        self.assertEqual(said["zone"], "America/Los_Angeles")
+        said = self.agent("POST", "/schedule/edit", f"id={sid}&box=m1", b'{"every": "day at 9:30 AM"}')[1]
+        self.assertEqual((said["zone"], said["next"]), ("America/New_York", iso_in("America/New_York", 2026, 11, 4, 9, 30)))
+
+    def test_clock_times_hold_through_the_change_in_the_persons_zone(self):
+        self.report("America/New_York")
+        self.now = in_zone("America/New_York", 2026, 3, 6, 12, 0)    # a Friday; the clocks go forward on Sunday
+        said = self.schedule({"text": "x", "every": "day at 9:00 AM"})[1]
+        self.assertEqual(said["upcoming"][:3], ["2026-03-07T09:00:00-05:00", "2026-03-08T09:00:00-04:00",
+                                                "2026-03-09T09:00:00-04:00"])
+        said = self.schedule({"text": "y", "every": "FREQ=DAILY;BYHOUR=9;BYMINUTE=0"})[1]
+        self.assertEqual(said["upcoming"][:2], ["2026-03-07T09:00:00-05:00", "2026-03-08T09:00:00-04:00"])
+        # a time the change skips lands where the clock put it
+        said = self.schedule({"text": "z", "every": "FREQ=DAILY;BYHOUR=2;BYMINUTE=30"})[1]
+        self.assertEqual(said["upcoming"][:3], ["2026-03-07T02:30:00-05:00", "2026-03-08T03:30:00-04:00",
+                                                "2026-03-09T02:30:00-04:00"])
+        # minutes and hours in words step in real time
+        said = self.schedule({"text": "w", "every": "2 hours", "at": "2026-03-08T00:00"})[1]
+        self.assertEqual(said["upcoming"][:3], ["2026-03-08T00:00:00-05:00", "2026-03-08T03:00:00-04:00",
+                                                "2026-03-08T05:00:00-04:00"])
+
+    def test_an_hour_the_clocks_repeat_posts_once(self):
+        self.report("America/New_York")
+        self.now = in_zone("America/New_York", 2026, 10, 30, 12, 0)   # the clocks go back on Sunday Nov 1
+        said = self.schedule({"text": "x", "every": "FREQ=DAILY;BYHOUR=1;BYMINUTE=30"})[1]
+        self.assertEqual(said["upcoming"][:4], ["2026-10-31T01:30:00-04:00", "2026-11-01T01:30:00-04:00",
+                                                "2026-11-02T01:30:00-05:00", "2026-11-03T01:30:00-05:00"])
+        said = self.schedule({"text": "y", "every": "FREQ=HOURLY;BYMINUTE=30", "at": "2026-11-01T00:00"})[1]
+        self.assertEqual(said["upcoming"][:4], ["2026-11-01T00:30:00-04:00", "2026-11-01T01:30:00-04:00",
+                                                "2026-11-01T02:30:00-05:00", "2026-11-01T03:30:00-05:00"])
+        self.now = in_zone("America/New_York", 2026, 11, 1, 1, 30)
+        self.assertEqual(self.tick(), 2)
+        self.answer()
+        for _ in range(4):                                     # the second 1:30 comes and goes
+            self.later(15 * MINUTE)
+            self.assertEqual(self.tick(), 0)
+        self.assertEqual(next(r["next"] for r in self.listed() if r["text"] == "y"), "2026-11-01T02:30:00-05:00")
+
+
+class Before(Zoned):
+    """A reminder as the board before zones and calendar rules wrote it."""
+    def test_a_reminder_from_before_keeps_working_on_this_machines_clock(self):
+        with S._lock:
+            S._box("m1")["schedules"] = [{"id": "r7", "kind": "every", "text": "Old", "by": "opus",
+                                          "made": local(2026, 11, 1, 8, 0), "next": local(2026, 11, 4, 9, 0),
+                                          "said": "day at 9:00 AM", "start": None,
+                                          "rule": {"unit": "days", "n": 1, "time": [9, 0]},
+                                          "anchor": local(2026, 11, 2, 9, 0), "last": local(2026, 11, 3, 9, 0),
+                                          "lastDue": local(2026, 11, 3, 9, 0)}]
+            S._state["next_schedule"] = 8
+            S._save()
+        S._state = {}
+        S._load()
+        self.report("America/New_York")                   # the person's zone does not move it
+        row = self.listed()[0]
+        self.assertEqual((row["next"], row["zone"], row["every"]), (self.iso(local(2026, 11, 4, 9, 0)),
+                                                                    "America/Phoenix", "1 day at 9:00 AM"))
+        self.assertEqual(row["upcoming"][1], self.iso(local(2026, 11, 5, 9, 0)))
+        self.now = local(2026, 11, 4, 9, 0)
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(self.posted(), ["Old"])
+        self.assertEqual(self.listed()[0]["next"], self.iso(local(2026, 11, 5, 9, 0)))
+        # asked again, the same request is the one kept
+        said = self.schedule({"text": "Old", "every": "day at 9:00 AM"})[1]
+        self.assertEqual(said["added"], True, "a request in another zone matched the one kept")
+
+
+class DoorRoutes(Lanes):
+    def test_a_servers_agent_pauses_edits_and_lists_its_own_lanes_only(self):
+        mine = self.door("POST", "/schedule", "box=m3", json.dumps({"text": "mine", "every": "1 hour"}).encode())[1]["id"]
+        theirs = self.schedule({"text": "theirs", "every": "1 hour"}, box="m1")[1]["id"]
+        for path, body in (("pause", b""), ("resume", b""), ("edit", b'{"text": "z"}')):
+            with self.subTest(path=path):
+                self.assertEqual(self.door("POST", f"/schedule/{path}", f"id={mine}&box=m3", body)[0], 200)
+                self.assertEqual(self.door("POST", f"/schedule/{path}", f"id={theirs}&box=m1", body)[0], 403)
+                self.assertIn(("POST", f"/schedule/{path}"), remote_link.AGENT_ROUTES)
+                self.assertIn(f"/schedule/{path}", S.LANE_ROUTES)
+        status, said = self.door("GET", "/schedules/all", "owner=demo")
+        self.assertEqual((status, [r["id"] for r in said["schedules"]]), (200, [mine]))
+        self.assertEqual(self.door("GET", "/schedules/all", "owner=facilitator")[0], 403)
+        self.assertEqual(self.door("POST", "/timezone", "", b'{"timeZone": "UTC"}')[0], 403)
+        self.assertEqual(self.listed("m1")[0]["text"], "theirs")
 
 
 if __name__ == "__main__":

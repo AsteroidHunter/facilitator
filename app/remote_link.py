@@ -108,6 +108,8 @@ AGENT_ROUTES = {
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
     ("GET", "/magic"): "box", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
+    ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
+    ("GET", "/schedules/all"): "owner",
     ("GET", "/remote/lane"): "lane",
 }
 # the door's own routes, which the gate answers itself

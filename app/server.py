@@ -165,15 +165,42 @@ Endpoints:
   POST /schedule?box=ID[&agent=NAME] -> an agent sets a scheduled message on the
                                card, body JSON: {"text": "...", "at":
                                "2026-11-05T09:00"} once, or {"text": "...",
-                               "every": "3 days"} to repeat, which may also
-                               name the first time with "at"; answers {ok, id,
-                               next}. The board posts the text on the card when
-                               the time comes, as POST /send?by=agent would from
-                               the agent "reminder" (see "scheduled messages"
-                               below). Only an agent asks this
-  GET  /schedules?box=ID    -> the card's schedules, each with its id, text,
-                               next time, and last run and misses
+                               "every": "3 days"} to repeat, every being the
+                               board's words or a calendar rule (RFC 5545
+                               RRULE, "FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;
+                               BYMINUTE=0"); a repeat may also name its first
+                               time with "at" and its end with "until" (a date
+                               or a date and time) or "count" (how many times
+                               in all). Times are the person's zone's (POST
+                               /timezone) unless they carry an offset. Answers
+                               {ok, id, next, added, zone, every and words or
+                               once, until, count and left, upcoming (the next
+                               few times), more}. The board posts the text on
+                               the card when the time comes, as POST
+                               /send?by=agent would from the agent "reminder",
+                               after a line saying which reminder it is and when
+                               it was due (see "scheduled messages" below).
+                               Only an agent asks this
+  GET  /schedules?box=ID[&upcoming=N&from=T&to=T] -> the card's schedules,
+                               each as set answers it plus its id, text, by,
+                               made, paused, last run, misses, skips and
+                               waiting (its last post still unanswered), with
+                               upcoming: its next N times (5 when not asked, at
+                               most 500) from from (now when not given) and not
+                               past to, and more when others follow. Nothing
+                               is stored ahead, so there is no limit on how far
+  GET  /schedules/all?owner=O[&upcoming=N&from=T&to=T] -> the same for every
+                               card of the lane, soonest first, each with its
+                               box and title
   POST /schedule/cancel?id=ID&box=ID -> take one schedule away
+  POST /schedule/pause?id=ID&box=ID -> hold it: nothing posts until resumed
+  POST /schedule/resume?id=ID&box=ID -> let it run again from its next time
+                               after now
+  POST /schedule/edit?id=ID&box=ID -> body JSON with any of the fields POST
+                               /schedule takes (null clears at, every, until or
+                               count): its text, time, repeat or end, keeping
+                               its id. Each of these names the card the
+                               schedule is on, as cancel does
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
                                a card with a reply, reply count, or pending
@@ -729,6 +756,18 @@ Endpoints:
                                unreachable PostHog never holds the save up. Local
                                only like /usage/email, body capped at 8192
                                bytes, and no log line holds a value
+  POST /timezone            -> body = {"timeZone": "<IANA name>"}: the zone the
+                               Mac's board page or the phone's page is in, sent
+                               as each opens and each time it comes back to the
+                               front, kept as the profile's time zone when it
+                               changed (the most recent report wins, from
+                               either). Reminders set from then on are worked
+                               out in it. Answers {ok, timeZone, changed}; a
+                               400 for a name the time zone list does not have.
+                               Answered to a page on this Mac that names its
+                               own origin and to the signed-in phone, never to
+                               an agent; nothing is told to PostHog here, and
+                               the log line holds no zone
   GET  /onboarding          -> onboarding.html, the onboarding the Mac board
                                lays over itself while the profile is not
                                complete, with the board's version written into
@@ -1069,7 +1108,8 @@ Endpoints:
                                entry per handed-over message in the same order,
                                "mini" for a small card message, "voice" for a
                                spoken one and null for a big card one, and
-                               message_by and message_agent as /wait has them. A mini
+                               message_by and message_agent as /wait has them,
+                               and message_reminder as /wait has it. A mini
                                message handed over here
                                becomes the newest message the claim covers, so
                                it is the one that decides /reply's 100 word cap,
@@ -1103,7 +1143,13 @@ Endpoints:
                                message_agent run beside it the same way: "agent"
                                and the sending agent's name (null when it gave
                                none) for a message an agent sent for the reader
-                               (/send by=agent), null for the reader's own. A
+                               (/send by=agent), null for the reader's own.
+                               message_reminder, only when the claim holds a
+                               reminder's post, runs beside them the same way:
+                               the reminder's details (id, due, late, skipped,
+                               missed, every and words or once, until, left,
+                               next, last, zone, by, made) beside its post and
+                               null beside any other message. A
                                card whose widget has messages waiting adds
                                widget_messages, each {from: "widget", widget,
                                about, text, ts}, which are never in messages
@@ -1253,6 +1299,7 @@ import gzip
 import hashlib
 import http.client
 import ipaddress
+import itertools
 import json
 import logging
 import logging.handlers
@@ -1275,6 +1322,7 @@ import traceback
 import unicodedata
 import urllib.error
 import urllib.request
+import zoneinfo
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse, quote
@@ -2729,6 +2777,7 @@ LANE_ROUTES = {
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
     "/magic/answer": "box", "/magic/widget": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
+    "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/edit": "box", "/schedules/all": "owner",
 }
 
 
@@ -5097,6 +5146,15 @@ def _sender(m: dict) -> dict:
     return out
 
 
+def _reminder_list(messages: list) -> dict:
+    """message_reminder for /wait and /fresh: one entry per message in the same
+    order, a reminder's details (_reminder_meta) beside its post and null
+    beside any other; nothing at all when none of them is a reminder's, so
+    every other answer reads exactly as it did before reminders carried them."""
+    found = [m.get("reminder") if isinstance(m.get("reminder"), dict) else None for m in messages]
+    return {"message_reminder": found} if any(found) else {}
+
+
 def _handed_record(m: dict) -> dict:
     """One handed-over message, in the shape the answered box draws it."""
     rec = {"mid": m.get("mid"), "text": m.get("text", ""), "ts": m.get("ts", 0)}
@@ -6527,10 +6585,11 @@ def _idle_tick() -> None:
 
 
 def _reminder_waiting() -> bool:
-    """Whether any card holds a reminder still to post: a board with one is
-    kept up past the three days, so the reminder lands with the board there."""
+    """Whether any card holds a reminder still to post and not paused: a board
+    with one is kept up past the three days, so the reminder lands with the
+    board there."""
     with _lock:
-        return any(_card_schedules(b) for b in _state["boxes"])
+        return any(not s.get("paused") for b in _state["boxes"] for s in _card_schedules(b))
 
 
 def _idle_stop() -> None:
@@ -6744,6 +6803,7 @@ def _get_fresh(q: Query, _):
                                 "message_via": [m.get("via") for m in fresh],
                                 "message_by": [_sender(m).get("by") for m in fresh],
                                 "message_agent": [_sender(m).get("agent") for m in fresh],
+                                **_reminder_list(fresh),
                                 **({"widget_messages": [_widget_entry(m) for m in typed]} if typed else {})})
 
 
@@ -7917,6 +7977,10 @@ def _wait_poll(owner: str):
                     # reader's own. how it arrived stays message_via's
                     "message_by": [_sender(m).get("by") for m in box["pending"]],
                     "message_agent": [_sender(m).get("agent") for m in box["pending"]],
+                    # a reminder's details beside its post, null beside any
+                    # other: only when the claim holds one, so every other
+                    # claim reads exactly as it always did
+                    **_reminder_list(box["pending"]),
                     "queued_after": sum(1 for i in _state["inbox"]
                                         if (_box(i) or {}).get("owner", "facilitator") == owner),
                     # the receipt this hand-off has to come back with
@@ -9059,7 +9123,9 @@ SEND_VIAS = ("mini", "voice")
 SEND_BYS = ("agent",)
 
 
-def _post_send(q: Query, text: str):
+def _post_send(q: Query, text: str, extra: dict | None = None):
+    # extra: fields the board's own posts keep on the message (a reminder's
+    # details, see scheduled messages); no request passes any
     bid = q.one("box")
     via = q.one("via") if q.one("via") in SEND_VIAS else ""
     # an agent's send is an agent's whatever it says: only the board's own
@@ -9113,6 +9179,8 @@ def _post_send(q: Query, text: str):
                 msg["agent"] = agent
         if op:
             msg["op"] = op
+        if extra:
+            msg.update(extra)
         # the cards the words name by [[title]], found now and kept with the
         # message as {title: id} (see cards named in messages); a message that
         # names none carries no field, so every message stored before it reads
@@ -9168,9 +9236,9 @@ def _post_send(q: Query, text: str):
 # An agent sets a schedule on a card (POST /schedule) and the board posts its
 # message on that card when the time comes: through _post_send, as POST
 # /send?by=agent&agent=reminder would, so the lane's listening agent receives
-# it through /wait like any other message, with message_agent "reminder". The
-# board keeps the time, so nothing runs on the Mac outside the board: no cron,
-# no login item.
+# it through /wait like any other message, with message_agent "reminder" and
+# the reminder's own details beside it (message_reminder). The board keeps the
+# time, so nothing runs on the Mac outside the board: no cron, no login item.
 #
 # A schedule is kept on its card, box["schedules"], in state.json with the
 # rest of the card, so it is written the way every card change is (atomic, in
@@ -9182,42 +9250,79 @@ def _post_send(q: Query, text: str):
 # time went by. A card deleted for good takes them along.
 #
 # Each record: id, kind ("once" or "every"), text, by (the agent that set it),
-# made, next (the next time it is due, seconds since 1970), and for a repeat
-# its rule (the parsed words of "every"), anchor (the first time, which the
-# later ones keep step with), and start and said (what was asked, so the same
-# request made twice is the one schedule already kept). After a run: last (when
-# it posted), lastDue (the time it was for) and missed (how many times came and
-# went without a post on time: one that posted late counts, and so does each
-# time a long gap passed over).
+# made, next (the next time it is due, seconds since 1970), zone (the IANA time
+# zone its times are worked out in; a record from before zones has none and
+# keeps this machine's own clock), and for a repeat its rule, anchor (the first
+# time, which the later ones keep step with), and start and said (what was
+# asked, so the same request made twice is the one schedule already kept). A
+# repeat may end: until (the last moment a time may fall on) or count (how many
+# due times in all), with runs counting the due times gone by, posted, skipped
+# or passed over. paused, with pausedAt, holds it. After a run: last (when it
+# posted), lastDue (the time it was for), lastMid (the message it posted),
+# missed (how many times came and went without a post on time: one that posted
+# late counts, and so does each time a long gap passed over), skipped (times
+# not posted because its last message still waited), and skipping and missing
+# (the same two since its last post, which its next post tells).
 #
 # Firing: a thread of the board's (_schedule_clock) looks every
 # SCHEDULE_CHECK_EVERY seconds, once as the board starts too, and posts every
 # schedule that is due. A time that went by while the board was down or the
 # Mac slept posts once, when the board next looks; the repeat then goes on from
 # the rule's next time after now, so nothing is ever posted in a burst. A once
-# schedule is let go after it posts. The posting is a save like any send, so it
-# is activity for the idle stop and the agent that reads the message finds the
-# board up. While any card on the board holds a schedule still to post, the
-# board does not stop itself after its three unused days (_reminder_waiting).
+# schedule is let go after it posts, and so is a repeat after its last time. A
+# repeat whose last message is still unanswered on the card (still in the
+# card's pending list, which the reply that answers it empties) does not post
+# again: that time is skipped and counted, and the next post says how many
+# were. A post on a card in Done takes it out of Done, as a person's message
+# there does (the pages send /done v=0 after it). The posting is a save like
+# any send, so it is activity for the idle stop and the agent that reads the
+# message finds the board up. While any card on the board holds a schedule
+# still to post and not paused, the board does not stop itself after its three
+# unused days (_reminder_waiting).
 #
-# Repeats ("every"): "N minutes", "N hours" (at least SCHEDULE_SHORTEST apart),
-# "N days" and "N days at 9:00 AM", "day at 9:00 AM", "weekdays at 9:00 AM",
-# "weekends at ...", and one or more weekdays, "monday, thursday at 2:30 PM",
-# in the Mac's own time zone. Minutes and hours run in steps from the first
-# time. Days and weekdays keep their clock time through clock changes.
+# Repeats ("every"): the board's words, "N minutes", "N hours" (at least
+# SCHEDULE_SHORTEST apart), "N days" and "N days at 9:00 AM", "day at 9:00 AM",
+# "weekdays at 9:00 AM", "weekends at ...", and one or more weekdays, "monday,
+# thursday at 2:30 PM"; or a calendar rule, RFC 5545's RRULE as calendar files
+# carry it (FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0), checked part by part
+# here and worked out by python-dateutil's rrule on the wall clock of the
+# reminder's zone. The zone is the person's: the one their Mac or phone page
+# last reported (POST /timezone, kept in the profile), else this machine's. A
+# reminder keeps the zone it was set in until an edit moves its time. Minutes
+# and hours in words run in steps from the first time. Days, weekdays and
+# calendar rules keep their clock time through clock changes: a time a change
+# skips lands where the clock put it, and one it repeats posts once.
+try:
+    from dateutil import rrule as _rrule_lib
+except ImportError:
+    # a .venv not yet synced to requirements.txt (a restart before an update):
+    # a calendar rule is refused in words and everything else runs
+    _rrule_lib = None
+
 SCHEDULE_CHECK_EVERY = 30.0     # seconds between the board's looks at its schedules
 SCHEDULE_LATE = 120.0           # a post this long after its time counts as a miss
 SCHEDULE_SHORTEST = 300         # seconds: the shortest step of a repeat
-SCHEDULE_LONGEST = 366 * 86400  # seconds: the longest step, and the furthest ahead a first time may lie
+SCHEDULE_LONGEST = 366 * 86400  # seconds: the longest step in words, and the furthest ahead "at" may lie
 SCHEDULE_TEXT_MAX = 10000       # characters in a scheduled message
 SCHEDULE_PER_CARD = 20
 SCHEDULE_PER_BOARD = 200
 SCHEDULE_SENDER = "reminder"    # the agent name its messages carry
-SCHEDULE_FIELDS = ("text", "at", "every")
+SCHEDULE_FIELDS = ("text", "at", "every", "until", "count")
+SCHEDULE_COUNT_MAX = 10000      # due times in all, for a repeat that ends after a number of them
+SCHEDULE_SHOWN = 5              # upcoming times an answer gives unless asked for another number
+SCHEDULE_SHOWN_MAX = 500        # upcoming times one answer gives a schedule; the next page asks from past the last
+SCHEDULE_RULE_YEARS = 10        # a calendar rule must come due within this many years of its start
+SCHEDULE_RULE_LOOK = 1000       # due times a calendar rule is checked over for the shortest step
+SCHEDULE_RULE_REACH = 100       # years one walk along a calendar rule goes before it stops
 SCHEDULE_BODY = ('the body is JSON: {"text": "...", "at": "2026-11-05T09:00"} to post once, '
-                 'or {"text": "...", "every": "3 days"} to repeat')
+                 'or {"text": "...", "every": "3 days"} to repeat, with "until" or "count" to end it')
+RRULE_EXAMPLE = "FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0"
 SCHEDULE_EVERY_WORDS = ('every is a step like "15 minutes", "2 hours" or "3 days", a day like '
-                        '"day at 9:00 AM", or days like "weekdays at 9:00 AM" or "monday, thursday at 2:30 PM"')
+                        '"day at 9:00 AM", days like "weekdays at 9:00 AM" or "monday, thursday at 2:30 PM", '
+                        f'or a calendar rule (RFC 5545 RRULE) like "{RRULE_EXAMPLE}"')
+SCHEDULE_NO_RULES = ("this board cannot read calendar rules until its Python libraries are brought up to "
+                     "requirements.txt (facilitator update does it): meanwhile write every in words, like "
+                     '"weekdays at 9:00 AM"')
 SCHEDULE_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 SCHEDULE_DAY_WORDS = {w: i for i, d in enumerate(SCHEDULE_DAYS) for w in (d, d[:3], d + "s", d[:3] + "s")}
 SCHEDULE_DAY_WORDS.update({"tues": 1, "weds": 2, "thur": 3, "thurs": 3})
@@ -9225,14 +9330,91 @@ SCHEDULE_UNIT_WORDS = {"minute": "minutes", "minutes": "minutes", "min": "minute
                        "hour": "hours", "hours": "hours", "hr": "hours", "hrs": "hours",
                        "day": "days", "days": "days"}
 SCHEDULE_UNIT_SECONDS = {"minutes": 60, "hours": 3600}
-SCHEDULE_AT = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+SCHEDULE_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}")
+SCHEDULE_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 SCHEDULE_CLOCK = re.compile(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?")
+MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
+               "October", "November", "December")
+# a calendar rule's parts as RFC 5545 names them, the frequencies (each with
+# its unit in words; SECONDLY is refused, being under the shortest step), the
+# days, and the parts that take numbers: (lowest, highest, may count from the end)
+RRULE_PARTS = ("FREQ", "INTERVAL", "COUNT", "UNTIL", "BYSECOND", "BYMINUTE", "BYHOUR", "BYDAY",
+               "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO", "BYMONTH", "BYSETPOS", "WKST")
+RRULE_FREQS = {"SECONDLY": "second", "MINUTELY": "minute", "HOURLY": "hour", "DAILY": "day", "WEEKLY": "week",
+               "MONTHLY": "month", "YEARLY": "year"}
+RRULE_DAYS = {"MO": "Monday", "TU": "Tuesday", "WE": "Wednesday", "TH": "Thursday", "FR": "Friday",
+              "SA": "Saturday", "SU": "Sunday"}
+RRULE_NUMBERS = {"BYSECOND": (0, 59, False), "BYMINUTE": (0, 59, False), "BYHOUR": (0, 23, False),
+                 "BYMONTHDAY": (1, 31, True), "BYYEARDAY": (1, 366, True), "BYWEEKNO": (1, 53, True),
+                 "BYMONTH": (1, 12, False), "BYSETPOS": (1, 366, True)}
+RRULE_DAY = re.compile(r"([+-]?)([0-9]{1,2})?(MO|TU|WE|TH|FR|SA|SU)")
+RRULE_NUMBER = re.compile(r"([+-]?)([0-9]{1,3})")
+RRULE_WHOLE = re.compile(r"[0-9]{1,5}")
+RRULE_UNTIL = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})(?:T([0-9]{2})([0-9]{2})([0-9]{2})(Z?))?")
+RRULE_ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth"}
 
 
 def _sched_now() -> float:
     """The clock schedules run on: one function, so a test can move it."""
     return time.time()
 
+
+# -- zones: the person's, kept in the profile, and this machine's
+
+_sched_zones: dict = {}
+
+
+def _sched_zone(name):
+    """The ZoneInfo for an IANA name, or None (this machine's own clock) for no
+    name or one the time zone list does not have."""
+    if not isinstance(name, str) or not name or len(name) > TIME_ZONE_MAX or not TIME_ZONE.fullmatch(name):
+        return None
+    if name not in _sched_zones:
+        try:
+            _sched_zones[name] = zoneinfo.ZoneInfo(name)
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+            _sched_zones[name] = None
+    return _sched_zones[name]
+
+
+def _machine_zone() -> str | None:
+    """This machine's own zone by name: TZ when it names one, else the zone
+    /etc/localtime points into; None when neither names one."""
+    name = os.environ.get("TZ", "").lstrip(":")
+    if not name:
+        try:
+            name = os.readlink("/etc/localtime").partition("zoneinfo/")[2]
+        except OSError:
+            name = ""
+    return name if _sched_zone(name) is not None else None
+
+
+def _person_zone() -> str | None:
+    """The zone a schedule set now is worked out in: the one the person's Mac
+    or phone page last reported (the profile's time_zone), else this
+    machine's. Read from the profile each time, which is one small file."""
+    with _profile_lock:
+        name = _profile_read()["time_zone"]
+    return name if _sched_zone(name) is not None else _machine_zone()
+
+
+def _sched_tz(s: dict):
+    """A schedule's own zone, None for this machine's clock."""
+    return _sched_zone(s.get("zone"))
+
+
+def _sched_wall(ts: float, tz) -> datetime.datetime:
+    """A moment as the wall clock of tz shows it, with no zone attached."""
+    return datetime.datetime.fromtimestamp(ts, tz).replace(tzinfo=None)
+
+
+def _sched_from_wall(wall: datetime.datetime, tz) -> float:
+    """A wall clock time in tz as seconds since 1970. A time a clock change
+    skipped lands where the clock put it (the offset from before the change)."""
+    return (wall.replace(tzinfo=tz) if tz is not None else wall).timestamp()
+
+
+# -- the board's words for a repeat
 
 def _sched_show(hm) -> str:
     """A time of day as the board writes it: 9:00 AM."""
@@ -9306,10 +9488,19 @@ def _sched_rule(said) -> dict:
 
 
 def _sched_rule_ok(rule) -> bool:
-    """Whether a stored rule is one _sched_rule makes, resolved: so a record
-    damaged on disk is left alone rather than raising in the board's clock."""
+    """Whether a stored rule is one _sched_rule or _rrule_first makes,
+    resolved: so a record damaged on disk is left alone rather than raising in
+    the board's clock. A calendar rule needs dateutil."""
     if not isinstance(rule, dict):
         return False
+    if rule.get("unit") == "rrule":
+        if _rrule_lib is None or not isinstance(rule.get("rrule"), str) or not isinstance(rule.get("from"), str):
+            return False
+        try:
+            datetime.datetime.fromisoformat(rule["from"])
+        except ValueError:
+            return False
+        return True
     hm = rule.get("time")
     timed = isinstance(hm, list) and len(hm) == 2 and all(type(v) is int for v in hm) \
         and 0 <= hm[0] < 24 and 0 <= hm[1] < 60
@@ -9338,94 +9529,526 @@ def _sched_words(rule: dict) -> str:
     return base + clock
 
 
-def _sched_stamp(day: datetime.date, hm) -> float:
-    """A day and a time of day on this Mac's clock, as seconds since 1970. A
-    time a clock change skipped lands where the clock put it."""
-    return datetime.datetime(day.year, day.month, day.day, hm[0], hm[1]).timestamp()
+def _sched_said_back(s: dict) -> str:
+    """A repeat's every as an agent can send it back: the board's words, or
+    the calendar rule (its end kept apart, as until or count)."""
+    return s["rule"]["rrule"] if s["rule"]["unit"] == "rrule" else _sched_words(s["rule"])
 
 
-def _sched_clock_time(hm, on, low: float, strict: bool) -> float:
+def _sched_and(items: list) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _sched_nth(n: int) -> str:
+    """1st, 2nd, 3rd, 11th, 22nd."""
+    tail = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{tail}"
+
+
+def _rrule_ordinal(n: int) -> str:
+    """first, second, last, second to last: a BYDAY number in words."""
+    if n > 0:
+        return RRULE_ORDINALS.get(n, _sched_nth(n))
+    return "last" if n == -1 else f"{_rrule_ordinal(-n)} to last"
+
+
+def _sched_rule_words(rule: dict) -> str:
+    """A repeat in plain words, for the agent and the person reading the card:
+    every 15 minutes, on weekdays at 9:00 AM, every month on the last Friday at
+    9:00 AM."""
+    unit = rule["unit"]
+    if unit == "rrule":
+        return _rrule_words(rule["rrule"], datetime.datetime.fromisoformat(rule["from"]))
+    if unit in SCHEDULE_UNIT_SECONDS:
+        return f"every {unit[:-1]}" if rule["n"] == 1 else f"every {rule['n']} {unit}"
+    clock = f" at {_sched_show(rule['time'])}" if rule.get("time") else ""
+    if unit == "days":
+        return ("every day" if rule["n"] == 1 else f"every {rule['n']} days") + clock
+    on = rule["on"]
+    days = ("on weekdays" if on == [0, 1, 2, 3, 4] else "on weekends" if on == [5, 6]
+            else "every " + _sched_and([SCHEDULE_DAYS[d].capitalize() for d in on]))
+    return days + clock
+
+
+def _rrule_words(text: str, first: datetime.datetime) -> str:
+    """A calendar rule in plain words, with what it takes from its first time
+    (the day, the time of day) said too. A rule past what these words cover
+    is named as the rule itself."""
+    parts = dict(p.split("=", 1) for p in text.split(";"))
+    plain = f"by the calendar rule {text}"
+    if set(parts) - {"FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY", "BYMONTH", "BYHOUR", "BYMINUTE", "BYSECOND", "WKST"} \
+            or parts.get("BYSECOND", "0") != "0":
+        return plain
+    freq, n = parts["FREQ"], int(parts.get("INTERVAL", "1"))
+    out = f"every {RRULE_FREQS[freq]}" if n == 1 else f"every {n} {RRULE_FREQS[freq]}s"
+    if "BYMONTH" in parts:
+        out += " in " + _sched_and([MONTH_NAMES[int(m) - 1] for m in parts["BYMONTH"].split(",")])
+    if "BYMONTHDAY" in parts:
+        days = [int(d) for d in parts["BYMONTHDAY"].split(",")]
+        out += " on the " + _sched_and([_sched_nth(d) if d > 0 else f"{_rrule_ordinal(d)} day" for d in days])
+    if "BYDAY" in parts:
+        found = [RRULE_DAY.fullmatch(d) for d in parts["BYDAY"].split(",")]
+        if all(not f[2] for f in found):
+            names = sorted({f[3] for f in found}, key=list(RRULE_DAYS).index)
+            out += (" on weekdays" if names == ["MO", "TU", "WE", "TH", "FR"]
+                    else " on weekends" if names == ["SA", "SU"]
+                    else " on " + _sched_and([RRULE_DAYS[d] for d in names]))
+        else:
+            out += " on " + _sched_and([(f"the {_rrule_ordinal(int(f[1] + f[2]))} " if f[2] else "every ")
+                                        + RRULE_DAYS[f[3]] for f in found])
+    taken = set(parts)
+    if freq == "WEEKLY" and "BYDAY" not in taken:
+        out += f" on {RRULE_DAYS[list(RRULE_DAYS)[first.weekday()]]}"
+    elif freq == "MONTHLY" and not taken & {"BYDAY", "BYMONTHDAY"}:
+        out += f" on the {_sched_nth(first.day)}"
+    elif freq == "YEARLY" and not taken & {"BYDAY", "BYMONTHDAY"}:
+        out += (f" on the {_sched_nth(first.day)}" if "BYMONTH" in taken
+                else f" on {MONTH_NAMES[first.month - 1]} {first.day}")
+    hours = [int(h) for h in parts["BYHOUR"].split(",")] if "BYHOUR" in parts else None
+    minutes = [int(m) for m in parts["BYMINUTE"].split(",")] if "BYMINUTE" in parts else None
+    if freq in ("MINUTELY", "HOURLY"):
+        if hours is None and minutes is None:
+            return out
+        if freq == "HOURLY" and hours is None and len(minutes) == 1:
+            return out + (" on the hour" if minutes[0] == 0 else f" at {minutes[0]} minutes past the hour")
+        return plain
+    times = sorted({(h, m) for h in hours or [first.hour] for m in minutes or [first.minute]})
+    if len(times) > 6:
+        return plain
+    return out + " at " + _sched_and([_sched_show(t) for t in times])
+
+
+# -- calendar rules: read, checked, and walked
+
+def _sched_is_rule(said) -> bool:
+    """Whether an "every" is a calendar rule rather than the board's words,
+    which never hold an equals sign."""
+    return isinstance(said, str) and ("=" in said or said.strip().upper().startswith("RRULE:"))
+
+
+def _rrule_part_check(name: str, value: str) -> None:
+    """One part of a calendar rule against RFC 5545's grammar, so dateutil is
+    only ever handed a rule it reads as written."""
+    given = f"{name}={value}"
+    if name == "FREQ":
+        if value not in RRULE_FREQS:
+            raise ValueError(f"{given}: FREQ is one of " + ", ".join(RRULE_FREQS))
+    elif name in ("INTERVAL", "COUNT"):
+        if not RRULE_WHOLE.fullmatch(value) or not 1 <= int(value) <= SCHEDULE_COUNT_MAX:
+            raise ValueError(f"{given}: {name} is a whole number from 1 to {SCHEDULE_COUNT_MAX}")
+    elif name == "UNTIL":
+        if not RRULE_UNTIL.fullmatch(value):
+            raise ValueError(f"{given}: UNTIL is a date like 20261201 or a time like 20261201T170000, "
+                             "with Z after it for UTC")
+    elif name in ("BYDAY", "WKST"):
+        items = value.split(",")
+        for item in items:
+            found = RRULE_DAY.fullmatch(item)
+            ordinal = found and found[2]
+            if not found or (found[1] and not ordinal) or (ordinal and not 1 <= int(ordinal) <= 53) \
+                    or (name == "WKST" and (ordinal or len(items) > 1)):
+                raise ValueError(f"{given}: " + ("WKST is one day, like MO" if name == "WKST" else
+                                 "BYDAY takes days, MO TU WE TH FR SA SU, separated by commas, each with a "
+                                 "number before it if it picks one in the month or year: -1FR is the last Friday"))
+    else:
+        low, high, ends = RRULE_NUMBERS[name]
+        for item in value.split(","):
+            found = RRULE_NUMBER.fullmatch(item)
+            if not found or (found[1] and not ends) or not low <= int(found[2]) <= high:
+                raise ValueError(f"{given}: {name} takes whole numbers from {low} to {high}"
+                                 + (", or the same with a minus to count from the end" if ends else "")
+                                 + ", separated by commas")
+
+
+def _rrule_parts(said: str) -> dict:
+    """A calendar rule's parts, {NAME: VALUE} in capitals, each checked. An
+    RRULE: before it is taken off. A ValueError says what to fix."""
+    text = said.strip()
+    if text.upper().startswith("RRULE:"):
+        text = text[6:]
+    parts: dict = {}
+    for piece in (p.strip() for p in text.split(";")):
+        if not piece:
+            continue
+        name, eq, value = piece.partition("=")
+        name, value = name.strip().upper(), value.strip().upper()
+        if not eq or not name or not value:
+            raise ValueError(f'"{piece}" is not NAME=VALUE: write a calendar rule like {RRULE_EXAMPLE}')
+        if name not in RRULE_PARTS:
+            raise ValueError(f"{name} is not a part of a calendar rule this board takes: it takes "
+                             + ", ".join(RRULE_PARTS))
+        if name in parts:
+            raise ValueError(f"{name} is given twice")
+        _rrule_part_check(name, value)
+        parts[name] = value
+    if "FREQ" not in parts:
+        raise ValueError(f"a calendar rule needs FREQ, like {RRULE_EXAMPLE}")
+    if parts["FREQ"] == "SECONDLY":
+        raise ValueError(f"a repeat is at least {SCHEDULE_SHORTEST // 60} minutes apart, so FREQ=SECONDLY is refused")
+    if "COUNT" in parts and "UNTIL" in parts:
+        raise ValueError("give COUNT or UNTIL, not both")
+    return parts
+
+
+def _rrule_text(parts: dict) -> str:
+    """The rule as the board keeps it: FREQ first, the rest as given, and its
+    end (COUNT, UNTIL) kept apart, as the schedule's count and until."""
+    names = ["FREQ"] + [n for n in parts if n not in ("FREQ", "COUNT", "UNTIL")]
+    return ";".join(f"{n}={parts[n]}" for n in names)
+
+
+def _rrule_until(value: str, tz) -> float:
+    """An UNTIL as seconds since 1970: a date is the end of that day, a time is
+    on the reminder's wall clock, and one with Z is UTC."""
+    y, mo, d, h, mi, sec, utc = RRULE_UNTIL.fullmatch(value).groups()
+    try:
+        wall = (datetime.datetime(int(y), int(mo), int(d), 23, 59, 59) if h is None
+                else datetime.datetime(int(y), int(mo), int(d), int(h), int(mi), int(sec)))
+    except ValueError:
+        raise ValueError(f"UNTIL={value} is not a real date and time") from None
+    return wall.replace(tzinfo=datetime.timezone.utc).timestamp() if utc else _sched_from_wall(wall, tz)
+
+
+_rrule_made: dict = {}
+
+
+def _rrule_of(text: str, first: datetime.datetime):
+    """dateutil's rule for a kept rule and its first time, made once."""
+    key = (text, first)
+    made = _rrule_made.get(key)
+    if made is None:
+        if len(_rrule_made) >= 512:
+            _rrule_made.clear()
+        made = _rrule_made[key] = _rrule_lib.rrulestr("RRULE:" + text, dtstart=first, cache=False)
+    return made
+
+
+def _rrule_first(text: str, now: float, start, tz) -> tuple[dict, float]:
+    """A calendar rule worked out from its start (the "at" asked, else now):
+    the rule as kept, with from (the wall clock time of its first due time,
+    which the rule takes the parts it does not give from), and that first time.
+    Refused: a rule dateutil cannot read, one that does not come due within
+    SCHEDULE_RULE_YEARS, and one with two times closer than SCHEDULE_SHORTEST
+    among its first SCHEDULE_RULE_LOOK."""
+    if _rrule_lib is None:
+        raise ValueError(SCHEDULE_NO_RULES)
+    base = _sched_wall(start if start is not None else now, tz).replace(second=0, microsecond=0)
+    try:
+        made = _rrule_lib.rrulestr("RRULE:" + text, dtstart=base, cache=False)
+        seen = list(itertools.islice(made.replace(until=base + datetime.timedelta(days=366 * SCHEDULE_RULE_YEARS)),
+                                     SCHEDULE_RULE_LOOK))
+    except (ValueError, TypeError, OverflowError) as refused:
+        raise ValueError(f"every is not a calendar rule this board can read ({refused}): "
+                         f"write one like {RRULE_EXAMPLE}") from None
+    for a, b in zip(seen, seen[1:]):
+        if (b - a).total_seconds() < SCHEDULE_SHORTEST:
+            raise ValueError(f"a repeat is at least {SCHEDULE_SHORTEST // 60} minutes apart, and this rule comes "
+                             f"due at {a:%H:%M} and {b:%H:%M} on {a:%Y-%m-%d}")
+    first = next((w for w in seen if _sched_from_wall(w, tz) > now), None)
+    if first is None:
+        raise ValueError(f"this rule does not come due in the {SCHEDULE_RULE_YEARS} years from "
+                         f"{base:%Y-%m-%d %H:%M}")
+    return {"unit": "rrule", "rrule": text, "from": first.isoformat()}, _sched_from_wall(first, tz)
+
+
+def _rrule_times(rule: dict, t: float, tz):
+    """A calendar rule's due times after t, in order, each with its wall clock
+    time: the rule walked from its from on the zone's wall clock. A time a
+    clock change skipped lands where the clock put it, and a time that would
+    fall at or before the one before it (an hour the change repeats) is
+    passed over, so the times only ever go forward."""
+    first = datetime.datetime.fromisoformat(rule["from"])
+    low = max(first, _sched_wall(t, tz) - datetime.timedelta(hours=3))
+    made = _rrule_of(rule["rrule"], first).replace(
+        until=low + datetime.timedelta(days=366 * SCHEDULE_RULE_REACH))
+    last = t
+    for wall in made.xafter(low, inc=True):
+        ts = _sched_from_wall(wall, tz)
+        if ts > last:
+            last = ts
+            yield ts, wall
+
+
+# -- due times
+
+def _sched_day(ts: float, tz) -> datetime.date:
+    return datetime.datetime.fromtimestamp(ts, tz).date()
+
+
+def _sched_stamp(day: datetime.date, hm, tz=None) -> float:
+    """A day and a time of day on the wall clock of tz (this machine's for
+    None), as seconds since 1970. A time a clock change skipped lands where the
+    clock put it."""
+    return _sched_from_wall(datetime.datetime(day.year, day.month, day.day, hm[0], hm[1]), tz)
+
+
+def _sched_clock_time(hm, on, low: float, strict: bool, tz=None) -> float:
     """The first time at hm, on one of the weekdays on (any day when None), that
     is after low (strict) or at it."""
-    day = datetime.date.fromtimestamp(low)
+    day = _sched_day(low, tz)
     for _ in range(9):
         if on is None or day.weekday() in on:
-            at = _sched_stamp(day, hm)
+            at = _sched_stamp(day, hm, tz)
             if at > low or (not strict and at >= low):
                 return at
         day += datetime.timedelta(days=1)
     raise ValueError("no such day comes")
 
 
-def _sched_first(rule: dict, now: float, start) -> tuple[float, dict]:
-    """The first time a repeat is due, and the rule with its time of day filled
-    in. start is the first time the agent named, or None."""
+def _sched_first(rule: dict, now: float, start, tz=None) -> tuple[float, dict]:
+    """The first time a repeat in words is due, and the rule with its time of
+    day filled in. start is the first time the agent named, or None."""
     unit = rule["unit"]
     if unit in SCHEDULE_UNIT_SECONDS:
         return (start if start is not None else now + rule["n"] * SCHEDULE_UNIT_SECONDS[unit]), rule
     low, strict = (start, False) if start is not None else (now, True)
     if unit == "days" and rule["time"] is None:
         # no time of day asked: the clock of the first time named, or of now
-        ref = datetime.datetime.fromtimestamp(start if start is not None else now)
+        ref = datetime.datetime.fromtimestamp(start if start is not None else now, tz)
         rule = {**rule, "time": [ref.hour, ref.minute]}
         if start is not None:
             return start, rule
-        day = datetime.date.fromtimestamp(now) + datetime.timedelta(days=rule["n"])
-        return _sched_stamp(day, rule["time"]), rule
-    return _sched_clock_time(rule["time"], rule.get("on"), low, strict), rule
+        day = _sched_day(now, tz) + datetime.timedelta(days=rule["n"])
+        return _sched_stamp(day, rule["time"], tz), rule
+    return _sched_clock_time(rule["time"], rule.get("on"), low, strict, tz), rule
 
 
-def _sched_after(rule: dict, anchor: float, t: float) -> float:
+def _sched_after(rule: dict, anchor: float, t: float, tz=None) -> float | None:
     """The first time of a repeat strictly after t, keeping step with anchor,
-    its first."""
+    its first; None when a calendar rule comes due no more."""
     unit = rule["unit"]
+    if unit == "rrule":
+        return next(_rrule_times(rule, t, tz), (None,))[0]
     if unit in SCHEDULE_UNIT_SECONDS:
         step = rule["n"] * SCHEDULE_UNIT_SECONDS[unit]
         return anchor if t < anchor else anchor + (int((t - anchor) // step) + 1) * step
     if unit == "days":
-        n, base = rule["n"], datetime.date.fromtimestamp(anchor).toordinal()
-        k = max(0, (datetime.date.fromtimestamp(t).toordinal() - base) // n)
+        n, base = rule["n"], _sched_day(anchor, tz).toordinal()
+        k = max(0, (_sched_day(t, tz).toordinal() - base) // n)
         while True:
-            at = _sched_stamp(datetime.date.fromordinal(base + k * n), rule["time"])
+            at = _sched_stamp(datetime.date.fromordinal(base + k * n), rule["time"], tz)
             if at > t:
                 return at
             k += 1
-    return _sched_clock_time(rule["time"], rule["on"], t, True)
+    return _sched_clock_time(rule["time"], rule["on"], t, True, tz)
 
 
-def _sched_advance(s: dict, due: float, now: float) -> tuple[float, int]:
-    """Where a repeat goes after it posts for the time due, at now: its next
-    time after now, and how many of its times between due and now went by
-    unposted. Bounded, so a board asleep for a year of five minute steps does
-    not spin."""
-    t, skipped = due, 0
+def _word_times(rule: dict, anchor: float, t: float, tz):
+    """A repeat in words: its due times after t, in order, with no wall clock
+    time beside them."""
     while True:
-        nxt = _sched_after(s["rule"], s["anchor"], t)
-        if nxt > now:
-            return nxt, skipped
-        skipped += 1
-        t = nxt
-        if skipped >= 10000:
-            return _sched_after(s["rule"], s["anchor"], now), skipped
+        t = _sched_after(rule, anchor, t, tz)
+        yield t, None
 
 
-def _sched_at(value) -> float:
-    """The time an agent named, as seconds since 1970: a date and a time, in
-    this Mac's time unless it carries its own offset."""
-    wrong = ValueError('at is a date and time like 2026-11-05T09:00 (this Mac\'s time) '
-                       'or 2026-11-05T09:00:00-07:00')
+def _sched_series(s: dict, t: float):
+    """A repeat's due times after t, in order, each with its wall clock time
+    (for a calendar rule; None for words), up to its until."""
+    tz, rule = _sched_tz(s), s["rule"]
+    until = s.get("until") if _a_time(s.get("until")) else None
+    times = _rrule_times(rule, t, tz) if rule["unit"] == "rrule" else _word_times(rule, s["anchor"], t, tz)
+    for at, wall in times:
+        if until is not None and at > until:
+            return
+        yield at, wall
+
+
+def _sched_left(s: dict) -> int | None:
+    """How many due times a repeat with a count has left, its next among them;
+    None for one with no count."""
+    count = s.get("count")
+    return count - _sched_int(s, "runs") if type(count) is int else None
+
+
+def _sched_int(s: dict, name: str) -> int:
+    value = s.get(name)
+    return value if type(value) is int else 0
+
+
+def _sched_add(s: dict, name: str, n: int) -> None:
+    s[name] = _sched_int(s, name) + n
+
+
+def _sched_advance(s: dict, due: float, now: float) -> tuple[float | None, datetime.datetime | None, int]:
+    """Where a repeat goes after its time due, at now: its next time after now
+    (None once it has ended, by its until, its count or its rule), that time's
+    wall clock time for a calendar rule, and how many of its times between due
+    and now went by. Bounded, so a board asleep for a year of five minute steps
+    does not spin."""
+    left = _sched_left(s)
+    over = 0
+    for at, wall in _sched_series(s, due):
+        if left is not None and 1 + over >= left:
+            return None, None, over
+        if at > now:
+            return at, wall, over
+        over += 1
+        if over >= 10000:
+            return next(_sched_series(s, now), (None, None)) + (over,)
+    return None, None, over
+
+
+def _sched_move(s: dict, at: float, wall) -> None:
+    """A repeat's next time set to at. A calendar rule is walked from there on
+    (its from moves with it, an occurrence of the rule itself, so the times
+    after it are the ones they were), which keeps each walk short."""
+    s["next"] = at
+    if s["rule"]["unit"] == "rrule" and wall is not None:
+        s["rule"] = {**s["rule"], "from": wall.isoformat()}
+
+
+def _sched_upcoming(s: dict, low: float, high, n: int) -> tuple[list, bool]:
+    """Up to n of a schedule's due times at or after low (and not past high,
+    when given), and whether more follow. Nothing is stored ahead: they are
+    worked out from the rule each time, as far ahead as asked."""
+    nxt = s["next"]
+    if s["kind"] == "once":
+        hit = low <= nxt and (high is None or nxt <= high)
+        return ([nxt] if hit and n else []), bool(hit and not n)
+    left = _sched_left(s)
+    if left is not None and left <= 0:
+        return [], False
+    if low > nxt and left is None:
+        # no count to keep: straight to the window
+        times = (at for at, _ in _sched_series(s, low - 1))
+    else:
+        times = itertools.chain([nxt], (at for at, _ in _sched_series(s, nxt)))
+    out, more = [], False
+    for i, at in enumerate(times):
+        if (left is not None and i >= left) or (high is not None and at > high):
+            break
+        if at < low:
+            continue
+        if len(out) >= n:
+            more = True
+            break
+        out.append(at)
+    return out, more
+
+
+def _sched_at(value, tz=None, what: str = "at") -> float:
+    """The time an agent named, as seconds since 1970: a date and a time, on
+    the wall clock of tz unless it carries its own offset."""
+    wrong = ValueError(f"{what} is a date and time like 2026-11-05T09:00 (in the person's time zone) "
+                       "or 2026-11-05T09:00:00-07:00")
     if not isinstance(value, str) or not SCHEDULE_AT.match(value.strip()):
         raise wrong
     try:
-        return datetime.datetime.fromisoformat(value.strip()).timestamp()
+        given = datetime.datetime.fromisoformat(value.strip())
+        return given.timestamp() if given.tzinfo is not None else _sched_from_wall(given, tz)
     except (ValueError, OverflowError, OSError):
         raise wrong from None
 
 
-def _sched_iso(ts: float) -> str:
-    """A time as an agent reads it back: this Mac's clock with its offset."""
-    return datetime.datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
+def _sched_read_at(value, now: float, tz) -> float:
+    start = _sched_at(value, tz)
+    if start <= now:
+        raise ValueError(f"at is already past: it is {_sched_iso(now, tz)} and at says {_sched_iso(start, tz)}")
+    if start > now + SCHEDULE_LONGEST:
+        raise ValueError("at is more than a year away")
+    return start
 
+
+def _sched_read_until(value, tz) -> float:
+    """until: a date, to the end of that day, or a date and time."""
+    if isinstance(value, str) and SCHEDULE_DATE.fullmatch(value.strip()):
+        try:
+            day = datetime.date.fromisoformat(value.strip())
+        except ValueError:
+            day = None
+        if day is not None:
+            return _sched_from_wall(datetime.datetime(day.year, day.month, day.day, 23, 59, 59), tz)
+    try:
+        return _sched_at(value, tz, "until")
+    except ValueError:
+        raise ValueError("until is a date like 2026-12-01 (to the end of that day) or a date and time like "
+                         "2026-12-01T17:00, in the person's time zone unless it carries its own offset") from None
+
+
+def _sched_read_count(value) -> int:
+    if type(value) is not int or not 1 <= value <= SCHEDULE_COUNT_MAX:
+        raise ValueError(f"count is how many times in all, a whole number from 1 to {SCHEDULE_COUNT_MAX}")
+    return value
+
+
+def _sched_plan(start, every, until, count, now: float, tz) -> dict:
+    """What an agent asked for, worked out: kind, said, start, rule, first,
+    until and count. start, until and count come read; every is the words or
+    the calendar rule, or None for a once schedule. A ValueError says why not."""
+    if every is None:
+        if start is None:
+            raise ValueError('say when: "at" for one time, or "every" to repeat')
+        if until is not None or count is not None:
+            raise ValueError('until and count end a repeat, so they go with "every"')
+        return {"kind": "once", "said": "", "start": start, "rule": None, "first": start, "until": None, "count": None}
+    if until is not None and count is not None:
+        raise ValueError("give until or count, not both")
+    if _sched_is_rule(every):
+        parts = _rrule_parts(every)
+        if parts.keys() & {"COUNT", "UNTIL"} and (until is not None or count is not None):
+            raise ValueError("give the end once: in the rule (COUNT or UNTIL) or as until or count, not both")
+        if "COUNT" in parts:
+            count = int(parts["COUNT"])
+        if "UNTIL" in parts:
+            until = _rrule_until(parts["UNTIL"], tz)
+        said = _rrule_text(parts)
+        rule, first = _rrule_first(said, now, start, tz)
+    else:
+        rule = _sched_rule(every)
+        said = _sched_words(rule)
+        first, rule = _sched_first(rule, now, start, tz)
+    if until is not None and until < first:
+        raise ValueError(f"until is before the first time, {_sched_iso(first, tz)}")
+    return {"kind": "every", "said": said, "start": start, "rule": rule, "first": first,
+            "until": until, "count": count}
+
+
+# -- how a time is written
+
+def _sched_shown(ts: float, tz) -> datetime.datetime:
+    """A moment on the zone's wall clock with its offset (this machine's for None)."""
+    return datetime.datetime.fromtimestamp(ts, tz) if tz is not None else datetime.datetime.fromtimestamp(ts).astimezone()
+
+
+def _sched_iso(ts: float, tz=None) -> str:
+    """A time as an agent reads it back: the zone's wall clock with its offset
+    (this machine's for None)."""
+    return _sched_shown(ts, tz).isoformat(timespec="seconds")
+
+
+def _sched_when(ts: float, tz, now: float, clock: bool = True) -> str:
+    """A time as a person reads it on the card: Tue Nov 3, 9:00 AM MST, with
+    the year only when it is not this one."""
+    shown = _sched_shown(ts, tz)
+    year = "" if shown.year == datetime.datetime.fromtimestamp(now, tz).year else f", {shown.year}"
+    day = f"{shown:%a %b} {shown.day}{year}"
+    return f"{day}, {_sched_show((shown.hour, shown.minute))} {shown.tzname()}" if clock else day
+
+
+def _sched_span(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    if minutes < 120:
+        return f"{minutes} minutes"
+    hours = int(seconds // 3600)
+    return f"{hours} hours" if hours < 48 else f"{int(seconds // 86400)} days"
+
+
+def _sched_times_word(n: int) -> str:
+    return "once" if n == 1 else "twice" if n == 2 else f"{n} times"
+
+
+def _sched_end_words(s: dict, tz, now: float) -> str:
+    """How a repeat ends, in words for its post: until a day or a time, or how
+    many times are left after this one."""
+    until = s.get("until")
+    if _a_time(until):
+        whole_day = datetime.datetime.fromtimestamp(until, tz).time() == datetime.time(23, 59, 59)
+        return f" until {_sched_when(until, tz, now, clock=not whole_day)}"
+    left = _sched_left(s)
+    return f", {left} more {'time' if left == 1 else 'times'}" if left else ""
+
+
+# -- the board's own records
 
 def _card_schedules(card: dict) -> list:
     """One card's schedules, the well-formed ones; a missing or malformed list
@@ -9447,21 +10070,78 @@ def _set_schedules(card: dict, held: list) -> None:
         card.pop("schedules", None)
 
 
-def _schedule_out(s: dict) -> dict:
-    """One schedule as the agent that set it reads it back."""
+def _drop_schedule(card: dict, s: dict) -> None:
+    _set_schedules(card, [x for x in card.get("schedules") or [] if x is not s])
+
+
+def _sched_unanswered(card: dict, s: dict) -> bool:
+    """Whether the message a schedule last posted still waits on its card: it
+    stays in the card's pending list until the reply that answers it."""
+    mid = s.get("lastMid")
+    return type(mid) is int and any(m.get("mid") == mid for m in card.get("pending") or [])
+
+
+def _schedule_out(s: dict, card: dict | None = None) -> dict:
+    """One schedule as an agent reads it back."""
+    tz = _sched_tz(s)
     out = {"id": s["id"], "text": s["text"], "by": s.get("by") if isinstance(s.get("by"), str) else "",
-           "made": _sched_iso(s["made"]) if _a_time(s.get("made")) else None, "next": _sched_iso(s["next"])}
+           "made": _sched_iso(s["made"], tz) if _a_time(s.get("made")) else None, "next": _sched_iso(s["next"], tz),
+           "zone": s.get("zone") or _machine_zone()}
     if s["kind"] == "every":
-        out["every"] = _sched_words(s["rule"])
+        out["every"] = _sched_said_back(s)
+        out["words"] = _sched_rule_words(s["rule"])
+        if _a_time(s.get("until")):
+            out["until"] = _sched_iso(s["until"], tz)
+        if type(s.get("count")) is int:
+            out["count"], out["left"] = s["count"], _sched_left(s)
     else:
         out["once"] = True
+    if s.get("paused"):
+        out["paused"] = True
     if _a_time(s.get("last")):
-        out["last"] = _sched_iso(s["last"])
+        out["last"] = _sched_iso(s["last"], tz)
     if _a_time(s.get("lastDue")):
-        out["lastDue"] = _sched_iso(s["lastDue"])
-    if isinstance(s.get("missed"), int) and s["missed"]:
-        out["missed"] = s["missed"]
+        out["lastDue"] = _sched_iso(s["lastDue"], tz)
+    for name in ("missed", "skipped"):
+        if _sched_int(s, name):
+            out[name] = _sched_int(s, name)
+    if card is not None and _sched_unanswered(card, s):
+        out["waiting"] = True
     return out
+
+
+def _schedule_ahead(s: dict, low: float, high, n: int) -> dict:
+    """The upcoming part of an answer: the times, in the schedule's zone, and
+    whether more follow them."""
+    tz = _sched_tz(s)
+    times, more = _sched_upcoming(s, low, high, n)
+    return {"upcoming": [_sched_iso(t, tz) for t in times], "more": more}
+
+
+def _schedule_body(text: str):
+    """The JSON body of a set or an edit: a dict of known fields, or the
+    (status, answer) that refuses it."""
+    try:
+        asked = json.loads(text)
+    except ValueError:
+        asked = None
+    if not isinstance(asked, dict):
+        return None, (400, {"error": SCHEDULE_BODY})
+    for name in asked:
+        if name not in SCHEDULE_FIELDS:
+            return None, (400, {"error": f"unknown field {name}: {SCHEDULE_BODY}"})
+    return asked, None
+
+
+def _schedule_words(asked: dict):
+    """The text of a set or an edit, cleaned, or the refusal."""
+    words = asked.get("text")
+    words = _message_words(words) if isinstance(words, str) else ""
+    if not words:
+        return None, (400, {"error": "text is the message to post on the card, and cannot be empty"})
+    if len(words) > SCHEDULE_TEXT_MAX:
+        return None, (400, {"error": f"text is at most {SCHEDULE_TEXT_MAX} characters"})
+    return words, None
 
 
 def _post_schedule(q: Query, text: str):
@@ -9471,33 +10151,24 @@ def _post_schedule(q: Query, text: str):
     bid = q.one("box")
     if not bid:
         return 400, {"error": "name the card: box=ID"}
-    try:
-        asked = json.loads(text)
-    except ValueError:
-        asked = None
-    if not isinstance(asked, dict):
-        return 400, {"error": SCHEDULE_BODY}
-    for name in asked:
-        if name not in SCHEDULE_FIELDS:
-            return 400, {"error": f"unknown field {name}: {SCHEDULE_BODY}"}
-    words = asked.get("text")
-    words = _message_words(words) if isinstance(words, str) else ""
-    if not words:
-        return 400, {"error": "text is the message to post on the card, and cannot be empty"}
-    if len(words) > SCHEDULE_TEXT_MAX:
-        return 400, {"error": f"text is at most {SCHEDULE_TEXT_MAX} characters"}
+    asked, refused = _schedule_body(text)
+    if refused:
+        return refused
+    words, refused = _schedule_words(asked)
+    if refused:
+        return refused
     if "at" not in asked and "every" not in asked:
         return 400, {"error": 'say when: "at" for one time, or "every" to repeat'}
     now = _sched_now()
+    zone = _person_zone()
+    tz = _sched_zone(zone)
     try:
-        start = _sched_at(asked["at"]) if "at" in asked else None
-        if start is not None and start <= now:
-            raise ValueError(f"at is already past: it is {_sched_iso(now)} on this Mac and at says {_sched_iso(start)}")
-        if start is not None and start > now + SCHEDULE_LONGEST:
-            raise ValueError("at is more than a year away")
-        rule = _sched_rule(asked["every"]) if "every" in asked else None
-        said = _sched_words(rule) if rule else ""
-        first, rule = (start, None) if rule is None else _sched_first(rule, now, start)
+        start = _sched_read_at(asked["at"], now, tz) if "at" in asked else None
+        if "every" in asked and not isinstance(asked["every"], str):
+            raise ValueError(SCHEDULE_EVERY_WORDS)
+        until = _sched_read_until(asked["until"], tz) if asked.get("until") is not None else None
+        count = _sched_read_count(asked["count"]) if asked.get("count") is not None else None
+        plan = _sched_plan(start, asked.get("every"), until, count, now, tz)
     except ValueError as refused:
         return 400, {"error": str(refused)}
     with _lock:
@@ -9505,11 +10176,13 @@ def _post_schedule(q: Query, text: str):
         if box is None:
             return 400, {"error": f"no card {bid} on the board"}
         held = _card_schedules(box)
-        kind = "every" if rule else "once"
-        same = next((s for s in held if s["text"] == words and s["kind"] == kind
-                     and s.get("said", "") == said and s.get("start") == start), None)
+        same = next((s for s in held if s["text"] == words and s["kind"] == plan["kind"]
+                     and s.get("said", "") == plan["said"] and s.get("start") == plan["start"]
+                     and s.get("until") == plan["until"] and s.get("count") == plan["count"]
+                     and (s.get("zone") or _machine_zone()) == zone), None)
         if same is not None:
-            return 200, {"ok": True, "id": same["id"], "next": _sched_iso(same["next"]), "added": False}
+            return 200, {"ok": True, "id": same["id"], "next": _sched_iso(same["next"], _sched_tz(same)),
+                         "added": False, **_schedule_answer(same, now)}
         if len(held) >= SCHEDULE_PER_CARD:
             return 400, {"error": f"a card holds at most {SCHEDULE_PER_CARD} schedules: cancel one first"}
         if sum(len(_card_schedules(b)) for b in _state["boxes"]) >= SCHEDULE_PER_BOARD:
@@ -9518,15 +10191,45 @@ def _post_schedule(q: Query, text: str):
         _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
         agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
             or _agent_class(box.get("owner", "facilitator"))
-        rec = {"id": sid, "kind": kind, "text": words, "by": agent, "made": now, "next": first,
-               "said": said, "start": start}
-        if rule:
-            rec["rule"], rec["anchor"] = rule, first
+        rec = {"id": sid, "kind": plan["kind"], "text": words, "by": agent, "made": now, "next": plan["first"],
+               "said": plan["said"], "start": plan["start"], "zone": zone}
+        if plan["rule"]:
+            rec["rule"], rec["anchor"] = plan["rule"], plan["first"]
+        for name in ("until", "count"):
+            if plan[name] is not None:
+                rec[name] = plan[name]
         # the whole list is written back, so a damaged record already there is kept as it is
         _set_schedules(box, [*(box.get("schedules") or []), rec])
         _save()
-        _info("schedule", bid, outcome="set", id=sid, repeat=kind == "every")
-        return 200, {"ok": True, "id": sid, "next": _sched_iso(first), "added": True}
+        _info("schedule", bid, outcome="set", id=sid, repeat=rec["kind"] == "every",
+              rule=bool(plan["rule"]) and plan["rule"]["unit"] == "rrule" or None)
+        return 200, {"ok": True, "id": sid, "next": _sched_iso(plan["first"], tz), "added": True,
+                     **_schedule_answer(rec, now)}
+
+
+def _schedule_answer(s: dict, now: float) -> dict:
+    """What a set or an edit answers beside its id: the schedule as kept, in
+    words, and its next few times, to check against what the person asked."""
+    out = _schedule_out(s)
+    for name in ("id", "text", "by", "made", "next"):
+        out.pop(name, None)
+    return {**out, **_schedule_ahead(s, now, None, SCHEDULE_SHOWN)}
+
+
+def _schedule_window(q: Query, now: float, tz) -> tuple[float, float | None, int]:
+    """A listing's window: upcoming=N times each (SCHEDULE_SHOWN when not
+    asked), from= and to= (a date, or a date and time). A ValueError says why
+    not."""
+    shown = q.one("upcoming", str(SCHEDULE_SHOWN))
+    if not RRULE_WHOLE.fullmatch(shown) or int(shown) > SCHEDULE_SHOWN_MAX:
+        raise ValueError(f"upcoming is how many times to list for each, from 0 to {SCHEDULE_SHOWN_MAX}")
+    low, high = now, None
+    if q.one("from"):
+        low = (_sched_at(q.one("from") + "T00:00", tz, "from") if SCHEDULE_DATE.fullmatch(q.one("from"))
+               else _sched_at(q.one("from"), tz, "from"))
+    if q.one("to"):
+        high = _sched_read_until(q.one("to"), tz)
+    return low, high, int(shown)
 
 
 def _get_schedules(q: Query, _):
@@ -9535,12 +10238,60 @@ def _get_schedules(q: Query, _):
     bid = q.one("box")
     if not bid:
         return 400, {"error": "name the card: box=ID"}
+    now = _sched_now()
+    try:
+        window = _schedule_window(q, now, _sched_zone(_person_zone()))
+    except ValueError as refused:
+        return 400, {"error": str(refused)}
     with _lock:
         box = _box(bid)
         if box is None:
             return 400, {"error": f"no card {bid} on the board"}
         held = sorted(_card_schedules(box), key=lambda s: s["next"])
-        return 200, {"ok": True, "box": bid, "schedules": [_schedule_out(s) for s in held]}
+        rows = [(json.loads(json.dumps(s)), _schedule_out(s, box)) for s in held]
+    # the times are worked out outside the lock: a far window on a short step
+    # is the one slow walk here, and nothing on the board waits for it
+    return 200, {"ok": True, "box": bid, "schedules": [{**out, **_schedule_ahead(s, *window)} for s, out in rows]}
+
+
+def _get_schedules_all(q: Query, _):
+    """Every schedule on a lane's cards, soonest first, each with its card."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    owner = q.one("owner", "facilitator")
+    if owner not in OWNERS:
+        return 400, {"error": "unknown owner"}
+    now = _sched_now()
+    try:
+        window = _schedule_window(q, now, _sched_zone(_person_zone()))
+    except ValueError as refused:
+        return 400, {"error": str(refused)}
+    with _lock:
+        rows = sorted(((s["next"], b["id"], b.get("title", ""), json.loads(json.dumps(s)), _schedule_out(s, b))
+                       for b in _state["boxes"] if b.get("owner", "facilitator") == owner
+                       for s in _card_schedules(b)), key=lambda row: row[0])
+    return 200, {"ok": True, "owner": owner,
+                 "schedules": [{"box": bid, "title": title, **out, **_schedule_ahead(s, *window)}
+                               for _, bid, title, s, out in rows]}
+
+
+def _schedule_named(q: Query):
+    """The card and the schedule id= and box= name, or (None, the refusal): the
+    schedule must be on the card named, as with cancel."""
+    sid, bid = q.one("id").strip(), q.one("box")
+    if not sid:
+        return None, (400, {"error": "name the schedule: id=ID"})
+    if not bid:
+        return None, (400, {"error": "name the card: box=ID"})
+    for box in _state["boxes"]:
+        s = next((x for x in _card_schedules(box) if x["id"] == sid), None)
+        if s is None:
+            continue
+        if box["id"] != bid:
+            return None, (400, {"error": f"schedule {sid} is not on card {bid}"})
+        return box, s
+    return None, (404, {"error": f"no schedule {sid} on the board: it may have run its last time already, "
+                                 "or been cancelled"})
 
 
 def _post_schedule_cancel(q: Query, text: str):
@@ -9562,36 +10313,235 @@ def _post_schedule_cancel(q: Query, text: str):
             _save()
             _info("schedule", box["id"], outcome="cancelled", id=sid)
             return 200, {"ok": True, "id": sid, "cancelled": True}
-        return 404, {"error": f"no schedule {sid} on the board: it may have run once already, or been cancelled"}
+        return 404, {"error": f"no schedule {sid} on the board: it may have run its last time already, "
+                              "or been cancelled"}
+
+
+def _post_schedule_pause(q: Query, text: str):
+    return _schedule_hold(q, True)
+
+
+def _post_schedule_resume(q: Query, text: str):
+    return _schedule_hold(q, False)
+
+
+def _schedule_hold(q: Query, pause: bool):
+    """Pause a schedule, or let it run again. Paused, it posts nothing and the
+    board's look passes it by. Resumed, a once schedule whose time went by
+    posts at the next look; a repeat goes on from its next time after now, the
+    times it was paused through not posted (an end by count counts them)."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    now = _sched_now()
+    with _lock:
+        box, s = _schedule_named(q)
+        if box is None:
+            return s
+        sid, tz = s["id"], _sched_tz(s)
+        if bool(s.get("paused")) != pause:
+            if pause:
+                s["paused"], s["pausedAt"] = True, now
+            else:
+                s.pop("paused", None)
+                s.pop("pausedAt", None)
+                if s["kind"] == "every" and s["next"] <= now:
+                    nxt, wall, over = _sched_advance(s, s["next"], now)
+                    _sched_add(s, "runs", 1 + over)
+                    if nxt is None:
+                        _drop_schedule(box, s)
+                        _save()
+                        _info("schedule", box["id"], outcome="ended", id=sid)
+                        return 200, {"ok": True, "id": sid, "paused": False, "ended": True}
+                    _sched_move(s, nxt, wall)
+            _save()
+            _info("schedule", box["id"], outcome="paused" if pause else "resumed", id=sid)
+        return 200, {"ok": True, "id": sid, "paused": pause, "next": _sched_iso(s["next"], tz)}
+
+
+def _post_schedule_edit(q: Query, text: str):
+    """Change a schedule's text, its time, its repeat or its end, keeping its
+    id. A new at or every works it out again in the person's zone now, as a
+    new schedule would be, and its count starts again; a new text, until or
+    count leaves its times as they are."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    asked, refused = _schedule_body(text)
+    if refused:
+        return refused
+    if not asked:
+        return 400, {"error": "say what to change: any of " + ", ".join(SCHEDULE_FIELDS)}
+    words = None
+    if "text" in asked:
+        words, refused = _schedule_words(asked)
+        if refused:
+            return refused
+    now = _sched_now()
+    zone = _person_zone()
+    moved = "at" in asked or "every" in asked
+    with _lock:
+        box, s = _schedule_named(q)
+        if box is None:
+            return s
+        tz = _sched_zone(zone) if moved else _sched_tz(s)
+        until = s.get("until") if _a_time(s.get("until")) else None
+        count = s.get("count") if type(s.get("count")) is int else None
+        try:
+            if "until" in asked:
+                until = None if asked["until"] is None else _sched_read_until(asked["until"], tz)
+            if "count" in asked:
+                count = None if asked["count"] is None else _sched_read_count(asked["count"])
+            if moved:
+                kept = s.get("start") if _a_time(s.get("start")) and s["start"] > now else None
+                start = kept
+                if "at" in asked:
+                    start = None if asked["at"] is None else _sched_read_at(asked["at"], now, tz)
+                every = asked["every"] if "every" in asked else None if s["kind"] == "once" else _sched_said_back(s)
+                if every is not None and not isinstance(every, str):
+                    raise ValueError(SCHEDULE_EVERY_WORDS)
+                plan = _sched_plan(start, every, until, count, now, tz)
+            elif until is not None or count is not None:
+                if s["kind"] == "once":
+                    raise ValueError('until and count end a repeat, so they go with "every"')
+                if until is not None and count is not None:
+                    raise ValueError("give until or count, not both: set the other to null")
+                if until is not None and until < s["next"]:
+                    raise ValueError(f"until is before its next time, {_sched_iso(s['next'], tz)}: "
+                                     "cancel it to end it now")
+                if count is not None and count <= _sched_int(s, "runs"):
+                    raise ValueError(f"count {count} is not more than the {_sched_int(s, 'runs')} times gone already: "
+                                     "cancel it to end it now")
+        except ValueError as refused:
+            return 400, {"error": str(refused)}
+        if words is not None:
+            s["text"] = words
+        if moved:
+            s.update(kind=plan["kind"], said=plan["said"], start=plan["start"], next=plan["first"], zone=zone, runs=0)
+            if plan["rule"]:
+                s["rule"], s["anchor"] = plan["rule"], plan["first"]
+            else:
+                s.pop("rule", None)
+                s.pop("anchor", None)
+            s.pop("skipping", None)
+            s.pop("missing", None)
+            until, count = plan["until"], plan["count"]
+        for name, value in (("until", until), ("count", count)):
+            if value is None:
+                s.pop(name, None)
+            else:
+                s[name] = value
+        _save()
+        _info("schedule", box["id"], outcome="edited", id=s["id"], fields=",".join(sorted(asked)))
+        return 200, {"ok": True, "id": s["id"], "next": _sched_iso(s["next"], _sched_tz(s)), "edited": True,
+                     **_schedule_answer(s, now)}
+
+
+def _reminder_meta(s: dict, due: float, now: float, skipped: int, missed: int, nxt) -> dict:
+    """What a reminder's post carries beside its words, for the agent that
+    reads it (message_reminder in /wait and /fresh): which reminder, when it
+    was due, how late it posted in seconds, how many of its times went
+    unposted since its last post (skipped while that post waited, missed while
+    the board was off), its repeat as given and in words, its end, its next
+    time or that this was its last, its zone, and who set it and when."""
+    tz = _sched_tz(s)
+    meta = {"id": s["id"], "due": _sched_iso(due, tz), "late": max(0, round(now - due)),
+            "skipped": skipped, "missed": missed}
+    if s["kind"] == "every":
+        meta["every"] = _sched_said_back(s)
+        meta["words"] = _sched_rule_words(s["rule"])
+        if _a_time(s.get("until")):
+            meta["until"] = _sched_iso(s["until"], tz)
+        if type(s.get("count")) is int:
+            meta["left"] = _sched_left(s) if nxt is not None else 0
+    else:
+        meta["once"] = True
+    meta["next"] = _sched_iso(nxt, tz) if nxt is not None else None
+    meta["last"] = nxt is None
+    meta["zone"] = s.get("zone") or _machine_zone()
+    meta["by"] = s.get("by") if isinstance(s.get("by"), str) else ""
+    meta["made"] = _sched_iso(s["made"], tz) if _a_time(s.get("made")) else None
+    return meta
+
+
+def _reminder_head(s: dict, due: float, now: float, skipped: int, missed: int, nxt) -> str:
+    """The line a reminder's post opens with, so a person reading the card sees
+    what the agent is told: which reminder, when it was due, how late, what
+    went unposted, and its repeat."""
+    tz = _sched_tz(s)
+    bits = [f"Reminder {s['id']}, due {_sched_when(due, tz, now)}"]
+    if now - due > SCHEDULE_LATE:
+        bits.append(f"posted {_sched_span(now - due)} late")
+    if skipped:
+        bits.append(f"skipped {_sched_times_word(skipped)} while its last message waited for an answer")
+    if missed:
+        bits.append(f"missed {_sched_times_word(missed)} while the board was off")
+    line = ", ".join(bits) + "."
+    if s["kind"] == "once":
+        return line + " It does not repeat."
+    if nxt is None:
+        return line + f" Repeats {_sched_rule_words(s['rule'])}; that was the last time."
+    return (line + f" Repeats {_sched_rule_words(s['rule'])}{_sched_end_words(s, tz, now)}, "
+            f"next {_sched_when(nxt, tz, now)}.")
 
 
 def _schedule_fire(bid: str, sid: str, now: float) -> bool:
     """Post one due schedule's message on its card and move the schedule on, in
-    one save. True when it posted. Callers hold _lock; a save that fails puts
-    the board back with the message unposted and the schedule still due, so the
-    next look tries again."""
+    one save. True when it posted. A repeat whose last message still waits
+    unanswered is moved on without a post, the time counted as skipped. Callers
+    hold _lock; a save that fails puts the board back with the message
+    unposted and the schedule still due, so the next look tries again."""
     box = _box(bid)
     s = next((x for x in _card_schedules(box) if x["id"] == sid), None) if box else None
-    if s is None or s["next"] > now:
+    if s is None or s.get("paused") or s["next"] > now:
         return False
     due = s["next"]
-    missed = 1 if now - due > SCHEDULE_LATE else 0
+    if s["kind"] == "every" and _sched_unanswered(box, s):
+        nxt, wall, over = _sched_advance(s, due, now)
+        _sched_add(s, "runs", 1 + over)
+        _sched_add(s, "skipped", 1)
+        _sched_add(s, "skipping", 1)
+        if over:
+            _sched_add(s, "missed", over)
+            _sched_add(s, "missing", over)
+        if nxt is None:
+            _drop_schedule(box, s)
+        else:
+            _sched_move(s, nxt, wall)
+        # the board's own clock with nobody there: not activity for the idle stop
+        _save(active=False)
+        _info("schedule", bid, outcome="skipped", id=sid, ended=nxt is None or None)
+        return False
+    skipped, missed, nxt = _sched_int(s, "skipping"), _sched_int(s, "missing"), None
     if s["kind"] == "once":
-        _set_schedules(box, [x for x in box["schedules"] if x is not s])
+        _drop_schedule(box, s)
     else:
-        s["next"], skipped = _sched_advance(s, due, now)
-        missed += skipped
+        nxt, wall, over = _sched_advance(s, due, now)
+        _sched_add(s, "runs", 1 + over)
+        missed += over
+        if over or now - due > SCHEDULE_LATE:
+            _sched_add(s, "missed", over + (1 if now - due > SCHEDULE_LATE else 0))
+        s.pop("skipping", None)
+        s.pop("missing", None)
         s["last"], s["lastDue"] = now, due
-        if missed:
-            s["missed"] = int(s.get("missed") or 0) + missed
-    text = s["text"]
+        if nxt is None:
+            _drop_schedule(box, s)
+        else:
+            _sched_move(s, nxt, wall)
+            # the message about to be posted, which the next time looks for
+            s["lastMid"] = _state["next_mid"]
+    meta = _reminder_meta(s, due, now, skipped, missed, nxt)
+    text = _reminder_head(s, due, now, skipped, missed, nxt) + "\n\n" + s["text"]
+    # a card in Done comes back out of it, as a person's message there takes
+    # it out (the pages send /done v=0 after their send)
+    if box.get("done"):
+        box["done"] = False
+        _log("undone", bid, "")
     # the same call POST /send?box=ID&by=agent&agent=reminder makes
     sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
     # the post is activity for the idle stop, like any send: the agent that
     # reads it finds the board up
-    _post_send(sent, text)
+    _post_send(sent, text, extra={"reminder": meta})
     _info("schedule", bid, outcome="posted", id=sid, repeat=s["kind"] == "every", late=round(now - due),
-          missed=missed or None)
+          missed=missed or None, skipped=skipped or None, last=s["kind"] == "every" and nxt is None or None)
     return True
 
 
@@ -9603,7 +10553,7 @@ def _schedule_tick(now: float | None = None) -> int:
     posted = 0
     with _lock:
         due = sorted((s["next"], b["id"], s["id"]) for b in _state["boxes"]
-                     for s in _card_schedules(b) if s["next"] <= now)
+                     for s in _card_schedules(b) if s["next"] <= now and not s.get("paused"))
         for _, bid, sid in due:
             try:
                 posted += _schedule_fire(bid, sid, now)
@@ -9628,6 +10578,34 @@ def _schedule_clock() -> None:
                 _error("schedule", outcome="failed", **_crash_fields(error))
         if _STOPPING.wait(SCHEDULE_CHECK_EVERY):
             return
+
+
+def _post_timezone(q: Query, text: str):
+    """{"timeZone": "<IANA name>"}: the zone the Mac's page or the phone's is
+    in, sent as each opens and comes back to the front, kept as the profile's
+    time_zone when it changed, so reminders set from then on are worked out in
+    it. The most recent report wins, from whichever page sent it. Answered to a
+    page on this Mac that names its own origin and to the signed-in phone, never
+    to an agent."""
+    if q.agent:
+        return 403, {"error": "the board's pages report the time zone, not an agent"}
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    try:
+        asked = json.loads(text) if text else None
+    except ValueError:
+        asked = None
+    name = asked.get("timeZone") if isinstance(asked, dict) and set(asked) == {"timeZone"} else None
+    if _clean_time_zone(name) is None or _sched_zone(name) is None:
+        return 400, {"error": "bad time zone"}
+    with _profile_lock:
+        rec = _profile_read()
+        if rec["time_zone"] == name:
+            return 200, {"ok": True, "timeZone": name, "changed": False}
+        rec["time_zone"] = name
+        _profile_write(rec)
+    _info("timezone", outcome="changed", by="phone" if q.gated else "mac")
+    return 200, {"ok": True, "timeZone": name, "changed": True}
 
 
 def _post_ack(q: Query, text: str):
@@ -13081,7 +14059,11 @@ ROUTES = [
     Route("/send", _state_endpoint(_post_send, "message"), methods=["POST"]),
     Route("/schedule", _state_endpoint(_post_schedule, "text"), methods=["POST"]),
     Route("/schedule/cancel", _state_endpoint(_post_schedule_cancel, "text"), methods=["POST"]),
+    Route("/schedule/pause", _state_endpoint(_post_schedule_pause, "text"), methods=["POST"]),
+    Route("/schedule/resume", _state_endpoint(_post_schedule_resume, "text"), methods=["POST"]),
+    Route("/schedule/edit", _state_endpoint(_post_schedule_edit, "text"), methods=["POST"]),
     Route("/schedules", _endpoint(_get_schedules), methods=["GET"]),
+    Route("/schedules/all", _endpoint(_get_schedules_all), methods=["GET"]),
     Route("/typing", _endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
@@ -13141,6 +14123,8 @@ ROUTES = [
     # the profile, in profile.json, and the onboarding that fills it
     Route("/profile", _endpoint(_get_profile), methods=["GET"]),
     Route("/profile", _endpoint(_post_profile, "text", PROFILE_BODY_MAX), methods=["POST"]),
+    # the zone the Mac's page or the phone's is in, as each opens or comes back
+    Route("/timezone", _endpoint(_post_timezone, "text", PROFILE_BODY_MAX), methods=["POST"]),
     Route("/onboarding", _endpoint(_get_onboarding), methods=["GET"]),
     Route("/onboarding/sample", _endpoint(_post_onboarding_sample, "text"), methods=["POST"]),
     Route("/startup-sound", _endpoint(_post_startup_sound, "text", 64), methods=["POST"]),
