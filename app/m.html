@@ -1987,7 +1987,6 @@ for (const type of ["gesturestart", "gesturechange"])
         <div class="setrow setsize">
           <div class="setlabel" id="settextsizelabel"><span>Text size</span></div>
           <div class="textsize" id="settextsize" role="radiogroup" aria-labelledby="settextsizelabel"></div>
-          <button type="button" class="textsizereset" id="settextsizereset" aria-label="Reset text size" title="Reset"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg></button>
         </div>
         <div class="setrow">
           <label class="setlabel" for="setwait"><span>Cards waiting on you</span>
@@ -2200,7 +2199,7 @@ signoutAsk.addEventListener("keydown", e => {
 // the size of the words (Settings, Appearance, Text size): this phone's own, kept
 // in its storage, and worn from the page's first lines. When the Mac's narrow view
 // hosts this page, the storage is the Mac's and the Mac's choice shows
-textSizeStart(document.getElementById("settextsize"), document.getElementById("settextsizereset"));
+textSizeStart(document.getElementById("settextsize"));
 async function signOut(){
   const button = document.getElementById("signout");
   const note = document.getElementById("signoutnote");

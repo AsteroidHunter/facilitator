@@ -110,7 +110,7 @@ signoutAsk.addEventListener("keydown", e => {
 // the size of the words (Settings, Appearance, Text size): this phone's own, kept
 // in its storage, and worn from the page's first lines. When the Mac's narrow view
 // hosts this page, the storage is the Mac's and the Mac's choice shows
-textSizeStart(document.getElementById<HTMLElement>("settextsize"), document.getElementById<HTMLElement>("settextsizereset"));
+textSizeStart(document.getElementById<HTMLElement>("settextsize"));
 async function signOut(){
   const button = document.getElementById<HTMLButtonElement>("signout")!;
   const note = document.getElementById("signoutnote")!;

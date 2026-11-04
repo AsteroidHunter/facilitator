@@ -9372,12 +9372,12 @@ function textSizeApply(stop: number, again: boolean, win: Window = window){
 }
 // the Text size row of Settings, Appearance: control is the row of circles, which this
 // fills with one button for each stop, each circle a little bigger than the last, and
-// reset is the button that goes back to today's size. a circle is chosen by a press or
+// today's size marked with a small dot under it. a circle is chosen by a press or
 // a tap on it, by the pointer or a finger drawn along the row, or by the arrow keys,
 // Home and End with one focused; a finger that goes up or down is the page scrolling
 // and leaves the choice where it was. a choice is kept and worn at once, and a change
 // made by another page of this origin is worn here as it is made
-function textSizeStart(control: HTMLElement | null, reset: HTMLElement | null, win: Window = window){
+function textSizeStart(control: HTMLElement | null, win: Window = window){
   let store: Storage | null = null;
   try { store = win.localStorage; } catch (_) {}
   const read = () => { try { return textSizeStop(store && store.getItem(TEXT_SIZE_KEY)); } catch (_) { return TEXT_SIZE_MIDDLE; } };
@@ -9389,7 +9389,6 @@ function textSizeStart(control: HTMLElement | null, reset: HTMLElement | null, w
       button.setAttribute("aria-checked", String(i + 1 === next));
       button.tabIndex = i + 1 === next ? 0 : -1;
     });
-    if (reset) reset.classList.toggle("atmid", next === TEXT_SIZE_MIDDLE);
   };
   const wear = (next: number, again: boolean) => {
     show(next);
@@ -9410,7 +9409,8 @@ function textSizeStart(control: HTMLElement | null, reset: HTMLElement | null, w
       const circle = win.document.createElement("i");
       button.type = "button";
       button.setAttribute("role", "radio");
-      button.setAttribute("aria-label", Math.round(scale * 100) + " percent");
+      button.setAttribute("aria-label", Math.round(scale * 100) + " percent" + (i + 1 === TEXT_SIZE_MIDDLE ? ", default" : ""));
+      if (i + 1 === TEXT_SIZE_MIDDLE) button.className = "dflt";
       circle.style.width = circle.style.height = 5 + i * 1.5 + "px";
       button.appendChild(circle);
       button.addEventListener("click", () => choose(i + 1));
@@ -9462,7 +9462,6 @@ function textSizeStart(control: HTMLElement | null, reset: HTMLElement | null, w
       buttons[stop - 1].focus({ preventScroll: true });
     });
   }
-  if (reset) reset.addEventListener("click", () => choose(TEXT_SIZE_MIDDLE));
   wear(read(), false);
   win.addEventListener("storage", e => { if (e.key === TEXT_SIZE_KEY || e.key === null) wear(read(), true); });
 }

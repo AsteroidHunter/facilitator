@@ -1119,19 +1119,18 @@
 }
 /* a choice among a few steps is a row of small circles (textSizeStart in card-logic.js):
    one for each step, each a little bigger than the last, an outline in the sub ink
-   and the chosen one filled in the ink, with a reset icon beside it that goes back to
-   the middle one. the row is 24px high like the switch beside it and a cell is 20px
+   and the chosen one filled in the ink; the middle one, today's size, carries a small
+   dot under it. the row is 24px high like the switch beside it and a cell is 20px
    across; a circle's button is 32px high and reaches 4px over the row's padding, so a
    press has a thumb's room. the whole row answers a press, a drag along it and the
    arrow keys; pan-y leaves a finger going up or down to the page. on the Mac the
-   words, the circles and the icon stand on one line, and where the page is narrow
+   words and the circles stand on one line, and where the page is narrow
    (the phone's drawer, a small window) the circles take a line of their own under the
-   words and the icon, in cells 32px across that reach 7px over the pane's padding */
-.sp-pane .setrow.setsize{display:grid; grid-template-columns:minmax(0, 1fr) auto auto;
+   words, in cells 32px across that reach 7px over the pane's padding */
+.sp-pane .setrow.setsize{display:grid; grid-template-columns:minmax(0, 1fr) auto;
   column-gap:12px; row-gap:2px}
 .sp-pane .setsize .setlabel{grid-column:1; grid-row:1}
 .sp-pane .setsize .textsize{grid-column:2; grid-row:1; width:140px}
-.sp-pane .setsize .textsizereset{grid-column:3; grid-row:1}
 .textsize{display:flex; min-width:0; touch-action:pan-y; cursor:pointer;
   user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent}
 .textsize button{all:unset; box-sizing:border-box; flex:1 1 0; min-width:0; height:32px; margin:-4px 0;
@@ -1140,17 +1139,9 @@
 .textsize i{display:block; box-sizing:border-box; border-radius:50%; background:transparent;
   border:1.5px solid var(--sub); transition:background .12s ease, border-color .12s ease}
 .textsize button[aria-checked="true"] i{background:var(--ink); border-color:var(--ink)}
-.textsizereset{all:unset; box-sizing:border-box; flex:none; display:flex; align-items:center;
-  justify-content:center; width:32px; height:32px; margin:-4px -7px; border-radius:8px;
-  color:var(--ink); cursor:pointer; touch-action:manipulation;
-  -webkit-tap-highlight-color:transparent}
-.textsizereset svg{display:block; width:17px; height:17px}
-.textsizereset.atmid{color:var(--sub)}
-.textsizereset:active{background:color-mix(in srgb, #000 var(--press), transparent)}
-@media (hover:hover){
-  .textsizereset:hover{background:color-mix(in srgb, #000 var(--press), transparent)}
-}
-.textsizereset:focus-visible{outline:2px solid var(--ink); outline-offset:-2px}
+.textsize button{position:relative}
+.textsize button.dflt::after{content:""; position:absolute; left:50%; top:24px; width:3px; height:3px;
+  margin-left:-1.5px; border-radius:50%; background:var(--sub)}
 @media (prefers-reduced-motion: reduce){
   .textsize i{transition:none}
 }
@@ -1240,10 +1231,8 @@
 .sp-page[data-narrow] .sp-panes{padding:0 20px 32px}
 .sp-page[data-narrow] .sp-panehead{display:none}
 .sp-page[data-narrow] .sp-panehead + .setrow, .sp-page[data-narrow] .sp-panehead + .setact{border-top:none}
-.sp-page[data-narrow] .setrow.setsize{grid-template-columns:minmax(0, 1fr) auto}
 .sp-page[data-narrow] .setsize .textsize{grid-column:1 / -1; grid-row:2; justify-self:center;
   width:calc(100% + 14px); max-width:224px; margin:0 -7px}
-.sp-page[data-narrow] .setsize .textsizereset{grid-column:2}
 .sp-page[data-narrow][data-view="list"] .sp-panes{display:none}
 .sp-page[data-narrow][data-view="pane"] .sp-list{display:none}
 
