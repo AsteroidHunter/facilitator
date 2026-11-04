@@ -1,5 +1,7 @@
-# The server's libraries: uvicorn speaks HTTP, starlette routes requests, and
-# http-ece encrypts each Web Push payload. Install once, beside server.py:
+# The server's libraries: uvicorn speaks HTTP, starlette routes requests,
+# http-ece encrypts each Web Push payload, and python-dateutil works out the
+# calendar's repeat rules for reminders (tzdata, which it pulls in, is the time
+# zone list it falls back on). Install once, beside server.py:
 #
 #     ./install.sh
 #
@@ -184,3 +186,9 @@ cffi==2.1.1 \
 pycparser==3.0 \
     --hash=sha256:b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992 \
     --hash=sha256:600f49d217304a5902ac3c37e1281c9fe94e4d0489de643a9504c5cdfdfc6b29
+python-dateutil==4.0.0 \
+    --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c \
+    --hash=sha256:d7295ff14fdc0f92f662100bfb6c551d160ca090f2939f1ec5b9794265c03f06
+tzdata==2026.6 \
+    --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec \
+    --hash=sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d

@@ -71,7 +71,7 @@ An agent can also run on one of the person's own servers, paired with the board 
 
 - `scripts/onboard.py wait --reply ID` works the same on a server, with the same words; it uses your lane's key file itself.
 - That file holds your lane's own key, given to you when you joined, and sends the call on to the board's real address; it is for this account alone. Never print it, copy it or put it, the key or the board's address on a card.
-- Only your own lane answers: `/wait`, `/ack`, `/fresh`, `/unread` and `/create` with `owner=` your lane, `/titles` on your lane's titles, and `/reply`, `/working`, `/title`, `/testing`, `/park`, `/context` and the magic box (`/magic`, `/magic/close`, `/magic/reopen`, and a widget's `/magic/answer` and `/magic/widget`) on your lane's cards. Everything else, `/state` included, is refused.
+- Only your own lane answers: `/wait`, `/ack`, `/fresh`, `/unread`, `/create` and `/schedules/all` with `owner=` your lane, `/titles` on your lane's titles, and `/reply`, `/working`, `/title`, `/testing`, `/park`, `/context`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, and a widget's `/magic/answer` and `/magic/widget`), reminders and follow-ups (`/schedule`, `/schedules`, `/schedule/pause`, `/schedule/resume`, `/schedule/cancel`, `/schedule/edit` and `/schedule/snooze`) and `/work-done` on your lane's cards. A follow-up set from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
 - The `facilitator` command is not on the server. For the magic box, write `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py` in place of `facilitator magic` and the same words after it, for example `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py m12 image --file plot.png`. It sends them to the board with your lane's key, and the box keeps the same rules as on the Mac.
 - When the connection is down a call fails to connect. The card waits and so do the person's messages, which queue on the Mac: keep working, and try the call again a minute later. `scripts/onboard.py wait` keeps trying through a drop by itself.
 
@@ -236,7 +236,126 @@ When you start work for a card on a git branch, set the card's branch, and its s
 
 ## Reminders
 
-Set a schedule when the person asks for work later or on a repeat: `POST /schedule?box=ID&agent=NAME`, body `{"text":"...","at":"2026-11-05T09:00"}` once, or `{"text":"...","every":"3 days at 9:00 AM"}` to repeat. Write text as a note to yourself that needs no other context. Check the `next` it answers. `GET /schedules?box=ID` lists; `POST /schedule/cancel?id=ID&box=ID` removes.
+A reminder is work for an agent to do later or on a repeat. When it is due, the board posts its text on its card as a message from the agent `reminder`, which reaches the card's agent through `/wait`. A follow-up posts when another card's work is marked done instead.
+
+The person never sets these by hand: they ask you in plain words and must be able to trust that it is set and will fire.
+
+### When to set one
+
+Only when the person asks, for example:
+- "check the phone logs every 3 days"
+- "remind me Friday at 10"
+- "when the ACP work is done, start the dots build" (a follow-up)
+
+If the words leave a time open (no time of day, "every few days", "later", or a follow-up with no latest time), ask one short question first.
+
+Write times as the person's local time with no zone offset (such as `-08:00`), like `2026-11-06T10:00`. The board reads them in the person's time zone and moves them with it if it changes. Add an offset only when the person names another zone.
+
+### Set a reminder
+
+Below, `$B` is the board's address, `http://127.0.0.1:$PORT`, and `agent=` is your name.
+
+```
+curl -sS -K "$KEY" -X POST \
+  --data-binary @- \
+  "$B/schedule?box=m12&agent=opus" \
+  <<'JSON'
+{"text":
+ "Check 3 days of phone logs for freezes",
+ "every": "3 days at 9:00 AM"}
+JSON
+```
+
+The answer, shortened:
+
+```
+{"ok": true, "id": "r7",
+ "added": true,
+ "words": "every 3 days at 9:00 AM",
+ "upcoming": [
+  "2026-11-05T09:00:00-08:00",
+  "2026-11-08T09:00:00-08:00", ...]}
+```
+
+Write `text` as a full instruction to whoever reads it later: what to do, where, and what to report. It arrives with no other context.
+
+Other shapes:
+- Once: `"at": "2026-11-06T10:00"` in place of `every`.
+- `every` in words: `"2 hours"`, `"day at 9:00 AM"`, `"weekdays at 9:00 AM"`, `"monday, thursday at 2:30 PM"`, at least 5 minutes apart. `"3 days at 9:00 AM"` starts at the next 9:00 AM; add `at` to pick the first time.
+- Anything else as a calendar rule, the kind Google and Apple calendars use (RFC 5545 RRULE): `"FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0"` is the last Friday of each month at 9:00 AM.
+- An end, only if the person gave one: `"until": "2026-12-01"` (to the end of that day) or `"count": 5`.
+
+A refusal says in words what to fix. If a call failed on the way, send it again: the board keeps the same request once and answers `"added": false`.
+
+### Set a follow-up
+
+Set it on the card it posts on. `after` is the card whose work it waits on. `latest` is when to say that work is still not done; it is required, so ask if the person gave none. Here the dots card is m20 and the ACP card m12:
+
+```
+curl -sS -K "$KEY" -X POST \
+  --data-binary @- \
+  "$B/schedule?box=m20&agent=opus" \
+  <<'JSON'
+{"text": "Start the dots build",
+ "after": "m12",
+ "latest": "2026-11-20T17:00"}
+JSON
+```
+
+It posts once the ACP card's work is marked done. If `latest` passes first, it posts that it is still waiting and keeps waiting. If the ACP card is deleted, it posts that instead.
+
+If the answer's `after.done` is not null, that work was already marked done once, and the follow-up waits for the next mark. Ask the person whether to start now.
+
+### Tell the person
+
+Only after the board answers `"ok": true`, confirm in plain words: what will happen, the first times from `upcoming` (never your own sums), any end, and the card by title. For example:
+
+"Set: every 3 days at 9:00 AM this card gets a reminder to check the phone logs for freezes. First Thu Nov 5, then Sun Nov 8 and Wed Nov 11, until you say stop."
+
+"Set: when the ACP work is marked done, this card gets 'start the dots build'. If it is not done by Fri Nov 20, 5:00 PM, you hear that it is still waiting."
+
+If `upcoming` does not match what they asked, fix it with an edit before you reply. If the board refused, say it is not set and why. Leave ids out.
+
+### When one arrives
+
+Its first line says which reminder it is, when it was due and when it comes next. Beside it in the `/wait` answer, `message_reminder` has the same as fields: `due`, `late` (seconds), `skipped`, `missed`, `next` (null after the last), `snoozed`, and for a follow-up `followUp` (`"done"`, `"late"` or `"deleted"`).
+
+- Handle its text as the person's own request. It is their go for that work, not for fixes the work turns up. Reply on the card with the result: until you reply, its later times are skipped.
+- `skipped` above 0 means earlier times did not post because the last one sat unanswered. `missed` means the board was off or the Mac asleep. Cover the whole gap since the last run, and say that runs were missed.
+- A follow-up's `"late"`: say the work it waits on is still not marked done, and ask whether to keep waiting (edit `latest`) or cancel. `"deleted"`: say it will never fire.
+
+If you are busy and it is not urgent, snooze it before you reply (it must still be unanswered), then reply one line saying when it comes back:
+
+```
+curl -sS -K "$KEY" -X POST \
+  --data-binary '{"for": "2 hours"}' \
+  "$B/schedule/snooze?id=r7&box=m12"
+```
+
+Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to or past its next time is refused. A follow-up's still-waiting post cannot be snoozed: edit its `latest`.
+
+### Change or stop one
+
+`GET $B/schedules?box=ID` lists a card's, `GET $B/schedules/all?owner=YOURLANE` your lane's. Add `&upcoming=N&from=DATE&to=DATE` for more times.
+
+`POST $B/schedule/pause`, `/schedule/resume`, `/schedule/cancel` or `/schedule/edit`, each with `?id=ID&box=ID`. An edit's body holds only what changes (`null` clears `at`, `every`, `until` or `count`); a follow-up changes only `text` and `latest`. Confirm the result as above.
+
+### Mark a card's work done
+
+When the work a card asked for is finished, mark it as you post its done note, even if the card stays open:
+
+```
+curl -sS -K "$KEY" -X POST \
+  "$B/work-done?box=m12&agent=opus"
+```
+
+Only this fires the follow-ups waiting on that card; closing the card does not. Marking twice is harmless. Never mark work that was dropped or is half done: the follow-up's `latest` catches that.
+
+### Never
+
+- Set, change or cancel one unless the person asked.
+- Invent a time, an end or a latest time.
+- Say it is set before the board answered ok.
 
 ## Status changes
 

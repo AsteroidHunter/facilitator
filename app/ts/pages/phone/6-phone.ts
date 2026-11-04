@@ -1008,7 +1008,7 @@ function phoneOpenDrawer(id: string){
 function phoneAdvance(id: string | null){
   if (selectedId !== id) return;
   const typing = !!els[id!]?.field.focused();
-  const next = jumpNextYellow(id, null, navigationPool(lastState!, id));
+  const next = jumpNextYellow(id, null, navigationPool(lastState!, id, true));
   if (typing && next && els[next]) focusBoxAtEnd(els[next]);
 }
 function armPhoneEnterAgain(id: string, op: PhoneSendOp, source = "enter"){
@@ -1435,6 +1435,7 @@ function doSend(id: string, opts?: { advance?: boolean }){
   }
   tracePhone("note", "operation", { op: op.id, box: id, outcome: "minted" });
   op.followView = captureSentView(id);
+  holdListOrder(id);   // the list keeps the order on screen while the reader works
   op.advance = opts.advance !== false;
   const motion = armSentMotion(el);
   el.ta.value = "";
@@ -2271,6 +2272,18 @@ function homeWake(){
 window.addEventListener("online", homeWake);
 window.addEventListener("pageshow", homeWake);
 document.addEventListener("visibilitychange", homeWake);
+// the zone this phone is in, sent to the board as the page opens and each time it
+// comes back to the front (POST /timezone in server.py), so reminders are worked
+// out in the person's own time. the Mac's page sends its own, and the board keeps
+// the most recent. one built-in call and a small post
+function reportZone(){
+  let zone: string | null = null;
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { zone = null; }
+  if (zone) fetch("/timezone", { method: "POST", body: JSON.stringify({ timeZone: zone }) }).catch(() => {});
+}
+reportZone();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) reportZone(); });
+window.addEventListener("pageshow", e => { if (e.persisted) reportZone(); });
 // the heading's mark and version are the board page's own, read from the page
 // served at "/" (its #npmark and #npversion, the version's one source) and not
 // written again here. they are kept in this phone and asked for again after a
@@ -2556,6 +2569,13 @@ document.getElementById("tv-done")!.addEventListener("click", () => setView("don
   }
 }
 document.getElementById("tikadd")!.addEventListener("click", createCard);
+// the list held still after a send (holdListOrder) catches up on a tap in it; the
+// cards around the one on show are the new neighbours once it has
+installHeldOrder(document.getElementById("tickets"), () => {
+  if (!lastState) return;
+  renderTickets(lastState);
+  reachLater();
+});
 
 // ---- the two menus, and the one motion they share --------------------------------
 // the card list is pulled out from the left edge and the settings from the
@@ -5189,8 +5209,8 @@ reconcile();
 // The laptop walks its chosen workspace. The phone has no workspace chooser,
 // so the selected card names that local context; the drawer still shows the
 // whole lane and selecting one of its other cards changes the context.
-function navigationPool(state: PhoneBoard, anchorId = selectedId){
-  const pool = viewPool(state);
+function navigationPool(state: PhoneBoard, anchorId = selectedId, real = false){
+  const pool = viewPool(state, real);
   const anchor: PhoneAnchor | undefined = state.boxes.find(b => b.id === anchorId);
   return anchor && anchor.ws ? pool.filter(b => b.ws === anchor.ws) : pool;
 }
