@@ -109,4 +109,4 @@ The Mac board plays a soft two-note bell when an agent's reply makes a card your
 
 ## Changes as they happen
 
-The Mac board and the phone show each change as soon as the board saves it, whoever made it: a reply from an agent, a message from the phone or another window, a card moved. When its connection to the board drops, either one checks for changes every 1.2 seconds until the connection is back.
+The Mac board and the phone show each change as soon as the board saves it. When the connection drops, they check every 1.2 seconds until it's back.
