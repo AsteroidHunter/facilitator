@@ -275,12 +275,8 @@ test("a launch whose setup has not run lays the folder out, shows the setup box 
         assert.ok(fs.existsSync(path.join(info.board, rel)), rel);
       assert.ok(fs.existsSync(path.join(info.board, "data", ".venv", "bin", "python3")));
       assert.equal(fs.existsSync(path.join(info.board, "data", ".facilitator-app-setup.json")), false);
-      const shot = path.join(h.evidenceDir("release-layout-setup"), "setup-needed.png");
+      // its page is drawn: the box holds the installer's lines (pictures of it are setup-box.test.cts's)
       await h.waitFor(() => send(info, { do: "setup", op: "lines" }, 5000), f => f.lines.length > 0, 30000, 250);
-      await h.waitFor(() => send(info, { do: "window" }, 5000), f => f.visible, 30000, 250);
-      await h.sleep(600);   // the page's first frame
-      await h.waitFor(() => send(info, { do: "capture", path: shot, view: "setup" }), r => !!r.ok, 30000, 500);
-      assert.ok(fs.statSync(shot).size > 1000);
       // the setup writes its marker; the next launch starts the board
       fs.writeFileSync(path.join(info.board, "data", ".facilitator-app-setup.json"), "{}\n");
       await quit(info, app);
