@@ -10,8 +10,8 @@ answers back (folders.py). It answers three questions and no others: a
 folder's subfolders, a new folder, and a folder's real path with its
 repository, all inside this account's home, with no link followed out of it,
 no hidden folder and the same limits and words as the board's own folder
-picker. It runs no command and reads no file but the few git keeps to say
-where a repository is. While the board cannot be reached it tries again,
+picker. On a server it runs no command and reads no file but the few git keeps
+to say where a repository is. While the board cannot be reached it tries again,
 sooner at first and then every 15 seconds; nothing else on this server
 depends on it. Each poll also tells the board which version of the operator
 this is.
@@ -27,6 +27,11 @@ in that folder (the board's address on this Mac and where its agent key is kept)
 polls the board's own port on /operator/poll with the board's agent key, and
 keeps its lock, state and log in that folder. It is read again at every poll, so
 a board that moved to another port or made a new key is found without a restart.
+
+On the Mac it also starts and stops the agents of the board's projects when the
+board asks, from the board's own window or the signed-in phone only (lanes.py),
+keeps its record of them in agents.json in that folder, and ends them when it
+ends. A server's operator starts none.
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
 in ~/.facilitator, for this account alone: the server's key (server.key), the
@@ -53,9 +58,13 @@ from folders import OPS, answer  # noqa: E402
 REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
+LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
 VERSION = "1"                  # sent in each poll; the board keeps it with the server
 ASKS_MAX = 8                   # questions one poll may bring
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
+STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
+BUSY_HOLD = 1                  # seconds the board holds a poll while an agent is being started or stopped,
+#                                so its answer is carried back soon
 
 
 # ---- this account's files -------------------------------------------------------------
@@ -172,21 +181,43 @@ def read_key(rec):
         return ""
 
 
-def run(rec):
+def run(rec, lanes=None, stopping=None):
     """The operator itself. On a server it ends when the board refuses its key; on
     the Mac it never does, since the board makes a new agent key when it is asked
-    to, and the next poll reads it."""
+    to, and the next poll reads it. On the Mac it also holds the agents it starts
+    (lanes.Lanes), which are ended when it ends. lanes and stopping are for a test
+    that runs it in a thread of its own: its own Lanes, and an event that ends it."""
     mac = bool(rec.get("mac"))
     lock = take_lock(rec)
     if lock is None:
         print("Already running for this account.")
         return 0
-    if not mac and not read_key(rec):
-        note(rec, "no server key here: pair this server again")
-        write_state(rec, False, refused=True)
-        return 1
+    try:
+        if not mac and not read_key(rec):
+            note(rec, "no server key here: pair this server again")
+            write_state(rec, False, refused=True)
+            return 1
+        if mac and lanes is None:
+            import lanes as lanes_module   # a server is not given this file
+            lanes = lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
+                                       note=lambda words: note(LIVE["rec"], words))
+        try:
+            return poll_loop(rec, mac, lanes, stopping)
+        finally:
+            if lanes is not None:
+                lanes.close_all()
+    finally:
+        os.close(lock)
+
+
+def poll_loop(rec, mac, lanes, stopping):
+    LIVE["rec"] = rec
     note(rec, "started")
     connected, tries, answers = None, 0, []
+    lane_ops = ()
+    if lanes is not None:
+        import lanes as lanes_module
+        lane_ops = lanes_module.OPS
 
     def trouble(words, refused=False):
         nonlocal connected, answers, tries
@@ -197,16 +228,21 @@ def run(rec):
         time.sleep(BACKOFF[min(tries, len(BACKOFF) - 1)])
         tries += 1
 
-    while True:
+    while stopping is None or not stopping.is_set():
         if mac:
             # the board's address and key are read afresh: a board that moved
             # to another pair, or made a new key, is found at the next poll
             rec = record() or rec
+            LIVE["rec"] = rec
         key = read_key(rec)
         if not key:
             trouble("no agent key to read yet; trying again")
             continue
+        if lanes is not None:
+            answers = answers + lanes.drain()
         url = rec["board"].rstrip("/") + ("/operator/poll" if mac else "/remote/link")
+        if lanes is not None and lanes.working():
+            url += "?hold=%d" % BUSY_HOLD
         try:
             status, said = post(url, key, {"answers": answers, "version": VERSION}, HOLD + SLACK)
         except Unreachable as problem:
@@ -228,7 +264,15 @@ def run(rec):
             write_state(rec, True)
         connected = True
         asks = said.get("asks") if isinstance(said.get("asks"), list) else []
-        answers = [a for a in (answer(ask) for ask in asks[:ASKS_MAX]) if a is not None]
+        answers = []
+        for ask in asks[:ASKS_MAX]:
+            if lanes is not None and isinstance(ask, dict) and ask.get("op") in lane_ops:
+                lanes.submit(ask)      # answered in the background, carried on a later poll
+                continue
+            found = answer(ask)
+            if found is not None:
+                answers.append(found)
+    return 0
 
 
 def start(rec, quiet=False):
@@ -269,7 +313,7 @@ def stop(rec):
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
-    ends = time.monotonic() + 5
+    ends = time.monotonic() + STOP_WAIT      # it ends the agents it started first
     while time.monotonic() < ends and holder(rec):
         time.sleep(0.1)
     if holder(rec):
@@ -297,6 +341,10 @@ def status(rec):
     return 0
 
 
+def terminated(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main(argv):
     global FOLDER
     words = argv[1:]
@@ -311,6 +359,9 @@ def main(argv):
               else "This server is not paired yet. On your Mac, run: facilitator remote pair --name NAME")
         return 1
     if words[0] == "run":
+        # stop ends the agents this started, which a bare SIGTERM would leave behind
+        # in sessions of their own
+        signal.signal(signal.SIGTERM, terminated)
         try:
             return run(rec)
         except KeyboardInterrupt:

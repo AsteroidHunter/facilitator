@@ -89,6 +89,11 @@ BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scr
 VERSION_SHAPE = re.compile(r"[0-9A-Za-z._-]{1,32}")
 # the three questions a server's operator answers
 OPS = frozenset({"dirs", "mkdir", "describe"})
+# and what this Mac's operator is asked besides: to start the agent of a project
+# and to stop it. A server's operator is never asked these
+MAC_OPS = OPS | {"start", "stop"}
+START_TIMEOUT = 60.0           # seconds the board waits for this Mac's operator to start an agent
+STOP_TIMEOUT = 20.0            # and to stop one
 
 # what an agent on a server may ask with its lane's key, and how the lane it
 # names is read: from owner=, from the card box= names, or the key's own lane
@@ -765,8 +770,20 @@ class Remote:
             return 400, {"error": "a server is never asked that"}
         with self._lock:
             ch = self.channels.get(sid)
-            if ch is None:
-                return 400, {"error": "no such machine"}
+        if ch is None:
+            return 400, {"error": "no such machine"}
+        return self._ask(ch, op, args, timeout)
+
+    def ask_mac(self, op: str, *args, timeout: float = ASK_TIMEOUT) -> tuple:
+        """One question for this Mac's operator, the same way (see ask), and
+        besides the folder questions it may be asked to start and to stop an
+        agent (MAC_OPS)."""
+        if op not in MAC_OPS:
+            return 400, {"error": "this Mac is never asked that"}
+        return self._ask(self.mac, op, args, timeout)
+
+    def _ask(self, ch: Channel, op: str, args, timeout: float) -> tuple:
+        with self._lock:
             name = ch.rec["name"]
             if not ch.up(time.time()):
                 return 400, {"error": name + " is not connected"}

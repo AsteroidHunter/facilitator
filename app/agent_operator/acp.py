@@ -14,6 +14,13 @@ the few steps the operator needs:
     turn = client.prompt("a message")      # turn.stop_reason, turn.messages
     client.close()
 
+A prompt can also be sent without waiting for its turn to end (start_prompt),
+which is how the operator hands a second card to an agent whose first turn is
+still open: the Claude agent queues the prompt and, if the first turn is only
+held open for a worker it started, ends that turn first. The agent works its
+prompts in the order they were sent, so what it streams belongs to the oldest
+turn that has not ended.
+
 It tells the agent it offers no file reading, file writing or terminals, so
 the agent does its own file work and runs its own commands. A request from
 the agent for permission is refused with the agent's own "reject once"
@@ -39,6 +46,7 @@ KEEP = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "TMPDIR")
 
 STDERR_KEPT = 4000      # characters of the program's standard error kept
 STDERR_SHOWN = 400      # and the most of them a message carries
+TITLE_SHOWN = 120       # characters of a refused request's title that are kept
 METHOD_NOT_FOUND = -32601
 
 
@@ -114,7 +122,20 @@ class Turn:
         self.response = None    # the agent's whole answer to the prompt
         self.messages = []      # [{"id": messageId or None, "text": str}]
         self.usage = None       # the last usage_update
+        self.refused = []       # the title of each permission request refused while this turn was the oldest open
+        self.done = threading.Event()
+        self.error = None
         self._last_chunk = False
+
+    def wait(self, timeout=None):
+        """This turn once it has ended. AcpError when the agent's program ended
+        first, or when timeout seconds passed (None waits for as long as it
+        takes: a turn held open for a worker can be hours)."""
+        if not self.done.wait(timeout):
+            raise AcpError("the agent did not finish its turn within %d seconds" % timeout)
+        if self.error is not None:
+            raise self.error
+        return self
 
     def add(self, update):
         kind = update.get("sessionUpdate")
@@ -149,18 +170,20 @@ class Turn:
 
 
 class _Waiter:
-    def __init__(self):
+    def __init__(self, turn=None):
         self.done = threading.Event()
         self.result = None
         self.error = None
+        self.turn = turn        # the Turn a session/prompt request is for
 
 
 class Client:
-    def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None):
+    def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_refused=None):
         self.argv = list(argv)
         self.cwd = str(cwd)
         self.env = clean_environment(env_extra, environ)
         self.on_update = on_update
+        self.on_refused = on_refused        # called with the request's title when a permission request is refused
         self.session_id = None
         self.config_options = []
         self.capabilities = {}
@@ -169,7 +192,7 @@ class Client:
         self._lock = threading.RLock()      # the program's input, and the tables below
         self._next_id = 0
         self._pending = {}
-        self._turn = None
+        self._turns = []                    # the prompts sent whose turn has not ended, oldest first
         self._ended = None                  # why the program ended, once it has
         self._stderr = ""
         self._threads = []
@@ -227,7 +250,24 @@ class Client:
             waiting, self._pending = list(self._pending.values()), {}
         for waiter in waiting:
             waiter.error = AcpClosed(self._ended_words())
+            self._finish(waiter)
             waiter.done.set()
+
+    def _finish(self, waiter):
+        """The agent's answer to a prompt (or the end of its program) is in
+        waiter: the turn it was for is over."""
+        turn = waiter.turn
+        if turn is None:
+            return
+        with self._lock:
+            if turn in self._turns:
+                self._turns.remove(turn)
+        if waiter.error is not None:
+            turn.error = waiter.error
+        else:
+            turn.response = waiter.result
+            turn.stop_reason = waiter.result.get("stopReason")
+        turn.done.set()
 
     def _dispatch(self, message):
         method = message.get("method")
@@ -240,6 +280,7 @@ class Client:
                     waiter.error = AcpError("the agent refused: %s" % (error.get("message") or error.get("code")))
                 else:
                     waiter.result = message.get("result") if isinstance(message.get("result"), dict) else {}
+                self._finish(waiter)
                 waiter.done.set()
         elif "id" in message:
             self._answer_request(message)
@@ -249,7 +290,8 @@ class Client:
     def _on_update(self, params):
         update = params.get("update")
         if isinstance(update, dict):
-            turn = self._turn
+            with self._lock:
+                turn = self._turns[0] if self._turns else None
             if turn is not None and params.get("sessionId") == self.session_id:
                 turn.add(update)
             if self.on_update is not None:
@@ -266,9 +308,26 @@ class Client:
             outcome = ({"outcome": "selected", "optionId": refuse["optionId"]} if refuse
                        else {"outcome": "cancelled"})
             self._send({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": outcome}})
+            self._refused(params)
         else:
             self._send({"jsonrpc": "2.0", "id": message["id"],
                         "error": {"code": METHOD_NOT_FOUND, "message": "Method not found"}})
+
+    def _refused(self, params):
+        """A permission request has just been refused: its title (the tool
+        call's own, cut short) goes to the turn that is running and to
+        on_refused."""
+        call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        title = " ".join(str(call.get("title") or "").split())[:TITLE_SHOWN]
+        with self._lock:
+            turn = self._turns[0] if self._turns else None
+        if turn is not None:
+            turn.refused.append(title)
+        if self.on_refused is not None:
+            try:
+                self.on_refused(title, turn is not None)
+            except Exception:
+                pass
 
     def _send(self, message):
         line = (json.dumps(message) + "\n").encode("utf-8")
@@ -349,18 +408,44 @@ class Client:
             raise AcpError("the agent did not switch to the %s model" % wanted)
         return now
 
-    def prompt(self, text, timeout=300):
-        """One turn: the text as one text block. Returns a Turn."""
+    def start_prompt(self, text):
+        """Send one prompt and return its Turn at once, not waiting for the
+        agent. turn.wait() gives it back when the turn has ended."""
+        if self.session_id is None:
+            raise AcpError("there is no session to prompt")
         turn = Turn()
-        self._turn = turn
+        waiter = _Waiter(turn)
+        with self._lock:
+            if self._ended:
+                raise AcpClosed(self._ended_words())
+            self._next_id += 1
+            ident = self._next_id
+            self._pending[ident] = waiter
+            self._turns.append(turn)
         try:
-            result = self.request("session/prompt", {"sessionId": self.session_id,
-                                                     "prompt": [{"type": "text", "text": text}]}, timeout=timeout)
-        finally:
-            self._turn = None
-        turn.stop_reason = result.get("stopReason")
-        turn.response = result
+            self._send({"jsonrpc": "2.0", "id": ident, "method": "session/prompt",
+                        "params": {"sessionId": self.session_id,
+                                   "prompt": [{"type": "text", "text": text}]}})
+        except AcpError:
+            with self._lock:
+                self._pending.pop(ident, None)
+                if turn in self._turns:
+                    self._turns.remove(turn)
+            raise
         return turn
+
+    def prompt(self, text, timeout=300):
+        """One turn: the text as one text block, waited for. Returns a Turn.
+        timeout=None waits for as long as the turn takes."""
+        turn = self.start_prompt(text)
+        try:
+            return turn.wait(timeout)
+        except AcpError:
+            if not turn.done.is_set():
+                with self._lock:
+                    if turn in self._turns:
+                        self._turns.remove(turn)
+            raise
 
     # -- the end
     def _group_alive(self):

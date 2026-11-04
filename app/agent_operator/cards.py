@@ -1,34 +1,50 @@
-"""One card for one lane: the board's hand-off to an agent and the agent's
-reply back, the way an agent in a terminal does it today, but spending no
-model turn on waiting.
+"""The board's hand-off to an agent and the agent's reply back, the way an agent
+in a terminal does it today, but spending no model turn on waiting.
 
-    cards.serve_card(board, lane, agent_name, ask)
+    cards.serve_card(board, lane, agent_name, ask)        # one card, start to end
 
-listens for the lane's next card (GET /wait), confirms it (POST /ack), hands
-the agent the card's words as one prompt, asks the board whether anything new
-came meanwhile (GET /fresh), and, when nothing did, posts the turn's last
-message as the reply (POST /reply). When something did, the agent is handed
-what came, in one more prompt, and the same check is made again.
+is made of two steps the lane loop (lanes.py) also uses on their own:
+
+    claim = cards.take_card(board, lane, agent_name)      # listen (GET /wait), confirm (POST /ack)
+    cards.finish_card(board, lane, claim, first, ask)     # the turn's end, the check, the reply
+
+take_card listens for the lane's next card and confirms it. finish_card is
+given the agent's first turn (a function that returns it once it has ended),
+asks the board whether anything new came meanwhile (GET /fresh), and, when
+nothing did and the agent has not answered the card itself, posts the turn's
+last message as the reply (POST /reply). When something did come, the agent is
+handed what came, in one more prompt, and the same check is made again. A
+reply the board refuses is handed back to the agent once, with the board's
+words, to be written again.
+
+The card's reply is never posted when the lane no longer holds this card
+after the turn. A reply posted by the agent itself (the reply command, before
+its turn ended) releases the claim, so a claim no longer held is how the
+operator knows the card was already answered, and nothing is posted twice.
+
+A request the agent made that needed the person's OK was refused (phase 7
+brings approvals on cards); each refusal puts one plain line at the end of
+the reply that is posted.
 
 `ask(text)` is any function that gives the text to the agent and returns what
-the turn gave back: an object with `stop_reason` and `last_message()` (acp.Turn
-is one). The board's address and the file holding its key are parameters.
-The board is called on its own port with its key as a bearer header, never
-through a proxy, which would be handed the key.
+the turn gave back, once it has ended: an object with `stop_reason`,
+`refused` (titles) and `last_message()` (acp.Turn is one). The board's address
+and the file holding its key are parameters, either of them a function when it
+can change. The board is called on its own port with its key as a bearer
+header, never through a proxy, which would be handed the key.
 
 Runs on python3 3.7 and newer, standard library only."""
 
+import http.client
 import json
-import urllib.error
+import socket
+import threading
 import urllib.parse
-import urllib.request
 
-# no proxy, ever: one named in this account's settings would be handed the key
-OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-MORE_ROUNDS = 5         # most times new words are handed over after a turn, per card
+MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
 
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
+REFUSALS_SHOWN = 5      # refusal lines one reply carries; the rest are counted
 
 
 class BoardError(Exception):
@@ -36,13 +52,21 @@ class BoardError(Exception):
 
 
 class Board:
+    """The board on its own port. base and key_file may each be a function
+    returning the current one, for a board that can move to another port or
+    make a new key while the operator runs."""
+
     def __init__(self, base, key_file):
-        self.base = base.rstrip("/")
-        self.key_file = key_file
+        self._base = base
+        self._key_file = key_file
+        self._calls = set()
+        self._lock = threading.Lock()
+        self.aborted = False
 
     def _key(self):
+        path = self._key_file() if callable(self._key_file) else self._key_file
         try:
-            with open(str(self.key_file)) as held:
+            with open(str(path)) as held:
                 key = held.read().strip()
         except OSError:
             raise BoardError("the board's key file cannot be read")
@@ -52,21 +76,45 @@ class Board:
 
     def call(self, method, route, query=None, body=None, timeout=30):
         """(status, answer) for one call: answer is the JSON the board sent, or None."""
-        url = self.base + route + ("?" + urllib.parse.urlencode(query) if query else "")
-        request = urllib.request.Request(url, data=body, method=method,
-                                         headers={"Authorization": "Bearer " + self._key()})
+        if self.aborted:
+            raise BoardError("the board is no longer called")
+        base = self._base() if callable(self._base) else self._base
+        where = urllib.parse.urlsplit(base)
+        path = route + ("?" + urllib.parse.urlencode(query) if query else "")
+        key = self._key()
+        # http.client never reads a proxy from the environment: one named in this
+        # account's settings would be handed the key
+        conn = http.client.HTTPConnection(where.hostname, where.port or 80, timeout=timeout)
+        with self._lock:
+            self._calls.add(conn)
         try:
-            with OPENER.open(request, timeout=timeout) as response:
-                raw, status = response.read(), response.status
-        except urllib.error.HTTPError as refused:
-            with refused:
-                raw, status = refused.read(), refused.code
-        except (OSError, ValueError):
+            conn.request(method, path, body=body, headers={"Authorization": "Bearer " + key})
+            response = conn.getresponse()
+            raw, status = response.read(), response.status
+        except (OSError, http.client.HTTPException, ValueError):
             raise BoardError("the board did not answer %s" % route)
+        finally:
+            with self._lock:
+                self._calls.discard(conn)
+            conn.close()
         try:
             return status, json.loads(raw)
         except ValueError:
             return status, None
+
+    def abort(self):
+        """No more calls, and the ones open now are cut: a listen call that
+        would otherwise sit for the rest of its wait ends at once."""
+        self.aborted = True
+        with self._lock:
+            held = list(self._calls)
+        for conn in held:
+            sock = conn.sock
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
 
 def _who(by, agent):
@@ -105,26 +153,50 @@ def more_text(card, fresh):
     return "More came on card %s:\n\n%s" % (card, "\n\n".join(p for p in parts if p))
 
 
-def serve_card(board, lane, agent_name, ask, wait_seconds=30):
-    """Take the lane's next card, have the agent answer it, post the answer.
-    None when no card came within wait_seconds. Otherwise a dict: card, title,
-    turns (every turn asked), reply (the text posted, or None), and why, a
-    plain sentence, when nothing was posted. Raises BoardError when the board
-    cannot be reached or refuses a call."""
+def refusal_line(title):
+    """The plain line a refused request puts on the card."""
+    return ("Facilitator refused a request from the agent: %s. Asking you for an OK on a card is not built yet, "
+            "so every request that needs one is turned down." % (title or "no title was given"))
+
+
+def refusal_lines(turns):
+    """The lines for every request the turns' agent was refused, as one text to
+    put after the reply, or ''."""
+    titles = [t for turn in turns for t in getattr(turn, "refused", [])]
+    lines = [refusal_line(t) for t in titles[:REFUSALS_SHOWN]]
+    if len(titles) > REFUSALS_SHOWN:
+        lines.append("%d more requests from the agent were refused the same way." % (len(titles) - REFUSALS_SHOWN))
+    return "\n\n".join(lines)
+
+
+def take_card(board, lane, agent_name, wait_seconds=30):
+    """Listen for the lane's next card and confirm it. The claim the board
+    handed over, or None when no card came within wait_seconds. Raises
+    BoardError when the board cannot be reached or refuses a call."""
     status, claim = board.call("GET", "/wait", {"owner": lane, "timeout": wait_seconds, "agent": agent_name},
                                timeout=wait_seconds + 15)
     if status != 200 or not isinstance(claim, dict):
         raise BoardError("the board answered %s to the listen call" % status)
     if claim.get("idle") or not claim.get("box"):
         return None
-    card = claim["box"]
     status, confirmed = board.call("POST", "/ack", {"owner": lane, "token": claim.get("ack") or ""})
     if status != 200 or not isinstance(confirmed, dict) or confirmed.get("ok") is not True:
         raise BoardError("the board did not take the confirmation of the card")
+    return claim
+
+
+def finish_card(board, lane, claim, first, ask):
+    """Have the agent's turn for a claim end well and post its answer. `first`
+    is a function that returns the first turn once it has ended (the prompt for
+    the claim, prompt_text, was sent already); `ask(text)` sends more and returns
+    that turn ended. A dict: card, title, turns (every turn asked), reply (the
+    text posted, or None), and why, a plain sentence, when nothing was posted.
+    Raises BoardError when the board cannot be reached or refuses a call, and
+    whatever `first` and `ask` raise."""
+    card = claim["box"]
     done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "why": None}
-    text = prompt_text(claim)
-    for _ in range(MORE_ROUNDS + 1):
-        turn = ask(text)
+    rounds, turn = 0, first()
+    while True:
         done["turns"].append(turn)
         if turn.stop_reason != "end_turn":
             done["why"] = "the turn stopped with %r, not at its end" % (turn.stop_reason,)
@@ -133,22 +205,52 @@ def serve_card(board, lane, agent_name, ask, wait_seconds=30):
         if status != 200 or not isinstance(fresh, dict):
             raise BoardError("the board answered %s to the check for new words" % status)
         held = fresh.get("box")
-        if held is not None and held != card:
-            done["why"] = "the lane's claim moved to another card, so nothing was posted"
+        if held != card:
+            # the claim is gone or moved on: the agent answered the card itself
+            # (a reply releases the claim), or the board took the card back
+            done["why"] = ("the agent answered the card itself, so nothing was posted" if held is None
+                           else "the lane's claim moved to another card, so nothing was posted")
             return done
-        if not (fresh.get("messages") or fresh.get("widget_messages")):
-            break
-        text = more_text(card, fresh)
-    else:
-        done["why"] = "new words kept coming, so nothing was posted"
-        return done
-    reply = turn.last_message()
-    if not reply.strip():
-        done["why"] = "the agent wrote no message to post"
-        return done
-    status, posted = board.call("POST", "/reply", {"box": card}, body=reply.encode("utf-8"))
-    if status != 200 or not isinstance(posted, dict) or posted.get("ok") is not True:
-        done["why"] = "the board refused the reply: %s" % ((posted or {}).get("error") or status)
-        return done
-    done["reply"] = reply
-    return done
+        if fresh.get("messages") or fresh.get("widget_messages"):
+            text = more_text(card, fresh)
+        else:
+            reply = turn.last_message()
+            if not reply.strip():
+                done["why"] = "the agent wrote no message to post"
+                return done
+            lines = refusal_lines(done["turns"])
+            status, posted = _post(board, card, reply + ("\n\n" + lines if lines else ""))
+            if (status != 200 or not _ok(posted)) and lines:
+                status, posted = _post(board, card, reply)      # the lines were not worth losing the answer for
+                lines = ""
+            if status == 200 and _ok(posted):
+                done["reply"] = reply + ("\n\n" + lines if lines else "")
+                return done
+            problem = (posted or {}).get("error") if isinstance(posted, dict) else None
+            if not problem or rounds >= MORE_ROUNDS:
+                done["why"] = "the board refused the reply: %s" % (problem or status)
+                return done
+            text = "The board refused your reply: %s\n\nWrite the whole reply again." % problem
+        rounds += 1
+        if rounds > MORE_ROUNDS:
+            done["why"] = "new words kept coming, so nothing was posted"
+            return done
+        turn = ask(text)
+
+
+def _post(board, card, reply):
+    return board.call("POST", "/reply", {"box": card}, body=reply.encode("utf-8"))
+
+
+def _ok(posted):
+    return isinstance(posted, dict) and posted.get("ok") is True
+
+
+def serve_card(board, lane, agent_name, ask, wait_seconds=30):
+    """Take the lane's next card, have the agent answer it, post the answer.
+    None when no card came within wait_seconds. Otherwise what finish_card
+    gives."""
+    claim = take_card(board, lane, agent_name, wait_seconds)
+    if claim is None:
+        return None
+    return finish_card(board, lane, claim, lambda: ask(prompt_text(claim)), ask)

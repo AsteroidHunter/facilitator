@@ -1,0 +1,428 @@
+"""The operator starts and stops a project's agent when the board asks, and works
+the project's cards, against a scratch copy of the board with its lock on (the
+agent key and the window's cookie asked for, as on a real board) on a free pair
+of ports in a /tmp folder, never 8877, and a scripted agent that needs no model
+and no network (fixtures/fake_acp_agent.py). The operator runs in a thread of
+this test, with its own table of agents holding the scripted one and the folder
+fence set to the scratch home; everything else is the code that runs.
+
+  who       the window's cookie (with its own origin) starts and stops an agent;
+            the board's agent key, a window cookie with another site's origin, a
+            call with neither, and a call with both are each refused; the phone's
+            sign-in is let in (the check itself, in test_remote_gate.py, also
+            refuses the door's callers, who never reach these routes)
+  refused   an agent the table does not hold, a folder outside the operator's
+            home, a folder that is hidden, a model the agent does not offer, a
+            project that does not exist, a second start for the same project, and
+            a stop with nothing running are each refused in plain words, and
+            nothing is left running or recorded for the ones that never started
+  told      the agent is first told what it is, in the project's words
+  order     cards are answered one after another, oldest first, each reply
+            credited to the name given at the start
+  itself    an agent that answered the card itself is not answered for: one reply
+  refusals  a request that needed the person's OK is refused and the card's reply
+            says so in one plain line
+  held      a turn held open for a worker does not stop the next card, which is
+            handed over at once and answered; the worker's late result is posted
+            nowhere
+  stop      stopping ends the agent's whole process group and the listening, and
+            records it stopped; the operator ending ends it too (a SIGTERM to a
+            real operator process, as the app's Quit and `facilitator stop` send)
+            and leaves the record saying it ran
+  record    agents.json is for this account alone and holds no key and no message
+            text
+
+    python3 -B -m unittest tests/test_operator_lanes.py -v
+"""
+
+import json
+import os
+import secrets
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "agent_operator"))
+
+import agent_operator  # noqa: E402
+import lanes  # noqa: E402
+from scratch_board import WindowBoard, until  # noqa: E402
+
+FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+
+
+class Lanes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="operator-lanes-", dir="/tmp")).resolve()
+        os.environ["FACILITATOR_TEST_LOCK"] = "1"
+        cls.board = WindowBoard(cls.root)
+        assert cls.board.port != 8877
+        try:
+            cls.board.start()
+            cls.allowed = cls.board.home / "allowed"
+            cls.allowed.mkdir()
+            (cls.board.home / "outside").mkdir()
+            (cls.board.home / "allowed" / ".hidden").mkdir()
+            cls.folder = cls.board.data / "operator"
+            cls.folder.mkdir(mode=0o700)
+            (cls.folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
+            cls.table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [FAKE], "env": {}}}
+            cls.notes = []
+            cls.lanes = lanes.Lanes(cls.folder, cls.board.base, cls.board.key_file, table=cls.table,
+                                    home=str(cls.allowed), note=cls.notes.append)
+            agent_operator.FOLDER = cls.folder
+            cls.stopping = threading.Event()
+            rec = agent_operator.record()
+            cls.thread = threading.Thread(target=agent_operator.run, args=(rec, cls.lanes, cls.stopping), daemon=True)
+            cls.thread.start()
+            assert until(lambda: cls.this_mac()["operator"]["connected"], 30), "the operator did not connect"
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "stopping", None) is not None:
+            cls.stopping.set()
+            cls.thread.join(30)
+        agent_operator.FOLDER = None
+        cls.board.stop()
+        os.environ.pop("FACILITATOR_TEST_LOCK", None)
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    @classmethod
+    def this_mac(cls):
+        status, said = cls.board.call("GET", "/machines")
+        return next(m for m in said["machines"] if m["id"] == "this") if status == 200 else {"operator": {}}
+
+    # -- helpers
+    def setUp(self):
+        self.table["fake"]["env"] = {}
+        self.prompts = self.root / ("prompts-%s.log" % secrets.token_hex(3))
+        self.use_env(FAKE_ACP_PROMPTS=str(self.prompts))
+
+    def use_env(self, **env):
+        self.table["fake"]["env"] = {**self.table["fake"]["env"], **env}
+
+    def lane(self, name, inside=True):
+        folder = (self.allowed if inside else self.board.home / "outside") / name
+        folder.mkdir(exist_ok=True)
+        status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
+        self.assertEqual(status, 200, made)
+        return made["id"]
+
+    def start(self, lane, name="helper", model="haiku", agent="fake", **kw):
+        body = json.dumps({"agent": agent, "name": name, "model": model})
+        return self.board.call("POST", "/orchestrator/start?owner=" + lane, body, **{"page": True, **kw})
+
+    def stop(self, lane, **kw):
+        return self.board.call("POST", "/orchestrator/stop?owner=" + lane, "", **{"page": True, **kw})
+
+    def running(self, lane, **kw):
+        status, said = self.start(lane, **kw)
+        self.assertEqual(status, 200, said)
+        self.addCleanup(self.stop_quietly, lane)
+        return said
+
+    def stop_quietly(self, lane):
+        self.stop(lane)
+
+    def say(self, lane, title, words):
+        card = self.board.new_card(lane, title)
+        self.board.say(card, words)
+        return card
+
+    def reply_of(self, card, seconds=40):
+        return until(lambda: self.board.card(card).get("reply"), seconds)
+
+    def prompts_seen(self):
+        if not self.prompts.exists():
+            return []
+        return [json.loads(line)["prompt"] for line in self.prompts.read_text().splitlines()]
+
+    def record(self):
+        return json.loads((self.folder / "agents.json").read_text())["agents"]
+
+    def entry(self, lane):
+        return next((e for e in self.record() if e["lane"] == lane), None)
+
+    # -- who may ask
+    def test_the_window_starts_and_stops_an_agent_and_the_agent_is_told_what_it_is(self):
+        lane = self.lane("window-start")
+        status, said = self.start(lane, name="Orchestrator")
+        self.assertEqual((status, said), (200, {"ok": True, "state": "running", "agent": "fake",
+                                               "name": "Orchestrator", "model": "Haiku"}))
+        entry = self.entry(lane)
+        self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"]),
+                         ("Orchestrator", "fake", "running", "Haiku"))
+        self.assertEqual(entry["session"], "fake-session-1")
+        self.assertEqual(entry["folder"], str((self.allowed / "window-start").resolve()))
+        self.assertIsInstance(entry["started"], int)
+        self.assertIsNone(entry["reason"])
+        told = self.prompts_seen()
+        self.assertEqual(len(told), 1)
+        self.assertIn('the project "window-start"', told[0])
+        self.assertIn('board lane "%s"' % lane, told[0])
+        self.assertIn("You never listen to the board", told[0])
+        self.assertIn("Agents the operator starts", told[0])
+        self.assertEqual(self.stop(lane), (200, {"ok": True, "state": "stopped"}))
+        self.assertEqual(self.entry(lane)["state"], "stopped")
+
+    def test_the_agent_key_and_other_callers_are_refused(self):
+        lane = self.lane("who")
+        body = json.dumps({"agent": "fake", "name": "helper", "model": "haiku"})
+        route = "/orchestrator/start?owner=" + lane
+        wrong_origin = {**self.board.window(), "Origin": "http://evil.example"}
+        no_origin = {k: v for k, v in self.board.window().items() if k == "Cookie"}
+        both = {**self.board.window(), **self.board.agent()}
+        cases = (("the board's agent key", self.board.agent(), 403),
+                 ("a window cookie with another site's origin", wrong_origin, 403),
+                 ("a window cookie with no origin", no_origin, 403),
+                 ("the key and the cookie together", both, 403),
+                 ("neither", {}, 401))
+        for words, headers, expected in cases:
+            for path, data in ((route, body), ("/orchestrator/stop?owner=" + lane, "")):
+                with self.subTest(words, path=path.split("?")[0]):
+                    status, said = self.board.call("POST", path, data, headers=headers)
+                    self.assertEqual(status, expected, said)
+        self.assertNotIn(lane, self.lanes.running())     # nothing was started
+        self.assertFalse(self.prompts_seen())
+
+    # -- refusals
+    def test_what_is_refused_is_refused_in_plain_words_and_leaves_nothing(self):
+        lane = self.lane("refusals")
+        outside = self.lane("refusals-outside", inside=False)
+        status, said = self.start(lane, agent="rm")
+        self.assertEqual(status, 400)
+        self.assertEqual(said["error"], 'this operator does not know an agent called "rm"')
+        status, said = self.start(outside)
+        self.assertEqual(status, 400)
+        self.assertIn("no agent is started in that project's folder: outside the home folder", said["error"])
+        status, said = self.start(lane, model="sonnet")
+        self.assertEqual(status, 400)
+        self.assertRegex(said["error"], r"did not start: .*no model with 'sonnet'.*offers: haiku, opus")
+        status, said = self.start("no-such-project")
+        self.assertEqual((status, said), (400, {"error": "unknown project"}))
+        status, said = self.board.call("POST", "/orchestrator/start?owner=" + lane, "not json", page=True)
+        self.assertEqual(status, 400)
+        status, said = self.board.call("POST", "/orchestrator/start?owner=" + lane,
+                                       json.dumps({"agent": "fake", "name": "x" * 25, "model": "haiku"}), page=True)
+        self.assertEqual(status, 400)
+        self.assertIn("1 to 24 characters", said["error"])
+        status, said = self.stop(lane)
+        self.assertEqual((status, said), (400, {"error": "no agent is running for this project"}))
+        self.assertIsNone(self.entry(lane))
+        self.assertIsNone(self.entry(outside))
+        self.assertEqual(self.lanes.running(), [])
+
+    def test_a_hidden_folder_is_refused_by_the_folder_pickers_fence(self):
+        # the operator is handed a folder, and checks it itself
+        for folder, why in ((str(self.allowed / ".hidden"), "that folder is hidden"),
+                            (str(self.allowed / "not-there"), "no folder there"),
+                            (str(self.board.home), "outside the home folder"),
+                            ("/", "outside the home folder")):
+            with self.subTest(folder=folder):
+                with self.assertRaisesRegex(lanes.Refusal, why):
+                    self.lanes.start("any-lane", "fake", "helper", "haiku", folder, "A project")
+        self.assertEqual(self.lanes.running(), [])
+
+    def test_a_second_start_for_the_same_project_is_refused(self):
+        lane = self.lane("twice")
+        self.running(lane)
+        status, said = self.start(lane)
+        self.assertEqual((status, said), (400, {"error": "this project already has an agent. Stop it first."}))
+        self.assertEqual(len(self.prompts_seen()), 1)
+
+    # -- the cards
+    def test_cards_are_answered_in_order_credited_to_the_name_given(self):
+        lane = self.lane("order")
+        self.running(lane, name="helper")
+        first = self.say(lane, "First", "words of the first card")
+        second = self.say(lane, "Second", "words of the second card")
+        self.assertEqual(self.reply_of(first), "ECHO: words of the first card")
+        self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
+        self.assertEqual(self.board.card(first)["agent"], "helper")
+        self.assertEqual(self.board.card(second)["agent"], "helper")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        cards_seen = [p for p in self.prompts_seen() if p.startswith("Card ")]
+        self.assertEqual([p.split(":")[0] for p in cards_seen], ["Card " + first, "Card " + second])
+        self.assertEqual(self.entry(lane)["cards"], [first, second])
+        self.assertEqual(self.entry(lane)["usage"], {"used": 1234, "size": 200000})
+
+    def test_a_card_the_agent_answered_itself_is_not_answered_twice(self):
+        lane = self.lane("itself")
+        self.use_env(FAKE_ACP_POST_REPLY="1", FAKE_ACP_BOARD=self.board.base, FAKE_ACP_KEY_FILE=str(self.board.key_file))
+        self.running(lane)
+        card = self.say(lane, "Answer yourself", "please answer this one")
+        self.assertEqual(self.reply_of(card), "Posted by the agent itself.")
+        # the turn ends after the agent's own reply; the operator has checked the card by then
+        self.assertTrue(until(lambda: len(self.prompts_seen()) == 2, 10))
+        time.sleep(1.5)
+        status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
+        self.assertEqual(status, 200)
+        rows = [m["text"] for m in thread["messages"] if m["kind"] == "agent"]
+        self.assertEqual(rows, ["Posted by the agent itself."])
+        self.assertEqual(self.board.card(card)["reply"], "Posted by the agent itself.")
+        self.assertFalse(self.board.holds_claim(lane))
+
+    def test_a_refused_request_for_an_ok_puts_one_plain_line_on_the_card(self):
+        lane = self.lane("refused-ok")
+        self.use_env(FAKE_ACP_PERMISSION="both")
+        self.running(lane)
+        card = self.say(lane, "Needs an OK", "run something please")
+        reply = self.reply_of(card)
+        self.assertEqual(reply, "ECHO: run something please\n\nFacilitator refused a request from the agent: Run a command. "
+                                "Asking you for an OK on a card is not built yet, so every request that needs one is turned down.")
+
+    def test_a_turn_held_for_a_worker_does_not_stop_the_next_card(self):
+        lane = self.lane("held")
+        self.use_env(FAKE_ACP_HOLD="1", FAKE_ACP_BOARD=self.board.base, FAKE_ACP_KEY_FILE=str(self.board.key_file))
+        self.running(lane)
+        first = self.say(lane, "Long job", "please start a worker for me")
+        # the agent posts its dispatched note itself and keeps its turn open
+        self.assertEqual(self.reply_of(first), "Dispatched. The worker is running.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        second = self.say(lane, "Short one", "a plain question")
+        # the next card is handed over while the first turn is still open, which the agent ends first
+        self.assertEqual(self.reply_of(second), "ECHO: a plain question")
+        # the worker's late result arrives with no card's turn open: it is posted nowhere
+        self.assertTrue(until(lambda: (self.entry(lane)["usage"] or {}).get("used") == 2345, 10))
+        time.sleep(1)
+        self.assertEqual(self.board.card(first)["reply"], "Dispatched. The worker is running.")
+        self.assertEqual(self.board.card(second)["reply"], "ECHO: a plain question")
+        status, thread = self.board.call("GET", "/thread?box=" + first + "&n=50", page=True)
+        self.assertEqual([m["text"] for m in thread["messages"] if m["kind"] == "agent"],
+                         ["Dispatched. The worker is running."])
+
+    # -- the end
+    def test_stop_ends_the_program_and_the_listening(self):
+        lane = self.lane("stopping")
+        log = self.root / "child.log"
+        self.use_env(FAKE_ACP_CHILD="1", FAKE_ACP_LOG=str(log))
+        self.running(lane)
+        child = until(lambda: next((json.loads(l)["child"] for l in log.read_text().splitlines()
+                                    if "child" in l), None) if log.exists() else None, 10)
+        self.assertTrue(child)
+        pgid = self.lanes._running[lane].client.pgid
+        os.killpg(pgid, 0)
+        self.assertEqual(self.stop(lane), (200, {"ok": True, "state": "stopped"}))
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(pgid, 0)
+        self.assertTrue(until(lambda: _gone(child), 5))
+        self.assertEqual(self.entry(lane)["state"], "stopped")
+        self.assertEqual(self.stop(lane)[0], 400)
+        # nothing listens for the lane now: a new card waits
+        card = self.say(lane, "Nobody home", "anyone there")
+        time.sleep(5)
+        self.assertFalse(self.board.card(card).get("reply"))
+        self.assertFalse(self.board.holds_claim(lane))
+        # and it can be started again
+        self.running(lane)
+        self.assertEqual(self.reply_of(card), "ECHO: anyone there")
+
+    def test_the_operator_ending_ends_the_agents_and_leaves_the_record_saying_it_ran(self):
+        lane = "ending-lane"
+        folder = self.allowed / "ending"
+        folder.mkdir()
+        (self.root / "other-record").mkdir()
+        other = lanes.Lanes(self.root / "other-record", self.board.base, self.board.key_file, table=self.table,
+                            home=str(self.allowed))
+        log = self.root / "ending.log"
+        self.use_env(FAKE_ACP_CHILD="1", FAKE_ACP_LOG=str(log))
+        other.start(lane, "fake", "helper", "haiku", str(folder), "Ending")
+        mine = other._running[lane]
+        child = until(lambda: next((json.loads(l)["child"] for l in log.read_text().splitlines() if "child" in l), None), 10)
+        os.killpg(mine.client.pgid, 0)
+        other.close_all()
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(mine.client.pgid, 0)
+        self.assertTrue(until(lambda: _gone(child), 5))
+        kept = json.loads((self.root / "other-record" / "agents.json").read_text())["agents"]
+        self.assertEqual([(e["lane"], e["state"]) for e in kept], [(lane, "running")])
+
+    def test_a_sigterm_to_the_operator_process_ends_the_agents_it_started(self):
+        folder = self.root / "op2"
+        folder.mkdir(mode=0o700)
+        (folder / "mac.json").write_text(json.dumps({"board": self.board.base, "key": str(self.board.key_file)}))
+        project = self.allowed / "sigterm"
+        project.mkdir()
+        log = self.root / "sigterm.log"
+        script = LAUNCH % {"agent": str(HERE.parent / "agent_operator"), "folder": str(folder), "fake": FAKE,
+                           "env": {"FAKE_ACP_CHILD": "1", "FAKE_ACP_LOG": str(log)}, "home": str(self.allowed),
+                           "project": str(project)}
+        proc = subprocess.Popen([sys.executable, "-B", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(proc.kill)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.stderr.close)
+        self.assertEqual(proc.stdout.readline().decode().strip(), "started", proc.stderr.read1(2000) if proc.poll() else "")
+        child = until(lambda: next((json.loads(l)["child"] for l in log.read_text().splitlines() if "child" in l), None), 10)
+        self.assertTrue(child)
+        self.assertTrue(until(lambda: (folder / "operator.lock").exists(), 10))
+        time.sleep(1)      # it is polling the board now
+        proc.send_signal(signal.SIGTERM)
+        self.assertEqual(proc.wait(timeout=20), 0)
+        self.assertTrue(until(lambda: _gone(child), 5), "the agent's program was left running")
+        kept = json.loads((folder / "agents.json").read_text())["agents"]
+        self.assertEqual([(e["lane"], e["state"]) for e in kept], [("sigterm-lane", "running")])
+
+    # -- the record
+    def test_the_record_is_for_this_account_and_holds_no_key_and_no_message_text(self):
+        lane = self.lane("private")
+        self.running(lane)
+        card = self.say(lane, "A private title", "words nobody should find in the record")
+        self.reply_of(card)
+        self.assertTrue(until(lambda: self.entry(lane)["cards"] == [card], 10))
+        path = self.folder / "agents.json"
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        raw = path.read_text()
+        for secret in (self.board.key(), self.board.value, "words nobody should find", "A private title",
+                       "ECHO"):
+            self.assertNotIn(secret, raw)
+        entry = self.entry(lane)
+        self.assertEqual(sorted(entry), ["agent", "cards", "folder", "lane", "model", "name", "reason", "session",
+                                        "started", "state", "usage"])
+        log = (self.folder / "operator.log").read_text()
+        self.assertNotIn(self.board.key(), log)
+        self.assertNotIn(self.board.base, log)
+
+
+LAUNCH = """
+import signal, sys
+from pathlib import Path
+sys.path.insert(0, %(agent)r)
+import agent_operator, lanes
+folder = Path(%(folder)r)
+agent_operator.FOLDER = folder
+rec = agent_operator.record()
+table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [%(fake)r], "env": %(env)r}}
+mine = lanes.Lanes(folder, rec["board"], rec["key"], table=table, home=%(home)r)
+mine.start("sigterm-lane", "fake", "helper", "haiku", %(project)r, "Sigterm")
+print("started", flush=True)
+signal.signal(signal.SIGTERM, agent_operator.terminated)
+try:
+    agent_operator.run(rec, mine)
+except KeyboardInterrupt:
+    pass
+"""
+
+
+def _gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+if __name__ == "__main__":
+    unittest.main()

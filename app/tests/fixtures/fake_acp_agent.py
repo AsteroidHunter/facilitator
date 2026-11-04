@@ -20,12 +20,25 @@ gives in the program's table entry:
   FAKE_ACP_UNKNOWN_METHOD  send the client a request for a method it does not offer
   FAKE_ACP_CHILD           start a long sleep in the same process group, and put its pid in
                            the log as {"child": pid}
+  FAKE_ACP_PROMPTS         append each prompt's text to this file, as {"prompt": text}
+  FAKE_ACP_POST_REPLY      "1": before its final message, post a reply of its own to the card
+                           the prompt names ("Card ID: title" on its first line), with the
+                           board at FAKE_ACP_BOARD and its key in the file FAKE_ACP_KEY_FILE,
+                           as an agent that answers a card itself
+  FAKE_ACP_HOLD            a prompt that holds the words "start a worker" streams "Dispatched.",
+                           posts a reply of its own as above, and does not end its turn, as the
+                           Claude agent holds a turn open for a worker. The next prompt ends
+                           that turn first (end_turn) and is worked as any other; once its turn
+                           is over, "Worker result: done." arrives with no prompt open, as a
+                           worker's result does
 """
 
 import json
 import os
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 
 MODELS = [{"value": "haiku", "name": "Haiku"}, {"value": "opus", "name": "Opus"}]
 SESSION = "fake-session-1"
@@ -66,6 +79,18 @@ def ask_client(ident, method, params):
     sys.exit(0)
 
 
+def post_own_reply(text, words):
+    """Post a reply to the card the prompt names, the way an agent answers a card itself."""
+    card = text.splitlines()[0].split(":")[0].split()[1] if text.startswith("Card ") else None
+    if not card:
+        return
+    key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
+    request = urllib.request.Request(
+        os.environ["FAKE_ACP_BOARD"] + "/reply?" + urllib.parse.urlencode({"box": card}),
+        data=words.encode(), method="POST", headers={"Authorization": "Bearer " + key})
+    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20).read()
+
+
 def main():
     env_file = os.environ.get("FAKE_ACP_ENV_FILE")
     if env_file:
@@ -75,6 +100,7 @@ def main():
         child = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL)
         log({"child": child.pid})
     current = "opus"
+    held = None         # the id of a prompt whose turn is held open
     for line in sys.stdin:
         message = json.loads(line)
         method, ident, params = message.get("method"), message.get("id"), message.get("params") or {}
@@ -88,6 +114,21 @@ def main():
             reply(ident, {"configOptions": [model_option(current)]})
         elif method == "session/prompt":
             text = params["prompt"][0]["text"]
+            if os.environ.get("FAKE_ACP_PROMPTS"):
+                with open(os.environ["FAKE_ACP_PROMPTS"], "a") as f:
+                    f.write(json.dumps({"prompt": text}) + "\n")
+            if held is not None:
+                reply(held, {"stopReason": "end_turn"})
+                held = None
+                worker_result = True
+            else:
+                worker_result = False
+            if os.environ.get("FAKE_ACP_HOLD") and "start a worker" in text:
+                update({"sessionUpdate": "agent_message_chunk", "messageId": "h1",
+                        "content": {"type": "text", "text": "Dispatched."}})
+                post_own_reply(text, "Dispatched. The worker is running.")
+                held = ident
+                continue
             update({"sessionUpdate": "agent_message_chunk", "messageId": "m1",
                     "content": {"type": "text", "text": "Let me look."}})
             update({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read a file",
@@ -103,6 +144,8 @@ def main():
             if os.environ.get("FAKE_ACP_UNKNOWN_METHOD"):
                 answer = ask_client(9002, "terminal/create", {"sessionId": SESSION, "command": "ls"})
                 log({"unknown_method": answer.get("error")})
+            if os.environ.get("FAKE_ACP_POST_REPLY") == "1":
+                post_own_reply(text, "Posted by the agent itself.")
             last = text.splitlines()[-1] if text.splitlines() else ""
             update({"sessionUpdate": "agent_message_chunk", "messageId": "m2",
                     "content": {"type": "text", "text": "ECHO: "}})
@@ -110,6 +153,10 @@ def main():
                     "content": {"type": "text", "text": last}})
             update({"sessionUpdate": "usage_update", "used": 1234, "size": 200000})
             reply(ident, {"stopReason": "end_turn"})
+            if worker_result:
+                update({"sessionUpdate": "agent_message_chunk", "messageId": "w1",
+                        "content": {"type": "text", "text": "Worker result: done."}})
+                update({"sessionUpdate": "usage_update", "used": 2345, "size": 200000})
         elif ident is not None:
             send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": "Method not found"}})
 

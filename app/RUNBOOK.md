@@ -51,6 +51,26 @@ Under the command are two calls, which stay the protocol: `GET /fresh?owner=YOUR
 
 - Stop polling after 90 minutes of zero activity on the board: every `/wait` in that time came back idle, nothing reached your lane, and none of your work is running.
 
+## Agents the operator starts
+
+Facilitator's operator on the Mac can start the agent of a project itself, from the person's board window or phone. You are one of those agents when your first message said so. Everything above still holds, with these differences, because the operator does the listening for you:
+
+- You are handed cards as messages. Each starts with `Card`, the card's id and its title, then the person's words, each marked with how it was typed (`typed in the small card`, `spoken`) and who sent it. A later message that starts with `More came on card` holds words that arrived on the card you are answering. Card ids are for you only: never write one in a reply (see Links between cards).
+- You never listen. Do not run `wait`, and do not call `/wait` or `/ack`. The operator holds your lane's listen call and confirms every card, so a second listener on your lane would take a card that was meant for you.
+- Your last message in a turn is your reply to the card. The operator reads `/fresh` first, folds in anything new, and posts it for you, so write it as the reply should show on the card, by the rules in Replies. The operator adds nothing to it except one line for each request of yours that was refused (see below).
+- Post a reply yourself only in two cases: before your turn ends, such as a note that work went to a worker and you are not done, and for a card that is not this turn's, such as a worker's result that comes after the card's turn ended. Use the two calls under the loop and nothing else. Do not use `wait --reply`, since that listens after it posts:
+
+      curl -sS -K "$KEY" "http://127.0.0.1:$PORT/fresh?owner=YOURLANE"
+      curl -sS -K "$KEY" -X POST --data-binary @- "http://127.0.0.1:$PORT/reply?box=ID" <<'REPLY'
+      The complete reply, as it should show on the card.
+      REPLY
+
+  Read what `/fresh` returned before you post, and fold in any messages it handed over. `scripts/onboard.py inspect` names the port and the key file, as in The loop.
+- A card you answered yourself is not answered again. The operator sees that the lane no longer holds the card at the end of your turn and posts nothing, so the reply you posted is the one the person reads. Put everything the person needs in it, since the last message of that turn is not shown.
+- When your turn is held open for a worker you started, the next card is handed to you at once as a new message, and that ends the held turn. The worker's result that comes later reaches you with no card attached, as a turn of your own, and the operator posts nothing for it: post what the person needs with the two calls above on the card it belongs to, opening with one line that names the question it answers.
+- A step that needs the person's OK is refused for now, and the card's reply gets a line saying so. Do not try the same step again. Say in your reply what you could not do and why.
+- A message marked `typed in the small card` gets a reply of 100 words or fewer; the board refuses a longer one and hands you its words so you can write it again.
+
 ## Sending for the person
 
 An agent that puts a message on a card for the person, such as a voice or text assistant, sends it with `POST /send` and names itself in `agent=`; `by=agent` may still be given:

@@ -1132,6 +1132,19 @@ Endpoints:
                                /machines marks this Mac's operator connected
                                while a poll is held (operator: {connected,
                                version})
+  POST /orchestrator/start?owner=LANE -> body {agent, name, model}: this Mac's
+                               operator starts the project's agent (agent: a
+                               name from the operator's table; name: the
+                               person's name for it; model: a word in the
+                               model's id or name) and answers {ok, state:
+                               "running", agent, name, model} once it runs, or
+                               400 with the plain reason it was not started. One
+                               agent per project. The board's own window or the
+                               signed-in phone only: the agent key, a server's
+                               key and any other page are 403
+  POST /orchestrator/stop?owner=LANE -> the operator ends the project's agent;
+                               {ok, state: "stopped"}, or 400 with the reason.
+                               Asked for the same way
   POST /remote/pair/new?name=N -> {code, minutes, port, addresses}: a pairing
                                code for `facilitator remote pair --name N`,
                                good once for 10 minutes, for the server named
@@ -12693,6 +12706,96 @@ class OperatorPollRoute:
         await operator_link.serve_poll(scope, receive, send, remote.poll_mac, "the board is not taking this poll")
 
 
+# ---- starting and stopping a project's agent -----------------------------------------
+# The operator on this Mac (app/agent_operator/lanes.py) starts the agent of a
+# project and stops it when the board asks on its poll. The board asks only for a
+# request that came from its own window or the signed-in phone: the agent key, a
+# server's key (the door does not carry these routes at all) and any other page
+# are refused. One agent per project for now.
+ORCHESTRATOR_BODY_MAX = 4096
+ORCHESTRATOR_WHO = "only the board's own window or the signed-in phone starts and stops an agent"
+ORCHESTRATOR_NO_OPERATOR = "this Mac's operator is not connected, so no agent can be started or stopped"
+ORCHESTRATOR_SERVER = "an agent for a project on a paired server cannot be started from the board yet"
+
+
+def _orchestrator_lane(q: Query):
+    """((lane, its folder, its name), None) for the project a request names, or
+    (None, the refusal). Callers have checked who asked."""
+    lane = q.one("owner")
+    with _lock:
+        if lane not in OWNERS:
+            return None, (400, {"error": "unknown project"})
+        if _lane_server(lane):
+            return None, (400, {"error": ORCHESTRATOR_SERVER})
+        folder = _lane_pwds().get(lane)
+        name = next((p.get("name") for p in _state.get("projects", [])
+                     if isinstance(p, dict) and p.get("id") == lane), None) or lane
+    if not folder:
+        return None, (400, {"error": "unknown project"})
+    if _remote is None:
+        return None, (503, {"error": "this board keeps no operator"})
+    return (lane, folder, str(name)), None
+
+
+def _orchestrator_who(q: Query):
+    if q.agent:
+        return 403, {"error": ORCHESTRATOR_WHO}
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": ORCHESTRATOR_WHO}
+    return None
+
+
+def _post_orchestrator_start(q: Query, text: str):
+    """POST /orchestrator/start?owner=LANE, body {"agent": a name from the
+    operator's table, "name": the person's name for it, "model": a word in the
+    model's id or name}. The operator on this Mac starts the project's agent
+    and answers when it is running, or with the plain reason it was not."""
+    refused = _orchestrator_who(q)
+    if refused:
+        return refused
+    try:
+        asked = json.loads(text) if text else None
+    except ValueError:
+        asked = None
+    if not isinstance(asked, dict) or set(asked) != {"agent", "name", "model"} \
+            or not all(isinstance(v, str) for v in asked.values()):
+        return 400, {"error": "a start names the agent, the name for it and the model"}
+    found, refusal = _orchestrator_lane(q)
+    if refusal:
+        return refusal
+    lane, folder, project = found
+    if not _remote.mac_operator()["connected"]:
+        return 400, {"error": ORCHESTRATOR_NO_OPERATOR}
+    status, answer = _remote.ask_mac("start", lane, asked["agent"], asked["name"], asked["model"], folder, project,
+                                     timeout=operator_link.START_TIMEOUT)
+    _info("orchestrator", action="start", outcome="started" if status == 200 else "refused",
+          by="phone" if q.gated else "mac")
+    if status != 200:
+        return status, answer
+    if not isinstance(answer, dict):
+        return 400, {"error": "the operator's answer could not be read"}
+    return 200, {"ok": True, **{k: answer[k] for k in ("state", "agent", "name", "model") if isinstance(answer.get(k), str)}}
+
+
+def _post_orchestrator_stop(q: Query, _text: str):
+    """POST /orchestrator/stop?owner=LANE: the operator on this Mac stops the
+    project's agent, ending its program, and answers when it has."""
+    refused = _orchestrator_who(q)
+    if refused:
+        return refused
+    found, refusal = _orchestrator_lane(q)
+    if refusal:
+        return refusal
+    if not _remote.mac_operator()["connected"]:
+        return 400, {"error": ORCHESTRATOR_NO_OPERATOR}
+    status, answer = _remote.ask_mac("stop", found[0], timeout=operator_link.STOP_TIMEOUT)
+    _info("orchestrator", action="stop", outcome="stopped" if status == 200 else "refused",
+          by="phone" if q.gated else "mac")
+    if status != 200:
+        return status, answer
+    return 200, {"ok": True, "state": "stopped"}
+
+
 def _post_remote_pair_new(q: Query, _text: str):
     """A pairing code for `facilitator remote pair --name NAME`, with where
     the door listens, which the command prints for the owner to run on the
@@ -15285,6 +15388,8 @@ ROUTES = [
     # been read: a folder on this Mac goes straight into the state request
     Route("/project", _endpoint(_post_project_route, "text"), methods=["POST"]),
     Route("/operator/poll", OperatorPollRoute(), methods=["POST"]),
+    Route("/orchestrator/start", _endpoint(_post_orchestrator_start, "text", ORCHESTRATOR_BODY_MAX), methods=["POST"]),
+    Route("/orchestrator/stop", _endpoint(_post_orchestrator_stop, "text", ORCHESTRATOR_BODY_MAX), methods=["POST"]),
     Route("/remote/servers", _endpoint(_get_remote_servers), methods=["GET"]),
     Route("/remote/pair/new", _endpoint(_post_remote_pair_new, "text"), methods=["POST"]),
     Route("/remote/forget", _endpoint(_post_remote_forget, "text"), methods=["POST"]),
