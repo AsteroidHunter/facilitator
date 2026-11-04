@@ -1,4 +1,4 @@
-"""The first proof, live: the runner starts one real Claude Code agent through
+"""The first proof, live: the operator starts one real Claude Code agent through
 its ACP program on Haiku, hands it one message from a card on a scratch board,
 and the agent's answer lands on that card. Then everything it started is gone.
 
@@ -24,10 +24,10 @@ the scratch folder, and deletes Claude Code's transcript folder for the
 scratch project (named from the scratch folder, checked to hold its unique
 part). Nothing else under ~/.claude is touched. The whole test has 180 seconds.
 
-    cd app && FACILITATOR_LIVE_AGENTS=1 python3 -B -m unittest tests/live/test_runner_claude_live.py -v
+    cd app && FACILITATOR_LIVE_AGENTS=1 python3 -B -m unittest tests/live/test_operator_claude_live.py -v
 
 Install the program first, from the top of the checkout:
-    npm ci --prefix app/runner/agents/claude
+    npm ci --prefix app/agent_operator/agents/claude
 """
 
 import json
@@ -44,7 +44,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TESTS = HERE.parent
 sys.path.insert(0, str(TESTS))
-sys.path.insert(0, str(TESTS.parent / "runner"))
+sys.path.insert(0, str(TESTS.parent / "agent_operator"))
 
 import acp  # noqa: E402
 import agents  # noqa: E402
@@ -134,7 +134,7 @@ class ClaudeLive(unittest.TestCase):
             finally:
                 timing["took"] = time.monotonic() - timing["from"]
 
-        # -- the runner's one-card step
+        # -- the operator's one-card step
         try:
             done = cards.serve_card(cards.Board(board.base, board.key_file), lane, "haiku", ask, wait_seconds=30)
         except acp.AcpError as problem:

@@ -62,7 +62,7 @@ def _load_server():
 
 
 S = _load_server()
-remote_link = S.remote_link
+operator_link = S.operator_link
 MINUTE, HOUR, DAY = 60.0, 3600.0, 86400.0
 
 PAGE_READ = {"sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty",
@@ -784,18 +784,18 @@ class Lanes(Base):
         super().setUp()
         remote_dir = self.dir / "remote"
         remote_dir.mkdir()
-        server_key = remote_link.new_key()
-        remote_link.Store(remote_dir).save_servers([
+        server_key = operator_link.new_key()
+        operator_link.Store(remote_dir).save_servers([
             {"id": "lab", "name": "lab", "home": "/home/you", "top": "/home/you",
-             "key": remote_link.digest(server_key)}])
-        S._remote = remote_link.Remote(remote_dir, ROOT.parent)
+             "key": operator_link.digest(server_key)}])
+        S._remote = operator_link.Remote(remote_dir, ROOT.parent)
         S._remote.reload()
         self.key = S._remote.mint("demo", "lab")
-        self.gate = remote_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
+        self.gate = operator_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
 
     def door(self, method, path, query="", body=b""):
         headers = {"host": "board", "authorization": "Bearer " + self.key, **CURL}
-        return asyncio.run(ask(self.gate, method, path, query, body, headers, server=remote_link.SERVER_MARK))
+        return asyncio.run(ask(self.gate, method, path, query, body, headers, server=operator_link.SERVER_MARK))
 
     def test_a_servers_agent_works_its_own_lanes_cards_only(self):
         body = json.dumps({"text": "From the server", "every": "1 hour"}).encode()
@@ -826,7 +826,7 @@ class Lanes(Base):
         self.door("POST", "/schedule", "box=m3", json.dumps({"text": "x", "every": "1 hour"}).encode())
         self.assertIn("demo", S._lane_heard)
         self.assertIn("/schedule", S.LANE_ROUTES)
-        self.assertIn(("POST", "/schedule"), remote_link.AGENT_ROUTES)
+        self.assertIn(("POST", "/schedule"), operator_link.AGENT_ROUTES)
 
 
 class Damaged(Base):

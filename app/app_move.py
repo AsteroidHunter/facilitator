@@ -1,0 +1,409 @@
+"""Moving an old cloned Facilitator's board into the Facilitator app's board folder.
+
+`facilitator _move-from <old folder>` (run by the app, by its update and by its
+first-open setup) is one step for both ways in. It stops the old board, copies
+the old folder's data/ into this folder's data/ with each file checked by
+SHA-256, re-points the command link, the two skill links and the status line at
+this folder, and leaves the old folder as it was except for one marker file in
+its data/. For 7 days after, every start of the app asks `facilitator
+_move-check` whether the old folder is still as it was left and its cards are
+all still here; after 7 good days the app moves the old folder to the Trash.
+
+Records:
+  <board folder>/data/.moved-from.json   the old folder's path, the time of the
+                                         move and the SHA-256 of every file copied
+  <old folder>/data/.moved-to-app.json   the marker: this folder and the time
+
+Standard library only, and Python 3.9 compatible: the facilitator command runs
+this on whichever python3 macOS offers.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import data_folder
+
+RECORD = ".moved-from.json"
+MARKER = data_folder.APP_MARKER
+SETUP = ".facilitator-app-setup.json"
+STAGING = ".moving-from-staging"
+WAIT_DAYS = 7
+WAIT_SECONDS = WAIT_DAYS * 24 * 3600
+STOP_SECONDS = 60
+# never copied and never watched: the old board's Python, the pass hashes of the
+# Chrome window (the app has its own), the server's lock, the marker, and
+# anything of an unfinished move
+NOT_COPIED = (".venv", "window-keys.json", MARKER, *data_folder.LOCKS)
+# why a card may be missing from the app's board: deleted for good by the person
+GONE_KINDS = ("expire", "delete")
+
+
+class Refused(Exception):
+    """The move will not go on. headline is the one line; code is the exit code:
+    1 for a refusal, 3 when the old folder is a developer install, which stays."""
+
+    def __init__(self, headline, code=1):
+        super().__init__(headline)
+        self.headline = headline
+        self.code = code
+
+
+def _skipped(name):
+    return name in NOT_COPIED or name.startswith(".moving") or name == "__pycache__"
+
+
+def _json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def data_files(old):
+    """Every file and link under <old>/data except what is never copied, as
+    {relative path: SHA-256}, and the folders, relative, shortest first."""
+    base = Path(old) / data_folder.DATA_NAME
+    files, folders = {}, []
+    for top in sorted(os.listdir(base)):
+        if _skipped(top):
+            continue
+        stack = [top]
+        while stack:
+            rel = stack.pop()
+            path = base / rel
+            if os.path.isdir(path) and not os.path.islink(path):
+                folders.append(rel)
+                for name in sorted(os.listdir(path)):
+                    if name != "__pycache__":
+                        stack.append(rel + "/" + name)
+            else:
+                files[rel] = data_folder.file_hash(path)
+    folders.sort(key=lambda rel: (rel.count("/"), rel))
+    return files, folders
+
+
+# ---- finding the old folder ---------------------------------------------------
+
+def is_dev_install(old):
+    """Whether the folder is a developer's: its install record lists
+    tests/node_modules, or its desktop-app.json records a node or npm. Such a
+    clone keeps running from its folder."""
+    data = Path(old) / data_folder.DATA_NAME
+    record = _json(data / ".facilitator-install.json")
+    if isinstance(record, dict) and "tests/node_modules" in record:
+        return True
+    app = _json(data / "desktop-app.json")
+    return isinstance(app, dict) and any(app.get(name) for name in ("node", "npm"))
+
+
+def _clone_of(target):
+    """The cloned folder a command or skill link leads to: the folder holding
+    facilitator-command or facilitator, or the one three levels above a skill
+    folder (.agents/skills/facilitator)."""
+    try:
+        real = Path(os.path.realpath(target))
+    except OSError:
+        return None
+    if real.name == "facilitator" and real.parent.name == "skills" and real.parent.parent.name == ".agents":
+        return real.parent.parent.parent
+    if real.name in ("facilitator-command", "facilitator") and real.is_file():
+        return real.parent
+    return None
+
+
+def find_old_clone(clone, home=None):
+    """The old cloned folder this Mac's links lead to, or None: a folder that is
+    not clone and holds data/state.json. Looked for through the command link,
+    ~/.agents/skills/facilitator and the Claude Code skill link, in that order.
+    A developer install is skipped."""
+    home = Path(home) if home else Path.home()
+    clone_real = os.path.realpath(clone)
+    root = os.environ.get("CLAUDE_CONFIG_DIR")
+    claude = Path(root).expanduser() if root else home / ".claude"
+    for link in (home / ".local" / "share" / "facilitator" / "bin" / "facilitator",
+                 home / ".agents" / "skills" / "facilitator",
+                 claude / "skills" / "facilitator"):
+        if not link.is_symlink():
+            continue
+        found = _clone_of(link)
+        if (found is None or os.path.realpath(found) == clone_real
+                or not (found / data_folder.DATA_NAME / "state.json").is_file()):
+            continue
+        if is_dev_install(found):
+            continue
+        return found
+    return None
+
+
+# ---- the move -----------------------------------------------------------------
+
+def _stop_old_board(old):
+    """The old folder's own `facilitator stop`, on its own Python. Its output is
+    held back and said only if it fails."""
+    python = Path(old) / "data" / ".venv" / "bin" / "python3"
+    command = [str(python) if python.is_file() else sys.executable, str(Path(old) / "facilitator"), "stop"]
+    try:
+        done = subprocess.run(command, cwd=str(old), capture_output=True, text=True, timeout=STOP_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Refused(f"The old board in {old} could not be stopped ({type(error).__name__}).")
+    if done.returncode != 0:
+        lines = [line.strip() for line in (done.stderr + done.stdout).splitlines() if line.strip()]
+        raise Refused(f"The old board in {old} could not be stopped"
+                      + (f": {lines[-1]}" if lines else f" (it ended with {done.returncode})."))
+
+
+def _write_json(path, value):
+    temporary = Path(str(path) + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _refuse_checks(old, clone):
+    old, clone = Path(old), Path(clone)
+    if os.path.realpath(old) == os.path.realpath(clone):
+        raise Refused("That is this board's own folder, so there is nothing to move.")
+    if not (old / data_folder.DATA_NAME / "state.json").is_file():
+        raise Refused(f"{old} is not a finished Facilitator install: it has no data/state.json.")
+    if is_dev_install(old):
+        raise Refused(f"{old} is a developer install, which keeps running from its folder, so it was not moved.", code=3)
+    held = data_folder.unfinished(old)
+    if held:
+        raise Refused(f"{held[0]} {held[1]}")
+    if (clone / data_folder.DATA_NAME / "state.json").exists():
+        raise Refused(f"This board already holds cards ({clone / 'data' / 'state.json'}), so {old} was not moved.")
+    if not (clone / ".agents" / "skills" / "facilitator" / "SKILL.md").is_file() or not (clone / "facilitator-command").is_file():
+        raise Refused("This copy of Facilitator is missing its command or its skill, so nothing was moved.")
+    marker = _json(old / data_folder.DATA_NAME / MARKER)
+    if marker is not None and marker.get("board") != str(clone):
+        raise Refused(f"{old} was already moved into {marker.get('board')}.")
+
+
+def _copy_checked(old, staging, files, folders):
+    base = Path(old) / data_folder.DATA_NAME
+    for rel in folders:
+        os.makedirs(staging / rel, mode=0o700, exist_ok=True)
+    for rel, digest in files.items():
+        target = staging / rel
+        os.makedirs(target.parent, mode=0o700, exist_ok=True)
+        data_folder.copy_entry(base / rel, target)
+        if data_folder.file_hash(target) != digest or data_folder.file_hash(base / rel) != digest:
+            raise Refused(f"{rel} did not copy whole, so nothing was moved. The old folder is as it was.")
+
+
+def _merge(source, target, aside):
+    """source into target. Two folders are merged entry by entry, so a folder both
+    sides have (backups, logs) keeps what only the board folder held. Anything
+    else the move replaces goes to aside, never deleted. aside is never inside
+    source or target."""
+    if os.path.isdir(source) and not os.path.islink(source) and os.path.isdir(target) and not os.path.islink(target):
+        for name in sorted(os.listdir(source)):
+            _merge(source / name, target / name, aside / name)
+        os.rmdir(source)
+        return
+    if os.path.lexists(target):
+        os.makedirs(aside.parent, mode=0o700, exist_ok=True)
+        os.replace(target, aside)
+    os.replace(source, target)
+
+
+def _put_in_place(staging, data, aside, only_state):
+    """Each top-level entry of staging into data/: all but state.json first
+    (only_state False), then state.json alone (True), so a move cut off part way
+    has no state.json and can be run again."""
+    for name in sorted(os.listdir(staging)):
+        if (name == "state.json") == only_state:
+            _merge(staging / name, data / name, aside / name)
+
+
+def _verify_landed(files, data, state_only):
+    for rel, digest in files.items():
+        if (rel == "state.json") == state_only and data_folder.file_hash(data / rel) != digest:
+            raise Refused(f"{rel} did not land whole in this board's folder.")
+
+
+def _rewrite_strings(value, old, clone):
+    """value with every string that is, or starts inside, the old folder's path
+    changed to the same path in the board folder."""
+    if isinstance(value, str):
+        if value == str(old):
+            return str(clone)
+        if value.startswith(str(old) + os.sep):
+            return str(clone) + value[len(str(old)):]
+        return value
+    if isinstance(value, list):
+        return [_rewrite_strings(item, old, clone) for item in value]
+    if isinstance(value, dict):
+        return {key: _rewrite_strings(item, old, clone) for key, item in value.items()}
+    return value
+
+
+def repoint_records(old, clone):
+    """desktop-app.json: its paths into the old folder, now the board folder's."""
+    path = Path(clone) / "data" / "desktop-app.json"
+    record = _json(path)
+    if isinstance(record, dict):
+        swapped = _rewrite_strings(record, old, clone)
+        if swapped != record:
+            _write_json(path, swapped)
+
+
+def move_from(old, clone, say=lambda text: None, statusline=None):
+    """Move the old folder's board into clone (the app's board folder). Raises
+    Refused with one line when it will not, with nothing changed except that the
+    old board may have been stopped. statusline(old, clone) re-points the status
+    line (the command owns those helpers); shell_integration re-points the links.
+    Returns the move's record."""
+    old, clone = Path(old), Path(clone)
+    old = Path(os.path.realpath(old)) if old.exists() else old
+    _refuse_checks(old, clone)
+    _stop_old_board(old)
+    data = clone / data_folder.DATA_NAME
+    data.mkdir(mode=0o700, exist_ok=True)
+    staging = data / STAGING
+    if os.path.lexists(staging):
+        shutil.rmtree(staging)
+    staging.mkdir(mode=0o700)
+    files, folders = data_files(old)
+    _copy_checked(old, staging, files, folders)
+    when = time.time()
+    record = {"version": 1, "old": str(old), "board": str(clone), "moved_at": when,
+              "moved": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when)), "files": files}
+    marker = {"version": 1, "board": str(clone), "moved_at": when, "moved": record["moved"]}
+    # everything but state.json lands first and is checked; only then do the record
+    # and the marker go down, so the old board is never kept from starting by a move
+    # that did not get its copy whole. state.json goes in last: with the marker in
+    # place the old board cannot start on the same cards, and a move cut off before
+    # state.json lands can be run again
+    aside = data / ".moving-from-aside" / time.strftime("%Y%m%d-%H%M%S", time.localtime(when))
+    _put_in_place(staging, data, aside, False)
+    _verify_landed(files, data, False)
+    _write_json(data / RECORD, record)
+    _write_json(old / data_folder.DATA_NAME / MARKER, marker)
+    _put_in_place(staging, data, aside, True)
+    os.rmdir(staging)
+    _verify_landed(files, data, True)
+    import shell_integration
+    shell_integration.QUIET = True
+    shell_integration.repoint_from(old)
+    left = statusline(old, clone) if statusline else []
+    if left:
+        record["statusline_not_changed"] = left
+        _write_json(data / RECORD, record)
+    repoint_records(old, clone)
+    _write_json(data / SETUP, {"version": 1, "moved_from": str(old), "at": record["moved"]})
+    say("moved")
+    return record
+
+
+# ---- the check ----------------------------------------------------------------
+
+def decide(record, problems, now):
+    """The check's answer from the record, the problems found with the old
+    folder and the time: ("none", ""), ("fail", reason), ("due", "") or
+    ("ok", ""). Pure."""
+    if not isinstance(record, dict) or "old" not in record:
+        return "none", ""
+    failed = record.get("failed")
+    if isinstance(failed, dict) and failed.get("reason"):
+        return "fail", str(failed["reason"])
+    if problems:
+        return "fail", problems[0]
+    moved = record.get("moved_at")
+    if isinstance(moved, (int, float)) and now - moved >= WAIT_SECONDS:
+        return "due", ""
+    return "ok", ""
+
+
+def _app_card_ids(state):
+    ids = set()
+    for box in state.get("boxes") or []:
+        if isinstance(box, dict) and "id" in box:
+            ids.add(str(box["id"]))
+    for entry in state.get("bin") or []:
+        card = entry.get("card") if isinstance(entry, dict) else None
+        if isinstance(card, dict) and "id" in card:
+            ids.add(str(card["id"]))
+    return ids
+
+
+def _deleted_for_good(clone, since):
+    """The ids of cards the transcript says were deleted for good after since:
+    an expired Bin card or a deleted empty one."""
+    gone = set()
+    try:
+        with open(Path(clone) / "data" / "transcript.jsonl", encoding="utf-8") as lines:
+            for line in lines:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if (isinstance(row, dict) and row.get("kind") in GONE_KINDS
+                        and isinstance(row.get("ts"), (int, float)) and row["ts"] >= since):
+                    gone.add(str(row.get("box")))
+    except OSError:
+        pass
+    return gone
+
+
+def find_problems(record, clone):
+    """What is wrong with the old folder or the app's copy, as plain lines;
+    empty when the old folder is still there, marked and unchanged, and every
+    old card is still in the app's board or was deleted for good since."""
+    old = Path(record["old"])
+    base = old / data_folder.DATA_NAME
+    if not base.is_dir():
+        return [f"The old folder {old} is no longer there."]
+    marker = _json(base / MARKER)
+    if not isinstance(marker, dict) or marker.get("board") != str(clone) or marker.get("moved_at") != record.get("moved_at"):
+        return [f"The marker that keeps the old folder {old} from starting is gone or changed."]
+    try:
+        now_files, _ = data_files(old)
+    except OSError as error:
+        return [f"The old folder {old} could not be read ({error.strerror or 'error'})."]
+    before = record.get("files") or {}
+    for rel in sorted(before):
+        if rel not in now_files:
+            return [f"{rel} is gone from the old folder {old}."]
+        if now_files[rel] != before[rel]:
+            return [f"{rel} in the old folder {old} changed after the move."]
+    extra = sorted(set(now_files) - set(before))
+    if extra:
+        return [f"{extra[0]} was added to the old folder {old} after the move."]
+    old_state, new_state = _json(base / "state.json"), _json(Path(clone) / "data" / "state.json")
+    if not isinstance(old_state, dict) or not isinstance(new_state, dict):
+        return ["state.json could not be read in the old folder or in this board's folder."]
+    missing = sorted(_app_card_ids(old_state) - _app_card_ids(new_state))
+    if missing:
+        missing = sorted(set(missing) - _deleted_for_good(clone, float(record.get("moved_at") or 0)))
+    if missing:
+        return [f"Card {missing[0]} from the old folder is not in this board" + (f", nor are {len(missing) - 1} more." if len(missing) > 1 else ".")]
+    return []
+
+
+def move_check(clone, now=None):
+    """The answer {"answer": ..., "reason": ...} for the record in clone's
+    data/, hashing the old folder and reading both state files."""
+    record = _json(Path(clone) / "data" / RECORD)
+    now = time.time() if now is None else now
+    if not isinstance(record, dict) or "old" not in record:
+        return {"answer": "none", "reason": ""}
+    already = isinstance(record.get("failed"), dict)
+    problems = [] if already else find_problems(record, clone)
+    answer, reason = decide(record, problems, now)
+    out = {"answer": answer, "reason": reason, "old": record["old"]}
+    if answer in ("ok", "due"):
+        out["days_left"] = max(0, round((record["moved_at"] + WAIT_SECONDS - now) / 86400, 2))
+    return out
+
+
+def run_move_check(clone):
+    """One JSON line, as `facilitator _move-check` prints."""
+    try:
+        answer = move_check(clone)
+    except Exception as error:   # a check that cannot run is no reason to touch the old folder
+        answer = {"answer": "fail", "reason": f"The check could not run ({type(error).__name__}: {error})."}
+    return json.dumps(answer)

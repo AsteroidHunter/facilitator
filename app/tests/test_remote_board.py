@@ -239,7 +239,7 @@ class ServerEndToEnd(unittest.TestCase):
     @classmethod
     def link_pid(cls):
         try:
-            return int((cls.home / ".facilitator" / "link.lock").read_text().strip() or 0)
+            return int((cls.home / ".facilitator" / "operator.lock").read_text().strip() or 0)
         except (OSError, ValueError):
             return 0
 
@@ -369,7 +369,7 @@ class ServerEndToEnd(unittest.TestCase):
         door = f"http://127.0.0.1:{self.relay.port}"
         with NO_PROXY.open(door + "/remote/setup", timeout=10) as r:
             setup = r.read()
-        self.assertEqual(setup, (CLONE / ".agents/skills/facilitator/scripts/pair.py").read_bytes())
+        self.assertEqual(setup, (CLONE / "app/agent_operator/pair.py").read_bytes())
         # the owner's one line, in a terminal on the server, the code typed
         # at its prompt: the program comes in on standard input, so the code
         # has to come from the terminal
@@ -378,7 +378,7 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertEqual(status, 0, shown)
         self.assertIn("Pairing code from the Mac:", shown)
         self.assertIn("Paired with the board as lab.", shown)
-        self.assertIn("The link is connected.", shown)
+        self.assertIn("Connected to your board.", shown)
         top = self.home / ".facilitator"
         server_key = (top / "server.key").read_text().strip()
         self.assertNotIn(server_key, shown + paired.stdout)
@@ -386,7 +386,7 @@ class ServerEndToEnd(unittest.TestCase):
                          (0o700, 0o600, 0o700))
         for rel in ("skill/.agents/skills/facilitator/SKILL.md", "skill/.agents/skills/facilitator/scripts/onboard.py",
                     "skill/.agents/skills/facilitator/scripts/onboard",
-                    "skill/.agents/skills/facilitator/scripts/link.py",
+                    "operator/agent_operator.py", "operator/board.py", "operator/folders.py", "operator/remote.json",
                     "skill/.agents/skills/facilitator/scripts/magic.py", "skill/app/RUNBOOK.md",
                     "skill/docs/README.md", "skill/docs/servers.md", "skill/remote.json"):
             self.assertTrue((top / rel).is_file(), rel)
@@ -508,7 +508,7 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertEqual(self.get("/remote/servers")[1]["servers"], [])
         self.assertEqual(self.curl(config, "GET", "/remote/lane"), 401)
         self.assertNotIn(agent_key, (self.data / "remote" / "keys.json").read_text())
-        state = top / "link.state"
+        state = top / "operator.state"
         self.assertTrue(until(lambda: json.loads(state.read_text()).get("refused"), 30),
                         "the link did not stop when the board forgot its key")
 
@@ -518,7 +518,7 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertIn("remotelink", text)
         for secret in (server_key, agent_key, code, code.replace("-", "")):
             self.assertNotIn(secret, text)
-        link_log = (top / "link.log").read_text()
+        link_log = (top / "operator.log").read_text()
         for secret in (server_key, agent_key, str(self.relay.port)):
             self.assertNotIn(secret, link_log)
 

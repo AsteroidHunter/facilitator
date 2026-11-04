@@ -224,6 +224,17 @@ interface TrailInput {
   h?: [number, number][]; time?: number; until?: number;
 }
 type TrailEntry = TrailInput & { time: number };
+// a return to the app (card-report.js, inputTrail's appreturn): an element as its tag, id
+// and, for what held the focus, its classes; when the first of each event came between
+// the hide and the show (Date.now); the return being watched; and the record it sends
+interface ReturnPlace { tag: string; id: string; cls?: string }
+interface ReturnFirsts { focus?: number; touch?: number; touchOn?: ReturnPlace; key?: number }
+interface AppReturnRecord {
+  kind: "appreturn"; v: 1; n: number; start: number; away: number; reason: string;
+  hide: ReturnPlace | null; show: ReturnPlace | null; focus: number | null; hasFocus: boolean; hasFocus1s: boolean | null;
+  touch: number | null; touchOn: ReturnPlace | null; key: number | null; ua?: string;
+}
+interface ReturnWatch { shown: number; record: AppReturnRecord; timers: number[] }
 interface TrailWatch {
   entry: TrailInput & { h: [number, number][] };
   began: number;

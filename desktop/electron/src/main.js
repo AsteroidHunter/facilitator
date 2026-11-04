@@ -348,8 +348,24 @@ function run() {
     }
     // the folder exists now: its real path is the one the guard and the board agree on
     try { config.folder = fs.realpathSync(config.folder); } catch (e) { /* the guard says so */ }
+    // the 7 days after an old folder's board was moved in: the check runs at each start,
+    // beside the board's own start (it hashes the old folder, which can take a while), and
+    // a test run records the Trash call instead of making it
+    const { checkMoveFrom } = require("./board-folder");
+    checkMoveFrom({ folder: config.folder, log, trash: trashOld })
+      .catch(error => log({ kind: "move-check", event: "unexpected", detail: error instanceof Error ? error.message : String(error), level: "error" }));
     if (got.setupNeeded) onSetupNeeded();
     else startBoard();
+  }
+
+  // the old folder to the Trash, never deleted outright; test runs write the call down
+  // (trash-calls.jsonl in the profile) and move nothing
+  async function trashOld(old) {
+    if (testRun) {
+      fs.appendFileSync(path.join(profile.dir, "trash-calls.jsonl"), JSON.stringify({ path: old }) + "\n");
+      return;
+    }
+    await require("electron").shell.trashItem(old);
   }
 
   // the person's setup has not run (data/.facilitator-app-setup.json is missing): the

@@ -32,7 +32,7 @@ VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
 
 
 class BoardError(Exception):
-    """The board did not answer, or answered something the runner cannot go on from."""
+    """The board did not answer, or answered something the operator cannot go on from."""
 
 
 class Board:

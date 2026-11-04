@@ -1,7 +1,7 @@
-"""The agent programs the runner may start, and what each one needs.
+"""The agent programs the operator may start, and what each one needs.
 
 The table below is the whole list. Nothing the board sends can add to it: a
-request names an agent, and the runner looks the name up here. The code that
+request names an agent, and the operator looks the name up here. The code that
 starts an agent takes the table as a parameter (KNOWN is only the default),
 so a test can pass its own.
 
@@ -34,7 +34,7 @@ KNOWN = {
         "node": 22,
         "program": "agents/claude/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js",
         "env": {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"},
-        "install": "npm ci --prefix app/runner/agents/claude",
+        "install": "npm ci --prefix app/agent_operator/agents/claude",
     },
 }
 
@@ -72,7 +72,7 @@ def launch(name, table=None, environ=None, base=None):
     known = KNOWN if table is None else table
     entry = known.get(name) if isinstance(name, str) else None
     if not isinstance(entry, dict):
-        raise AgentUnavailable("this runner does not know an agent called %r" % (name,))
+        raise AgentUnavailable("this operator does not know an agent called %r" % (name,))
     label = entry.get("label") or name
     install = entry.get("install")
     how = " Install it with: %s" % install if install else ""

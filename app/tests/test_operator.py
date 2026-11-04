@@ -1,4 +1,4 @@
-"""The server's link (scripts/link.py in the skill), with HOME a scratch
+"""The server's operator (app/agent_operator/), with HOME a scratch
 folder for the server's account and a stand-in for the board's agent door.
 
   questions the three questions in the folder picker's shape and with its
@@ -8,14 +8,14 @@ folder for the server's account and a stand-in for the board's agent door.
             running git, a worktree's included
   only      a question that is not one of the three, or not in its shape, is
             refused, and nothing it carries is run
-  link      it connects out, answers the board's questions on the next poll,
+  operator  it connects out, answers the board's questions on the next poll,
             keeps trying while the board is away and connects again when it is
             back; it stops when the board refuses its key; a proxy in the
             account's settings is never used; its log holds no key
-  one       start runs one link in the background, a second start finds it,
+  one       start runs one operator in the background, a second start finds it,
             status says so and stop ends it
 
-    python3 -B -m unittest tests/test_server_link.py
+    python3 -B -m unittest tests/test_operator.py
 """
 
 import http.server
@@ -34,12 +34,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CLONE = HERE.parent.parent
-LINK = CLONE / ".agents" / "skills" / "facilitator" / "scripts" / "link.py"
+OPERATOR_DIR = CLONE / "app" / "agent_operator"
+OPERATOR = OPERATOR_DIR / "agent_operator.py"
+FOLDERS = OPERATOR_DIR / "folders.py"
 SERVER_KEY = "s-" + "z" * 40
 
 
-def load_link():
-    spec = importlib.util.spec_from_file_location("server_link_under_test", LINK)
+def load_folders():
+    spec = importlib.util.spec_from_file_location("folders_under_test", FOLDERS)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -56,7 +58,7 @@ def until(check, seconds=20.0):
 
 
 class Questions(unittest.TestCase):
-    """The answers, from link.py loaded here, with HOME the scratch home."""
+    """The answers, from folders.py loaded here, with HOME the scratch home."""
 
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="sl-q-", dir="/tmp")).resolve()
@@ -68,7 +70,7 @@ class Questions(unittest.TestCase):
         os.symlink(self.home / "alpha", self.home / "alias")
         self.saved = os.environ.get("HOME")
         os.environ["HOME"] = str(self.home)
-        self.link = load_link()
+        self.link = load_folders()
 
     def tearDown(self):
         os.environ["HOME"] = self.saved
@@ -159,11 +161,12 @@ class Door(http.server.ThreadingHTTPServer):
 
 
 class DoorHandler(http.server.BaseHTTPRequestHandler):
-    """The board's door, as far as a link sees it: each poll takes the next
+    """The board's door, as far as an operator sees it: each poll takes the next
     question off the queue and leaves its answers here."""
     asks = []
     answers = []
     polls = 0
+    versions = []
     refuse = False
 
     def log_message(self, *args):
@@ -177,6 +180,7 @@ class DoorHandler(http.server.BaseHTTPRequestHandler):
             status, payload = 401, {"error": "this server's key is not known: pair it again"}
         else:
             DoorHandler.polls += 1
+            DoorHandler.versions.append(body.get("version"))
             DoorHandler.answers += body.get("answers") or []
             asks = DoorHandler.asks[:1]
             del DoorHandler.asks[:1]
@@ -192,23 +196,25 @@ class DoorHandler(http.server.BaseHTTPRequestHandler):
 
 
 class Running(unittest.TestCase):
-    """link.py run as its own process, as the setup program starts it."""
+    """agent_operator.py run as its own process, as the setup program starts it."""
 
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="sl-run-", dir="/tmp")).resolve()
         (self.home / "work").mkdir()
         self.top = self.home / ".facilitator"
-        scripts = self.top / "skill" / ".agents" / "skills" / "facilitator" / "scripts"
-        scripts.mkdir(parents=True)
-        shutil.copy(LINK, scripts / "link.py")
-        self.script = scripts / "link.py"
+        folder = self.top / "operator"
+        folder.mkdir(parents=True)
+        for name in ("agent_operator.py", "board.py", "folders.py"):
+            shutil.copy(OPERATOR_DIR / name, folder / name)
+        self.script = folder / "agent_operator.py"
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
-        (self.top / "skill" / "remote.json").write_text(json.dumps({
+        (folder / "remote.json").write_text(json.dumps({
             "server": "lab", "name": "lab", "home": str(self.top), "board": f"http://127.0.0.1:{self.port}"}))
         (self.top / "server.key").write_text(SERVER_KEY + "\n")
         DoorHandler.asks, DoorHandler.answers, DoorHandler.polls, DoorHandler.refuse = [], [], 0, False
+        DoorHandler.versions = []
         self.door = None
         self.env = {**os.environ, "HOME": str(self.home), "http_proxy": "http://127.0.0.1:9",
                     "HTTP_PROXY": "http://127.0.0.1:9", "PYTHONDONTWRITEBYTECODE": "1"}
@@ -229,20 +235,20 @@ class Running(unittest.TestCase):
         self.door.server_close()
         self.door = None
 
-    def link(self, *words):
+    def operator(self, *words):
         return subprocess.run([sys.executable, "-B", str(self.script), *words], env=self.env,
                               capture_output=True, text=True, timeout=30)
 
     def state(self):
         try:
-            return json.loads((self.top / "link.state").read_text())
+            return json.loads((self.top / "operator.state").read_text())
         except (OSError, ValueError):
             return {}
 
     def test_it_answers_through_a_drop_and_stops_when_refused(self):
         self.open_door()
-        self.assertEqual(self.link("start").returncode, 0)
-        self.assertTrue(until(lambda: self.state().get("connected")), "the link did not connect")
+        self.assertEqual(self.operator("start").returncode, 0)
+        self.assertTrue(until(lambda: self.state().get("connected")), "the operator did not connect")
         DoorHandler.asks.append({"id": "a1", "op": "dirs", "args": ["", ""]})
         self.assertTrue(until(lambda: DoorHandler.answers), "the answer did not come back")
         got = DoorHandler.answers[0]
@@ -251,42 +257,49 @@ class Running(unittest.TestCase):
         self.assertEqual([d["name"] for d in got["answer"]["dirs"]], ["work"])
         # the board goes away, and comes back
         self.close_door()
-        self.assertTrue(until(lambda: self.state().get("connected") is False, 30), "the link did not notice")
-        self.assertIn("but the board cannot be reached now", self.link("status").stdout)
+        self.assertTrue(until(lambda: self.state().get("connected") is False, 30), "the operator did not notice")
+        self.assertIn("Not connected to your board right now", self.operator("status").stdout)
         time.sleep(3)
         self.open_door()
-        self.assertTrue(until(lambda: self.state().get("connected"), 30), "the link did not connect again")
-        self.assertIn("is connected to the board", self.link("status").stdout)
+        self.assertTrue(until(lambda: self.state().get("connected"), 30), "the operator did not connect again")
+        self.assertIn("Connected to your board", self.operator("status").stdout)
         # the board forgets this server
         DoorHandler.refuse = True
-        self.assertTrue(until(lambda: self.state().get("refused"), 30), "the link did not stop when refused")
-        self.assertTrue(until(lambda: "not running" in self.link("status").stdout, 10))
-        log = (self.top / "link.log").read_text()
+        self.assertTrue(until(lambda: self.state().get("refused"), 30), "the operator did not stop when refused")
+        self.assertTrue(until(lambda: "not running" in self.operator("status").stdout, 10))
+        log = (self.top / "operator.log").read_text()
         self.assertIn("connected to the board", log)
         self.assertIn("pair this server again", log)
         self.assertNotIn(SERVER_KEY, log)
         self.assertNotIn(str(self.port), log)
 
-    def test_one_link_per_account(self):
+    def test_one_operator_per_account(self):
         self.open_door()
-        first = self.link("start")
-        self.assertIn("The link runs in the background", first.stdout)
-        self.assertIn("The link already runs", self.link("start").stdout)
-        held = self.link("status").stdout
-        self.assertIn("The link runs", held)
-        pid = int((self.top / "link.lock").read_text())
-        self.assertIn("The link is stopped.", self.link("stop").stdout)
+        first = self.operator("start")
+        self.assertIn("Started.", first.stdout)
+        self.assertIn("Already running", self.operator("start").stdout)
+        self.assertTrue(until(lambda: self.state().get("connected")), "no connection")
+        held = self.operator("status").stdout
+        self.assertIn("Connected to your board", held)
+        pid = int((self.top / "operator.lock").read_text())
+        self.assertIn("Stopped.", self.operator("stop").stdout)
         self.assertTrue(until(lambda: subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode != 0, 5))
-        self.assertIn("not running", self.link("status").stdout)
-        # what the link writes; the key is the setup program's (test_remote_board)
-        for name in ("link.lock", "link.state", "link.log"):
+        self.assertIn("not running", self.operator("status").stdout)
+        # what the operator writes; the key is the setup program's (test_remote_board)
+        for name in ("operator.lock", "operator.state", "operator.log"):
             self.assertEqual(os.stat(self.top / name).st_mode & 0o077, 0, name)
 
+    def test_each_poll_carries_the_operator_version(self):
+        self.open_door()
+        self.assertEqual(self.operator("start").returncode, 0)
+        self.assertTrue(until(lambda: DoorHandler.versions), "no poll arrived")
+        self.assertEqual(set(DoorHandler.versions), {"1"})
+
     def test_without_a_record_it_says_so(self):
-        (self.top / "skill" / "remote.json").unlink()
-        r = self.link("start")
+        (self.top / "operator" / "remote.json").unlink()
+        r = self.operator("start")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("not set up on a server", r.stdout)
+        self.assertIn("not paired yet", r.stdout)
 
 
 if __name__ == "__main__":
