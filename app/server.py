@@ -5811,7 +5811,6 @@ def _phone_box(b: dict) -> dict:
         "pendingStates": _pending_states(b),
         "notedTexts": _noted_texts(b),
         **_card_refs_reading(b),
-        **_card_schedules_reading(b),
         "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
         # the card's last COMPLETED reply: its own name, when it was completed,
         # and the messages it was given, which is what the box above the answer
@@ -6060,8 +6059,6 @@ def _ui_state() -> dict:
                 # {title: id} as they were found when each was written, only on
                 # a card that has any (_card_refs_reading)
                 **_card_refs_reading(b),
-                # the card's scheduled messages, only on a card that has any
-                **_card_schedules_reading(b),
                 "ws": b.get("ws"), "task": b.get("task"),
                 # the card's own worktree, empty for a card that has never
                 # been moved; the bar reads the lane's standing branch then
@@ -9223,8 +9220,6 @@ SCHEDULE_UNIT_WORDS = {"minute": "minutes", "minutes": "minutes", "min": "minute
 SCHEDULE_UNIT_SECONDS = {"minutes": 60, "hours": 3600}
 SCHEDULE_AT = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 SCHEDULE_CLOCK = re.compile(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?")
-SCHEDULE_DAY_SHORT = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-SCHEDULE_MONTH_SHORT = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
 def _sched_now() -> float:
@@ -9425,17 +9420,6 @@ def _sched_iso(ts: float) -> str:
     return datetime.datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
 
 
-def _sched_when(ts: float, now: float) -> str:
-    """A due time as the card's chip writes it: Tue 9:00 AM within the coming
-    week, Nov 12, 9:00 AM beyond it, on this Mac's clock. No today or
-    tomorrow, which would be wrong the next morning."""
-    dt = datetime.datetime.fromtimestamp(ts)
-    clock = _sched_show([dt.hour, dt.minute])
-    if 0 <= (dt.date() - datetime.date.fromtimestamp(now)).days < 7:
-        return f"{SCHEDULE_DAY_SHORT[dt.weekday()]} {clock}"
-    return f"{SCHEDULE_MONTH_SHORT[dt.month - 1]} {dt.day}, {clock}"
-
-
 def _card_schedules(card: dict) -> list:
     """One card's schedules, the well-formed ones; a missing or malformed list
     reads empty, and a damaged record is skipped, not raised on."""
@@ -9454,27 +9438,6 @@ def _set_schedules(card: dict, held: list) -> None:
         card["schedules"] = held
     else:
         card.pop("schedules", None)
-
-
-def _card_schedules_reading(b: dict) -> dict:
-    """The card's schedules as a reading carries them, only on a card that has
-    any, so every other card reads as it always did. Everything the chip draws
-    is here, from the saved schedule alone: whether it is once, its step (unit
-    and n, or the weekdays on), when it is next due as seconds and as the Mac
-    writes it, and the agent that set it."""
-    held = _card_schedules(b)
-    if not held:
-        return {}
-    now = _sched_now()
-    rows = []
-    for s in sorted(held, key=lambda s: s["next"]):
-        row = {"id": s["id"], "once": s["kind"] == "once", "next": s["next"],
-               "nextText": _sched_when(s["next"], now),
-               "by": s["by"] if isinstance(s.get("by"), str) else ""}
-        if s["kind"] == "every":
-            row.update({k: s["rule"][k] for k in ("unit", "n", "on") if k in s["rule"]})
-        rows.append(row)
-    return {"schedules": rows}
 
 
 def _schedule_out(s: dict) -> dict:

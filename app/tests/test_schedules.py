@@ -5,7 +5,7 @@ hands and the Mac's time zone fixed.
 
   set       a schedule for one time or a repeat is kept on its card and
             answered {ok, id, next}; asking the same again is the one already
-            kept; the card's list and the pages' readings carry it
+            kept; the card's list carries it
   rules     each kind of repeat, its first time and the ones after it,
             weekends skipped, clock times held through the clock change, and
             the board's own words for a rule read back as the same rule
@@ -252,29 +252,15 @@ class Set(Base):
         self.assertEqual(status, 200)
         self.assertEqual(self.listed("m2")[0]["by"], S._agent_class("facilitator"))
 
-    def test_the_readings_carry_what_the_chip_draws_and_nothing_an_agent_wrote(self):
-        self.schedule({"text": "Secret words the chip must not show", "every": "3 days at 9:00 AM"}, who="opus")
-        self.schedule({"text": "Once only", "at": "2026-11-03T12:00"}, who="opus")
+    def test_the_readings_carry_nothing_of_the_schedules(self):
+        self.schedule({"text": "Secret words for the agent", "every": "3 days at 9:00 AM"}, who="opus")
         for status, board in (self.page("GET", "/state"),
                               asyncio.run(ask(self.app, "GET", "/m/state", "", b"", PAGE_READ,
                                               server=("127.0.0.1", S.BRIDGE_PORT)))):
             self.assertEqual(status, 200)
             card = next(b for b in board["boxes"] if b["id"] == "m1")
-            rows = card["schedules"]
-            self.assertEqual([r["next"] for r in rows],
-                             [local(2026, 11, 3, 12, 0), local(2026, 11, 4, 9, 0)])
-            once, repeat = rows
-            self.assertEqual((once["once"], once["nextText"], once["by"]), (True, "Tue 12:00 PM", "opus"))
-            self.assertEqual((repeat["once"], repeat["unit"], repeat["n"], repeat["nextText"]),
-                             (False, "days", 3, "Wed 9:00 AM"))
+            self.assertNotIn("schedules", card)
             self.assertNotIn("Secret words", json.dumps(card))
-            self.assertNotIn("schedules", next(b for b in board["boxes"] if b["id"] == "m2"))
-
-    def test_when_the_chip_names_a_day(self):
-        self.assertEqual(S._sched_when(local(2026, 11, 3, 15, 5), self.now), "Tue 3:05 PM")
-        self.assertEqual(S._sched_when(local(2026, 11, 9, 0, 0), self.now), "Mon 12:00 AM")
-        self.assertEqual(S._sched_when(local(2026, 11, 10, 9, 0), self.now), "Nov 10, 9:00 AM")
-        self.assertEqual(S._sched_when(local(2026, 12, 25, 21, 30), self.now), "Dec 25, 9:30 PM")
 
 
 class Rules(Base):
@@ -844,7 +830,6 @@ class Damaged(Base):
         for bad in ("soon", 5, {"a": 1}, None):
             S._box("m1")["schedules"] = bad
             self.assertEqual(S._card_schedules(S._box("m1")), [])
-            self.assertEqual(S._card_schedules_reading(S._box("m1")), {})
         self.assertEqual(self.tick(), 0)
 
 
