@@ -95,7 +95,10 @@ OPS = frozenset({"dirs", "mkdir", "describe"})
 # limits and refusals answer it, and what the page reads (/magic/body,
 # /magic/img) stays the Mac's. A widget's agent answers in it and reads its
 # record the same way; what its page sends (/magic/send, /magic/state) is the
-# board's own page's and never an agent's
+# board's own page's and never an agent's. An agent sets, reads and cancels a
+# scheduled message on its lane's own cards (/schedule, /schedules and
+# /schedule/cancel, which names the card too, so the lane can be read from it
+# and the board refuses a schedule that is on another card)
 AGENT_ROUTES = {
     ("GET", "/wait"): "owner", ("POST", "/ack"): "owner", ("GET", "/fresh"): "owner",
     ("GET", "/unread"): "owner", ("POST", "/create"): "owner",
@@ -104,6 +107,7 @@ AGENT_ROUTES = {
     ("POST", "/park"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
     ("GET", "/magic"): "box", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
+    ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
     ("GET", "/remote/lane"): "lane",
 }
 # the door's own routes, which the gate answers itself

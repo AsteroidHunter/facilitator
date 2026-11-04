@@ -140,6 +140,8 @@ Link cards only when the person asks you to, and never on your own: do not link 
 
 `agent=` names you, as on `/wait`. The board keeps when each link was made and by whom, and keeps one link however often it is made. `GET /links?box=ID` answers `links`, the cards a card links to, and `backlinks`, the cards linking to it, each with its id, current title, section, time and agent; `POST /unlink?from=ID&to=OTHER` takes one away. `GET /links/all` answers every link on the board at once: `links`, oldest first, each `{from, to, ts, agent}`, and `cards`, every card at either end of one, each with the fields `/props` gives it (see Card properties). Links outlast renames and section moves and go when either card is deleted for good. The Mac board has no button for them in its top bar for now; still name the other card by its title in replies.
 
+When you split a card, continue one in a new card, or fold one into another on the person's word, write the matching line once in your first reply on the new or merged card: `continues:: [[Earlier title]]`, `split from:: [[Original title]]`, or `merged into:: [[Target title]]`.
+
 ## Card properties
 
 When you start work for a card on a git branch, set the card's branch, and its status in a few words on where that work stands; change the status as the work moves, and when the work is merged or dropped, clear both with an empty value:
@@ -149,6 +151,10 @@ When you start work for a card on a git branch, set the card's branch, and its s
     curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&branch=&status=&agent=opus"
 
 `agent=` names you, as on `/link`. Each is one line of free text, up to 200 characters (write a space as `+`), kept with when it was set and by whom; setting the value it already has changes nothing. The status is your own word and is not the card's section or colour. `GET /props?box=ID` answers the card's `id` (it never changes; the board shows `m12` as 12), `title`, `owner` (its lane), `section`, `made`, `changed`, `branch` and `status`. `made` and `changed` are kept on the card in `state.json` and move with every row the board writes about it to `transcript.jsonl`: the time of its create row and of its newest row, so a message, a reply, a rename, a move or a link counts as a change and reading a card does not. A card saved before the board kept them was given both once from the transcript; they no longer depend on it. Times are seconds since 1970, as on `/links`. The branch and the status outlast renames and restarts, wait in the Bin with the card and go when it is deleted for good. The board does not show any of this.
+
+## Reminders
+
+Set a schedule when the person asks for work later or on a repeat: `POST /schedule?box=ID&agent=NAME`, body `{"text":"...","at":"2026-11-05T09:00"}` once, or `{"text":"...","every":"3 days at 9:00 AM"}` to repeat. Write text as a note to yourself that needs no other context. Check the `next` it answers. `GET /schedules?box=ID` lists; `POST /schedule/cancel?id=ID&box=ID` removes.
 
 ## Status changes
 

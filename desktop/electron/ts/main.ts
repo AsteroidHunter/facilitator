@@ -7,7 +7,7 @@ const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { app }: typeof import("electron") = require("electron");
-const { chooseProfile, bakedCheckoutOf }: import("./pure/profile").Api = require("./pure/profile");
+const { chooseProfile, bakedCheckoutOf, layoutOf }: import("./pure/profile").Api = require("./pure/profile");
 
 // a test run never puts electron's error box up for an uncaught error: it says it
 // on standard error and ends, so nothing appears on the Mac's screen
@@ -23,8 +23,9 @@ function readOr(file: string): string | null {
 }
 
 const bakedText = app.isPackaged ? readOr(path.join(process.resourcesPath, "facilitator-app.json")) : null;
+const layout = layoutOf(bakedText);
 const profile = chooseProfile({ envProfile: process.env.FACILITATOR_APP_PROFILE || "", isPackaged: app.isPackaged,
-                                bakedCheckout: bakedCheckoutOf(bakedText) });
+                                bakedCheckout: bakedCheckoutOf(bakedText), layout });
 
 if (profile.kind === "refuse") {
   process.stderr.write("development launches need FACILITATOR_APP_PROFILE\n");
@@ -323,6 +324,42 @@ function run() {
     }
   }
 
+  // a release build lays its board folder out first (board-folder.js): the program
+  // copied out of the bundle, data/.venv made from the bundled Python. then the board
+  // starts, unless the person's setup has not run yet. the other builds start at once
+  function begin() {
+    if (layout === "app" && !config.error) prepareThenStart().catch(error => failPrepare(error));
+    else startBoard();
+  }
+
+  function failPrepare(error: unknown) {
+    const text = `Facilitator could not get its board folder ready. ${error instanceof Error ? error.message : String(error)}`;
+    log({ kind: "board-folder", event: "failed", step: "unexpected", detail: text, level: "error" });
+    status!.show("error", text, begin);
+  }
+
+  async function prepareThenStart() {
+    const { prepareBoardFolder }: import("./board-folder").Api = require("./board-folder");
+    const got = await prepareBoardFolder({ folder: config.folder!, resources: process.resourcesPath, port: config.port!, log });
+    if (quitState !== "running") return;
+    if (!got.ok) {
+      status!.show("error", got.text, begin);
+      return;
+    }
+    // the folder exists now: its real path is the one the guard and the board agree on
+    try { config.folder = fs.realpathSync(config.folder!); } catch (e) { /* the guard says so */ }
+    if (got.setupNeeded) onSetupNeeded();
+    else startBoard();
+  }
+
+  // the person's setup has not run (data/.facilitator-app-setup.json is missing): the
+  // board is not started. the first-open screen fills this hook; until it does, the
+  // status view says so, and Try again looks again
+  function onSetupNeeded() {
+    log({ kind: "setup", event: "needed", folder: config.folder });
+    status!.show("error", "Facilitator is not set up on this Mac yet.", begin);
+  }
+
   function startBoard() {
     if (config.error) {
       log({ kind: "config", source: config.source, port: null, env_names: [], missing: null });
@@ -333,7 +370,7 @@ function run() {
     log({ kind: "config", source: config.source, port: config.port, env_names: Object.keys(config.env!),
           missing: missing ? missing.missing : null });
     if (missing) {
-      status!.show("error", missing.text, startBoard);
+      status!.show("error", missing.text, begin);
       return;
     }
     if (guard && guard.alive()) return;
@@ -847,7 +884,7 @@ function run() {
             return { t, op: op || null, id: Number((/^window:(\d+):/.exec(w.getMediaSourceId()) || [])[1]) || null,
                      bounds: w.getBounds(), content: w.getContentSize(), min: w.getMinimumSize(),
                      visible: w.isVisible(), minimized: w.isMinimized(), background, focusSeen: { ...focusSeen },
-                     url: w.webContents.getURL(),
+                     url: w.webContents.getURL(), status: { state: status!.state, text: status!.text },
                      frames: w.webContents.mainFrame.framesInSubtree.slice(1).map(f => f.url) };
           },
           quitMenu: () => Menu.sendActionToFirstResponder("terminate:"),
@@ -875,6 +912,6 @@ function run() {
         },
       });
     }
-    startBoard();
+    begin();
   });
 }

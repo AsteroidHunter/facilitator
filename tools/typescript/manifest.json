@@ -85,6 +85,10 @@
       "output": "desktop/electron/src/app-settings.js"
     },
     {
+      "source": "desktop/electron/ts/board-folder.ts",
+      "output": "desktop/electron/src/board-folder.js"
+    },
+    {
       "source": "desktop/electron/ts/board-window.ts",
       "output": "desktop/electron/src/board-window.js"
     },
@@ -131,6 +135,10 @@
     {
       "source": "desktop/electron/ts/pure/agent-key.ts",
       "output": "desktop/electron/src/pure/agent-key.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/board-folder.ts",
+      "output": "desktop/electron/src/pure/board-folder.js"
     },
     {
       "source": "desktop/electron/ts/pure/clock.ts",

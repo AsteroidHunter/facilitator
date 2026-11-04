@@ -19,6 +19,7 @@ class StatusView {
     this.win = win;
     this.view = null;
     this.state = "none";
+    this.text = null;
     this.onRetry = null;
     this.fit = () => this._fit();
     win.on("resize", this.fit);
@@ -42,6 +43,7 @@ class StatusView {
   // has loaded
   show(state, text, onRetry = null, button = "Try again") {
     this.state = state;
+    this.text = text;
     this.onRetry = state === "error" ? onRetry : null;
     if (!this.view) {
       this.view = new WebContentsView({
@@ -60,6 +62,7 @@ class StatusView {
 
   hide() {
     this.state = "none";
+    this.text = null;
     this.onRetry = null;
     const view = this.view;
     if (!view) return;

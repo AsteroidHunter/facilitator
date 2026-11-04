@@ -3,6 +3,7 @@
 // the board's own data/run.config.json read the way the server reads it, else 8877.
 // the words are the root's own
 const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 
 const NO_FOLDER = "No board folder is set for this app.";
@@ -62,11 +63,24 @@ function settle(folder: unknown, portText: string, source: ConfigSource, env: un
   return { folder: realOrSame(folder, realpath), port, source, env: kept };
 }
 
-function resolveConfig(env: EnvVars, baked: BakedApp | null, realpath: (folder: string) => string = fs.realpathSync, readFile: (file: string, encoding: "utf8") => string = fs.readFileSync): ResolvedConfig {
+// the board folder of a release build: the app's own folder in the person's Library,
+// holding the program the app copied there and the board's data/
+function appBoardFolder(home: string = os.homedir()): string {
+  return path.join(home, "Library", "Application Support", "Facilitator", "board");
+}
+
+function resolveConfig(env: EnvVars, baked: BakedApp | null, realpath: (folder: string) => string = fs.realpathSync, readFile: (file: string, encoding: "utf8") => string = fs.readFileSync, home: string = os.homedir()): ResolvedConfig {
   let folder = null;
   let source: ConfigSource = baked ? "file" : "none";
   let extra = {};
-  if (env.FACILITATOR_APP_CHECKOUT) {
+  if (baked && baked.layout === "app") {
+    // a release build keeps its board in its own folder. only a test run, which also
+    // names a profile of its own, may name another folder, so a stray variable on a
+    // person's Mac never moves the board; FACILITATOR_APP_CHECKOUT means nothing here
+    folder = env.FACILITATOR_APP_BOARD && env.FACILITATOR_APP_PROFILE ? env.FACILITATOR_APP_BOARD : appBoardFolder(home);
+    source = "app";
+    extra = baked.env ?? {};
+  } else if (env.FACILITATOR_APP_CHECKOUT) {
     folder = env.FACILITATOR_APP_CHECKOUT;
     source = "env";
   } else if (baked && baked.checkout) {
@@ -126,6 +140,6 @@ function guardFlags(env: EnvVars, bundle: string | null): string[] {
   return flags;
 }
 
-module.exports = { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, reloadsAtReady,
+module.exports = { resolveConfig, appBoardFolder, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, reloadsAtReady,
                    guardFlags, NO_FOLDER, NEEDED, DEFAULT_PORT, PORT_MIN, PORT_MAX } satisfies Api;
-export type Api = { resolveConfig: typeof resolveConfig; readRunConfig: typeof readRunConfig; configuredPort: typeof configuredPort; firstFullScreen: typeof firstFullScreen; checkFiles: typeof checkFiles; originOf: typeof originOf; originFromReady: typeof originFromReady; reloadsAtReady: typeof reloadsAtReady; guardFlags: typeof guardFlags; NO_FOLDER: typeof NO_FOLDER; NEEDED: typeof NEEDED; DEFAULT_PORT: typeof DEFAULT_PORT; PORT_MIN: typeof PORT_MIN; PORT_MAX: typeof PORT_MAX };
+export type Api = { resolveConfig: typeof resolveConfig; appBoardFolder: typeof appBoardFolder; readRunConfig: typeof readRunConfig; configuredPort: typeof configuredPort; firstFullScreen: typeof firstFullScreen; checkFiles: typeof checkFiles; originOf: typeof originOf; originFromReady: typeof originFromReady; reloadsAtReady: typeof reloadsAtReady; guardFlags: typeof guardFlags; NO_FOLDER: typeof NO_FOLDER; NEEDED: typeof NEEDED; DEFAULT_PORT: typeof DEFAULT_PORT; PORT_MIN: typeof PORT_MIN; PORT_MAX: typeof PORT_MAX };
