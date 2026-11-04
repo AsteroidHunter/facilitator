@@ -8661,7 +8661,9 @@ function spinCardId(el){
 }
 // forget every card that no longer works, then (when asked) stamp the frame of
 // each one that does. a card the board still reports green counts as working
-// even while no row or card on the page shows it
+// even while no row or card on the page shows it. this walks every card the
+// board holds, so it runs when the page draws (syncSpinner), which is the only
+// time a card can stop working; the timer's step stamps alone (spinStamp)
 function spinRefresh(stamp){
   const rows = document.querySelectorAll("#tiklist .trow.working");
   const cards = document.querySelectorAll(".cardspin.on");
@@ -8673,7 +8675,11 @@ function spinRefresh(stamp){
   }
   for (const id of [...spinStarts.keys()]) if (!live.has(id)) spinStarts.delete(id);
   for (const id of [...spinTs.keys()]) if (!live.has(id)) spinTs.delete(id);
-  if (!stamp) return;
+  if (stamp) spinStamp(rows, cards);
+}
+// the frame of each row and card that shows a spinner, and nothing else
+function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
+                   cards = document.querySelectorAll(".cardspin.on")){
   for (const r of rows){
     const age = r.querySelector(".tage");
     if (age && r.dataset.id) age.textContent = spinGlyph(r.dataset.id);
@@ -8691,7 +8697,7 @@ function syncSpinner(){
       if (!document.querySelector("#tiklist .trow.working .tage, .cardspin.on")){ clearInterval(spinTimer); spinTimer = null; return; }
       spinTick++;
       spinNow = Date.now();
-      spinRefresh(true);
+      spinStamp();
     }, SPIN_STEP_MS);
   } else if (!has && spinTimer != null){
     clearInterval(spinTimer); spinTimer = null;
