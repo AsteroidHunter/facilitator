@@ -372,6 +372,9 @@ interface CardProps {
   status: CardProp | null;
 }
 
+// how a link follows from the card it points at (LINK_KINDS in server.py): the card goes on
+// from it, was split from it, or was folded into it. A plain related link has none
+type LinkKind = "continues" | "split" | "merge";
 // a card at the other end of a link (_get_links)
 interface LinkRow {
   id: string;
@@ -380,6 +383,7 @@ interface LinkRow {
   section: CardSection;
   ts: number;
   agent: string;
+  kind?: LinkKind;
 }
 interface LinksAnswer {
   box: string;
@@ -391,7 +395,7 @@ interface LinksAnswer {
 interface AllLinksAnswer {
   now: number;
   cards: (Omit<CardProps, "id"> & { id: string })[];
-  links: { from: string; to: string; ts: number; agent: string }[];
+  links: { from: string; to: string; ts: number; agent: string; kind?: LinkKind }[];
 }
 
 // what a page is told of the board's settings (_settings_answer), also written in

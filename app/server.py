@@ -157,8 +157,11 @@ Endpoints:
                                the history page's refs. A title that names no
                                card yet is kept as a waiting one (its id is
                                ""), and links once a card has that title; one
-                               that sits in code stays as typed; see "cards
-                               named in messages" below.
+                               that sits in code stays as typed. A title
+                               written directly after continues::, split
+                               from:: or merged into:: also gives its link
+                               that kind (GET /links, GET /links/all); see
+                               "cards named in messages" below.
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
                                a card with a reply, reply count, or pending
@@ -4388,12 +4391,26 @@ def _section_name(card: dict) -> str:
 # rename or a move between sections changes nothing here: titles and sections
 # are read when the links are asked for. Each link is kept on the card it starts
 # from, box["links"], oldest first, as {to, ts, agent}: the card it points at,
-# when it was made and the agent that made it. A card never linked carries no
+# when it was made and the agent that made it, and a kind, only on a link that has
+# one: "continues" when the card goes on from the card it points at, "split" when
+# it was split from that card and "merge" when it was folded into it. A link with
+# no kind is a plain related one; a kind written later for the same pair is added
+# to it (_add_link), and a kind a link has stays. A card never linked carries no
 # field at all, so a board saved before links reads exactly as it was. The links
 # pointing at a card are found by reading every card's own, so nothing is kept
 # twice and the two ways cannot disagree. A card in the Bin keeps its links and
 # brings them back on a restore, though no reading shows them meanwhile; a card
 # deleted for good takes every link to and from it along.
+LINK_KINDS = ("continues", "split", "merge")
+
+
+def _link_kind(link: dict) -> str | None:
+    """The kind a stored link has, None for a plain one or one whose kind is not
+    one of LINK_KINDS."""
+    kind = link.get("kind") if isinstance(link, dict) else None
+    return kind if kind in LINK_KINDS else None
+
+
 def _card_links(card: dict) -> list:
     """One card's own links; a missing or malformed list reads empty."""
     links = card.get("links")
@@ -4410,17 +4427,27 @@ def _set_links(card: dict, links: list) -> None:
         card.pop("links", None)
 
 
-def _add_link(card: dict, dst: str, agent: str, ts: float) -> dict | None:
+def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = None) -> dict | None:
     """Keep a link from one card to the card with id dst and queue its row.
     Answers the link made, or None when the card already links to dst: one
-    link is kept however often it is made. Caller holds _lock, has checked that
-    both cards are on the board and saves."""
+    link is kept however often it is made. A kind (LINK_KINDS) is kept with the
+    link; one that is made again with a kind, while it has none, is given that
+    kind (the row is queued again, with the kind) and answered as it now stands,
+    and one that has a kind keeps it. Caller holds _lock, has checked that both
+    cards are on the board and saves."""
+    kind = kind if kind in LINK_KINDS else None
     links = _card_links(card)
-    if any(l["to"] == dst for l in links):
-        return None
-    made = {"to": dst, "ts": ts, "agent": agent}
+    kept = next((l for l in links if l["to"] == dst), None)
+    if kept is not None:
+        if kind is None or _link_kind(kept):
+            return None
+        kept["kind"] = kind
+        _log("link", card["id"], "", log_fields={"to": dst, "link_kind": kind}, to=dst, agent=agent, link_kind=kind)
+        return kept
+    made = {"to": dst, "ts": ts, "agent": agent, **({"kind": kind} if kind else {})}
     _set_links(card, links + [made])
-    _log("link", card["id"], "", log_fields={"to": dst}, to=dst, agent=agent)
+    _log("link", card["id"], "", log_fields={"to": dst, **({"link_kind": kind} if kind else {})},
+         to=dst, agent=agent, **({"link_kind": kind} if kind else {}))
     return made
 
 
@@ -4447,12 +4474,33 @@ def _add_link(card: dict, dst: str, agent: str, ts: float) -> dict | None:
 # whenever a card comes to hold a title (created with it, named or renamed to it,
 # restored from the Bin) every card that remembers it is linked to that card
 # (_connect_waiting), once, as for a card that was there to begin with.
+#
+# A title written directly after continues::, split from:: or merged into:: (the
+# word, two colons, any spaces, then the title in [[ ]]) is named all the same,
+# and its link also keeps how the cards follow one another, as the kind
+# "continues", "split" or "merge" (LINK_KINDS). The line is written on the later
+# card and names the earlier one, so the link runs from the card the words are on
+# to the card named: continues:: [[A]] on B, B continues A; split from:: [[A]] on
+# B, B split from A; merged into:: [[C]] on A, A merged into C. The word has to
+# start where no letter or digit stands before it, and may be written in any
+# case. Only the one title directly after the colons takes the kind, in the same
+# places a title is read (_card_ref_titles). A title written after two of the
+# forms in some words takes the kind of the first. A link the card already has to
+# the card named, with no kind, is given the kind, and a link that has one keeps
+# it. A waiting title keeps its kind beside it, in box["waiting_kinds"], for the
+# link made when a card has the title. The pages draw the title alone, as they
+# draw any other, and leave the word and the colons out (card-markdown.js).
 CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
 _CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _CARD_REF_ESCAPABLE = "\\`*_[]{}()#+-.!~|"
 _CARD_REF_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _CARD_REF_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
+# the three forms, the word and its colons directly before a title (re.ASCII keeps
+# the case folding to the letters a-z, as the page's reading does)
+_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into)::[ \t]*\[\[([^\[\]\n]+)\]\]",
+                            re.IGNORECASE | re.ASCII)
+_CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge"}
 
 
 def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
@@ -4460,9 +4508,28 @@ def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
     first appear and no more than limit of them, left out where the pages draw
     no link: inside a fenced block (the opening line may sit in a quote), an
     indented block, a code span, or behind a backslash."""
+    return _card_ref_scan(text, limit)[0]
+
+
+def _card_ref_kinds(*texts: str) -> dict:
+    """{title: kind} for each title written directly after continues::, split
+    from:: or merged into:: in some words, where the title is read at all
+    (_card_ref_titles). The first form a title is written after is its kind."""
+    kinds: dict = {}
+    for text in texts:
+        for title, kind in _card_ref_scan(text, CARD_REFS_MAX)[1].items():
+            kinds.setdefault(title, kind)
+    return kinds
+
+
+def _card_ref_scan(text: str, limit: int) -> tuple:
+    """(titles, kinds): the distinct titles written inside [[ ]] in the words
+    (_card_ref_titles) and, for each one written directly after one of the three
+    forms, its kind (_card_ref_kinds)."""
     titles: list = []
+    kinds: dict = {}
     if "[[" not in str(text or ""):
-        return titles
+        return titles, kinds
     fence = None             # the fence character and length that ends the block
     prev_blank, in_code, in_list = True, False, False
     for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
@@ -4499,19 +4566,27 @@ def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
                     run += 1
                 close = line.find("`" * run, i + run)
                 i = close + run if close >= 0 else i + 1
+            elif c in "cCsSmM" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
+                title = form.group(2)
+                kinds.setdefault(title, _CARD_REF_FORM_KINDS[form.group(1).split()[0].lower()])
+                if title not in titles:
+                    titles.append(title)
+                    if len(titles) >= limit:
+                        return titles, kinds
+                i = form.end()
             elif c == "[" and line.startswith("[[", i):
                 found = _CARD_REF.match(line, i)
                 if found:
                     if found.group(1) not in titles:
                         titles.append(found.group(1))
                         if len(titles) >= limit:
-                            return titles
+                            return titles, kinds
                     i = found.end()
                 else:
                     i += 1
             else:
                 i += 1
-    return titles
+    return titles, kinds
 
 
 def _card_id_for_title(title: str, owner: str | None = None) -> str:
@@ -4548,20 +4623,34 @@ def _card_refs(box: dict, *texts: str) -> dict:
     return refs
 
 
-def _link_refs(box: dict, refs: dict, agent: str, ts: float) -> None:
+def _link_refs(box: dict, refs: dict, agent: str, ts: float, kinds: dict | None = None) -> None:
     """Link box to every other card its words name (_card_refs), and let it
-    remember each title that names none yet. A card never links to itself; one
-    already linked to is left as it is. Caller holds _lock and saves."""
+    remember each title that names none yet. kinds is what _card_ref_kinds read
+    in the same words: the link to a card named after one of the forms keeps the
+    kind, and so does a waiting title (box["waiting_kinds"], {title: kind}, kept
+    beside box["waiting"]). A card never links to itself; one already linked to
+    is left as it is, but for the kind (_add_link). Caller holds _lock and
+    saves."""
+    kinds = kinds or {}
     for title in [t for t, i in refs.items() if not i]:
         waiting = box.get("waiting")
         if not isinstance(waiting, dict):
             waiting = box["waiting"] = {}
         waiting.setdefault(title, agent)
+        if kinds.get(title) in LINK_KINDS:
+            waiting_kinds = box.get("waiting_kinds")
+            if not isinstance(waiting_kinds, dict):
+                waiting_kinds = box["waiting_kinds"] = {}
+            if waiting_kinds.get(title) not in LINK_KINDS:
+                waiting_kinds[title] = kinds[title]
         while len(waiting) > WAITING_MAX:
-            del waiting[next(iter(waiting))]
-    for dst in dict.fromkeys(i for i in refs.values() if i):
-        if dst != box["id"]:
-            _add_link(box, dst, agent, ts)
+            oldest = next(iter(waiting))
+            del waiting[oldest]
+            if isinstance(box.get("waiting_kinds"), dict):
+                box["waiting_kinds"].pop(oldest, None)
+    for title, dst in refs.items():
+        if dst and dst != box["id"]:
+            _add_link(box, dst, agent, ts, kinds.get(title))
 
 
 def _connect_waiting(card: dict, ts: float | None = None) -> None:
@@ -4581,7 +4670,9 @@ def _connect_waiting(card: dict, ts: float | None = None) -> None:
         if _card_id_for_title(title, writer.get("owner", "facilitator")) != card["id"]:
             continue
         agent = waiting[title]
-        _add_link(writer, card["id"], agent if isinstance(agent, str) else "", ts)
+        waiting_kinds = writer.get("waiting_kinds")
+        kind = waiting_kinds.get(title) if isinstance(waiting_kinds, dict) else None
+        _add_link(writer, card["id"], agent if isinstance(agent, str) else "", ts, kind)
 
 
 def _refs_of(record: dict | None, field: str = "refs") -> dict:
@@ -9039,7 +9130,7 @@ def _post_send(q: Query, text: str):
         # no row for a message the board never durably had
         _log("user", bid, text, log_fields={"op": op} if INCIDENT_OP.fullmatch(op) else None,
              **({"op": op} if op else {}), **({"refs": refs} if refs else {}), **_sender(msg))
-        _link_refs(box, refs, agent, msg["ts"])
+        _link_refs(box, refs, agent, msg["ts"], _card_ref_kinds(text))
         _save()
         # a send is one more change: the reader may be sending a word at a
         # time, so the card goes out TYPING_HOLD after the last key or send.
@@ -9179,7 +9270,7 @@ def _post_reply(q: Query, text: str):
              reply_id=box["reply_id"], reply_ts=now,
              answered=box["answered"], agent_kind=_agent_kind(answerer),
              **({"reply_refs": refs} if refs else {}))
-        _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now)
+        _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
         _save()
         return 200, {"ok": True}
 
@@ -9513,7 +9604,8 @@ def _post_unlink(q: Query, text: str):
 def _get_links(q: Query, _):
     """One card's links both ways: the cards it links to and the cards linking
     to it, each oldest link first, with the other card's title and section as
-    they are now. A card in the Bin is in neither list until it is restored."""
+    they are now, and the link's kind (LINK_KINDS) on each that has one. A card
+    in the Bin is in neither list until it is restored."""
     bid = q.one("box")
     with _lock:
         card = _box(bid)
@@ -9521,11 +9613,11 @@ def _get_links(q: Query, _):
             return 400, {"error": f"no card {bid} on the board"}
 
         def row(other: dict, link: dict) -> dict:
-            ts = link.get("ts", 0)
+            ts, kind = link.get("ts", 0), _link_kind(link)
             return {"id": other["id"], "title": other.get("title", ""),
                     "owner": other.get("owner", "facilitator"), "section": _section_name(other),
                     "ts": ts if isinstance(ts, (int, float)) else 0,
-                    "agent": link.get("agent", "")}
+                    "agent": link.get("agent", ""), **({"kind": kind} if kind else {})}
         links = []
         for link in _card_links(card):
             other = _box(link["to"])
@@ -9541,7 +9633,7 @@ def _get_links(q: Query, _):
 def _get_links_all(q: Query, _):
     """Every link on the board and every card at either end of one, in one
     reading, for the page that draws them: links oldest first, each {from, to,
-    ts, agent}, and the cards in board order, each with its properties as
+    ts, agent} and a kind (LINK_KINDS) where the link has one, and the cards in board order, each with its properties as
     /props reads them, all under the lock. A link with a card in the Bin at
     either end is in no reading, as on /links, and comes back with a restore.
     now is the board's clock, for the page's today."""
@@ -9552,9 +9644,10 @@ def _get_links_all(q: Query, _):
             for link in _card_links(card):
                 if link["to"] not in board:
                     continue
-                ts, agent = link.get("ts", 0), link.get("agent", "")
+                ts, agent, kind = link.get("ts", 0), link.get("agent", ""), _link_kind(link)
                 links.append({"from": card["id"], "to": link["to"], "ts": ts if _a_time(ts) else 0,
-                              "agent": agent if isinstance(agent, str) else ""})
+                              "agent": agent if isinstance(agent, str) else "",
+                              **({"kind": kind} if kind else {})})
                 touched.update((card["id"], link["to"]))
         cards = []
         for card in _state["boxes"]:

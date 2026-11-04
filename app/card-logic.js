@@ -9343,8 +9343,8 @@ function settingsOverlay(host, source, opts){
 }
 
 // ---- the text size ----------------------------------------------------------
-// Settings, Appearance holds a Text size slider, the same on the Mac board and the
-// phone. It has seven stops and the fourth is today's size. The choice is the
+// Settings, Appearance holds a Text size row of circles, the same on the Mac board and
+// the phone. It has seven stops and the fourth is today's size. The choice is the
 // device's own: it is kept in this browser's localStorage under TEXT_SIZE_KEY and
 // never in the board's settings, so the phone and the Mac each keep theirs. The
 // Mac's narrow phone view is a page of the Mac's own origin, so it reads the same
@@ -9370,26 +9370,100 @@ function textSizeApply(stop, again, win = window){
   for (const card of Object.values(els)) if (card && card.titleEl) fitTitle(card.titleEl);
   win.dispatchEvent(new Event("resize"));
 }
-// the slider of Settings, Appearance: it shows the stop kept here, a move of it is
-// kept and worn at once, and a change made by another page of this origin is worn
-// here as it is made
-function textSizeStart(slider, win = window){
+// the Text size row of Settings, Appearance: control is the row of circles, which this
+// fills with one button for each stop, each circle a little bigger than the last, and
+// reset is the button that goes back to today's size. a circle is chosen by a press or
+// a tap on it, by the pointer or a finger drawn along the row, or by the arrow keys,
+// Home and End with one focused; a finger that goes up or down is the page scrolling
+// and leaves the choice where it was. a choice is kept and worn at once, and a change
+// made by another page of this origin is worn here as it is made
+function textSizeStart(control, reset, win = window){
   let store = null;
   try { store = win.localStorage; } catch (_) {}
   const read = () => { try { return textSizeStop(store && store.getItem(TEXT_SIZE_KEY)); } catch (_) { return TEXT_SIZE_MIDDLE; } };
-  const wear = (stop, again) => {
-    if (slider) slider.value = String(stop);
-    textSizeApply(stop, again, win);
+  const buttons = [];
+  let stop = TEXT_SIZE_MIDDLE;
+  const show = (next) => {
+    stop = next;
+    buttons.forEach((button, i) => {
+      button.setAttribute("aria-checked", String(i + 1 === next));
+      button.tabIndex = i + 1 === next ? 0 : -1;
+    });
+    if (reset) reset.classList.toggle("atmid", next === TEXT_SIZE_MIDDLE);
   };
-  wear(read(), false);
-  if (slider) slider.addEventListener("input", () => {
-    const stop = textSizeStop(slider.value);
+  const wear = (next, again) => {
+    show(next);
+    textSizeApply(next, again, win);
+  };
+  const choose = (asked) => {
+    const next = Math.min(TEXT_SIZE_STOPS.length, Math.max(1, Math.round(asked)));
+    if (!(next >= 1) || next === stop) return;
     try {
-      if (stop === TEXT_SIZE_MIDDLE) store.removeItem(TEXT_SIZE_KEY);
-      else store.setItem(TEXT_SIZE_KEY, String(stop));
+      if (next === TEXT_SIZE_MIDDLE) store.removeItem(TEXT_SIZE_KEY);
+      else store.setItem(TEXT_SIZE_KEY, String(next));
     } catch (_) {}
-    textSizeApply(stop, true, win);
-  });
+    wear(next, true);
+  };
+  if (control){
+    TEXT_SIZE_STOPS.forEach((scale, i) => {
+      const button = win.document.createElement("button");
+      const circle = win.document.createElement("i");
+      button.type = "button";
+      button.setAttribute("role", "radio");
+      button.setAttribute("aria-label", Math.round(scale * 100) + " percent");
+      circle.style.width = circle.style.height = 8 + i * 3 + "px";
+      button.appendChild(circle);
+      button.addEventListener("click", () => choose(i + 1));
+      control.appendChild(button);
+      buttons.push(button);
+    });
+    // the circle under a pointer: the row is seven equal cells. a mouse acts as it
+    // goes down and as it is dragged; a finger acts once it has gone sideways, or as it
+    // lifts if it only tapped, so one going up or down never moves it
+    let pointer = null, x0 = 0, y0 = 0, moved = false, scrolled = false, touch = false;
+    const under = (e) => {
+      const box = control.getBoundingClientRect();
+      return box.width > 0 ? Math.floor((e.clientX - box.left) / box.width * TEXT_SIZE_STOPS.length) + 1 : stop;
+    };
+    control.addEventListener("pointerdown", e => {
+      if (e.button > 0) return;
+      pointer = e.pointerId; x0 = e.clientX; y0 = e.clientY; moved = false; scrolled = false; touch = e.pointerType === "touch";
+      try { control.setPointerCapture(pointer); } catch (_) {}
+      if (touch) return;
+      choose(under(e));
+      buttons[stop - 1].focus({ preventScroll: true });
+    });
+    control.addEventListener("pointermove", e => {
+      if (e.pointerId !== pointer) return;
+      if (touch && !moved){
+        const across = Math.abs(e.clientX - x0), down = Math.abs(e.clientY - y0);
+        if (down >= 4 && down > across) scrolled = true;
+        if (across < 4 || across < down) return;
+      }
+      moved = true;
+      choose(under(e));
+    });
+    const end = (e) => {
+      if (e.pointerId !== pointer) return;
+      if (touch && !moved && !scrolled && e.type === "pointerup") choose(under(e));
+      pointer = null;
+    };
+    control.addEventListener("pointerup", end);
+    control.addEventListener("pointercancel", end);
+    control.addEventListener("keydown", e => {
+      let next = stop;
+      if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = stop - 1;
+      else if (e.key === "ArrowRight" || e.key === "ArrowUp") next = stop + 1;
+      else if (e.key === "Home") next = 1;
+      else if (e.key === "End") next = TEXT_SIZE_STOPS.length;
+      else return;
+      e.preventDefault();
+      choose(next);
+      buttons[stop - 1].focus({ preventScroll: true });
+    });
+  }
+  if (reset) reset.addEventListener("click", () => choose(TEXT_SIZE_MIDDLE));
+  wear(read(), false);
   win.addEventListener("storage", e => { if (e.key === TEXT_SIZE_KEY || e.key === null) wear(read(), true); });
 }
 

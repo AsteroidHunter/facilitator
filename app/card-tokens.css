@@ -1117,35 +1117,38 @@
 @media (prefers-reduced-motion: reduce){
   .sp-pane .setrow input[type="checkbox"], .sp-pane .setrow input[type="checkbox"]::before{transition:none}
 }
-/* a choice among a few steps is a slider: the line grey for its track, a notch at
-   each stop and a round white knob in the switch's own shadow. it is still the
-   row's own range input, drawn over, so the arrow keys, a drag and a press on the
-   track all work. the notches are drawn on the input itself, one to a stop, each
-   placed from the 20px knob so that the knob stands on a notch at every stop: the
-   knob's centre runs from 10px in to 10px short of the far end, a layer placed at
-   n/6 puts its centre n/6 of the way along the width less 2px, and the px term
-   makes up the rest. the track is the pseudo element over them */
-.sp-pane .setrow input[type="range"]{flex:0 1 176px; min-width:0; box-sizing:border-box;
-  height:32px; margin:0; padding:0; border:none; -webkit-appearance:none; appearance:none;
-  --rtrack:var(--line); cursor:pointer;
-  background:
-    linear-gradient(var(--rtrack), var(--rtrack)) calc(0% + 9px) 50% / 2px 12px no-repeat,
-    linear-gradient(var(--rtrack), var(--rtrack)) calc(16.6667% + 6px) 50% / 2px 12px no-repeat,
-    linear-gradient(var(--rtrack), var(--rtrack)) calc(33.3333% + 3px) 50% / 2px 12px no-repeat,
-    linear-gradient(var(--rtrack), var(--rtrack)) calc(50% + 0px) 50% / 2px 12px no-repeat,
-    linear-gradient(var(--rtrack), var(--rtrack)) calc(66.6667% - 3px) 50% / 2px 12px no-repeat,
-    linear-gradient(var(--rtrack), var(--rtrack)) calc(83.3333% - 6px) 50% / 2px 12px no-repeat,
-    linear-gradient(var(--rtrack), var(--rtrack)) calc(100% - 9px) 50% / 2px 12px no-repeat;
+/* a choice among a few steps is a row of circles (textSizeStart in card-logic.js):
+   one for each step, each a little bigger than the last, an outline in the sub ink
+   and the chosen one filled in the ink, with a Reset beside it that goes back to the
+   middle one. a cell is 44px high for a thumb and the whole row answers a press, a
+   drag along it and the arrow keys; pan-y leaves a finger going up or down to the
+   page. on the Mac the words, the circles and Reset stand on one line, and where the
+   page is narrow (the phone's drawer, a small window) the circles take a line of
+   their own under the words and Reset */
+.sp-pane .setrow.setsize{display:grid; grid-template-columns:auto minmax(0, 1fr) auto;
+  column-gap:20px; row-gap:2px}
+.sp-pane .setsize .setlabel{grid-column:1; grid-row:1}
+.sp-pane .setsize .textsize{grid-column:2; grid-row:1; justify-self:end; width:100%; max-width:224px}
+.sp-pane .setsize .textsizereset{grid-column:3; grid-row:1}
+.textsize{display:flex; min-width:0; touch-action:pan-y; cursor:pointer;
+  user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent}
+.textsize button{all:unset; box-sizing:border-box; flex:1 1 0; min-width:0; height:44px;
+  display:flex; align-items:center; justify-content:center; cursor:pointer}
+.textsize button:focus-visible{outline:2px solid var(--ink); outline-offset:-2px; border-radius:8px}
+.textsize i{display:block; box-sizing:border-box; border-radius:50%; background:transparent;
+  border:1.5px solid var(--sub); transition:background .12s ease, border-color .12s ease}
+.textsize button[aria-checked="true"] i{background:var(--ink); border-color:var(--ink)}
+.textsizereset{all:unset; box-sizing:border-box; flex:none; display:flex; align-items:center;
+  justify-content:center; height:32px; padding:0 14px; border-radius:9px; text-align:center;
+  background:var(--card); border:var(--edge-drawn) solid var(--line); color:var(--ink);
+  font:600 13px/1 var(--sans); cursor:pointer; touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent}
+.textsizereset.atmid{color:var(--sub)}
+.textsizereset:active{transform:scale(.98)}
+.textsizereset:focus-visible{outline:2px solid var(--ink); outline-offset:2px}
+@media (prefers-reduced-motion: reduce){
+  .textsize i{transition:none}
 }
-.sp-pane .setslide .setlabel{flex:none}
-.sp-pane .setrow input[type="range"]:focus-visible{outline:2px solid var(--line); outline-offset:1px; border-radius:6px}
-.sp-pane .setrow input[type="range"]::-webkit-slider-runnable-track{height:4px; border-radius:2px; background:var(--rtrack)}
-.sp-pane .setrow input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none; appearance:none;
-  box-sizing:border-box; width:20px; height:20px; margin-top:-8px; border:none; border-radius:50%;
-  background:var(--card); box-shadow:0 1px 2px rgba(0,0,0,.28)}
-.sp-pane .setrow input[type="range"]::-moz-range-track{height:4px; border-radius:2px; background:var(--rtrack)}
-.sp-pane .setrow input[type="range"]::-moz-range-thumb{box-sizing:border-box; width:20px; height:20px;
-  border:none; border-radius:50%; background:var(--card); box-shadow:0 1px 2px rgba(0,0,0,.28)}
 /* a choice in words is a field: the card's white, the line's edge and the
    board's own corner and type, with the ink's edge while it is typed in */
 .sp-pane .setrow .setfield{flex:0 1 280px; min-width:0; box-sizing:border-box; margin:0;
@@ -1232,6 +1235,9 @@
 .sp-page[data-narrow] .sp-panes{padding:0 20px 32px}
 .sp-page[data-narrow] .sp-panehead{display:none}
 .sp-page[data-narrow] .sp-panehead + .setrow, .sp-page[data-narrow] .sp-panehead + .setact{border-top:none}
+.sp-page[data-narrow] .setrow.setsize{grid-template-columns:minmax(0, 1fr) auto}
+.sp-page[data-narrow] .setsize .textsize{grid-column:1 / -1; grid-row:2; max-width:none}
+.sp-page[data-narrow] .setsize .textsizereset{grid-column:2}
 .sp-page[data-narrow][data-view="list"] .sp-panes{display:none}
 .sp-page[data-narrow][data-view="pane"] .sp-list{display:none}
 
@@ -1276,7 +1282,6 @@
 .sp-mac .setrow .setfield{border-color:rgba(0,0,0,.12)}
 .sp-mac .setrow input[type="checkbox"]{background:#D6D6D6}
 .sp-mac .setrow input[type="checkbox"]:checked{background:var(--ink)}
-.sp-mac .setrow input[type="range"]{--rtrack:#D6D6D6}
 /* the profile's top: a square picture, as tall as the name and the email
    together, which each take half its height beside it */
 .sp-mac .setprofile{--half:52px; display:flex; align-items:stretch; gap:18px; padding:14px 0}

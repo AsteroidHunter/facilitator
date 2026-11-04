@@ -87,6 +87,62 @@ test("a title no card has yet is drawn fainter, as no link and with nothing to o
     `<p>${link("m1", "A")} ${wait("B")} [[C]]</p>`, "a function answers \"\" for a title no card has yet");
 });
 
+test("a title after continues::, split from:: or merged into:: is drawn as the title alone, as an ordinary link", () => {
+  const refs = { "Garden plan": "m12", "Later card": "" };
+  const only = `<p>${link("m12", "Garden plan")}</p>`;
+  assert.equal(markdown.render("continues:: [[Garden plan]]", refs), only, "a line that holds only the link shows only the title");
+  assert.equal(markdown.render("split from:: [[Garden plan]]", refs), only);
+  assert.equal(markdown.render("merged into:: [[Garden plan]]", refs), only);
+  assert.equal(markdown.render("continues:: [[Garden plan]]", refs), markdown.render("[[Garden plan]]", refs),
+    "the same markup as a title written alone: no word, no colon, no symbol, no other class");
+  assert.doesNotMatch(markdown.render("continues:: [[Garden plan]]", refs), /continues|::|class="(?!cardlink")/);
+  assert.equal(markdown.render("Continues::[[Garden plan]]", refs), only, "any case, and no space needed");
+  assert.equal(markdown.render("SPLIT   FROM::\t[[Garden plan]]", refs), only);
+  assert.equal(markdown.render("This card continues:: [[Garden plan]] today", refs),
+    `<p>This card ${link("m12", "Garden plan")} today</p>`, "the rest of the line is as it was written");
+  assert.equal(markdown.render("- merged into:: [[Garden plan]]\n- **continues:: [[Garden plan]]**", refs),
+    `<ul><li>${link("m12", "Garden plan")}</li><li><b>${link("m12", "Garden plan")}</b></li></ul>`);
+  assert.equal(markdown.render("> split from:: [[Garden plan]]", refs), `<blockquote>${only}</blockquote>`);
+  assert.equal(markdown.render("continues:: [[Garden plan]]\nsplit from:: [[Garden plan]]", refs),
+    `<p>${link("m12", "Garden plan")}<br>${link("m12", "Garden plan")}</p>`, "each line on its own");
+});
+
+test("the same lines over a title no card has yet draw the title fainter, and the word is hidden there too", () => {
+  const refs = { "Later card": "" };
+  assert.equal(markdown.render("continues:: [[Later card]]", refs), `<p>${wait("Later card")}</p>`);
+  assert.equal(markdown.render("split from:: [[Later card]] and merged into:: [[Later card]]", refs),
+    `<p>${wait("Later card")} and ${wait("Later card")}</p>`);
+});
+
+test("the word and the colons are drawn as typed wherever the title is not drawn", () => {
+  const refs = { "Garden plan": "m12" };
+  assert.equal(markdown.render("continues:: [[Garden plan]]"), "<p>continues:: [[Garden plan]]</p>", "an older board sends no refs");
+  assert.equal(markdown.render("continues:: [[Garden plan]]", {}), "<p>continues:: [[Garden plan]]</p>");
+  assert.equal(markdown.render("continues:: [[Nothing]]", refs), "<p>continues:: [[Nothing]]</p>", "a title with no entry");
+  assert.equal(markdown.render("`continues:: [[Garden plan]]`", refs), '<p><code class="inlinecode">continues:: [[Garden plan]]</code></p>');
+  assert.equal(markdown.render("continues:: \\[[Garden plan]]", refs), "<p>continues:: [[Garden plan]]</p>", "behind a backslash");
+  assert.doesNotMatch(markdown.render("```\ncontinues:: [[Garden plan]]\n```", refs), /cardlink/);
+  assert.doesNotMatch(markdown.render("    continues:: [[Garden plan]]", refs), /cardlink/);
+  for (const words of ["continues: [[Garden plan]]", "continues [[Garden plan]]", "discontinues:: [[Garden plan]]",
+    "continues:: and [[Garden plan]]", "split:: [[Garden plan]]", "merge:: [[Garden plan]]", "continues::\n[[Garden plan]]"]) {
+    const drawn = markdown.render(words, refs);
+    assert.match(drawn, /continues|split|merge/, `${words}: the words are not a form and stay`);
+    assert.ok(drawn.includes(link("m12", "Garden plan")), `${words}: the title is still a link`);
+  }
+  assert.equal(markdown.render("continues:: [[Garden plan]]", refs).includes("::"), false);
+});
+
+test("a function stands for the refs in a form too, and is asked only about titles that are written out", () => {
+  const asked: string[] = [];
+  const html = markdown.render("continues:: [[A]] and `split from:: [[B]]` and merged into:: [[C]]", title => {
+    asked.push(title);
+    return title === "A" ? "m1" : title === "C" ? "" : null;
+  });
+  assert.deepEqual([...new Set(asked)], ["A", "C"]);
+  assert.equal(html, `<p>${link("m1", "A")} and <code class="inlinecode">split from:: [[B]]</code> and ${wait("C")}</p>`);
+  assert.equal(markdown.render("continues:: [[Z]]", () => null), "<p>continues:: [[Z]]</p>", "a title the function names no card for");
+});
+
 test("one render's refs are not another's", () => {
   const refs = { "Garden plan": "m12" };
   markdown.render("[[Garden plan]]", refs);
@@ -122,6 +178,9 @@ test("the brackets being written are found at the caret", () => {
   assert.equal(cardLinkQuery("\\[[x", 4), null, "a bracket behind a backslash is not a title");
   assert.equal(cardLinkQuery("[[a\nb", 5), null, "a title does not run over a line");
   assert.deepEqual({ ...cardLinkQuery("[[A]] and [[B", 13) }, { from: 12, to: 13, query: "B" });
+  assert.deepEqual({ ...cardLinkQuery("continues:: [[Gar", 17) }, { from: 14, to: 17, query: "Gar" },
+    "the list is offered after continues::, split from:: and merged into:: as it is anywhere");
+  assert.deepEqual({ ...cardLinkQuery("split from:: [[Pl]] x", 17) }, { from: 15, to: 19, query: "Pl" });
 });
 
 type Card = { id: string; title: string; owner: string; ts?: number };

@@ -1,10 +1,12 @@
 // The Text size setting of Settings, Appearance, on the Mac board and the phone:
-// seven stops with the fourth today's size, kept by each device on its own, worn
-// as one number (--ts) on the page's root that only the sizes of the words read.
-// The helpers in card-logic.js are loaded in a sandbox with a fake window and
-// storage, so what is kept, what is worn and what follows another page is read
-// without a browser. The two pages' sources are read for the one row, the one
-// call and the rules that keep the scale to the words.
+// seven circles in a row, each bigger than the last, the chosen one filled, and a
+// Reset that goes back to the middle one (the fourth, today's size). The choice is
+// kept by each device on its own and worn as one number (--ts) on the page's root
+// that only the sizes of the words read. The helpers in card-logic.js are loaded in
+// a sandbox with a fake window, fake buttons and a fake storage, so what is drawn,
+// what a press, a drag, a finger and a key do, what is kept, what is worn and what
+// follows another page is read without a browser. The two pages' sources are read
+// for the one row, the one call and the rules that keep the scale to the words.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -16,9 +18,35 @@ const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, n
 const LOGIC = read("card-logic.js"), TOKENS = read("card-tokens.css"), MAC = read("index.html"), PHONE = read("m.html");
 
 const noop = () => {};
-type Handler = (event: Record<string, unknown>) => void;
-// a window with a root that takes custom properties, a storage and the calls the
-// helpers make on it; its listeners are kept so a test can send the page an event
+type Handler = (event: any) => void;
+// an element as the helpers touch it: attributes, a style, children, a class list, the
+// listeners hung on it (kept, so a test can send it a press, a key or a touch), and a
+// box for the row to measure; focus() and setPointerCapture() are counted
+function elementOf(tag: string, left = 0, width = 700) {
+  const listeners: Record<string, Handler[]> = {};
+  const attrs: Record<string, string> = {};
+  const classes = new Set<string>();
+  const el = {
+    tag, attrs, classes, children: [] as any[], style: {} as Record<string, string>, tabIndex: 0, type: "",
+    focused: 0, captured: [] as number[],
+    classList: { toggle: (name: string, on: boolean) => { if (on) classes.add(name); else classes.delete(name); } },
+    setAttribute: (name: string, value: string) => { attrs[name] = String(value); },
+    appendChild(child: any) { el.children.push(child); return child; },
+    addEventListener: (type: string, fn: Handler) => { (listeners[type] = listeners[type] || []).push(fn); },
+    getBoundingClientRect: () => ({ left, width, top: 0, height: 44 }),
+    setPointerCapture: (id: number) => { el.captured.push(id); },
+    focus: () => { el.focused++; },
+    send(type: string, event: Record<string, unknown> = {}) {
+      const sent: any = { type, prevented: false, preventDefault() { sent.prevented = true; }, ...event };
+      for (const fn of listeners[type] || []) fn(sent);
+      return sent;
+    },
+  };
+  return el;
+}
+// a window with a root that takes custom properties, a storage, a document that makes
+// elements and the calls the helpers make on it; its listeners are kept so a test can
+// send the page an event
 function windowOf(initial: Record<string, string> = {}, broken = false) {
   const kept: Record<string, string> = { ...initial };
   const props: Record<string, string> = {};
@@ -30,7 +58,10 @@ function windowOf(initial: Record<string, string> = {}, broken = false) {
     removeItem: (key: string) => { if (broken) throw new Error("storage is off"); delete kept[key]; },
   };
   const win = {
-    document: { documentElement: { style: { setProperty: (name: string, value: string) => { props[name] = value; } } } },
+    document: {
+      documentElement: { style: { setProperty: (name: string, value: string) => { props[name] = value; } } },
+      createElement: (tag: string) => elementOf(tag),
+    },
     get localStorage() { if (broken) throw new Error("storage is off"); return storage; },
     addEventListener: (type: string, fn: Handler) => { (listeners[type] = listeners[type] || []).push(fn); },
     dispatchEvent: (event: { type: string }) => { sent.push(event.type); return true; },
@@ -38,13 +69,13 @@ function windowOf(initial: Record<string, string> = {}, broken = false) {
   const hear = (type: string, event: Record<string, unknown>) => { for (const fn of listeners[type] || []) fn(event); };
   return { win, kept, props, sent, hear };
 }
-// a slider as the page has it: a value, and the listeners its owner hangs on it
-function sliderOf(value = "4") {
-  const listeners: Record<string, Handler[]> = {};
-  return {
-    value, addEventListener: (type: string, fn: Handler) => { (listeners[type] = listeners[type] || []).push(fn); },
-    move(to: string) { this.value = to; for (const fn of listeners.input || []) fn({}); },
-  };
+// the row as the page has it: the control the circles go into, 700 wide from 100 so
+// each of the seven cells is 100 wide, and the Reset button
+function rowOf() {
+  const control = elementOf("div", 100, 700), reset = elementOf("button");
+  const checked = () => control.children.findIndex((b: any) => b.attrs["aria-checked"] === "true") + 1;
+  const cell = (stop: number) => 100 + (stop - 0.5) * 100;      // the middle of a cell, in x
+  return { control, reset, checked, cell };
 }
 // card-logic.js, run in a context of its own; the title fit is swapped for a
 // recorder, since what is asked of it is whether a card's title is fitted again
@@ -86,99 +117,278 @@ test("a kept value names a stop from 1 to 7, and anything else is today's size",
 test("a page with nothing kept wears today's size, and one with a kept stop wears that stop", () => {
   const { run, sandbox, fitted } = load({ a: { titleEl: "title a" } });
   const fresh = windowOf();
-  const slider = sliderOf("1");
-  sandbox.fresh = fresh.win; sandbox.slider = slider;
-  run("textSizeStart(slider, fresh)");
+  const row = rowOf();
+  sandbox.fresh = fresh.win; sandbox.control = row.control; sandbox.reset = row.reset;
+  run("textSizeStart(control, reset, fresh)");
   assert.equal(fresh.props["--ts"], "1");
-  assert.equal(slider.value, "4", "the slider does not show today's size");
+  assert.equal(row.checked(), 4, "the middle circle is not the one chosen");
   assert.deepEqual(fresh.sent, [], "a start asked the page to be measured again");
   assert.deepEqual(fitted, [], "a start fitted the titles again");
 
   const kept = windowOf({ textsize: "7" });
-  const second = sliderOf();
-  sandbox.kept = kept.win; sandbox.second = second;
-  run("textSizeStart(second, kept)");
+  const second = rowOf();
+  sandbox.kept = kept.win; sandbox.second = second.control; sandbox.secondReset = second.reset;
+  run("textSizeStart(second, secondReset, kept)");
   assert.equal(kept.props["--ts"], "1.3");
-  assert.equal(second.value, "7");
+  assert.equal(second.checked(), 7);
+  assert.equal(second.reset.classes.has("atmid"), false, "Reset is drawn as at the middle while it is not");
 
   // an old or damaged value is today's size, and is left where it is
   const damaged = windowOf({ textsize: "huge" });
-  sandbox.damaged = damaged.win; sandbox.third = sliderOf();
-  run("textSizeStart(third, damaged)");
+  const third = rowOf();
+  sandbox.damaged = damaged.win; sandbox.third = third.control; sandbox.thirdReset = third.reset;
+  run("textSizeStart(third, thirdReset, damaged)");
   assert.equal(damaged.props["--ts"], "1");
   assert.equal(damaged.kept.textsize, "huge");
+  assert.equal(third.checked(), 4);
 });
 
-test("a move of the slider is kept, worn at once and measured again; today's size takes the key away", () => {
+test("seven circles, one for each stop, each bigger than the last, the middle one chosen and Reset at rest", () => {
+  const { run, sandbox } = load();
+  const win = windowOf();
+  const row = rowOf();
+  sandbox.win = win.win; sandbox.control = row.control; sandbox.reset = row.reset;
+  run("textSizeStart(control, reset, win)");
+  const buttons = row.control.children;
+  assert.equal(buttons.length, 7);
+  assert.deepEqual(buttons.map((b: any) => b.attrs["aria-label"]), ["85 percent", "90 percent", "95 percent", "100 percent", "110 percent", "120 percent", "130 percent"]);
+  assert.deepEqual(buttons.map((b: any) => b.attrs.role), Array(7).fill("radio"));
+  assert.deepEqual(buttons.map((b: any) => b.type), Array(7).fill("button"), "a circle would submit a form");
+  const sizes = buttons.map((b: any) => b.children.length === 1 && b.children[0].tag === "i" ? parseFloat(b.children[0].style.width) : NaN);
+  assert.deepEqual(sizes, [8, 11, 14, 17, 20, 23, 26]);
+  assert.deepEqual(buttons.map((b: any) => b.children[0].style.height), buttons.map((b: any) => b.children[0].style.width), "a circle is not round");
+  assert.deepEqual(buttons.map((b: any) => b.attrs["aria-checked"]), ["false", "false", "false", "true", "false", "false", "false"]);
+  assert.deepEqual(buttons.map((b: any) => b.tabIndex), [-1, -1, -1, 0, -1, -1, -1], "one circle is the Tab stop");
+  assert.equal(row.reset.classes.has("atmid"), true, "Reset is not drawn as at rest on today's size");
+  assert.equal(win.props["--ts"], "1");
+});
+
+test("a press on a circle is kept, worn at once and measured again; today's size takes the key away", () => {
   const { run, sandbox, fitted } = load({ a: { titleEl: "title a" }, b: { titleEl: "title b" }, c: {} });
   const one = windowOf({ other: "kept" });
-  const slider = sliderOf();
-  sandbox.one = one.win; sandbox.slider = slider;
-  run("textSizeStart(slider, one)");
+  const row = rowOf();
+  sandbox.one = one.win; sandbox.control = row.control; sandbox.reset = row.reset;
+  run("textSizeStart(control, reset, one)");
 
-  slider.move("6");
+  row.control.send("pointerdown", { button: 0, pointerId: 1, pointerType: "mouse", clientX: row.cell(6), clientY: 20 });
+  row.control.send("pointerup", { pointerId: 1, pointerType: "mouse", clientX: row.cell(6), clientY: 20 });
   assert.equal(one.kept.textsize, "6");
   assert.equal(one.props["--ts"], "1.2");
+  assert.equal(row.checked(), 6);
+  assert.equal(row.reset.classes.has("atmid"), false);
   assert.deepEqual(fitted, ["title a", "title b"], "every card's title is fitted again, and a card with none is left");
   assert.deepEqual(one.sent, ["resize"], "the page was not asked to measure again");
+  assert.deepEqual(row.control.captured, [1], "the press did not take the pointer");
+  assert.equal(row.control.children[5].focused, 1, "the circle pressed does not take the focus");
 
-  slider.move("1");
+  row.control.children[0].send("click");                      // a key or a script on the circle itself
   assert.equal(one.kept.textsize, "1");
   assert.equal(one.props["--ts"], "0.85");
 
-  slider.move("4");
+  row.control.send("pointerdown", { button: 0, pointerId: 2, pointerType: "mouse", clientX: row.cell(4), clientY: 20 });
+  row.control.send("pointerup", { pointerId: 2, pointerType: "mouse", clientX: row.cell(4), clientY: 20 });
   assert.equal("textsize" in one.kept, false, "today's size leaves a key behind");
   assert.equal(one.props["--ts"], "1");
+  assert.equal(row.reset.classes.has("atmid"), true);
   assert.equal(one.kept.other, "kept", "another key of the page's was touched");
+
+  // another button of the mouse is not a choice
+  const before = fitted.length;
+  row.control.send("pointerdown", { button: 2, pointerId: 3, pointerType: "mouse", clientX: row.cell(7), clientY: 20 });
+  assert.equal(row.checked(), 4);
+  assert.equal(fitted.length, before);
+  // choosing the stop already chosen changes nothing and measures nothing again
+  row.control.send("pointerdown", { button: 0, pointerId: 4, pointerType: "mouse", clientX: row.cell(4), clientY: 20 });
+  assert.equal(fitted.length, before, "the stop already chosen measured the page again");
+});
+
+test("a mouse dragged along the row follows it, and stops following when it is let go", () => {
+  const { run, sandbox } = load();
+  const win = windowOf();
+  const row = rowOf();
+  sandbox.win = win.win; sandbox.control = row.control; sandbox.reset = row.reset;
+  run("textSizeStart(control, reset, win)");
+  const at = (type: string, x: number) => row.control.send(type, { button: 0, pointerId: 9, pointerType: "mouse", clientX: x, clientY: 20 });
+
+  row.control.send("pointermove", { pointerId: 9, pointerType: "mouse", clientX: row.cell(7), clientY: 20 });
+  assert.equal(row.checked(), 4, "a mouse only passing over the row chose");
+  at("pointerdown", row.cell(2));
+  assert.equal(row.checked(), 2);
+  at("pointermove", row.cell(5));
+  assert.equal(row.checked(), 5);
+  at("pointermove", 100 + 700 + 300);                        // far past the right end
+  assert.equal(row.checked(), 7, "past the end is not the last circle");
+  at("pointermove", 100 - 300);                              // far past the left end
+  assert.equal(row.checked(), 1, "past the start is not the first circle");
+  at("pointerup", row.cell(1));
+  at("pointermove", row.cell(6));
+  assert.equal(row.checked(), 1, "a mouse let go went on choosing");
+  assert.equal(win.kept.textsize, "1");
+});
+
+test("a finger that taps chooses as it lifts, one drawn sideways follows, and one going up or down chooses nothing", () => {
+  const { run, sandbox } = load();
+  const win = windowOf();
+  const row = rowOf();
+  sandbox.win = win.win; sandbox.control = row.control; sandbox.reset = row.reset;
+  run("textSizeStart(control, reset, win)");
+  const touch = (type: string, x: number, y: number, id = 1) => row.control.send(type, { button: 0, pointerId: id, pointerType: "touch", clientX: x, clientY: y });
+
+  // a tap: nothing at the press, the circle under it at the lift
+  touch("pointerdown", row.cell(7), 20);
+  assert.equal(row.checked(), 4, "a finger chose before it had lifted");
+  touch("pointerup", row.cell(7), 20);
+  assert.equal(row.checked(), 7);
+  assert.equal(row.control.children[6].focused, 0, "a tap with a finger took the focus");
+
+  // sideways: the finger is followed, and the lift adds nothing
+  touch("pointerdown", row.cell(7), 20, 2);
+  touch("pointermove", row.cell(7) - 2, 21, 2);              // less than a slop of movement
+  assert.equal(row.checked(), 7);
+  touch("pointermove", row.cell(5), 22, 2);
+  assert.equal(row.checked(), 5);
+  touch("pointermove", row.cell(2), 22, 2);
+  assert.equal(row.checked(), 2);
+  touch("pointerup", row.cell(2), 22, 2);
+  assert.equal(row.checked(), 2);
+
+  // up or down: the page scrolls (the browser sends a cancel) and the choice stays
+  touch("pointerdown", row.cell(6), 20, 3);
+  touch("pointermove", row.cell(6) + 5, 60, 3);              // more down than across, though 5 across
+  touch("pointermove", row.cell(6) + 8, 120, 3);
+  touch("pointercancel", row.cell(6) + 8, 120, 3);
+  assert.equal(row.checked(), 2, "a finger going down moved the choice");
+  touch("pointerdown", row.cell(6), 20, 4);
+  touch("pointermove", row.cell(6), 70, 4);
+  touch("pointerup", row.cell(6), 70, 4);
+  assert.equal(row.checked(), 2, "a finger lifted after going down moved the choice");
+  touch("pointerdown", row.cell(6), 20, 5);
+  touch("pointercancel", row.cell(6), 20, 5);
+  assert.equal(row.checked(), 2, "a cancelled touch chose");
+  // a second finger's events are not the first's
+  touch("pointerdown", row.cell(3), 20, 6);
+  touch("pointermove", row.cell(1), 20, 7);
+  assert.equal(row.checked(), 2);
+  touch("pointerup", row.cell(3), 20, 6);
+  assert.equal(row.checked(), 3);
+  assert.equal(win.kept.textsize, "3");
+});
+
+test("the arrow keys, Home and End move the choice a circle at a time and keep the focus on it", () => {
+  const { run, sandbox } = load();
+  const win = windowOf();
+  const row = rowOf();
+  sandbox.win = win.win; sandbox.control = row.control; sandbox.reset = row.reset;
+  run("textSizeStart(control, reset, win)");
+  const key = (name: string) => row.control.send("keydown", { key: name });
+
+  assert.equal(key("ArrowRight").prevented, true);
+  assert.equal(row.checked(), 5);
+  assert.equal(row.control.children[4].focused, 1, "the focus did not follow the choice");
+  key("ArrowUp"); assert.equal(row.checked(), 6);
+  key("ArrowLeft"); assert.equal(row.checked(), 5);
+  key("ArrowDown"); assert.equal(row.checked(), 4);
+  assert.equal("textsize" in win.kept, false, "today's size by key left a key behind");
+  key("End"); assert.equal(row.checked(), 7);
+  key("ArrowRight"); assert.equal(row.checked(), 7, "the choice went past the last circle");
+  assert.equal(win.kept.textsize, "7");
+  key("Home"); assert.equal(row.checked(), 1);
+  key("ArrowLeft"); assert.equal(row.checked(), 1, "the choice went before the first circle");
+  assert.equal(win.props["--ts"], "0.85");
+  // the keys the row has no use for are left to the page
+  for (const other of ["Tab", "Enter", " ", "a", "Escape", "PageUp"]) {
+    assert.equal(key(other).prevented, false, other);
+    assert.equal(row.checked(), 1, other);
+  }
+});
+
+test("Reset goes back to today's size, and rests while it is there", () => {
+  const { run, sandbox, fitted } = load({ a: { titleEl: "title a" } });
+  const win = windowOf({ textsize: "6" });
+  const row = rowOf();
+  sandbox.win = win.win; sandbox.control = row.control; sandbox.reset = row.reset;
+  run("textSizeStart(control, reset, win)");
+  assert.equal(row.checked(), 6);
+  assert.equal(row.reset.classes.has("atmid"), false);
+
+  row.reset.send("click");
+  assert.equal(row.checked(), 4);
+  assert.equal(win.props["--ts"], "1");
+  assert.equal("textsize" in win.kept, false, "Reset left a key behind");
+  assert.equal(row.reset.classes.has("atmid"), true);
+  assert.deepEqual(fitted, ["title a"], "Reset did not measure the titles again");
+  assert.deepEqual(win.sent, ["resize"]);
+
+  row.reset.send("click");                                   // at rest already: nothing happens
+  assert.deepEqual(fitted, ["title a"]);
+  assert.deepEqual(win.sent, ["resize"]);
 });
 
 test("a change another page of this origin makes is worn here, and no other key is", () => {
   const { run, sandbox, fitted } = load({ a: { titleEl: "title a" } });
   const win = windowOf({ textsize: "2" });
-  const slider = sliderOf();
-  sandbox.win = win.win; sandbox.slider = slider;
-  run("textSizeStart(slider, win)");
+  const row = rowOf();
+  sandbox.win = win.win; sandbox.control = row.control; sandbox.reset = row.reset;
+  run("textSizeStart(control, reset, win)");
   assert.equal(win.props["--ts"], "0.9");
 
   win.kept.textsize = "5";                      // the other page wrote it
   win.hear("storage", { key: "textsize" });
   assert.equal(win.props["--ts"], "1.1");
-  assert.equal(slider.value, "5", "the slider does not follow");
+  assert.equal(row.checked(), 5, "the circles do not follow");
   assert.deepEqual(fitted, ["title a"]);
   assert.deepEqual(win.sent, ["resize"]);
 
   delete win.kept.textsize;                     // and took it away
   win.hear("storage", { key: "textsize" });
   assert.equal(win.props["--ts"], "1");
-  assert.equal(slider.value, "4");
+  assert.equal(row.checked(), 4);
+  assert.equal(row.reset.classes.has("atmid"), true);
 
   win.kept.textsize = "7";
   win.hear("storage", { key: "selbox" });
   assert.equal(win.props["--ts"], "1", "another key's change moved the size");
   win.hear("storage", { key: null });           // the storage was cleared or replaced
   assert.equal(win.props["--ts"], "1.3");
+  assert.equal(row.checked(), 7);
 });
 
-test("storage that cannot be read or written leaves the page at today's size and the slider working", () => {
+test("storage that cannot be read or written leaves the page at today's size and the circles working", () => {
   const { run, sandbox } = load();
   const win = windowOf({}, true);
-  const slider = sliderOf();
-  sandbox.win = win.win; sandbox.slider = slider;
-  run("textSizeStart(slider, win)");
+  const row = rowOf();
+  sandbox.win = win.win; sandbox.control = row.control; sandbox.reset = row.reset;
+  run("textSizeStart(control, reset, win)");
   assert.equal(win.props["--ts"], "1");
-  slider.move("7");
-  assert.equal(win.props["--ts"], "1.3", "the move is not worn while it cannot be kept");
+  row.control.children[6].send("click");
+  assert.equal(win.props["--ts"], "1.3", "the choice is not worn while it cannot be kept");
+  assert.equal(row.checked(), 7);
+  row.reset.send("click");
+  assert.equal(win.props["--ts"], "1");
+});
+
+test("a page with no row still wears the size that was kept", () => {
+  const { run, sandbox } = load();
+  const win = windowOf({ textsize: "3" });
+  sandbox.win = win.win;
+  run("textSizeStart(null, null, win)");
+  assert.equal(win.props["--ts"], "0.95");
 });
 
 test("both pages carry the one Text size row in Appearance, call the one start, and keep it out of the board's settings", () => {
-  const row = /<div class="setrow setslide">\s*<label class="setlabel" for="settextsize"><span>Text size<\/span><\/label>\s*<input type="range" id="settextsize" min="1" max="7" step="1" value="4">\s*<\/div>/;
+  const row = /<div class="setrow setsize">\s*<div class="setlabel" id="settextsizelabel"><span>Text size<\/span><\/div>\s*<div class="textsize" id="settextsize" role="radiogroup" aria-labelledby="settextsizelabel"><\/div>\s*<button type="button" class="textsizereset" id="settextsizereset" aria-label="Reset text size">Reset<\/button>\s*<\/div>/;
   for (const [name, page] of [["index.html", MAC], ["m.html", PHONE]] as const) {
-    assert.equal(page.match(/id="settextsize"/g)?.length, 1, `${name} does not carry the slider once`);
+    assert.equal(page.match(/id="settextsize"/g)?.length, 1, `${name} does not carry the circles once`);
+    assert.equal(page.match(/id="settextsizereset"/g)?.length, 1, `${name} does not carry Reset once`);
+    assert.doesNotMatch(page, /type="range" id="settextsize"|setslide/, `${name} still carries the slider`);
     const group = page.slice(page.indexOf('<div data-section="appearance"'), page.indexOf('<div data-section="editor"'));
     assert.match(group, row, `${name}'s Appearance does not hold the row`);
   }
   for (const [name, file] of [["the Mac board", "ts/pages/board/4-board.ts"], ["the phone", "ts/pages/phone/6-phone.ts"]] as const)
-    assert.equal(read(file).match(/textSizeStart\(document\.getElementById<HTMLInputElement>\("settextsize"\)\);/g)?.length, 1, `${name} does not start it once`);
+    assert.equal(read(file).match(/textSizeStart\(document\.getElementById<HTMLElement>\("settextsize"\), document\.getElementById<HTMLElement>\("settextsizereset"\)\);/g)?.length, 1, `${name} does not start it once`);
+  // the phone's drawer leaves a press that begins on the circles to them, and no longer asks for a range input
+  assert.match(read("ts/pages/phone/6-phone.ts"), /if \(target\?\.closest\?\.\("\.textsize"\)\)\{ panel = null; return; \}/);
+  assert.doesNotMatch(read("ts/pages/phone/6-phone.ts"), /closest\?\.\('input\[type="range"\]'\)/);
   // the key is the device's own: not one the board's settings store takes
   const key = (LOGIC.match(/const TEXT_SIZE_KEY = "([^"]+)";/) || [])[1];
   assert.equal(key, "textsize");
@@ -223,10 +433,17 @@ test("--ts is one number on the root, and only the sizes of the words read it", 
   }
 });
 
-test("the slider is drawn in the board's ink and greys, never its accent or a violet", () => {
-  const rules = TOKENS.split("\n").filter(text => /input\[type="range"\]|\.setslide|--rtrack/.test(text)).join("\n");
-  assert.ok(rules.includes("--rtrack"), "the slider's rules were not found");
-  assert.doesNotMatch(rules, /--accent|432BFF|EEEBFF|violet|purple/i);
-  assert.match(rules, /--rtrack:var\(--line\)/);
-  assert.match(rules, /\.sp-mac \.setrow input\[type="range"\]\{--rtrack:#D6D6D6\}/, "the Mac's grey is not the switch's");
+test("the circles and Reset are drawn in the board's ink and greys, never its accent or a violet", () => {
+  const from = TOKENS.indexOf("/* a choice among a few steps is a row of circles");
+  const rules = TOKENS.slice(from, TOKENS.indexOf("/* a choice in words is a field"));
+  assert.ok(from > 0 && rules.includes(".textsizereset"), "the circles' rules were not found");
+  assert.ok(rules.includes(".textsize button[aria-checked=\"true\"] i{background:var(--ink); border-color:var(--ink)}"), "the chosen circle is not the ink's");
+  assert.match(rules, /\.textsize i\{[^}]*border:1\.5px solid var\(--sub\)/, "the other circles are not the board's grey");
+  assert.doesNotMatch(rules, /--accent|432BFF|EEEBFF|violet|purple|#[0-9a-f]{3,6}\b/i, "a colour that is not the board's own");
+  // nothing of the slider it replaced is left in the board's rules
+  assert.doesNotMatch(TOKENS, /input\[type="range"\]|--rtrack|\.setslide/);
+  // the words, the circles and Reset share a line on the Mac and the circles take a line of their own where it is narrow
+  assert.match(TOKENS, /\.sp-pane \.setrow\.setsize\{display:grid; grid-template-columns:auto minmax\(0, 1fr\) auto;/);
+  assert.match(TOKENS, /\.sp-page\[data-narrow\] \.setsize \.textsize\{grid-column:1 \/ -1; grid-row:2; max-width:none\}/);
+  assert.match(TOKENS, /\.textsize\{[^}]*touch-action:pan-y/, "a finger going up or down is not left to the page");
 });
