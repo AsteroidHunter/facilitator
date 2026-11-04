@@ -13,7 +13,7 @@ const settingsStore = globalThis.boardSettings || localStorage;
 // the size of the words (Settings, Appearance, Text size): this Mac's own, kept
 // in this browser's storage and not the board's settings, and worn from the
 // page's first lines so no card is drawn at one size and then another
-textSizeStart(document.getElementById<HTMLInputElement>("settextsize"));
+textSizeStart(document.getElementById<HTMLElement>("settextsize"), document.getElementById<HTMLElement>("settextsizereset"));
 const SECTIONS = [["toolmeta", "Tool meta"], ["triagemeta", "Triage meta"],
                   ["now", "Now"], ["done", "Done"], ["later", "Later"]];
 // the two meta sections: the tool's own lane on top, the active project lane

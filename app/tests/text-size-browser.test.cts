@@ -1,9 +1,10 @@
-// The Text size slider in a real page, on the Mac board at 1440x900 and the phone
-// page in phone emulation: moving it resizes the words (a card's title, its
+// The Text size circles in a real page, on the Mac board at 1440x900 and the phone
+// page in phone emulation: choosing one of the seven resizes the words (a card's title, its
 // answer, the messages, the typing box, the card list) by the stop's share and
 // nothing else (buttons, bars, rows and every other measure stand where they
-// were), the choice is kept by the device and not the board, it survives a
-// reload, and the Mac's narrow phone view, a page of the Mac's own origin,
+// were), a click, a drag, a tap, a swipe along the row, the arrow keys and Reset
+// all work and a finger going up or down does not move the choice, the choice is
+// kept by the device and not the board, it survives a reload, and the Mac's narrow phone view, a page of the Mac's own origin,
 // follows the Mac's choice and the Mac follows its.
 //
 // Nothing here launches a browser: it connects to the test Chrome already
@@ -94,7 +95,7 @@ async function openPhone() {
 
 // the sizes of the words, and the measures that must not move with them
 interface Reading {
-  ts: string; slider: string; kept: string | null;
+  ts: string; chosen: string; kept: string | null;
   words: Record<string, number>; fixed: Record<string, number[] | null>; overflow: boolean;
 }
 async function reading(page: import("puppeteer-core").Page, phone: boolean): Promise<Reading> {
@@ -119,7 +120,7 @@ async function reading(page: import("puppeteer-core").Page, phone: boolean): Pro
           bar: box("article.box.sel .topbar"), pill: box("#homeico") };
     return {
       ts: getComputedStyle(document.documentElement).getPropertyValue("--ts"),
-      slider: (document.querySelector("#settextsize") as HTMLInputElement).value,
+      chosen: String([...document.querySelectorAll("#settextsize button")].findIndex(b => b.getAttribute("aria-checked") === "true") + 1),
       kept: localStorage.getItem("textsize"),
       words,
       fixed,
@@ -127,14 +128,14 @@ async function reading(page: import("puppeteer-core").Page, phone: boolean): Pro
     };
   }, phone);
 }
-// Settings, Appearance, the slider focused: a reader's own keys move it
-async function slider(page: import("puppeteer-core").Page) {
+// Settings, Appearance, the chosen circle focused: a reader's own keys move it
+async function circles(page: import("puppeteer-core").Page) {
   await page.click("#setbtn");
   await page.waitForFunction(() => !!document.querySelector(".sp-veil.open, #settings.open"));
   await settle(500);
   await page.evaluate(() => document.querySelector<HTMLElement>('.sp-item[data-section="appearance"]')!.click());
   await page.waitForFunction(() => !!(document.querySelector("#settextsize") as HTMLElement).offsetParent);
-  await page.focus("#settextsize");
+  await page.focus('#settextsize button[aria-checked="true"]');
   // the page's own draw back under the phone's drawer has run its course
   let last = "";
   for (let tries = 0, still = 0; tries < 60 && still < 3; tries++) {
@@ -152,21 +153,21 @@ async function toStop(page: import("puppeteer-core").Page, stop: number) {
 const same: (a: unknown, b: unknown, what: string) => void = (a, b, what) => assert.deepEqual(a, b, what);
 
 for (const [name, phone] of [["the Mac board at 1440x900", false], ["the phone page in phone emulation", true]] as const) {
-  test(`${name}: the words follow the stop, nothing else does, and the choice survives a reload`, async () => {
+  test(`${name}: the words follow the circle chosen, nothing else does, and the choice survives a reload`, async () => {
     const page = phone ? await openPhone() : await openMac();
     const shut = await reading(page, phone);
     // read with Settings out, since the phone draws its page back while they are
-    await slider(page);
+    await circles(page);
     const base = await reading(page, phone);
     assert.equal(base.ts, "1");
-    assert.equal(base.slider, "4", "the slider does not start on today's size");
+    assert.equal(base.chosen, "4", "the circles do not start on today's size");
     assert.equal(base.kept, null, "today's size is kept as a value");
     assert.ok(base.words.reply > 0 && base.words.sent > 0 && base.words.typing > 0, "a word size was not read: " + JSON.stringify(base.words));
     for (const stop of [1, 7, 2, 6, 4]) {
       await toStop(page, stop);
       const now = await reading(page, phone);
       const scale = STOPS[stop - 1];
-      assert.equal(now.slider, String(stop));
+      assert.equal(now.chosen, String(stop));
       assert.equal(now.ts, String(scale));
       assert.equal(now.kept, stop === 4 ? null : String(stop), "the stop kept is not the stop chosen");
       for (const [what, size] of Object.entries(now.words)) {
@@ -188,7 +189,7 @@ for (const [name, phone] of [["the Mac board at 1440x900", false], ["the phone p
     await settle(700);
     const back = await reading(page, phone);
     assert.equal(back.ts, "1.3", "the choice did not survive a reload");
-    assert.equal(back.slider, "7");
+    assert.equal(back.chosen, "7");
     assert.ok(Math.abs(back.words.reply - base.words.reply * 1.3) < 0.06);
     same(back.fixed, shut.fixed, "a measure moved after the reload");
   });
@@ -214,7 +215,7 @@ test("the typing box's fenced code takes the stop as the card's own code does", 
     }));
     const base = await sizes();
     assert.equal(base.typed, base.card, "the typed code and the card's code part at today's size");
-    await slider(page);
+    await circles(page);
     for (const stop of [1, 7, 4]) {
       await toStop(page, stop);
       const now = await sizes();
@@ -239,13 +240,12 @@ test("the Mac's narrow phone view follows the Mac's choice, and the Mac follows 
     throw new Error("the phone view did not load");
   })();
   const ts = (where: import("puppeteer-core").Page | import("puppeteer-core").Frame) =>
-    where.evaluate(() => [getComputedStyle(document.documentElement).getPropertyValue("--ts"), (document.querySelector("#settextsize") as HTMLInputElement).value]);
+    where.evaluate(() => [getComputedStyle(document.documentElement).getPropertyValue("--ts"),
+      String([...document.querySelectorAll("#settextsize button")].findIndex(b => b.getAttribute("aria-checked") === "true") + 1)]);
   assert.deepEqual(await ts(page), ["1", "4"]);
   assert.deepEqual(await ts(frame), ["1", "4"]);
   const move = (where: import("puppeteer-core").Page | import("puppeteer-core").Frame, to: string) => where.evaluate((to: string) => {
-    const input = document.querySelector("#settextsize") as HTMLInputElement;
-    input.value = to;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    (document.querySelectorAll("#settextsize button")[Number(to) - 1] as HTMLElement).click();
   }, to);
   await move(page, "7");
   await settle(400);
@@ -253,4 +253,146 @@ test("the Mac's narrow phone view follows the Mac's choice, and the Mac follows 
   await move(frame, "2");
   await settle(400);
   assert.deepEqual(await ts(page), ["0.9", "2"], "the Mac did not follow the phone view");
+});
+
+// where the seven circles and Reset stand in the page now: each circle's middle, the
+// row's box and the words' and Reset's boxes
+async function geometry(page: import("puppeteer-core").Page) {
+  return page.evaluate(() => {
+    const box = (sel: string) => { const r = document.querySelector(sel)!.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; };
+    const cells = [...document.querySelectorAll("#settextsize button")].map(b => { const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width }; });
+    const dots = [...document.querySelectorAll("#settextsize button i")].map(i => {
+      const r = i.getBoundingClientRect(), css = getComputedStyle(i);
+      return { width: r.width, height: r.height, fill: css.backgroundColor, edge: css.borderTopColor };
+    });
+    const reset = getComputedStyle(document.querySelector("#settextsizereset")!);
+    return {
+      cells, dots, row: box("#settextsize"), label: box("#settextsizelabel"), reset: box("#settextsizereset"), line: box(".setsize"),
+      resetText: document.querySelector("#settextsizereset")!.textContent, resetColor: reset.color,
+      words: document.querySelector(".setsize")!.textContent!.replace(/\s+/g, " ").trim(),
+    };
+  });
+}
+const INK = "rgb(33, 29, 23)";
+// the stop Reset rests at, and what the row of circles looks like on the Mac: the words, the circles and
+// Reset on one line, seven equal cells, circles growing from 8 to 26 with only the chosen one filled
+test("the Mac's circles: one line, seven cells, growing circles, the ink on the chosen one, and no other words than the label and Reset", async () => {
+  const page = await openMac();
+  await circles(page);
+  const g = await geometry(page);
+  assert.equal(g.words, "Text size Reset");
+  assert.equal(g.resetText, "Reset");
+  assert.deepEqual(g.dots.map(d => d.width), [8, 11, 14, 17, 20, 23, 26]);
+  assert.deepEqual(g.dots.map(d => d.height), g.dots.map(d => d.width), "a circle is not round");
+  assert.ok(g.cells.every(c => Math.abs(c.width - g.row.width / 7) < 0.5), "the cells are not equal");
+  assert.deepEqual(g.dots.map(d => d.fill), [0, 1, 2, 3, 4, 5, 6].map(i => i === 3 ? INK : "rgba(0, 0, 0, 0)"), "only the chosen circle is filled");
+  assert.equal(g.dots[3].edge, INK);
+  assert.ok(g.dots.filter((d, i) => i !== 3).every(d => d.edge === "rgb(117, 105, 90)"), "the others are not the board's grey");
+  // on one line: the label, the circles and Reset share the row's middle, in that order
+  const middle = (b: { top: number; height: number }) => b.top + b.height / 2;
+  assert.ok(Math.abs(middle(g.label) - middle(g.row)) < 1 && Math.abs(middle(g.reset) - middle(g.row)) < 1, "the words, circles and Reset are not on one line");
+  assert.ok(g.label.left + g.label.width <= g.row.left && g.row.left + g.row.width <= g.reset.left, "they are not in order");
+  // the colours the page draws in the row: nothing violet or blue
+  const hues = await page.evaluate(() => [...document.querySelectorAll(".setsize, .setsize *")].map(e => {
+    const css = getComputedStyle(e);
+    return [css.color, css.backgroundColor, css.borderTopColor, css.outlineColor].join(" ");
+  }).join(" "));
+  assert.doesNotMatch(hues, /rgb\(67, 43, 255\)|rgb\(238, 235, 255\)/, "the board's accent is in the row");
+});
+
+test("the Mac's circles: a click, a drag along the row, the arrow keys and Reset", async () => {
+  const page = await openMac();
+  await circles(page);
+  const stop = async () => (await reading(page, false));
+  const g = await geometry(page);
+  // a click on the first and the last circle
+  await page.mouse.click(g.cells[0].x, g.cells[0].y);
+  let now = await stop();
+  assert.equal(now.chosen, "1"); assert.equal(now.ts, "0.85"); assert.equal(now.kept, "1");
+  await page.mouse.click(g.cells[6].x, g.cells[6].y);
+  now = await stop();
+  assert.equal(now.chosen, "7"); assert.equal(now.ts, "1.3"); assert.equal(now.kept, "7");
+  // the layout moved with the words (Reset and the circles keep their places: only the row's own words resize)
+  const after = await geometry(page);
+  assert.ok(Math.abs(after.row.left - g.row.left) < 0.5 && Math.abs(after.row.width - g.row.width) < 0.5, "the circles moved with the text size");
+  // a drag from the middle of cell 2 to the middle of cell 6, and back out past the ends
+  await page.mouse.move(g.cells[1].x, g.cells[1].y);
+  await page.mouse.down();
+  assert.equal((await stop()).chosen, "2");
+  await page.mouse.move(g.cells[5].x, g.cells[5].y, { steps: 6 });
+  assert.equal((await stop()).chosen, "6");
+  await page.mouse.move(g.row.left + g.row.width + 120, g.cells[5].y, { steps: 4 });
+  assert.equal((await stop()).chosen, "7", "past the right end is not the last circle");
+  await page.mouse.up();
+  await page.mouse.move(g.cells[0].x, g.cells[0].y);
+  assert.equal((await stop()).chosen, "7", "a mouse let go went on choosing");
+  // the arrow keys, from the circle the press left the focus on
+  await page.keyboard.press("ArrowLeft");
+  assert.equal((await stop()).chosen, "6");
+  await page.keyboard.press("Home");
+  assert.equal((await stop()).chosen, "1");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal((await stop()).chosen, "1", "the choice went before the first circle");
+  // Reset goes back to the middle, which keeps nothing, and then rests
+  const rest = async () => page.evaluate(() => document.querySelector("#settextsizereset")!.classList.contains("atmid"));
+  assert.equal(await rest(), false);
+  await page.click("#settextsizereset");
+  now = await stop();
+  assert.equal(now.chosen, "4"); assert.equal(now.ts, "1"); assert.equal(now.kept, null);
+  assert.equal(await rest(), true);
+  assert.equal((await geometry(page)).resetColor, "rgb(117, 105, 90)", "Reset at rest is not the sub ink");
+});
+
+test("the phone's circles: the circles take a line under the words and Reset, and a tap, a swipe along the row and a swipe up or down behave", async () => {
+  const page = await openPhone();
+  await circles(page);
+  const cdp = await page.createCDPSession();
+  const touch = async (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map((p, id) => ({ x: p.x, y: p.y, id })) });
+  const swipe = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    await touch("touchStart", [from]);
+    for (let i = 1; i <= 8; i++) {
+      await touch("touchMove", [{ x: from.x + (to.x - from.x) * i / 8, y: from.y + (to.y - from.y) * i / 8 }]);
+      await settle(16);
+    }
+    await touch("touchEnd", []);
+    await settle(250);
+  };
+  const stop = async () => (await reading(page, true));
+  const g = await geometry(page);
+  assert.equal(g.words, "Text size Reset");
+  // narrow: the words and Reset on the first line, the circles across the whole row under them
+  assert.ok(g.row.top >= g.label.top + g.label.height - 1, "the circles are not under the words");
+  assert.ok(Math.abs((g.reset.top + g.reset.height / 2) - (g.label.top + g.label.height / 2)) < 12, "Reset is not on the words' line");
+  assert.ok(g.reset.left > g.label.left + g.label.width, "Reset is not at the right of the words");
+  assert.ok(Math.abs((g.row.left + g.row.width) - (g.reset.left + g.reset.width)) < 1, "the circles do not reach Reset's edge");
+  assert.ok(g.row.width > 200, `the circles are cramped: ${g.row.width}px`);
+  assert.deepEqual(g.dots.map(d => d.width), [8, 11, 14, 17, 20, 23, 26]);
+  const y = g.cells[0].y;
+  // a tap on the last circle, and on the first
+  await touch("touchStart", [{ x: g.cells[6].x, y }]); await touch("touchEnd", []); await settle(250);
+  let now = await stop();
+  assert.equal(now.chosen, "7"); assert.equal(now.ts, "1.3"); assert.equal(now.kept, "7");
+  await touch("touchStart", [{ x: g.cells[0].x, y }]); await touch("touchEnd", []); await settle(250);
+  now = await stop();
+  assert.equal(now.chosen, "1"); assert.equal(now.ts, "0.85");
+  // a finger drawn along the row follows it, and the drawer is not pulled
+  const drawer = () => page.evaluate(() => JSON.stringify(document.querySelector("#settextsize")!.getBoundingClientRect()));
+  const where = await drawer();
+  await swipe({ x: g.cells[1].x, y }, { x: g.cells[5].x, y: y + 2 });
+  now = await stop();
+  assert.equal(now.chosen, "6"); assert.equal(now.kept, "6");
+  assert.equal(await drawer(), where, "the drawer moved with a drag along the circles");
+  // a finger going up or down from a circle leaves the choice where it was
+  await swipe({ x: g.cells[2].x, y: y - 6 }, { x: g.cells[2].x + 6, y: y - 90 });
+  assert.equal((await stop()).chosen, "6", "a swipe up moved the choice");
+  await swipe({ x: g.cells[2].x, y: y - 6 }, { x: g.cells[2].x + 6, y: y + 90 });
+  assert.equal((await stop()).chosen, "6", "a swipe down moved the choice");
+  assert.equal(await drawer(), where);
+  // Reset, tapped
+  const resetBox = g.reset;
+  await touch("touchStart", [{ x: resetBox.left + resetBox.width / 2, y: resetBox.top + resetBox.height / 2 }]); await touch("touchEnd", []); await settle(250);
+  now = await stop();
+  assert.equal(now.chosen, "4"); assert.equal(now.ts, "1"); assert.equal(now.kept, null);
+  await cdp.detach();
 });
