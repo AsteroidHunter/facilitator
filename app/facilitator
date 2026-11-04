@@ -2045,7 +2045,7 @@ def cmd_run(args):
                 link_said = True
         print(f"Board up on http://127.0.0.1:{port}")
         if not start_operator(port):
-            print(f"The operator that keeps your agents running could not start. The reason may be in {OPERATOR_FOLDER / 'operator.log'}.")
+            print(f"The program that keeps your agents running could not start. The reason may be in {OPERATOR_FOLDER / 'operator.log'}.")
         print("Facilitator is live!")
         print(NO_APP_LINE)
     if bridge_set_up():
@@ -2360,7 +2360,7 @@ def stop_directly(cfg, args):
         print("Board stopped.")
     # the board's own idle stop leaves the operator to the next stop or Quit
     if not FROM_BOARD and stop_operator():
-        print("The operator that keeps your agents running stopped too.")
+        print("The program that keeps your agents running stopped too.")
     # last, because it can be slow, and it must never change the outcome
     if bridge_set_up():
         said = follow_bridge("off", port)

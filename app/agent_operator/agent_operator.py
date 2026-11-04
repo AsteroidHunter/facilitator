@@ -276,7 +276,7 @@ def stop(rec):
         print("Could not stop it (process " + str(pid) + ").")
         return 1
     write_state(rec, False)
-    print("Stopped. This Mac's operator is no longer running." if rec.get("mac")
+    print("Stopped." if rec.get("mac")
           else "Stopped. This server is no longer connected to your board.")
     return 0
 
@@ -285,8 +285,9 @@ def status(rec):
     pid = holder(rec)
     st = read_state(rec)
     if not pid:
-        print("Not connected to your board: it is not running. Start it with: "
-              + ("facilitator run" if rec.get("mac") else "python3 " + str(Path(__file__).resolve()) + " start"))
+        print("Not running, so it isn't connected to your board. Start it with: facilitator run" if rec.get("mac")
+              else "Not connected to your board: it is not running. Start it with: python3 "
+              + str(Path(__file__).resolve()) + " start")
         return 1
     since = time.strftime("%H:%M:%S", time.localtime(st["since"])) if isinstance(st.get("since"), int) else "?"
     if st.get("connected") and st.get("pid") == pid:
@@ -306,7 +307,7 @@ def main(argv):
         return 2
     rec = record()
     if rec is None:
-        print("This Mac's operator has not been set up yet. Run: facilitator run" if FOLDER
+        print("Not set up on this Mac yet. Run: facilitator run" if FOLDER
               else "This server is not paired yet. On your Mac, run: facilitator remote pair --name NAME")
         return 1
     if words[0] == "run":
