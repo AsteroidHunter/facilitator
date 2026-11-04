@@ -1488,7 +1488,7 @@
      line by construction, wrapped or not. it inherits the title's typeface,
      size and line-height, with a lighter weight and grey colour */
   .tnum{font:inherit; font-weight:400; color:#C1C1C1; margin-right:.45em}
-  .tempty{font:italic calc(12.5px * var(--ts)) var(--sans); color:#B4AA99; padding:8px 12px}
+  .tempty{font:calc(12.5px * var(--ts)) var(--sans); color:#B4AA99; padding:8px 12px}
   .trow .tt{flex:1; min-width:0; font:500 12.5px/1.25 var(--sans); color:var(--ink);
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .trow .ta{flex:none; font:10px var(--mono); color:var(--sub)}
@@ -11535,7 +11535,7 @@ function fileNavDrawList(){
   el.list.textContent = "";
   el.list.dataset.navKey = navKey;
   if (!entries.length){
-    // an empty folder is a fact and not a failure. the same italic line the
+    // an empty folder is a fact and not a failure. the same plain line the
     // ticket list puts up when a lane holds no cards in the open view
     el.list.append(h("div", "tempty",
       fileNavData.exists ? "this folder is empty" : "folder not found"));
