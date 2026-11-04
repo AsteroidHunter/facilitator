@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parent
 CLONE = APP.parent
 sys.path.insert(0, str(APP))
-import remote_link  # noqa: E402
+import operator_link  # noqa: E402
 
 
 class RemoteCommand(unittest.TestCase):
@@ -64,9 +64,9 @@ class RemoteCommand(unittest.TestCase):
         return json.loads(path.read_text())["servers"] if path.exists() else []
 
     def keep(self, *names):
-        remote_link.Store(self.data).save_servers([
-            {"id": remote_link.slug(n), "name": n, "home": "/home/you", "top": "/home/you",
-             "key": remote_link.digest("k-" + n), "added": 1, "paired": 1} for n in names])
+        operator_link.Store(self.data).save_servers([
+            {"id": operator_link.slug(n), "name": n, "home": "/home/you", "top": "/home/you",
+             "key": operator_link.digest("k-" + n), "added": 1, "paired": 1} for n in names])
 
     def test_pair_needs_a_name(self):
         code, said = self.cli("remote", "pair")

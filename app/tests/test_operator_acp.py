@@ -1,4 +1,4 @@
-"""The runner's ACP client (app/runner/acp.py), its table of agents
+"""The operator's ACP client (app/operator/acp.py), its table of agents
 (agents.py) and its card hand-off (cards.py), against a scripted agent that
 needs no model and no network (fixtures/fake_acp_agent.py), and a scratch copy
 of the board on a free port in a /tmp folder, never 8877.
@@ -20,7 +20,7 @@ of the board on a free port in a /tmp folder, never 8877.
             the agent's name, the lane's claim is released, and words that
             come meanwhile are handed over before anything is posted
 
-    python3 -B -m unittest tests/test_runner_acp.py -v
+    python3 -B -m unittest tests/test_operator_acp.py -v
 """
 
 import json
@@ -36,7 +36,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / "runner"))
+sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
 import acp  # noqa: E402
 import agents  # noqa: E402
@@ -52,7 +52,7 @@ def fake_table(**env):
 
 class FakeAgent(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp(prefix="runner-acp-")).resolve()
+        self.dir = Path(tempfile.mkdtemp(prefix="operator-acp-")).resolve()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.clients = []
         self.addCleanup(self.close_all)
@@ -77,7 +77,7 @@ class FakeAgent(unittest.TestCase):
 
 class Table(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp(prefix="runner-table-")).resolve()
+        self.dir = Path(tempfile.mkdtemp(prefix="operator-table-")).resolve()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
 
     def node(self, version):
@@ -107,7 +107,7 @@ class Table(unittest.TestCase):
 
     def test_a_program_not_installed_names_the_install_line(self):
         with self.assertRaisesRegex(agents.AgentUnavailable,
-                                    r"Claude Code is not installed here.*npm ci --prefix app/runner/agents/claude"):
+                                    r"Claude Code is not installed here.*npm ci --prefix app/agent_operator/agents/claude"):
             agents.launch("claude", environ={"FACILITATOR_NODE": self.node("v22.1.0")}, base=self.dir)
 
 
@@ -227,7 +227,7 @@ def _gone(pid):
 class OneCard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = Path(tempfile.mkdtemp(prefix="runner-acp-board-", dir="/tmp")).resolve()
+        cls.root = Path(tempfile.mkdtemp(prefix="operator-acp-board-", dir="/tmp")).resolve()
         cls.board = ScratchBoard(cls.root)
         assert cls.board.port != 8877
         try:

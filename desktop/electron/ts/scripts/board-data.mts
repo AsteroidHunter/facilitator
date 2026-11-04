@@ -12,7 +12,7 @@ export const BOARD_DATA = ["state.json", "transcript.jsonl", "settings.json", "p
   "search-index.sqlite", "search-index.sqlite-wal", "search-index.sqlite-shm",
   // the desktop app's own record, which the CLI reads (data/desktop-app.json)
   "desktop-app.json"];
-// the servers and their agents' keys (app/remote_link.py, Store): names too common to
+// the servers and their agents' keys (app/operator_link.py, Store): names too common to
 // refuse anywhere but in a folder named remote
 export const REMOTE_DATA = ["servers.json", "keys.json"];
 

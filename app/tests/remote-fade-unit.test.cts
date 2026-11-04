@@ -1,6 +1,6 @@
 // A project on one of the owner's servers, as the pages read it: faded only
 // once the board says its server's link has been down long enough (the board
-// keeps the 30 seconds, remote_link.FADE_AFTER), never for a project on this
+// keeps the 30 seconds, operator_link.FADE_AFTER), never for a project on this
 // Mac, and at once for a server the board no longer knows; its folder shown as
 // the server's name and its path there; and the fade itself, the body's class
 // and one line that never takes the pointer. Uses the shared logic with no browser.

@@ -927,7 +927,7 @@ Endpoints:
                                the Desktop, Documents and Downloads it has
                                (the XDG names where Linux keeps them), found
                                without reading inside them. Then each of the
-                               owner's servers (remote_link.py), kind "server",
+                               owner's servers (operator_link.py), kind "server",
                                its top and home the account's home there with
                                its links followed, and online while its link
                                is connected. /dirs and /mkdir with a server's
@@ -1021,7 +1021,7 @@ Endpoints:
                                Nothing on the card, its claim, its messages or
                                the steal timer changes. Progress notes saved
                                before then keep loading and showing
-  The owner's servers (remote_link.py; a board without that file has none).
+  The owner's servers (operator_link.py; a board without that file has none).
   The board never logs in to a server: each one connects out to the agent
   door, a listener on this Mac's tailnet addresses alone (DOOR_PORT), open
   while a server is paired or a pairing code waits:
@@ -1282,9 +1282,9 @@ from urllib.parse import parse_qs, urljoin, urlparse, quote
 # the owner's servers and their links. A copy of the board without the file,
 # as the tests' fixtures make, has no links, no socket for them and no gate
 try:
-    import remote_link
+    import operator_link
 except ImportError:
-    remote_link = None
+    operator_link = None
 
 HERE = Path(__file__).resolve().parent
 # the checkout, the folder that was cloned: app/, which holds this file and the
@@ -2508,14 +2508,14 @@ BRIDGE_PORT = PORT + 1  # a distinct socket; never infer trust from Host or prox
 
 def _door_port() -> tuple:
     """(port, loopback) for the agent door the owner's servers connect out to
-    (remote_link.py): run.config.json's agent_port when it is a whole number
-    from 1 to 65535, else remote_link.DOOR_PORT, on this Mac's tailnet
+    (operator_link.py): run.config.json's agent_port when it is a whole number
+    from 1 to 65535, else operator_link.DOOR_PORT, on this Mac's tailnet
     addresses. A test's copy (FACILITATOR_TEST_PORT set) has a door only when
     FACILITATOR_TEST_AGENT_PORT names its port, and then on loopback alone, so
     no test board ever listens on the tailnet. (None, False) for no door, and
     for a port that is one of the board's own pair, since the door's
     connections are told apart by their port."""
-    if remote_link is None:
+    if operator_link is None:
         return None, False
     if os.environ.get("FACILITATOR_TEST_PORT"):
         named = os.environ.get("FACILITATOR_TEST_AGENT_PORT")
@@ -2526,7 +2526,7 @@ def _door_port() -> tuple:
             port = None if isinstance(value, bool) else int(value)
         except Exception:
             port = None
-        port = port if port is not None and 1 <= port <= 65535 else remote_link.DOOR_PORT
+        port = port if port is not None and 1 <= port <= 65535 else operator_link.DOOR_PORT
         loopback = False
     if port in (PORT, BRIDGE_PORT):
         return None, False
@@ -7083,7 +7083,7 @@ def _get_limits(q: Query, _):
 # on the Mac board, the typed page and the phone page alike. It reads three
 # routes: /machines names the machines it may list and their places, /dirs
 # lists one folder of one machine, and /mkdir makes a folder in one. This
-# machine is "this"; each of the owner's servers (remote_link.py) is one more
+# machine is "this"; each of the owner's servers (operator_link.py) is one more
 # machine, asked through the link it keeps to the board, by the same rules and
 # with the same answers. Everything is fenced to the home folder and hidden folders
 # stay hidden. Paths go out the way each system writes them, and the page shows
@@ -7392,7 +7392,7 @@ def _get_dirs(q: Query, _):
         if paths is None:
             return 400, {"error": "that path is too long"}
         # read on the server by its link, in this shape and by the same rules
-        # (scripts/link.py in the skill), and checked for that shape here
+        # (app/agent_operator/folders.py), and checked for that shape here
         return _remote.list_dirs(server, *paths)
     home = _home()
     p, why = _folder_named(q, home)
@@ -7464,7 +7464,7 @@ def _server_mkdir(q: Query, server: str):
     """/mkdir on one of the owner's servers, held to this Mac's own rules
     first: the same names, the same longest path and the same count of new
     folders a minute, shared with this Mac's. The server then makes it inside
-    its own home by the same fence (scripts/link.py in the skill)."""
+    its own home by the same fence (app/agent_operator/folders.py)."""
     name = q.one("name").strip()
     why = _folder_name_problem(name)
     if why:
@@ -10461,7 +10461,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
 
 
 # ---- the owner's servers -----------------------------------------------------------
-# remote_link.py keeps the servers that connect out to the board's agent door,
+# operator_link.py keeps the servers that connect out to the board's agent door,
 # their keys and the questions the board asks their links; here are the routes
 # the Mac's own pages and command ask it through, and what its gate asks of the
 # board. _remote and _door are made by main and stay None in a copy of the
@@ -10541,7 +10541,7 @@ def _post_remote_pair_new(q: Query, _text: str):
     except ValueError as refused:
         return 400, {"error": str(refused)}
     _door.poke()
-    return 200, {"code": code, "minutes": round(remote_link.CODE_LIFE / 60),
+    return 200, {"code": code, "minutes": round(operator_link.CODE_LIFE / 60),
                  "port": _door.port, "addresses": _door.wait_open(DOOR_OPEN_WAIT)}
 
 
@@ -12211,7 +12211,7 @@ def _via_gate(scope: dict) -> bool:
     phone may use the few routes that are not only the Mac's. A request that
     came through the agent door is neither, so it takes neither's routes."""
     server = scope.get("server") or (None, None)
-    if remote_link is not None and tuple(server) == remote_link.SERVER_MARK:
+    if operator_link is not None and tuple(server) == operator_link.SERVER_MARK:
         return False
     headers = {k.lower() for k, _ in scope.get("headers") or ()}
     return server[1] != PORT or b"x-forwarded-for" in headers or b"tailscale-headers-info" in headers
@@ -13410,7 +13410,7 @@ def _keep_alive(sock) -> None:
 
 async def _keep_door(server) -> None:
     """The agent door's listening sockets, on the board's loop: every
-    remote_link.DOOR_LOOK seconds, or at once when poked, the addresses the
+    operator_link.DOOR_LOOK seconds, or at once when poked, the addresses the
     door should have are read off the loop (Tailscale's status, which can take
     a moment), a new one is opened and one that went away is closed. A socket
     that cannot be opened is written down without its address and tried again
@@ -13431,7 +13431,7 @@ async def _keep_door(server) -> None:
                     if address in held:
                         continue
                     try:
-                        sock = remote_link.listen_door(address, _door.port, loopback=_door.loopback)
+                        sock = operator_link.listen_door(address, _door.port, loopback=_door.loopback)
                         opened = await loop.create_server(server.create_protocol, sock=sock,
                                                           backlog=LISTEN_BACKLOG)
                     except (OSError, ValueError) as error:
@@ -13445,7 +13445,7 @@ async def _keep_door(server) -> None:
                 if sorted(held) != _door.open or len(held) != before:
                     _info("remotedoor", port=_door.port, open=len(held))
                 _door.open = sorted(held)
-            ends = loop.time() + remote_link.DOOR_LOOK
+            ends = loop.time() + operator_link.DOOR_LOOK
             while not server.should_exit and loop.time() < ends and not poked.is_set():
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(poked.wait(), timeout=0.5)
@@ -13482,16 +13482,16 @@ class BoardProtocol(H11Protocol):
     def connection_made(self, transport) -> None:
         super().connection_made(transport)
         # a connection on the agent door, told by its port, which is never
-        # one of the board's own pair: its requests carry remote_link's mark
+        # one of the board's own pair: its requests carry operator_link's mark
         # for an address, which none on the board's own ports can, and
         # RemoteGate decides every one of them. A peer that is not on the
         # tailnet is not read at all
         if DOOR_PORT is not None and _door_connection(transport):
             peer = transport.get_extra_info("peername")
-            if not remote_link.door_peer_ok(peer[0] if peer else None, loopback=DOOR_LOOPBACK):
+            if not operator_link.door_peer_ok(peer[0] if peer else None, loopback=DOOR_LOOPBACK):
                 transport.abort()
                 return
-            self.server = remote_link.SERVER_MARK
+            self.server = operator_link.SERVER_MARK
             _keep_alive(transport.get_extra_info("socket"))
         self._first_timer = self.loop.call_later(FIRST_REQUEST_TIMEOUT, self._first_request_late)
 
@@ -13792,11 +13792,11 @@ def _make_server(bridge_gate=None) -> BoardServer:
         bridge_gate = _require_bridge_components()
     routes = build_app()
     app = ServeHold(SiteGuard(BoardLock(bridge_gate(routes, BRIDGE_PORT, _info))))
-    if remote_link is not None:
+    if operator_link is not None:
         # outermost: a request through the agent door is the gate's alone,
         # answered there or handed straight to the routes, and never reaches
         # the Mac's own guard or the phone's gate, which pass it nothing
-        app = remote_link.RemoteGate(app, _RemoteBoard(), routes=routes)
+        app = operator_link.RemoteGate(app, _RemoteBoard(), routes=routes)
     config = uvicorn.Config(
         app, host="127.0.0.1", port=PORT,
         log_config=None, access_log=False, server_header=False,
@@ -13864,10 +13864,10 @@ def main() -> None:
     # the owner's servers, which connect out to the agent door. Its sockets
     # are opened once the board runs (BoardServer.startup), on this Mac's
     # tailnet addresses as Tailscale says them, and on nothing else
-    if remote_link is not None:
-        _remote = remote_link.Remote(DATA, CLONE, note=lambda kind, **fields: _info(kind, **fields))
+    if operator_link is not None:
+        _remote = operator_link.Remote(DATA, CLONE, note=lambda kind, **fields: _info(kind, **fields))
         if DOOR_PORT is not None:
-            _door = remote_link.Door(DOOR_PORT, read_status=_tailnet_status, loopback=DOOR_LOOPBACK,
+            _door = operator_link.Door(DOOR_PORT, read_status=_tailnet_status, loopback=DOOR_LOOPBACK,
                                      needed=_remote.needs_door)
 
     def stopping(signum, frame) -> None:
