@@ -106,7 +106,7 @@ class RemoteCommand(unittest.TestCase):
         code, said = self.cli("remote", "remove", "LAB")
         self.assertEqual(code, 0, said)
         self.assertEqual([s["id"] for s in self.servers()], ["farm"])
-        self.assertIn("Forgot lab on this Mac", said)
+        self.assertIn("Removed lab.", said)
         self.assertIn("The board is not running; it starts without that server.", said)
 
     def test_help(self):

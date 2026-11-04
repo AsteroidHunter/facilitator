@@ -117,12 +117,12 @@
       prints the one line the owner runs on the server, logged in there by
       hand, and the code it asks for: that puts the skill, the runbook and
       the docs in ~/.facilitator on the server, trades the code for the
-      server's own key and starts the server's operator, which keeps connecting
-      out to the board from then on. --name is needed and names the
+      server's own key and starts a small program there, the operator, which
+      keeps the server connected to this board from then on. --name is needed and names the
       server; the name is never taken from the server itself. Pairing a name
       already paired pairs that server again. The server's folders are then
       on the board's folder picker. list shows each server and whether its
-      operator is connected; remove forgets a server on this Mac, with its
+      server is connected; remove forgets a server on this Mac, with its
       projects' keys, and leaves the server's own files for the owner to
       delete. add is retired: the board no longer logs in to servers.
   facilitator bridge [on|off] [--dry-run]
@@ -2503,8 +2503,8 @@ def remote_pair(words):
     print()
     print(f"Pairing code: {said['code']}   (works once, for {said.get('minutes', 10)} minutes)")
     print()
-    print("It puts the facilitator skill in ~/.facilitator on the server and starts the server's")
-    print("operator, which connects out to this board over Tailscale. Nothing logs in to the server.")
+    print("It puts the facilitator skill in ~/.facilitator on the server and connects the server to this")
+    print("board over Tailscale. Nothing logs in to the server.")
 
 
 def heard_words(heard):
@@ -2554,13 +2554,13 @@ def remote_remove(named):
         # the board is down, so the file is the only record, and the board
         # drops that server's keys when it starts
         store.save_servers([s for s in servers if s is not hit])
-        ok(f"Forgot {hit['name']} on this Mac; its projects' keys no longer work.")
+        ok(f"Removed {hit['name']}. It can no longer reach this board.")
         skipped("The board is not running; it starts without that server.")
     elif status == 200:
-        ok(f"Forgot {hit['name']} on this Mac; its operator and its projects' keys no longer work.")
+        ok(f"Removed {hit['name']}. It can no longer reach this board.")
     else:
         sys.exit(problem(f"The board did not forget {hit['name']}: {(said or {}).get('error', status)}.", blank=False))
-    print(f"On {hit['name']} itself the operator stops at its next try. ~/{REMOTE_TOP} and the skill's links")
+    print(f"On {hit['name']}, its connection stops by itself. ~/{REMOTE_TOP} and the skill's links")
     print("in ~/.agents/skills and ~/.claude/skills there can be deleted by hand.")
 
 

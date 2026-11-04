@@ -295,18 +295,17 @@ def main(argv):
         if how == "taken":
             say("⚠ " + link + " already holds something else and was left as it is.")
             say("  An agent here finds the skill once that name links to " + str(skill / SKILL_LINK) + ".")
-    say("✓ The operator is in ~/" + TOP_NAME + "/" + OPERATOR_NAME + ".")
     connected, script = start_operator(top)
     if connected:
-        say("✓ The operator is connected. It runs in the background and keeps trying while the Mac is away.")
+        say("✓ Connected to your board. It stays connected in the background and reconnects by itself when your Mac is back.")
     else:
-        say("⚠ The operator runs but has not reached the board yet; it keeps trying.")
-        say("  python3 " + str(script) + " status   says how it is doing.")
+        say("⚠ Not connected to your board yet; it keeps trying.")
+        say("  To see how it is doing: python3 " + str(script) + " status")
     say()
     say("Next: on the board, choose Open a new folder and pick " + said["name"] + " under Machines.")
     say("Then start Claude Code or Codex in that folder here and ask it to onboard.")
-    say("The operator outlives this login. If the server ends every program at logout, an agent's")
-    say("onboard starts it again, and so does: python3 " + str(script) + " start")
+    say("The connection stays up after you log out. If this server ends every program at logout,")
+    say("it comes back when an agent here onboards, or with: python3 " + str(script) + " start")
 
 
 if __name__ == "__main__":

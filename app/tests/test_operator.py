@@ -258,11 +258,11 @@ class Running(unittest.TestCase):
         # the board goes away, and comes back
         self.close_door()
         self.assertTrue(until(lambda: self.state().get("connected") is False, 30), "the operator did not notice")
-        self.assertIn("but the board cannot be reached now", self.operator("status").stdout)
+        self.assertIn("Not connected to your board right now", self.operator("status").stdout)
         time.sleep(3)
         self.open_door()
         self.assertTrue(until(lambda: self.state().get("connected"), 30), "the operator did not connect again")
-        self.assertIn("is connected to the board", self.operator("status").stdout)
+        self.assertIn("Connected to your board", self.operator("status").stdout)
         # the board forgets this server
         DoorHandler.refuse = True
         self.assertTrue(until(lambda: self.state().get("refused"), 30), "the operator did not stop when refused")
@@ -276,12 +276,13 @@ class Running(unittest.TestCase):
     def test_one_operator_per_account(self):
         self.open_door()
         first = self.operator("start")
-        self.assertIn("The operator runs in the background", first.stdout)
-        self.assertIn("The operator already runs", self.operator("start").stdout)
+        self.assertIn("Started.", first.stdout)
+        self.assertIn("Already running", self.operator("start").stdout)
+        self.assertTrue(until(lambda: self.state().get("connected")), "no connection")
         held = self.operator("status").stdout
-        self.assertIn("The operator runs", held)
+        self.assertIn("Connected to your board", held)
         pid = int((self.top / "operator.lock").read_text())
-        self.assertIn("The operator is stopped.", self.operator("stop").stdout)
+        self.assertIn("Stopped.", self.operator("stop").stdout)
         self.assertTrue(until(lambda: subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode != 0, 5))
         self.assertIn("not running", self.operator("status").stdout)
         # what the operator writes; the key is the setup program's (test_remote_board)
@@ -298,7 +299,7 @@ class Running(unittest.TestCase):
         (self.top / "operator" / "remote.json").unlink()
         r = self.operator("start")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("not set up on a server", r.stdout)
+        self.assertIn("not paired yet", r.stdout)
 
 
 if __name__ == "__main__":

@@ -171,7 +171,7 @@ class MagicFromAServer(unittest.TestCase):
         with NO_PROXY.open(door + "/remote/setup", timeout=10) as r:
             (cls.root / "pair.py").write_bytes(r.read())
         done = cls.on_server([sys.executable, "-B", str(cls.root / "pair.py"), door], stdin=code + "\n")
-        assert done.returncode == 0 and "The operator is connected." in done.stdout, done.stdout + done.stderr
+        assert done.returncode == 0 and "Connected to your board." in done.stdout, done.stdout + done.stderr
 
     @classmethod
     def project(cls, name):

@@ -378,7 +378,7 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertEqual(status, 0, shown)
         self.assertIn("Pairing code from the Mac:", shown)
         self.assertIn("Paired with the board as lab.", shown)
-        self.assertIn("The operator is connected.", shown)
+        self.assertIn("Connected to your board.", shown)
         top = self.home / ".facilitator"
         server_key = (top / "server.key").read_text().strip()
         self.assertNotIn(server_key, shown + paired.stdout)

@@ -1,4 +1,4 @@
-"""The operator's ACP client (app/operator/acp.py), its table of agents
+"""The operator's ACP client (app/agent_operator/acp.py), its table of agents
 (agents.py) and its card hand-off (cards.py), against a scripted agent that
 needs no model and no network (fixtures/fake_acp_agent.py), and a scratch copy
 of the board on a free port in a /tmp folder, never 8877.

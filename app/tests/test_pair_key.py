@@ -146,7 +146,7 @@ class ServerKey(unittest.TestCase):
         r = self.pair()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Paired with the board as lab.", r.stdout)
-        self.assertIn("The operator is connected.", r.stdout)
+        self.assertIn("Connected to your board.", r.stdout)
         self.assertNotIn(Handler.key, r.stdout + r.stderr)
         held = self.home / ".facilitator" / "server.key"
         self.assertEqual(held.read_text(), Handler.key + "\n")
@@ -180,7 +180,7 @@ class ServerKey(unittest.TestCase):
             self.assertTrue((top / "operator" / "agent_operator.py").is_file())
             self.assertTrue((top / "operator" / "remote.json").is_file())
             self.assertTrue(json.loads((top / "operator.state").read_text())["connected"])
-            self.assertIn("The operator is connected.", r.stdout)
+            self.assertIn("Connected to your board.", r.stdout)
         finally:
             if old.poll() is None:
                 old.kill()

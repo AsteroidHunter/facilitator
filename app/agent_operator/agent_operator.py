@@ -152,7 +152,7 @@ def run(rec):
     """The operator itself, until it is stopped or the board refuses its key."""
     lock = take_lock(rec)
     if lock is None:
-        print("The operator already runs.")
+        print("Already running for this account.")
         return 0
     try:
         key = files(rec)["key"].read_text().strip()
@@ -201,7 +201,7 @@ def start(rec, quiet=False):
     pid = holder(rec)
     if pid:
         if not quiet:
-            print("The operator already runs" + (" (pid " + str(pid) + ")." if pid > 0 else "."))
+            print("Already running. It stays connected to your board in the background.")
         return 0
     log = files(rec)["log"]
     fd = os.open(str(log), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -215,18 +215,18 @@ def start(rec, quiet=False):
         pid = holder(rec)
         if pid:
             if not quiet:
-                print("The operator runs in the background (pid " + str(pid) + ").")
+                print("Started. It connects to your board in the background and reconnects by itself.")
             return 0
         time.sleep(0.1)
     if not quiet:
-        print("The operator did not start; see " + str(log))
+        print("Could not start. The reason may be in " + str(log))
     return 1
 
 
 def stop(rec):
     pid = holder(rec)
     if not pid or pid < 0:
-        print("The operator is not running." if not pid else "The operator runs, but its pid could not be read.")
+        print("Not running, so there is nothing to stop." if not pid else "It is running, but it could not be found to stop it.")
         return 0 if not pid else 1
     try:
         os.kill(pid, signal.SIGTERM)
@@ -236,10 +236,10 @@ def stop(rec):
     while time.monotonic() < ends and holder(rec):
         time.sleep(0.1)
     if holder(rec):
-        print("The operator did not stop (pid " + str(pid) + ").")
+        print("Could not stop it (process " + str(pid) + ").")
         return 1
     write_state(rec, False)
-    print("The operator is stopped.")
+    print("Stopped. This server is no longer connected to your board.")
     return 0
 
 
@@ -247,13 +247,13 @@ def status(rec):
     pid = holder(rec)
     st = read_state(rec)
     if not pid:
-        print("The operator is not running. Start it with: python3 " + str(Path(__file__).resolve()) + " start")
+        print("Not connected to your board: it is not running. Start it with: python3 " + str(Path(__file__).resolve()) + " start")
         return 1
     since = time.strftime("%H:%M:%S", time.localtime(st["since"])) if isinstance(st.get("since"), int) else "?"
     if st.get("connected") and st.get("pid") == pid:
-        print("The operator runs (pid " + str(pid) + ") and is connected to the board, since " + since + ".")
+        print("✓ Connected to your board, since " + since + ".")
     else:
-        print("The operator runs (pid " + str(pid) + ") but the board cannot be reached now; it keeps trying.")
+        print("⚠ Not connected to your board right now; it keeps trying.")
     return 0
 
 
@@ -264,7 +264,7 @@ def main(argv):
         return 2
     rec = record()
     if rec is None:
-        print("This is not set up on a server: pair it first (facilitator remote pair --name NAME, on the Mac).")
+        print("This server is not paired yet. On your Mac, run: facilitator remote pair --name NAME")
         return 1
     if words[0] == "run":
         try:
