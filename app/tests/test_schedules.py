@@ -52,6 +52,11 @@ hands and the Mac's time zone fixed.
             with it keeping their local time, but for steps of minutes and
             hours and a once time given with its own offset
   before    a reminder saved before zones and rules keeps working
+  snooze    a reminder's latest unanswered post put off: it counts as handled,
+            posts again at the snooze's time saying what it was snoozed from,
+            a repeat keeps its times, a once reminder is kept again for it,
+            it keeps the board up, and each snooze that cannot be kept is
+            refused with the reason, on the reminder's own card only
 
 The server is loaded as a module, every file it writes moved into a temporary
 folder.
@@ -1292,7 +1297,7 @@ class Details(Base):
             "id": sid, "due": self.iso(local(2026, 11, 4, 9, 0)), "late": int(2 * DAY + 6 * HOUR),
             "skipped": 0, "missed": 2, "every": "weekdays at 9:00 AM", "words": "on weekdays at 9:00 AM",
             "next": self.iso(local(2026, 11, 9, 9, 0)), "last": False, "zone": "America/Phoenix",
-            "by": "opus", "made": self.iso(local(2026, 11, 3, 10, 0))}])
+            "by": "opus", "made": self.iso(local(2026, 11, 3, 10, 0)), "snoozed": None}])
         self.assertEqual(got["messages"], [
             f"Reminder {sid}, due Wed Nov 4, 9:00 AM MST, posted 2 days late, missed twice while the board was off. "
             "Repeats on weekdays at 9:00 AM, next Mon Nov 9, 9:00 AM MST.\n\nLook at the logs"])
@@ -1611,6 +1616,156 @@ class DoorRoutes(Lanes):
         self.assertEqual(self.door("GET", "/schedules/all", "owner=facilitator")[0], 403)
         self.assertEqual(self.door("POST", "/timezone", "", b'{"timeZone": "UTC"}')[0], 403)
         self.assertEqual(self.listed("m1")[0]["text"], "theirs")
+
+
+class Snooze(Zoned):
+    def snooze(self, sid, body, box="m1"):
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        return self.agent("POST", "/schedule/snooze", f"id={sid}&box={box}&agent=opus", raw)
+
+    def test_a_snoozed_post_posts_again_and_the_repeat_keeps_its_times(self):
+        sid = self.schedule({"text": "Standup notes", "every": "weekdays at 9:00 AM", "count": 5})[1]["id"]
+        self.now = local(2026, 11, 4, 9, 0)
+        self.assertEqual(self.tick(), 1)
+        self.assertTrue(self.listed()[0]["waiting"])
+        self.later(10 * MINUTE)
+        status, said = self.snooze(sid, {"for": "2 hours"})
+        self.assertEqual(status, 200, said)
+        self.assertEqual(said, {"ok": True, "id": sid, "next": self.iso(local(2026, 11, 5, 9, 0)), "snooze": {
+            "at": self.iso(local(2026, 11, 4, 11, 10)), "from": self.iso(local(2026, 11, 4, 9, 0)),
+            "made": self.iso(self.now), "by": "opus"}})
+        row = self.listed()[0]
+        self.assertEqual((row["snooze"], row["next"], row["left"]),
+                         (said["snooze"], self.iso(local(2026, 11, 5, 9, 0)), 4))
+        self.assertNotIn("waiting", row, "the snoozed post still counts as waiting")
+        self.answer()
+        self.now = local(2026, 11, 4, 11, 10)
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(S._box("m1")["pending"][0]["text"],
+                         f"Reminder {sid}, due Wed Nov 4, 11:10 AM MST, snoozed from Wed Nov 4, 9:00 AM MST. Repeats "
+                         "on weekdays at 9:00 AM, 4 more times, next Thu Nov 5, 9:00 AM MST.\n\nStandup notes")
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        meta = got["message_reminder"][0]
+        self.assertEqual((meta["due"], meta["next"], meta["last"], meta["snoozed"]),
+                         (self.iso(local(2026, 11, 4, 11, 10)), self.iso(local(2026, 11, 5, 9, 0)), False,
+                          {"from": self.iso(local(2026, 11, 4, 9, 0)), "made": self.iso(local(2026, 11, 4, 9, 10)),
+                           "by": "opus"}))
+        row = self.listed()[0]
+        self.assertNotIn("snooze", row)
+        self.assertEqual((row["next"], row["left"], row["waiting"]), (self.iso(local(2026, 11, 5, 9, 0)), 4, True))
+        # the post it made is the one the next time waits on
+        self.now = local(2026, 11, 5, 9, 0)
+        self.assertEqual(self.tick(), 0)
+
+    def test_a_snooze_again_keeps_the_time_first_due(self):
+        sid = self.schedule({"text": "Once", "at": "2026-11-03T10:30"})[1]["id"]
+        self.later(30 * MINUTE)
+        self.tick()
+        self.snooze(sid, {"for": "1 hour"})
+        self.answer()
+        self.later(HOUR)
+        self.tick()
+        self.assertEqual(self.snooze(sid, {"for": "30 minutes"})[1]["snooze"]["from"], self.iso(local(2026, 11, 3, 10, 30)))
+        self.later(30 * MINUTE)
+        self.tick()
+        self.assertIn("snoozed from Tue Nov 3, 10:30 AM MST", S._box("m1")["pending"][-1]["text"])
+
+    def test_a_once_reminder_is_kept_again_for_its_snooze_and_keeps_the_board_up(self):
+        sid = self.schedule({"text": "Call back", "at": "2026-11-03T10:30"})[1]["id"]
+        self.later(30 * MINUTE)
+        self.tick()
+        self.assertEqual(self.listed(), [])
+        self.assertFalse(S._reminder_waiting())
+        status, said = self.snooze(sid, {"until": "2026-11-03T15:00"})
+        self.assertEqual((status, said["next"], said["snooze"]["at"]), (200, None, self.iso(local(2026, 11, 3, 15, 0))))
+        row = self.listed()[0]
+        self.assertEqual((row["id"], row["text"], row["once"], row["snooze"]["at"]),
+                         (sid, "Call back", True, self.iso(local(2026, 11, 3, 15, 0))))
+        self.assertTrue(S._reminder_waiting(), "a snooze did not keep the board up")
+        self.answer()
+        self.now = local(2026, 11, 3, 15, 0)
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(S._box("m1")["pending"][0]["text"], f"Reminder {sid}, due Tue Nov 3, 3:00 PM MST, snoozed from "
+                                                             "Tue Nov 3, 10:30 AM MST. It does not repeat.\n\nCall back")
+        self.assertEqual(self.listed(), [])
+        self.assertFalse(S._reminder_waiting())
+
+    def test_a_repeats_last_post_snoozed_says_its_repeat_has_ended(self):
+        sid = self.schedule({"text": "Twice", "every": "1 hour", "count": 1})[1]["id"]
+        self.later(HOUR)
+        self.tick()
+        self.assertEqual(self.listed(), [])
+        self.assertEqual(self.snooze(sid, {"for": "15 minutes"})[0], 200)
+        self.answer()
+        self.later(15 * MINUTE)
+        self.assertEqual(self.tick(), 1)
+        self.assertTrue(S._box("m1")["pending"][0]["text"].endswith("Its repeat has ended.\n\nTwice"))
+
+    def test_snoozes_that_cannot_be_kept_are_refused_with_the_reason(self):
+        sid = self.schedule({"text": "Hourly", "every": "1 hour"})[1]["id"]
+        later = self.schedule({"text": "Not yet", "at": "2026-11-04T09:00"})[1]["id"]
+        self.assertIn("has not posted yet", self.snooze(sid, {"for": "5 minutes"})[1]["error"])
+        self.later(HOUR)
+        self.tick()
+        for body, word in ((b"soon", "the body is JSON"), ({}, "the body is JSON"), ({"at": "x"}, "the body is JSON"),
+                           ({"for": "1 hour", "until": "2026-11-03T12:30"}, "the body is JSON"),
+                           ({"for": "soon"}, "for is a length"), ({"for": "0 minutes"}, "for is a length"),
+                           ({"for": 5}, "for is a length"), ({"until": "later"}, "until is a date and time"),
+                           ({"until": "2026-11-03T10:30"}, "until is already past"),
+                           ({"for": "400 days"}, "a snooze is at most a year"),
+                           ({"for": "1 hour"}, "at or after its next time"),
+                           ({"until": "2026-11-03T12:30"}, "at or after its next time")):
+            with self.subTest(body=body):
+                status, said = self.snooze(sid, body)
+                self.assertEqual(status, 400, said)
+                self.assertIn(word, said["error"])
+        self.assertEqual(self.snooze(sid, {"for": "1 hour"}, box="m2")[1]["error"], f"schedule {sid} is not on card m2")
+        self.assertEqual(self.snooze("r99", {"for": "1 hour"})[0], 404)
+        self.assertIn("has not posted yet", self.snooze(later, {"for": "1 hour"})[1]["error"])
+        self.assertEqual(self.page("POST", "/schedule/snooze", f"id={sid}&box=m1", b'{"for": "5 minutes"}')[0], 403)
+        self.answer()
+        status, said = self.snooze(sid, {"for": "5 minutes"})
+        self.assertEqual(status, 400)
+        self.assertIn("was answered already", said["error"])
+        self.assertNotIn("snooze", self.listed()[0])
+
+    def test_a_snooze_until_a_local_time_follows_the_zone_and_a_length_stays(self):
+        self.report("America/Los_Angeles")
+        first = self.schedule({"text": "a", "at": "2026-11-03T09:30"})[1]["id"]
+        second = self.schedule({"text": "b", "at": "2026-11-03T09:30"}, box="m2")[1]["id"]
+        self.now = in_zone("America/Los_Angeles", 2026, 11, 3, 9, 30)
+        self.assertEqual(self.tick(), 2)
+        at = self.snooze(first, {"until": "2026-11-03T15:00"})[1]["snooze"]["at"]
+        moment = self.snooze(second, {"for": "2 hours"}, box="m2")[1]["snooze"]["at"]
+        self.report("America/New_York")
+        self.assertEqual(self.listed("m1")[0]["snooze"]["at"], iso_in("America/New_York", 2026, 11, 3, 15, 0))
+        self.assertEqual(datetime.datetime.fromisoformat(self.listed("m2")[0]["snooze"]["at"]),
+                         datetime.datetime.fromisoformat(moment))
+        self.assertNotEqual(at, self.listed("m1")[0]["snooze"]["at"])
+
+    def test_a_paused_reminder_holds_its_snooze_too(self):
+        sid = self.schedule({"text": "x", "every": "1 hour"})[1]["id"]
+        self.later(HOUR)
+        self.tick()
+        self.snooze(sid, {"for": "30 minutes"})
+        self.answer()
+        self.agent("POST", "/schedule/pause", f"id={sid}&box=m1")
+        self.later(30 * MINUTE)
+        self.assertEqual(self.tick(), 0)
+        self.agent("POST", "/schedule/resume", f"id={sid}&box=m1")
+        self.assertEqual(self.tick(), 1)
+
+
+class DoorSnooze(Lanes):
+    def test_a_servers_agent_snoozes_its_own_lanes_reminders_only(self):
+        mine = self.door("POST", "/schedule", "box=m3", json.dumps({"text": "mine", "at": "2026-11-03T10:05"}).encode())[1]["id"]
+        theirs = self.schedule({"text": "theirs", "at": "2026-11-03T10:05"}, box="m1")[1]["id"]
+        self.later(5 * MINUTE)
+        self.tick()
+        self.assertEqual(self.door("POST", "/schedule/snooze", f"id={mine}&box=m3", b'{"for": "1 hour"}')[0], 200)
+        self.assertEqual(self.door("POST", "/schedule/snooze", f"id={theirs}&box=m1", b'{"for": "1 hour"}')[0], 403)
+        self.assertIn(("POST", "/schedule/snooze"), remote_link.AGENT_ROUTES)
+        self.assertIn("/schedule/snooze", S.LANE_ROUTES)
 
 
 if __name__ == "__main__":

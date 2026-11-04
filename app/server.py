@@ -184,8 +184,9 @@ Endpoints:
                                Only an agent asks this
   GET  /schedules?box=ID[&upcoming=N&from=T&to=T] -> the card's schedules,
                                each as set answers it plus its id, text, by,
-                               made, paused, last run, misses, skips and
-                               waiting (its last post still unanswered), with
+                               made, paused, last run, misses, skips,
+                               waiting (its last post still unanswered) and
+                               snooze (one still to post: at, from, made, by), with
                                upcoming: its next N times (5 when not asked, at
                                most 500) from from (now when not given) and not
                                past to, and more when others follow. Nothing
@@ -195,6 +196,16 @@ Endpoints:
                                card of the lane, soonest first, each with its
                                box and title
   POST /schedule/cancel?id=ID&box=ID -> take one schedule away
+  POST /schedule/snooze?id=ID&box=ID[&agent=NAME] -> body {"for": "2 hours"} or
+                               {"until": "2026-11-05T15:00"}: put the
+                               reminder's latest unanswered post off. It counts
+                               as handled, so a repeat's next time does not
+                               wait on it, and its words post again then, the
+                               line saying "snoozed from" the time first due.
+                               A repeat keeps its own times, and a snooze at or
+                               past its next time is refused; so is one with no
+                               post waiting. Answers {ok, id, snooze: {at,
+                               from, made, by}, next}
   POST /schedule/pause?id=ID&box=ID -> hold it: nothing posts until resumed
   POST /schedule/resume?id=ID&box=ID -> let it run again from its next time
                                after now
@@ -1151,7 +1162,8 @@ Endpoints:
                                reminder's post, runs beside them the same way:
                                the reminder's details (id, due, late, skipped,
                                missed, every and words or once, until, left,
-                               next, last, zone, by, made) beside its post and
+                               next, last, zone, by, made, and snoozed: from,
+                               made and by for a snoozed post, else null) beside its post and
                                null beside any other message. A
                                card whose widget has messages waiting adds
                                widget_messages, each {from: "widget", widget,
@@ -2780,7 +2792,7 @@ LANE_ROUTES = {
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
     "/magic/answer": "box", "/magic/widget": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
-    "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/edit": "box", "/schedules/all": "owner",
+    "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "owner",
 }
 
 
@@ -9266,7 +9278,10 @@ def _post_send(q: Query, text: str, extra: dict | None = None):
 # missed (how many times came and went without a post on time: one that posted
 # late counts, and so does each time a long gap passed over), skipped (times
 # not posted because its last message still waited), and skipping and missing
-# (the same two since its last post, which its next post tells).
+# (the same two since its last post, which its next post tells). snooze holds
+# a snooze still to post (_sched_snooze); snoozeOnly marks a schedule kept again
+# for a snooze alone after its last post ("once" or "repeat"), let go when the
+# snooze posts.
 #
 # Firing: a thread of the board's (_schedule_clock) looks every
 # SCHEDULE_CHECK_EVERY seconds, once as the board starts too, and posts every
@@ -9331,6 +9346,8 @@ RRULE_EXAMPLE = "FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0"
 SCHEDULE_EVERY_WORDS = ('every is a step like "15 minutes", "2 hours" or "3 days", a day like '
                         '"day at 9:00 AM", days like "weekdays at 9:00 AM" or "monday, thursday at 2:30 PM", '
                         f'or a calendar rule (RFC 5545 RRULE) like "{RRULE_EXAMPLE}"')
+SNOOZE_BODY = 'the body is JSON: {"for": "2 hours"} or {"until": "2026-11-05T15:00"}'
+SNOOZE_FOR_WORDS = 'for is a length like "30 minutes", "2 hours" or "1 day"'
 SCHEDULE_NO_RULES = ("this board cannot read calendar rules until its Python libraries are brought up to "
                      "requirements.txt (facilitator update does it): meanwhile write every in words, like "
                      '"weekdays at 9:00 AM"')
@@ -9444,6 +9461,11 @@ def _sched_rebase(s: dict, zone) -> bool:
             local("next")
         for name in ("anchor", "start", "until"):
             local(name)
+    z = _sched_snooze(s)
+    if z is not None:
+        z["from"] = _sched_from_wall(_sched_wall(z["from"], old), new)
+        if not z.get("fixed"):
+            z["at"] = _sched_from_wall(_sched_wall(z["at"], old), new)
     if zone:
         s["zone"] = zone
     else:
@@ -10248,6 +10270,39 @@ def _schedule_copies(card: dict, zone) -> list:
     return sorted(rows, key=lambda row: row[0]["next"])
 
 
+def _sched_snooze(s: dict) -> dict | None:
+    """A schedule's pending snooze, or None for none or one damaged on disk:
+    at (when it posts again), from (when the post it put off was first due),
+    mid (that post), made and by (when and by whom it was snoozed), and fixed
+    for a time that stays a moment when the person's zone changes."""
+    z = s.get("snooze")
+    ok = isinstance(z, dict) and _a_time(z.get("at")) and _a_time(z.get("from")) and _a_time(z.get("made"))
+    return z if ok else None
+
+
+def _sched_due_at(s: dict) -> float:
+    """When a schedule next needs the board's look: its next time, or its
+    snooze's when that is sooner."""
+    z = _sched_snooze(s)
+    return min(s["next"], z["at"]) if z else s["next"]
+
+
+def _snooze_out(z: dict, tz, pending: bool = True) -> dict:
+    """A snooze as an agent reads it: when it posts (for one still pending),
+    the time the post it put off was first due, and when and by whom it was
+    snoozed."""
+    out = {"at": _sched_iso(z["at"], tz)} if pending else {}
+    return {**out, "from": _sched_iso(z["from"], tz), "made": _sched_iso(z["made"], tz),
+            "by": z.get("by") if isinstance(z.get("by"), str) else ""}
+
+
+def _reminder_post(card: dict, sid: str) -> dict | None:
+    """A reminder's latest post still waiting on its card (in its pending
+    list, which the reply that answers it empties), or None."""
+    return next((m for m in reversed(card.get("pending") or [])
+                 if isinstance(m.get("reminder"), dict) and m["reminder"].get("id") == sid), None)
+
+
 def _schedule_out(s: dict, waiting: bool = False) -> dict:
     """One schedule as an agent reads it back."""
     tz = _sched_tz(s)
@@ -10274,6 +10329,8 @@ def _schedule_out(s: dict, waiting: bool = False) -> dict:
             out[name] = _sched_int(s, name)
     if waiting:
         out["waiting"] = True
+    if _sched_snooze(s):
+        out["snooze"] = _snooze_out(_sched_snooze(s), tz)
     return out
 
 
@@ -10497,6 +10554,118 @@ def _post_schedule_cancel(q: Query, text: str):
                               "or been cancelled"}
 
 
+def _snooze_time(asked: dict, now: float, tz) -> tuple[float, bool]:
+    """When a snooze posts again, and whether that is a moment that stays put
+    when the person's zone changes (a length, or a time with its own offset).
+    A ValueError says why not."""
+    if "for" in asked:
+        said = asked["for"]
+        found = re.fullmatch(r"(?:for\s+)?([0-9]{1,6})\s*([a-z]+)", said.strip().lower()) \
+            if isinstance(said, str) else None
+        unit = SCHEDULE_UNIT_WORDS.get(found[2]) if found else None
+        if unit is None or int(found[1]) < 1:
+            raise ValueError(SNOOZE_FOR_WORDS)
+        at, fixed = now + int(found[1]) * {"minutes": 60, "hours": 3600, "days": 86400}[unit], True
+    else:
+        at, fixed = _sched_at(asked["until"], tz, "until"), _sched_has_offset(asked["until"])
+        if at <= now:
+            raise ValueError(f"until is already past: it is {_sched_iso(now, tz)} and until says {_sched_iso(at, tz)}")
+    if at > now + SCHEDULE_LONGEST:
+        raise ValueError("a snooze is at most a year")
+    return at, fixed
+
+
+def _post_schedule_snooze(q: Query, text: str):
+    """Put a reminder's latest post off: it counts as handled now, so a repeat
+    does not skip its next time for it, and its words post again at the
+    snooze's time, saying what they were snoozed from. A repeat's own times
+    stay; a snooze past its next time is refused, and so is one with no post
+    of the reminder waiting on the card. A once reminder, or a repeat that has
+    posted its last time, is kept again for the snooze alone (snoozeOnly)."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    sid, bid = q.one("id").strip(), q.one("box")
+    if not sid:
+        return 400, {"error": "name the schedule: id=ID"}
+    if not bid:
+        return 400, {"error": "name the card: box=ID"}
+    try:
+        asked = json.loads(text)
+    except ValueError:
+        asked = None
+    if not isinstance(asked, dict) or len(asked) != 1 or not set(asked) <= {"for", "until"}:
+        return 400, {"error": SNOOZE_BODY}
+    now = _sched_now()
+    zone = _person_zone()
+    tz = _sched_zone(zone)
+    try:
+        at, fixed = _snooze_time(asked, now, tz)
+    except ValueError as refused:
+        return 400, {"error": str(refused)}
+    with _lock:
+        _schedules_follow(zone)
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": f"no card {bid} on the board"}
+        if any(x["id"] == sid for b in _state["boxes"] if b is not box for x in _card_schedules(b)):
+            return 400, {"error": f"schedule {sid} is not on card {bid}"}
+        s = next((x for x in _card_schedules(box) if x["id"] == sid), None)
+        post = _reminder_post(box, sid)
+        if post is None:
+            if s is None:
+                return 404, {"error": f"no reminder {sid} waits on card {bid}: it may have been answered, "
+                                      "or cancelled"}
+            if not _a_time(s.get("last")) and not _sched_snooze(s):
+                return 400, {"error": f"reminder {sid} has not posted yet: edit its time instead"}
+            return 400, {"error": f"reminder {sid}'s last post was answered already: nothing waits to snooze"}
+        if s is not None and s["kind"] == "every" and at >= s["next"]:
+            return 400, {"error": f"the snooze would land at or after its next time, {_sched_iso(s['next'], tz)}: "
+                                  "snooze to before then, or leave it to that time"}
+        meta = post["reminder"]
+        # the time the post was first due: a post a snooze already put off keeps its first
+        first = meta["snoozed"].get("from") if isinstance(meta.get("snoozed"), dict) else meta.get("due")
+        origin = _sched_read_iso(first) or now
+        agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
+            or _agent_class(box.get("owner", "facilitator"))
+        snooze = {"at": at, "from": origin, "mid": post["mid"], "made": now, "by": agent}
+        if fixed:
+            snooze["fixed"] = True
+        if s is None:
+            # the reminder let go after this post: kept again, for the snooze alone
+            s = {"id": sid, "kind": "once", "text": post["text"].partition("\n\n")[2] or post["text"],
+                 "by": meta.get("by") if isinstance(meta.get("by"), str) else agent,
+                 "made": _sched_read_iso(meta.get("made")) or now, "next": at, "said": "", "start": None,
+                 "snoozeOnly": "repeat" if meta.get("every") else "once"}
+            if zone:
+                s["zone"] = zone
+            if fixed:
+                s["fixed"] = True
+            _set_schedules(box, [*(box.get("schedules") or []), s])
+        elif s.get("snoozeOnly"):
+            s["next"] = at
+            if fixed:
+                s["fixed"] = True
+            else:
+                s.pop("fixed", None)
+        if s.get("lastMid") == post["mid"]:
+            s.pop("lastMid")    # handled: the repeat's next time does not wait on it
+        s["snooze"] = snooze
+        _save()
+        _info("schedule", bid, outcome="snoozed", id=sid, length=round(at - now))
+        nxt = s["next"] if s["kind"] == "every" else None
+        return 200, {"ok": True, "id": sid, "snooze": _snooze_out(snooze, tz),
+                     "next": _sched_iso(nxt, tz) if nxt is not None else None}
+
+
+def _sched_read_iso(value) -> float | None:
+    """A time the board wrote back (an ISO time with its offset) as seconds
+    since 1970, or None."""
+    try:
+        return datetime.datetime.fromisoformat(value).timestamp() if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
 def _post_schedule_pause(q: Query, text: str):
     return _schedule_hold(q, True)
 
@@ -10643,6 +10812,7 @@ def _schedule_apply(q: Query, seen: dict, change: dict, words, zone, now: float,
             s.pop("fixed", None)
         s.pop("skipping", None)
         s.pop("missing", None)
+        s.pop("snoozeOnly", None)
     for name, value in (("until", until), ("count", count)):
         if value is None:
             s.pop(name, None)
@@ -10654,13 +10824,15 @@ def _schedule_apply(q: Query, seen: dict, change: dict, words, zone, now: float,
                  **_schedule_answer(s, now)}
 
 
-def _reminder_meta(s: dict, due: float, now: float, skipped: int, missed: int, nxt) -> dict:
+def _reminder_meta(s: dict, due: float, now: float, skipped: int, missed: int, nxt, snoozed=None) -> dict:
     """What a reminder's post carries beside its words, for the agent that
     reads it (message_reminder in /wait and /fresh): which reminder, when it
     was due, how late it posted in seconds, how many of its times went
     unposted since its last post (skipped while that post waited, missed while
     the board was off), its repeat as given and in words, its end, its next
-    time or that this was its last, its zone, and who set it and when."""
+    time or that this was its last, its zone, who set it and when, and for a
+    post a snooze put off, snoozed: the time it was first due, and when and by
+    whom it was snoozed (null for any other post)."""
     tz = _sched_tz(s)
     meta = {"id": s["id"], "due": _sched_iso(due, tz), "late": max(0, round(now - due)),
             "skipped": skipped, "missed": missed}
@@ -10678,15 +10850,18 @@ def _reminder_meta(s: dict, due: float, now: float, skipped: int, missed: int, n
     meta["zone"] = s.get("zone") or _machine_zone()
     meta["by"] = s.get("by") if isinstance(s.get("by"), str) else ""
     meta["made"] = _sched_iso(s["made"], tz) if _a_time(s.get("made")) else None
+    meta["snoozed"] = _snooze_out(snoozed, tz, False) if snoozed else None
     return meta
 
 
-def _reminder_head(s: dict, due: float, now: float, skipped: int, missed: int, nxt) -> str:
+def _reminder_head(s: dict, due: float, now: float, skipped: int, missed: int, nxt, snoozed=None) -> str:
     """The line a reminder's post opens with, so a person reading the card sees
     what the agent is told: which reminder, when it was due, how late, what
-    went unposted, and its repeat."""
+    it was snoozed from, what went unposted, and its repeat."""
     tz = _sched_tz(s)
     bits = [f"Reminder {s['id']}, due {_sched_when(due, tz, now)}"]
+    if snoozed:
+        bits.append(f"snoozed from {_sched_when(snoozed['from'], tz, now)}")
     if now - due > SCHEDULE_LATE:
         bits.append(f"posted {_sched_span(now - due)} late")
     if skipped:
@@ -10694,6 +10869,8 @@ def _reminder_head(s: dict, due: float, now: float, skipped: int, missed: int, n
     if missed:
         bits.append(f"missed {_sched_times_word(missed)} while the board was off")
     line = ", ".join(bits) + "."
+    if s.get("snoozeOnly") == "repeat":
+        return line + " Its repeat has ended."
     if s["kind"] == "once":
         return line + " It does not repeat."
     if nxt is None:
@@ -10710,7 +10887,12 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
     unposted and the schedule still due, so the next look tries again."""
     box = _box(bid)
     s = next((x for x in _card_schedules(box) if x["id"] == sid), None) if box else None
-    if s is None or s.get("paused") or s["next"] > now:
+    if s is None or s.get("paused"):
+        return False
+    snooze = _sched_snooze(s)
+    if snooze is not None and snooze["at"] <= now:
+        return _snooze_fire(box, s, snooze, now)
+    if s["next"] > now:
         return False
     due = s["next"]
     if s["kind"] == "every" and _sched_unanswered(box, s):
@@ -10764,6 +10946,32 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
     return True
 
 
+def _snooze_fire(box: dict, s: dict, snooze: dict, now: float) -> bool:
+    """Post a snoozed reminder again, its line saying what it was snoozed
+    from, in one save with the snooze let go. A repeat's own times stay as
+    they were, and this post is the one its next time looks for; a schedule
+    kept only for the snooze goes with it. Callers hold _lock."""
+    bid, sid = box["id"], s["id"]
+    s.pop("snooze", None)
+    only = s.get("snoozeOnly")
+    if only:
+        _drop_schedule(box, s)
+        nxt = None
+    else:
+        nxt = s["next"] if s["kind"] == "every" else None
+        # the message about to be posted, which the next time looks for
+        s["lastMid"] = _state["next_mid"]
+    meta = _reminder_meta(s, snooze["at"], now, 0, 0, nxt, snooze)
+    text = _reminder_head(s, snooze["at"], now, 0, 0, nxt, snooze) + "\n\n" + s["text"]
+    if box.get("done"):
+        box["done"] = False
+        _log("undone", bid, "")
+    sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
+    _post_send(sent, text, extra={"reminder": meta})
+    _info("schedule", bid, outcome="posted", id=sid, snoozed=True, late=round(now - snooze["at"]))
+    return True
+
+
 def _schedule_tick(now: float | None = None) -> int:
     """One look at every schedule: each that is due posts, the earliest first.
     Answers how many posted. The board's thread calls it every
@@ -10776,8 +10984,8 @@ def _schedule_tick(now: float | None = None) -> int:
             _schedules_follow(zone)
         except SaveFailed:
             return 0    # the disk refused; the next look tries again
-        due = sorted((s["next"], b["id"], s["id"]) for b in _state["boxes"]
-                     for s in _card_schedules(b) if s["next"] <= now and not s.get("paused"))
+        due = sorted((_sched_due_at(s), b["id"], s["id"]) for b in _state["boxes"]
+                     for s in _card_schedules(b) if _sched_due_at(s) <= now and not s.get("paused"))
         for _, bid, sid in due:
             try:
                 posted += _schedule_fire(bid, sid, now)
@@ -14293,6 +14501,7 @@ ROUTES = [
     Route("/schedule", _endpoint(_post_schedule, "text"), methods=["POST"]),
     Route("/schedule/cancel", _state_endpoint(_post_schedule_cancel, "text"), methods=["POST"]),
     Route("/schedule/pause", _state_endpoint(_post_schedule_pause, "text"), methods=["POST"]),
+    Route("/schedule/snooze", _state_endpoint(_post_schedule_snooze, "text"), methods=["POST"]),
     Route("/schedule/resume", _state_endpoint(_post_schedule_resume, "text"), methods=["POST"]),
     Route("/schedule/edit", _endpoint(_post_schedule_edit, "text"), methods=["POST"]),
     Route("/schedules", _endpoint(_get_schedules), methods=["GET"]),

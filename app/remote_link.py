@@ -109,6 +109,7 @@ AGENT_ROUTES = {
     ("GET", "/magic"): "box", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
+    ("POST", "/schedule/snooze"): "box",
     ("GET", "/schedules/all"): "owner",
     ("GET", "/remote/lane"): "lane",
 }
