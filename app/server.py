@@ -11363,6 +11363,7 @@ def _snooze_fire(box: dict, s: dict, snooze: dict, now: float) -> bool:
         box["done"] = False
         _log("undone", bid, "")
     sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
+    sent.scheduled = True
     _post_send(sent, text, extra={"reminder": meta})
     _info("schedule", bid, outcome="posted", id=sid, snoozed=True, late=round(now - snooze["at"]))
     return True
