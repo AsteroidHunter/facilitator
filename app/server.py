@@ -923,7 +923,8 @@ Endpoints:
                                cards on the board whose titles best match the
                                words, best first (see "checked titles"); every
                                lane's, or through a server's door its lane's
-                               alone. No words is a 400. Only an agent asks this
+                               alone. No words, or more than 12 words or 200
+                               characters, is a 400. Only an agent asks this
   GET  /log?lines=N         -> tail of the day's server log file, the dated one
                                in data/logs/;
                                $FACILITATOR_LOG names another file instead
@@ -4810,6 +4811,8 @@ TITLE_LIKE_WORDS = 2      # a title held whole in another is alike from this man
 TITLE_CLOSE_MAX = 3       # close titles one refusal names, closest first
 TITLE_SEARCH_MAX = 10     # cards GET /titles answers at most
 TITLE_SEARCH_MIN = 0.5    # the least score a card is answered with
+TITLE_QUERY_WORDS = 12    # words GET /titles looks for at most
+TITLE_QUERY_CHARS = 200   # characters GET /titles looks for at most
 NEW_CARD_HINT = "mark a new card's title with new:: in front."
 # quote and dash styles, each read as the plain one
 _TITLE_MARKS = str.maketrans({**dict.fromkeys("\u2018\u2019\u201a\u201b\u2032`", "'"),
@@ -4940,7 +4943,7 @@ def _unsure_titles(q: Query, refs: dict, *texts: str) -> str:
     card, is marked with new::, is exactly a card's in the Bin or is close to
     none. Caller holds _lock."""
     waiting = [t for t, found in refs.items() if not found]
-    if not q.agent or not waiting:
+    if not q.agent or q.scheduled or not waiting:
         return ""
     marked = _card_ref_new(*texts)
     cards = _lane_cards(q.remote_lane)
@@ -4965,10 +4968,15 @@ def _get_titles(q: Query, _):
     share of the words found among the title's words in any order, a word found
     when one of the title's is alike to it; one under TITLE_SEARCH_MIN is left
     out. Every lane's cards on the board, or one lane's alone through a server's
-    door. The Bin's are not answered."""
+    door. The Bin's are not answered. More than TITLE_QUERY_WORDS words or
+    TITLE_QUERY_CHARS characters is a 400. The titles are copied under the lock
+    and weighed after it is let go."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
-    want = _title_norm(q.one("q"))
+    asked = q.one("q")
+    want = _title_norm(asked) if len(asked) <= TITLE_QUERY_CHARS else ""
+    if len(asked) > TITLE_QUERY_CHARS or len(re.findall(r"\w+", want)) > TITLE_QUERY_WORDS:
+        return 400, {"error": f"look for {TITLE_QUERY_WORDS} words and {TITLE_QUERY_CHARS} characters at most"}
     if not want:
         return 400, {"error": "name the words to look for: q=WORDS"}
     matchers = {}
@@ -4986,14 +4994,16 @@ def _get_titles(q: Query, _):
         return max(like, found / len(words)), like
 
     with _lock:
-        scored = []
-        for at, card in enumerate(_lane_cards(q.remote_lane, binned=False)):
-            best = max(score(t) for t in [card["title"], *_titles_had(card["id"])])
-            if best[0] >= TITLE_SEARCH_MIN:
-                scored.append((best, at, card))
-        scored.sort(key=lambda s: (-s[0][0], -s[0][1], s[1]))
-        return 200, {"cards": [{"id": c["id"], "title": c["title"], "owner": c.get("owner", "facilitator"),
-                                "section": _section_name(c)} for _, _, c in scored[:TITLE_SEARCH_MAX]]}
+        cards = [({"id": c["id"], "title": c["title"], "owner": c.get("owner", "facilitator"),
+                   "section": _section_name(c)}, [c["title"], *_titles_had(c["id"])])
+                 for c in _lane_cards(q.remote_lane, binned=False)]
+    scored = []
+    for at, (card, titles) in enumerate(cards):
+        best = max(score(t) for t in titles)
+        if best[0] >= TITLE_SEARCH_MIN:
+            scored.append((best, at, card))
+    scored.sort(key=lambda s: (-s[0][0], -s[0][1], s[1]))
+    return 200, {"cards": [card for _, _, card in scored[:TITLE_SEARCH_MAX]]}
 
 
 # ---- card properties ------------------------------------------------------------
@@ -6544,8 +6554,10 @@ class Query(dict):
     the caller takes, for the one route whose answer is compressed,
     whether the request is a local page's and names its own origin, for the
     routes only a page on this Mac may use (_local_request), whether an
-    agent sent it rather than a page (_agent_request), and the lane of a
-    request that came through a server's agent door (None for every other)."""
+    agent sent it rather than a page (_agent_request), the lane of a
+    request that came through a server's agent door (None for every other),
+    and whether the board itself posts it for a schedule (_schedule_fire),
+    which no request from outside can say."""
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
@@ -6554,6 +6566,7 @@ class Query(dict):
     gated: bool = False
     agent: bool = False
     remote_lane: str | None = None
+    scheduled: bool = False
 
     def one(self, name: str, default: str = "") -> str:
         values = self.get(name)
@@ -9350,10 +9363,8 @@ def _post_send(q: Query, text: str):
         if box is None or not text:
             return 400, {"error": "bad box or empty text"}
         # an agent's [[title]] that names no card but is close to one is
-        # refused before anything is kept (see checked titles). A scheduled
-        # message is the person's words and never is, however it is posted
-        checked = q.agent and agent != SCHEDULE_SENDER
-        unsure = _unsure_titles(q, _card_refs(box, text), text) if checked else ""
+        # refused before anything is kept (see checked titles)
+        unsure = _unsure_titles(q, _card_refs(box, text), text) if q.agent else ""
         if unsure:
             return 409, {"error": unsure}
         text = kept
@@ -9849,6 +9860,9 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
     text = s["text"]
     # the same call POST /send?box=ID&by=agent&agent=reminder makes
     sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
+    # the board's own post, which carries the person's words: its titles are
+    # never checked (see checked titles)
+    sent.scheduled = True
     # the post is activity for the idle stop, like any send: the agent that
     # reads it finds the board up
     _post_send(sent, text)

@@ -256,10 +256,13 @@ class Person(Base):
         msg = S._box("m101")["pending"][-1]
         self.assertEqual((msg["text"], msg["agent"], msg["refs"]), ("Back to [[Mic chek]]", "reminder", {"Mic chek": ""}))
 
-    def test_a_scheduled_message_is_never_refused_even_posted_with_the_key(self):
+    def test_the_boards_own_post_is_exempt_by_how_it_is_made_not_by_its_name(self):
         sent = S.Query({"box": ["m101"], "by": ["agent"], "agent": [S.SCHEDULE_SENDER]})
-        sent.agent = True
+        sent.agent = sent.scheduled = True
         self.assertEqual(S._post_send(sent, "Back to [[Mic chek]]")[0], 200)
+        status, said = self.agent("POST", "/send", "box=m101&by=agent&agent=reminder", "Back to [[Mic chek]]")
+        self.assertEqual(status, 409, "an outside call naming itself reminder is checked like any other")
+        self.assertEqual(len(S._box("m101")["pending"]), 1)
 
 
 class Send(Base):
@@ -319,6 +322,27 @@ class Titles(Base):
         self.agent("POST", "/title", "box=m106", "Sensor cabling")
         self.assertEqual(self.titles("q=sensor+wiring")[0], "Sensor cabling")
 
+    def test_too_many_words_or_characters_is_a_400(self):
+        twelve = "+".join(f"word{n}" for n in range(12))
+        self.assertEqual(self.agent("GET", "/titles", "q=" + twelve)[0], 200)
+        status, said = self.agent("GET", "/titles", "q=" + twelve + "+more")
+        self.assertEqual((status, said["error"]), (400, "look for 12 words and 200 characters at most"))
+        self.assertEqual(self.agent("GET", "/titles", "q=" + "a" * 200)[0], 200)
+        self.assertEqual(self.agent("GET", "/titles", "q=" + "a" * 201)[0], 400)
+        self.assertEqual(self.agent("GET", "/titles", "q=" + "-".join("ab" * 13))[0], 400, "words by the letters, not the spaces")
+
+    def test_the_lock_is_free_while_the_titles_are_weighed(self):
+        held = []
+        real = S._title_likeness
+
+        def watch(*args, **kw):
+            held.append(S._lock._is_owned())
+            return real(*args, **kw)
+        with mock.patch.object(S, "_title_likeness", watch):
+            self.assertEqual(self.agent("GET", "/titles", "q=mic+check")[0], 200)
+        self.assertTrue(held)
+        self.assertFalse(any(held), "a title was weighed under the board's lock")
+
     def test_no_words_is_a_400_and_a_page_is_refused(self):
         for q in ("", "q=", "q=+++"):
             self.assertEqual(self.agent("GET", "/titles", q)[0], 400, q)
@@ -363,6 +387,10 @@ class Lanes(Base):
         status, said = self.door("POST", "/reply", "box=m105&agent=claude", "[[Mic chek]]")
         self.assertEqual(status, 200, said)
         self.assertEqual(S._box("m105")["reply_refs"], {"Mic chek": ""})
+
+
+def tearDownModule():
+    shutil.rmtree(LOGS, ignore_errors=True)
 
 
 if __name__ == "__main__":
