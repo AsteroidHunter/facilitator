@@ -49,9 +49,9 @@ test("the agents question counts the projects an agent listens on or holds a car
   assert.equal(lanesAtStake({ listening: { alpha: true }, busy: { alpha: "m1" } }), 1);
   const one = agentsQuestion(1);
   assert.equal(one.message, "Quit Facilitator?");
-  assert.equal(one.detail, "The board stops: the agents listening on 1 project lose it, and your phone cannot reach it " +
-                           "until you open Facilitator again.");
-  assert.match(agentsQuestion(3).detail, /on 3 projects lose it/);
+  assert.equal(one.detail, "Quitting also stops the agents this app started, and the board. Agents listening on 1 project " +
+                           "lose the board, and your phone can't reach it until you open Facilitator again.");
+  assert.match(agentsQuestion(3).detail, /on 3 projects lose the board/);
   assert.deepEqual(one.buttons, ["Quit", "Cancel"]);
   assert.equal(one.checkboxLabel, "Don't ask again");
 });

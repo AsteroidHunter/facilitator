@@ -21,6 +21,13 @@ this is.
     python3 agent_operator.py status    whether it runs and whether the board answers
     python3 agent_operator.py run       run in the foreground
 
+On the Mac the app and the facilitator command start it the same way, with
+--folder DIR before the word (the board's data/operator). It then reads mac.json
+in that folder (the board's address on this Mac and where its agent key is kept),
+polls the board's own port on /operator/poll with the board's agent key, and
+keeps its lock, state and log in that folder. It is read again at every poll, so
+a board that moved to another port or made a new key is found without a restart.
+
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
 in ~/.facilitator, for this account alone: the server's key (server.key), the
 lock that keeps it to one (operator.lock), what it last heard (operator.state)
@@ -44,6 +51,8 @@ from board import BACKOFF, HOLD, SLACK, Unreachable, post  # noqa: E402
 from folders import OPS, answer  # noqa: E402
 
 REMOTE_FILE = HERE / "remote.json"
+MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
+FOLDER = None                  # the Mac's folder (--folder), None on a server
 VERSION = "1"                  # sent in each poll; the board keeps it with the server
 ASKS_MAX = 8                   # questions one poll may bring
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
@@ -52,14 +61,22 @@ LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afre
 # ---- this account's files -------------------------------------------------------------
 
 def record():
-    """remote.json beside this program: {server, name, board, home}, home
-    being ~/.facilitator. None when this was not set up on a server."""
+    """On a server: remote.json beside this program, {server, name, board, home},
+    home being ~/.facilitator. On the Mac (--folder): mac.json in that folder,
+    {board, key}, made by the facilitator command, as {board, home, key, mac}.
+    None when this was not set up."""
     try:
-        rec = json.loads(REMOTE_FILE.read_text())
+        rec = json.loads((FOLDER / MAC_FILE if FOLDER else REMOTE_FILE).read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(rec, dict) or not isinstance(rec.get("home"), str) or not rec["home"].startswith("/") \
-            or not isinstance(rec.get("board"), str) or not re.fullmatch(r"https?://[^/?#\s]+", rec["board"]):
+    if not isinstance(rec, dict) or not isinstance(rec.get("board"), str) \
+            or not re.fullmatch(r"https?://[^/?#\s]+", rec["board"]):
+        return None
+    if FOLDER:
+        if not isinstance(rec.get("key"), str) or not rec["key"].startswith("/"):
+            return None
+        return {"board": rec["board"], "home": str(FOLDER), "key": rec["key"], "mac": True}
+    if not isinstance(rec.get("home"), str) or not rec["home"].startswith("/"):
         return None
     return rec
 
@@ -76,7 +93,7 @@ def private_write(path, text):
 
 def files(rec):
     home = Path(rec["home"])
-    return {"key": home / "server.key", "lock": home / "operator.lock", "state": home / "operator.state",
+    return {"key": Path(rec["key"]) if rec.get("mac") else home / "server.key", "lock": home / "operator.lock", "state": home / "operator.state",
             "log": home / "operator.log"}
 
 
@@ -148,43 +165,62 @@ def take_lock(rec):
 
 
 
+def read_key(rec):
+    try:
+        return files(rec)["key"].read_text().strip()
+    except OSError:
+        return ""
+
+
 def run(rec):
-    """The operator itself, until it is stopped or the board refuses its key."""
+    """The operator itself. On a server it ends when the board refuses its key; on
+    the Mac it never does, since the board makes a new agent key when it is asked
+    to, and the next poll reads it."""
+    mac = bool(rec.get("mac"))
     lock = take_lock(rec)
     if lock is None:
         print("Already running for this account.")
         return 0
-    try:
-        key = files(rec)["key"].read_text().strip()
-    except OSError:
+    if not mac and not read_key(rec):
         note(rec, "no server key here: pair this server again")
         write_state(rec, False, refused=True)
         return 1
-    url = rec["board"].rstrip("/") + "/remote/link"
     note(rec, "started")
     connected, tries, answers = None, 0, []
+
+    def trouble(words, refused=False):
+        nonlocal connected, answers, tries
+        if connected is not False:
+            note(rec, words)
+            write_state(rec, False, refused=refused)
+        connected, answers = False, []
+        time.sleep(BACKOFF[min(tries, len(BACKOFF) - 1)])
+        tries += 1
+
     while True:
+        if mac:
+            # the board's address and key are read afresh: a board that moved
+            # to another pair, or made a new key, is found at the next poll
+            rec = record() or rec
+        key = read_key(rec)
+        if not key:
+            trouble("no agent key to read yet; trying again")
+            continue
+        url = rec["board"].rstrip("/") + ("/operator/poll" if mac else "/remote/link")
         try:
             status, said = post(url, key, {"answers": answers, "version": VERSION}, HOLD + SLACK)
         except Unreachable as problem:
-            if connected is not False:
-                note(rec, "the board cannot be reached (" + str(problem) + "); trying again")
-                write_state(rec, False)
-            connected, answers = False, []
-            time.sleep(BACKOFF[min(tries, len(BACKOFF) - 1)])
-            tries += 1
+            trouble("the board cannot be reached (" + str(problem) + "); trying again")
             continue
         if status == 401:
+            if mac:
+                trouble("the board turned away the agent key; trying again", refused=True)
+                continue
             note(rec, "the board no longer knows this server's key: pair this server again")
             write_state(rec, False, refused=True)
             return 1
         if status != 200 or not isinstance(said, dict):
-            if connected is not False:
-                note(rec, "the board answered a poll with " + str(status) + "; trying again")
-                write_state(rec, False)
-            connected, answers = False, []
-            time.sleep(BACKOFF[min(tries, len(BACKOFF) - 1)])
-            tries += 1
+            trouble("the board answered a poll with " + str(status) + "; trying again")
             continue
         tries = 0
         if connected is not True:
@@ -206,7 +242,8 @@ def start(rec, quiet=False):
     log = files(rec)["log"]
     fd = os.open(str(log), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
-        subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "run"], cwd=rec["home"],
+        folder = ["--folder", rec["home"]] if rec.get("mac") else []
+        subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), *folder, "run"], cwd=rec["home"],
                          stdin=subprocess.DEVNULL, stdout=fd, stderr=fd, start_new_session=True, close_fds=True)
     finally:
         os.close(fd)
@@ -239,7 +276,8 @@ def stop(rec):
         print("Could not stop it (process " + str(pid) + ").")
         return 1
     write_state(rec, False)
-    print("Stopped. This server is no longer connected to your board.")
+    print("Stopped." if rec.get("mac")
+          else "Stopped. This server is no longer connected to your board.")
     return 0
 
 
@@ -247,7 +285,9 @@ def status(rec):
     pid = holder(rec)
     st = read_state(rec)
     if not pid:
-        print("Not connected to your board: it is not running. Start it with: python3 " + str(Path(__file__).resolve()) + " start")
+        print("Not running, so it isn't connected to your board. Start it with: facilitator run" if rec.get("mac")
+              else "Not connected to your board: it is not running. Start it with: python3 "
+              + str(Path(__file__).resolve()) + " start")
         return 1
     since = time.strftime("%H:%M:%S", time.localtime(st["since"])) if isinstance(st.get("since"), int) else "?"
     if st.get("connected") and st.get("pid") == pid:
@@ -258,13 +298,17 @@ def status(rec):
 
 
 def main(argv):
+    global FOLDER
     words = argv[1:]
+    if words[:1] == ["--folder"] and len(words) > 1:
+        FOLDER, words = Path(words[1]), words[2:]
     if words not in (["start"], ["start", "--quiet"], ["stop"], ["status"], ["run"]):
-        print("usage: agent_operator.py start | stop | status | run")
+        print("usage: agent_operator.py [--folder DIR] start | stop | status | run")
         return 2
     rec = record()
     if rec is None:
-        print("This server is not paired yet. On your Mac, run: facilitator remote pair --name NAME")
+        print("Not set up on this Mac yet. Run: facilitator run" if FOLDER
+              else "This server is not paired yet. On your Mac, run: facilitator remote pair --name NAME")
         return 1
     if words[0] == "run":
         try:

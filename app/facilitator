@@ -557,6 +557,67 @@ def on_app_env():
         sys.exit(broken)
 
 
+# ---- this Mac's operator ---------------------------------------------------------
+# The operator (agent_operator/agent_operator.py) runs on this Mac beside the board:
+# started with the board by the app's guard or by `facilitator run`, left running
+# by an app update, a board restart and an app crash, and stopped with the board by
+# Quit and by `facilitator stop`. Its folder is data/operator (for this account
+# alone), holding mac.json (where the board is and where its agent key is), its
+# lock, state and log. It polls the board's own port with the agent key.
+OPERATOR_PROGRAM = HERE / "agent_operator" / "agent_operator.py"
+OPERATOR_FOLDER = DATA / "operator"
+OPERATOR_WAIT = 20      # seconds a start or a stop of the operator may take
+
+
+def operator_command(*words):
+    """The operator's own program, run for this Mac's folder, its words and
+    whether it said it worked: (ok, output)."""
+    env = {**os.environ, "PATH": os.environ.get("PATH", "")}
+    try:
+        done = subprocess.run([server_python(), "-B", str(OPERATOR_PROGRAM), "--folder", str(OPERATOR_FOLDER), *words],
+                              capture_output=True, text=True, timeout=OPERATOR_WAIT, env=env,
+                              stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False, ""
+    return done.returncode == 0, (done.stdout or "").strip()
+
+
+def operator_set_up(port):
+    """data/operator and the file telling the operator where the board is, made
+    for this account alone; written again each time, since the board may have
+    moved to another pair."""
+    OPERATOR_FOLDER.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(OPERATOR_FOLDER, 0o700)
+    record = json.dumps({"board": f"http://127.0.0.1:{int(port)}", "key": str(AGENT_KEY)}) + "\n"
+    target = OPERATOR_FOLDER / "mac.json"
+    tmp = target.with_name("mac.json.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(record)
+    os.replace(tmp, target)
+
+
+def start_operator(port):
+    """The operator running for the board on this port: one that runs already is
+    left as it is and finds the board's address afresh. True when it runs."""
+    try:
+        operator_set_up(port)
+    except OSError:
+        return False
+    return operator_command("start", "--quiet")[0]
+
+
+def stop_operator():
+    """The operator stopped, True when one was running and is gone. Nothing
+    happens, and False comes back, when none was set up or none ran."""
+    if not (OPERATOR_FOLDER / "mac.json").is_file():
+        return False
+    ok_, said = operator_command("status")
+    if not ok_:
+        return False
+    return operator_command("stop")[0]
+
+
 def start_server():
     """The launch itself, in one place so run and restart cannot drift apart:
     the .venv's interpreter when there is one, a session of its own so the
@@ -1983,8 +2044,12 @@ def cmd_run(args):
                 print(problem)
                 link_said = True
         print(f"Board up on http://127.0.0.1:{port}")
+        if OPERATOR_PROGRAM.is_file() and not start_operator(port):
+            print(f"The program that keeps your agents running could not start. The reason may be in {OPERATOR_FOLDER / 'operator.log'}.")
         print("Facilitator is live!")
         print(NO_APP_LINE)
+    if dry and OPERATOR_PROGRAM.is_file():
+        print("operator: would start the program that keeps your agents running, unless it already runs.")
     if bridge_set_up():
         if dry:
             print("bridge: would leave the phone link on, as facilitator bridge on does; "
@@ -2009,6 +2074,7 @@ def run_through_app(cfg, app, dry):
         sys.exit(APP_OPEN_FAILED_LINE)
     if dry:
         port = int(cfg["port"])
+        print("operator: the app would start the program that keeps your agents running, unless it already runs.")
     else:
         port = app_board_port(APP_WAIT)
         if port is None:
@@ -2204,6 +2270,8 @@ def stop_dry_run(cfg, port, owner, force):
         print(f"stop (dry run): would stop the board on port {port} (pid {owner[0]}).")
     else:
         print(f"stop (dry run): the board is not running on port {port}.")
+    if (OPERATOR_FOLDER / "mac.json").is_file():
+        print("stop (dry run): the program that keeps your agents running would be stopped too, if it runs.")
     if force and owner is not None:
         print("stop (dry run): with --force the server would be ended outright if it "
               f"is still there after {STOP_WAIT:.0f}s.")
@@ -2234,7 +2302,8 @@ def cmd_stop(args):
         if os.environ.get("TERM_PROGRAM") == "Facilitator":
             sys.exit("This is Facilitator's own terminal: quit Facilitator (Command + Q) to stop the board.")
         if "--dry-run" in args:
-            print("stop (dry run): would ask the Facilitator app to quit, which stops the board"
+            print("stop (dry run): would ask the Facilitator app to quit, which stops the board and the "
+                  "program that keeps your agents running"
                   + (", then take the phone link off." if bridge_set_up() else "."))
             return
         if not stop_through_app(app, int(cfg["port"])):
@@ -2295,6 +2364,10 @@ def stop_directly(cfg, args):
         if refusal:
             sys.exit(f"stop: {refusal}")
         print("Board stopped.")
+    # the board's own idle stop ends it too, since only facilitator run brings that
+    # board back, and run starts it again; nobody reads that stop's output
+    if stop_operator() and not FROM_BOARD:
+        print("The program that keeps your agents running stopped too.")
     # last, because it can be slow, and it must never change the outcome
     if bridge_set_up():
         said = follow_bridge("off", port)
@@ -3959,6 +4032,9 @@ def cmd_uninstall(args):
     if board_shape(up) is not None:
         sys.exit(problem(f"The board is up on port {port}.",
                          "Stop that server first, then run uninstall again."))
+
+    # nothing of this checkout may be left running when its folders go
+    stop_operator()
 
     owned = read_install_record()
     section("Your board's data")

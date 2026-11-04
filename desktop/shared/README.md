@@ -119,6 +119,7 @@ the app (below).
   up to STOP_WAIT for it to end and both ports to be free, never SIGKILL, never a
   process group), or an adopted one (below), emit `bye`, exit 0. An attached board is
   never signalled.
+- This Mac's operator (`--own-board` only): the guard has the board's command start it (`start_operator`, which does nothing when one runs) at each ready, and stop it (`stop_operator`) at Quit after the board. A `detach`, the end of input with no `quit`, and SIGUSR1 leave it running. Its folder is the board's `data/operator`.
 - `detach`: with `--own-board`, the app is closing so a new copy of it can take the
   board over. One `detached` line, the record rewritten without its running part,
   `bye`, exit 0, and the board left running as an app's death leaves it. Without the
