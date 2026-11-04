@@ -9195,10 +9195,10 @@ def _post_send(q: Query, text: str):
 # schedule that is due. A time that went by while the board was down or the
 # Mac slept posts once, when the board next looks; the repeat then goes on from
 # the rule's next time after now, so nothing is ever posted in a burst. A once
-# schedule is let go after it posts. The posting is the board's own save with
-# nobody there, so like the Bin's daily check it is not activity for the idle
-# stop: a schedule alone does not keep a forgotten board up. An agent's reply
-# to the message is a save like any reply, and that is activity.
+# schedule is let go after it posts. The posting is a save like any send, so it
+# is activity for the idle stop and the agent that reads the message finds the
+# board up. While any card on the board holds a schedule still to post, the
+# board does not stop itself after its three unused days (_reminder_waiting).
 #
 # Repeats ("every"): "N minutes", "N hours" (at least SCHEDULE_SHORTEST apart),
 # "N days" and "N days at 9:00 AM", "day at 9:00 AM", "weekdays at 9:00 AM",
@@ -13925,7 +13925,7 @@ def main() -> None:
             pass
         threading.Thread(target=_board_clock, name="board-clock", daemon=True).start()
         # the schedules' thread, after the idle stop's timer has started: what it posts
-        # is not activity, and it must leave that timer as it finds it
+        # is activity, like any send, and a schedule still to post keeps the board up
         threading.Thread(target=_schedule_clock, name="schedule-clock", daemon=True).start()
         if _serve_hold is not None:
             threading.Thread(target=_serve_watch, name="serve-check", daemon=True).start()
