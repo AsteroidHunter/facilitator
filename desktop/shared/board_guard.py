@@ -307,6 +307,7 @@ class Guard:
         self.again_at = None       # when the guard tries a server that stopped while starting again
         self.again_wait = None     # the wait before that try
         self.operator_busy = threading.Lock()   # held while the operator is being started
+        self.quitting = False      # Quit began: no operator is started any more
 
     # ---- speaking -----------------------------------------------------------
     def emit(self, event, **fields):
@@ -763,10 +764,12 @@ class Guard:
         threading.Thread(target=self.start_operator, args=(cli, self.port), daemon=True).start()
 
     def start_operator(self, cli, port):
-        if not self.operator_busy.acquire(blocking=False):
+        if self.quitting or not self.operator_busy.acquire(blocking=False):
             return
         try:
-            started = cli.start_operator(port)
+            started = cli.start_operator(port) if not self.quitting else None
+            if started is None:
+                return
         except (Exception, SystemExit):
             started = False
         finally:
@@ -778,6 +781,10 @@ class Guard:
         cli = self.cli
         if not self.own_board or not hasattr(cli, "stop_operator"):
             return
+        self.quitting = True
+        # a start still under way finishes first, so it cannot outlive this stop
+        with self.operator_busy:
+            pass
         try:
             stopped = cli.stop_operator()
         except (Exception, SystemExit):
