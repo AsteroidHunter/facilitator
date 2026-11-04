@@ -578,7 +578,7 @@ async function inApp(f: InstallerSandbox) {
   const real = process.env.FACILITATOR_TEST_PYTHON || execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
   await fs.writeFile(python, `#!/bin/sh\nexec "${real}" "$@"\n`, { mode: 0o755 });
   await fs.writeFile(path.join(f.repo, "program.json"), JSON.stringify({ layout: "app" }));
-  f.env.FACILITATOR_INSTALL_FROM_APP = "1";
+  (f.env as Record<string, string>).FACILITATOR_INSTALL_FROM_APP = "1";
 }
 
 test("in the app: no banner, the box begins with the two paragraphs, step 2 says the Python is inside the app", async () => {
