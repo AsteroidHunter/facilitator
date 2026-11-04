@@ -2271,6 +2271,18 @@ function homeWake(){
 window.addEventListener("online", homeWake);
 window.addEventListener("pageshow", homeWake);
 document.addEventListener("visibilitychange", homeWake);
+// the zone this phone is in, sent to the board as the page opens and each time it
+// comes back to the front (POST /timezone in server.py), so reminders are worked
+// out in the person's own time. the Mac's page sends its own, and the board keeps
+// the most recent. one built-in call and a small post
+function reportZone(){
+  let zone: string | null = null;
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { zone = null; }
+  if (zone) fetch("/timezone", { method: "POST", body: JSON.stringify({ timeZone: zone }) }).catch(() => {});
+}
+reportZone();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) reportZone(); });
+window.addEventListener("pageshow", e => { if (e.persisted) reportZone(); });
 // the heading's mark and version are the board page's own, read from the page
 // served at "/" (its #npmark and #npversion, the version's one source) and not
 // written again here. they are kept in this phone and asked for again after a
