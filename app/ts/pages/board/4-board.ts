@@ -12105,3 +12105,16 @@ function installMacZoomGuard(targetWindow: Window = window){
   }
 }
 installMacZoomGuard();
+
+// the zone this Mac is in, sent to the board as the page opens and each time it
+// comes back to the front (POST /timezone in server.py), so reminders are worked
+// out in the person's own time wherever the board runs. one built-in call and a
+// small post; the board keeps it only when it changed
+function reportZone(){
+  let zone: string | null = null;
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { zone = null; }
+  if (zone) fetch("/timezone", { method: "POST", body: JSON.stringify({ timeZone: zone }) }).catch(() => {});
+}
+reportZone();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) reportZone(); });
+window.addEventListener("pageshow", e => { if (e.persisted) reportZone(); });

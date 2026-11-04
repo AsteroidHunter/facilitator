@@ -254,7 +254,9 @@ class Person(Base):
             now[0] += 300
             self.assertEqual(S._schedule_tick(), 1)
         msg = S._box("m101")["pending"][-1]
-        self.assertEqual((msg["text"], msg["agent"], msg["refs"]), ("Back to [[Mic chek]]", "reminder", {"Mic chek": ""}))
+        # after the line saying which reminder it is and when it was due
+        self.assertTrue(msg["text"].endswith("\n\nBack to [[Mic chek]]"), msg["text"])
+        self.assertEqual((msg["agent"], msg["refs"]), ("reminder", {"Mic chek": ""}))
 
     def test_the_boards_own_post_is_exempt_by_how_it_is_made_not_by_its_name(self):
         sent = S.Query({"box": ["m101"], "by": ["agent"], "agent": [S.SCHEDULE_SENDER]})

@@ -105,7 +105,9 @@ OPS = frozenset({"dirs", "mkdir", "describe"})
 # board's own page's and never an agent's. An agent sets, reads and cancels a
 # scheduled message on its lane's own cards (/schedule, /schedules and
 # /schedule/cancel, which names the card too, so the lane can be read from it
-# and the board refuses a schedule that is on another card)
+# and the board refuses a schedule that is on another card), and marks its
+# lane's cards' work done (/work-done), which posts the follow-ups waiting on it
+# (the board lets a follow-up set through here wait on the lane's cards alone)
 AGENT_ROUTES = {
     ("GET", "/wait"): "owner", ("POST", "/ack"): "owner", ("GET", "/fresh"): "owner",
     ("GET", "/unread"): "owner", ("POST", "/create"): "owner",
@@ -115,6 +117,9 @@ AGENT_ROUTES = {
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
     ("GET", "/magic"): "box", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
+    ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
+    ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box",
+    ("GET", "/schedules/all"): "owner",
     ("GET", "/remote/lane"): "lane", ("GET", "/titles"): "own",
 }
 # the door's own routes, which the gate answers itself
