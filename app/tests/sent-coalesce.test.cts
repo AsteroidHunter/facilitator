@@ -474,7 +474,7 @@ test("the drops are drawn with a clip path over a plain face, never a blur, filt
   assert.match(merge, /face\.style\.clipPath = 'path\("'/, "the outline is not a clip path on the face");
   assert.ok(!/style\.(?:webkit)?(?:filter|mask)|backdropFilter|blur\(|url\(#/i.test(merge), "the merge draws with a filter, a blur or a mask");
   // and the word drawn under the bubbles while they run is the mark's own type
-  assert.match(code, /\.sentgoo > \.sentgoo-mark\{left:auto; right:var\(--answ-round\); padding-top:calc\(3 \* var\(--u\)\);\s*font:calc\(10\.5 \* var\(--u\)\)\/1\.35 var\(--mono\); color:var\(--sub\); white-space:nowrap\}/);
+  assert.match(code, /\.sentgoo > \.sentgoo-mark\{left:auto; right:calc\(11 \* var\(--u\)\); padding-top:calc\(3 \* var\(--u\)\);\s*font:calc\(10\.5 \* var\(--u\)\)\/1\.35 var\(--mono\); color:var\(--sub\); white-space:nowrap\}/);
   assert.ok(!/accent|432BFF|purple/i.test(sheet + merge), "the merge wears the accent");
 });
 
