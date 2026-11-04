@@ -3,7 +3,10 @@ what the board learned since: its folder layout, a stop someone asked for, a boa
 on another pair, its own log folder and level, and the phone link; G29 for the
 fixture's own promise that nothing in it opens Chrome or the app; and G30 to G38 for
 the app owning the board (--own-board, --may-move): adoption and a stop at Quit,
-the app's death, restart and stop through signals, the record, and moves.
+the app's death, restart and stop through signals, the record, and moves; and G46 to
+G50 for this Mac's operator, which the guard keeps beside the board: started with it,
+stopped by Quit after the board, left running by a detach, by the app's death and by a
+board restart, and left alone without --own-board.
 
 Each case builds its own fixture board on a free port pair (never 8877), starts the
 guard the way an app does, reads its events, and removes the fixture afterwards.
@@ -219,6 +222,11 @@ class Case(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+        for info in self.infos:
+            pid = self.operator_pid(info)    # an operator this case caused to exist
+            if pid and pid_alive(pid):
+                os.kill(pid, signal.SIGTERM)
+                wait_until(lambda: not pid_alive(pid), STOP_WAIT)
         for pid in self.pids:
             if pid_alive(pid):
                 os.kill(pid, signal.SIGTERM)
@@ -263,6 +271,19 @@ class Case(unittest.TestCase):
         """The board's data/desktop-app.json, read back, with its mode."""
         path = Path(info["board"]) / "data" / guard_module.RECORD
         return json.loads(path.read_text()), path.stat().st_mode & 0o777
+
+    def operator_pid(self, info):
+        """The pid in the fixture's data/operator/operator.lock, or 0."""
+        try:
+            return int((Path(info["board"]) / "data" / "operator" / "operator.lock").read_text().strip() or 0)
+        except (OSError, ValueError):
+            return 0
+
+    def operator_runs(self, info, timeout=15):
+        """The pid of the operator once it runs, or fails the case."""
+        pid = wait_until(lambda: (lambda p: p if p and pid_alive(p) else 0)(self.operator_pid(info)), timeout)
+        self.assertTrue(pid, "the operator did not start")
+        return pid
 
     def server_log(self, info):
         logs = Path(info["fixture"]) / "logs"
@@ -1435,6 +1456,78 @@ class BoardGuardCases(Case):
         self.assertLessEqual(held[0]["held_ms"], guard_module.RETRY_GAP * 1000)
         self.assertEqual([line.get("again_in") for line in lines if line["kind"] == "refused"],
                          [guard_module.AGAIN_FIRST, guard_module.AGAIN_FIRST, guard_module.AGAIN_FIRST * 2])
+
+    def test_g46_operator_starts_with_the_board_and_quit_stops_it_after(self):
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board",))
+        operator = self.operator_runs(info)
+        folder = Path(info["board"]) / "data" / "operator"
+        self.assertEqual(oct(folder.stat().st_mode & 0o777), "0o700")
+        self.assertEqual(json.loads((folder / "mac.json").read_text())["board"], f"http://127.0.0.1:{info['port']}")
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
+        self.assertTrue(wait_until(lambda: not pid_alive(operator), 5), "Quit left the operator running")
+        outcomes = [line.get("outcome") for line in self.app_log(info) if line.get("kind") == "operator"]
+        self.assertEqual(outcomes, ["running", "stopped"])
+
+    def test_g47_detach_leaves_the_operator(self):
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board",))
+        operator = self.operator_runs(info)
+        run.send("detach")
+        run.wait_event("bye", 5)
+        self.assertEqual(run.wait_exit(10), 0)
+        time.sleep(1)
+        self.assertTrue(pid_alive(operator))
+        # the next copy of the app adopts the board and finds the same operator
+        later = self.guard(info, flags=("--own-board",))
+        later.wait_event("ready", START_WAIT, mode="adopted")
+        time.sleep(2)
+        self.assertEqual(self.operator_pid(info), operator)
+        later.send("quit")
+        later.wait_event("bye", STOP_WAIT + 5)
+        self.assertTrue(wait_until(lambda: not pid_alive(operator), 5))
+
+    def test_g48_app_crash_leaves_the_operator(self):
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board",))
+        operator = self.operator_runs(info)
+        run.close_input()
+        self.assertEqual(run.wait_exit(10), 0)
+        time.sleep(1)
+        self.assertTrue(pid_alive(operator))
+        self.assertTrue(pid_alive(pid))
+        later = self.guard(info, flags=("--own-board",))
+        later.wait_event("ready", START_WAIT, mode="adopted")
+        self.assertEqual(self.operator_pid(info), operator)
+        later.send("quit")
+        later.wait_event("bye", STOP_WAIT + 5)
+        self.assertTrue(wait_until(lambda: not pid_alive(operator), 5))
+
+    def test_g49_board_restart_leaves_the_operator(self):
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board",))
+        operator = self.operator_runs(info)
+        before = len(run.names())
+        run.proc.send_signal(signal.SIGUSR1)
+        _, ready = run.wait_event("ready", STOP_WAIT + START_WAIT, after=before, mode="owned")
+        self.pids.append(ready["pid"])
+        self.assertNotEqual(ready["pid"], pid)
+        time.sleep(1)
+        self.assertTrue(pid_alive(operator))
+        self.assertEqual(self.operator_pid(info), operator)
+        run.send("quit")
+        self.expect_graceful_stop(info, run, ready["pid"])
+        self.assertTrue(wait_until(lambda: not pid_alive(operator), 5))
+
+    def test_g50_no_operator_without_own_board(self):
+        info = self.fixture()
+        run, pid = self.owned(info)
+        time.sleep(3)
+        self.assertEqual(self.operator_pid(info), 0)
+        self.assertFalse((Path(info["board"]) / "data" / "operator").exists())
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
 
 
 if __name__ == "__main__":

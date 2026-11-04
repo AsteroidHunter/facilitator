@@ -41,7 +41,10 @@ running and ends, so a crash never cuts the phone and the agents off, and the ne
 launch adopts it. SIGUSR1 (facilitator restart) stops the board and starts it again
 as the guard's own; SIGUSR2 (facilitator stop) asks the app to quit; SIGINFO
 (facilitator restart with a new copy of the app) asks the app to close and leave
-the board running, which it does by sending detach. The guard
+the board running, which it does by sending detach. With --own-board the guard also
+keeps this Mac's operator (the board's command starts it, in data/operator) the same
+way: started at launch and at each ready, left running by a detach, by the app's death
+and by a board restart, and stopped by Quit after the board. The guard
 writes data/desktop-app.json, which the CLI reads to find the app. With
 --may-move, a pair something else holds moves the board to the next free pair, as
 facilitator run does, and a board of this folder's on another pair is adopted where
@@ -303,6 +306,7 @@ class Guard:
         self.retry_at = None       # when a Try again that came too soon runs
         self.again_at = None       # when the guard tries a server that stopped while starting again
         self.again_wait = None     # the wait before that try
+        self.operator_busy = threading.Lock()   # held while the operator is being started
 
     # ---- speaking -----------------------------------------------------------
     def emit(self, event, **fields):
@@ -747,6 +751,40 @@ class Guard:
             self.look_began = now
             self.attach(detail)
 
+    # ---- this Mac's operator (the board's command starts and stops it) --------
+    def keep_operator(self):
+        """With --own-board: the operator running for the board on this pair, on a
+        thread of its own, since starting it can take seconds and quitting must not
+        wait for it. One that runs already is left as it is and told where the board
+        is. Never anything on the app's pipe."""
+        cli = self.cli
+        if not self.own_board or not hasattr(cli, "start_operator"):
+            return
+        threading.Thread(target=self.start_operator, args=(cli, self.port), daemon=True).start()
+
+    def start_operator(self, cli, port):
+        if not self.operator_busy.acquire(blocking=False):
+            return
+        try:
+            started = cli.start_operator(port)
+        except (Exception, SystemExit):
+            started = False
+        finally:
+            self.operator_busy.release()
+        self.log("operator", level="info" if started else "error", outcome="running" if started else "not-started")
+
+    def stop_operator(self):
+        """Quit: the operator stopped, after the board."""
+        cli = self.cli
+        if not self.own_board or not hasattr(cli, "stop_operator"):
+            return
+        try:
+            stopped = cli.stop_operator()
+        except (Exception, SystemExit):
+            self.log("operator", level="error", outcome="not-stopped")
+            return
+        self.log("operator", outcome="stopped" if stopped else "none")
+
     # ---- the phone link (root M6) -------------------------------------------
     def after_ready(self):
         """What facilitator run does once the board is up: on a checkout with a
@@ -757,6 +795,7 @@ class Guard:
         own tries start from AGAIN_FIRST again."""
         self.write_record()
         self.again_wait = None
+        self.keep_operator()
         if not self.bridge_due:
             return
         self.bridge_due = False
@@ -1019,6 +1058,7 @@ class Guard:
             else:
                 self.log("stop-refused", level="error", waited_ms=ms)
                 self.emit("stop-refused", text=STOP_REFUSED_TEXT.format(wait=STOP_WAIT))
+        self.stop_operator()
         self.write_record(running=False)
         self.emit("bye")
 

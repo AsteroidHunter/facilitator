@@ -1060,6 +1060,13 @@ Endpoints:
                                whether its link is connected, and whether the
                                door is listening, for `facilitator remote
                                list`. Local only
+  POST /operator/poll       -> this Mac's operator's poll, the same poll as
+                               /remote/link, carried with the board's agent key
+                               on the board's own port: {answers, version} in,
+                               {asks} out. 403 to a page or the agent door.
+                               /machines marks this Mac's operator connected
+                               while a poll is held (operator: {connected,
+                               version})
   POST /remote/pair/new?name=N -> {code, minutes, port, addresses}: a pairing
                                code for `facilitator remote pair --name N`,
                                good once for 10 minutes, for the server named
@@ -7577,7 +7584,9 @@ def _machines() -> list:
             continue
     # then each of the owner's servers, online while its link is up
     servers = _remote.machines() if _remote is not None else []
-    return [{"id": "this", "name": _machine_name(), "kind": "computer", "online": True,
+    # this Mac's own operator, connected while it holds a poll on the board's own port
+    operator = _remote.mac_operator() if _remote is not None else {"connected": False, "version": None}
+    return [{"id": "this", "name": _machine_name(), "kind": "computer", "online": True, "operator": operator,
              "top": str(home), "home": str(home), "sep": os.sep, "places": places}, *servers]
 
 
@@ -10887,6 +10896,25 @@ def _get_remote_servers(q: Query, _):
     return 200, {"servers": _remote.listing() if _remote is not None else [], "door": door}
 
 
+class OperatorPollRoute:
+    """POST /operator/poll: this Mac's operator holding its poll on the board's own
+    port, the same poll a paired server's operator holds at the agent door,
+    carried with the board's agent key. A page, a request with no key and the
+    agent door's callers are refused; the poll does not take a lane's card or
+    count as a listener."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        q = _query(scope)
+        remote = _remote
+        if scope.get("facilitator.remote") or not q.agent:
+            await _answer(403, {"error": "only this Mac's operator asks this"}, route=q.path)(scope, receive, send)
+            return
+        if remote is None:
+            await _answer(503, {"error": "this board keeps no operator"}, route=q.path)(scope, receive, send)
+            return
+        await operator_link.serve_poll(scope, receive, send, remote.poll_mac, "the board is not taking this poll")
+
+
 def _post_remote_pair_new(q: Query, _text: str):
     """A pairing code for `facilitator remote pair --name NAME`, with where
     the door listens, which the command prints for the owner to run on the
@@ -13470,6 +13498,7 @@ ROUTES = [
     # a plain endpoint that takes the lock itself, once a server's folder has
     # been read: a folder on this Mac goes straight into the state request
     Route("/project", _endpoint(_post_project_route, "text"), methods=["POST"]),
+    Route("/operator/poll", OperatorPollRoute(), methods=["POST"]),
     Route("/remote/servers", _endpoint(_get_remote_servers), methods=["GET"]),
     Route("/remote/pair/new", _endpoint(_post_remote_pair_new, "text"), methods=["POST"]),
     Route("/remote/forget", _endpoint(_post_remote_forget, "text"), methods=["POST"]),

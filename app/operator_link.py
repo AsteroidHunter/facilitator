@@ -463,6 +463,9 @@ class Remote:
         self.started = time.time()
         self.records: dict = {}
         self.channels: dict = {}
+        # this Mac's own operator: not a paired server, so it has no record and
+        # no key of its own; it is let in by the board's agent key
+        self.mac = Channel({"id": "this", "name": "This Mac"}, self.started)
         self._codes: dict = {}         # code digest -> {name, ends}
         self._wrong: list = []         # when each wrong code of the last minute came
         self._forgot_until = 0.0       # the door stays open for a forgotten server's operator till then
@@ -496,7 +499,7 @@ class Remote:
         waiting is answered."""
         self._stopping.set()
         with self._lock:
-            for ch in self.channels.values():
+            for ch in [*self.channels.values(), self.mac]:
                 self._end(ch, "the board is stopping")
 
     def _end(self, ch: Channel, why: str) -> None:
@@ -690,16 +693,33 @@ class Remote:
             return ch.version if ch is not None else None
 
     async def poll(self, sid: str, answers, gone: asyncio.Event, hold: float = HOLD, version=None):
+        """One poll of a server's operator (see _poll). None for a server the
+        board does not know."""
+        with self._lock:
+            ch = self.channels.get(sid)
+        if ch is None:
+            return None
+        return await self._poll(ch, answers, gone, hold, version)
+
+    async def poll_mac(self, answers, gone: asyncio.Event, hold: float = HOLD, version=None):
+        """One poll of this Mac's operator, the same poll as a server's."""
+        return await self._poll(self.mac, answers, gone, hold, version)
+
+    def mac_operator(self, now: float | None = None) -> dict:
+        """What the machines list says of this Mac's operator: whether it is
+        connected and which version it last sent."""
+        now = time.time() if now is None else now
+        with self._lock:
+            return {"connected": self.mac.up(now), "version": self.mac.version}
+
+    async def _poll(self, ch: Channel, answers, gone: asyncio.Event, hold: float, version):
         """One poll of a server's operator, on the board's loop: its answers are
         handed in, then it waits up to hold seconds for questions and takes
-        away up to ASKS_MAX of them. Answers the questions, [] when none
-        came, or None for a server the board does not know."""
+        away up to ASKS_MAX of them. Answers the questions, or [] when none
+        came."""
         loop = asyncio.get_running_loop()
         ev = asyncio.Event()
         with self._lock:
-            ch = self.channels.get(sid)
-            if ch is None:
-                return None
             self._deliver(ch, answers)
             if isinstance(version, str) and VERSION_SHAPE.fullmatch(version):
                 ch.version = version
@@ -918,6 +938,35 @@ def _json(raw):
 REFUSAL_WINDOW = 5.0     # seconds: one refusal line per reason and route per window
 
 
+async def serve_poll(scope, receive, send, poll, unknown: str) -> None:
+    """One operator's poll as the board answers it, the same for a paired
+    server (through the agent door) and for this Mac's own (on the board's own
+    port): the body's answers and version go to poll, a coroutine taking
+    (answers, gone, hold, version), and the questions it returns go back."""
+    raw = await _read_body(receive, POLL_BODY_MAX, wait=30.0)
+    said = _json(raw)
+    if raw is None or not isinstance(said, dict):
+        await _reply(send, 400, {"error": "a poll carries its answers as JSON"})
+        return
+    query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+    try:
+        hold = float((query.get("hold") or [HOLD])[0])
+    except ValueError:
+        hold = HOLD
+    if not math.isfinite(hold):
+        hold = HOLD
+    gone = asyncio.Event()
+    watcher = asyncio.ensure_future(_watch_gone(receive, gone))
+    try:
+        asks = await poll(said.get("answers"), gone, hold, said.get("version"))
+    finally:
+        watcher.cancel()
+    if asks is None:
+        await _reply(send, 401, {"error": unknown})
+        return
+    await _reply(send, 200, {"asks": asks})
+
+
 class RemoteGate:
     """Every request that came through the agent door, decided here before
     any route sees it. A request on the board's own ports passes to app
@@ -1030,28 +1079,9 @@ class RemoteGate:
         await _reply(send, status, answer)
 
     async def _link(self, scope, receive, send, remote, rec):
-        raw = await _read_body(receive, POLL_BODY_MAX, wait=30.0)
-        said = _json(raw)
-        if raw is None or not isinstance(said, dict):
-            await _reply(send, 400, {"error": "a poll carries its answers as JSON"})
-            return
-        query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
-        try:
-            hold = float((query.get("hold") or [HOLD])[0])
-        except ValueError:
-            hold = HOLD
-        if not math.isfinite(hold):
-            hold = HOLD
-        gone = asyncio.Event()
-        watcher = asyncio.ensure_future(_watch_gone(receive, gone))
-        try:
-            asks = await remote.poll(rec["id"], said.get("answers"), gone, hold, said.get("version"))
-        finally:
-            watcher.cancel()
-        if asks is None:
-            await _reply(send, 401, {"error": "this server's key is not known: pair it again"})
-            return
-        await _reply(send, 200, {"asks": asks})
+        async def poll(answers, gone, hold, version):
+            return await remote.poll(rec["id"], answers, gone, hold, version)
+        await serve_poll(scope, receive, send, poll, "this server's key is not known: pair it again")
 
     async def _join(self, receive, send, remote, rec):
         raw = await _read_body(receive, JOIN_BODY_MAX)

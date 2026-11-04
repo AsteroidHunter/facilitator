@@ -38,8 +38,8 @@ function lanesAtStake(state) {
 function agentsQuestion(n) {
   return {
     message: "Quit Facilitator?",
-    detail: `The board stops: the agents listening on ${n} project${n === 1 ? "" : "s"} lose it, and your phone ` +
-            "cannot reach it until you open Facilitator again.",
+    detail: `Quitting also stops the agents this app started, and the board. The agents listening on ${n} project${n === 1 ? "" : "s"} ` +
+            "lose the board, and your phone cannot reach it until you open Facilitator again.",
     buttons: ["Quit", "Cancel"],
     checkboxLabel: "Don't ask again",
   };
