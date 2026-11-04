@@ -177,6 +177,15 @@
      pixels: registered for the same reason, so the box's view (card-logic.js)
      reads it in pixels */
   @property --mb-fade{syntax:"<length>"; inherits:false; initial-value:0px}
+  /* the fades' depths, written on every scroll: --upband is how far a section
+     of the list, the answer or a magic box's words have scrolled, and
+     --downband how far they still can (tickBands and riseBand below, and the
+     box's own in card-logic.js). each is written on the very element whose
+     mask reads it, so registered they stay there: unregistered, every row of
+     a section took each scroll's new value, and the whole section, a few
+     thousand elements in Done, was restyled on every frame of a scroll */
+  @property --upband{syntax:"<length>"; inherits:false; initial-value:0px}
+  @property --downband{syntax:"<length>"; inherits:false; initial-value:0px}
   /* the page: the card and the row of buttons under it, on the paper, as one
      surface. the card list is laid on it above the card, and pulling the list
      out drops the card by the list's height; the settings cross over it with
