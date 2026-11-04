@@ -54,6 +54,8 @@ function run() {
   const { GuardClient } = require("./guard");
   const { BoardWindow } = require("./board-window");
   const { StatusView } = require("./status-view");
+  const { SetupView } = require("./setup-view");
+  const { movesToApplications } = require("./pure/setup");
   const { FindBar } = require("./find-bar");
   const { TerminalPanel } = require("./terminal-panel");
   const { createOpenOutside, wireBoard, wireDownloads, attachContextMenu } = require("./routing-wiring");
@@ -107,6 +109,7 @@ function run() {
 
   let boardWindow = null;
   let status = null;
+  let setup = null;
   let findBar = null;
   let share = null;
   let terminal = null;
@@ -369,11 +372,24 @@ function run() {
   }
 
   // the person's setup has not run (data/.facilitator-app-setup.json is missing): the
-  // board is not started. the first-open screen fills this hook; until it does, the
-  // status view says so, and Try again looks again
+  // board is not started. the setup view lays the installer's box over the status view's
+  // "Starting the board"; when the installer ends well the setup is written down and the
+  // board starts
   function onSetupNeeded() {
     log({ kind: "setup", event: "needed", folder: config.folder });
-    status.show("error", "Facilitator is not set up on this Mac yet.", begin);
+    if (!setup) setup = new SetupView(win(), { folder: config.folder, version: app.getVersion(), log, onDone: setupDone });
+    setup.show().catch(() => {});
+  }
+
+  function setupDone() {
+    try {
+      fs.writeFileSync(path.join(config.folder, "data", ".facilitator-app-setup.json"),
+                       JSON.stringify({ version: 1, at: new Date().toISOString() }, null, 2) + "\n");
+    } catch (error) {
+      log({ kind: "setup", event: "marker-failed", detail: error instanceof Error ? error.message : String(error), level: "error" });
+    }
+    log({ kind: "setup", event: "done" });
+    startBoard();
   }
 
   function startBoard() {
@@ -590,6 +606,7 @@ function run() {
     if (leave && leave.count > asked && leave.last.answer === "stay") return { kept: true };
     const deadline = Date.now() + APP_QUIT_WAIT_MS;
     // noted as soon as known: the log is written by the guard, which is quitting too
+    if (setup) setup.endAll(deadline).catch(() => {});
     const shellsEnded = (terminal ? terminal.endAll(deadline) : Promise.resolve(null)).then(shells => {
       if (shells && shells.ended) log({ kind: "quit", stage: "shells", ended: shells.ended, left: shells.left });
       return shells;
@@ -617,6 +634,7 @@ function run() {
   // whatever ended the app, its shells are told to hang up and its menu bar item goes
   app.on("will-quit", () => {
     if (terminal) terminal.endAllNow();
+    if (setup) setup.endAllNow();
     if (tray) tray.destroy();
   });
 
@@ -695,6 +713,19 @@ function run() {
       if (quitState === "running") quitStart = "shutdown";
     });
     readyAt = Date.now();
+    // a release build that is not in an Applications folder moves itself into one before
+    // anything shows or registers: the move quits it and opens the copy there. a refusal
+    // (Cancel at the administrator's prompt, which Electron may throw for) leaves it where
+    // it is. a test run never calls it
+    if (movesToApplications({ layout, testRun, inApplications: app.isInApplicationsFolder() })) {
+      try {
+        const moved = app.moveToApplicationsFolder();
+        log({ kind: "launch", event: "move-to-applications", moved });
+        if (moved) return;
+      } catch (error) {
+        log({ kind: "launch", event: "move-to-applications", moved: false, detail: error instanceof Error ? error.message : String(error), level: "error" });
+      }
+    }
     // Open at Login (C1): the person's own copy turns it on once, at its first launch;
     // nothing else registers. a launch macOS made at login starts with no window
     if (turnOnAtFirstLaunch(profile.kind, settings)) {
@@ -834,6 +865,7 @@ function run() {
           focusSeen: () => ({ ...focusSeen }),
           findBar: () => findBar,
           terminal: () => terminal,
+          setup: () => setup,
           // the share the page asked for last, which a test run notes instead of
           // popping the menu up
           share: () => (share ? share.last : null),
@@ -868,6 +900,23 @@ function run() {
             else if (op === "height") terminal.setHeight(height);
             else if (op === "jobs") return { t, jobs: terminal.shells.runningJobs() };
             return { t, ...(await terminal.facts()) };
+          },
+          // the first-open box as a person drives it: its facts, keys typed into the installer,
+          // its lines read back, and its button pressed
+          setup: async ({ op, text }) => {
+            const t = Date.now();
+            if (!setup) throw new Error("this run has no setup box");
+            const wc = setup.webContents();
+            if (op === "type") {
+              if (setup.running === null || !setup.shells.write(setup.running, text)) throw new Error("the installer is not running");
+            } else if (op === "lines") {
+              if (!wc) throw new Error("the setup box is not shown");
+              return { t, lines: await wc.executeJavaScript("window.setupLines ? window.setupLines() : []"), ...setup.facts() };
+            } else if (op === "again") {
+              if (!wc) throw new Error("the setup box is not shown");
+              await wc.executeJavaScript('document.getElementById("again").click()');
+            }
+            return { t, ...setup.facts() };
           },
           // an answer for the page's next "Leave site?", which a test run never shows,
           // and the questions asked so far
@@ -919,9 +968,10 @@ function run() {
               fs.writeFileSync(png, layOver(image, over, w.getContentSize()[0]).toPNG());
               return { ok: true, path: png, attempts: tries.attempts, terminal: !!shown, shade: !!shade };
             }
-            const found = view === "find" ? findBar.webContents() : view === "terminal" ? terminal.webContents() : null;
-            if (view && !found) throw new Error(`the ${view === "find" ? "find field" : "terminal"} is not open`);
-            const image = await captureOf(found || status.webContents() || w.webContents, tries);
+            const found = view === "find" ? findBar.webContents() : view === "terminal" ? terminal.webContents()
+                          : view === "setup" ? (setup ? setup.webContents() : null) : null;
+            if (view && !found) throw new Error(`the ${view === "find" ? "find field" : view === "setup" ? "setup box" : "terminal"} is not open`);
+            const image = await captureOf(found || (setup && setup.webContents()) || status.webContents() || w.webContents, tries);
             fs.writeFileSync(png, image.toPNG());
             return { ok: true, path: png, attempts: tries.attempts };
           },

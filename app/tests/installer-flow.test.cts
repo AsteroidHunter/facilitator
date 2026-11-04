@@ -587,10 +587,9 @@ test("in the app: no banner, the box begins with the two paragraphs, step 2 says
     const { code, text, unsent } = await f.terminal([[PHONE, "n"]]);
     assert.equal(code, 0, text);
     assert.deepEqual(unsent, []);
-    assert.ok(text.startsWith("Facilitator is an opinionated and minimalist interface for\n"
-      + "interacting with claude or codex on the terminal.\n\n"
-      + "Facilitator's UI is designed to help you ship more by atomizing your\n"
-      + "builds and orchestrating several subagents.\n\n1. Claude Code or Codex\n"), text);
+    // each paragraph is one line, which the app's window breaks by word at the width of its box
+    assert.ok(text.startsWith("Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n"
+      + "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.\n\n1. Claude Code or Codex\n"), text);
     assert.doesNotMatch(text, /█|installer\n|uv |Next steps/);
     assert.ok(text.includes("2. Python\n─────────\n\nSetup installs what Facilitator needs when it is missing.\n\n"
       + "✓ Python 3.14 is inside the app.\n\n3. Mobile app\n"), text);

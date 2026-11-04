@@ -1,0 +1,23 @@
+// two decisions of the first-open setup, apart from electron so a test can read them.
+// how the installer's end is answered: it ended well (exit 0), it found neither Claude
+// Code nor Codex (exit 3, the installer's own word for that) or it stopped some other
+// way (a failure, Ctrl+C, a closed terminal); and whether a release build moves itself
+// into an Applications folder before it shows anything
+
+// "done" starts the board; "check-again" and "try-again" keep the box and show a button
+// with those words, which runs the installer again
+function setupOutcome(code) {
+  if (code === 0) return "done";
+  if (code === 3) return "check-again";
+  return "try-again";
+}
+
+const BUTTONS = { "check-again": "Check again", "try-again": "Try again" };
+
+// only a release build, outside a test run, that is not already in an Applications
+// folder (electron says so through app.isInApplicationsFolder) moves itself
+function movesToApplications({ layout, testRun, inApplications }) {
+  return layout === "app" && !testRun && !inApplications;
+}
+
+module.exports = { setupOutcome, BUTTONS, movesToApplications };

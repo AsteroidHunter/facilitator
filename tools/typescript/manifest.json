@@ -277,6 +277,22 @@
       "output": "desktop/electron/src/share.js"
     },
     {
+      "source": "desktop/electron/ts/setup-view.ts",
+      "output": "desktop/electron/src/setup-view.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/setup.ts",
+      "output": "desktop/electron/src/pure/setup.js"
+    },
+    {
+      "source": "desktop/electron/ts/setup/setup-preload.ts",
+      "output": "desktop/electron/src/setup/setup-preload.js"
+    },
+    {
+      "source": "desktop/electron/ts/setup/setup.ts",
+      "output": "desktop/electron/src/setup/setup.js"
+    },
+    {
       "source": "desktop/electron/ts/shells.ts",
       "output": "desktop/electron/src/shells.js"
     },

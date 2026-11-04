@@ -43,6 +43,7 @@ fi
 # was found, which the window answers with its Check again button.
 APP_MODE=0
 [ "${FACILITATOR_INSTALL_FROM_APP:-}" = 1 ] && APP_MODE=1
+if [ "$APP_MODE" -eq 1 ]; then banner() { :; }; fi
 
 # stop <headline> [next step ...]: the problem, then each next step indented.
 stop() {
@@ -245,7 +246,7 @@ print(found or "")' "$REPO" "$CLONE" 2>/dev/null)" || old=''
   printf '%s\n' "$out" | sed -n '2,$p'
 }
 
-if [ "$APP_MODE" -eq 0 ]; then banner; fi
+banner
 about
 
 # the board runs on a Mac. A server where agents run needs nothing from
