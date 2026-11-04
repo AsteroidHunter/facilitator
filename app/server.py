@@ -843,6 +843,16 @@ Endpoints:
                                showing with why, at most 128 entries each at
                                ms after its start, sent at most once a minute
                                on screen and once when the app is put away.
+                               An appreturn (phone only, developer mode) is
+                               one return to the app: when the page was shown
+                               and how long it was away, the window's focus
+                               event, document.hasFocus() at the show and 1 s
+                               later, what held the focus at the hide and at
+                               the show (tag, id and classes, never text), the
+                               first touch and its tag and id, the first key
+                               press (never the key), each at ms after the
+                               show, and the userAgent on a page load's first
+                               record.
                                Six more kinds come from the phone alone, each
                                with fixed fields and nothing else: pushreceived
                                (its worker's record of one push, shown or
@@ -1729,7 +1739,7 @@ def _log_file() -> Path:
 # cycle has fresh counters every time and only the server's cap is a cap.
 CLIENT_PAGES = ("board", "phone", "page")
 CLIENT_KINDS = ("error", "rejection", "fetch", "render", "slow", "incident", "linereport", "inputtrail",
-                "pushreceived", "notifycheck", "notifylost",
+                "appreturn", "pushreceived", "notifycheck", "notifylost",
                 "notifytapready", "notifytap", "notifyarrive", "notifyresult")
 # the kind of window a page is open in, and its id for one page load: the same
 # page in the Chrome window, the Electron app and the Tauri app is otherwise
@@ -2208,6 +2218,66 @@ def _trail_valid(page: str, report: dict) -> bool:
     return True
 
 
+# One return to the phone app (card-report.js inputTrail's appreturn, in developer
+# mode): when the page was shown (start, the phone's clock, ms since 1970) and how
+# long it had been away, the window's focus event, document.hasFocus() as it was
+# shown and a second later, what held the focus as it hid and as it was shown (an
+# element's tag, id and classes, never its text), the first touch and what it
+# landed on (tag and id) and the first key press (never which key), each at ms
+# after the show and below zero when it came before it, and the phone's userAgent
+# on the first record of a page load. Why the record went: all of it was in
+# (done), RETURN_WATCH passed, or the app was put away first. Anything else
+# refuses the batch. The log leaves out a first that never came, as it leaves
+# out every empty field
+RETURN_FIELDS = ("kind", "v", "n", "start", "away", "reason", "hide", "show", "focus",
+                 "hasFocus", "hasFocus1s", "touch", "touchOn", "key")
+RETURN_REASONS = ("done", "timeout", "hidden", "pagehide")
+RETURN_WATCH = 120000          # ms after the show a record is kept open
+RETURN_BEFORE = 60000          # ms before the show an event between the hide and the show may be
+RETURN_AWAY = 2592000000       # 30 days
+RETURN_TAG = re.compile(r"[a-z0-9_-]{1,32}", re.ASCII)
+RETURN_ID = re.compile(r"[A-Za-z0-9_-]{0,64}", re.ASCII)
+RETURN_CLASSES = re.compile(r"(?:[A-Za-z0-9_-]{1,64}(?: [A-Za-z0-9_-]{1,64})*)?", re.ASCII)
+RETURN_AGENT = re.compile(r"[A-Za-z0-9 ._/;:,()+-]{1,300}", re.ASCII)
+
+
+def _return_place(value, classes: bool) -> bool:
+    """An element as its tag and id, and its classes where they are asked for."""
+    return (isinstance(value, dict) and set(value) == ({"tag", "id", "cls"} if classes else {"tag", "id"})
+            and isinstance(value["tag"], str) and bool(RETURN_TAG.fullmatch(value["tag"]))
+            and isinstance(value["id"], str) and bool(RETURN_ID.fullmatch(value["id"]))
+            and (not classes or (isinstance(value["cls"], str) and len(value["cls"]) <= 160
+                                 and bool(RETURN_CLASSES.fullmatch(value["cls"])))))
+
+
+def _return_valid(page: str, report: dict) -> bool:
+    """Exactly the fields a return record has, the userAgent only on a page
+    load's first, each a bounded number, a flag, a fixed word or an element's
+    tag, id and classes. A record that went as done has all of its firsts."""
+    wanted = set(RETURN_FIELDS) | ({"ua"} if report.get("n") == 1 and "ua" in report else set())
+    if (page != "phone" or set(report) != wanted
+            or type(report["v"]) is not int or report["v"] != 1
+            or not _incident_integer(report["n"], 1, 1000000000)
+            or not _incident_integer(report["start"], 0, 10000000000000)
+            or not _incident_integer(report["away"], 0, RETURN_AWAY)
+            or report["reason"] not in RETURN_REASONS
+            or type(report["hasFocus"]) is not bool
+            or (report["hasFocus1s"] is not None and type(report["hasFocus1s"]) is not bool)
+            or ("ua" in report and (not isinstance(report["ua"], str) or not RETURN_AGENT.fullmatch(report["ua"])))):
+        return False
+    for name in ("hide", "show"):
+        if report[name] is not None and not _return_place(report[name], True):
+            return False
+    for name in ("focus", "touch", "key"):
+        if report[name] is not None and not _incident_integer(report[name], -RETURN_BEFORE, RETURN_WATCH):
+            return False
+    if (report["touch"] is None) != (report["touchOn"] is None):
+        return False
+    if report["touchOn"] is not None and not _return_place(report["touchOn"], False):
+        return False
+    return report["reason"] != "done" or None not in (report["hasFocus1s"], report["touch"], report["key"])
+
+
 # the page reports that still reach the client file when the level is error: the
 # page's throws, and the phone marker someone asked for by hand
 CLIENT_ERROR_KINDS = ("error", "rejection", "incident")
@@ -2241,6 +2311,8 @@ def _client_key(page: str, report: dict) -> str:
         return "linereport|phone"
     if report["kind"] == "inputtrail":
         return "inputtrail|phone"
+    if report["kind"] == "appreturn":
+        return "appreturn|phone"
     return "|".join(str(report.get(part, "")) for part in
                     ("kind", "message", "file", "line")) + "|" + page
 
@@ -2260,6 +2332,12 @@ def _client_fields(report: dict) -> dict:
         started = (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(start))
                    + f".{report['start'] % 1000:03d}Z")
         return {"started": started, **{k: report[k] for k in TRAIL_FIELDS if k != "kind"}}
+    if report["kind"] == "appreturn":
+        # the show as a time too, so a return the person names is found by eye
+        start = report["start"] / 1000
+        started = (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(start))
+                   + f".{report['start'] % 1000:03d}Z")
+        return {"started": started, **{k: v for k, v in report.items() if k != "kind"}}
     if report["kind"] in NOTICE_FIELDS:
         # a card's id is the line's own box, written beside the kind
         out = {k: report[k] for k in NOTICE_FIELDS[report["kind"]] if k in report and k not in ("ago", "box")}
@@ -2331,7 +2409,7 @@ def _client_batch(page: str, reports: list, who: dict) -> tuple:
                 lost[key] = (count + 1, report)
                 continue
             fields = _client_fields(report)
-            if report["kind"] in ("incident", "linereport", "inputtrail"):
+            if report["kind"] in ("incident", "linereport", "inputtrail", "appreturn"):
                 # written and flushed before the answer, so the phone's written
                 # count is the file's and not the logging module's hope
                 record = CLIENT_LOGGER.makeRecord(CLIENT_LOGGER.name, logging.INFO, "", 0, report["kind"], (), None,
@@ -8926,6 +9004,8 @@ def _post_clientlog(q: Query, raw: bytes):
         return 400, {"error": "bad line report"}
     if any(r["kind"] == "inputtrail" and not _trail_valid(page, r) for r in reports):
         return 400, {"error": "bad input trail"}
+    if any(r["kind"] == "appreturn" and not _return_valid(page, r) for r in reports):
+        return 400, {"error": "bad return record"}
     if (_usage_sender is not None and who.get("client") == "phone"
             and any(r["kind"] == "notifycheck" for r in reports)):
         # the phone app opened or came back: kept for the daily usage counts

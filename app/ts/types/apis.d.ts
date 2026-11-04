@@ -129,8 +129,9 @@ type BoardLineListener = (message: BoardLineMessage) => void;
 // what a page tells its client (connect): the revision of the reading it holds, how it
 // reads (a promise for the reading, or nothing for a page that reads on its own
 // schedule), whether a card is moving, whether its last reading did not get through,
-// what it does as the line comes up and goes down, its reading at load, still out, and
-// for a page inside another, the relay it hears that page's line through
+// what it does as the line comes up and goes down, its reading at load, still out,
+// whether it holds its own line and joins no shared worker, and for a page inside
+// another, the relay it hears that page's line through
 interface BoardLinePage {
   held?: () => number | null;
   read: () => PromiseLike<unknown> | void;
@@ -139,6 +140,7 @@ interface BoardLinePage {
   up?: () => void;
   down?: () => void;
   first?: PromiseLike<unknown> | null;
+  own?: boolean;
   feed?: (hear: BoardLineListener) => () => void;
 }
 // a page's client (connect's answer): whether the line is up, one reading now through

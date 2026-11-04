@@ -34,6 +34,7 @@
     "../../types/modules/home-widgets.d.ts",
     "../../types/modules/mac-phone-view.d.ts",
     "../../types/modules/folder-picker.d.ts",
+    "../../types/modules/board-line.d.ts",
     "1-screen-height.ts",
     "../../shared/card-markdown.ts",
     "../../shared/card-logic.ts",
@@ -46,6 +47,7 @@
     "../../shared/compose-format.ts",
     "../../shared/home-widgets.ts",
     "../../shared/m-splash.ts",
+    "../../shared/board-line.ts",
     "6-phone.ts",
     "7-spare-page.ts",
     "../../shared/folder-picker.ts"

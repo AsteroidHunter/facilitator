@@ -687,7 +687,7 @@
    (.answered[data-mark]::after, below), and placed by the script. a word that
    comes in under the later bubble as the earlier one falls comes in on the
    mark's own run */
-.sentgoo > .sentgoo-mark{left:auto; right:var(--answ-round); padding-top:calc(3 * var(--u));
+.sentgoo > .sentgoo-mark{left:auto; right:calc(11 * var(--u)); padding-top:calc(3 * var(--u));
   font:calc(10.5 * var(--u))/1.35 var(--mono); color:var(--sub); white-space:nowrap}
 .sentgoo > .sentgoo-mark.markin{animation:markin var(--answ-come) var(--sent-ease) backwards}
 .sentgoo-ground{position:absolute; left:0; right:0; pointer-events:none}
@@ -771,7 +771,7 @@
    a send and a merge measure the bubbles before and after and glide them */
 .answered.sent + .answered.sent{margin-top:calc(9 * var(--u))}
 .answered[data-mark]::after{
-  content:attr(data-mark); position:absolute; top:100%; right:var(--answ-round);
+  content:attr(data-mark); position:absolute; top:100%; right:calc(11 * var(--u));
   padding-top:calc(3 * var(--u)); font:calc(10.5 * var(--u))/1.35 var(--mono); color:var(--sub);
   white-space:nowrap; pointer-events:none;
 }
