@@ -2445,7 +2445,7 @@ test("the panel's list is the board's reading: a note's messages first, read, th
   assert.match(rule(TOKENS, ".answmsg > *"), /transition:opacity var\(--answ-move\) var\(--gentle\)/);
   assert.match(rule(TOKENS, ".answered[data-mark], .answered.kept"), /margin-bottom:var\(--answ-tag\)/);
   const mark = rule(TOKENS, ".answered[data-mark]::after");
-  assert.match(mark, /content:attr\(data-mark\); position:absolute; top:100%; right:var\(--answ-round\);/);
+  assert.match(mark, /content:attr\(data-mark\); position:absolute; top:100%; right:calc\(11 \* var\(--u\)\);/);
   assert.match(mark, /font:calc\(10\.5 \* var\(--u\)\)\/1\.35 var\(--mono\); color:var\(--sub\);/);
   assert.match(mark, /pointer-events:none/);
 });
