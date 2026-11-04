@@ -78,7 +78,7 @@ const ptyFiles: (arch: Chip) => string[] = arch => ["package.json", "LICENSE", "
 // what the bundled Python must import: the board's libraries (cryptography by the
 // module that loads its compiled core) and the standard modules the board leans on
 const PYTHON_IMPORTS = ["uvicorn", "starlette", "anyio", "cryptography.hazmat.primitives.asymmetric.ec", "http_ece",
-                        "ssl", "sqlite3"];
+                        "dateutil.rrule", "ssl", "sqlite3"];
 // what macOS shows when the app asks: programs in its terminal sending Apple Events,
 // and the board's folder picker listing the person's protected folders (the server
 // the app starts asks in the app's name)
