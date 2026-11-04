@@ -163,7 +163,7 @@
 /* a listing on its way, once it takes a while: the card's working spinner */
 .fp-ld{margin:auto; display:flex; align-items:center; gap:8px; font:11.5px var(--mono); color:var(--sub)}
 .fp-spin{display:block; width:11px; height:11px; font:600 11px/11px var(--mono); text-align:center; color:var(--ink)}
-.fp-empty{font:italic 12.5px var(--sans); color:var(--fp-faint); padding:8px 12px}
+.fp-empty{font:12.5px var(--sans); color:var(--fp-faint); padding:8px 12px}
 .fp-note{flex:none; font:10.5px/1.35 var(--mono); color:var(--sub); padding:4px 9px 5px; border-top:var(--edge) solid var(--line)}
 .fp-note.fp-bad{color:var(--must)}
 /* lists fade in on the board's .18s */
