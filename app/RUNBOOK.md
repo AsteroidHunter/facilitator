@@ -154,7 +154,7 @@ When you start work for a card on a git branch, set the card's branch, and its s
 
 ## Reminders
 
-Set a schedule when the person asks for work later or on a repeat: `POST /schedule?box=ID&agent=NAME`, body `{"text":"...","at":"2026-11-05T09:00"}` once, or `{"text":"...","every":"3 days at 9:00 AM"}` to repeat. Write text as a note to yourself that needs no other context. Check the `next` it answers. `GET /schedules?box=ID` lists; `POST /schedule/cancel?id=ID&box=ID` removes.
+Set a schedule when the person asks for work later or on a repeat: `POST /schedule?box=ID&agent=NAME`, body `{"text":"...","at":"2026-11-05T09:00"}` once, or `{"text":"...","every":"weekdays at 9:00 AM"}` to repeat. For any other repeat give a calendar rule (RFC 5545 RRULE): `"every":"FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0"` is the last Friday of each month at 9:00 AM. When the person gives an end, add `"until":"2026-12-01"` or `"count":5`. Times are in the person's time zone. Write text as a note to yourself that needs no other context. Check the `upcoming` times it answers against what the person asked. `GET /schedules?box=ID` lists the card's (`&upcoming=N&from=DATE&to=DATE` for more times) and `GET /schedules/all?owner=O` the lane's. `POST /schedule/pause`, `/schedule/resume`, `/schedule/cancel` and `/schedule/edit` (body: only the fields to change) each take `?id=ID&box=ID`. A reminder arrives as a message from the agent `reminder` whose first line says when it was due; `message_reminder` beside it carries those details as fields. A repeat skips its turn while its last message is still unanswered, and its next message says so.
 
 ## Status changes
 
