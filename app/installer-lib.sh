@@ -104,9 +104,13 @@ trap 'restore_tty; printf "\nExiting facilitator %s.\n" "$EXIT_NAME"; exit 130' 
 # ask_key <valid keys> <prompt>: the key goes in REPLY. Fails when the input
 # ends before a key arrives.
 ask_key() {
-  local valid="$1" key
+  local valid="$1" key prompt="$2" nb=$'\xc2\xa0' yn='(y / n)'
+  local kept="(y${nb}/${nb}n)"
+  # in the app's window "(y / n)" is kept whole: its spaces are no-break spaces, so the
+  # window does not break the line inside it
+  if [ "${FACILITATOR_INSTALL_FROM_APP:-}" = 1 ]; then prompt="${prompt//"$yn"/$kept}"; fi
   TTY_STATE="$(stty -g 2>/dev/null)" || TTY_STATE=''
-  printf '%s' "$2"
+  printf '%s' "$prompt"
   while true; do
     if ! IFS= read -rsn1 key; then
       restore_tty

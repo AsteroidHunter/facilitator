@@ -129,6 +129,28 @@ def owned_link():
     return BIN.is_symlink() and os.readlink(BIN) in (str(CLI), str(OLD_CLI))
 
 
+def in_app():
+    """The Facilitator app's setup runs this (FACILITATOR_INSTALL_FROM_APP=1)."""
+    return os.environ.get("FACILITATOR_INSTALL_FROM_APP") == "1"
+
+
+def other_facilitator_link(link):
+    """In the app's setup, a link that leads to some other Facilitator folder's
+    command or skill, whether that folder is still there or not (a developer
+    install, a clone that was deleted). The move left it where it was, and it
+    does not stop the setup: the link is kept as it is."""
+    if not in_app() or not link.is_symlink():
+        return False
+    target = Path(os.readlink(link))
+    if link == BIN:
+        return target.name in ("facilitator-command", "facilitator") and not owned_link()
+    return target.parts[-3:] == (".agents", "skills", "facilitator") and not same_skill(link)
+
+
+def keep_other_link(link):
+    skipped(f"Kept {link}, which leads to another Facilitator folder.")
+
+
 def inspect_profile(rc):
     if rc.is_symlink():
         raise SystemExit(problem(f"{rc} is a symlink.", "Add the Facilitator bin to PATH by hand."))
@@ -141,7 +163,7 @@ def inspect_profile(rc):
 
 
 def preflight():
-    if (BIN.exists() or BIN.is_symlink()) and not owned_link():
+    if (BIN.exists() or BIN.is_symlink()) and not owned_link() and not other_facilitator_link(BIN):
         raise SystemExit(plain_problem(f"The facilitator command could not be set up: a file already exists at {BIN}.",
                                        "Move or remove that file, then run ./install.sh again. Nothing was changed."))
     for rc in set(profiles() + [Path(p) for p in recorded_profiles()]):
@@ -152,7 +174,9 @@ def preflight():
 def install():
     preflight()
     BIN.parent.mkdir(parents=True, exist_ok=True)
-    if BIN.is_symlink() and os.readlink(BIN) == str(CLI):
+    if other_facilitator_link(BIN):
+        keep_other_link(BIN)
+    elif BIN.is_symlink() and os.readlink(BIN) == str(CLI):
         ok("Command already linked.")
     elif owned_link():
         # this checkout's link from before the launcher: put the new one in its
@@ -298,7 +322,7 @@ def skills_preflight():
     if not (SKILL / "SKILL.md").is_file():
         raise SystemExit(problem(f"The skill source is missing at {SKILL}."))
     for link in skill_destinations():
-        if (link.exists() or link.is_symlink()) and not same_skill(link):
+        if (link.exists() or link.is_symlink()) and not same_skill(link) and not other_facilitator_link(link):
             raise SystemExit(problem(f"{link} already exists.", "Leaving the existing skill untouched."))
 
 
@@ -321,6 +345,9 @@ def skills_install():
     skills_preflight()
     record = skill_record()
     for link in skill_destinations():
+        if other_facilitator_link(link):
+            keep_other_link(link)
+            continue
         if link.is_symlink():
             ok(f"Skill already linked at {link}.")
             continue

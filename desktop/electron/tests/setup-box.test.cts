@@ -90,7 +90,7 @@ const state = info => send(info, { do: "setup" }, 10000);
 const lines = async info => (await send(info, { do: "setup", op: "lines" }, 10000)).lines as string[];
 // the box shows a line that has these words, in the box's lines as the page holds them
 // (a line the box put on two rows is one line here: rows are joined with a space)
-const flat = (rows: string[]) => rows.map(r => r.trim()).join(" ");
+const flat = (rows: string[]) => rows.map(r => r.trim()).join(" ").replace(/\u00a0/g, " ");
 async function until(info, words: string, ms = 90000) {
   return h.waitFor(() => lines(info), rows => flat(rows).includes(words), ms, 250);
 }
@@ -105,7 +105,7 @@ const type = (info, text: string) => send(info, { do: "setup", op: "type", text 
 
 test("the box runs the installer, answers y and n as Terminal does, then the board opens",
   { timeout: 300000 }, async () => {
-    const info = setupFixture({ holdMs: SHOTS ? 4000 : 0 });
+    const info = setupFixture({ holdMs: 4000 });
     let app;
     try {
       app = await launch(info);

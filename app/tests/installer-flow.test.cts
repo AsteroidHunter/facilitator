@@ -572,6 +572,8 @@ test("--dev without node stops with the reason before the environment is made", 
 // the Facilitator app runs this script in its own window with FACILITATOR_INSTALL_FROM_APP=1,
 // on the Python it carries: data/.venv is already there, made by the app. these tests make
 // that environment from the sandbox's good python, as the app's board folder holds it
+// in the app a question's "(y / n)" is kept whole with no-break spaces
+const PHONE_APP = PHONE.replace("(y / n)", "(y\u00a0/\u00a0n)");
 async function inApp(f: InstallerSandbox) {
   const python = path.join(f.data, ".venv", "bin", "python3");
   await fs.mkdir(path.dirname(python), { recursive: true });
@@ -584,7 +586,7 @@ async function inApp(f: InstallerSandbox) {
 test("in the app: no banner, the box begins with the two paragraphs, step 2 says the Python is inside the app", async () => {
   await using({ agents: ["claude"], uv: "absent", python: "missing" }, async f => {
     await inApp(f);
-    const { code, text, unsent } = await f.terminal([[PHONE, "n"]]);
+    const { code, text, unsent } = await f.terminal([[PHONE_APP, "n"]]);
     assert.equal(code, 0, text);
     assert.deepEqual(unsent, []);
     // each paragraph is one line, which the app's window breaks by word at the width of its box
@@ -638,7 +640,7 @@ test("in the app, an older cloned Facilitator found by the command link is moved
     const link = path.join(f.home, ".local", "share", "facilitator", "bin", "facilitator");
     await fs.mkdir(path.dirname(link), { recursive: true });
     await fs.symlink(path.join(old, "facilitator-command"), link);
-    const { code, text } = await f.terminal([[PHONE, "n"]]);
+    const { code, text } = await f.terminal([[PHONE_APP, "n"]]);
     assert.equal(code, 0, text);
     assert.ok(text.includes("✓ Python 3.14 is inside the app.\n✓ Your cards and settings are now in the Facilitator app.\n\n3. Mobile app\n"), text);
     assert.equal(JSON.parse(await fs.readFile(path.join(f.data, "state.json"), "utf8")).cards.length, 0);
@@ -650,8 +652,50 @@ test("in the app, an older cloned Facilitator found by the command link is moved
 test("in the app, with no older folder, no moving line is printed", async () => {
   await using({ agents: ["claude"] }, async f => {
     await inApp(f);
-    const { code, text } = await f.terminal([[PHONE, "n"]]);
+    const { code, text } = await f.terminal([[PHONE_APP, "n"]]);
     assert.equal(code, 0, text);
     assert.doesNotMatch(text, /Your cards and settings/);
+  });
+});
+
+test("in the app, a command or skill link to a developer install or to a deleted clone is kept and does not stop the setup", async () => {
+  for (const kind of ["developer install", "deleted clone"]) {
+    await using({ agents: ["claude"] }, async f => {
+      await inApp(f);
+      const old = path.join(f.dir, "old");
+      if (kind === "developer install") {
+        await fs.mkdir(path.join(old, "data"), { recursive: true });
+        await fs.writeFile(path.join(old, "data", "state.json"), JSON.stringify({ cards: [] }));
+        await fs.writeFile(path.join(old, "data", "desktop-app.json"), JSON.stringify({ node: "/usr/bin/node", npm: "/usr/bin/npm" }));
+        await fs.mkdir(path.join(old, ".agents", "skills", "facilitator"), { recursive: true });
+        await fs.writeFile(path.join(old, "facilitator-command"), "#!/bin/sh\n", { mode: 0o755 });
+      }
+      const link = path.join(f.home, ".local", "share", "facilitator", "bin", "facilitator");
+      const skill = path.join(f.home, ".agents", "skills", "facilitator");
+      await fs.mkdir(path.dirname(link), { recursive: true });
+      await fs.mkdir(path.dirname(skill), { recursive: true });
+      await fs.symlink(path.join(old, "facilitator-command"), link);
+      await fs.symlink(path.join(old, ".agents", "skills", "facilitator"), skill);
+      const { code, text } = await f.terminal([[PHONE_APP, "n"]]);
+      assert.equal(code, 0, `${kind}: ${text}`);
+      assert.ok(text.includes(`⊘ Kept ${link}, which leads to another Facilitator folder.\n`), `${kind}: ${text}`);
+      assert.ok(text.includes(`⊘ Kept ${skill}, which leads to another Facilitator folder.\n`), `${kind}: ${text}`);
+      assert.doesNotMatch(text, /Move or remove that file|already exists/);
+      assert.equal(await fs.readlink(link), path.join(old, "facilitator-command"), "the command link is left alone");
+      assert.equal(await fs.readlink(skill), path.join(old, ".agents", "skills", "facilitator"), "the skill link is left alone");
+      assert.ok(text.endsWith("Starting the board.\n"), text);
+    });
+  }
+});
+
+test("in the app, a file that is not Facilitator's on the command's name still stops the setup", async () => {
+  await using({ agents: ["claude"] }, async f => {
+    await inApp(f);
+    const link = path.join(f.home, ".local", "share", "facilitator", "bin", "facilitator");
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.writeFile(link, "something else\n");
+    const { code, text } = await f.terminal([]);
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("a file already exists at"), text);
   });
 });
