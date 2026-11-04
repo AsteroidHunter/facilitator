@@ -7512,6 +7512,54 @@ function paintSectionChips(el, b){
   }
 }
 
+// ---- scheduled messages ------------------------------------------------------
+// a schedule an agent set on the card (POST /schedule) is one small chip under the
+// title, on the Mac board and the phone alike. it is written from what the board
+// saved of the schedule alone (card.schedules, as _card_schedules_reading makes it):
+// how often, when it is next due on the Mac's clock, and the agent that set it. the
+// words the agent will post are never on the card's face. the row is made when the
+// card first has a schedule and goes with the last one, so a card with none is
+// exactly as it was. the chip does nothing when pressed
+const SCHEDULE_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+function scheduleRule(s){
+  const n = s.n || 1;
+  if (s.unit === "minutes") return n === 1 ? "Every minute" : "Every " + n + " minutes";
+  if (s.unit === "hours") return n === 1 ? "Every hour" : "Every " + n + " hours";
+  if (s.unit === "days") return n === 1 ? "Every day" : "Every " + n + " days";
+  const on = s.on || [];
+  if (on.join() === "0,1,2,3,4") return "Weekdays";
+  if (on.join() === "5,6") return "Weekends";
+  if (on.length === 1) return "Every " + SCHEDULE_DAYS[on[0]];
+  return "Every " + on.map(d => SCHEDULE_DAYS[d].slice(0, 3)).join(", ");
+}
+
+function scheduleChipText(s){
+  const when = s.once ? "Once \u00B7 " + s.nextText : scheduleRule(s) + " \u00B7 next " + s.nextText;
+  return s.by ? when + " \u00B7 set by " + s.by : when;
+}
+
+// el.box's row of chips, drawn from the reading's schedules. a reading that
+// changes none writes nothing
+function paintSchedules(el, b){
+  const box = el && el.box;
+  if (!box) return;
+  const texts = (Array.isArray(b.schedules) ? b.schedules : []).map(scheduleChipText);
+  let row = box.querySelector(":scope > .schedrow");
+  if (!texts.length){ if (row) row.remove(); return; }
+  const head = box.querySelector(":scope > .head");
+  if (!row){
+    if (!head) return;
+    row = h("div", "schedrow");
+    row.setAttribute("aria-label", "scheduled messages");
+    head.after(row);
+  }
+  const sig = texts.join("\n");
+  if (row.dataset.sig === sig) return;
+  row.dataset.sig = sig;
+  row.replaceChildren(...texts.map(text => h("span", "schedchip", text)));
+}
+
 // the sun's own move: whatever holds the card out of doing is lifted, through
 // the same ordered flag requests a tap on the moon makes. a card the board
 // holds both parked and done shows as done, so its face carries no parked class

@@ -42,6 +42,20 @@ interface CardMagic {
   wrev?: number;
 }
 
+// one schedule an agent set on a card, as a reading carries it (_card_schedules_reading):
+// whether it posts once, its step (unit with n, or the weekdays on, Monday 0), when it is
+// next due as seconds and as the Mac writes it, and the agent that set it
+interface BoardSchedule {
+  id: string;
+  once: boolean;
+  unit?: "minutes" | "hours" | "days" | "week";
+  n?: number;
+  on?: number[];
+  next: number;
+  nextText: string;
+  by: string;
+}
+
 // a card as /state carries it (_ui_state)
 interface BoardBox {
   id: string;
@@ -74,6 +88,7 @@ interface BoardBox {
   // one entry for each queued message, null for one that names no card (_card_refs_reading)
   pendingRefs?: (CardRefs | null)[];
   replyRefs?: CardRefs;
+  schedules?: BoardSchedule[];
   ws: unknown;
   task: unknown;
   worktree: string;
@@ -252,6 +267,7 @@ interface PhoneBox {
   notedTexts: string[];
   pendingRefs?: (CardRefs | null)[];
   replyRefs?: CardRefs;
+  schedules?: BoardSchedule[];
   agentTs: number;
   agent: string;
   seen: number;

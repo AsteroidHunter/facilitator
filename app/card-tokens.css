@@ -248,6 +248,27 @@
   --bubble-fill:#F3F3F3;
 }
 
+/* ---- the scheduled messages' chips (paintSchedules in card-logic.js) ------- */
+/* a row of small chips between the title and the answer, one for each schedule an
+   agent set on the card. each is the board's own small label: the inline code
+   chip's paper tone and 4px corner (--sq), the card list's mono at its 11.5px, in
+   the board's sub ink, so it reads as a note about the card and never as a control.
+   the tone is written out here and is not --paper, which the phone page sets to
+   white for its own ground, where the chip would have no fill to show.
+   the row stands under the title's own side inset and takes no room on a card with
+   no schedule, since the row is not made until there is one. a chip longer than the
+   card is wide stops at its edge with an ellipsis */
+.schedrow{
+  --sched-fill:#F5F4F1;
+  flex:none; display:flex; flex-wrap:wrap; gap:calc(4 * var(--u));
+  padding:calc(6 * var(--u)) calc(var(--pad-x)*2/3) 0;
+}
+.schedchip{
+  max-width:100%; box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font:calc(11.5 * var(--u))/1.4 var(--mono); color:var(--sub); background:var(--sched-fill);
+  border-radius:var(--sq); padding:calc(2 * var(--u)) calc(7 * var(--u));
+}
+
 /* ---- the ready-to-test fold ---------------------------------------------- */
 /* a ticket whose card holds a delivered change for the reader to try folds its
    top right corner over, and the fold is the whole marker: the ticket keeps its

@@ -630,6 +630,7 @@ function makeBox(b: PhoneBox){
   if (!macHost) draftRestore(card, b.id);
   syncOmniCard(els[b.id], b);
   paintSectionChips(els[b.id], b);
+  paintSchedules(els[b.id], b);
   // the two fades: the band the sent panel and the bar stand in, and the band
   // the answer has scrolled away under the title
   watchBand(els[b.id]);
@@ -711,6 +712,7 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
     el.box.classList.toggle("parked", cs === "parked");
     el.box.classList.toggle("docked", cardSection(b) === "docked");
     paintSectionChips(el, b);
+    paintSchedules(el, b);
     setCardSpinner(el.cardSpin, cardSpinning(b));
     syncPhoneHistory(b);
     // a note about a send that failed or was held stays until the card can
