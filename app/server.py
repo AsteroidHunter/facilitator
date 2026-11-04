@@ -161,7 +161,11 @@ Endpoints:
                                written directly after continues::, split
                                from:: or merged into:: also gives its link
                                that kind (GET /links, GET /links/all); see
-                               "cards named in messages" below.
+                               "cards named in messages" below. An agent's
+                               title that names no card but is close to a
+                               card's title is refused (409, nothing stored,
+                               the close titles named), on /reply too, unless
+                               new:: stands before it; see "checked titles".
   POST /schedule?box=ID[&agent=NAME] -> an agent sets a scheduled message on the
                                card, body JSON: {"text": "...", "at":
                                "2026-11-05T09:00"} once, or {"text": "...",
@@ -925,6 +929,12 @@ Endpoints:
                                model, dims, embedded, waiting}}: whether the
                                index is built and current, what it holds, and
                                where the search by meaning stands and why
+  GET  /titles?q=WORDS      -> {cards: [{id, title, owner, section}]}: up to 10
+                               cards on the board whose titles best match the
+                               words, best first (see "checked titles"); every
+                               lane's, or through a server's door its lane's
+                               alone. No words, or more than 12 words or 200
+                               characters, is a 400. Only an agent asks this
   GET  /log?lines=N         -> tail of the day's server log file, the dated one
                                in data/logs/;
                                $FACILITATOR_LOG names another file instead
@@ -1258,7 +1268,9 @@ import asyncio
 import base64
 import contextlib
 import datetime
+import difflib
 import fcntl
+import functools
 import gzip
 import hashlib
 import http.client
@@ -3531,8 +3543,9 @@ def _backup_state() -> None:
 
 
 def _load() -> None:
-    global _state, _LANE_DIRS
+    global _state, _LANE_DIRS, _title_rows
     _LANE_DIRS = _lane_dirs()
+    _title_rows = None
     if STATE_PATH.exists():
         _state = json.loads(STATE_PATH.read_text())
         if isinstance(_state, dict) and "rev" not in _state:
@@ -4117,6 +4130,11 @@ def _commit_side_effects() -> None:
         except Exception as e:
             _side_effect_failure("transcriptfail", rows=len(due),
                                  reason=getattr(e, "strerror", None) or type(e).__name__)
+        # the titles each card has had, once they have been read (see checked titles)
+        if _title_rows is not None and _title_rows[0] == TRANSCRIPT_PATH:
+            for event, kind, _box, _chars, _fields in due:
+                if kind in ("title", "create"):
+                    _note_title_row(_title_rows[1], event)
         for _event, kind, box, chars, fields in due:
             try:
                 _info(kind, box, chars=chars, **fields)
@@ -4582,17 +4600,23 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
 # it. A waiting title keeps its kind beside it, in box["waiting_kinds"], for the
 # link made when a card has the title. The pages draw the title alone, as they
 # draw any other, and leave the word and the colons out (card-markdown.js).
+#
+# new:: before a title, written the same way, says the title is a card still to
+# be made: it is named all the same, as a waiting title until a card has it, and
+# is not checked against the board's titles (see checked titles below). It is no
+# kind and keeps none; a title a card already has links as any other. The pages
+# leave new:: out as they leave the three words out.
 CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
 _CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _CARD_REF_ESCAPABLE = "\\`*_[]{}()#+-.!~|"
 _CARD_REF_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _CARD_REF_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
-# the three forms, the word and its colons directly before a title (re.ASCII keeps
-# the case folding to the letters a-z, as the page's reading does)
-_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into)::[ \t]*\[\[([^\[\]\n]+)\]\]",
+# the three forms and new::, the word and its colons directly before a title
+# (re.ASCII keeps the case folding to the letters a-z, as the page's reading does)
+_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|new)::[ \t]*\[\[([^\[\]\n]+)\]\]",
                             re.IGNORECASE | re.ASCII)
-_CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge"}
+_CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "new": None}
 
 
 def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
@@ -4614,14 +4638,25 @@ def _card_ref_kinds(*texts: str) -> dict:
     return kinds
 
 
+def _card_ref_new(*texts: str) -> set:
+    """The titles written directly after new:: in some words, where the title is
+    read at all (_card_ref_titles): the ones marked as cards still to be made."""
+    marked: set = set()
+    for text in texts:
+        marked |= _card_ref_scan(text, CARD_REFS_MAX)[2]
+    return marked
+
+
 def _card_ref_scan(text: str, limit: int) -> tuple:
-    """(titles, kinds): the distinct titles written inside [[ ]] in the words
-    (_card_ref_titles) and, for each one written directly after one of the three
-    forms, its kind (_card_ref_kinds)."""
+    """(titles, kinds, marked): the distinct titles written inside [[ ]] in the
+    words (_card_ref_titles), for each one written directly after one of the
+    three forms its kind (_card_ref_kinds), and the ones written directly after
+    new:: (_card_ref_new)."""
     titles: list = []
     kinds: dict = {}
+    marked: set = set()
     if "[[" not in str(text or ""):
-        return titles, kinds
+        return titles, kinds, marked
     fence = None             # the fence character and length that ends the block
     prev_blank, in_code, in_list = True, False, False
     for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
@@ -4658,13 +4693,17 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     run += 1
                 close = line.find("`" * run, i + run)
                 i = close + run if close >= 0 else i + 1
-            elif c in "cCsSmM" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
+            elif c in "cCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
                 title = form.group(2)
-                kinds.setdefault(title, _CARD_REF_FORM_KINDS[form.group(1).split()[0].lower()])
+                kind = _CARD_REF_FORM_KINDS[form.group(1).split()[0].lower()]
+                if kind:
+                    kinds.setdefault(title, kind)
+                else:
+                    marked.add(title)
                 if title not in titles:
                     titles.append(title)
                     if len(titles) >= limit:
-                        return titles, kinds
+                        return titles, kinds, marked
                 i = form.end()
             elif c == "[" and line.startswith("[[", i):
                 found = _CARD_REF.match(line, i)
@@ -4672,13 +4711,13 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     if found.group(1) not in titles:
                         titles.append(found.group(1))
                         if len(titles) >= limit:
-                            return titles, kinds
+                            return titles, kinds, marked
                     i = found.end()
                 else:
                     i += 1
             else:
                 i += 1
-    return titles, kinds
+    return titles, kinds, marked
 
 
 def _card_id_for_title(title: str, owner: str | None = None) -> str:
@@ -4819,6 +4858,230 @@ def _drop_links(card: dict) -> None:
         if len(kept) != len(links):
             _set_links(other, kept)
             _log("unlink", other["id"], "", log_fields={"to": bid}, to=bid, why="deleted")
+
+
+# ---- checked titles -----------------------------------------------------------------
+# An agent's [[title]] that names no card is either a card still to be made or a
+# slip on one that is there. The board tells the two apart for an agent's own
+# words (POST /reply, and POST /send with the board's key), never for the
+# person's from the pages or the phone, nor for a scheduled message, which
+# carries the person's words: a title that names no card and is close to a
+# card's title (_close_titles) is refused, with nothing stored, by a 409 that
+# names the close titles, so the agent fixes it or marks a card still to be made
+# with new:: in front. A title close to none is kept waiting, as before, so a new
+# idea far from every title costs no second try.
+#
+# Close is weighed against every card on the board and in the Bin; for an agent
+# on a paired server, only against its own lane's. A title is close to a card's
+# when it was once that card's title (the transcript's create and title rows,
+# and the title a rename leaves while the board runs: _title_rows_now), or when
+# the two are alike (_title_likeness): the same once capitals, quote and dash
+# styles, extra spaces and end punctuation are set aside (_title_norm); one held
+# whole, word for word, in the other with the shorter TITLE_LIKE_WORDS words or
+# more; or difflib's ratio of the two at TITLE_LIKE_RATIO or over. A title that
+# is exactly a card's in the Bin waits for its restore, unchecked, as before.
+#
+# GET /titles?q=WORDS answers an agent the cards whose titles best match some
+# words, by the same likeness and by the words in any order, so it can find a
+# title before it writes one.
+TITLE_LIKE_RATIO = 0.85   # two titles at or over this difflib ratio are alike
+TITLE_LIKE_WORDS = 2      # a title held whole in another is alike from this many words up
+TITLE_CLOSE_MAX = 3       # close titles one refusal names, closest first
+TITLE_SEARCH_MAX = 10     # cards GET /titles answers at most
+TITLE_SEARCH_MIN = 0.5    # the least score a card is answered with
+TITLE_QUERY_WORDS = 12    # words GET /titles looks for at most
+TITLE_QUERY_CHARS = 200   # characters GET /titles looks for at most
+NEW_CARD_HINT = "mark a new card's title with new:: in front."
+# quote and dash styles, each read as the plain one
+_TITLE_MARKS = str.maketrans({**dict.fromkeys("\u2018\u2019\u201a\u201b\u2032`", "'"),
+                              **dict.fromkeys("\u201c\u201d\u201e\u201f\u2033\u00ab\u00bb", '"'),
+                              **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63", "-")})
+_TITLE_END = " .,;:!?"
+# the titles each card has had, by the transcript, read once: (path, {id: [titles]})
+_title_rows: tuple | None = None
+
+
+@functools.lru_cache(maxsize=8192)
+def _title_norm(title: str) -> str:
+    """A title with what likeness sets aside taken out: in lower case, with one
+    quote and one dash style, single spaces and no punctuation at its end."""
+    plain = unicodedata.normalize("NFKC", title).translate(_TITLE_MARKS).casefold()
+    return " ".join(plain.split()).rstrip(_TITLE_END)
+
+
+def _title_likeness(a: str, b: str, floor: float = TITLE_LIKE_RATIO, matcher=None) -> float:
+    """How alike two titles are, both read by _title_norm, from 0 to 1: 1 for
+    the same; for one held whole, word for word, in the other, the shorter
+    having TITLE_LIKE_WORDS words or more, their ratio but at least
+    TITLE_LIKE_RATIO; else difflib's SequenceMatcher ratio, read as 0 where it
+    cannot reach floor. Two titles are alike at TITLE_LIKE_RATIO and over.
+    matcher, when given, already holds b as its second sequence, for one title
+    weighed against many."""
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    short, long = (a, b) if len(a) <= len(b) else (b, a)
+    held = len(short.split()) >= TITLE_LIKE_WORDS and f" {short} " in f" {long} "
+    if not held and 2 * len(short) / (len(a) + len(b)) < floor:
+        return 0.0
+    if matcher is None:
+        matcher = difflib.SequenceMatcher(None, autojunk=False)
+        matcher.set_seq2(b)
+    matcher.set_seq1(a)
+    if not held and matcher.quick_ratio() < floor:
+        return 0.0
+    ratio = matcher.ratio()
+    return max(ratio, TITLE_LIKE_RATIO) if held else ratio if ratio >= floor else 0.0
+
+
+def _read_title_rows(path: Path) -> dict:
+    """{card id: [every title the transcript's create and title rows gave it,
+    oldest first]}; nothing for a transcript that cannot be read."""
+    rows: dict = {}
+    try:
+        with open(path, "rb") as f:
+            for line in f:
+                if b'"kind": "title"' not in line and b'"kind": "create"' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    _note_title_row(rows, event)
+    except OSError:
+        pass
+    return rows
+
+
+def _note_title_row(rows: dict, event: dict) -> None:
+    """Add one transcript row's title to rows, when it is a create or title row."""
+    title, bid = event.get("text"), event.get("box")
+    if event.get("kind") in ("title", "create") and isinstance(bid, str) and isinstance(title, str) \
+            and title.strip() and title != "…":
+        had = rows.setdefault(bid, [])
+        if title not in had:
+            had.append(title)
+
+
+def _title_rows_now() -> dict:
+    """{card id: [titles]}, every title each card has had by the transcript's
+    rows: read whole the first time it is asked and kept up as rows are written
+    (_commit_side_effects), with the title a rename leaves (_post_title).
+    Caller holds _lock."""
+    global _title_rows
+    if _title_rows is None or _title_rows[0] != TRANSCRIPT_PATH:
+        _title_rows = (TRANSCRIPT_PATH, _read_title_rows(TRANSCRIPT_PATH))
+    return _title_rows[1]
+
+
+def _titles_had(bid: str) -> list:
+    """Every title one card has had (_title_rows_now). Caller holds _lock."""
+    return _title_rows_now().get(bid, [])
+
+
+def _titled(card: dict) -> bool:
+    """Whether a card has a title to be named by: not blank, and not the … of a
+    card not yet named."""
+    title = card.get("title")
+    return isinstance(title, str) and bool(title.strip()) and title != "…"
+
+
+def _lane_cards(lane: str | None, binned: bool = True) -> list:
+    """The cards on the board, and in the Bin when binned, in lane alone when it
+    is named. Caller holds _lock."""
+    cards = _state["boxes"] + ([e["card"] for e in _bin_entries()] if binned else [])
+    return [c for c in cards if isinstance(c, dict) and _titled(c)
+            and (lane is None or c.get("owner", "facilitator") == lane)]
+
+
+def _close_titles(title: str, cards: list) -> list:
+    """The titles of the cards a title is close to (see checked titles),
+    closest first and no more than TITLE_CLOSE_MAX. Caller holds _lock."""
+    want = _title_norm(title)
+    if not want:
+        return []
+    matcher = difflib.SequenceMatcher(None, autojunk=False)
+    matcher.set_seq2(want)
+    close: dict = {}
+    for card in cards:
+        score = _title_likeness(_title_norm(card["title"]), want, matcher=matcher)
+        if score < TITLE_LIKE_RATIO and any(_title_norm(t) == want for t in _titles_had(card.get("id", ""))):
+            score = 1.0
+        if score >= TITLE_LIKE_RATIO and score > close.get(card["title"], 0.0):
+            close[card["title"]] = score
+    return sorted(close, key=lambda t: -close[t])[:TITLE_CLOSE_MAX]
+
+
+def _unsure_titles(q: Query, refs: dict, *texts: str) -> str:
+    """The words a 409 refuses an agent's words with when a title in them names
+    no card and is close to one (see checked titles), or "" when the words may
+    be kept: the person's, a scheduled message, and every title that names a
+    card, is marked with new::, is exactly a card's in the Bin or is close to
+    none. Caller holds _lock."""
+    waiting = [t for t, found in refs.items() if not found]
+    if not q.agent or q.scheduled or not waiting:
+        return ""
+    marked = _card_ref_new(*texts)
+    cards = _lane_cards(q.remote_lane)
+    exact = {c["title"] for c in cards}
+    said = []
+    for title in waiting:
+        if title in marked or title in exact:
+            continue
+        close = _close_titles(title, cards)
+        if close:
+            said.append(f"[[{title}]] names no card; close: " + ", ".join(f"[[{t}]]" for t in close) + ".")
+    if not said:
+        return ""
+    return " ".join(said) + (" Fix it, or " if len(said) == 1 else " Fix them, or ") + NEW_CARD_HINT
+
+
+def _get_titles(q: Query, _):
+    """The cards whose titles best match some words, for an agent to find a
+    title by: up to TITLE_SEARCH_MAX, best first, each {id, title, owner,
+    section}. A card's score is the best of its titles, the one it has and the
+    ones it had, each the larger of their likeness (_title_likeness) and the
+    share of the words found among the title's words in any order, a word found
+    when one of the title's is alike to it; one under TITLE_SEARCH_MIN is left
+    out. Every lane's cards on the board, or one lane's alone through a server's
+    door. The Bin's are not answered. More than TITLE_QUERY_WORDS words or
+    TITLE_QUERY_CHARS characters is a 400. The titles are copied under the lock
+    and weighed after it is let go."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    asked = q.one("q")
+    want = _title_norm(asked) if len(asked) <= TITLE_QUERY_CHARS else ""
+    if len(asked) > TITLE_QUERY_CHARS or len(re.findall(r"\w+", want)) > TITLE_QUERY_WORDS:
+        return 400, {"error": f"look for {TITLE_QUERY_WORDS} words and {TITLE_QUERY_CHARS} characters at most"}
+    if not want:
+        return 400, {"error": "name the words to look for: q=WORDS"}
+    matchers = {}
+    for seq in [want, *re.findall(r"\w+", want)]:
+        matchers[seq] = difflib.SequenceMatcher(None, autojunk=False)
+        matchers[seq].set_seq2(seq)
+    words = [w for w in matchers if w != want] or [want]
+
+    def score(title: str) -> tuple:
+        norm = _title_norm(title)
+        own = set(re.findall(r"\w+", norm))
+        found = sum(1 for w in words if w in own or
+                    any(_title_likeness(t, w, matcher=matchers[w]) >= TITLE_LIKE_RATIO for t in own))
+        like = _title_likeness(norm, want, TITLE_SEARCH_MIN, matchers[want])
+        return max(like, found / len(words)), like
+
+    with _lock:
+        cards = [({"id": c["id"], "title": c["title"], "owner": c.get("owner", "facilitator"),
+                   "section": _section_name(c)}, [c["title"], *_titles_had(c["id"])])
+                 for c in _lane_cards(q.remote_lane, binned=False)]
+    scored = []
+    for at, (card, titles) in enumerate(cards):
+        best = max(score(t) for t in titles)
+        if best[0] >= TITLE_SEARCH_MIN:
+            scored.append((best, at, card))
+    scored.sort(key=lambda s: (-s[0][0], -s[0][1], s[1]))
+    return 200, {"cards": [card for _, _, card in scored[:TITLE_SEARCH_MAX]]}
 
 
 # ---- card properties ------------------------------------------------------------
@@ -6368,8 +6631,11 @@ class Query(dict):
     request path for the routes that read a name out of it, the encodings
     the caller takes, for the one route whose answer is compressed,
     whether the request is a local page's and names its own origin, for the
-    routes only a page on this Mac may use (_local_request), and whether an
-    agent sent it rather than a page (_agent_request)."""
+    routes only a page on this Mac may use (_local_request), whether an
+    agent sent it rather than a page (_agent_request), the lane of a
+    request that came through a server's agent door (None for every other),
+    and whether the board itself posts it for a schedule (_schedule_fire),
+    which no request from outside can say."""
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
@@ -6377,6 +6643,8 @@ class Query(dict):
     same_origin: bool = False
     gated: bool = False
     agent: bool = False
+    remote_lane: str | None = None
+    scheduled: bool = False
 
     def one(self, name: str, default: str = "") -> str:
         values = self.get(name)
@@ -9174,6 +9442,11 @@ def _post_send(q: Query, text: str):
         box = _box(bid)
         if box is None or not text:
             return 400, {"error": "bad box or empty text"}
+        # an agent's [[title]] that names no card but is close to one is
+        # refused before anything is kept (see checked titles)
+        unsure = _unsure_titles(q, _card_refs(box, text), text) if q.agent else ""
+        if unsure:
+            return 409, {"error": unsure}
         text = kept
         msg = {"mid": _state["next_mid"], "text": text, "ts": time.time()}
         # where it was typed: via=mini means the small card in the corner,
@@ -9667,6 +9940,9 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
     text = s["text"]
     # the same call POST /send?box=ID&by=agent&agent=reminder makes
     sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
+    # the board's own post, which carries the person's words: its titles are
+    # never checked (see checked titles)
+    sent.scheduled = True
     # the post is activity for the idle stop, like any send: the agent that
     # reads it finds the board up
     _post_send(sent, text)
@@ -9770,13 +10046,18 @@ def _post_reply(q: Query, text: str):
             words = len((text if short is None else short).split())
             if words > 100:
                 return 400, {"error": f"small card reply over 100 words: {words} words"}
-        _last_wait[ow] = time.time()  # a reply proves that agent is alive too
-        _set_reply_variants(box, text, short)
         # the cards the reply names by [[title]] in either of its versions, found
         # now and kept as {title: id} (see cards named in messages). a reply
         # that names none leaves no field on the card, and the next reply
-        # replaces these either way
-        refs = _card_refs(box, text, box["reply_short"])
+        # replaces these either way. A title that names no card but is close to
+        # one refuses the reply before anything is kept (see checked titles)
+        versions = (text, text if short is None else short)
+        refs = _card_refs(box, *versions)
+        unsure = _unsure_titles(q, refs, *versions)
+        if unsure:
+            return 409, {"error": unsure}
+        _last_wait[ow] = time.time()  # a reply proves that agent is alive too
+        _set_reply_variants(box, text, short)
         if refs:
             box["reply_refs"] = refs
         else:
@@ -10380,6 +10661,9 @@ def _post_title(q: Query, text: str):
         box = _box(bid)
         if box is None or (not text and box["title"]):
             return 400, {"error": "bad box or empty title"}
+        # the title the card is leaving, kept with the ones it has had, since a
+        # card's first title is not always on a row of its own (see checked titles)
+        _note_title_row(_title_rows_now(), {"kind": "title", "box": bid, "text": box["title"]})
         if not text:
             # naming was abandoned: hand out a whimsical name no live
             # card is already wearing
@@ -12252,6 +12536,8 @@ def _query(scope: dict) -> Query:
     q.local, q.same_origin = _local_request(scope)
     q.gated = _via_gate(scope)
     q.agent = _agent_request(scope)
+    door = scope.get("facilitator.remote")
+    q.remote_lane = door.get("lane") if isinstance(door, dict) else None
     return q
 
 
@@ -13081,6 +13367,7 @@ ROUTES = [
     Route("/links", _endpoint(_get_links), methods=["GET"]),
     Route("/links/all", _endpoint(_get_links_all), methods=["GET"]),
     Route("/props", _endpoint(_get_props), methods=["GET"]),
+    Route("/titles", _endpoint(_get_titles), methods=["GET"]),
     Route("/log", _endpoint(_get_log), methods=["GET"]),
     Route("/tokens/daily", _endpoint(_get_tokens_daily), methods=["GET"]),
     Route("/limits", _endpoint(_get_limits), methods=["GET"]),

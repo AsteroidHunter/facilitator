@@ -189,6 +189,16 @@ class Gate(unittest.TestCase):
                 self.assertEqual(call(self.gate, "POST", path, "box=m1&box=m2", key=self.demo)[0], 403)
         self.assertTrue(self.reached("POST", "/reply", "box=m2", key=self.notes))
 
+    def test_the_title_search_reaches_its_route_with_the_keys_own_lane(self):
+        # the route answers the lane it is handed and nothing else, whatever
+        # owner the request names (test_checked_links.py)
+        for query in ("q=mic", "q=mic&owner=notes", "q=mic&owner=demo"):
+            with self.subTest(query=query):
+                self.assertTrue(self.reached("GET", "/titles", query, key=self.demo))
+                self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "demo", "server": "lab"})
+        self.assertEqual(call(self.gate, "GET", "/titles", "q=mic")[0], 401)
+        self.assertEqual(call(self.gate, "POST", "/titles", "q=mic", key=self.demo)[0], 403)
+
     def test_what_reaches_the_routes_names_the_lane(self):
         self.assertTrue(self.reached("GET", "/wait", "owner=demo", key=self.demo))
         self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "demo", "server": "lab"})
