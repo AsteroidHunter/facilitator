@@ -85,6 +85,7 @@ class Records(unittest.TestCase):
         self.assertIn("docs/servers.md", files)
         self.assertEqual(files[".agents/skills/facilitator/scripts/link.py"][1], 0o700)
         self.assertEqual(files[".agents/skills/facilitator/scripts/magic.py"][1], 0o700)
+        self.assertEqual(files[".agents/skills/facilitator/scripts/onboard"][1], 0o700, "the wrapper can be run on a server")
         self.assertEqual(files["app/RUNBOOK.md"][1], 0o600)
         self.assertFalse([rel for rel in files if rel.startswith("data") or "/data/" in rel])
 

@@ -11,11 +11,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent          # app/, the program
 CLONE = ROOT.parent                              # the checkout that was cloned
 DATA = CLONE / "data"                            # what the board writes, records included
-# The command link and both skill links point into the checkout's top, where
-# installs before app/ pointed them too, so an existing link stays this
-# checkout's own: the launcher there hands over to app/facilitator, and the
-# skill never moved.
-CLI = CLONE / "facilitator"
+# The command link points at facilitator-command, a shell launcher at the
+# checkout's top that picks the Python (see mac_tools.py) and runs
+# app/facilitator. Installs before it pointed at the Python launcher named
+# facilitator beside it, which is still this checkout's own link, and the next
+# install points it at the new one. The skill links point into the checkout's
+# top too, and never moved.
+CLI = CLONE / "facilitator-command"
+OLD_CLI = CLONE / "facilitator"
 HOME = Path.home()
 BIN = HOME / ".local" / "share" / "facilitator" / "bin" / "facilitator"
 PROFILE_RECORD = BIN.parent.parent / "profiles.json"
@@ -123,7 +126,7 @@ def recorded_profiles():
 
 
 def owned_link():
-    return BIN.is_symlink() and os.readlink(BIN) == str(CLI)
+    return BIN.is_symlink() and os.readlink(BIN) in (str(CLI), str(OLD_CLI))
 
 
 def inspect_profile(rc):
@@ -149,11 +152,19 @@ def preflight():
 def install():
     preflight()
     BIN.parent.mkdir(parents=True, exist_ok=True)
-    if not owned_link():
-        BIN.symlink_to(CLI)
+    if BIN.is_symlink() and os.readlink(BIN) == str(CLI):
+        ok("Command already linked.")
+    elif owned_link():
+        # this checkout's link from before the launcher: put the new one in its
+        # place in one step, so the command is never missing
+        swap = BIN.with_name(BIN.name + ".tmp")
+        swap.unlink(missing_ok=True)
+        swap.symlink_to(CLI)
+        os.replace(swap, BIN)
         ok(f"Command linked at {BIN}.")
     else:
-        ok("Command already linked.")
+        BIN.symlink_to(CLI)
+        ok(f"Command linked at {BIN}.")
     skills_install()
     statusline_add()
     # the block goes in even when the folder is on PATH already: that PATH is
@@ -473,7 +484,13 @@ def write_settings(path, text):
 
 
 def statusline_command(wrapped=None):
-    command = f"python3 {shlex.quote(str(STATUSLINE))}"
+    """The status line command: this checkout's own Python and the script, so
+    Claude Code never starts the /usr/bin/python3 a Mac without Apple's
+    developer tools opens a window for. Entries from before ran
+    `python3 <script>`; everything that looks for an entry finds it by the
+    script's path, so both forms are recognised."""
+    python = DATA / ".venv" / "bin" / "python3"
+    command = f"{shlex.quote(str(python))} {shlex.quote(str(STATUSLINE))}"
     return command + (f" {shlex.quote(wrapped)}" if wrapped else "")
 
 

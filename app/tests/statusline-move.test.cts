@@ -120,6 +120,22 @@ test("a path with a space, or spelled with escapes in the JSON, is rewritten too
   assert.equal(settings.k, "é");
 });
 
+test("a command that runs the folder's own Python on the old script is recognised the same way", async () => {
+  const f = await fixture();
+  const python = path.join(f.repo, "data", ".venv", "bin", "python3");
+  const entry = { type: "command", command: `${python} '${f.old}' 'echo hi'` };
+  await fs.writeFile(f.settings, JSON.stringify({ statusLine: entry }, null, 2) + "\n");
+  await fs.writeFile(f.record, JSON.stringify({ version: 1, settings: f.settings, script: f.old, created: false, original: null, entry }, null, 2) + "\n");
+  await fix(f);
+  const after = JSON.parse(await read(f.settings)).statusLine;
+  assert.equal(after.command, `${python} '${f.now}' 'echo hi'`, "only the script's path changed");
+  const kept = JSON.parse(await read(f.record));
+  assert.deepEqual([kept.script, kept.entry.command], [f.now, after.command], "the record catches up");
+  await uninstall(f);
+  assert.equal(await exists(f.record), false, "uninstall found the entry as it was written");
+  assert.equal(JSON.parse(await read(f.settings)).statusLine, undefined);
+});
+
 test("a status line that does not run exactly this checkout's old script is left alone", async () => {
   const other: (f: Awaited<ReturnType<typeof fixture>>) => string[][] = f => [
     ["another command", "my-own-line --short"],
