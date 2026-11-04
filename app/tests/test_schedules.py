@@ -23,7 +23,7 @@ hands and the Mac's time zone fixed.
   save      a save that fails posts nothing and leaves the schedule due
   bin       a card in the Bin keeps its schedules and posts nothing; a restore
             has them due again; a card deleted for good takes them along
-  idle      a post is not activity for the idle stop
+  idle      a post is activity for the idle stop, and a waiting reminder keeps the board up
   lanes     a page is refused; through the agent door a key works only its own
             lane's cards
   damaged   a schedule record that is not well formed is left alone and does
@@ -238,7 +238,7 @@ class Set(Base):
 
     def test_ids_are_not_reused(self):
         a = self.schedule({"text": "a", "every": "1 hour"})[1]["id"]
-        self.agent("POST", "/schedule/cancel", f"id={a}")
+        self.agent("POST", "/schedule/cancel", f"id={a}&box=m1")
         b = self.schedule({"text": "a", "every": "1 hour"})[1]["id"]
         self.assertNotEqual(a, b)
 
@@ -425,7 +425,7 @@ class Cancel(Base):
     def test_a_schedule_taken_away_is_gone(self):
         sid = self.schedule({"text": "x", "every": "1 hour"})[1]["id"]
         other = self.schedule({"text": "y", "every": "2 hours"})[1]["id"]
-        status, said = self.agent("POST", "/schedule/cancel", f"id={sid}")
+        status, said = self.agent("POST", "/schedule/cancel", f"id={sid}&box=m1")
         self.assertEqual((status, said), (200, {"ok": True, "id": sid, "cancelled": True}))
         self.assertEqual([r["id"] for r in self.listed()], [other])
         self.assertEqual([s["id"] for s in self.saved_card()["schedules"]], [other])
@@ -434,13 +434,13 @@ class Cancel(Base):
         self.assertNotIn("schedules", self.saved_card(), "an empty list was left on the card")
 
     def test_one_not_there_is_a_404_in_words(self):
-        status, said = self.agent("POST", "/schedule/cancel", "id=r99")
+        status, said = self.agent("POST", "/schedule/cancel", "id=r99&box=m1")
         self.assertEqual(status, 404)
         self.assertIn("no schedule r99", said["error"])
         self.assertEqual(self.agent("POST", "/schedule/cancel", "")[0], 400)
         sid = self.schedule({"text": "x", "every": "1 hour"})[1]["id"]
-        self.agent("POST", "/schedule/cancel", f"id={sid}")
-        self.assertEqual(self.agent("POST", "/schedule/cancel", f"id={sid}")[0], 404, "cancelled twice")
+        self.agent("POST", "/schedule/cancel", f"id={sid}&box=m1")
+        self.assertEqual(self.agent("POST", "/schedule/cancel", f"id={sid}&box=m1")[0], 404, "cancelled twice")
 
     def test_one_named_under_another_card_is_refused_and_kept(self):
         sid = self.schedule({"text": "x", "every": "1 hour"}, box="m1")[1]["id"]
@@ -449,9 +449,16 @@ class Cancel(Base):
         self.assertIn("is not on card m2", said["error"])
         self.assertEqual([r["id"] for r in self.listed("m1")], [sid])
 
+    def test_a_cancel_must_name_the_card(self):
+        sid = self.schedule({"text": "x", "every": "1 hour"}, box="m1")[1]["id"]
+        status, said = self.agent("POST", "/schedule/cancel", f"id={sid}")
+        self.assertEqual(status, 400)
+        self.assertIn("box=ID", said["error"])
+        self.assertEqual([r["id"] for r in self.listed("m1")], [sid])
+
     def test_a_cancelled_one_does_not_post(self):
         sid = self.schedule({"text": "x", "at": "2026-11-03T11:00"})[1]["id"]
-        self.agent("POST", "/schedule/cancel", f"id={sid}")
+        self.agent("POST", "/schedule/cancel", f"id={sid}&box=m1")
         self.later(2 * HOUR)
         self.assertEqual(self.tick(), 0)
         self.assertEqual(S._box("m1")["pending"], [])
@@ -725,22 +732,19 @@ class Bin(Base):
         self.schedule({"text": "Gone with the card", "every": "1 hour"})
         status, said = self.page("POST", "/close", "box=m2")
         self.assertEqual(status, 200, said)
-        self.agent("POST", "/schedule/cancel", f"id={self.listed()[0]['id']}")
+        self.agent("POST", "/schedule/cancel", f"id={self.listed()[0]['id']}&box=m1")
         self.assertEqual(self.page("POST", "/close", "box=m1")[1]["action"], "deleted")
         self.assertNotIn("Gone with the card", S.STATE_PATH.read_text())
 
 
 class Idle(Base):
-    def test_a_post_is_not_activity_for_the_idle_stop(self):
+    def test_a_post_is_activity_for_the_idle_stop(self):
         self.schedule({"text": "Quiet", "every": "1 hour"})
         S._last_active = 1000.0
         try:
             self.later(HOUR)
             self.assertEqual(self.tick(), 1)
-            self.assertEqual(S._last_active, 1000.0, "a schedule's post kept a forgotten board up")
-            # while an agent's reply, the person's send and a page reading are
-            self.agent("POST", "/send", "box=m2", b"hello")
-            self.assertGreater(S._last_active, 1000.0)
+            self.assertGreater(S._last_active, 1000.0, "the agent reading the reminder finds the board stopped")
         finally:
             S._last_active = None
 
@@ -756,6 +760,21 @@ class Idle(Base):
         try:
             self.schedule({"text": "An agent at work", "every": "1 hour"})
             self.assertGreater(S._last_active, 1000.0)
+        finally:
+            S._last_active = None
+
+    def test_a_waiting_reminder_keeps_the_board_up_past_three_days(self):
+        self.schedule({"text": "Later", "every": "1 hour"})
+        started = []
+        try:
+            with mock.patch.object(S, "_idle_stop", lambda: started.append(1)):
+                S._last_active = time.time() - S.IDLE_STOP_AFTER - 1
+                S._idle_tick()
+                self.assertEqual(started, [], "the board stopped itself with a reminder waiting")
+                self.agent("POST", "/schedule/cancel", f"id={self.listed()[0]['id']}&box=m1")
+                S._last_active = time.time() - S.IDLE_STOP_AFTER - 1
+                S._idle_tick()
+                self.assertEqual(started, [1], "with none waiting, the three days are as they were")
         finally:
             S._last_active = None
 

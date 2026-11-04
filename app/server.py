@@ -173,7 +173,7 @@ Endpoints:
                                below). Only an agent asks this
   GET  /schedules?box=ID    -> the card's schedules, each with its id, text,
                                next time, and last run and misses
-  POST /schedule/cancel?id=ID[&box=ID] -> take one schedule away
+  POST /schedule/cancel?id=ID&box=ID -> take one schedule away
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
                                a card with a reply, reply count, or pending
@@ -6507,7 +6507,7 @@ def _idle_tick() -> None:
     """The board clock's look at the idle stop, once a pass: a page's live
     line still open is activity, the first pass after the Mac slept leaves
     the stop at least IDLE_WAKE_GRACE away, and three days with none starts
-    the stop."""
+    the stop, unless a card holds a reminder still to post."""
     global _last_active, _idle_last_pass
     if _last_active is None:
         return
@@ -6522,8 +6522,15 @@ def _idle_tick() -> None:
     if woke:
         _last_active = max(_last_active, now - IDLE_STOP_AFTER + IDLE_WAKE_GRACE)
         return
-    if now - _last_active >= IDLE_STOP_AFTER:
+    if now - _last_active >= IDLE_STOP_AFTER and not _reminder_waiting():
         _idle_stop()
+
+
+def _reminder_waiting() -> bool:
+    """Whether any card holds a reminder still to post: a board with one is
+    kept up past the three days, so the reminder lands with the board there."""
+    with _lock:
+        return any(_card_schedules(b) for b in _state["boxes"])
 
 
 def _idle_stop() -> None:
@@ -9542,12 +9549,14 @@ def _post_schedule_cancel(q: Query, text: str):
     sid, bid = q.one("id").strip(), q.one("box")
     if not sid:
         return 400, {"error": "name the schedule: id=ID"}
+    if not bid:
+        return 400, {"error": "name the card: box=ID"}
     with _lock:
         for box in _state["boxes"]:
             held = box.get("schedules") if isinstance(box.get("schedules"), list) else []
             if not any(isinstance(s, dict) and s.get("id") == sid for s in held):
                 continue
-            if bid and box["id"] != bid:
+            if box["id"] != bid:
                 return 400, {"error": f"schedule {sid} is not on card {bid}"}
             _set_schedules(box, [s for s in held if not (isinstance(s, dict) and s.get("id") == sid)])
             _save()
@@ -9561,7 +9570,6 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
     one save. True when it posted. Callers hold _lock; a save that fails puts
     the board back with the message unposted and the schedule still due, so the
     next look tries again."""
-    global _last_active
     box = _box(bid)
     s = next((x for x in _card_schedules(box) if x["id"] == sid), None) if box else None
     if s is None or s["next"] > now:
@@ -9579,14 +9587,9 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
     text = s["text"]
     # the same call POST /send?box=ID&by=agent&agent=reminder makes
     sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
-    held = _last_active
-    try:
-        _post_send(sent, text)
-    finally:
-        # the board's own save with nobody there is not activity (the idle stop);
-        # a board whose timer has not started has none to put back
-        if held is not None:
-            _last_active = held
+    # the post is activity for the idle stop, like any send: the agent that
+    # reads it finds the board up
+    _post_send(sent, text)
     _info("schedule", bid, outcome="posted", id=sid, repeat=s["kind"] == "every", late=round(now - due),
           missed=missed or None)
     return True
