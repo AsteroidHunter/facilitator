@@ -223,6 +223,69 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(answer["answer"], "ok", answer)
         self.assertAlmostEqual(answer["days_left"], 7, delta=0.1)
 
+    def test_a_file_both_sides_have_and_a_backups_folder_move_cleanly(self):
+        f = self.f
+        (f.old / "data" / "backups").mkdir()
+        (f.old / "data" / "backups" / "from-old.json").write_text("old backup")
+        board = f.board / "data"
+        (board / "backups").mkdir()
+        (board / "backups" / "own.json").write_text("the app's own")
+        (board / "settings.json").write_text('{"theme": "app default"}')
+        (board / "logs").mkdir()
+        (board / "logs" / "app.log").write_text("app")
+        done = f.move()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertEqual((board / "backups" / "from-old.json").read_text(), "old backup")
+        self.assertEqual((board / "backups" / "own.json").read_text(), "the app's own")
+        self.assertEqual((board / "logs" / "app.log").read_text(), "app")
+        self.assertEqual((board / "logs" / "board-2026-11-01.log").read_text(), "line\n")
+        self.assertEqual((board / "settings.json").read_text(), '{"theme": "dark"}')
+        # what the move replaced is kept, not deleted
+        kept = [p for p in (board / ".moving-from-aside").rglob("settings.json")]
+        self.assertEqual([p.read_text() for p in kept], ['{"theme": "app default"}'])
+        record = json.loads((board / ".moved-from.json").read_text())
+        self.assertIn("backups/from-old.json", record["files"])
+        self.assertEqual(json.loads(f.run("_move-check").stdout)["answer"], "ok")
+
+    def test_no_marker_until_the_copy_is_whole_and_a_cut_off_move_can_run_again(self):
+        f = self.f
+        # a copy that does not match stops the move before the record or the marker
+        real = data_folder.copy_entry
+        def broken(src, dst):
+            real(src, dst)
+            if str(src).endswith("settings.json"):
+                Path(dst).write_text("tampered")
+        data_folder.copy_entry = broken
+        try:
+            with self.assertRaises(app_move.Refused):
+                app_move.move_from(f.old, f.board, statusline=None)
+        finally:
+            data_folder.copy_entry = real
+        self.assertFalse((f.old / "data" / data_folder.APP_MARKER).exists())
+        self.assertFalse((f.board / "data" / ".moved-from.json").exists())
+        self.assertFalse((f.board / "data" / "state.json").exists())
+        # cut off after the marker and before state.json lands: run again
+        self.assertEqual(f.move().returncode, 0)
+        (f.board / "data" / "state.json").unlink()
+        again = f.move()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertTrue((f.board / "data" / "state.json").is_file())
+
+    def test_a_status_line_that_cannot_be_changed_is_told_and_recorded(self):
+        f = self.f
+        f.settings.write_text('{"statusLine": {"command": "' + str(f.old) + '/app/claude-statusline.py" BROKEN')
+        done = f.move()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        line = (f"Claude Code's status line in {f.settings} still runs the old folder. "
+                f"Change it to run {f.board}/app/claude-statusline.py, or the old folder keeps being written to.")
+        self.assertEqual(done.stdout.strip().splitlines()[1:], [line])
+        record = json.loads((f.board / "data" / ".moved-from.json").read_text())
+        self.assertEqual(record["statusline_not_changed"], [str(f.settings)])
+        # a move that changed it says nothing more than the one line
+        g = Fixture()
+        self.addCleanup(g.clean)
+        self.assertEqual(len(g.move().stdout.strip().splitlines()), 1)
+
     def test_second_run_refuses_and_changes_nothing(self):
         f = self.f
         self.assertEqual(f.move().returncode, 0)

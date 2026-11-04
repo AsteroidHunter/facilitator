@@ -4599,7 +4599,16 @@ def statusline_repoint(old, clone):
         seen.add(key)
         with contextlib.redirect_stdout(io.StringIO()):
             results = [fix_statusline_file(settings, a, b) for a, b in pairs]
-        if "hint" in results:
+        # a file that could not be changed, or that still names the old folder after the
+        # rewrite (a form of the command the rewrite does not know), is told to the person
+        still = "hint" in results
+        try:
+            text = shell_integration.read_settings(settings)
+            whole, _ = shell_integration.statusline_spans(text) if text is not None else (None, None)
+            still = still or (whole is not None and str(old) in text[whole[0]:whole[1]])
+        except (OSError, ValueError):
+            pass
+        if still:
             left.append(str(settings))
     if isinstance(record, dict) and isinstance(record.get("entry"), dict):
         entry = dict(record["entry"])
@@ -4622,7 +4631,7 @@ def statusline_repoint(old, clone):
                     os.replace(temporary, shell_integration.STATUSLINE_RECORD)
             except (OSError, ValueError):
                 left.append(str(record["settings"]))
-    return left
+    return list(dict.fromkeys(left))
 
 
 def cmd_move_from(args):
@@ -4633,11 +4642,13 @@ def cmd_move_from(args):
     if len(args) != 2:
         sys.exit("usage: facilitator _move-from <old folder>")
     try:
-        app_move.move_from(args[1], CLONE, statusline=statusline_repoint)
+        record = app_move.move_from(args[1], CLONE, statusline=statusline_repoint)
     except app_move.Refused as refused:
         print(refused.headline, file=sys.stderr)
         sys.exit(refused.code)
     print(MOVED_LINE)
+    for settings in record.get("statusline_not_changed", []):
+        print(STATUSLINE_LEFT_LINE.format(settings=settings, script=HERE / "claude-statusline.py"))
 
 
 def cmd_move_check(args):
@@ -4646,7 +4657,9 @@ def cmd_move_check(args):
     print(app_move.run_move_check(CLONE))
 
 
-# draft, shown by the app's setup after a board was moved in
+# drafts, shown by the app's setup after a board was moved in
+STATUSLINE_LEFT_LINE = ("Claude Code's status line in {settings} still runs the old folder. "
+                        "Change it to run {script}, or the old folder keeps being written to.")
 MOVED_LINE = "Your cards and settings are now in the Facilitator app. The old folder stays for 7 days, then goes to the Trash."
 
 

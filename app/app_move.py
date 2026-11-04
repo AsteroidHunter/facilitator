@@ -31,7 +31,6 @@ RECORD = ".moved-from.json"
 MARKER = data_folder.APP_MARKER
 SETUP = ".facilitator-app-setup.json"
 STAGING = ".moving-from-staging"
-ASIDE_PREFIX = "before-move-from-"
 WAIT_DAYS = 7
 WAIT_SECONDS = WAIT_DAYS * 24 * 3600
 STOP_SECONDS = 60
@@ -195,17 +194,35 @@ def _copy_checked(old, staging, files, folders):
             raise Refused(f"{rel} did not copy whole, so nothing was moved. The old folder is as it was.")
 
 
-def _put_in_place(staging, data, aside):
-    """Each top-level entry of staging into data/, state.json last, so a move cut
-    off part way has no state.json and can be run again. What an entry replaces
-    goes to aside, never deleted."""
-    names = sorted(os.listdir(staging), key=lambda name: (name == "state.json", name))
-    for name in names:
-        target = data / name
-        if os.path.lexists(target):
-            os.makedirs(aside, mode=0o700, exist_ok=True)
-            os.replace(target, aside / name)
-        os.replace(staging / name, target)
+def _merge(source, target, aside):
+    """source into target. Two folders are merged entry by entry, so a folder both
+    sides have (backups, logs) keeps what only the board folder held. Anything
+    else the move replaces goes to aside, never deleted. aside is never inside
+    source or target."""
+    if os.path.isdir(source) and not os.path.islink(source) and os.path.isdir(target) and not os.path.islink(target):
+        for name in sorted(os.listdir(source)):
+            _merge(source / name, target / name, aside / name)
+        os.rmdir(source)
+        return
+    if os.path.lexists(target):
+        os.makedirs(aside.parent, mode=0o700, exist_ok=True)
+        os.replace(target, aside)
+    os.replace(source, target)
+
+
+def _put_in_place(staging, data, aside, only_state):
+    """Each top-level entry of staging into data/: all but state.json first
+    (only_state False), then state.json alone (True), so a move cut off part way
+    has no state.json and can be run again."""
+    for name in sorted(os.listdir(staging)):
+        if (name == "state.json") == only_state:
+            _merge(staging / name, data / name, aside / name)
+
+
+def _verify_landed(files, data, state_only):
+    for rel, digest in files.items():
+        if (rel == "state.json") == state_only and data_folder.file_hash(data / rel) != digest:
+            raise Refused(f"{rel} did not land whole in this board's folder.")
 
 
 def _rewrite_strings(value, old, clone):
@@ -256,21 +273,26 @@ def move_from(old, clone, say=lambda text: None, statusline=None):
     record = {"version": 1, "old": str(old), "board": str(clone), "moved_at": when,
               "moved": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when)), "files": files}
     marker = {"version": 1, "board": str(clone), "moved_at": when, "moved": record["moved"]}
-    # the record and the marker go down before the cards do: with the marker in
-    # place the old board cannot start on the same cards, and a move cut off
-    # before state.json lands can be run again
+    # everything but state.json lands first and is checked; only then do the record
+    # and the marker go down, so the old board is never kept from starting by a move
+    # that did not get its copy whole. state.json goes in last: with the marker in
+    # place the old board cannot start on the same cards, and a move cut off before
+    # state.json lands can be run again
+    aside = data / ".moving-from-aside" / time.strftime("%Y%m%d-%H%M%S", time.localtime(when))
+    _put_in_place(staging, data, aside, False)
+    _verify_landed(files, data, False)
     _write_json(data / RECORD, record)
     _write_json(old / data_folder.DATA_NAME / MARKER, marker)
-    _put_in_place(staging, data, data / "backups" / (ASIDE_PREFIX + time.strftime("%Y%m%d-%H%M%S", time.localtime(when))))
+    _put_in_place(staging, data, aside, True)
     os.rmdir(staging)
-    for rel, digest in files.items():
-        if data_folder.file_hash(data / rel) != digest:
-            raise Refused(f"{rel} did not land whole in this board's folder.")
+    _verify_landed(files, data, True)
     import shell_integration
     shell_integration.QUIET = True
     shell_integration.repoint_from(old)
-    if statusline:
-        statusline(old, clone)
+    left = statusline(old, clone) if statusline else []
+    if left:
+        record["statusline_not_changed"] = left
+        _write_json(data / RECORD, record)
     repoint_records(old, clone)
     _write_json(data / SETUP, {"version": 1, "moved_from": str(old), "at": record["moved"]})
     say("moved")
