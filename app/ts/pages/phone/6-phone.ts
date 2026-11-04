@@ -387,7 +387,7 @@ function makeBox(b: PhoneBox){
   const replyview = h("div", "replyview");
   const reply = h("div", "reply cardmd");
   reply.dataset.raw = replyFull(b);
-  reply.innerHTML = fmt(reply.dataset.raw, replyRefs(b));
+  replyDraw({ reply }, b, reply.dataset.raw);
   // the seat the panel holding what this answer was given is mounted into. it is
   // built with the card and stands empty until the board has a batch to show
   // for the reply the card is showing, so nothing is ever inserted between the
@@ -671,10 +671,11 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
       delete histCache[b.id];
       if (hist && hist.id === b.id) histExit(b.id);
       else{
-        el.reply.innerHTML = fmt(rawReply, replyRefs(b));
+        replyDraw(el, b, rawReply);
         if (!turn) headOnSwap(el, b);
       }
     }
+    if (!waits) replyRefsFollow(el, b);
     // a reply landing on the selected card while the window is in front is read
     // as it lands, unless the card list is out over it. a browsed card is not
     // read

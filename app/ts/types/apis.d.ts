@@ -25,9 +25,10 @@ interface MarkdownStructure {
   parenClose: Int32Array;
 }
 // the cards a message or a reply names by [[title]], as the board found them when it was
-// written: each title to the id of the card it named
+// written: each title to the id of the card it named, or to "" where no card has the title yet
 type CardRefs = Record<string, string>;
-// or, where they are not known yet, what answers the id of the card a title names, or null
+// or, where they are not known yet, what answers the id of the card a title names, "" for a
+// title no card has yet, or null for one that is not drawn as a card's
 type CardResolver = (title: string) => string | null;
 interface CardMarkdownApi {
   render(source: unknown, refs?: CardRefs | CardResolver | null): string;

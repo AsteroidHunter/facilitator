@@ -1,6 +1,7 @@
 // Cards named in a message, without a browser. The renderer draws [[title]] as a link only
 // for a title the board found a card for (refs), and leaves every other [[ ]] as typed, and
-// draws nothing when there are no refs, which is what an older board sends. The list under
+// draws nothing when there are no refs, which is what an older board sends. A title whose id
+// is "" is one no card has yet: drawn fainter, as no link, with nothing to open. The list under
 // [[ in a card's typing row is worked out by two plain functions of card-logic.js: where the
 // brackets are being written, and which titles it offers.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -68,6 +69,24 @@ test("a function stands for the refs, and is asked only about titles that are wr
   assert.equal(html, `<p>${link("m1", "A")} <code class="inlinecode">[[B]]</code> [[C]] [[D]]</p>`);
 });
 
+const wait = (title: string) => `<span class="cardwait">${title}</span>`;
+
+test("a title no card has yet is drawn fainter, as no link and with nothing to open", () => {
+  assert.equal(markdown.render("see [[Later card]] now", { "Later card": "" }), `<p>see ${wait("Later card")} now</p>`);
+  assert.doesNotMatch(markdown.render("[[Later card]]", { "Later card": "" }), /data-card|role=|class="cardlink"/);
+  assert.equal(markdown.render("[[Made]] and [[Later card]] and [[Typed]]", { Made: "m3", "Later card": "" }),
+    `<p>${link("m3", "Made")} and ${wait("Later card")} and [[Typed]]</p>`, "a waiting title is not a title with no entry");
+  assert.equal(markdown.render("[[<b>&]]", { "<b>&": "" }), `<p>${wait("&lt;b&gt;&amp;")}</p>`, "the title is escaped");
+  assert.equal(markdown.render("**bold [[Later card]]**", { "Later card": "" }), `<p><b>bold ${wait("Later card")}</b></p>`);
+  assert.equal(markdown.render("`[[Later card]]` \\[[Later card]]", { "Later card": "" }),
+    '<p><code class="inlinecode">[[Later card]]</code> [[Later card]]</p>', "nothing in code or behind a backslash waits");
+  assert.equal(markdown.render("[[Later card]]", {}), "<p>[[Later card]]</p>", "no entry is the characters as typed");
+  assert.equal(markdown.render("[[toString]]", {}), "<p>[[toString]]</p>", "a name every object has is not waiting");
+  const asked: string[] = [];
+  assert.equal(markdown.render("[[A]] [[B]] [[C]]", title => { asked.push(title); return title === "A" ? "m1" : title === "B" ? "" : null; }),
+    `<p>${link("m1", "A")} ${wait("B")} [[C]]</p>`, "a function answers \"\" for a title no card has yet");
+});
+
 test("one render's refs are not another's", () => {
   const refs = { "Garden plan": "m12" };
   markdown.render("[[Garden plan]]", refs);
@@ -88,7 +107,7 @@ const sandbox: Record<string, any> = {
 sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(require("node:path").resolve(__dirname, "..", "card-logic.js"), "utf8"), sandbox);
-const { cardLinkQuery, cardLinkMatches } = sandbox;
+const { cardLinkQuery, cardLinkMatches, cardIdForTitle, histRefs } = sandbox;
 
 test("the brackets being written are found at the caret", () => {
   assert.deepEqual({ ...cardLinkQuery("see [[Gar", 9) }, { from: 6, to: 9, query: "Gar" });
@@ -136,4 +155,33 @@ test("the titles offered hold what was typed, the best first", () => {
   assert.deepEqual(ids(cardLinkMatches(cards, "zzz", "m8", null)), []);
   const many = Array.from({ length: 20 }, (_, i) => ({ id: "n" + i, title: "Plan " + i, owner: "x", ts: i }));
   assert.equal(cardLinkMatches(many, "plan", null, null).length, 8, "no more than eight rows");
+});
+
+// ---- card-logic.js's reading of a title against the cards the page holds -------------------
+
+test("a title is read against the cards on the board: the lane's own first, \"\" when none has it", () => {
+  sandbox.lastState = { boxes: [
+    { id: "m1", title: "Garden plan", owner: "facilitator" }, { id: "m4", title: "Garden plan", owner: "pastureland" },
+    { id: "m5", title: "…", owner: "facilitator" } ] };
+  assert.equal(cardIdForTitle("Garden plan", "pastureland"), "m4");
+  assert.equal(cardIdForTitle("Garden plan", "facilitator"), "m1");
+  assert.equal(cardIdForTitle("Garden plan", null), "m1", "else the first on the board");
+  assert.equal(cardIdForTitle("Not yet", "facilitator"), "", "a title no card has yet");
+  assert.equal(cardIdForTitle("garden plan", "facilitator"), "", "only the exact title names a card");
+  assert.equal(cardIdForTitle("   ", "facilitator"), null, "a blank title is nobody's");
+  assert.equal(cardIdForTitle("…", "facilitator"), null, "a card not yet named reads …");
+  assert.equal(cardIdForTitle(" padded", "facilitator"), null, "a title with a space at its end is no card's");
+  sandbox.lastState = null;
+  assert.equal(cardIdForTitle("Garden plan", null), "", "with no board read, nothing has the title");
+});
+
+test("a history page's waiting titles are read against the cards now, and its other ids are kept", () => {
+  sandbox.lastState = { boxes: [ { id: "m9", title: "Made since", owner: "facilitator" } ] };
+  const list = Object.assign(["older", "oldest"], { meta: [
+    { refs: { "Made since": "", "Still waiting": "", "Kept": "m2" } }, { id: "x" }] });
+  assert.deepEqual({ ...histRefs(list, 2, "facilitator") }, { "Made since": "m9", "Still waiting": "", "Kept": "m2" });
+  assert.equal(histRefs(list, 1, "facilitator"), null, "a page that named none has none");
+  const plain = Object.assign(["page"], { meta: [ { refs: { Kept: "m2" } } ] });
+  assert.equal(histRefs(plain, 1, "facilitator"), plain.meta[0].refs, "refs with no waiting title are handed back as they are");
+  sandbox.lastState = null;
 });

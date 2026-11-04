@@ -90,7 +90,7 @@ function page(): PhoneSentCatchUpPage{
     cardsMoving: () => false, listMoving: () => false, remoteFaded: () => false, showRemoteFade(){},
     reportProblem(kind, e){ problems.push(`${kind}: ${e && e.message}`); },
     // the rest of the pass over a card
-    TURN_WAIT: "wait", turnBegin: () => null, turnGo(){}, fmt: s => s, replyRefs: () => null, headOnSwap(){}, histExit(){},
+    TURN_WAIT: "wait", turnBegin: () => null, turnGo(){}, fmt: s => s, replyDraw(el: { reply: { innerHTML: string } }, _b: unknown, text: string){ el.reply.innerHTML = text; }, replyRefsFollow(){}, headOnSwap(){}, histExit(){},
     readOnArrival(){}, drawerOpen: () => false, omniCardTitle: t => t, fitTitle(){}, syncOmniCard(){},
     syncAnswered(){}, liveAnswered(){}, cardState: () => "yours", cardSection: () => "",
     paintSectionChips(){}, setCardSpinner(){}, cardSpinning: () => false, syncPhoneHistory(){},

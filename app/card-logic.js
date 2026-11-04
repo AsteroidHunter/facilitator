@@ -287,9 +287,10 @@ function installCardPageGuard(win = window){
 // ---- cards named in a message, and the list of cards under [[ ------------------------
 // A message or a reply that holds [[the exact title of a card]] draws the title as a link to
 // that card when the board found the card as the words were written (CardRefs, fmt): a
-// click or tap on it opens the card (cardLinkOpen), and a title the board found nothing for
-// stays as typed. Typing [[ in a card's row opens a short list of the cards whose titles
-// match what follows. While the list stands its keys are its own: the up and down arrows move
+// click or tap on it opens the card (cardLinkOpen), a title no card has yet is drawn fainter and
+// opens nothing until a card has it (the board hands it out with the id ""), and a title in code or
+// behind a backslash stays as typed. Typing [[ in a card's row opens a short list of the cards
+// whose titles match what follows (cards that exist, never a waiting title). While the list stands its keys are its own: the up and down arrows move
 // in it, Enter or Tab writes the pick as [[Title]], and Escape shuts it, so Enter does not
 // send, Tab does not walk on and Escape does not leave the row until the list is gone. Every
 // other key is the row's own. The list shuts when the words leave the brackets, on a pick, on
@@ -1586,13 +1587,33 @@ function replyFull(b){ return b.replyFull == null ? (b.reply || "") : b.replyFul
 // history entry's for a page of the history. fmt draws a title with an entry here as a
 // link, and every other [[ ]] as typed; an older board sends none
 function replyRefs(b){ return (b && b.replyRefs) || null; }
-function histRefs(list, step){
+function histRefs(list, step, lane){
   const one = list && list.meta && list.meta[list.length - step];
-  return (one && one.refs) || null;
+  const refs = (one && one.refs) || null;
+  if (!refs || !Object.values(refs).includes("")) return refs;
+  // the list was fetched once and may be older than a card given a title it waited on: a waiting
+  // title is read against the cards now
+  const now = {};
+  for (const [title, id] of Object.entries(refs)) now[title] = id || cardIdForTitle(title, lane) || "";
+  return now;
 }
 // what a drawn message was last drawn with, so a message whose words are the same and whose
 // refs have come in since (the board's copy of a send, after the page's own) is drawn again
 function refsKey(refs){ return refs ? JSON.stringify(refs) : ""; }
+// a card's reply drawn into its place with the cards it names, and the refs it was drawn with kept
+// on it (dataset.refs), so a change in them alone can be seen
+function replyDraw(el, b, text){
+  const refs = replyRefs(b);
+  el.reply.innerHTML = fmt(text, refs);
+  el.reply.dataset.refs = refsKey(refs);
+}
+// the reply on show, drawn again in place when only the cards it names have changed: a card now has
+// a title the reply waited on, or has lost one. an older page of the history showing over it is
+// left alone (histExit draws the live reply again with the refs it has then)
+function replyRefsFollow(el, b){
+  if (hist && hist.id === b.id) return;
+  if ((el.reply.dataset.refs || "") !== refsKey(replyRefs(b))) replyDraw(el, b, el.reply.dataset.raw);
+}
 
 // ---- the one state a card's colour and place come from ---------------------------
 function cardState(b){
@@ -5266,22 +5287,30 @@ function sentCursesRead(){
   }, () => {});
 }
 
+// the id of the card on the board whose title is exactly this one, the one in lane first and else
+// the first, as the board finds it (server.py, _card_refs): "" for a title no card has yet, and
+// null for one that is not a card's to name, which is a blank one, one that reads …, and one that
+// begins or ends in a space
+function cardIdForTitle(title, lane){
+  if (!title.trim() || title === "…") return null;
+  const same = (lastState?.boxes || []).filter(b => b.title === title);
+  const card = same.find(b => b.owner === lane) || same[0];
+  return card ? card.id : title === title.trim() ? "" : null;
+}
 // the cards a page's own send names, before the board has saved it, as the board will find
 // them (server.py, _card_refs): a title written out inside [[ ]] that is the exact title of a
-// card on the board, the one in the card's own lane first. the bubble draws them as links from
-// the press, and the board's own refs replace these when its copy of the message comes. which
-// titles are written out is the renderer's own reading of the words
+// card on the board, the one in the card's own lane first, or "" for one no card has yet. the
+// bubble draws them from the press, and the board's own refs replace these when its copy of the
+// message comes. which titles are written out is the renderer's own reading of the words
 function sentRefsFor(text, id){
   if (!text.includes("[[")) return null;
   const state = lastState;
   if (!state || !state.boxes) return null;
   const lane = id ? stateBoxOf(id)?.owner : null, found = {};
   CardMarkdown.render(text, title => {
-    if (!title.trim() || title === "…") return null;
-    const same = state.boxes.filter(b => b.title === title);
-    const card = same.find(b => b.owner === lane) || same[0];
-    if (card) found[title] = card.id;
-    return card ? card.id : null;
+    const card = cardIdForTitle(title, lane);
+    if (card !== null) found[title] = card;
+    return card;
   });
   return Object.keys(found).length ? found : null;
 }
@@ -8551,7 +8580,7 @@ function histExit(id){
   el.histUp.disabled = false;
   el.histDown.disabled = true;
   if (was){
-    el.reply.innerHTML = fmt(el.reply.dataset.raw, replyRefs(stateBoxOf(id)));
+    replyDraw(el, stateBoxOf(id), el.reply.dataset.raw);
     scrollCardTop(el);   // the answer's own scroller back to its top
     // back on the live reply, so the panel over it is the live reply's own batch
     // again. the card is read out of the state the page is holding rather than
@@ -8571,7 +8600,7 @@ async function histStep(id, dir){   // +1 steps older, -1 steps back toward live
   if (!step){ histExit(id); return; }
   hist = { id, step };
   const el = els[id];
-  el.reply.innerHTML = fmt(list[list.length - step], histRefs(list, step));
+  el.reply.innerHTML = fmt(list[list.length - step], histRefs(list, step, stateBoxOf(id)?.owner));
   scrollCardTop(el);   // the answer's own scroller back to its top
   // this page's own batch, so an older answer is read with the messages it was
   // actually given and never with the live card's

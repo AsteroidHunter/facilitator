@@ -18,7 +18,8 @@ interface MessageSender {
 }
 
 // the cards a message or a reply names by [[title]]: each title to the card's id, as the
-// board found them when the words were written (CardRefs); absent where it named none
+// board found them when the words were written, or to "" for a title no card has yet and so
+// is read against the cards as they are now (CardRefs); absent where it named none
 interface MessageRefs {
   refs?: CardRefs;
 }

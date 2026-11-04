@@ -244,10 +244,11 @@
   // board found them when the words were written (server.py, cards named in
   // messages). render() holds them for the one call it makes. A title with no
   // entry is the characters it was typed as, and so is every [[ ]] when there
-  // are none, which is what an older board sends. A function stands for the refs
+  // are none, which is what an older board sends. A title whose id is "" is one
+  // no card has yet, drawn fainter and as no link. A function stands for the refs
   // where they are not known yet (a page's own send, before the board has saved
   // it): it is asked the id of each title the words write out, and answers null for
-  // a title that names no card.
+  // a title that is not to be drawn as one, "" for one no card has yet.
   let cardRefs = null;
   const CARD_LINK = /\[\[([^\[\]\n]+)\]\]/y;
 
@@ -298,6 +299,12 @@
         if (named && card) {
           html += '<span class="cardlink" role="link" data-card="' + escapeAttribute(card) + '">' +
                   escapeHTML(named[1]) + "</span>";
+          i += named[0].length;
+          continue;
+        }
+        // a title no card has yet: the title drawn fainter, as no link and with nothing to open
+        if (named && card === "") {
+          html += '<span class="cardwait">' + escapeHTML(named[1]) + "</span>";
           i += named[0].length;
           continue;
         }

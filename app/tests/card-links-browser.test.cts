@@ -5,7 +5,8 @@
 // here launches, activates or closes a browser):
 //  - a reply and a sent message that name a card draw its title as a link in the card-link
 //    purple-blue, with no underline, hovered or not, readable on the ground it stands on;
-//    a title the board found no card for stays as typed;
+//    a title no card has yet is drawn fainter, as no link, and pressing it opens nothing; it is
+//    a link that opens the card as soon as a card is given that title, or named to it;
 //  - a click (the Mac) or a tap (the phone) on it opens that card;
 //  - the link still opens the same card after the card is renamed, and after another card is
 //    given the old title;
@@ -100,7 +101,7 @@ async function sends(page: ComposeCdpPage, count: { n: number }) {
 // the board is shared by every check here and keeps the cards an earlier one made, so each check
 // gives its cards a word of its own and looks for that word alone
 let made = 0;
-const WORDS = ["xqia", "xqib", "xqic", "xqid", "xqie", "xqif", "xqig", "xqih", "xqii", "xqij", "xqik", "xqil"];
+const WORDS = ["xqia", "xqib", "xqic", "xqid", "xqie", "xqif", "xqig", "xqih", "xqii", "xqij", "xqik", "xqil", "xqim", "xqin"];
 const word = () => WORDS[made++];
 
 for (const setting of ["1", "0"]) {
@@ -126,8 +127,8 @@ for (const setting of ["1", "0"]) {
         assert.equal(reply!.cursor, "pointer");
         assert.deepEqual(await linkTexts(page, "article.box.sel .reply .cardlink"), [`${w} garden plan`],
           "a title with no card behind it was drawn as a link");
-        assert.match(await page.evaluate(() => document.querySelector("article.box.sel .reply")!.textContent!),
-          /\[\[No such card\]\]/, "a title with no card behind it did not stay as typed");
+        assert.deepEqual(await linkTexts(page, "article.box.sel .reply .cardwait"), ["No such card"],
+          "a title with no card behind it was not drawn as a waiting one");
 
         if (!surface.touch) {
           const at = await middle(page, "article.box.sel .reply .cardlink");
@@ -284,4 +285,83 @@ for (const setting of ["1", "0"]) {
       }
     });
   }
+}
+
+for (const surface of SURFACES) {
+  test(`${surface.name}: a title no card has yet is drawn fainter and opens nothing, and is a link once a card has it`, async () => {
+    await clearLane();
+    const w = word();
+    const source = await card(`${w} wish list`, `Soon: [[${w} not made yet]]\n\nAnd: [[${w} renamed later]]`);
+    const { page, problems } = await open(surface.route(source), surface.viewport, { setting: "1" });
+    const kind = surface.touch ? "phone" : "mac";
+    const links = (where: string) => linkTexts(page, `article.box.sel .reply ${where}`);
+    try {
+      await surface.pick(page, source);
+      await until(page, () => document.querySelectorAll("article.box.sel .reply .cardwait").length === 2,
+        "the reply to draw its two waiting titles", 15000);
+      const waiting = await look(page, "article.box.sel .reply .cardwait");
+      assert.equal(waiting!.text, `${w} not made yet`, "the title is drawn without its brackets");
+      assert.equal(waiting!.line, "none", "a waiting title is underlined");
+      assert.notEqual(waiting!.color, INK, "a waiting title is in the ink of a link");
+      assert.notEqual(waiting!.cursor, "pointer", "a waiting title looks pressable");
+      assert.ok(waiting!.contrast >= 3.5, "a waiting title is too faint on its ground: " + waiting!.contrast);
+      assert.deepEqual(await links(".cardlink"), [], "a waiting title was drawn as a link");
+      await shot(page, `waiting-${kind}-1-waiting`);
+
+      // a message typed into the row and sent: its bubble draws the title fainter from the press, and
+      // keeps it so once the board has the message
+      await page.focus(ROW);
+      await page.keyboard.type(`Also [[${w} typed later]] please`);
+      await page.keyboard.press("Enter");
+      await until(page, () => document.querySelectorAll("article.box.sel .answmsg .cardwait").length === 1,
+        "the sent message to draw its waiting title", 15000);
+      await settle(600);
+      assert.deepEqual(await links(".cardwait"), [`${w} not made yet`, `${w} renamed later`]);
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("article.box.sel .answmsg .cardwait")].map(n => n.textContent)),
+        [`${w} typed later`], "the message's title was not kept as a waiting one");
+      await shot(page, `waiting-${kind}-message-waiting`);
+
+      // a press on it opens nothing and leaves nothing in the page's log
+      await press(page, surface, "article.box.sel .reply .cardwait");
+      await settle(300);
+      assert.equal(await shown(page), source, "pressing a waiting title opened a card");
+      assert.deepEqual(await links(".cardwait"), [`${w} not made yet`, `${w} renamed later`]);
+
+      // a card is made with the first title: the same words, drawn again as a link, with no reload
+      const made = await card(`${w} not made yet`, "The card that was missing.");
+      await until(page, () => document.querySelectorAll("article.box.sel .reply .cardlink").length === 1,
+        "the reply to draw the title as a link", 15000);
+      assert.deepEqual(await links(".cardlink"), [`${w} not made yet`]);
+      assert.deepEqual(await links(".cardwait"), [`${w} renamed later`]);
+      const linked = await look(page, "article.box.sel .reply .cardlink");
+      assert.equal(linked!.color, INK, "the new link is not in the card-link ink");
+      const back = await (await fetch(fixture.origin() + `/links?box=${made}`)).json();
+      assert.deepEqual(back.backlinks.map((l: { id: string }) => l.id), [source], "the writing card is not linked in");
+      await shot(page, `waiting-${kind}-2-linked`);
+
+      // and a card with the title the message wrote: the message's title is a link too
+      const typed = await card(`${w} typed later`);
+      await until(page, () => document.querySelectorAll("article.box.sel .answmsg .cardlink").length === 1,
+        "the sent message to draw its title as a link", 15000);
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("article.box.sel .answmsg .cardlink")].map(n => n.textContent)),
+        [`${w} typed later`]);
+      const typedBack = await (await fetch(fixture.origin() + `/links?box=${typed}`)).json();
+      assert.deepEqual(typedBack.backlinks.map((l: { id: string }) => l.id), [source], "the writing card is not linked in");
+      await shot(page, `waiting-${kind}-message-linked`);
+
+      // another card is named to the second title
+      const placeholder = await card("A placeholder card");
+      await api(`/title?box=${placeholder}`, `${w} renamed later`);
+      await until(page, () => document.querySelectorAll("article.box.sel .reply .cardlink").length === 2,
+        "the second title to become a link", 15000);
+      assert.deepEqual(await links(".cardwait"), []);
+      await shot(page, `waiting-${kind}-3-renamed`);
+      await press(page, surface, "article.box.sel .reply p:last-child .cardlink");
+      await until(page, id => !!document.querySelector(`#box-${id}.sel`), "the named card to open", 10000, placeholder);
+      assert.equal(await shown(page), placeholder, "the link did not open the card named to the title");
+      assert.deepEqual(problems.filter(note => !NOT_COPIED.test(note)), []);
+    } finally {
+      await page.close();
+    }
+  });
 }

@@ -2045,7 +2045,7 @@ test("both pages seat the sent panel at the foot and hand the turn a pass that d
     // the turn is asked before anything of the new answer is drawn, and handed
     // the new page once both panels have been drawn
     const ask = text.indexOf("const turn = el.reply.dataset.raw !== rawReply ? turnBegin(el, b) : null;");
-    const swap = text.indexOf("el.reply.innerHTML = fmt(rawReply, replyRefs(b));", ask);
+    const swap = text.indexOf("replyDraw(el, b, rawReply);", ask);
     const sent = text.search(/syncSent(Phone)?\(el, /);
     const answered = text.indexOf("syncAnswered(el, liveAnswered(b))");
     const go = text.indexOf("turnGo(el, turn);");

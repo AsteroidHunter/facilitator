@@ -26,6 +26,9 @@
      those links alone. 7.6:1 on white, 6.8:1 on the bubble grey and 5.5:1 on
      the answer's selection grey */
   --cardlink:#5535CC;
+  /* the same ink for a title no card has yet, at 72% on the card's white: 4.0:1
+     on white, so it still reads, and lighter than the link beside it */
+  --cardlink-wait:color-mix(in srgb, var(--cardlink) 72%, var(--card));
   /* the answer's read-only caret and its selection (see "the answer's read-only
      caret" below) */
   --read-caret:#A8A8A8; --read-select:#DCDCDC;
@@ -357,6 +360,10 @@
 .cardmd .cardlink{color:var(--cardlink); text-decoration:none; cursor:pointer;
   -webkit-tap-highlight-color:color-mix(in srgb, var(--cardlink) 18%, transparent)}
 .cardmd .cardlink:hover{color:var(--cardlink); text-decoration:none}
+/* a title in [[ ]] that no card has yet (CardMarkdown): the card-link ink at lower strength, never
+   underlined and not a link, so a click or tap on it does nothing. it becomes a .cardlink once a
+   card has the title */
+.cardmd .cardwait{color:var(--cardlink-wait); text-decoration:none}
 .cardmd .shot{display:block; max-width:100%; border-radius:calc(6 * var(--u)); margin:calc(8 * var(--u)) auto}
 .cardmd .shotgrid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   gap:calc(8 * var(--u)); margin:calc(8 * var(--u)) 0 calc(9 * var(--u)); align-items:start}

@@ -2940,7 +2940,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     const replyview = h("div", "replyview");
     const reply = h("div", "reply cardmd");
     reply.dataset.raw = replyFull(b);
-    reply.innerHTML = fmt(reply.dataset.raw, replyRefs(b));
+    replyDraw({ reply }, b, reply.dataset.raw);
     // the seat the panel holding what this answer was given is mounted into. it
     // is built with the card and stands empty until the board has a batch to
     // show for the reply the card is showing, so nothing is ever inserted
@@ -3584,12 +3584,13 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
       delete histCache[b.id];   // a fresh reply outdates the cached history
       if (hist && hist.id === b.id) histExit(b.id);   // and snaps a history view back to live
       else{
-        el.reply.innerHTML = fmt(rawReply, replyRefs(b));
+        replyDraw(el, b, rawReply);
         if (!turn) headOnSwap(el, b);
       }
       // a new answer is a new line count in the same room, so the phase goes
       if (b.id === selectedId) requestAnimationFrame(snapCard);
     }
+    if (!waits) replyRefsFollow(el, b);
     // Notes and final replies both change the aggregate count, including when
     // their visible text happens to match, and both change what the stepper
     // can walk. Drop the cached list in either case and take the marks from
@@ -8279,8 +8280,9 @@ function renderMiniCards(state: BoardReading){
     const waits = turn === TURN_WAIT;
     if (!waits && el.reply.dataset.raw !== shortReply){
       el.reply.dataset.raw = shortReply;
-      el.reply.innerHTML = fmt(shortReply, replyRefs(b));
+      replyDraw(el, b, shortReply);
     }
+    if (!waits) replyRefsFollow(el, b);
     // the large card's own passes, told to answer to nobody: the small card has
     // no answer to re-snap when a panel opens or is cut back. a reading asked
     // for before this card's own last send landed may not take it away
