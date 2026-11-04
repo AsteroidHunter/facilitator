@@ -251,6 +251,14 @@
   // a title that is not to be drawn as one, "" for one no card has yet.
   let cardRefs: CardRefs | CardResolver | null = null;
   const CARD_LINK = /\[\[([^\[\]\n]+)\]\]/y;
+  // The word and two colons that make a title a trajectory one: continues::, split from:: or
+  // merged into::, with any spaces after them, in any case, and not after a letter or a
+  // digit (server.py, cards named in messages). When the title behind it is drawn
+  // as a card link, or as a waiting one, the word and the colons are not drawn at all: the
+  // title stands as any other does. When it is not (no refs, a title no card is named by, code),
+  // the characters stay as typed.
+  const CARD_FORM = /(?:continues|split[ \t]+from|merged[ \t]+into)::[ \t]*(?=\[\[)/iy;
+  const WORD_BEFORE = /[\p{L}\p{N}]$/u;
 
   function plainAlt(label: string) {
     return label.replace(/\\([\\`*_[\]{}()#+\-.!~|])/g, "$1").replace(/[`*_~]/g, "");
@@ -290,23 +298,33 @@
       }
 
       // a card named by its title: the title drawn as a link to the card the
-      // board found for it, with the card's id on it for the page to open
-      if (cardRefs && text[i] === "[" && text[i + 1] === "[") {
-        CARD_LINK.lastIndex = i;
-        const named = CARD_LINK.exec(text);
-        const card = !named ? null : typeof cardRefs === "function" ? cardRefs(named[1]) :
-          Object.hasOwn(cardRefs, named[1]) ? cardRefs[named[1]] : null;
-        if (named && card) {
-          html += '<span class="cardlink" role="link" data-card="' + escapeAttribute(card) + '">' +
-                  escapeHTML(named[1]) + "</span>";
-          i += named[0].length;
-          continue;
+      // board found for it, with the card's id on it for the page to open. a title
+      // written directly after continues::, split from:: or merged into:: is the same
+      // link, drawn without the word and the colons
+      if (cardRefs && (text[i] === "[" && text[i + 1] === "[" || /[cCsSmM]/.test(text[i]))) {
+        let at = i;
+        if (text[i] !== "[") {
+          CARD_FORM.lastIndex = i;
+          const form = !WORD_BEFORE.test(text.slice(Math.max(0, i - 2), i)) ? CARD_FORM.exec(text) : null;
+          if (form) at = i + form[0].length;
         }
-        // a title no card has yet: the title drawn fainter, as no link and with nothing to open
-        if (named && card === "") {
-          html += '<span class="cardwait">' + escapeHTML(named[1]) + "</span>";
-          i += named[0].length;
-          continue;
+        if (text[at] === "[" && text[at + 1] === "[") {
+          CARD_LINK.lastIndex = at;
+          const named = CARD_LINK.exec(text);
+          const card = !named ? null : typeof cardRefs === "function" ? cardRefs(named[1]) :
+            Object.hasOwn(cardRefs, named[1]) ? cardRefs[named[1]] : null;
+          if (named && card) {
+            html += '<span class="cardlink" role="link" data-card="' + escapeAttribute(card) + '">' +
+                    escapeHTML(named[1]) + "</span>";
+            i = at + named[0].length;
+            continue;
+          }
+          // a title no card has yet: the title drawn fainter, as no link and with nothing to open
+          if (named && card === "") {
+            html += '<span class="cardwait">' + escapeHTML(named[1]) + "</span>";
+            i = at + named[0].length;
+            continue;
+          }
         }
       }
 
