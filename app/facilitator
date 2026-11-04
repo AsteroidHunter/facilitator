@@ -2044,10 +2044,12 @@ def cmd_run(args):
                 print(problem)
                 link_said = True
         print(f"Board up on http://127.0.0.1:{port}")
-        if not start_operator(port):
+        if OPERATOR_PROGRAM.is_file() and not start_operator(port):
             print(f"The program that keeps your agents running could not start. The reason may be in {OPERATOR_FOLDER / 'operator.log'}.")
         print("Facilitator is live!")
         print(NO_APP_LINE)
+    if dry and OPERATOR_PROGRAM.is_file():
+        print("operator: would start the program that keeps your agents running, unless it already runs.")
     if bridge_set_up():
         if dry:
             print("bridge: would leave the phone link on, as facilitator bridge on does; "
@@ -2072,6 +2074,7 @@ def run_through_app(cfg, app, dry):
         sys.exit(APP_OPEN_FAILED_LINE)
     if dry:
         port = int(cfg["port"])
+        print("operator: the app would start the program that keeps your agents running, unless it already runs.")
     else:
         port = app_board_port(APP_WAIT)
         if port is None:
@@ -2267,6 +2270,8 @@ def stop_dry_run(cfg, port, owner, force):
         print(f"stop (dry run): would stop the board on port {port} (pid {owner[0]}).")
     else:
         print(f"stop (dry run): the board is not running on port {port}.")
+    if (OPERATOR_FOLDER / "mac.json").is_file():
+        print("stop (dry run): the program that keeps your agents running would be stopped too, if it runs.")
     if force and owner is not None:
         print("stop (dry run): with --force the server would be ended outright if it "
               f"is still there after {STOP_WAIT:.0f}s.")
@@ -2297,7 +2302,8 @@ def cmd_stop(args):
         if os.environ.get("TERM_PROGRAM") == "Facilitator":
             sys.exit("This is Facilitator's own terminal: quit Facilitator (Command + Q) to stop the board.")
         if "--dry-run" in args:
-            print("stop (dry run): would ask the Facilitator app to quit, which stops the board"
+            print("stop (dry run): would ask the Facilitator app to quit, which stops the board and the "
+                  "program that keeps your agents running"
                   + (", then take the phone link off." if bridge_set_up() else "."))
             return
         if not stop_through_app(app, int(cfg["port"])):
@@ -2358,8 +2364,9 @@ def stop_directly(cfg, args):
         if refusal:
             sys.exit(f"stop: {refusal}")
         print("Board stopped.")
-    # the board's own idle stop leaves the operator to the next stop or Quit
-    if not FROM_BOARD and stop_operator():
+    # the board's own idle stop ends it too, since only facilitator run brings that
+    # board back, and run starts it again; nobody reads that stop's output
+    if stop_operator() and not FROM_BOARD:
         print("The program that keeps your agents running stopped too.")
     # last, because it can be slow, and it must never change the outcome
     if bridge_set_up():

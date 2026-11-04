@@ -15,6 +15,8 @@ folder. Never the real board, the real app or the real data folder.
   moved     the board on another pair (mac.json written again): the same
             operator finds it at its next poll
   stop      stop_operator ends it, and a second stop finds nothing to stop
+  idle      the board's own stop after three unused days (the stop the board
+            starts for itself) ends the operator too, and says nothing of it
   folder    data/operator is for this account alone, as is mac.json, and the
             operator's log holds no key
 
@@ -195,6 +197,26 @@ class MacOperator(unittest.TestCase):
         self.assertTrue(self.cli.stop_operator())
         self.assertTrue(until(lambda: not _alive(pid), 10))
         self.assertFalse(self.cli.stop_operator())
+
+    def test_5_the_boards_own_idle_stop_ends_the_operator(self):
+        self.board.stop()
+        self.assertTrue(self.cli.start_operator(self.board.port))
+        pid = self.operator_pid()
+        self.assertTrue(pid and _alive(pid))
+        os.environ["FACILITATOR_UPDATE_FROM_BOARD"] = "1"
+        try:
+            idle = load_cli(self.board.outer)
+        finally:
+            os.environ.pop("FACILITATOR_UPDATE_FROM_BOARD", None)
+        self.assertTrue(idle.FROM_BOARD)
+        import contextlib
+        import io
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            idle.stop_directly(idle.load_config(), ["stop"])
+        self.assertTrue(until(lambda: not _alive(pid), 10), "the idle stop left the operator running")
+        self.assertNotIn("keeps your agents running", said.getvalue())
+        self.board.start()
 
 
 def _alive(pid):

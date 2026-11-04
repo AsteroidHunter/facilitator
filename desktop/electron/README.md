@@ -90,9 +90,9 @@ are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts
 - Quit (the app menu, the Dock, the menu bar item, or a logout, restart or shutdown)
   stops the board, adopted or started, with one SIGTERM, and frees both ports. Before
   that it may ask, in this order: the terminal's "terminate running processes?";
-  "Quit Facilitator?" when an agent listens on a project or holds a card ("The board
-  stops: the agents listening on N projects lose it, and your phone cannot reach it
-  until you open Facilitator again.", Quit or Cancel, with "Don't ask again", which
+  "Quit Facilitator?" when an agent listens on a project or holds a card ("Quitting
+  also stops the agents this app started, and the board. Agents listening on N projects
+  lose the board, and your phone can't reach it until you open Facilitator again.", Quit or Cancel, with "Don't ask again", which
   the profile keeps); and the page's "Leave site?". `facilitator stop` asks the first
   and the last, never the agents one; a logout, restart or shutdown never asks the
   agents one; a SIGTERM or SIGINT asks none. Any Cancel keeps everything running.

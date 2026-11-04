@@ -223,10 +223,15 @@ class Case(unittest.TestCase):
                     proc.kill()
                     proc.wait()
         for info in self.infos:
-            pid = self.operator_pid(info)    # an operator this case caused to exist
-            if pid and pid_alive(pid):
-                os.kill(pid, signal.SIGTERM)
-                wait_until(lambda: not pid_alive(pid), STOP_WAIT)
+            # an operator this case caused to exist, even one still being started by a
+            # guard that was killed: give that start a moment, then end every operator
+            # that runs from this fixture's folder
+            program = str(Path(info["board"]) / "app" / "agent_operator" / "agent_operator.py")
+            if subprocess.run(["/usr/bin/pgrep", "-f", program], capture_output=True).returncode == 0:
+                time.sleep(1)
+            subprocess.run(["/usr/bin/pkill", "-f", program], capture_output=True)
+            wait_until(lambda: subprocess.run(["/usr/bin/pgrep", "-f", program],
+                                              capture_output=True).returncode != 0, STOP_WAIT)
         for pid in self.pids:
             if pid_alive(pid):
                 os.kill(pid, signal.SIGTERM)
@@ -1211,6 +1216,7 @@ class BoardGuardCases(Case):
         # a guard killed outright leaves the record naming it
         run, pid = self.owned(info, flags=("--own-board", "--bundle", bundle))
         guard_pid = run.proc.pid
+        self.operator_runs(info)   # a guard killed mid-start would leave its operator unseen
         run.proc.kill()
         run.proc.wait(timeout=5)
         record, _ = self.record(info)
