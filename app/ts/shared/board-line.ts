@@ -16,7 +16,8 @@
    would leave the board no room to answer. A SharedWorker (board-line-worker.js)
    holds the one line and hands each line it hears to every window; it belongs
    to no window, so closing any one of them hands nothing over. A browser with
-   no SharedWorker, or one whose worker does not load, opens a line in the page.
+   no SharedWorker, or one whose worker does not load, opens a line in the page,
+   and so does a page that asks for its own (own), the phone, which is one page.
    The Mac's narrow view, the phone document inside the board, takes the board's
    lines from the page around it (relay) and opens none.
 
@@ -30,7 +31,7 @@
   const FLOOR_MS = 1000;        // at most one reading a ring asks for in a second; a burst after one becomes one more
   const RING_WAIT_MS = 250;     // a ring that lands in a card's motion is tried again this much later
   const RETRY_MS = 1200;        // a ring's reading that did not get through is tried again at the old timer's pace
-  const DEAD_MS = 40000;        // no line for this long (the board repeats one every 15 s): the line is dead
+  const DEAD_MS = 20000;        // no line for this long (the board repeats one every 15 s): the line is dead
   const CLOSED_MS = 30000;      // a line the browser gave up on (a 503 or a 401) is opened again after this
   const WORKER_DEAD_MS = 45000; // a page that hears nothing from its worker for this long joins it again
   const EVENTS_URL = "/events";
@@ -131,11 +132,12 @@
   }
 
   // A window's own way to the line: the shared worker when the browser has
-  // one and it loads, else a hub in the page. hear is told every message.
+  // one and it loads and the page did not ask for its own line (alone), else a
+  // hub in the page. hear is told every message.
   // stop and start are for the page leaving and coming back (pagehide and
   // pageshow): a page kept in the back and forward cache holds no line, and the
   // worker it left may have gone by the time it comes back, so it joins anew.
-  function browserFeed(hear: BoardLineListener) {
+  function browserFeed(hear: BoardLineListener, alone: boolean) {
     let port: MessagePort | null = null, own: BoardLineHub | null = null, quiet = 0, on = false;
     function arm() { root.clearTimeout(quiet); quiet = root.setTimeout(rejoin, WORKER_DEAD_MS); }
     // nothing from the worker for a while: a worker that died, or a page that
@@ -144,7 +146,7 @@
     function join() {
       if (!on) return;
       if (own) { ownLine(); return; }
-      if (typeof root.SharedWorker === "function") {
+      if (!alone && typeof root.SharedWorker === "function") {
         let shared = null;
         try { shared = new root.SharedWorker(WORKER_URL, { name: WORKER_NAME }); } catch (_) { shared = null; }
         if (shared) {
@@ -200,6 +202,7 @@
   //   down()     the line is down: the timed check runs, as before the line.
   //              Said once at the start, since no line is open yet
   //   first      the page's reading at load, still out: counted as in flight
+  //   own        the page holds its own line and joins no shared worker
   //   feed       for the narrow view: another client's relay to listen to
   // and is answered with the client: up (whether the line is up now), check()
   // (one reading now, through the same gate, for a page shown again or
@@ -294,7 +297,7 @@
     };
     if (typeof page.feed === "function") feed = page.feed(hear);
     else {
-      const own = browserFeed(hear);
+      const own = browserFeed(hear, page.own === true);
       feed = () => own.stop();
       own.start();
       if (typeof root.addEventListener === "function") {
