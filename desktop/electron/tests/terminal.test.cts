@@ -348,7 +348,7 @@ test("SIGTERM with a job running quits without asking, and the shells and their 
 // a project made on one of the person's servers: its dir is a path on that server,
 // here one that also exists on this Mac (alpha's folder), which the shell must not
 // take. the record and the server are written into a stopped board, as the board
-// itself writes them (app/server.py _post_project, app/remote_link.py Store)
+// itself writes them (app/server.py _post_project, app/operator_link.py Store)
 test("a project whose folder is on a server: its shell runs in this Mac's home folder, and the page says so",
   { timeout: 240000 }, async () => {
     const info = makeFixture();

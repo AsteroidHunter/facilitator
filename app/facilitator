@@ -117,12 +117,12 @@
       prints the one line the owner runs on the server, logged in there by
       hand, and the code it asks for: that puts the skill, the runbook and
       the docs in ~/.facilitator on the server, trades the code for the
-      server's own key and starts the server's link, which keeps connecting
-      out to the board from then on. --name is needed and names the
+      server's own key and starts a small program there, the operator, which
+      keeps the server connected to this board from then on. --name is needed and names the
       server; the name is never taken from the server itself. Pairing a name
       already paired pairs that server again. The server's folders are then
       on the board's folder picker. list shows each server and whether its
-      link is connected; remove forgets a server on this Mac, with its
+      server is connected; remove forgets a server on this Mac, with its
       projects' keys, and leaves the server's own files for the owner to
       delete. add is retired: the board no longer logs in to servers.
   facilitator bridge [on|off] [--dry-run]
@@ -2505,8 +2505,8 @@ def remote_pair(words):
     print()
     print(f"Pairing code: {said['code']}   (works once, for {said.get('minutes', 10)} minutes)")
     print()
-    print("It puts the facilitator skill in ~/.facilitator on the server and starts the server's")
-    print("link, which connects out to this board over Tailscale. Nothing logs in to the server.")
+    print("It puts the facilitator skill in ~/.facilitator on the server and connects the server to this")
+    print("board over Tailscale. Nothing logs in to the server.")
 
 
 def heard_words(heard):
@@ -2521,14 +2521,14 @@ def heard_words(heard):
 
 
 def remote_list():
-    import remote_link
+    import operator_link
     status, said = board_call("GET", "/remote/servers")
     running = status == 200 and isinstance(said, dict)
     if running:
         servers, door = said.get("servers", []), said.get("door")
     else:
         # the board is down, or older than pairing and in need of a restart
-        servers, door = [{"name": s["name"]} for s in remote_link.Store(DATA).servers()], None
+        servers, door = [{"name": s["name"]} for s in operator_link.Store(DATA).servers()], None
     if not servers:
         print("No servers. Pair one with: facilitator remote pair --name NAME")
     for s in servers:
@@ -2544,8 +2544,8 @@ def remote_list():
 
 
 def remote_remove(named):
-    import remote_link
-    store = remote_link.Store(DATA)
+    import operator_link
+    store = operator_link.Store(DATA)
     servers = store.servers()
     folded = named.casefold()
     hit = next((s for s in servers if s["id"] == named or s["name"].casefold() == folded), None)
@@ -2556,13 +2556,13 @@ def remote_remove(named):
         # the board is down, so the file is the only record, and the board
         # drops that server's keys when it starts
         store.save_servers([s for s in servers if s is not hit])
-        ok(f"Forgot {hit['name']} on this Mac; its projects' keys no longer work.")
+        ok(f"Removed {hit['name']}. It can no longer reach this board.")
         skipped("The board is not running; it starts without that server.")
     elif status == 200:
-        ok(f"Forgot {hit['name']} on this Mac; its link and its projects' keys no longer work.")
+        ok(f"Removed {hit['name']}. It can no longer reach this board.")
     else:
         sys.exit(problem(f"The board did not forget {hit['name']}: {(said or {}).get('error', status)}.", blank=False))
-    print(f"On {hit['name']} itself the link stops at its next try. ~/{REMOTE_TOP} and the skill's links")
+    print(f"On {hit['name']}, its connection stops by itself. ~/{REMOTE_TOP} and the skill's links")
     print("in ~/.agents/skills and ~/.claude/skills there can be deleted by hand.")
 
 
@@ -4060,12 +4060,13 @@ def stage(name):
 
 # the files a running board has loaded and a reload cannot bring in: its Python
 # in app/ and the packages the requirements files install. Pages, scripts and
-# styles are read from disk on every request, and the tests, the tools and this
+# styles are read from disk on every request, and the tests, the tools, the
+# operator (its own program, which the board only hands out) and this
 # command are no part of the server
 def server_file(path):
     """Whether a file the pull changed, named from the checkout's top, is one
     of the board's own code."""
-    if not path.startswith("app/") or path.startswith(("app/tests/", "app/tools/")):
+    if not path.startswith("app/") or path.startswith(("app/tests/", "app/tools/", "app/agent_operator/")):
         return False
     name = path.rsplit("/", 1)[-1]
     return name.endswith(".py") or (name.startswith("requirements") and name.endswith(".txt"))
