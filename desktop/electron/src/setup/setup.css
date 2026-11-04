@@ -27,9 +27,8 @@ body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); curs
   box-shadow:0 1px 2px rgba(33,29,23,.05), 0 10px 28px rgba(33,29,23,.07)}
 #term .xterm{padding:16px 18px; height:100%}
 #term .xterm-viewport{background:transparent !important; scrollbar-width:none}
-/* xterm draws its own scrollbar: a thin one in the padding at the right, clear of the text */
-#term .xterm-scrollable-element > .scrollbar{width:10px !important; right:3px !important}
-#term .xterm-scrollable-element > .scrollbar > .slider{width:5px !important; left:2.5px !important; border-radius:3px; background:rgba(33,29,23,.22) !important}
+/* xterm draws its own scrollbar: none is shown, as on the mock; the wheel and trackpad still scroll */
+#term .xterm-scrollable-element > .scrollbar{opacity:0 !important; pointer-events:none !important}
 
 #action{flex:none; display:flex; justify-content:center; margin-top:12px}
 #action[hidden]{display:none}

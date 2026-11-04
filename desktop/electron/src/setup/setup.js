@@ -117,6 +117,8 @@
       const cell = term._core._renderService.dimensions.css.cell;
       if (!cell.width || !cell.height) return false;
       const cols = Math.max(20, Math.floor((box.clientWidth - 36) / cell.width));
+      // the text block stands in the middle of the box: the same room on both sides, at least 18px, as on the mock
+      (box.firstElementChild).style.padding = `16px ${Math.floor((box.clientWidth - cols * cell.width) / 2)}px`;
       const rows = Math.max(4, Math.floor((box.clientHeight - 32) / cell.height));
       if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
       if (term.cols !== sent.cols || term.rows !== sent.rows) {

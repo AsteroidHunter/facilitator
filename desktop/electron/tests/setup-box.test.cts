@@ -136,7 +136,7 @@ test("the box runs the installer, answers y and n as Terminal does, then the boa
       await until(info, "Facilitator is ready!");
       await until(info, "Starting the board.");
       if (SHOTS) await shot(info, "done.png");
-      const all = (await lines(info)).join("\n");
+      const all = flat(await lines(info));
       assert.match(all, /✓ facilitator command and agent skill installed/);
       assert.doesNotMatch(all, /Next steps/);
       // the setup is written down, the board starts and the page opens
