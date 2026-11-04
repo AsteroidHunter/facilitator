@@ -36,16 +36,26 @@ function configPort(checkout?) {
   }
 }
 
-// throws when a launch would break a rule; returns the fixture folder
+// throws when a launch would break a rule; returns the fixture folder. a release build
+// keeps its board in a folder of its own, which the run names (FACILITATOR_APP_BOARD) and
+// which may lie anywhere inside the fixture, as the app's Application Support folder does
+// on a person's Mac; the other builds run in the fixture's board
 function checkLaunch({ env, executable, allowNoProfile = false }) {
   const fail = why => { throw new Error("isolation: " + why); };
-  const port = String(env.FACILITATOR_APP_PORT || configPort(real(env.FACILITATOR_APP_CHECKOUT || "/")) || "");
+  const release = executable.includes("/out/release-");
+  if (release && !env.FACILITATOR_APP_BOARD) fail("a release build needs FACILITATOR_APP_BOARD, or it runs in the account's own folder");
+  if (!release && env.FACILITATOR_APP_BOARD) fail("only a release build takes FACILITATOR_APP_BOARD");
+  const port = String(env.FACILITATOR_APP_PORT || configPort(real(env.FACILITATOR_APP_BOARD || env.FACILITATOR_APP_CHECKOUT || "/")) || "");
   if (!port || LIVE_PORTS.has(port) || LIVE_PORTS.has(String(Number(port) + 1)))
     fail("the port must be a fixture's, never 8877 or 8878");
   if (env.FACILITATOR_TEST_PORT && env.FACILITATOR_TEST_PORT !== port) fail("the fixture's two port variables differ");
-  const checkout = real(env.FACILITATOR_APP_CHECKOUT || "/");
-  const fixture = path.dirname(checkout);
+  const checkout = real(env.FACILITATOR_APP_BOARD || env.FACILITATOR_APP_CHECKOUT || "/");
   const tmp = real(os.tmpdir());
+  let fixture = path.dirname(checkout);
+  if (release) {
+    fixture = checkout;
+    while (path.dirname(fixture) !== tmp && path.dirname(fixture) !== fixture) fixture = path.dirname(fixture);
+  }
   if (path.dirname(fixture) !== tmp || !path.basename(fixture).startsWith("facilitator-app-fixture-") ||
       path.basename(checkout) !== "board")
     fail("the board must be a fixture's board in the system temporary folder");

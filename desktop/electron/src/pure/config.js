@@ -3,6 +3,7 @@
 // the board's own data/run.config.json read the way the server reads it, else 8877.
 // the words are the root's own
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const NO_FOLDER = "No board folder is set for this app.";
@@ -62,11 +63,24 @@ function settle(folder, portText, source, env, realpath) {
   return { folder: realOrSame(folder, realpath), port, source, env: kept };
 }
 
-function resolveConfig(env, baked, realpath = fs.realpathSync, readFile = fs.readFileSync) {
+// the board folder of a release build: the app's own folder in the person's Library,
+// holding the program the app copied there and the board's data/
+function appBoardFolder(home = os.homedir()) {
+  return path.join(home, "Library", "Application Support", "Facilitator", "board");
+}
+
+function resolveConfig(env, baked, realpath = fs.realpathSync, readFile = fs.readFileSync, home = os.homedir()) {
   let folder = null;
   let source = baked ? "file" : "none";
   let extra = {};
-  if (env.FACILITATOR_APP_CHECKOUT) {
+  if (baked && baked.layout === "app") {
+    // a release build keeps its board in its own folder. only a test run, which also
+    // names a profile of its own, may name another folder, so a stray variable on a
+    // person's Mac never moves the board; FACILITATOR_APP_CHECKOUT means nothing here
+    folder = env.FACILITATOR_APP_BOARD && env.FACILITATOR_APP_PROFILE ? env.FACILITATOR_APP_BOARD : appBoardFolder(home);
+    source = "app";
+    extra = baked.env ?? {};
+  } else if (env.FACILITATOR_APP_CHECKOUT) {
     folder = env.FACILITATOR_APP_CHECKOUT;
     source = "env";
   } else if (baked && baked.checkout) {
@@ -126,5 +140,5 @@ function guardFlags(env, bundle) {
   return flags;
 }
 
-module.exports = { resolveConfig, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, reloadsAtReady,
+module.exports = { resolveConfig, appBoardFolder, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, reloadsAtReady,
                    guardFlags, NO_FOLDER, NEEDED, DEFAULT_PORT, PORT_MIN, PORT_MAX };

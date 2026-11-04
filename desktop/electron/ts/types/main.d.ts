@@ -22,6 +22,25 @@ interface AppLog extends Logger {
   pending: () => number;
 }
 
+// what prepareBoardFolder is given (board-folder.js): the folder, the bundle's Resources,
+// the board's port and the log; the environment for the commands it runs and the probe of
+// the port are the tests' to replace
+interface BoardFolderOptions {
+  folder: string;
+  resources: string;
+  port: number;
+  log: Logger;
+  env?: NodeJS.ProcessEnv;
+  probe?: (port: number) => Promise<boolean>;
+}
+
+// what laying out a release build's board folder came to (board-folder.js): either
+// ready (what was done, and whether the first-open setup still has to run), or the step
+// that failed with the sentence the status view shows
+type BoardFolderResult =
+  | { ok: true; copied: boolean; stopped: boolean; venvMade: boolean; setupNeeded: boolean }
+  | { ok: false; step: string; text: string };
+
 // the app's own few settings in its profile (app-settings.js)
 interface AppSettings {
   askBeforeQuit?: boolean;

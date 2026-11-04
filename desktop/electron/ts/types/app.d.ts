@@ -61,7 +61,11 @@ type UsableTrigger = "launch" | "reload" | "reopen";
 
 // where the board folder came from (pure/config.js): the environment, the file baked
 // into the bundle, or nowhere
-type ConfigSource = "env" | "file" | "none";
+type ConfigSource = "env" | "file" | "app" | "none";
+
+// how a bundle keeps its board (pure/profile.js): "app" for a release build's own board
+// folder, "checkout" for a cloned folder baked in, null for neither
+type Layout = "app" | "checkout" | null;
 
 // the board's data/run.config.json as the app reads it, its fields not yet checked
 interface RunConfig {
@@ -80,8 +84,17 @@ interface ResolvedConfig {
   env?: Environment;
 }
 
+// a release build's program.json (pure/board-folder.js): the board's program as the bundle
+// carries it, the version it was built for and the SHA-256 of each file
+interface ProgramManifest {
+  layout: "app";
+  version: string;
+  files: Record<string, string>;
+}
+
 // Contents/Resources/facilitator-app.json as the build bakes it
 interface BakedApp {
+  layout?: string;
   checkout?: string | null;
   env?: Record<string, unknown>;
   source?: string;

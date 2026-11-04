@@ -18,12 +18,14 @@ class StatusView {
   declare win: Electron.BrowserWindow;
   declare view: Electron.WebContentsView | null;
   declare state: "none" | "starting" | "error";
+  declare text: string | null;
   declare onRetry: (() => void) | null;
   declare fit: () => void;
   constructor(win: Electron.BrowserWindow) {
     this.win = win;
     this.view = null;
     this.state = "none";
+    this.text = null;
     this.onRetry = null;
     this.fit = () => this._fit();
     win.on("resize", this.fit);
@@ -47,6 +49,7 @@ class StatusView {
   // has loaded
   show(state: "starting" | "error", text: string, onRetry: (() => void) | null = null, button = "Try again") {
     this.state = state;
+    this.text = text;
     this.onRetry = state === "error" ? onRetry : null;
     if (!this.view) {
       this.view = new WebContentsView({
@@ -65,6 +68,7 @@ class StatusView {
 
   hide() {
     this.state = "none";
+    this.text = null;
     this.onRetry = null;
     const view = this.view;
     if (!view) return;

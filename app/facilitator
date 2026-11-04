@@ -988,6 +988,17 @@ def app_board_port(wait):
 APP_PROJECT = CLONE / "desktop" / "electron"
 
 
+def app_layout():
+    """Whether this folder is the board folder of a downloaded app: the app copied
+    its program here and listed it in program.json, with "layout": "app". Such a
+    folder has no desktop/electron, because the app is the bundle that copied it
+    here, not something built from this folder."""
+    try:
+        return json.loads((CLONE / "program.json").read_text()).get("layout") == "app"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def recorded_tool(name):
     """A tool the install recorded in data/desktop-app.json (node, npm), when it
     is still an executable file; else None."""
@@ -1134,6 +1145,11 @@ def bring_in_new_copy(app, port, dry, always=False):
     update a rebuild that fails is only noted (app_rebuild_failed) and the old
     copy is returned: the update says it after the board's restart."""
     global app_rebuild_failed
+    # the app of an app layout is not built from this folder, so there is nothing to
+    # compare and nothing to rebuild; only facilitator app restart has a meaning here,
+    # and it says why it cannot be done
+    if app_layout() and not always:
+        return app
     changed, packages = app_change(app)
     if changed is None:
         if always:

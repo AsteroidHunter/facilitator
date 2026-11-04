@@ -48,5 +48,28 @@ function removeFixture(info?) {
   return out;
 }
 
-module.exports = { makeFixture, removeFixture, PYTHON } satisfies Api;
-export type Api = { makeFixture: typeof makeFixture; removeFixture: typeof removeFixture; PYTHON: typeof PYTHON };
+// a fixture for a release build: the fixture's ports, home, profile, logs and board data,
+// but the board folder is the build's own to lay out, in a folder whose name has a space, as
+// the app's Application Support folder does. it holds only data/ with the fixture's
+// run.config.json, seed.json and profile.json, and, when setup is true, the marker the first-open
+// screen writes. info.board names that folder, and FACILITATOR_APP_CHECKOUT is gone from the
+// environment, so nothing of the build's can run from the fixture's finished board
+function makeReleaseFixture({ setup = true }: { setup?: boolean } = {}) {
+  const info = makeFixture();
+  const board = path.join(info.fixture, "Application Support", "board");
+  const data = path.join(board, "data");
+  fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+  for (const name of ["run.config.json", "seed.json", "profile.json"])
+    fs.copyFileSync(path.join(info.board, "data", name), path.join(data, name));
+  if (setup) fs.writeFileSync(path.join(data, ".facilitator-app-setup.json"), "{}\n");
+  const fixtureBoard = info.board;
+  fs.rmSync(fixtureBoard, { recursive: true, force: true });
+  info.board = board;
+  delete info.env.FACILITATOR_APP_CHECKOUT;
+  info.env.FACILITATOR_APP_BOARD = board;
+  fs.writeFileSync(info.env_file, JSON.stringify(info.env, null, 2) + "\n");
+  return info;
+}
+
+module.exports = { makeFixture, makeReleaseFixture, removeFixture, PYTHON } satisfies Api;
+export type Api = { makeFixture: typeof makeFixture; makeReleaseFixture: typeof makeReleaseFixture; removeFixture: typeof removeFixture; PYTHON: typeof PYTHON };

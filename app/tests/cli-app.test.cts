@@ -431,6 +431,86 @@ test("status says the app runs the board", { skip: !DARWIN }, async () => {
   assert.match(got.out, /server up, 0 boxes, 0 queued \| .*\| run by the Facilitator app/);
 });
 
+// the board folder of a downloaded app: the app copied the program here and wrote program.json
+// with "layout": "app". there is no desktop/electron in it, because the app is the bundle that
+// copied the program, not something built from this folder
+const APP_LAYOUT = JSON.stringify({ layout: "app", version: "0.4.15", files: {} });
+// a stand-in that fails the case when the command looks at the app's own code or builds the app
+const NO_REBUILD = [
+  "def _no(*a, **k):",
+  "    raise AssertionError('the command looked at the app\\'s own code')",
+  "cli.app_change = _no",
+  "cli.app_fingerprints_now = _no",
+  "cli.build_new_copy = _no",
+  "cli.app_install_step = _no",
+].join("\n");
+
+test("in an app layout restart goes through the app and never looks at, or rebuilds, the app", { skip: !DARWIN }, async () => {
+  await writeFile(path.join(clone, "program.json"), APP_LAYOUT);
+  try {
+    const running = await appRunning();
+    const before = (await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])).stdout.trim();
+    const got = await py(`${NO_REBUILD}\n${command("cli.cmd_restart(['restart'])")}`);
+    const said = lastJson(got.out);
+    assert.equal(said.exit, 0, got.out + got.err);
+    assert.match(got.out, /Board restarted\./);
+    assert.doesNotMatch(got.out, /app: |rebuilt|building/);
+    assert.deepEqual(said.opened, []);
+    assert.deepEqual(await marks(running.marker), ["usr1"]);
+    const after = (await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])).stdout.trim();
+    assert.notEqual(after, before, "the server was not replaced");
+    // the dry run says what the plain one does, and signals nothing
+    const dry = await py(`${NO_REBUILD}\n${command("cli.cmd_restart(['restart', '--dry-run'])")}`);
+    assert.match(dry.out, /restart: would ask the Facilitator app to restart the board/);
+    assert.deepEqual(await marks(running.marker), ["usr1"]);
+  } finally {
+    await rm(path.join(clone, "program.json"), { force: true });
+  }
+});
+
+test("in an app layout run opens the app, status says the app runs the board, and stop asks the app to quit", { skip: !DARWIN }, async () => {
+  await writeFile(path.join(clone, "program.json"), APP_LAYOUT);
+  try {
+    const running = await appRunning();
+    const run = await py(`${NO_REBUILD}\n${command("cli.cmd_run(['run'])")}`);
+    assert.equal(lastJson(run.out).exit, 0, run.out + run.err);
+    assert.deepEqual(lastJson(run.out).opened, [bundle]);
+    assert.match(run.out, new RegExp(`Board up on http://127\\.0\\.0\\.1:${port}`));
+    assert.doesNotMatch(run.out, /facilitator app install/);
+    const status = await py(command("cli.cmd_status()"));
+    assert.match(status.out, /server up, 0 boxes, 0 queued \| .*\| run by the Facilitator app/);
+    const stop = await py(`${NO_REBUILD}\n${command("cli.cmd_stop(['stop'])")}`);
+    assert.equal(lastJson(stop.out).exit, 0, stop.out + stop.err);
+    assert.match(stop.out, /Board stopped\. Facilitator quit\./);
+    assert.deepEqual(await marks(running.marker), ["usr2"]);
+    assert.equal(alive(running.app.pid!), false);
+  } finally {
+    await rm(path.join(clone, "program.json"), { force: true });
+  }
+});
+
+test("app_layout is true only for a program.json of the app's layout", { skip: !DARWIN }, async () => {
+  const layoutNow = async () => lastJson((await py("print(json.dumps(cli.app_layout()))")).out);
+  assert.equal(await layoutNow(), false, "a cloned folder has no program.json");
+  try {
+    for (const [text, want] of [[APP_LAYOUT, true], ['{"layout": "checkout"}', false], ["[]", false], ["not json", false], ["null", false]] as [string, boolean][]) {
+      await writeFile(path.join(clone, "program.json"), text);
+      assert.equal(await layoutNow(), want, text);
+    }
+  } finally {
+    await rm(path.join(clone, "program.json"), { force: true });
+  }
+});
+
+test("a cloned folder still compares the app's code before restart, so only app layouts skip it", { skip: !DARWIN }, async () => {
+  const running = await appRunning();
+  const got = await py(`calls = []\ncli.app_change = lambda app: (calls.append('change'), (False, False))[1]\n`
+    + command("cli.cmd_restart(['restart'])", "print('calls=' + ','.join(calls))"));
+  assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
+  assert.match(got.out, /^calls=change$/m);
+  assert.deepEqual(await marks(running.marker), ["usr1"]);
+});
+
 test("a stale record is not believed: dead pids, or a pid whose start time differs", { skip: !DARWIN }, async () => {
   const running = await appRunning();
   const got = await py([
