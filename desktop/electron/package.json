@@ -12,7 +12,8 @@
     "test": "node scripts/run-tests.mjs",
     "test:dev": "node scripts/run-tests.mjs --dev",
     "build:test": "node scripts/build.mjs test",
-    "build:owner": "node scripts/build.mjs owner"
+    "build:owner": "node scripts/build.mjs owner",
+    "build:release": "node scripts/build.mjs release"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
