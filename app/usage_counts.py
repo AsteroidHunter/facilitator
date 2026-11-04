@@ -7,7 +7,7 @@ board's token counter, and nothing else:
 
   transcript.jsonl   the board's own record of what happened, one row per
                      event with its time. Rows are counted by kind and never
-                     read for their words: messages sent ("user"), cards made
+                     read for their words: messages sent ("user", and "widget" for those typed in a card's widget), cards made
                      ("create"), cards closed ("done"), projects added
                      ("project") and completed agent replies ("agent"), each
                      reply split by the agent_kind the board writes on it
@@ -171,8 +171,9 @@ PHONE_KEEP = (BACKLOG_DAYS + 2) * 86400   # seconds of phone openings kept: ever
 READ_CHUNK = 65536        # bytes the transcript is read backwards in
 
 # the transcript kinds that are the owner's own doing: a message sent, a card
-# made, closed, reopened or removed, a project or a page added or taken away
-OWNER_KINDS = frozenset(("user", "create", "done", "undone", "delete", "project", "page+", "page-"))
+# made, closed, reopened or removed, a project or a page added or taken away,
+# or a message typed in a card's widget ("widget"; the widget's answers are not)
+OWNER_KINDS = frozenset(("user", "widget", "create", "done", "undone", "delete", "project", "page+", "page-"))
 VERSION = re.compile(rb'id="npversion">(v[0-9]+\.[0-9]+\.[0-9]+)<')
 EMAIL_PART = r"[^@\s\x00-\x1f\x7f]+"
 EMAIL = re.compile(f"{EMAIL_PART}@{EMAIL_PART}\\.{EMAIL_PART}")
@@ -347,7 +348,7 @@ def day_counts(days: list[dt.date], transcript: Path, phone_file: Path) -> dict:
             continue   # an agent put this message on the card: not his message, not his time
         if kind in OWNER_KINDS:
             t["owner"].append(row["ts"])
-        if kind == "user":
+        if kind == "user" or kind == "widget":
             t["user"] += 1
         elif kind == "create":
             t["create"].add(row.get("box"))
