@@ -1008,7 +1008,7 @@ function phoneOpenDrawer(id: string){
 function phoneAdvance(id: string | null){
   if (selectedId !== id) return;
   const typing = !!els[id!]?.field.focused();
-  const next = jumpNextYellow(id, null, navigationPool(lastState!, id));
+  const next = jumpNextYellow(id, null, navigationPool(lastState!, id, true));
   if (typing && next && els[next]) focusBoxAtEnd(els[next]);
 }
 function armPhoneEnterAgain(id: string, op: PhoneSendOp, source = "enter"){
@@ -1435,6 +1435,7 @@ function doSend(id: string, opts?: { advance?: boolean }){
   }
   tracePhone("note", "operation", { op: op.id, box: id, outcome: "minted" });
   op.followView = captureSentView(id);
+  holdListOrder(id);   // the list keeps the order on screen while the reader works
   op.advance = opts.advance !== false;
   const motion = armSentMotion(el);
   el.ta.value = "";
@@ -2529,6 +2530,13 @@ document.getElementById("tik-page-back")!.addEventListener("click", () => pageTi
 document.getElementById("tik-page")!.addEventListener("click", () => pageTicketNames(1));
 document.getElementById("tv-deferred")!.addEventListener("click", () => setView("deferred"));
 document.getElementById("tv-done")!.addEventListener("click", () => setView("done"));
+// the list held still after a send (holdListOrder) catches up on a tap in it; the
+// cards around the one on show are the new neighbours once it has
+installHeldOrder(document.getElementById("tickets"), () => {
+  if (!lastState) return;
+  renderTickets(lastState);
+  reachLater();
+});
 // press feedback, as on the board: every name, selected or not, takes .pressed
 // while a finger, pointer or Enter/Space holds it, and the stylesheet eases a
 // modest inset shade in over 80ms and back out over 160ms. a phone tap is often
@@ -5295,8 +5303,8 @@ reconcile();
 // The laptop walks its chosen workspace. The phone has no workspace chooser,
 // so the selected card names that local context; the drawer still shows the
 // whole lane and selecting one of its other cards changes the context.
-function navigationPool(state: PhoneBoard, anchorId = selectedId){
-  const pool = viewPool(state);
+function navigationPool(state: PhoneBoard, anchorId = selectedId, real = false){
+  const pool = viewPool(state, real);
   const anchor: PhoneAnchor | undefined = state.boxes.find(b => b.id === anchorId);
   return anchor && anchor.ws ? pool.filter(b => b.ws === anchor.ws) : pool;
 }

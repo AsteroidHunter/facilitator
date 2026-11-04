@@ -3380,6 +3380,7 @@ async function doSend(id: string, opts: DeskSendOpts){
   if (!text) return;
   const reopen = boxDone(id);   // before the send; the poll below clears the flag
   const followView = captureSentView(id);
+  holdListOrder(id);   // the list keeps the order on screen while the reader works
   // the words leave the row at the press and stand in the sent panel; one that
   // does not get through stays there under its mark, and the cross gives them back
   const motion = armSentMotion(el);
@@ -8205,6 +8206,7 @@ function renderMiniCards(state: BoardReading){
         // card, and the words leave the row with it: one that does not get
         // through stays in the panel under its mark, and the cross gives them back
         const own = miniEls[b.id];
+        holdListOrder(b.id);
         const motion = armSentMotion(own);
         // via=mini says this was typed in the small card. The big card sends
         // no marker at all, so the agent can tell the two apart and the
@@ -8333,6 +8335,8 @@ poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) :
 // the cards waiting on the reader are listed newest turn first when the board's
 // waitnewest setting is "1", and oldest first otherwise (the settings page)
 waitNewestFirst = () => settingsStore.getItem("waitnewest") === "1";
+// the list held still after a send (holdListOrder) catches up on a click in it
+installHeldOrder(document.getElementById("tickets"), () => { if (lastState) renderCarousel(lastState); });
 
 function carouselRow(state: BoardReading){
   const w = curWs(state);
