@@ -142,6 +142,12 @@ Link cards only when the person asks you to, and never on your own: do not link 
 
 When you split a card, continue one in a new card, or fold one into another on the person's word, write the matching line once in your first reply on the new or merged card: `continues:: [[Earlier title]]`, `split from:: [[Original title]]`, or `merged into:: [[Target title]]`.
 
+A `[[title]]` in your reply, or in a message you send, links to the card with exactly that title; one that names no card waits, and links once a card gets that title. When you are not sure of a title, look it up first. `GET /titles?q=WORDS` answers up to 10 cards whose titles best match the words, in any order, best first, each `{id, title, owner, section}`; on a server it answers only your lane's cards:
+
+    curl -sS -K "$KEY" "http://127.0.0.1:$PORT/titles?q=mic+check"
+
+If a title names no card but is close to a card's title, the board stores nothing and answers 409 naming the close titles, for example `[[Mic chek]] names no card; close: [[Mic check]]. Fix it, or mark a new card's title with new:: in front.` `wait --reply` shows it as `reply_failed`. Fix the title and send again. If you mean a card still to be made, write `new:: [[Its title]]`: the board skips the check, keeps the link waiting, and shows only the title. On a server, only your lane's titles count as close.
+
 ## Card properties
 
 When you start work for a card on a git branch, set the card's branch, and its status in a few words on where that work stands; change the status as the work moves, and when the work is merged or dropped, clear both with an empty value:
