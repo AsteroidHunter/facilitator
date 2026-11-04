@@ -150,6 +150,10 @@ When you start work for a card on a git branch, set the card's branch, and its s
 
 `agent=` names you, as on `/link`. Each is one line of free text, up to 200 characters (write a space as `+`), kept with when it was set and by whom; setting the value it already has changes nothing. The status is your own word and is not the card's section or colour. `GET /props?box=ID` answers the card's `id` (it never changes; the board shows `m12` as 12), `title`, `owner` (its lane), `section`, `made`, `changed`, `branch` and `status`. `made` and `changed` are kept on the card in `state.json` and move with every row the board writes about it to `transcript.jsonl`: the time of its create row and of its newest row, so a message, a reply, a rename, a move or a link counts as a change and reading a card does not. A card saved before the board kept them was given both once from the transcript; they no longer depend on it. Times are seconds since 1970, as on `/links`. The branch and the status outlast renames and restarts, wait in the Bin with the card and go when it is deleted for good. The board does not show any of this.
 
+## Reminders
+
+Set a schedule when the person asks for work later or on a repeat: `POST /schedule?box=ID&agent=NAME`, body `{"text":"...","at":"2026-11-05T09:00"}` once, or `{"text":"...","every":"3 days at 9:00 AM"}` to repeat. Write text as a note to yourself that needs no other context. Check the `next` it answers. `GET /schedules?box=ID` lists; `POST /schedule/cancel?id=ID&box=ID` removes.
+
 ## Status changes
 
 - Only the person closes. The agent flags duplicates and proposes merges; Done comes from the person's hand or explicit word.
