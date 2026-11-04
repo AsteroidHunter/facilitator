@@ -110,6 +110,7 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
     block = out;
   }
   const asked: string[] = [], answers: PhoneLeanReadsPageAnswer[] = [], problems: string[] = [];
+  let drawn = 0;   // the list drawn (renderTickets)
   let next: PhoneLeanReadsServe | null = null;
   const flags = { add(){}, remove(){}, toggle(){}, contains: () => false };
   const ctx = vm.createContext({
@@ -121,7 +122,7 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
                 querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }) },
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
-    validateOwners(){}, holdFlags: state => state, apply(){}, renderTickets(){}, syncSelectedHistory(){},
+    validateOwners(){}, holdFlags: state => state, apply(){}, renderTickets(){ drawn++; }, syncSelectedHistory(){},
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
     cardsMoving: () => false, stampText: () => "",
     remoteFaded: () => false, showRemoteFade(){},   // a server's projects fade while its link is down; none is here
@@ -156,6 +157,7 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
   const p = ctx.probe;
   return {
     asked, answers, problems,
+    get drawn(){ return drawn; },
     serve(fn: PhoneLeanReadsServe){ next = fn; },
     get lastState(): { boxes: any[]; [field: string]: any }{ return p.lastState; }, get lastRev(){ return p.lastRev; }, get pollFails(){ return p.pollFails; },
     async read(){ await p.poll(); await p.settle(); return answers.at(-1)!; },
@@ -460,4 +462,22 @@ test("a card that reads two ways at one revision is sent to every phone holding 
     const rebuilt: PhoneLeanReadsMerged = merge(merge(null, held), lean);
     assert.deepEqual(plain(rebuilt.order.map(id => rebuilt.cards.get(id))), now.boxes, name);
   }
+});
+
+test("a reading that brings no new revision draws no list, unless a lane's agent moved", async () => {
+  const p = page();
+  await p.read();
+  assert.equal((await p.read()).changed, false);
+  assert.equal((await p.read()).changed, false);
+  assert.equal(p.drawn, 0, "a reading with the revision the page holds drew the list");
+  // the same revision, with the lane's agent gone: the list names it offline
+  const same = (await get<PhoneState>("/m/state?since=" + p.lastRev, GZ)).body;
+  assert.equal(same.changed, false);
+  const agents = same.live.agents;
+  agents.facilitator = { name: agents.facilitator?.name || "claude", alive: !agents.facilitator?.alive };
+  p.serve(async () => new Response(JSON.stringify(same), { status: 200, headers: { "Content-Type": "application/json" } }));
+  await p.read();
+  assert.equal(p.drawn, 1, "a lane's agent that moved was not drawn in the list");
+  assert.equal(p.lastState.agents.facilitator.alive, agents.facilitator.alive);
+  assert.deepEqual(p.problems, []);
 });

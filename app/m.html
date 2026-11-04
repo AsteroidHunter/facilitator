@@ -6440,14 +6440,19 @@ async function readBoard(){
           }
         } else if (lastState){
           const rendering = tracePhone("begin", "render", { rev: lastRev });
+          const agentsWere = JSON.stringify(lastState.agents || null);
           Object.assign(lastState, data.live || {});
           lastState.fetchedAt = asked;
           sentCatchUp(asked);
           // the board's own clock comes on every answer, changed or not, and a tap
           // names the moment it happened by it
           if (typeof data.now === "number") lastState.now = data.now;
-          renderTickets(lastState);   // who is listening moves without the revision moving
-          // and so does a server's link, which fades its projects
+          // the list is drawn from the cards, which only a new revision moves,
+          // and from each lane's agent (its name, or offline), which moves
+          // without one: with the same cards it is drawn again only when an
+          // agent moved. its ages move with the clock alone (LIST_TICK_MS)
+          if (JSON.stringify(lastState.agents || null) !== agentsWere) renderTickets(lastState);
+          // a server's link moves without the revision too, and fades its projects
           showRemoteFade(remoteFaded(lastState, activeOwner));
           syncSelectedHistory();
           endPhoneTrace(rendering, { rev: lastRev }, null, true);
@@ -8327,10 +8332,10 @@ if (macHost) {
   if (macHost) pollRings = typeof macHost.listen === "function" ? macHost.listen(window, page) : null;
   else if (typeof BoardLine === "object") pollRings = BoardLine.connect({ ...page, own: true });
 }
-// the ages in the list move with the clock alone, so while the page is on
-// screen the list is drawn again from the reading held every LIST_TICK_MS,
-// except while a finger or a run moves the list or a card, when the next tick
-// draws it
+// a reading that brings no new revision draws no list (readBoard), and the ages
+// in the list move with the clock alone, so while the page is on screen the
+// list is drawn again from the reading held every LIST_TICK_MS, except while a
+// finger or a run moves the list or a card, when the next tick draws it
 const LIST_TICK_MS = 30000;
 setInterval(() => {
   if (document.hidden || window.macPhoneInactive || !lastState || listMoving() || cardsMoving()) return;
