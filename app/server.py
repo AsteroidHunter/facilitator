@@ -181,7 +181,12 @@ Endpoints:
                                /send?by=agent would from the agent "reminder",
                                after a line saying which reminder it is and when
                                it was due (see "scheduled messages" below).
-                               Only an agent asks this
+                               {"text": "...", "after": "m12", "latest":
+                               "2026-12-15T17:00"} sets a follow-up instead:
+                               it posts when card m12's work is marked done
+                               (POST /work-done), or once at latest that it
+                               is still waiting and goes on waiting (see
+                               "follow-ups" below). Only an agent asks this
   GET  /schedules?box=ID[&upcoming=N&from=T&to=T] -> the card's schedules,
                                each as set answers it plus its id, text, by,
                                made, paused, last run, misses, skips,
@@ -212,8 +217,15 @@ Endpoints:
   POST /schedule/edit?id=ID&box=ID -> body JSON with any of the fields POST
                                /schedule takes (null clears at, every, until or
                                count): its text, time, repeat or end, keeping
-                               its id. Each of these names the card the
-                               schedule is on, as cancel does
+                               its id; a follow-up's are text and latest.
+                               Each of these names the card the schedule is
+                               on, as cancel does
+  POST /work-done?box=ID[&agent=NAME] -> the agent working the card marks its
+                               work finished: kept on the card as workDone
+                               {ts, agent}, which GET /props reads, and every
+                               follow-up waiting on the card posts. Closing a
+                               card does not do this. Answers {ok, box,
+                               workDone, posted, later}
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
                                a card with a reply, reply count, or pending
@@ -2793,6 +2805,7 @@ LANE_ROUTES = {
     "/magic/answer": "box", "/magic/widget": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "owner",
+    "/work-done": "box",
 }
 
 
@@ -4348,8 +4361,9 @@ def _remove_empty_meta_box(box: dict) -> str:
         for note in _state.get("quicknotes", []):
             if note.get("card") == bid:
                 note["card"] = None
-    # its links go with it, both ways
+    # its links go with it, both ways, and what waits on its work is told
     _drop_links(box)
+    _followups_orphaned(box)
     # its magic box goes with it, once the save that removes the card lands
     if box.get("magic"):
         _magic_sweep_due.append(bid)
@@ -4442,6 +4456,7 @@ def _bin_expire(now: float | None = None) -> list:
             if note.get("card") == card["id"]:
                 note["card"] = None
         _drop_links(card)
+        _followups_orphaned(card)
         if card.get("magic"):
             _magic_sweep_due.append(card["id"])
         _log("expire", card["id"], card.get("title", ""))
@@ -4830,6 +4845,8 @@ def _drop_links(card: dict) -> None:
 # card's worktree (_post_worktree), which a page picks from the lane's own
 # checkouts. Both live on the card's own record, so they outlast renames and
 # restarts, wait in the Bin with the card, and go when it is deleted for good.
+# So does box["workDone"], {ts, agent}, the agent's mark that the card's work
+# is finished (POST /work-done, see follow-ups), which /props reads beside them.
 CARD_PROPS = ("branch", "status")
 PROP_MAX = 200
 
@@ -6363,8 +6380,11 @@ class Query(dict):
     request path for the routes that read a name out of it, the encodings
     the caller takes, for the one route whose answer is compressed,
     whether the request is a local page's and names its own origin, for the
-    routes only a page on this Mac may use (_local_request), and whether an
-    agent sent it rather than a page (_agent_request)."""
+    routes only a page on this Mac may use (_local_request), whether an
+    agent sent it rather than a page (_agent_request), the lane of a
+    request that came through a server's agent door (None for every other),
+    and whether the board itself posts it for a schedule (_schedule_fire),
+    which no request from outside can say."""
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
@@ -6372,6 +6392,8 @@ class Query(dict):
     same_origin: bool = False
     gated: bool = False
     agent: bool = False
+    remote_lane: str | None = None
+    scheduled: bool = False
 
     def one(self, name: str, default: str = "") -> str:
         values = self.get(name)
@@ -9264,7 +9286,8 @@ def _post_send(q: Query, text: str, extra: dict | None = None):
 # the board does not look at them there; a restore has them due again if their
 # time went by. A card deleted for good takes them along.
 #
-# Each record: id, kind ("once" or "every"), text, by (the agent that set it),
+# Each record: id, kind ("once" or "every", or "after" for a follow-up, see
+# follow-ups), text, by (the agent that set it),
 # made, next (the next time it is due, seconds since 1970), zone (the IANA time
 # zone its times were last worked out in; a record from before zones has none,
 # which is this machine's own clock), fixed (a once time given with its own
@@ -10056,7 +10079,9 @@ def _sched_upcoming(s: dict, low: float, high, n: int) -> tuple[list, bool]:
     when given), and whether more follow. Nothing is stored ahead: they are
     worked out from the rule each time, as far ahead as asked."""
     nxt = s["next"]
-    if s["kind"] == "once":
+    if s["kind"] == "after" and _followup_due_at(s) != nxt:
+        return [], False    # one that fired, or has said it still waits, has no time ahead
+    if s["kind"] != "every":
         hit = low <= nxt and (high is None or nxt <= high)
         return ([nxt] if hit and n else []), bool(hit and not n)
     left = _sched_left(s)
@@ -10235,8 +10260,10 @@ def _card_schedules(card: dict) -> list:
         return []
     return [s for s in held
             if isinstance(s, dict) and isinstance(s.get("id"), str) and isinstance(s.get("text"), str)
-            and s["text"] and s.get("kind") in ("once", "every") and _a_time(s.get("next"))
-            and (s["kind"] == "once" or (_sched_rule_ok(s.get("rule")) and _a_time(s.get("anchor"))))]
+            and s["text"] and s.get("kind") in ("once", "every", "after") and _a_time(s.get("next"))
+            and (s["kind"] == "once"
+                 or (s["kind"] == "after" and isinstance(s.get("after"), str) and bool(s["after"]))
+                 or (s["kind"] == "every" and _sched_rule_ok(s.get("rule")) and _a_time(s.get("anchor"))))]
 
 
 def _set_schedules(card: dict, held: list) -> None:
@@ -10266,6 +10293,8 @@ def _schedule_copies(card: dict, zone) -> list:
     for s in _card_schedules(card):
         copy = json.loads(json.dumps(s))
         _sched_rebase(copy, zone)
+        if copy["kind"] == "after":
+            copy = _followup_seen(copy)
         rows.append((copy, _sched_unanswered(card, s)))
     return sorted(rows, key=lambda row: row[0]["next"])
 
@@ -10282,7 +10311,9 @@ def _sched_snooze(s: dict) -> dict | None:
 
 def _sched_due_at(s: dict) -> float:
     """When a schedule next needs the board's look: its next time, or its
-    snooze's when that is sooner."""
+    snooze's when that is sooner; a follow-up's as _followup_due_at says."""
+    if s["kind"] == "after":
+        return _followup_due_at(s)
     z = _sched_snooze(s)
     return min(s["next"], z["at"]) if z else s["next"]
 
@@ -10316,6 +10347,8 @@ def _schedule_out(s: dict, waiting: bool = False) -> dict:
             out["until"] = _sched_iso(s["until"], tz)
         if type(s.get("count")) is int:
             out["count"], out["left"] = s["count"], _sched_left(s)
+    elif s["kind"] == "after":
+        out.update(_followup_out(s, tz))
     else:
         out["once"] = True
     if s.get("paused"):
@@ -10352,7 +10385,7 @@ def _schedule_body(text: str):
     if not isinstance(asked, dict):
         return None, (400, {"error": SCHEDULE_BODY})
     for name in asked:
-        if name not in SCHEDULE_FIELDS:
+        if name not in SCHEDULE_FIELDS and name not in FOLLOWUP_FIELDS:
             return None, (400, {"error": f"unknown field {name}: {SCHEDULE_BODY}"})
     return asked, None
 
@@ -10383,6 +10416,8 @@ def _post_schedule(q: Query, text: str):
     words, refused = _schedule_words(asked)
     if refused:
         return refused
+    if "after" in asked or "latest" in asked:
+        return _post_followup(q, bid, asked, words)
     if "at" not in asked and "every" not in asked:
         return 400, {"error": 'say when: "at" for one time, or "every" to repeat'}
     now = _sched_now()
@@ -10610,6 +10645,9 @@ def _post_schedule_snooze(q: Query, text: str):
         if any(x["id"] == sid for b in _state["boxes"] if b is not box for x in _card_schedules(b)):
             return 400, {"error": f"schedule {sid} is not on card {bid}"}
         s = next((x for x in _card_schedules(box) if x["id"] == sid), None)
+        if s is not None and s["kind"] == "after":
+            return 400, {"error": f"follow-up {sid} is still waiting on its card's work: "
+                                  "to be told again later, edit its latest time"}
         post = _reminder_post(box, sid)
         if post is None:
             if s is None:
@@ -10706,7 +10744,8 @@ def _schedule_hold(q: Query, pause: bool):
                     _sched_move(s, nxt, wall)
             _save()
             _info("schedule", box["id"], outcome="paused" if pause else "resumed", id=sid)
-        return 200, {"ok": True, "id": sid, "paused": pause, "next": _sched_iso(s["next"], tz)}
+        nxt = _followup_next(s) if s["kind"] == "after" else _sched_iso(s["next"], tz)
+        return 200, {"ok": True, "id": sid, "paused": pause, "next": nxt}
 
 
 def _post_schedule_edit(q: Query, text: str):
@@ -10735,6 +10774,10 @@ def _post_schedule_edit(q: Query, text: str):
             box, s = _schedule_named(q)
             if box is None:
                 return s
+            if s["kind"] == "after":
+                return _run_state_request(_followup_edit, box, s, asked, words, now, zone)
+            if asked.keys() & set(FOLLOWUP_FIELDS):
+                return 400, {"error": f"after and latest belong to a follow-up, and {s['id']} is a reminder"}
             seen = json.loads(json.dumps(s))
         _sched_rebase(seen, zone)
         try:
@@ -10889,6 +10932,8 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
     s = next((x for x in _card_schedules(box) if x["id"] == sid), None) if box else None
     if s is None or s.get("paused"):
         return False
+    if s["kind"] == "after":
+        return _followup_fire(box, s, now)
     snooze = _sched_snooze(s)
     if snooze is not None and snooze["at"] <= now:
         return _snooze_fire(box, s, snooze, now)
@@ -11045,6 +11090,326 @@ def _post_timezone(q: Query, text: str):
     except SaveFailed:
         pass    # the zone is kept; the board's next look moves them
     return 200, {"ok": True, "timeZone": name, "changed": True}
+
+
+# ---- follow-ups ------------------------------------------------------------------
+# A follow-up is a schedule that waits on another card's work instead of a
+# time: "when the ACP work is done, start the dots build". An agent sets it on
+# the card it is to post on, with POST /schedule and the body {"text": ...,
+# "after": the card whose work it waits on, "latest": a date and time}. It is
+# kept with the card's schedules (kind "after"), so it is listed, counted
+# toward their limits, paused, resumed, edited and cancelled as a reminder is,
+# its latest time follows the person's zone as a reminder's time does, and it
+# keeps the board up past its idle stop for as long as it waits.
+#
+# It fires on a mark, not on a card's state or on git: closing a card says
+# nothing about whether its work is finished, and a branch can carry other
+# work or be merged late or never. The agent working the other card marks its
+# work done when it is (POST /work-done?box=ID), and the card keeps the mark,
+# workDone {ts, agent}, which GET /props reads. Every follow-up waiting on that
+# card is readied in the same save as the mark and posts at once on its own
+# card through _post_send, as the agent "reminder" (a board-made post, marked
+# scheduled), its first line saying it is a follow-up and what it waited on,
+# with message_reminder beside it; a card in Done comes out of it, as with a
+# reminder, and the follow-up is let go. One that cannot post at once (its card
+# in the Bin, it paused, or the save refused) posts at the board's next look
+# that finds it free. A mark fires only what waits at that moment: one set
+# later waits for the next mark, so marking again is harmless and a card that
+# is worked on again can be waited on again.
+#
+# Its latest time is when the mark should have come by. Past it with no mark,
+# it posts once that it is still waiting (overdue holds when) and goes on
+# waiting, for the mark or a cancel; an edit to a new latest time is how it
+# is told again. The other card deleted for good (from the Bin after its days
+# there, or an empty card removed) readies it in that deletion's save, and it
+# posts at the board's next look that the card was deleted, and is let go.
+#
+# A record is a once reminder's (id, kind "after", text, by, made, next, said,
+# start, zone, fixed), next and start its latest time, plus after (the other
+# card's id), overdue (when its still-waiting post went) and ready (the mark or
+# the deletion came and its post is still to go: at, why "done" or "deleted",
+# and the agent that marked it and the card's title then). A server's agent
+# waits only on its own lane's cards; an agent on this Mac on any card.
+FOLLOWUP_FIELDS = ("after", "latest")
+
+
+def _followup_ready(s: dict) -> dict | None:
+    """What fired a follow-up, while its post is still to go, or None while it
+    waits (and for a record damaged on disk)."""
+    ready = s.get("ready")
+    ok = isinstance(ready, dict) and _a_time(ready.get("at")) and ready.get("why") in ("done", "deleted")
+    return ready if ok else None
+
+
+def _followup_due_at(s: dict) -> float:
+    """When a follow-up next needs the board's look: at once when it fired,
+    at its latest time while that is to come, and never once it has said it
+    still waits, until the mark or the deletion comes."""
+    ready = _followup_ready(s)
+    if ready is not None:
+        return ready["at"]
+    return float("inf") if _a_time(s.get("overdue")) else s["next"]
+
+
+def _followup_card(bid: str) -> dict | None:
+    """The card a follow-up waits on, on the board or in the Bin, or None."""
+    card = _box(bid)
+    if card is None:
+        entry = _binned(bid)
+        card = entry["card"] if entry else None
+    return card
+
+
+def _work_done(card: dict) -> dict | None:
+    """A card's work-done mark, {ts, agent}, or None for none or one damaged on disk."""
+    mark = card.get("workDone")
+    if not isinstance(mark, dict) or not _a_time(mark.get("ts")):
+        return None
+    return {"ts": mark["ts"], "agent": mark.get("agent") if isinstance(mark.get("agent"), str) else ""}
+
+
+def _followup_seen(s: dict) -> dict:
+    """A follow-up as a listing or an answer shows it: a copy, with the card
+    it waits on as it is now, its title and its mark. Callers hold _lock."""
+    card = _followup_card(s["after"])
+    return {**s, "afterCard": {"title": card.get("title", "") if card else "",
+                               "done": _work_done(card) if card else None}}
+
+
+def _followup_out(s: dict, tz) -> dict:
+    """The fields a follow-up has in a listing in place of a reminder's
+    repeat: the card it waits on (its title and its last mark, read when
+    _followup_seen made the copy), its latest time, when it said it still
+    waits, and what fired it while its post is still to go. Its next is its
+    latest time while that is to come, and null after."""
+    seen = s.get("afterCard") if isinstance(s.get("afterCard"), dict) else {}
+    done = seen.get("done")
+    out = {"after": {"box": s["after"], "title": seen.get("title", ""),
+                     "done": {"at": _sched_iso(done["ts"], tz), "agent": done["agent"]} if done else None},
+           "latest": _sched_iso(s["next"], tz)}
+    if _a_time(s.get("overdue")):
+        out["overdue"] = _sched_iso(s["overdue"], tz)
+    ready = _followup_ready(s)
+    if ready is not None:
+        out["ready"] = {"at": _sched_iso(ready["at"], tz), "why": ready["why"]}
+    if _followup_due_at(s) != s["next"]:
+        out["next"] = None
+    return out
+
+
+def _followup_latest(value, now: float, tz) -> float:
+    """A follow-up's latest time as an agent named it, to come and within a
+    year. A ValueError says why not."""
+    latest = _sched_at(value, tz, "latest")
+    if latest <= now:
+        raise ValueError(f"latest is already past: it is {_sched_iso(now, tz)} and latest says {_sched_iso(latest, tz)}")
+    if latest > now + SCHEDULE_LONGEST:
+        raise ValueError("latest is more than a year away")
+    return latest
+
+
+def _post_followup(q: Query, bid: str, asked: dict, words: str):
+    """Set a follow-up on card bid (see follow-ups), from a body POST
+    /schedule has read: after and latest, and none of a reminder's times."""
+    if asked.keys() & {"at", "every", "until", "count"}:
+        return 400, {"error": "a follow-up waits on a card's work, not on a time: "
+                              "give after and latest, without at, every, until or count"}
+    after = asked.get("after")
+    if not isinstance(after, str) or not after.strip():
+        return 400, {"error": 'after is the id of the card whose work it waits on, like "m12"'}
+    if asked.get("latest") is None:
+        return 400, {"error": "latest is the date and time to say it is still waiting, "
+                              "if that card's work is not marked done by then, like 2026-12-15T17:00"}
+    now = _sched_now()
+    zone = _person_zone()
+    try:
+        latest = _followup_latest(asked["latest"], now, _sched_zone(zone))
+    except ValueError as refused:
+        return 400, {"error": str(refused)}
+    return _run_state_request(_followup_add, q, bid, after.strip(), words, latest,
+                              _sched_has_offset(asked["latest"]), zone, now)
+
+
+def _followup_add(q: Query, bid: str, after: str, words: str, latest: float, fixed: bool, zone, now: float):
+    """Keep a follow-up, under the board's lock: the same request again is the
+    one already kept. The card it waits on must be on the board, and in the
+    asking server's own lane when one asks."""
+    box = _box(bid)
+    if box is None:
+        return 400, {"error": f"no card {bid} on the board"}
+    other = _box(after)
+    if other is None:
+        return 400, {"error": f"after names no card on the board: {after}"}
+    if q.remote_lane is not None and other.get("owner", "facilitator") != q.remote_lane:
+        return 403, {"error": "after names another project's card: an agent on a server "
+                              "waits only on its own project's cards"}
+    _schedules_follow(zone)
+    held = _card_schedules(box)
+    same = next((s for s in held if s["kind"] == "after" and s["after"] == after and s["text"] == words
+                 and s.get("start") == latest and bool(s.get("fixed")) == fixed), None)
+    if same is not None:
+        return 200, {"ok": True, "id": same["id"], "next": _followup_next(same), "added": False,
+                     **_schedule_answer(_followup_seen(same), now)}
+    if len(held) >= SCHEDULE_PER_CARD:
+        return 400, {"error": f"a card holds at most {SCHEDULE_PER_CARD} schedules: cancel one first"}
+    if sum(len(_card_schedules(b)) for b in _state["boxes"]) >= SCHEDULE_PER_BOARD:
+        return 400, {"error": f"the board holds at most {SCHEDULE_PER_BOARD} schedules: cancel some first"}
+    sid = f"r{int(_state.get('next_schedule', 1))}"
+    _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
+    agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
+        or _agent_class(box.get("owner", "facilitator"))
+    rec = {"id": sid, "kind": "after", "text": words, "by": agent, "made": now, "next": latest,
+           "said": "", "start": latest, "zone": zone, "after": after}
+    if fixed:
+        rec["fixed"] = True
+    _set_schedules(box, [*(box.get("schedules") or []), rec])
+    _save()
+    _info("schedule", bid, outcome="set", id=sid, repeat=False, followUp=True)
+    return 200, {"ok": True, "id": sid, "next": _followup_next(rec), "added": True,
+                 **_schedule_answer(_followup_seen(rec), now)}
+
+
+def _followup_next(s: dict) -> str | None:
+    """A follow-up's next time as a set or an edit answers it: its latest
+    while that is to come, else null."""
+    return _sched_iso(s["next"], _sched_tz(s)) if _followup_due_at(s) == s["next"] else None
+
+
+def _followup_edit(box: dict, s: dict, asked: dict, words, now: float, zone):
+    """Change a follow-up's text or its latest time, keeping its id. A new
+    latest time sets it to say again that it still waits, if the mark has not
+    come by then. Callers hold _lock."""
+    if asked.keys() - {"text", "latest"}:
+        return 400, {"error": "a follow-up changes only its text and latest: "
+                              "to wait on other work, cancel it and set another"}
+    latest = None
+    if "latest" in asked:
+        try:
+            latest = _followup_latest(asked["latest"], now, _sched_zone(zone))
+        except ValueError as refused:
+            return 400, {"error": str(refused)}
+    _schedules_follow(zone)
+    if words is not None:
+        s["text"] = words
+    if latest is not None:
+        s["next"] = s["start"] = latest
+        if _sched_has_offset(asked["latest"]):
+            s["fixed"] = True
+        else:
+            s.pop("fixed", None)
+        s.pop("overdue", None)
+    _save()
+    _info("schedule", box["id"], outcome="edited", id=s["id"], fields=",".join(sorted(asked)))
+    return 200, {"ok": True, "id": s["id"], "next": _followup_next(s), "edited": True,
+                 **_schedule_answer(_followup_seen(s), now)}
+
+
+def _followups_on(bid: str) -> list:
+    """Every follow-up still waiting on one card's work, on the board's cards
+    and in the Bin, each with the card it is on. Callers hold _lock."""
+    return [(card, s) for card in _state["boxes"] + [e["card"] for e in _bin_entries()]
+            for s in _card_schedules(card)
+            if s["kind"] == "after" and s["after"] == bid and _followup_ready(s) is None]
+
+
+def _followups_orphaned(card: dict) -> None:
+    """A card deleted for good: every follow-up waiting on its work is
+    readied, to post at the board's next look that the card was deleted.
+    Caller holds _lock and saves."""
+    now = _sched_now()
+    for _, s in _followups_on(card["id"]):
+        s["ready"] = {"at": now, "why": "deleted", "title": card.get("title", "")}
+
+
+def _post_work_done(q: Query, text: str):
+    """The agent working a card marks its work finished (see follow-ups). The
+    mark is kept on the card, and every follow-up waiting on the card is
+    readied in the same save and posted at once. Answers {ok, box, workDone,
+    posted, later}: posted the follow-ups that posted now, later those that
+    post when they can (their card in the Bin, paused, or a save refused)."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    bid = q.one("box")
+    if not bid:
+        return 400, {"error": "name the card: box=ID"}
+    now = _sched_now()
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": f"no card {bid} on the board"}
+        agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
+            or _agent_class(box.get("owner", "facilitator"))
+        box["workDone"] = {"ts": now, "agent": agent}
+        waiting = _followups_on(bid)
+        for _, s in waiting:
+            s["ready"] = {"at": now, "why": "done", "agent": agent, "title": box.get("title", "")}
+        _log("workdone", bid, "", agent=agent)
+        _save()
+        _info("schedule", bid, outcome="workdone", followUps=len(waiting) or None)
+        mark, posted = _work_done(box), []
+        for card, s in waiting:
+            try:
+                if _box(card["id"]) is card and _schedule_fire(card["id"], s["id"], now):
+                    posted.append(s["id"])
+            except SaveFailed:
+                break   # the mark is kept; the board's next look posts the rest
+        return 200, {"ok": True, "box": bid, "workDone": mark, "posted": posted,
+                     "later": [s["id"] for _, s in waiting if s["id"] not in posted]}
+
+
+def _followup_head(s: dict, why: str, due: float, title: str, now: float) -> str:
+    """The line a follow-up's post opens with: that it is one, and what it
+    waited on."""
+    tz = _sched_tz(s)
+    if why == "done":
+        return f'Follow-up {s["id"]}: the work on "{title}" was marked done {_sched_when(due, tz, now)}.'
+    if why == "deleted":
+        return f'Follow-up {s["id"]}: "{title}" was deleted, so its work will not be marked done.'
+    return (f'Follow-up {s["id"]}: still waiting on "{title}", whose work was not marked done by '
+            f'{_sched_when(due, tz, now)}. It goes on waiting.')
+
+
+def _followup_meta(s: dict, why: str, due: float, title: str, marked: str | None, now: float) -> dict:
+    """What a follow-up's post carries for the agent that reads it, as
+    message_reminder: a reminder's fields, and followUp (done, late or
+    deleted), after (the card it waited on), markedBy and latest."""
+    tz = _sched_tz(s)
+    return {"id": s["id"], "due": _sched_iso(due, tz), "late": max(0, round(now - due)), "skipped": 0, "missed": 0,
+            "followUp": why, "after": {"box": s["after"], "title": title}, "markedBy": marked,
+            "latest": _sched_iso(s["next"], tz), "next": None, "last": why != "late",
+            "zone": s.get("zone") or _machine_zone(), "by": s.get("by") if isinstance(s.get("by"), str) else "",
+            "made": _sched_iso(s["made"], tz) if _a_time(s.get("made")) else None, "snoozed": None}
+
+
+def _followup_fire(box: dict, s: dict, now: float) -> bool:
+    """Post a follow-up that fired, and let it go; or, its latest time gone by
+    with no mark, post once that it still waits and keep it. One save each,
+    as a reminder's. Callers hold _lock."""
+    ready = _followup_ready(s)
+    if ready is None:
+        if _a_time(s.get("overdue")) or s["next"] > now:
+            return False
+        s["overdue"] = now
+        why, due = "late", s["next"]
+        card = _followup_card(s["after"])
+        title = card.get("title", "") if card else s["after"]
+    else:
+        _drop_schedule(box, s)
+        why, due = ready["why"], ready["at"]
+        title = ready.get("title") if isinstance(ready.get("title"), str) else s["after"]
+    marked = ready.get("agent") if ready is not None and why == "done" else None
+    meta = _followup_meta(s, why, due, title, marked if isinstance(marked, str) else None, now)
+    text = _followup_head(s, why, due, title, now) + "\n\n" + s["text"]
+    bid = box["id"]
+    if box.get("done"):
+        box["done"] = False
+        _log("undone", bid, "")
+    # the same call a reminder's post makes, marked as the board's own
+    sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
+    sent.scheduled = True
+    _post_send(sent, text, extra={"reminder": meta})
+    _info("schedule", bid, outcome="posted", id=s["id"], repeat=False, followUp=why, late=round(now - due))
+    return True
 
 
 def _post_ack(q: Query, text: str):
@@ -11561,7 +11926,7 @@ def _get_links_all(q: Query, _):
             cards.append({"id": card["id"], "title": card.get("title", ""),
                           "owner": card.get("owner", "facilitator"), "section": _section_name(card),
                           "made": made, "changed": changed,
-                          **{name: _card_prop(card, name) for name in CARD_PROPS}})
+                          **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card)})
         now = time.time()
     links.sort(key=lambda link: link["ts"])   # stable, so a tie keeps board order
     return 200, {"now": now, "cards": cards, "links": links}
@@ -11582,7 +11947,7 @@ def _get_props(q: Query, _):
         return 200, {"id": bid, "title": card.get("title", ""),
                      "owner": card.get("owner", "facilitator"), "section": _section_name(card),
                      "made": made, "changed": changed,
-                     **{name: _card_prop(card, name) for name in CARD_PROPS}}
+                     **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card)}
 
 
 def _post_props(q: Query, text: str):
@@ -13589,6 +13954,8 @@ def _query(scope: dict) -> Query:
     q.local, q.same_origin = _local_request(scope)
     q.gated = _via_gate(scope)
     q.agent = _agent_request(scope)
+    door = scope.get("facilitator.remote")
+    q.remote_lane = door.get("lane") if isinstance(door, dict) else None
     return q
 
 
@@ -14506,6 +14873,7 @@ ROUTES = [
     Route("/schedule/edit", _endpoint(_post_schedule_edit, "text"), methods=["POST"]),
     Route("/schedules", _endpoint(_get_schedules), methods=["GET"]),
     Route("/schedules/all", _endpoint(_get_schedules_all), methods=["GET"]),
+    Route("/work-done", _state_endpoint(_post_work_done, "text"), methods=["POST"]),
     Route("/typing", _endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
