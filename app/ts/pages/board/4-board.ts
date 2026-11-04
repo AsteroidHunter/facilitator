@@ -3158,7 +3158,6 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     draftRestore(sentCard, b.id);
     syncOmniCard(els[b.id], b);
     paintSectionChips(els[b.id], b);
-    paintSchedules(els[b.id], b);
     // the ramp's top edge follows the wrapper from the card's first frame, panel
     // or no panel, so it is armed here and not when a panel is built
     watchBand(els[b.id]);
@@ -3655,7 +3654,6 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     el.box.classList.toggle("parked", cs === "parked");
     el.box.classList.toggle("docked", cardSection(b) === "docked");
     paintSectionChips(el, b);
-    paintSchedules(el, b);
     setCardSpinner(el.cardSpin, cardSpinning(b));
     const s = statusOf(b);
     if (el.sec !== s){
