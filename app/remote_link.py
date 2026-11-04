@@ -86,7 +86,9 @@ BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scr
 OPS = frozenset({"dirs", "mkdir", "describe"})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
-# names is read: from owner=, from the card box= names, or the key's own lane.
+# names is read: from owner=, from the card box= names, or the key's own lane
+# ("lane", which the door answers itself, and "own", which the route is handed
+# with the lane and answers for that lane alone: /titles, the lane's titles).
 # /note and /progress only answer that they were removed and change nothing;
 # they are still let through so a stale agent on a server reads that answer,
 # which says what to do instead, rather than this door's bare refusal. The
@@ -108,7 +110,7 @@ AGENT_ROUTES = {
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
     ("GET", "/magic"): "box", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
-    ("GET", "/remote/lane"): "lane",
+    ("GET", "/remote/lane"): "lane", ("GET", "/titles"): "own",
 }
 # the door's own routes, which the gate answers itself
 DOOR_ROUTES = frozenset({"/remote/setup", "/remote/pair", "/remote/link", "/remote/join"})
@@ -992,7 +994,9 @@ class RemoteGate:
             presence = await self._in_thread(self.board.presence, lane)
             await _reply(send, 200, {"owner": lane, "server": sid, **presence})
             return
-        if rule == "owner":
+        if rule == "own":
+            ok = True   # the route reads the lane it is handed and nothing else
+        elif rule == "owner":
             ok = query.get("owner") == [lane]
         else:
             boxes = query.get("box") or []

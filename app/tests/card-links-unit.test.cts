@@ -107,6 +107,15 @@ test("a title after continues::, split from:: or merged into:: is drawn as the t
     `<p>${link("m12", "Garden plan")}<br>${link("m12", "Garden plan")}</p>`, "each line on its own");
 });
 
+test("new:: before a title is read and left out the same way, over a card still to be made or one that is there", () => {
+  const refs = { "Garden plan": "m12", "Later card": "" };
+  assert.equal(markdown.render("new:: [[Later card]]", refs), `<p>${wait("Later card")}</p>`);
+  assert.equal(markdown.render("Split off as NEW::[[Later card]] today", refs), `<p>Split off as ${wait("Later card")} today</p>`);
+  assert.equal(markdown.render("new:: [[Garden plan]]", refs), `<p>${link("m12", "Garden plan")}</p>`);
+  assert.equal(markdown.render("new:: [[Nothing]]", refs), "<p>new:: [[Nothing]]</p>", "a title with no entry stays as typed");
+  assert.equal(markdown.render("renew:: [[Later card]]", refs), `<p>renew:: ${wait("Later card")}</p>`, "not after a letter");
+});
+
 test("the same lines over a title no card has yet draw the title fainter, and the word is hidden there too", () => {
   const refs = { "Later card": "" };
   assert.equal(markdown.render("continues:: [[Later card]]", refs), `<p>${wait("Later card")}</p>`);
