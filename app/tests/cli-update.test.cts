@@ -139,6 +139,7 @@ async function makeWorld({ seedSteps = {}, listed = ["maintainer"], signers, cli
   if (cli === undefined) await copyFile(path.join(ROOT, "facilitator"), path.join(seed, "app", "facilitator"));
   else await writeFile(path.join(seed, "app", "facilitator"), cli);
   await copyFile(path.join(ROOT, "data_folder.py"), path.join(seed, "app", "data_folder.py"));
+  await copyFile(path.join(ROOT, "mac_tools.py"), path.join(seed, "app", "mac_tools.py"));
   await copyFile(path.join(ROOT, "..", ".gitignore"), path.join(seed, ".gitignore"));
   const signersText = signers === undefined ? Object.values(world.keyed).map(key => key.line + "\n").join("") : signers;
   if (signersText !== null) await writeFile(path.join(seed, "app", "update-signers"), signersText);
@@ -409,6 +410,7 @@ test("a folder that is not a git checkout is refused", async () => {
   await copyFile(path.join(ROOT, "..", "facilitator"), path.join(loose, "facilitator"));
   await copyFile(path.join(ROOT, "facilitator"), path.join(loose, "app", "facilitator"));
   await copyFile(path.join(ROOT, "data_folder.py"), path.join(loose, "app", "data_folder.py"));
+  await copyFile(path.join(ROOT, "mac_tools.py"), path.join(loose, "app", "mac_tools.py"));
   const result = await run("python3", [path.join(loose, "facilitator"), "update"], { cwd: world.base, env: world.env });
   assert.notEqual(result.code, 0);
   assert.match(result.stderr, /This folder is not a git checkout/);

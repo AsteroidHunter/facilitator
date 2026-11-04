@@ -241,8 +241,16 @@
       "output": "desktop/electron/scripts/fetch-electron.mjs"
     },
     {
+      "source": "desktop/electron/ts/scripts/program.mts",
+      "output": "desktop/electron/scripts/program.mjs"
+    },
+    {
       "source": "desktop/electron/ts/scripts/pty.mts",
       "output": "desktop/electron/scripts/pty.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/python.mts",
+      "output": "desktop/electron/scripts/python.mjs"
     },
     {
       "source": "desktop/electron/ts/scripts/run-tests.mts",

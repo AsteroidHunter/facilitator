@@ -1,10 +1,21 @@
 // the electron package's first run: its own install.js downloads the pinned zip into
 // .cache/electron and unpacks electron into node_modules/electron/dist, then the
-// package's cli prints the version it now runs
+// package's cli prints the version it now runs. --arch x64 only fetches the Intel zip
+// into the same cache, checked against the same locked sums, for the release build:
+// nothing is unpacked, so node_modules' electron stays the one this Mac runs
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { CACHE, ELECTRON_VERSION, PROJECT, childEnv } from "./env.mjs";
+import { downloadArtifact } from "@electron/get";
+import { CACHE, ELECTRON_VERSION, PROJECT, childEnv, electronDownload, parseArch } from "./env.mjs";
+
+const arch = parseArch(process.argv.slice(2));
+if (arch !== "arm64") {
+  const zip = await downloadArtifact({ ...electronDownload(), version: ELECTRON_VERSION, artifactName: "electron",
+                                       platform: "darwin", arch });
+  console.log(JSON.stringify({ version: `v${ELECTRON_VERSION}`, status: 0, zip: [zip] }));
+  process.exit(0);
+}
 
 const pkg = path.join(PROJECT, "node_modules", "electron");
 fs.mkdirSync(CACHE, { recursive: true });

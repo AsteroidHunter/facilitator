@@ -2,7 +2,8 @@
 how a day's tokens split by it, and the cache taken over from before it.
 
   helper    a Claude Code tool_use or a Codex function call whose command runs
-            scripts/onboard.py wait, or the older curl call to /wait?owner=,
+            scripts/onboard wait (or scripts/onboard.py wait, as older logs
+            have it), or the older curl call to /wait?owner=,
             makes its file a yes; words only written or read never do
   subagent  a Claude subagent's file counts with its session's own file
   split     each day's tokens are board, off_board or board_unknown, and the
@@ -33,6 +34,8 @@ DAY = "2026-10-04"
 AT = DAY + "T12:00:00Z"        # noon UTC is the same calendar day in nearly every zone
 WAIT = 'python3 "$HOME/.agents/skills/facilitator/scripts/onboard.py" wait --owner SECRET-lane --agent claude'
 CURL = 'curl --max-time 430 -sS "http://127.0.0.1:$PORT/wait?owner=SECRET-lane&timeout=420&agent=claude"'
+# the wrapper the skill names now, which starts onboard.py on the right Python
+WRAPPER = '"$HOME/.agents/skills/facilitator/scripts/onboard" wait --owner SECRET-lane --agent claude'
 SECRETS = ("SECRET", "onboard", "--owner", "curl", "grep", "notes.md", "invented words")
 
 
@@ -146,6 +149,20 @@ class Helper(Logs):
         ])
         self.assertEqual(self.split(), {"board": 5 * 110, "off_board": 55, "board_unknown": 0})
         self.assertEqual(sum(v for v in self.answers().values()), 5)
+
+    def test_the_wrapper_counts_like_the_python_call_it_replaced_and_only_for_wait(self):
+        self.put(self.claude / "wrapped.jsonl", [claude("m1", [10, 0, 0, 10], WRAPPER)])
+        self.put(self.claude / "inspected.jsonl", [
+            claude("m2", [1, 0, 0, 1], '"$HOME/.agents/skills/facilitator/scripts/onboard" inspect'),
+            claude("m3", [2, 0, 0, 2], '"$HOME/.agents/skills/facilitator/scripts/onboard" waiting'),
+        ])
+        self.put(self.codex / "rollout-wrapped.jsonl", [exec_command(WRAPPER), record("r1", 100, 60, 10)])
+        self.ledger().tally()
+        self.assertEqual(self.answers(), {
+            "claude/projects/proj/wrapped.jsonl": True,
+            "claude/projects/proj/inspected.jsonl": False,
+            "codex/sessions/rollout-wrapped.jsonl": True,
+        })
 
     def test_the_three_shares_add_up_to_the_tools_and_daily_is_as_it_was(self):
         self.put(self.claude / "attached.jsonl", [claude("m1", [10, 100, 1000, 5], WAIT)])

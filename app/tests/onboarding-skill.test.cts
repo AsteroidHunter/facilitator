@@ -228,6 +228,23 @@ test('inspect names the key file for the runbook curl lines, and a curl without 
   } finally { await f.close(); }
 });
 
+test('the wrapper the skill names runs the helper through the linked skill folder, with the same words', async () => {
+  const f = await fixture();
+  try {
+    const wrapper = path.join(f.home, '.agents/skills/facilitator/scripts/onboard');
+    assert.equal((await fs.stat(wrapper)).mode & 0o111, 0o111, 'the wrapper can be run');
+    const { stdout } = await exec(wrapper, ['inspect'], { cwd: f.project, env: f.env, timeout: 30000 });
+    const said = JSON.parse(stdout.trim());
+    assert.equal(said.status, 'ready');
+    assert.equal(said.owner, 'garden');
+    assert.deepEqual(said, await f.run(f.project, 'inspect'), 'the same answer as the helper itself');
+    // a listen goes through it the same way: nothing waits, so it ends idle
+    const { stdout: heard } = await exec(wrapper, ['wait', '--owner', 'garden', '--agent', 'opus', '--timeout', '1'],
+      { cwd: f.project, env: f.env, timeout: 30000 });
+    assert.deepEqual(JSON.parse(heard.trim()), { status: 'idle', owner: 'garden' });
+  } finally { await f.close(); }
+});
+
 test('ambiguous paths ask for a project, and occupied lanes do not start a duplicate wait', async () => {
   const f = await fixture(({ project }) => [
     { owner: 'garden', dir: project }, { owner: 'also-garden', dir: project },
@@ -516,8 +533,11 @@ test('the skill and the RUNBOOK send each reply with wait --reply, the one fresh
     for (const status of ['replied', 'fresh', 'reply_failed', 'empty_reply'])
       assert.match(text, new RegExp(`\`${status}\`|"status": "${status}"`), `${name} ${status}`);
   }
-  assert.ok(runbook.includes(`    python3 "$HOME/.agents/skills/facilitator/scripts/onboard.py" wait --reply ID --owner facilitator --agent opus <<'REPLY'\n`));
-  assert.match(skill, /onboard\.py" wait --reply ID --owner OWNER --agent NAME`, the complete, self-contained reply text on standard input/);
+  assert.ok(runbook.includes(`    "$HOME/.agents/skills/facilitator/scripts/onboard" wait --reply ID --owner facilitator --agent opus <<'REPLY'\n`));
+  assert.match(skill, /scripts\/onboard" wait --reply ID --owner OWNER --agent NAME`, the complete, self-contained reply text on standard input/);
+  // no instruction starts the helper on a bare python3
+  for (const [name, text] of [['RUNBOOK.md', runbook], ['SKILL.md', skill]])
+    assert.doesNotMatch(text, /python3 "\$HOME\/\.agents\/skills\/facilitator\/scripts\/onboard\.py"/, name);
   // the routes under the command stay written down as the protocol
   assert.ok(runbook.includes('curl -sS -K "$KEY" -X POST --data-binary @reply.txt "http://127.0.0.1:$PORT/reply?box=ID"'));
   assert.ok(runbook.includes('curl -sS -K ~/.facilitator/agents/LANE.curl -X POST --data-binary @reply.txt "http://board/reply?box=ID"'));

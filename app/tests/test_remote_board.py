@@ -385,10 +385,12 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertEqual((self.mode(top), self.mode(top / "server.key"), self.mode(top / "agents")),
                          (0o700, 0o600, 0o700))
         for rel in ("skill/.agents/skills/facilitator/SKILL.md", "skill/.agents/skills/facilitator/scripts/onboard.py",
+                    "skill/.agents/skills/facilitator/scripts/onboard",
                     "skill/.agents/skills/facilitator/scripts/link.py",
                     "skill/.agents/skills/facilitator/scripts/magic.py", "skill/app/RUNBOOK.md",
                     "skill/docs/README.md", "skill/docs/servers.md", "skill/remote.json"):
             self.assertTrue((top / rel).is_file(), rel)
+        self.assertEqual(self.mode(top / "skill/.agents/skills/facilitator/scripts/onboard"), 0o700)
         self.assertEqual(json.loads((top / "skill" / "remote.json").read_text())["board"], door)
         for link in (self.home / ".agents" / "skills" / "facilitator", self.home / ".claude" / "skills" / "facilitator"):
             self.assertEqual(os.readlink(link), str(top / "skill" / ".agents" / "skills" / "facilitator"))

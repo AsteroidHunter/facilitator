@@ -3334,15 +3334,19 @@ def _wt_list(d: Path) -> dict | None:
     to offer", and only the first of those is worth another look."""
     if not d.is_dir():
         return None
+    import mac_tools
+    git = mac_tools.real_git()
+    if git is None:
+        return None       # no git that can be run on this machine
     try:
         # --porcelain is the stable form: one paragraph per worktree, the path
         # on a "worktree " line and the ref on a "branch " line. a detached head
         # carries no branch line at all and is skipped, since it names nothing a
         # card could be moved onto
-        raw = subprocess.run(["git", "worktree", "list", "--porcelain"],
+        raw = subprocess.run([git, "worktree", "list", "--porcelain"],
                              cwd=str(d), capture_output=True, text=True, timeout=5)
     except Exception:
-        return None       # no git on this machine, or the folder went away under us
+        return None       # git failed to start, or the folder went away under us
     if raw.returncode != 0:
         return None       # exit 128, "not a git repository": nothing here to list
     out = {"current": "", "names": []}
@@ -6542,7 +6546,7 @@ def _idle_stop() -> None:
         _error("idlestop", outcome="nomark", reason=e.strerror or type(e).__name__)
     try:
         proc = subprocess.Popen(
-            [_update_python(), str(HERE / "facilitator"), "stop"], cwd=str(CLONE),
+            [_command_python(), str(HERE / "facilitator"), "stop"], cwd=str(CLONE),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True, env={**os.environ, "FACILITATOR_UPDATE_FROM_BOARD": "1",
                                  IDLE_STOP_VARIABLE: "1"})
@@ -11660,10 +11664,12 @@ def _post_startup_sound(q: Query, text: str):
 # person's "Remind me later": {checked, latest, failures, retry, later}, later
 # being the time the offer may come back, the next day's look.
 #
-# Yes starts `facilitator update` as a process of its own, on the python3 macOS
-# ships, since the update may build .venv again under the board, in a session
-# of its own, so a restart it makes does not take it down, with its output
-# going to update-output.txt beside state.json and never to a pipe back here.
+# Yes starts `facilitator update` as a process of its own, on python3 from PATH
+# and not .venv's, since the update may build .venv again under the board; only
+# a Mac without Apple's developer tools, where /usr/bin/python3 cannot be run,
+# falls back to .venv's (mac_tools.py). It runs in a session of its own, so a
+# restart it makes does not take it down, with its output going to
+# update-output.txt beside state.json and never to a pipe back here.
 # Started this way, the update writes the stage it has reached on lines of
 # their own (@stage downloading, setting-up, updating-app, restarting),
 # restarts the board only when the board's own code changed, and opens one
@@ -11763,11 +11769,22 @@ def _update_wanted() -> bool:
         return _settings_file()["values"].get(UPDATE_SETTING) != "0"
 
 
+def _command_python() -> str:
+    """The Python the command runs on (see mac_tools.command_python): python3
+    on PATH when it can be run, else this folder's own."""
+    import mac_tools
+    return mac_tools.command_python()
+
+
 def _update_git(*args: str) -> str | None:
     """One git command in this checkout, read only; its output, or None when
     it failed."""
+    import mac_tools
+    git = mac_tools.real_git()
+    if git is None:
+        return None
     try:
-        done = subprocess.run(["git", "-C", str(CLONE), "--no-optional-locks", *args],
+        done = subprocess.run([git, "-C", str(CLONE), "--no-optional-locks", *args],
                               capture_output=True, text=True, errors="replace", timeout=10,
                               stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
@@ -11972,14 +11989,6 @@ def _update_put_off() -> float:
     return until
 
 
-def _update_python() -> str:
-    """The python3 macOS ships, which the command is written for. Never .venv's
-    own: the update may build .venv again while it runs."""
-    if os.access("/usr/bin/python3", os.X_OK):
-        return "/usr/bin/python3"
-    return shutil.which("python3") or "python3"
-
-
 def _update_ended(proc) -> None:
     """Wait for an update this server started and note how it ended. One that
     did not go through puts the offer off until the next day's look, as
@@ -12048,7 +12057,7 @@ def _post_update(q: Query, _):
         try:
             with open(UPDATE_OUTPUT, "wb", opener=_private_opener) as out:
                 proc = subprocess.Popen(
-                    [_update_python(), str(CLONE / "facilitator"), "update"], cwd=str(CLONE),
+                    [_command_python(), str(CLONE / "facilitator"), "update"], cwd=str(CLONE),
                     stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
                     env={**os.environ, "FACILITATOR_UPDATE_FROM_BOARD": "1", "PYTHONUNBUFFERED": "1"})
         except OSError as e:

@@ -80,8 +80,8 @@ SERVER_MARK = ("facilitator-remote", 0)
 # the setup program the door hands out, and what goes on a server with the key
 SETUP = ".agents/skills/facilitator/scripts/pair.py"
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
-          ".agents/skills/facilitator/scripts/link.py", ".agents/skills/facilitator/scripts/magic.py",
-          SETUP, "app/RUNBOOK.md")
+          ".agents/skills/facilitator/scripts/onboard", ".agents/skills/facilitator/scripts/link.py",
+          ".agents/skills/facilitator/scripts/magic.py", SETUP, "app/RUNBOOK.md")
 # the three questions a server's link answers
 OPS = frozenset({"dirs", "mkdir", "describe"})
 
@@ -336,7 +336,7 @@ def bundle(clone: Path) -> dict:
     names = list(BUNDLE) + sorted("docs/" + p.name for p in (Path(clone) / "docs").glob("*.md"))
     for rel in names:
         text = (Path(clone) / rel).read_text(encoding="utf-8")
-        files[rel] = [text, 0o700 if rel.endswith(".py") else 0o600]
+        files[rel] = [text, 0o700 if rel.endswith((".py", "/scripts/onboard")) else 0o600]
     return files
 
 

@@ -58,3 +58,47 @@ interface ChildExit {
   signal: NodeJS.Signals | null;
   ms: number;
 }
+
+// the two chips a release is built for (env.mjs, parseArch)
+type Chip = "arm64" | "x64";
+
+// one pinned python-build-standalone build (python.mjs): its target triple, its file
+// name, the address it is fetched from and the SHA-256 its release lists for it
+interface PythonPin {
+  triple: string;
+  file: string;
+  url: string;
+  sha256: string;
+}
+
+// one file of the board's program (program.mjs): its path in the checkout and whether
+// git keeps it executable
+interface ProgramFile {
+  rel: string;
+  executable: boolean;
+}
+
+// what a release build staged for the checks of its bundle (build.mjs, buildRelease):
+// the chip, the staged Python and the staged program folder, and the version stamped
+interface ReleaseStaged {
+  arch: Chip;
+  python: string;
+  board: string;
+  version: string;
+}
+
+// what the bundled Python prints about itself in the release build's import check
+// (build.mjs, importsRun): its version, the chip it runs as, its prefix and the modules found outside it
+interface PythonProbe {
+  version?: string;
+  machine?: string;
+  prefix?: string;
+  outside?: string[];
+}
+
+// program.json as the release build writes it (program.mjs)
+interface ProgramManifest {
+  layout?: string;
+  version?: string;
+  files?: Record<string, string>;
+}

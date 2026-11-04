@@ -39,7 +39,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1]
 FILES = ("server.py", "bridge_auth.py", "bridge_gate.py", "m-gate.html", "m-splash.js", "index.html",
          "home-widgets.css", "home-widgets.js", "board-settings.js", "mac-phone-view.js", "magic-box.js",
-         "data_folder.py")
+         "data_folder.py", "mac_tools.py")
 REAL_PORTS = (8877, 8878)
 SECRET = "wombatfeather"   # a word that must never reach the log
 try:
