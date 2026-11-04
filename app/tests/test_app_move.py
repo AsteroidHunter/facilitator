@@ -1,0 +1,410 @@
+"""The move of an old cloned Facilitator's board into the app's board folder
+(app_move.py, `facilitator _move-from`, `facilitator _move-check`).
+
+Everything here happens in a temporary folder with a fake HOME, and every path
+has a space in it. The old clone is a fixture with cards, attachments, a phone
+sign-in, an agent key and a port other than 8877, and the links, skill record
+and status line of an install; its `facilitator stop` is a stand-in that only
+writes down that it ran. Nothing real is read, stopped, marked or moved.
+
+  move      the old board is stopped once; every copied file has the SHA-256 it
+            had; the Python and the Chrome window's passes are not carried;
+            the command link, both skill links and the status line (its script
+            and its Python) now lead to the board folder; the old folder is
+            byte for byte as before plus one marker file
+  refuse    a second run, an old folder mid-move, a board folder that already
+            holds cards, a developer install and a folder with no cards
+  find      the old folder is found through the command link or a skill link
+  marker    the old folder's own new code will not start a board with it
+  check     ok, due after 7 days, and fail for a changed file, a missing
+            marker, a missing card and a record that already failed; a card in
+            the Bin or deleted for good since is not missing
+  decide    the pure rule behind the check's answer
+
+    python3 -m unittest tests/test_app_move.py
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(APP))
+import app_move  # noqa: E402
+import data_folder  # noqa: E402
+
+CARDS = [{"id": "m1", "title": "first"}, {"id": "m2", "title": "second"}, {"id": "m3", "title": "third"}]
+
+
+def tree(root):
+    """{relative path: (kind, sha256 or link text, mode)} of everything under root."""
+    found = {}
+    for here, folders, files in os.walk(root):
+        for name in folders + files:
+            path = Path(here) / name
+            rel = str(path.relative_to(root))
+            if path.is_symlink():
+                found[rel] = ("link", os.readlink(path), None)
+            elif path.is_dir():
+                found[rel] = ("dir", None, None)
+            else:
+                found[rel] = ("file", hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mode)
+    return found
+
+
+class Fixture:
+    def __init__(self):
+        self.dir = Path(os.path.realpath(tempfile.mkdtemp(prefix="facilitator app move ")))
+        self.home = self.dir / "Fake Home"
+        self.old = self.dir / "Old Clone"
+        self.board = self.dir / "Application Support" / "Facilitator Board"
+        self.stop_log = self.dir / "stops.log"
+        self.env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home)}
+        self.make_home()
+        self.make_old()
+        self.make_board()
+
+    def clean(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def make_home(self):
+        (self.home / ".claude").mkdir(parents=True)
+
+    def make_old(self, dev=False):
+        old = self.old
+        (old / "app").mkdir(parents=True)
+        (old / ".agents" / "skills" / "facilitator").mkdir(parents=True)
+        (old / ".agents" / "skills" / "facilitator" / "SKILL.md").write_text("---\nname: facilitator\n---\n")
+        (old / "app" / "claude-statusline.py").write_text("print('limits')\n")
+        (old / "facilitator-command").write_text("#!/bin/sh\n")
+        (old / "facilitator").write_text(
+            "import os, sys\n"
+            "if sys.argv[1:] == ['stop']:\n"
+            "    open(os.environ['STOP_LOG'], 'a').write(os.getcwd() + '\\n')\n"
+            "    print('Board stopped.')\n")
+        data = old / "data"
+        (data / ".venv" / "bin").mkdir(parents=True)
+        (data / ".venv" / "bin" / "python3").symlink_to(sys.executable)
+        (data / "uploads" / "m1").mkdir(parents=True)
+        (data / "uploads" / "m1" / "photo one.png").write_bytes(bytes(range(256)) * 40)
+        (data / "magic-boxes").mkdir()
+        (data / "magic-boxes" / "box.json").write_text("{}")
+        (data / "state.json").write_text(json.dumps({"boxes": CARDS[:2], "bin": [{"card": CARDS[2], "ts": 1, "at": 0}]}))
+        (data / "transcript.jsonl").write_text(json.dumps({"ts": 1, "kind": "msg", "box": "m1", "text": "hi"}) + "\n")
+        (data / "settings.json").write_text('{"theme": "dark"}')
+        (data / "run.config.json").write_text('{"port": 8123}')
+        (data / "bridge-auth.json").write_text('{"phone": "signed in"}')
+        (data / "vapid-key.pem").write_text("key")
+        (data / "agent.key").write_text("agent secret")
+        (data / "agent.curl").write_text("header = agent secret")
+        (data / "window-keys.json").write_text('["chrome pass"]')
+        (data / "server.lock").write_text("123")
+        (data / "logs").mkdir()
+        (data / "logs" / "board-2026-11-01.log").write_text("line\n")
+        if dev:
+            (data / ".facilitator-install.json").write_text(json.dumps({".venv": "directory", "tests/node_modules": "directory"}))
+        # an install's links and records, all leading into the old folder
+        bin_dir = self.home / ".local" / "share" / "facilitator" / "bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "facilitator").symlink_to(old / "facilitator-command")
+        skill = old / ".agents" / "skills" / "facilitator"
+        links = {}
+        for host in (".claude", ".agents"):
+            (self.home / host / "skills").mkdir(parents=True, exist_ok=True)
+            link = self.home / host / "skills" / "facilitator"
+            link.symlink_to(skill)
+            stat = link.lstat()
+            links[str(link)] = {"target": str(skill), "dev": stat.st_dev, "ino": stat.st_ino,
+                                "ctime_ns": stat.st_ctime_ns, "parent": str(link.parent.resolve())}
+        (data / ".facilitator-skills.json").write_text(json.dumps({"version": 1, "links": links, "dirs": {}}))
+        python = data / ".venv" / "bin" / "python3"
+        script = old / "app" / "claude-statusline.py"
+        command = f"'{python}' '{script}'"
+        self.settings = self.home / ".claude" / "settings.json"
+        self.settings.write_text(json.dumps({"model": "x", "statusLine": {"type": "command", "command": command}}, indent=2) + "\n")
+        (data / ".facilitator-statusline.json").write_text(json.dumps({
+            "version": 1, "settings": str(self.settings), "script": str(script), "created": False,
+            "original": None, "entry": {"type": "command", "command": command}}))
+        (data / "desktop-app.json").write_text(json.dumps({"bundle": "/Applications/Facilitator.app", "note": str(old / "x")}))
+
+    def make_board(self):
+        board = self.board
+        (board / "app").mkdir(parents=True)
+        for path in APP.glob("*.py"):
+            shutil.copy2(path, board / "app" / path.name)
+        shutil.copy2(APP / "facilitator", board / "app" / "facilitator")
+        shutil.copy2(APP.parent / "facilitator-command", board / "facilitator-command")
+        (board / "facilitator-command").chmod(0o755)
+        (board / "app" / "claude-statusline.py").write_text("print('limits')\n")
+        (board / "program.json").write_text(json.dumps({"layout": "app", "version": "0.0.0", "files": {}}))
+        skill = board / ".agents" / "skills" / "facilitator"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: facilitator\n---\n")
+        (board / "data" / ".venv" / "bin").mkdir(parents=True)
+        (board / "data" / ".venv" / "bin" / "python3").symlink_to(sys.executable)
+
+    def run(self, *args, board=None, extra=None):
+        env = dict(self.env, STOP_LOG=str(self.stop_log), **(extra or {}))
+        board = board or self.board
+        return subprocess.run([sys.executable, str(board / "app" / "facilitator"), *args],
+                              capture_output=True, text=True, env=env, cwd=str(self.dir), timeout=120)
+
+    def move(self):
+        return self.run("_move-from", str(self.old))
+
+
+class MoveTest(unittest.TestCase):
+    def setUp(self):
+        self.f = Fixture()
+        self.addCleanup(self.f.clean)
+
+    def test_move(self):
+        f = self.f
+        before = tree(f.old)
+        done = f.move()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertEqual(done.stdout.strip(), "Your cards and settings are now in the Facilitator app. "
+                                              "The old folder stays for 7 days, then goes to the Trash.")
+        # the old board was stopped, once, by the old folder's own command
+        self.assertEqual(f.stop_log.read_text().splitlines(), [str(f.old)])
+        # the old folder is as it was, plus the marker
+        after = tree(f.old)
+        marker = "data/" + data_folder.APP_MARKER
+        self.assertEqual(set(after) - set(before), {marker})
+        self.assertEqual({k: v for k, v in after.items() if k != marker}, before)
+        # every file copied has the hash it had; the Python and the Chrome passes did not come
+        data = f.board / "data"
+        record = json.loads((data / ".moved-from.json").read_text())
+        self.assertEqual(record["old"], str(f.old))
+        self.assertAlmostEqual(record["moved_at"], time.time(), delta=60)
+        self.assertIn("uploads/m1/photo one.png", record["files"])
+        self.assertIn("state.json", record["files"])
+        rewritten = (".facilitator-skills.json", ".facilitator-statusline.json", "desktop-app.json")
+        for rel, digest in record["files"].items():
+            same = hashlib.sha256((data / rel).read_bytes()).hexdigest() == digest
+            self.assertEqual(same, rel not in rewritten, rel)   # the record keeps the old file's hash
+        self.assertEqual(len(record["files"]), len([k for k, v in before.items()
+                                                    if k.startswith("data/") and v[0] != "dir" and ".venv" not in k
+                                                    and not k.endswith(("window-keys.json", "server.lock"))]))
+        self.assertFalse((data / "window-keys.json").exists())
+        self.assertFalse((data / "server.lock").exists())
+        self.assertEqual(json.loads((data / "run.config.json").read_text())["port"], 8123)
+        self.assertTrue((data / ".venv" / "bin" / "python3").is_symlink())
+        # the links lead to the board folder
+        self.assertEqual(os.readlink(f.home / ".local/share/facilitator/bin/facilitator"), str(f.board / "facilitator-command"))
+        skill = str(f.board / ".agents/skills/facilitator")
+        for host in (".claude", ".agents"):
+            self.assertEqual(os.readlink(f.home / host / "skills/facilitator"), skill)
+        skills = json.loads((data / ".facilitator-skills.json").read_text())
+        self.assertEqual({entry["target"] for entry in skills["links"].values()}, {skill})
+        for link, entry in skills["links"].items():
+            self.assertEqual(Path(link).lstat().st_ino, entry["ino"])
+        # the status line runs the board folder's Python and script, in the settings and the record
+        run = f"'{f.board}/data/.venv/bin/python3' '{f.board}/app/claude-statusline.py'"
+        self.assertEqual(json.loads(f.settings.read_text())["statusLine"]["command"], run)
+        status = json.loads((data / ".facilitator-statusline.json").read_text())
+        self.assertEqual(status["entry"]["command"], run)
+        self.assertEqual(status["script"], str(f.board / "app/claude-statusline.py"))
+        self.assertNotIn(str(f.old), f.settings.read_text())
+        # desktop-app.json: the path inside the old folder follows, another stays
+        app = json.loads((data / "desktop-app.json").read_text())
+        self.assertEqual(app, {"bundle": "/Applications/Facilitator.app", "note": str(f.board / "x")})
+        self.assertTrue((data / ".facilitator-app-setup.json").is_file())
+        self.assertFalse((data / app_move.STAGING).exists())
+        # and the check, just after, is ok with about 7 days to go
+        answer = json.loads(f.run("_move-check").stdout)
+        self.assertEqual(answer["answer"], "ok", answer)
+        self.assertAlmostEqual(answer["days_left"], 7, delta=0.1)
+
+    def test_second_run_refuses_and_changes_nothing(self):
+        f = self.f
+        self.assertEqual(f.move().returncode, 0)
+        old, board = tree(f.old), tree(f.board)
+        again = f.move()
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("already holds cards", again.stderr)
+        self.assertEqual((tree(f.old), tree(f.board)), (old, board))
+        self.assertEqual(len(f.stop_log.read_text().splitlines()), 1)
+
+    def test_refusals_stop_before_the_old_board_is_touched(self):
+        f = self.f
+        cases = []
+        (f.old / "data" / ".moving").write_text("{}")
+        cases.append(("part way", f.move()))
+        (f.old / "data" / ".moving").unlink()
+        (f.board / "data" / "state.json").write_text("{}")
+        cases.append(("already holds cards", f.move()))
+        (f.board / "data" / "state.json").unlink()
+        (f.old / "data" / "state.json").unlink()
+        cases.append(("no data/state.json", f.move()))
+        for words, done in cases:
+            self.assertEqual(done.returncode, 1, words)
+            self.assertIn(words, done.stderr)
+        self.assertFalse(f.stop_log.exists())
+        self.assertFalse((f.old / "data" / data_folder.APP_MARKER).exists())
+        self.assertEqual(f.run("_move-from", str(f.board)).returncode, 1)
+
+    def test_a_developer_install_is_skipped(self):
+        f = self.f
+        shutil.rmtree(f.dir / "Old Clone")
+        shutil.rmtree(f.home)
+        f.make_home()
+        f.make_old(dev=True)
+        self.assertIsNone(app_move.find_old_clone(f.board, f.home))
+        done = f.move()
+        self.assertEqual(done.returncode, 3)
+        self.assertIn("developer install", done.stderr)
+        self.assertFalse(f.stop_log.exists())
+        self.assertFalse((f.old / "data" / data_folder.APP_MARKER).exists())
+        # recorded node and npm count too
+        (f.old / "data" / ".facilitator-install.json").unlink()
+        (f.old / "data" / "desktop-app.json").write_text('{"node": "/x/node"}')
+        self.assertTrue(app_move.is_dev_install(f.old))
+
+    def test_the_command_only_runs_in_the_app_folder(self):
+        f = self.f
+        (f.board / "program.json").unlink()
+        done = f.move()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertFalse(f.stop_log.exists())
+
+    def test_find_old_clone(self):
+        f = self.f
+        self.assertEqual(app_move.find_old_clone(f.board, f.home), f.old)
+        (f.home / ".local/share/facilitator/bin/facilitator").unlink()
+        self.assertEqual(app_move.find_old_clone(f.board, f.home), f.old)   # through a skill link
+        for host in (".claude", ".agents"):
+            (f.home / host / "skills/facilitator").unlink()
+        self.assertIsNone(app_move.find_old_clone(f.board, f.home))
+        (f.home / ".local/share/facilitator/bin/facilitator").symlink_to(f.board / "facilitator-command")
+        self.assertIsNone(app_move.find_old_clone(f.board, f.home))         # the board folder is not an old one
+
+    def test_the_marked_old_folder_will_not_start(self):
+        f = self.f
+        clone = f.dir / "Marked Clone"
+        shutil.copytree(f.board, clone, symlinks=True)
+        (clone / "program.json").unlink()
+        (clone / "data" / data_folder.APP_MARKER).write_text("{}")
+        for command in ("run", "restart"):
+            done = f.run(command, board=clone)
+            self.assertNotEqual(done.returncode, 0, command)
+            self.assertIn("This board moved into the Facilitator app, so it stayed down here.", done.stderr)
+        self.assertIn("moved into the Facilitator app", " ".join(data_folder.moved_to_app(clone)))
+        self.assertIsNone(data_folder.moved_to_app(f.board))
+
+
+class CheckTest(unittest.TestCase):
+    def setUp(self):
+        self.f = Fixture()
+        self.addCleanup(self.f.clean)
+        self.assertEqual(self.f.move().returncode, 0)
+        self.record = json.loads((self.f.board / "data" / ".moved-from.json").read_text())
+        self.moved = self.record["moved_at"]
+
+    def check(self, now=None):
+        return app_move.move_check(self.f.board, now)
+
+    def set_app_state(self, boxes, bin_=()):
+        (self.f.board / "data" / "state.json").write_text(json.dumps({"boxes": boxes, "bin": [{"card": c} for c in bin_]}))
+
+    def test_ok_then_due_after_seven_days(self):
+        self.assertEqual(self.check(self.moved + 3600)["answer"], "ok")
+        self.assertEqual(self.check(self.moved + 7 * 86400 - 1)["answer"], "ok")
+        self.assertEqual(self.check(self.moved + 7 * 86400)["answer"], "due")
+        # the person's own new cards and edits in the app change nothing
+        self.set_app_state(CARDS + [{"id": "m9"}])
+        (self.f.board / "data" / "settings.json").write_text('{"theme": "light"}')
+        self.assertEqual(self.check(self.moved + 8 * 86400)["answer"], "due")
+
+    def test_none_without_a_record(self):
+        (self.f.board / "data" / ".moved-from.json").unlink()
+        self.assertEqual(self.check()["answer"], "none")
+        self.assertEqual(json.loads(self.f.run("_move-check").stdout)["answer"], "none")
+
+    def test_a_changed_added_or_missing_file_fails(self):
+        old = self.f.old / "data"
+        (old / "settings.json").write_text('{"theme": "light"}')
+        answer = self.check(self.moved + 8 * 86400)
+        self.assertEqual(answer["answer"], "fail")
+        self.assertIn("settings.json", answer["reason"])
+        (old / "settings.json").write_text('{"theme": "dark"}')
+        self.assertEqual(self.check()["answer"], "ok")
+        (old / "new.txt").write_text("x")
+        self.assertIn("new.txt", self.check()["reason"])
+        (old / "new.txt").unlink()
+        (old / "uploads/m1/photo one.png").unlink()
+        self.assertIn("photo one.png", self.check()["reason"])
+
+    def test_the_marker_and_the_folder_must_still_be_there(self):
+        marker = self.f.old / "data" / data_folder.APP_MARKER
+        text = marker.read_text()
+        marker.unlink()
+        self.assertEqual(self.check(self.moved + 9 * 86400)["answer"], "fail")
+        marker.write_text(text)
+        self.assertEqual(self.check()["answer"], "ok")
+        shutil.rmtree(self.f.old)
+        self.assertIn("no longer there", self.check()["reason"])
+
+    def test_a_missing_card_fails_unless_it_is_in_the_bin_or_was_deleted_for_good(self):
+        self.set_app_state([CARDS[0]])
+        self.assertIn("m2", self.check()["reason"])
+        self.set_app_state([CARDS[0]], bin_=[CARDS[1]])            # the Bin still holds m2; m3 is missing
+        self.assertIn("m3", self.check()["reason"])
+        data = self.f.board / "data"
+        rows = [{"ts": self.moved - 5, "kind": "expire", "box": "m3", "text": ""}]       # before the move: no
+        (data / "transcript.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.assertEqual(self.check()["answer"], "fail")
+        rows = [{"ts": self.moved + 5, "kind": "msg", "box": "m3", "text": ""}]          # not a deletion: no
+        (data / "transcript.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.assertEqual(self.check()["answer"], "fail")
+        rows = [{"ts": self.moved + 5, "kind": "expire", "box": "m3", "text": "third"}]  # deleted for good: yes
+        (data / "transcript.jsonl").write_text("garbage\n" + "".join(json.dumps(r) + "\n" for r in rows))
+        self.assertEqual(self.check()["answer"], "ok")
+        self.set_app_state([CARDS[0]])
+        rows.append({"ts": self.moved + 6, "kind": "delete", "box": "m2", "text": "second"})
+        (data / "transcript.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.assertEqual(self.check(self.moved + 8 * 86400)["answer"], "due")
+
+    def test_a_failed_record_stays_failed(self):
+        path = self.f.board / "data" / ".moved-from.json"
+        record = dict(self.record, failed={"reason": "File x changed.", "at": "now"})
+        path.write_text(json.dumps(record))
+        answer = self.check(self.moved + 30 * 86400)
+        self.assertEqual((answer["answer"], answer["reason"]), ("fail", "File x changed."))
+
+    def test_the_check_prints_one_json_line(self):
+        done = self.f.run("_move-check")
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(len(done.stdout.strip().splitlines()), 1)
+        self.assertEqual(json.loads(done.stdout)["answer"], "ok")
+        self.assertNotIn("_move", self.f.run("--help").stdout)
+
+
+class DecideTest(unittest.TestCase):
+    RECORD = {"old": "/x", "moved_at": 1000.0}
+
+    def test_the_rule(self):
+        week = 7 * 86400
+        for record, problems, now, want in [
+            (None, [], 5, "none"),
+            ({}, [], 5, "none"),
+            (self.RECORD, [], 1000 + week - 1, "ok"),
+            (self.RECORD, [], 1000 + week, "due"),
+            (self.RECORD, [], 500, "ok"),                                      # the clock went back
+            (self.RECORD, ["bad"], 1000 + week * 2, "fail"),
+            (self.RECORD, ["bad"], 1001, "fail"),
+            (dict(self.RECORD, failed={"reason": "earlier"}), [], 1001, "fail"),
+        ]:
+            self.assertEqual(app_move.decide(record, problems, now)[0], want, (record, problems, now))
+        self.assertEqual(app_move.decide(self.RECORD, ["bad", "worse"], 1)[1], "bad")
+
+
+if __name__ == "__main__":
+    unittest.main()

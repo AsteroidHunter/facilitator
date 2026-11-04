@@ -121,6 +121,20 @@ def unfinished(clone):
             "Run facilitator update to move them into data/. Nothing was changed.")
 
 
+# in data/: left by the move into the Facilitator app (app_move.py); while it is
+# there this folder's board does not start, since the app's board holds the same cards
+APP_MARKER = ".moved-to-app.json"
+
+
+def moved_to_app(clone):
+    """(headline, next step) when this folder's board was moved into the
+    Facilitator app and must not start; None otherwise. Draft words."""
+    if not (data_dir(clone) / APP_MARKER).exists():
+        return None
+    return ("This board moved into the Facilitator app, so it stayed down here.",
+            "Open the Facilitator app to use your cards. Nothing here was changed.")
+
+
 def state(clone):
     """Where a checkout stands: "moving" (a move started and did not finish),
     "pending" (moved, the old copies not yet removed), "done" (moved and

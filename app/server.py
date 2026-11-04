@@ -1297,7 +1297,7 @@ if __name__ == "__main__":
     # moved there yet, stays down and says why, before anything below opens a
     # file in data/: the logger opens the day's file as this module loads.
     import data_folder
-    _held = data_folder.unfinished(CLONE)
+    _held = data_folder.unfinished(CLONE) or data_folder.moved_to_app(CLONE)
     if _held:
         sys.exit(" ".join(_held))
     # private to this account, like the files in it; made here, before the

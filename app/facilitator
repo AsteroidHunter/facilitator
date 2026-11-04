@@ -209,11 +209,13 @@ remove .venv (update, uninstall) never do. The facilitator file at the top of
 the checkout only hands over to this one.
 """
 
+import contextlib
 import ctypes
 import errno
 import fcntl
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
@@ -4568,6 +4570,86 @@ def statusline_fix():
     update_statusline_record(old, new)
 
 
+def statusline_repoint(old, clone):
+    """The move's status line step: a status line command that runs the old
+    folder's script (at its top, or in its app/) and its Python is changed to run
+    this folder's, in Claude Code's settings and in the record the move copied
+    into data/, each file backed up first. Any other command is left alone.
+    Prints nothing; answers the settings files that still name the old folder,
+    for the caller to say."""
+    import shell_integration
+    root = os.environ.get("CLAUDE_CONFIG_DIR")
+    files = [(Path(root).expanduser() if root else Path.home() / ".claude") / "settings.json"]
+    # the record the move copied names the old script, so it is read as plain JSON
+    record = None
+    try:
+        record = json.loads(shell_integration.STATUSLINE_RECORD.read_text())
+        files.insert(0, Path(record["settings"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        record = None
+    new_script = HERE / "claude-statusline.py"
+    pairs = [(Path(old) / "app" / "claude-statusline.py", new_script),
+             (Path(old) / "claude-statusline.py", new_script),
+             (Path(old) / "data" / ".venv" / "bin" / "python3", clone / "data" / ".venv" / "bin" / "python3")]
+    left, seen = [], set()
+    for settings in files:
+        key = os.path.realpath(settings)
+        if key in seen:
+            continue
+        seen.add(key)
+        with contextlib.redirect_stdout(io.StringIO()):
+            results = [fix_statusline_file(settings, a, b) for a, b in pairs]
+        if "hint" in results:
+            left.append(str(settings))
+    if isinstance(record, dict) and isinstance(record.get("entry"), dict):
+        entry = dict(record["entry"])
+        command = entry.get("command")
+        if isinstance(command, str):
+            for a, b in pairs:
+                command = old_statusline_pattern(a).sub(lambda found: str(b), command)
+            entry["command"] = command
+        swapped = dict(record, entry=entry)
+        for a, b in pairs[:2]:
+            if swapped.get("script") == str(a):
+                swapped["script"] = str(b)
+        if swapped != record:
+            try:
+                text = shell_integration.read_settings(Path(record["settings"]))
+                whole, _ = shell_integration.statusline_spans(text) if text is not None else (None, None)
+                if whole is not None and json.loads(text[whole[0]:whole[1]]) == entry:
+                    temporary = shell_integration.STATUSLINE_RECORD.with_suffix(".tmp")
+                    temporary.write_text(json.dumps(swapped, indent=2) + "\n")
+                    os.replace(temporary, shell_integration.STATUSLINE_RECORD)
+            except (OSError, ValueError):
+                left.append(str(record["settings"]))
+    return left
+
+
+def cmd_move_from(args):
+    """The internal `_move-from <old folder>`: see app_move.py."""
+    import app_move
+    if not app_layout():
+        sys.exit("facilitator _move-from runs only in the Facilitator app's board folder.")
+    if len(args) != 2:
+        sys.exit("usage: facilitator _move-from <old folder>")
+    try:
+        app_move.move_from(args[1], CLONE, statusline=statusline_repoint)
+    except app_move.Refused as refused:
+        print(refused.headline, file=sys.stderr)
+        sys.exit(refused.code)
+    print(MOVED_LINE)
+
+
+def cmd_move_check(args):
+    """The internal `_move-check`: one JSON line, see app_move.py."""
+    import app_move
+    print(app_move.run_move_check(CLONE))
+
+
+# draft, shown by the app's setup after a board was moved in
+MOVED_LINE = "Your cards and settings are now in the Facilitator app. The old folder stays for 7 days, then goes to the Trash."
+
+
 def move_data(number):
     """The move, when this checkout still has board files in their old place
     or a move that did not finish, as section number; else nothing at all.
@@ -4826,11 +4908,19 @@ GUARDED = frozenset({"run", "restart", "stop", "status", "magic", "bridge", "pas
                      "_password-setup", "_install", "uninstall", "remote", "app"})
 
 
-def refuse_unfinished_move():
+# the commands that start a board here; with this folder's board moved into the
+# Facilitator app (data_folder.moved_to_app) they stay down too
+STARTS = frozenset({"run", "restart", "app"})
+
+
+def refuse_unfinished_move(cmd=None):
     """Stop here, saying what to run, when the board's files are not yet all
-    in data/."""
+    in data/, or when this folder's board was moved into the Facilitator app
+    and the command would start it."""
     import data_folder
     held = data_folder.unfinished(CLONE)
+    if not held and cmd in STARTS:
+        held = data_folder.moved_to_app(CLONE)
     if held:
         sys.exit(problem(*held, blank=False))
 
@@ -4842,7 +4932,7 @@ def main():
         return
     cmd = args[0] if args and not args[0].startswith("-") else "run"
     if cmd in GUARDED and not any(word in ("-h", "--help") for word in args[1:]):
-        refuse_unfinished_move()
+        refuse_unfinished_move(cmd)
     if cmd == "run":
         cmd_run(args)
     elif cmd == "restart":
@@ -4872,6 +4962,10 @@ def main():
         cmd_app(args)
     elif cmd == "update":
         cmd_update(args)
+    elif cmd == "_move-from":
+        cmd_move_from(args)
+    elif cmd == "_move-check":
+        cmd_move_check(args)
     elif cmd == "_update-steps" and os.environ.get("FACILITATOR_INTERNAL_UPDATE") == "1":
         cmd_update_steps(args)
     else:
