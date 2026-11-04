@@ -126,7 +126,7 @@ async function signOut(){
       for (const notification of notifications || [])
         if (notification.tag?.startsWith("facilitator-")) notification.close();
     } catch (_) {}
-    try { for (const key of ["pendops", "selbox", "activeproj", "homeopen"]) localStorage.removeItem(key); } catch (_) {}
+    try { for (const key of ["pendops", "selbox", "activeproj", "homeopen", LAST_CARDS_KEY]) localStorage.removeItem(key); } catch (_) {}
     try { for (const key of await caches.keys()) if (key.startsWith("facilitator-m-")) await caches.delete(key); } catch (_) {}
     location.replace("/m");
   } catch (_) {
@@ -218,7 +218,7 @@ let activeOwner = localStorage.getItem("activeproj") || "facilitator";
 let validOwners = new Set<string>();
 // the drawer's tab (doing, docked, deferred, done) is one choice per project and lives
 // in card-logic.js; curView() answers with the open project's own
-const lastSel: Record<string, string> = {};             // owner -> the card that was open when that tab was left
+const lastSel: Record<string, string> = keptLastCards(); // owner -> the card that was open when that tab was left, kept across loads
 let pendingFocus: string | null = null;        // a card just made: name it as soon as it is drawn
 // an entry the page wrote into its own history (the spare page, at the end) keeps
 // the address the page was opened by: loaded on one again, that tap is not news
@@ -1677,7 +1677,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   // a chosen card is read, but not while the home page covers it
   if (chosen && !homeOpen) markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
-  if (b) lastSel[b.owner] = id;
+  if (b) keepLastCard(b.owner, id);
   syncPhoneHistory(b);
   wearEditor(id);
   for (const k of Object.keys(els)) els[k].box.classList.toggle("sel", k === id);
@@ -1797,7 +1797,7 @@ function setTab(owner: string){
   // to the same project
   if (lastState && selectedId){
     const shown = lastState.boxes.find(b => b.id === selectedId);
-    if (shown && shown.owner === activeOwner && shown.id !== "q") lastSel[activeOwner] = shown.id;
+    if (shown && shown.owner === activeOwner && shown.id !== "q") keepLastCard(activeOwner, shown.id);
   }
   activeOwner = owner; localStorage.setItem("activeproj", owner);
   const pick = lastState && pickInRow(lastState, owner);
