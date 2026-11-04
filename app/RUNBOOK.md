@@ -203,7 +203,7 @@ Link cards only when the person asks you to, and never on your own: do not link 
 
 When you split a card, continue one in a new card, or fold one into another on the person's word, write the matching line once in your first reply on the new or merged card: `continues:: [[Earlier title]]`, `split from:: [[Original title]]`, or `merged into:: [[Target title]]`.
 
-A `[[title]]` in your reply, or in a message you send, links to the card with exactly that title; one that names no card waits, and links once a card gets that title. When you are not sure of a title, look it up first. `GET /titles?q=WORDS` answers up to 10 cards whose titles best match the words, in any order, best first, each `{id, title, owner, section}`; on a server it answers only your lane's cards:
+A `[[title]]` in your reply, or in a message you send, links to the card with exactly that title; one that names no card waits, and links once a card gets that title. When you are not sure of a title, look it up first. `GET /titles?q=WORDS` answers up to 10 cards whose titles best match the words, each `{id, title, owner, section}`. The words may come in any order, up to 12 words and 200 characters, and the answers come best first. On a server it answers only your lane's cards:
 
     curl -sS -K "$KEY" "http://127.0.0.1:$PORT/titles?q=mic+check"
 
