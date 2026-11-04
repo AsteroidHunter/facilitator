@@ -7123,7 +7123,7 @@ function fileNavDrawList(){
   el.list.textContent = "";
   el.list.dataset.navKey = navKey;
   if (!entries.length){
-    // an empty folder is a fact and not a failure. the same italic line the
+    // an empty folder is a fact and not a failure. the same plain line the
     // ticket list puts up when a lane holds no cards in the open view
     el.list.append(h("div", "tempty",
       fileNavData.exists ? "this folder is empty" : "folder not found"));
