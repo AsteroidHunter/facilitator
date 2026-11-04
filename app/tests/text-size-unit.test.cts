@@ -376,10 +376,10 @@ test("a page with no row still wears the size that was kept", () => {
 });
 
 test("both pages carry the one Text size row in Appearance, call the one start, and keep it out of the board's settings", () => {
-  // the reset icon: Lucide's rotate-ccw drawn like the Settings icons (17px, stroke 1.8, round ends),
+  // the reset icon: Lucide's undo-2 drawn like the Settings icons (17px, stroke 1.8, round ends),
   // named for a screen reader as "Reset text size" and for a hover as "Reset", the Mac's own way
   // (data-tip, the hover labels') and the phone page's (title)
-  const icon = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
+  const icon = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>';
   const rowOfPage = (hover: string) => new RegExp('<div class="setrow setsize">\\s*<div class="setlabel" id="settextsizelabel"><span>Text size</span></div>\\s*<div class="textsize" id="settextsize" role="radiogroup" aria-labelledby="settextsizelabel"></div>\\s*<button type="button" class="textsizereset" id="settextsizereset" aria-label="Reset text size" ' + hover + '>' + icon.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + '</button>\\s*</div>');
   for (const [name, page, hover] of [["index.html", MAC, 'data-tip="Reset"'], ["m.html", PHONE, 'title="Reset"']] as const) {
     assert.equal(page.match(/id="settextsize"/g)?.length, 1, `${name} does not carry the circles once`);
