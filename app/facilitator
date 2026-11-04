@@ -117,12 +117,12 @@
       prints the one line the owner runs on the server, logged in there by
       hand, and the code it asks for: that puts the skill, the runbook and
       the docs in ~/.facilitator on the server, trades the code for the
-      server's own key and starts the server's link, which keeps connecting
+      server's own key and starts the server's operator, which keeps connecting
       out to the board from then on. --name is needed and names the
       server; the name is never taken from the server itself. Pairing a name
       already paired pairs that server again. The server's folders are then
       on the board's folder picker. list shows each server and whether its
-      link is connected; remove forgets a server on this Mac, with its
+      operator is connected; remove forgets a server on this Mac, with its
       projects' keys, and leaves the server's own files for the owner to
       delete. add is retired: the board no longer logs in to servers.
   facilitator bridge [on|off] [--dry-run]
@@ -2504,7 +2504,7 @@ def remote_pair(words):
     print(f"Pairing code: {said['code']}   (works once, for {said.get('minutes', 10)} minutes)")
     print()
     print("It puts the facilitator skill in ~/.facilitator on the server and starts the server's")
-    print("link, which connects out to this board over Tailscale. Nothing logs in to the server.")
+    print("operator, which connects out to this board over Tailscale. Nothing logs in to the server.")
 
 
 def heard_words(heard):
@@ -2557,10 +2557,10 @@ def remote_remove(named):
         ok(f"Forgot {hit['name']} on this Mac; its projects' keys no longer work.")
         skipped("The board is not running; it starts without that server.")
     elif status == 200:
-        ok(f"Forgot {hit['name']} on this Mac; its link and its projects' keys no longer work.")
+        ok(f"Forgot {hit['name']} on this Mac; its operator and its projects' keys no longer work.")
     else:
         sys.exit(problem(f"The board did not forget {hit['name']}: {(said or {}).get('error', status)}.", blank=False))
-    print(f"On {hit['name']} itself the link stops at its next try. ~/{REMOTE_TOP} and the skill's links")
+    print(f"On {hit['name']} itself the operator stops at its next try. ~/{REMOTE_TOP} and the skill's links")
     print("in ~/.agents/skills and ~/.claude/skills there can be deleted by hand.")
 
 
