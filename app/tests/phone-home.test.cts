@@ -162,8 +162,8 @@ test("while home is up no project is checked, the capsule reads Home, the card i
   // Home answers diagnostics and project switching, with no card actions.
   assert.match(PHONE, /const homeShortcutActions = \{\s*diagnostic: phoneShortcutActions\.diagnostic,\s*tab: phoneShortcutActions\.tab,\s*\};/);
   assert.match(PHONE, /dispatchCardShortcut\(e, homeOpen \? homeShortcutActions : phoneShortcutActions\);/);
-  // signing out forgets it with the open tab and card
-  assert.match(PHONE, /\["pendops", "selbox", "activeproj", "homeopen"\]/);
+  // signing out forgets it with the open tab and card, and each project's card
+  assert.match(PHONE, /\["pendops", "selbox", "activeproj", "homeopen", LAST_CARDS_KEY\]/);
 });
 
 // ---- the page's own home block, run against a small DOM --------------------------------

@@ -68,7 +68,7 @@ let selectedId: BoardCardId | null = localStorage.getItem("selbox") || null;
 let shownId: string | null = null;   // the card the page is actually showing, so a selection
                       // that changed without a click can be noticed
 let browsing = false; // the card on screen is only browsed to, not selected: see setBrowsing
-const lastSel: Record<string, string> = {};   // owner -> the card you were on when you left its row
+const lastSel: Record<string, string> = keptLastCards();   // owner -> the card you were on when you left its row, kept across loads
 
 // project tabs: one owner shown at a time; ?project=owner locks a pulled-out
 // window to that project alone
@@ -551,7 +551,7 @@ function setTab(owner: string){
   // recorded and take the first card
   if (lastState && selectedId){
     const shown = lastState.boxes.find(b => b.id === selectedId);
-    if (shown && shown.owner === activeOwner && shown.id !== "q") lastSel[activeOwner] = shown.id;
+    if (shown && shown.owner === activeOwner && shown.id !== "q") keepLastCard(activeOwner, shown.id);
   }
   activeOwner = owner; localStorage.setItem("activeproj", owner);
   const pick = lastState && pickInRow(lastState, owner);
@@ -2158,7 +2158,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: bo
   setBrowsing(!chosen);
   if (chosen) markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
-  if (b) lastSel[b.owner] = id;
+  if (b) keepLastCard(b.owner, id);
   // a chosen card is read now, so its tab drops its bold on the click, not up
   // to a poll later. the bar itself is only rebuilt when its lanes change
   if (lastState) renderTabs(lastState);
@@ -7123,7 +7123,7 @@ function fileNavDrawList(){
   el.list.textContent = "";
   el.list.dataset.navKey = navKey;
   if (!entries.length){
-    // an empty folder is a fact and not a failure. the same italic line the
+    // an empty folder is a fact and not a failure. the same plain line the
     // ticket list puts up when a lane holds no cards in the open view
     el.list.append(h("div", "tempty",
       fileNavData.exists ? "this folder is empty" : "folder not found"));

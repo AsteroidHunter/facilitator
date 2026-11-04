@@ -2758,6 +2758,33 @@ function laneUnread(state, owner){
     (seenReplies[b.id] || 0) < (b.replies || 0));
 }
 
+// the card each project was left on (lastSel, each page's own) is kept in this
+// browser as well, so a reload, a restart of the board or the app closed and
+// opened again comes back to it in every project, not only in the one that was
+// open ("selbox" holds that one). each page fills its lastSel from
+// keptLastCards as it loads, and records a card with keepLastCard. a write
+// reads the kept list first, so two windows of one board each add their own
+// project's card rather than writing over the other's
+const LAST_CARDS_KEY = "lastcards";
+function keptLastCards(){
+  const kept = {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAST_CARDS_KEY) || "{}");
+    if (saved && typeof saved === "object")
+      for (const [owner, id] of Object.entries(saved)) if (typeof id === "string") kept[owner] = id;
+  } catch (_) {}
+  return kept;
+}
+function keepLastCard(owner, id){
+  lastSel[owner] = id;
+  const kept = keptLastCards();
+  if (kept[owner] === id) return;
+  kept[owner] = id;
+  try { localStorage.setItem(LAST_CARDS_KEY, JSON.stringify(kept)); } catch (_) {}
+}
+
+// the card a project opens on: the one it was left on, else the first card in
+// its row waiting on the reader, else its first card
 function pickInRow(state, owner){
   const row = state.boxes.filter(b => b.owner === owner && b.id !== "q");
   if (!row.length) return null;

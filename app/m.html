@@ -619,7 +619,7 @@
   #pane.nudge{animation:cardnudge .44s}
   @media (prefers-reduced-motion:reduce){ #pane.nudge{animation:none} }
   #empty{display:none; flex:1; align-items:center; justify-content:center;
-    font:italic 400 calc(17 * var(--u)) var(--serif); color:var(--sub); padding:calc(20 * var(--u)); text-align:center}
+    font:400 calc(17 * var(--u)) var(--serif); color:var(--sub); padding:calc(20 * var(--u)); text-align:center}
   main.blank #empty{display:flex}
   /* the line is a reading of the board, so it waits for one. before the first
      reading lands the tab is unknown rather than empty, and a page that says
@@ -1452,7 +1452,7 @@
   #tikhead .tvb.on::before, #tikhead .tvb.on::after{display:none}
   /* the new-card plus that stood in a strip over the names is the row's plus
      now, so the names head the list */
-  .tiknote{font:italic calc(12.5 * var(--u)) var(--sans); color:#7A2E1B; padding:calc(8 * var(--u)) calc(12 * var(--u))}
+  .tiknote{font:calc(12.5 * var(--u)) var(--sans); color:#7A2E1B; padding:calc(8 * var(--u)) calc(12 * var(--u))}
   /* the list: the tickets stand on the paper, with no fill, edge or shade round
      them. it clips a horizontal sheet of four sections and shows one at a
      time, so a tab change travels the sheet across the list while the list and
@@ -1559,7 +1559,7 @@
   .tmeta .tage{font:600 calc(12.5 * var(--u) * var(--ts)) var(--mono); color:var(--sub); font-variant-numeric:tabular-nums; min-height:calc(16 * var(--u))}
   .tmeta .teng{font:400 calc(10.5 * var(--u) * var(--ts)) var(--mono); color:#B4AA99}
   .tnum{font:inherit; font-weight:400; color:#C1C1C1; margin-right:.45em}
-  .tempty{font:italic calc(12.5 * var(--u) * var(--ts)) var(--sans); color:#B4AA99; padding:calc(8 * var(--u)) calc(12 * var(--u))}
+  .tempty{font:calc(12.5 * var(--u) * var(--ts)) var(--sans); color:#B4AA99; padding:calc(8 * var(--u)) calc(12 * var(--u))}
   .trow.working{background:#F3FFF0; border-color:var(--line)}
   .trow.yours{background:#FFFBEB; border-color:var(--line)}
   .trow.queuedc{background:#F7F7F7; border-color:var(--line)}
@@ -2225,7 +2225,7 @@ async function signOut(){
       for (const notification of notifications || [])
         if (notification.tag?.startsWith("facilitator-")) notification.close();
     } catch (_) {}
-    try { for (const key of ["pendops", "selbox", "activeproj", "homeopen"]) localStorage.removeItem(key); } catch (_) {}
+    try { for (const key of ["pendops", "selbox", "activeproj", "homeopen", LAST_CARDS_KEY]) localStorage.removeItem(key); } catch (_) {}
     try { for (const key of await caches.keys()) if (key.startsWith("facilitator-m-")) await caches.delete(key); } catch (_) {}
     location.replace("/m");
   } catch (_) {
@@ -2317,7 +2317,7 @@ let activeOwner = localStorage.getItem("activeproj") || "facilitator";
 let validOwners = new Set();
 // the drawer's tab (doing, docked, deferred, done) is one choice per project and lives
 // in card-logic.js; curView() answers with the open project's own
-const lastSel = {};             // owner -> the card that was open when that tab was left
+const lastSel = keptLastCards(); // owner -> the card that was open when that tab was left, kept across loads
 let pendingFocus = null;        // a card just made: name it as soon as it is drawn
 // an entry the page wrote into its own history (the spare page, at the end) keeps
 // the address the page was opened by: loaded on one again, that tap is not news
@@ -3776,7 +3776,7 @@ function select(id, opts){
   // a chosen card is read, but not while the home page covers it
   if (chosen && !homeOpen) markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
-  if (b) lastSel[b.owner] = id;
+  if (b) keepLastCard(b.owner, id);
   syncPhoneHistory(b);
   wearEditor(id);
   for (const k of Object.keys(els)) els[k].box.classList.toggle("sel", k === id);
@@ -3896,7 +3896,7 @@ function setTab(owner){
   // to the same project
   if (lastState && selectedId){
     const shown = lastState.boxes.find(b => b.id === selectedId);
-    if (shown && shown.owner === activeOwner && shown.id !== "q") lastSel[activeOwner] = shown.id;
+    if (shown && shown.owner === activeOwner && shown.id !== "q") keepLastCard(activeOwner, shown.id);
   }
   activeOwner = owner; localStorage.setItem("activeproj", owner);
   const pick = lastState && pickInRow(lastState, owner);
