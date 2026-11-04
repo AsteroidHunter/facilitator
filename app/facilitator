@@ -3577,10 +3577,14 @@ def cmd_install(args):
     if any(w in ("-h", "--help") for w in words):
         print(INSTALL_HELP)
         return
-    extra = [w for w in words if w != "--dev"]
+    # --from-app is internal (not in the help): the Facilitator app's setup runs
+    # the installer with the Python the app carries, so no uv, no Python check
+    # and no environment are made here
+    extra = [w for w in words if w not in ("--dev", "--from-app")]
     if extra:
         sys.exit("install takes only --dev; got " + " ".join(extra) + "\n" + INSTALL_HELP)
     dev = "--dev" in words
+    from_app = "--from-app" in words
     # keep these lines in order with uv's and npm's when the output is a pipe
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
@@ -3595,9 +3599,10 @@ def cmd_install(args):
     previous = read_install_record()
     before = {name: artifact_path(name).exists() for name in INSTALL_ARTIFACTS}
     try:
-        uv = ensure_uv()
-        check_python()
-        ensure_env(uv)
+        if not from_app:
+            uv = ensure_uv()
+            check_python()
+            ensure_env(uv)
         ensure_config()
         if dev:
             ensure_test_packages(npm)

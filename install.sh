@@ -36,6 +36,14 @@ fi
 # shared with `facilitator bridge setup`, so they live in one file.
 . "$REPO/installer-lib.sh"
 
+# The Facilitator app runs this script in its own window with
+# FACILITATOR_INSTALL_FROM_APP=1 (internal, not in --help). The app carries the
+# board's Python, so there is no banner, no uv and no Python to fetch, and the
+# last lines are the app's. Exit status 3 means neither Claude Code nor Codex
+# was found, which the window answers with its Check again button.
+APP_MODE=0
+[ "${FACILITATOR_INSTALL_FROM_APP:-}" = 1 ] && APP_MODE=1
+
 # stop <headline> [next step ...]: the problem, then each next step indented.
 stop() {
   local headline="$1" line
@@ -49,7 +57,8 @@ stop() {
 }
 
 # stop_plain <headline> [line ...]: like stop, but each line is flush left and
-# an empty one is a blank line, which splits the lines into groups.
+# an empty one is a blank line, which splits the lines into groups. It exits
+# with STOP_STATUS (1 unless the caller set another).
 stop_plain() {
   local headline="$1" line
   shift
@@ -58,7 +67,7 @@ stop_plain() {
   for line in "$@"; do
     printf '%s\n' "$line" >&2
   done
-  exit 1
+  exit "${STOP_STATUS:-1}"
 }
 
 # held <who> <output>: the output a failed step held back, cut to its last
@@ -217,7 +226,26 @@ preflight() {
   fi
 }
 
-banner
+# In the app: an older Facilitator that was cloned to a folder on this Mac is
+# moved into the app by the same step the app's update runs, printed as its own
+# line. Its folder is left as it is.
+move_old_board() {
+  local old out
+  old="$("$PY" -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import app_move
+found = app_move.find_old_clone(sys.argv[2])
+print(found or "")' "$REPO" "$CLONE" 2>/dev/null)" || old=''
+  [ -n "$old" ] || return 0
+  if ! out="$("$PY" "$REPO/facilitator" _move-from "$old" 2>&1)"; then
+    printf '\n%s\n' "$out" >&2
+    exit 1
+  fi
+  ok "$(printf '%s\n' "$out" | sed -n 1p)"
+  printf '%s\n' "$out" | sed -n '2,$p'
+}
+
+if [ "$APP_MODE" -eq 0 ]; then banner; fi
 about
 
 # the board runs on a Mac. A server where agents run needs nothing from
@@ -243,17 +271,28 @@ if command -v codex >/dev/null 2>&1; then
   agent_found=1
 fi
 if [ "$agent_found" -eq 0 ]; then
+  AGAIN='Then run ./install.sh again. Nothing was changed.'
+  if [ "$APP_MODE" -eq 1 ]; then
+    AGAIN='Then press Check again. Nothing was changed.'
+    STOP_STATUS=3
+  fi
   stop_plain 'Neither Claude Code nor Codex was found.' \
     '' \
     'Facilitator needs at least one of them. Install one:' \
     "Claude Code: $CLAUDE_URL" \
     "Codex: $CODEX_URL" \
     '' \
-    'Then run ./install.sh again. Nothing was changed.'
+    "$AGAIN"
 fi
 
 PY=''
-if usable_python3; then
+if [ "$APP_MODE" -eq 1 ]; then
+  # the Python the app carries, which the app made data/.venv from
+  PY="$CLONE/data/.venv/bin/python3"
+  [ -x "$PY" ] || stop 'The Python inside the app was not found.' 'Quit Facilitator and open it again.'
+  # the checks of the command and skill links wait until an older folder has been
+  # moved in, since its links are the ones the move re-points
+elif usable_python3; then
   PY=python3
   preflight
 fi
@@ -262,11 +301,18 @@ section '2. Python'
 say 'Setup installs what Facilitator needs when it is missing.'
 printf '\n'
 FRESH=1
-if [ -z "$PY" ]; then
-  bootstrap_python
+if [ "$APP_MODE" -eq 1 ]; then
+  ok 'Python 3.14 is inside the app.'
+  move_old_board
+  FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install --from-app
   preflight
+else
+  if [ -z "$PY" ]; then
+    bootstrap_python
+    preflight
+  fi
+  FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install ${DEV_FLAG:+--dev}
 fi
-FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install ${DEV_FLAG:+--dev}
 
 mobile_app
 
@@ -280,6 +326,10 @@ else
 fi
 
 printf '\n%s✦%s Facilitator is ready!\n\n' "$GREEN" "$RESET"
+if [ "$APP_MODE" -eq 1 ]; then
+  printf 'Starting the board.\n'
+  exit 0
+fi
 printf '%sNext steps:%s\n\n' "$BOLD" "$RESET"
 # with this checkout's Facilitator app installed (facilitator app install), the
 # board is opened through the app; its record names a bundle that is there

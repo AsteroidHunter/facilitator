@@ -49,7 +49,8 @@ banner() {
 
 # about: what Facilitator is, in the two short paragraphs under the banner.
 about() {
-  printf '\n'
+  # in the app's window the box begins with the first paragraph
+  if [ "${FACILITATOR_INSTALL_FROM_APP:-}" != 1 ]; then printf '\n'; fi
   say 'Facilitator is an opinionated and minimalist interface for'
   say 'interacting with claude or codex on the terminal.'
   printf '\n'
