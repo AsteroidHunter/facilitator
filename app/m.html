@@ -557,6 +557,10 @@
     background:var(--card); border:var(--edge) solid var(--line); border-radius:calc(7 * var(--u));
     box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
     display:flex; flex-direction:column; overflow:hidden; position:relative;
+    /* over the card list's window (#tikwin, z-index 0), which comes after it in
+       the page, and under the row's bed (#dockbed, z-index 1), which comes after
+       both */
+    z-index:1;
     /* the keyboard's whole visible motion. the card's own bottom edge comes up
        to the keyboard and the typing row rides on it, while the card's top edge,
        its top bar and its title stand where they are, so no title is ever left
@@ -1174,7 +1178,8 @@
      itself never moves or changes size for it. it comes in from the page's
      left edge on the card's fraction, --list-v, written on it with the card's,
      so the two cross together and a finger carries both. it lies under the
-     card and is seen only through
+     card, which stands a z-index above it since the window comes after the
+     card in the page (see the markup), and is seen only through
      #tikwin, a window whose foot is the card's top edge: the window goes down
      with the card and the box inside goes up by as much, so the box holds still
      and the card's going down uncovers it, and no part of it shows beside the
@@ -1902,10 +1907,27 @@ for (const type of ["gesturestart", "gesturechange"])
 </script>
 
 <div id="page">
+  <main id="pane" class="blank">
+    <div id="empty">no cards on this tab yet</div>
+    <div id="cards"></div>
+    <!-- the home page, opened by the house: the board's name, mark and version,
+         then the token panel, which home-widgets.js builds into #homeplot when
+         the page loads, and under it the limits box, #homelimits. The token panel
+         reserves its finished size even before its first reading; the limits box
+         is drawn from its last kept reading and is only as tall as its rows -->
+    <section id="home" aria-label="Home"><div id="homestack">
+      <div id="homebrand"><span id="homemark" aria-hidden="true"></span><span id="homebrandcopy"><span id="homebrandname">Facilitator</span><span id="homeversion"></span></span></div>
+      <div id="homeplot"></div><div id="homelimits" hidden></div>
+    </div></section>
+  </main>
   <!-- the card list, the board's ticket box at this size: two names over
        the list. it lies on the page above the card, in the space the card
        leaves when it is pulled down, seen through a window that ends at the
-       card's top edge -->
+       card's top edge. it comes after the card in the page, and the card is
+       laid over it by its z-index (main, in the sheet): the iPhone's browser
+       looks for the word at the caret by reading back through whatever comes
+       before it in the page, and a card's emptied name with the list's rows
+       in front of it stalled every key -->
   <div id="tikwin"><aside id="tickets" aria-label="cards" data-side="left">
     <div id="tikhead">
       <div id="tiknames"><div id="tiklabels"><div class="tikpair">
@@ -1928,19 +1950,6 @@ for (const type of ["gesturestart", "gesturechange"])
       </div>
     </section>
   </aside></div>
-  <main id="pane" class="blank">
-    <div id="empty">no cards on this tab yet</div>
-    <div id="cards"></div>
-    <!-- the home page, opened by the house: the board's name, mark and version,
-         then the token panel, which home-widgets.js builds into #homeplot when
-         the page loads, and under it the limits box, #homelimits. The token panel
-         reserves its finished size even before its first reading; the limits box
-         is drawn from its last kept reading and is only as tall as its rows -->
-    <section id="home" aria-label="Home"><div id="homestack">
-      <div id="homebrand"><span id="homemark" aria-hidden="true"></span><span id="homebrandcopy"><span id="homebrandname">Facilitator</span><span id="homeversion"></span></span></div>
-      <div id="homeplot"></div><div id="homelimits" hidden></div>
-    </div></section>
-  </main>
   <!-- the row of buttons along the bottom: the card list, the open project and
        its list, a new card, and the settings -->
   <nav id="dock" aria-label="Controls">
