@@ -135,21 +135,6 @@ interface HistoryToken {
   visible: boolean;
   detail: HistoryFields;
 }
-// the live line's stretch being counted for its next line report (lineTally): when it
-// started, by the page's clock and the wall's, how many entries, lines and repeats came,
-// the longest gap and the gaps over LINE_GAP, the opens and losses, and how many of those
-// two lists were left out
-interface LineTally {
-  from: number;
-  start: number;
-  entries: number;
-  lines: number;
-  beats: number;
-  gapMax: number;
-  gaps: { at: number; ms: number }[];
-  stream: LineStreamItem[];
-  omitted: number;
-}
 // an incident (capture, captureSparse, finishCollection); the fields that start with _
 // are set unenumerable and never sent
 interface IncidentReport {
@@ -210,7 +195,6 @@ interface PhoneHistory {
   capability(value: unknown): void;
   mark(...what: unknown[]): Promise<{ status: string }>;
   noScroll(...what: unknown[]): boolean;
-  lineReport(reason: string): boolean;
   problem(kind: string, message: string): void;
   freeze(late: number): void;
   hide(): void;
@@ -240,18 +224,20 @@ interface TrailInput {
   h?: [number, number][]; time?: number; until?: number;
 }
 type TrailEntry = TrailInput & { time: number };
+// a return to the app (card-report.js, inputTrail's appreturn): an element as its tag, id
+// and, for what held the focus, its classes; when the first of each event came between
+// the hide and the show (Date.now); the return being watched; and the record it sends
+interface ReturnPlace { tag: string; id: string; cls?: string }
+interface ReturnFirsts { focus?: number; touch?: number; touchOn?: ReturnPlace; key?: number }
+interface AppReturnRecord {
+  kind: "appreturn"; v: 1; n: number; start: number; away: number; reason: string;
+  hide: ReturnPlace | null; show: ReturnPlace | null; focus: number | null; hasFocus: boolean; hasFocus1s: boolean | null;
+  touch: number | null; touchOn: ReturnPlace | null; key: number | null; ua?: string;
+}
+interface ReturnWatch { shown: number; record: AppReturnRecord; timers: number[] }
 interface TrailWatch {
   entry: TrailInput & { h: [number, number][] };
   began: number;
   timer: number | null;
   read: (last?: boolean | Event) => void;
-}
-// one of the live line's moments in a line report (lineCount): when, which, how long it
-// took and whether the phone was online, and for a line lost, why
-interface LineStreamItem {
-  at: number;
-  event: string;
-  ms: number;
-  online: boolean;
-  why?: string;
 }

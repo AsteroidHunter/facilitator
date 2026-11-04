@@ -25,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parent
 CLONE = APP.parent
 SKILL = CLONE / ".agents" / "skills" / "facilitator"
+OPERATOR = APP / "agent_operator"
 sys.path.insert(0, str(APP))
 
 
@@ -32,7 +33,7 @@ def sources():
     """Every file here that can start a program: the board's Python, the
     command, the installers and the skill's scripts."""
     found = sorted(APP.glob("*.py")) + [APP / "facilitator"] + sorted(CLONE.glob("*.sh")) \
-        + sorted(APP.glob("*.sh")) + sorted(SKILL.rglob("*.py"))
+        + sorted(APP.glob("*.sh")) + sorted(SKILL.rglob("*.py")) + sorted(OPERATOR.glob("*.py"))
     return [p for p in found if p.is_file()]
 
 
@@ -83,7 +84,7 @@ class NoLogin(unittest.TestCase):
 
     def test_the_sources_are_all_read(self):
         names = {p.name for p in sources()}
-        for name in ("server.py", "remote_link.py", "facilitator", "install.sh", "onboard.py", "link.py", "pair.py"):
+        for name in ("server.py", "operator_link.py", "facilitator", "install.sh", "onboard.py", "agent_operator.py", "folders.py", "board.py", "pair.py"):
             self.assertIn(name, names)
 
     def test_no_login_program_is_started(self):
@@ -119,28 +120,29 @@ class NoLogin(unittest.TestCase):
 
     def test_the_three_questions_and_no_others(self):
         import importlib.util
-        import remote_link
-        self.assertEqual(remote_link.OPS, frozenset({"dirs", "mkdir", "describe"}))
-        spec = importlib.util.spec_from_file_location("link_for_the_grep", SKILL / "scripts" / "link.py")
-        link = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(link)
-        self.assertEqual(set(link.OPS), set(remote_link.OPS))
+        import operator_link
+        self.assertEqual(operator_link.OPS, frozenset({"dirs", "mkdir", "describe"}))
+        spec = importlib.util.spec_from_file_location("folders_for_the_grep", OPERATOR / "folders.py")
+        folders = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(folders)
+        self.assertEqual(set(folders.OPS), set(operator_link.OPS))
 
     def test_the_server_side_runs_no_shell_and_evaluates_nothing(self):
-        server_side = [SKILL / "scripts" / name for name in ("link.py", "pair.py", "onboard.py", "magic.py")]
+        server_side = [OPERATOR / "agent_operator.py", OPERATOR / "board.py", OPERATOR / "folders.py", OPERATOR / "pair.py"] \
+            + [SKILL / "scripts" / name for name in ("onboard.py", "magic.py")]
         self.assert_none(re.compile(r"shell\s*=\s*True|os\.system|os\.popen|\beval\(|\bexec\(|pickle|marshal"
                                     r"|__import__|importlib"), server_side, "a shell or an evaluation")
         # the magic box's command only asks the door
         self.assert_none(re.compile(r"\bsubprocess\b|\bos\.exec|\bos\.spawn"), [SKILL / "scripts" / "magic.py"],
                          "a program started")
-        # the link starts no program but itself, and asks git nothing: a
+        # the operator starts no program but itself, and asks git nothing: a
         # repository is found by reading what git keeps
-        link = (SKILL / "scripts" / "link.py").read_text()
+        operator = (OPERATOR / "agent_operator.py").read_text()
         starts = re.compile(r"subprocess\.(?:run|Popen|call|check_call|check_output|getoutput|getstatusoutput)\b")
-        started = [line.strip() for n, line in code_lines(SKILL / "scripts" / "link.py") if starts.search(line)]
+        started = [line.strip() for n, line in code_lines(OPERATOR / "agent_operator.py") if starts.search(line)]
         self.assertEqual(len(started), 1, started)
         self.assertIn("subprocess.Popen([sys.executable, \"-B\", str(Path(__file__).resolve()), \"run\"]", started[0])
-        self.assertIsNone(re.search(r"\[\s*[\"']git[\"']", link), "the link runs git")
+        self.assertIsNone(re.search(r"\[\s*[\"']git[\"']", operator), "the operator runs git")
 
 
 if __name__ == "__main__":

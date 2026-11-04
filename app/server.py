@@ -161,7 +161,11 @@ Endpoints:
                                written directly after continues::, split
                                from:: or merged into:: also gives its link
                                that kind (GET /links, GET /links/all); see
-                               "cards named in messages" below.
+                               "cards named in messages" below. An agent's
+                               title that names no card but is close to a
+                               card's title is refused (409, nothing stored,
+                               the close titles named), on /reply too, unless
+                               new:: stands before it; see "checked titles".
   POST /schedule?box=ID[&agent=NAME] -> an agent sets a scheduled message on the
                                card, body JSON: {"text": "...", "at":
                                "2026-11-05T09:00"} once, or {"text": "...",
@@ -908,6 +912,16 @@ Endpoints:
                                showing with why, at most 128 entries each at
                                ms after its start, sent at most once a minute
                                on screen and once when the app is put away.
+                               An appreturn (phone only, developer mode) is
+                               one return to the app: when the page was shown
+                               and how long it was away, the window's focus
+                               event, document.hasFocus() at the show and 1 s
+                               later, what held the focus at the hide and at
+                               the show (tag, id and classes, never text), the
+                               first touch and its tag and id, the first key
+                               press (never the key), each at ms after the
+                               show, and the userAgent on a page load's first
+                               record.
                                Six more kinds come from the phone alone, each
                                with fixed fields and nothing else: pushreceived
                                (its worker's record of one push, shown or
@@ -980,6 +994,12 @@ Endpoints:
                                model, dims, embedded, waiting}}: whether the
                                index is built and current, what it holds, and
                                where the search by meaning stands and why
+  GET  /titles?q=WORDS      -> {cards: [{id, title, owner, section}]}: up to 10
+                               cards on the board whose titles best match the
+                               words, best first (see "checked titles"); every
+                               lane's, or through a server's door its lane's
+                               alone. No words, or more than 12 words or 200
+                               characters, is a 400. Only an agent asks this
   GET  /log?lines=N         -> tail of the day's server log file, the dated one
                                in data/logs/;
                                $FACILITATOR_LOG names another file instead
@@ -992,7 +1012,7 @@ Endpoints:
                                the Desktop, Documents and Downloads it has
                                (the XDG names where Linux keeps them), found
                                without reading inside them. Then each of the
-                               owner's servers (remote_link.py), kind "server",
+                               owner's servers (operator_link.py), kind "server",
                                its top and home the account's home there with
                                its links followed, and online while its link
                                is connected. /dirs and /mkdir with a server's
@@ -1086,7 +1106,7 @@ Endpoints:
                                Nothing on the card, its claim, its messages or
                                the steal timer changes. Progress notes saved
                                before then keep loading and showing
-  The owner's servers (remote_link.py; a board without that file has none).
+  The owner's servers (operator_link.py; a board without that file has none).
   The board never logs in to a server: each one connects out to the agent
   door, a listener on this Mac's tailnet addresses alone (DOOR_PORT), open
   while a server is paired or a pairing code waits:
@@ -1321,7 +1341,9 @@ import asyncio
 import base64
 import contextlib
 import datetime
+import difflib
 import fcntl
+import functools
 import gzip
 import hashlib
 import http.client
@@ -1357,9 +1379,9 @@ from urllib.parse import parse_qs, urljoin, urlparse, quote
 # the owner's servers and their links. A copy of the board without the file,
 # as the tests' fixtures make, has no links, no socket for them and no gate
 try:
-    import remote_link
+    import operator_link
 except ImportError:
-    remote_link = None
+    operator_link = None
 
 HERE = Path(__file__).resolve().parent
 # the checkout, the folder that was cloned: app/, which holds this file and the
@@ -1372,7 +1394,7 @@ if __name__ == "__main__":
     # moved there yet, stays down and says why, before anything below opens a
     # file in data/: the logger opens the day's file as this module loads.
     import data_folder
-    _held = data_folder.unfinished(CLONE)
+    _held = data_folder.unfinished(CLONE) or data_folder.moved_to_app(CLONE)
     if _held:
         sys.exit(" ".join(_held))
     # private to this account, like the files in it; made here, before the
@@ -1804,7 +1826,7 @@ def _log_file() -> Path:
 # cycle has fresh counters every time and only the server's cap is a cap.
 CLIENT_PAGES = ("board", "phone", "page")
 CLIENT_KINDS = ("error", "rejection", "fetch", "render", "slow", "incident", "linereport", "inputtrail",
-                "pushreceived", "notifycheck", "notifylost",
+                "appreturn", "pushreceived", "notifycheck", "notifylost",
                 "notifytapready", "notifytap", "notifyarrive", "notifyresult")
 # the kind of window a page is open in, and its id for one page load: the same
 # page in the Chrome window, the Electron app and the Tauri app is otherwise
@@ -2283,6 +2305,66 @@ def _trail_valid(page: str, report: dict) -> bool:
     return True
 
 
+# One return to the phone app (card-report.js inputTrail's appreturn, in developer
+# mode): when the page was shown (start, the phone's clock, ms since 1970) and how
+# long it had been away, the window's focus event, document.hasFocus() as it was
+# shown and a second later, what held the focus as it hid and as it was shown (an
+# element's tag, id and classes, never its text), the first touch and what it
+# landed on (tag and id) and the first key press (never which key), each at ms
+# after the show and below zero when it came before it, and the phone's userAgent
+# on the first record of a page load. Why the record went: all of it was in
+# (done), RETURN_WATCH passed, or the app was put away first. Anything else
+# refuses the batch. The log leaves out a first that never came, as it leaves
+# out every empty field
+RETURN_FIELDS = ("kind", "v", "n", "start", "away", "reason", "hide", "show", "focus",
+                 "hasFocus", "hasFocus1s", "touch", "touchOn", "key")
+RETURN_REASONS = ("done", "timeout", "hidden", "pagehide")
+RETURN_WATCH = 120000          # ms after the show a record is kept open
+RETURN_BEFORE = 60000          # ms before the show an event between the hide and the show may be
+RETURN_AWAY = 2592000000       # 30 days
+RETURN_TAG = re.compile(r"[a-z0-9_-]{1,32}", re.ASCII)
+RETURN_ID = re.compile(r"[A-Za-z0-9_-]{0,64}", re.ASCII)
+RETURN_CLASSES = re.compile(r"(?:[A-Za-z0-9_-]{1,64}(?: [A-Za-z0-9_-]{1,64})*)?", re.ASCII)
+RETURN_AGENT = re.compile(r"[A-Za-z0-9 ._/;:,()+-]{1,300}", re.ASCII)
+
+
+def _return_place(value, classes: bool) -> bool:
+    """An element as its tag and id, and its classes where they are asked for."""
+    return (isinstance(value, dict) and set(value) == ({"tag", "id", "cls"} if classes else {"tag", "id"})
+            and isinstance(value["tag"], str) and bool(RETURN_TAG.fullmatch(value["tag"]))
+            and isinstance(value["id"], str) and bool(RETURN_ID.fullmatch(value["id"]))
+            and (not classes or (isinstance(value["cls"], str) and len(value["cls"]) <= 160
+                                 and bool(RETURN_CLASSES.fullmatch(value["cls"])))))
+
+
+def _return_valid(page: str, report: dict) -> bool:
+    """Exactly the fields a return record has, the userAgent only on a page
+    load's first, each a bounded number, a flag, a fixed word or an element's
+    tag, id and classes. A record that went as done has all of its firsts."""
+    wanted = set(RETURN_FIELDS) | ({"ua"} if report.get("n") == 1 and "ua" in report else set())
+    if (page != "phone" or set(report) != wanted
+            or type(report["v"]) is not int or report["v"] != 1
+            or not _incident_integer(report["n"], 1, 1000000000)
+            or not _incident_integer(report["start"], 0, 10000000000000)
+            or not _incident_integer(report["away"], 0, RETURN_AWAY)
+            or report["reason"] not in RETURN_REASONS
+            or type(report["hasFocus"]) is not bool
+            or (report["hasFocus1s"] is not None and type(report["hasFocus1s"]) is not bool)
+            or ("ua" in report and (not isinstance(report["ua"], str) or not RETURN_AGENT.fullmatch(report["ua"])))):
+        return False
+    for name in ("hide", "show"):
+        if report[name] is not None and not _return_place(report[name], True):
+            return False
+    for name in ("focus", "touch", "key"):
+        if report[name] is not None and not _incident_integer(report[name], -RETURN_BEFORE, RETURN_WATCH):
+            return False
+    if (report["touch"] is None) != (report["touchOn"] is None):
+        return False
+    if report["touchOn"] is not None and not _return_place(report["touchOn"], False):
+        return False
+    return report["reason"] != "done" or None not in (report["hasFocus1s"], report["touch"], report["key"])
+
+
 # the page reports that still reach the client file when the level is error: the
 # page's throws, and the phone marker someone asked for by hand
 CLIENT_ERROR_KINDS = ("error", "rejection", "incident")
@@ -2316,6 +2398,8 @@ def _client_key(page: str, report: dict) -> str:
         return "linereport|phone"
     if report["kind"] == "inputtrail":
         return "inputtrail|phone"
+    if report["kind"] == "appreturn":
+        return "appreturn|phone"
     return "|".join(str(report.get(part, "")) for part in
                     ("kind", "message", "file", "line")) + "|" + page
 
@@ -2335,6 +2419,12 @@ def _client_fields(report: dict) -> dict:
         started = (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(start))
                    + f".{report['start'] % 1000:03d}Z")
         return {"started": started, **{k: report[k] for k in TRAIL_FIELDS if k != "kind"}}
+    if report["kind"] == "appreturn":
+        # the show as a time too, so a return the person names is found by eye
+        start = report["start"] / 1000
+        started = (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(start))
+                   + f".{report['start'] % 1000:03d}Z")
+        return {"started": started, **{k: v for k, v in report.items() if k != "kind"}}
     if report["kind"] in NOTICE_FIELDS:
         # a card's id is the line's own box, written beside the kind
         out = {k: report[k] for k in NOTICE_FIELDS[report["kind"]] if k in report and k not in ("ago", "box")}
@@ -2406,7 +2496,7 @@ def _client_batch(page: str, reports: list, who: dict) -> tuple:
                 lost[key] = (count + 1, report)
                 continue
             fields = _client_fields(report)
-            if report["kind"] in ("incident", "linereport", "inputtrail"):
+            if report["kind"] in ("incident", "linereport", "inputtrail", "appreturn"):
                 # written and flushed before the answer, so the phone's written
                 # count is the file's and not the logging module's hope
                 record = CLIENT_LOGGER.makeRecord(CLIENT_LOGGER.name, logging.INFO, "", 0, report["kind"], (), None,
@@ -2583,14 +2673,14 @@ BRIDGE_PORT = PORT + 1  # a distinct socket; never infer trust from Host or prox
 
 def _door_port() -> tuple:
     """(port, loopback) for the agent door the owner's servers connect out to
-    (remote_link.py): run.config.json's agent_port when it is a whole number
-    from 1 to 65535, else remote_link.DOOR_PORT, on this Mac's tailnet
+    (operator_link.py): run.config.json's agent_port when it is a whole number
+    from 1 to 65535, else operator_link.DOOR_PORT, on this Mac's tailnet
     addresses. A test's copy (FACILITATOR_TEST_PORT set) has a door only when
     FACILITATOR_TEST_AGENT_PORT names its port, and then on loopback alone, so
     no test board ever listens on the tailnet. (None, False) for no door, and
     for a port that is one of the board's own pair, since the door's
     connections are told apart by their port."""
-    if remote_link is None:
+    if operator_link is None:
         return None, False
     if os.environ.get("FACILITATOR_TEST_PORT"):
         named = os.environ.get("FACILITATOR_TEST_AGENT_PORT")
@@ -2601,7 +2691,7 @@ def _door_port() -> tuple:
             port = None if isinstance(value, bool) else int(value)
         except Exception:
             port = None
-        port = port if port is not None and 1 <= port <= 65535 else remote_link.DOOR_PORT
+        port = port if port is not None and 1 <= port <= 65535 else operator_link.DOOR_PORT
         loopback = False
     if port in (PORT, BRIDGE_PORT):
         return None, False
@@ -3530,8 +3620,9 @@ def _backup_state() -> None:
 
 
 def _load() -> None:
-    global _state, _LANE_DIRS
+    global _state, _LANE_DIRS, _title_rows
     _LANE_DIRS = _lane_dirs()
+    _title_rows = None
     if STATE_PATH.exists():
         _state = json.loads(STATE_PATH.read_text())
         if isinstance(_state, dict) and "rev" not in _state:
@@ -4116,6 +4207,11 @@ def _commit_side_effects() -> None:
         except Exception as e:
             _side_effect_failure("transcriptfail", rows=len(due),
                                  reason=getattr(e, "strerror", None) or type(e).__name__)
+        # the titles each card has had, once they have been read (see checked titles)
+        if _title_rows is not None and _title_rows[0] == TRANSCRIPT_PATH:
+            for event, kind, _box, _chars, _fields in due:
+                if kind in ("title", "create"):
+                    _note_title_row(_title_rows[1], event)
         for _event, kind, box, chars, fields in due:
             try:
                 _info(kind, box, chars=chars, **fields)
@@ -4583,17 +4679,23 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
 # it. A waiting title keeps its kind beside it, in box["waiting_kinds"], for the
 # link made when a card has the title. The pages draw the title alone, as they
 # draw any other, and leave the word and the colons out (card-markdown.js).
+#
+# new:: before a title, written the same way, says the title is a card still to
+# be made: it is named all the same, as a waiting title until a card has it, and
+# is not checked against the board's titles (see checked titles below). It is no
+# kind and keeps none; a title a card already has links as any other. The pages
+# leave new:: out as they leave the three words out.
 CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
 _CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _CARD_REF_ESCAPABLE = "\\`*_[]{}()#+-.!~|"
 _CARD_REF_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _CARD_REF_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
-# the three forms, the word and its colons directly before a title (re.ASCII keeps
-# the case folding to the letters a-z, as the page's reading does)
-_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into)::[ \t]*\[\[([^\[\]\n]+)\]\]",
+# the three forms and new::, the word and its colons directly before a title
+# (re.ASCII keeps the case folding to the letters a-z, as the page's reading does)
+_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|new)::[ \t]*\[\[([^\[\]\n]+)\]\]",
                             re.IGNORECASE | re.ASCII)
-_CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge"}
+_CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "new": None}
 
 
 def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
@@ -4615,14 +4717,25 @@ def _card_ref_kinds(*texts: str) -> dict:
     return kinds
 
 
+def _card_ref_new(*texts: str) -> set:
+    """The titles written directly after new:: in some words, where the title is
+    read at all (_card_ref_titles): the ones marked as cards still to be made."""
+    marked: set = set()
+    for text in texts:
+        marked |= _card_ref_scan(text, CARD_REFS_MAX)[2]
+    return marked
+
+
 def _card_ref_scan(text: str, limit: int) -> tuple:
-    """(titles, kinds): the distinct titles written inside [[ ]] in the words
-    (_card_ref_titles) and, for each one written directly after one of the three
-    forms, its kind (_card_ref_kinds)."""
+    """(titles, kinds, marked): the distinct titles written inside [[ ]] in the
+    words (_card_ref_titles), for each one written directly after one of the
+    three forms its kind (_card_ref_kinds), and the ones written directly after
+    new:: (_card_ref_new)."""
     titles: list = []
     kinds: dict = {}
+    marked: set = set()
     if "[[" not in str(text or ""):
-        return titles, kinds
+        return titles, kinds, marked
     fence = None             # the fence character and length that ends the block
     prev_blank, in_code, in_list = True, False, False
     for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
@@ -4659,13 +4772,17 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     run += 1
                 close = line.find("`" * run, i + run)
                 i = close + run if close >= 0 else i + 1
-            elif c in "cCsSmM" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
+            elif c in "cCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
                 title = form.group(2)
-                kinds.setdefault(title, _CARD_REF_FORM_KINDS[form.group(1).split()[0].lower()])
+                kind = _CARD_REF_FORM_KINDS[form.group(1).split()[0].lower()]
+                if kind:
+                    kinds.setdefault(title, kind)
+                else:
+                    marked.add(title)
                 if title not in titles:
                     titles.append(title)
                     if len(titles) >= limit:
-                        return titles, kinds
+                        return titles, kinds, marked
                 i = form.end()
             elif c == "[" and line.startswith("[[", i):
                 found = _CARD_REF.match(line, i)
@@ -4673,13 +4790,13 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     if found.group(1) not in titles:
                         titles.append(found.group(1))
                         if len(titles) >= limit:
-                            return titles, kinds
+                            return titles, kinds, marked
                     i = found.end()
                 else:
                     i += 1
             else:
                 i += 1
-    return titles, kinds
+    return titles, kinds, marked
 
 
 def _card_id_for_title(title: str, owner: str | None = None) -> str:
@@ -4820,6 +4937,230 @@ def _drop_links(card: dict) -> None:
         if len(kept) != len(links):
             _set_links(other, kept)
             _log("unlink", other["id"], "", log_fields={"to": bid}, to=bid, why="deleted")
+
+
+# ---- checked titles -----------------------------------------------------------------
+# An agent's [[title]] that names no card is either a card still to be made or a
+# slip on one that is there. The board tells the two apart for an agent's own
+# words (POST /reply, and POST /send with the board's key), never for the
+# person's from the pages or the phone, nor for a scheduled message, which
+# carries the person's words: a title that names no card and is close to a
+# card's title (_close_titles) is refused, with nothing stored, by a 409 that
+# names the close titles, so the agent fixes it or marks a card still to be made
+# with new:: in front. A title close to none is kept waiting, as before, so a new
+# idea far from every title costs no second try.
+#
+# Close is weighed against every card on the board and in the Bin; for an agent
+# on a paired server, only against its own lane's. A title is close to a card's
+# when it was once that card's title (the transcript's create and title rows,
+# and the title a rename leaves while the board runs: _title_rows_now), or when
+# the two are alike (_title_likeness): the same once capitals, quote and dash
+# styles, extra spaces and end punctuation are set aside (_title_norm); one held
+# whole, word for word, in the other with the shorter TITLE_LIKE_WORDS words or
+# more; or difflib's ratio of the two at TITLE_LIKE_RATIO or over. A title that
+# is exactly a card's in the Bin waits for its restore, unchecked, as before.
+#
+# GET /titles?q=WORDS answers an agent the cards whose titles best match some
+# words, by the same likeness and by the words in any order, so it can find a
+# title before it writes one.
+TITLE_LIKE_RATIO = 0.85   # two titles at or over this difflib ratio are alike
+TITLE_LIKE_WORDS = 2      # a title held whole in another is alike from this many words up
+TITLE_CLOSE_MAX = 3       # close titles one refusal names, closest first
+TITLE_SEARCH_MAX = 10     # cards GET /titles answers at most
+TITLE_SEARCH_MIN = 0.5    # the least score a card is answered with
+TITLE_QUERY_WORDS = 12    # words GET /titles looks for at most
+TITLE_QUERY_CHARS = 200   # characters GET /titles looks for at most
+NEW_CARD_HINT = "mark a new card's title with new:: in front."
+# quote and dash styles, each read as the plain one
+_TITLE_MARKS = str.maketrans({**dict.fromkeys("\u2018\u2019\u201a\u201b\u2032`", "'"),
+                              **dict.fromkeys("\u201c\u201d\u201e\u201f\u2033\u00ab\u00bb", '"'),
+                              **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63", "-")})
+_TITLE_END = " .,;:!?"
+# the titles each card has had, by the transcript, read once: (path, {id: [titles]})
+_title_rows: tuple | None = None
+
+
+@functools.lru_cache(maxsize=8192)
+def _title_norm(title: str) -> str:
+    """A title with what likeness sets aside taken out: in lower case, with one
+    quote and one dash style, single spaces and no punctuation at its end."""
+    plain = unicodedata.normalize("NFKC", title).translate(_TITLE_MARKS).casefold()
+    return " ".join(plain.split()).rstrip(_TITLE_END)
+
+
+def _title_likeness(a: str, b: str, floor: float = TITLE_LIKE_RATIO, matcher=None) -> float:
+    """How alike two titles are, both read by _title_norm, from 0 to 1: 1 for
+    the same; for one held whole, word for word, in the other, the shorter
+    having TITLE_LIKE_WORDS words or more, their ratio but at least
+    TITLE_LIKE_RATIO; else difflib's SequenceMatcher ratio, read as 0 where it
+    cannot reach floor. Two titles are alike at TITLE_LIKE_RATIO and over.
+    matcher, when given, already holds b as its second sequence, for one title
+    weighed against many."""
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    short, long = (a, b) if len(a) <= len(b) else (b, a)
+    held = len(short.split()) >= TITLE_LIKE_WORDS and f" {short} " in f" {long} "
+    if not held and 2 * len(short) / (len(a) + len(b)) < floor:
+        return 0.0
+    if matcher is None:
+        matcher = difflib.SequenceMatcher(None, autojunk=False)
+        matcher.set_seq2(b)
+    matcher.set_seq1(a)
+    if not held and matcher.quick_ratio() < floor:
+        return 0.0
+    ratio = matcher.ratio()
+    return max(ratio, TITLE_LIKE_RATIO) if held else ratio if ratio >= floor else 0.0
+
+
+def _read_title_rows(path: Path) -> dict:
+    """{card id: [every title the transcript's create and title rows gave it,
+    oldest first]}; nothing for a transcript that cannot be read."""
+    rows: dict = {}
+    try:
+        with open(path, "rb") as f:
+            for line in f:
+                if b'"kind": "title"' not in line and b'"kind": "create"' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    _note_title_row(rows, event)
+    except OSError:
+        pass
+    return rows
+
+
+def _note_title_row(rows: dict, event: dict) -> None:
+    """Add one transcript row's title to rows, when it is a create or title row."""
+    title, bid = event.get("text"), event.get("box")
+    if event.get("kind") in ("title", "create") and isinstance(bid, str) and isinstance(title, str) \
+            and title.strip() and title != "…":
+        had = rows.setdefault(bid, [])
+        if title not in had:
+            had.append(title)
+
+
+def _title_rows_now() -> dict:
+    """{card id: [titles]}, every title each card has had by the transcript's
+    rows: read whole the first time it is asked and kept up as rows are written
+    (_commit_side_effects), with the title a rename leaves (_post_title).
+    Caller holds _lock."""
+    global _title_rows
+    if _title_rows is None or _title_rows[0] != TRANSCRIPT_PATH:
+        _title_rows = (TRANSCRIPT_PATH, _read_title_rows(TRANSCRIPT_PATH))
+    return _title_rows[1]
+
+
+def _titles_had(bid: str) -> list:
+    """Every title one card has had (_title_rows_now). Caller holds _lock."""
+    return _title_rows_now().get(bid, [])
+
+
+def _titled(card: dict) -> bool:
+    """Whether a card has a title to be named by: not blank, and not the … of a
+    card not yet named."""
+    title = card.get("title")
+    return isinstance(title, str) and bool(title.strip()) and title != "…"
+
+
+def _lane_cards(lane: str | None, binned: bool = True) -> list:
+    """The cards on the board, and in the Bin when binned, in lane alone when it
+    is named. Caller holds _lock."""
+    cards = _state["boxes"] + ([e["card"] for e in _bin_entries()] if binned else [])
+    return [c for c in cards if isinstance(c, dict) and _titled(c)
+            and (lane is None or c.get("owner", "facilitator") == lane)]
+
+
+def _close_titles(title: str, cards: list) -> list:
+    """The titles of the cards a title is close to (see checked titles),
+    closest first and no more than TITLE_CLOSE_MAX. Caller holds _lock."""
+    want = _title_norm(title)
+    if not want:
+        return []
+    matcher = difflib.SequenceMatcher(None, autojunk=False)
+    matcher.set_seq2(want)
+    close: dict = {}
+    for card in cards:
+        score = _title_likeness(_title_norm(card["title"]), want, matcher=matcher)
+        if score < TITLE_LIKE_RATIO and any(_title_norm(t) == want for t in _titles_had(card.get("id", ""))):
+            score = 1.0
+        if score >= TITLE_LIKE_RATIO and score > close.get(card["title"], 0.0):
+            close[card["title"]] = score
+    return sorted(close, key=lambda t: -close[t])[:TITLE_CLOSE_MAX]
+
+
+def _unsure_titles(q: Query, refs: dict, *texts: str) -> str:
+    """The words a 409 refuses an agent's words with when a title in them names
+    no card and is close to one (see checked titles), or "" when the words may
+    be kept: the person's, a scheduled message, and every title that names a
+    card, is marked with new::, is exactly a card's in the Bin or is close to
+    none. Caller holds _lock."""
+    waiting = [t for t, found in refs.items() if not found]
+    if not q.agent or q.scheduled or not waiting:
+        return ""
+    marked = _card_ref_new(*texts)
+    cards = _lane_cards(q.remote_lane)
+    exact = {c["title"] for c in cards}
+    said = []
+    for title in waiting:
+        if title in marked or title in exact:
+            continue
+        close = _close_titles(title, cards)
+        if close:
+            said.append(f"[[{title}]] names no card; close: " + ", ".join(f"[[{t}]]" for t in close) + ".")
+    if not said:
+        return ""
+    return " ".join(said) + (" Fix it, or " if len(said) == 1 else " Fix them, or ") + NEW_CARD_HINT
+
+
+def _get_titles(q: Query, _):
+    """The cards whose titles best match some words, for an agent to find a
+    title by: up to TITLE_SEARCH_MAX, best first, each {id, title, owner,
+    section}. A card's score is the best of its titles, the one it has and the
+    ones it had, each the larger of their likeness (_title_likeness) and the
+    share of the words found among the title's words in any order, a word found
+    when one of the title's is alike to it; one under TITLE_SEARCH_MIN is left
+    out. Every lane's cards on the board, or one lane's alone through a server's
+    door. The Bin's are not answered. More than TITLE_QUERY_WORDS words or
+    TITLE_QUERY_CHARS characters is a 400. The titles are copied under the lock
+    and weighed after it is let go."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    asked = q.one("q")
+    want = _title_norm(asked) if len(asked) <= TITLE_QUERY_CHARS else ""
+    if len(asked) > TITLE_QUERY_CHARS or len(re.findall(r"\w+", want)) > TITLE_QUERY_WORDS:
+        return 400, {"error": f"look for {TITLE_QUERY_WORDS} words and {TITLE_QUERY_CHARS} characters at most"}
+    if not want:
+        return 400, {"error": "name the words to look for: q=WORDS"}
+    matchers = {}
+    for seq in [want, *re.findall(r"\w+", want)]:
+        matchers[seq] = difflib.SequenceMatcher(None, autojunk=False)
+        matchers[seq].set_seq2(seq)
+    words = [w for w in matchers if w != want] or [want]
+
+    def score(title: str) -> tuple:
+        norm = _title_norm(title)
+        own = set(re.findall(r"\w+", norm))
+        found = sum(1 for w in words if w in own or
+                    any(_title_likeness(t, w, matcher=matchers[w]) >= TITLE_LIKE_RATIO for t in own))
+        like = _title_likeness(norm, want, TITLE_SEARCH_MIN, matchers[want])
+        return max(like, found / len(words)), like
+
+    with _lock:
+        cards = [({"id": c["id"], "title": c["title"], "owner": c.get("owner", "facilitator"),
+                   "section": _section_name(c)}, [c["title"], *_titles_had(c["id"])])
+                 for c in _lane_cards(q.remote_lane, binned=False)]
+    scored = []
+    for at, (card, titles) in enumerate(cards):
+        best = max(score(t) for t in titles)
+        if best[0] >= TITLE_SEARCH_MIN:
+            scored.append((best, at, card))
+    scored.sort(key=lambda s: (-s[0][0], -s[0][1], s[1]))
+    return 200, {"cards": [card for _, _, card in scored[:TITLE_SEARCH_MAX]]}
 
 
 # ---- card properties ------------------------------------------------------------
@@ -7180,7 +7521,7 @@ def _get_limits(q: Query, _):
 # on the Mac board, the typed page and the phone page alike. It reads three
 # routes: /machines names the machines it may list and their places, /dirs
 # lists one folder of one machine, and /mkdir makes a folder in one. This
-# machine is "this"; each of the owner's servers (remote_link.py) is one more
+# machine is "this"; each of the owner's servers (operator_link.py) is one more
 # machine, asked through the link it keeps to the board, by the same rules and
 # with the same answers. Everything is fenced to the home folder and hidden folders
 # stay hidden. Paths go out the way each system writes them, and the page shows
@@ -7489,7 +7830,7 @@ def _get_dirs(q: Query, _):
         if paths is None:
             return 400, {"error": "that path is too long"}
         # read on the server by its link, in this shape and by the same rules
-        # (scripts/link.py in the skill), and checked for that shape here
+        # (app/agent_operator/folders.py), and checked for that shape here
         return _remote.list_dirs(server, *paths)
     home = _home()
     p, why = _folder_named(q, home)
@@ -7561,7 +7902,7 @@ def _server_mkdir(q: Query, server: str):
     """/mkdir on one of the owner's servers, held to this Mac's own rules
     first: the same names, the same longest path and the same count of new
     folders a minute, shared with this Mac's. The server then makes it inside
-    its own home by the same fence (scripts/link.py in the skill)."""
+    its own home by the same fence (app/agent_operator/folders.py)."""
     name = q.one("name").strip()
     why = _folder_name_problem(name)
     if why:
@@ -9027,6 +9368,8 @@ def _post_clientlog(q: Query, raw: bytes):
         return 400, {"error": "bad line report"}
     if any(r["kind"] == "inputtrail" and not _trail_valid(page, r) for r in reports):
         return 400, {"error": "bad input trail"}
+    if any(r["kind"] == "appreturn" and not _return_valid(page, r) for r in reports):
+        return 400, {"error": "bad return record"}
     if (_usage_sender is not None and who.get("client") == "phone"
             and any(r["kind"] == "notifycheck" for r in reports)):
         # the phone app opened or came back: kept for the daily usage counts
@@ -9197,6 +9540,11 @@ def _post_send(q: Query, text: str, extra: dict | None = None):
         box = _box(bid)
         if box is None or not text:
             return 400, {"error": "bad box or empty text"}
+        # an agent's [[title]] that names no card but is close to one is
+        # refused before anything is kept (see checked titles)
+        unsure = _unsure_titles(q, _card_refs(box, text), text) if q.agent else ""
+        if unsure:
+            return 409, {"error": unsure}
         text = kept
         msg = {"mid": _state["next_mid"], "text": text, "ts": time.time()}
         # where it was typed: via=mini means the small card in the corner,
@@ -10983,6 +11331,9 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
         _log("undone", bid, "")
     # the same call POST /send?box=ID&by=agent&agent=reminder makes
     sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
+    # the board's own post, which carries the person's words: its titles are
+    # never checked (see checked titles)
+    sent.scheduled = True
     # the post is activity for the idle stop, like any send: the agent that
     # reads it finds the board up
     _post_send(sent, text, extra={"reminder": meta})
@@ -11472,13 +11823,18 @@ def _post_reply(q: Query, text: str):
             words = len((text if short is None else short).split())
             if words > 100:
                 return 400, {"error": f"small card reply over 100 words: {words} words"}
-        _last_wait[ow] = time.time()  # a reply proves that agent is alive too
-        _set_reply_variants(box, text, short)
         # the cards the reply names by [[title]] in either of its versions, found
         # now and kept as {title: id} (see cards named in messages). a reply
         # that names none leaves no field on the card, and the next reply
-        # replaces these either way
-        refs = _card_refs(box, text, box["reply_short"])
+        # replaces these either way. A title that names no card but is close to
+        # one refuses the reply before anything is kept (see checked titles)
+        versions = (text, text if short is None else short)
+        refs = _card_refs(box, *versions)
+        unsure = _unsure_titles(q, refs, *versions)
+        if unsure:
+            return 409, {"error": unsure}
+        _last_wait[ow] = time.time()  # a reply proves that agent is alive too
+        _set_reply_variants(box, text, short)
         if refs:
             box["reply_refs"] = refs
         else:
@@ -12082,6 +12438,9 @@ def _post_title(q: Query, text: str):
         box = _box(bid)
         if box is None or (not text and box["title"]):
             return 400, {"error": "bad box or empty title"}
+        # the title the card is leaving, kept with the ones it has had, since a
+        # card's first title is not always on a row of its own (see checked titles)
+        _note_title_row(_title_rows_now(), {"kind": "title", "box": bid, "text": box["title"]})
         if not text:
             # naming was abandoned: hand out a whimsical name no live
             # card is already wearing
@@ -12243,7 +12602,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
 
 
 # ---- the owner's servers -----------------------------------------------------------
-# remote_link.py keeps the servers that connect out to the board's agent door,
+# operator_link.py keeps the servers that connect out to the board's agent door,
 # their keys and the questions the board asks their links; here are the routes
 # the Mac's own pages and command ask it through, and what its gate asks of the
 # board. _remote and _door are made by main and stay None in a copy of the
@@ -12323,7 +12682,7 @@ def _post_remote_pair_new(q: Query, _text: str):
     except ValueError as refused:
         return 400, {"error": str(refused)}
     _door.poke()
-    return 200, {"code": code, "minutes": round(remote_link.CODE_LIFE / 60),
+    return 200, {"code": code, "minutes": round(operator_link.CODE_LIFE / 60),
                  "port": _door.port, "addresses": _door.wait_open(DOOR_OPEN_WAIT)}
 
 
@@ -13995,7 +14354,7 @@ def _via_gate(scope: dict) -> bool:
     phone may use the few routes that are not only the Mac's. A request that
     came through the agent door is neither, so it takes neither's routes."""
     server = scope.get("server") or (None, None)
-    if remote_link is not None and tuple(server) == remote_link.SERVER_MARK:
+    if operator_link is not None and tuple(server) == operator_link.SERVER_MARK:
         return False
     headers = {k.lower() for k, _ in scope.get("headers") or ()}
     return server[1] != PORT or b"x-forwarded-for" in headers or b"tailscale-headers-info" in headers
@@ -14785,6 +15144,7 @@ ROUTES = [
     Route("/links", _endpoint(_get_links), methods=["GET"]),
     Route("/links/all", _endpoint(_get_links_all), methods=["GET"]),
     Route("/props", _endpoint(_get_props), methods=["GET"]),
+    Route("/titles", _endpoint(_get_titles), methods=["GET"]),
     Route("/log", _endpoint(_get_log), methods=["GET"]),
     Route("/tokens/daily", _endpoint(_get_tokens_daily), methods=["GET"]),
     Route("/limits", _endpoint(_get_limits), methods=["GET"]),
@@ -15204,7 +15564,7 @@ def _keep_alive(sock) -> None:
 
 async def _keep_door(server) -> None:
     """The agent door's listening sockets, on the board's loop: every
-    remote_link.DOOR_LOOK seconds, or at once when poked, the addresses the
+    operator_link.DOOR_LOOK seconds, or at once when poked, the addresses the
     door should have are read off the loop (Tailscale's status, which can take
     a moment), a new one is opened and one that went away is closed. A socket
     that cannot be opened is written down without its address and tried again
@@ -15225,7 +15585,7 @@ async def _keep_door(server) -> None:
                     if address in held:
                         continue
                     try:
-                        sock = remote_link.listen_door(address, _door.port, loopback=_door.loopback)
+                        sock = operator_link.listen_door(address, _door.port, loopback=_door.loopback)
                         opened = await loop.create_server(server.create_protocol, sock=sock,
                                                           backlog=LISTEN_BACKLOG)
                     except (OSError, ValueError) as error:
@@ -15239,7 +15599,7 @@ async def _keep_door(server) -> None:
                 if sorted(held) != _door.open or len(held) != before:
                     _info("remotedoor", port=_door.port, open=len(held))
                 _door.open = sorted(held)
-            ends = loop.time() + remote_link.DOOR_LOOK
+            ends = loop.time() + operator_link.DOOR_LOOK
             while not server.should_exit and loop.time() < ends and not poked.is_set():
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(poked.wait(), timeout=0.5)
@@ -15276,16 +15636,16 @@ class BoardProtocol(H11Protocol):
     def connection_made(self, transport) -> None:
         super().connection_made(transport)
         # a connection on the agent door, told by its port, which is never
-        # one of the board's own pair: its requests carry remote_link's mark
+        # one of the board's own pair: its requests carry operator_link's mark
         # for an address, which none on the board's own ports can, and
         # RemoteGate decides every one of them. A peer that is not on the
         # tailnet is not read at all
         if DOOR_PORT is not None and _door_connection(transport):
             peer = transport.get_extra_info("peername")
-            if not remote_link.door_peer_ok(peer[0] if peer else None, loopback=DOOR_LOOPBACK):
+            if not operator_link.door_peer_ok(peer[0] if peer else None, loopback=DOOR_LOOPBACK):
                 transport.abort()
                 return
-            self.server = remote_link.SERVER_MARK
+            self.server = operator_link.SERVER_MARK
             _keep_alive(transport.get_extra_info("socket"))
         self._first_timer = self.loop.call_later(FIRST_REQUEST_TIMEOUT, self._first_request_late)
 
@@ -15586,11 +15946,11 @@ def _make_server(bridge_gate=None) -> BoardServer:
         bridge_gate = _require_bridge_components()
     routes = build_app()
     app = ServeHold(SiteGuard(BoardLock(bridge_gate(routes, BRIDGE_PORT, _info))))
-    if remote_link is not None:
+    if operator_link is not None:
         # outermost: a request through the agent door is the gate's alone,
         # answered there or handed straight to the routes, and never reaches
         # the Mac's own guard or the phone's gate, which pass it nothing
-        app = remote_link.RemoteGate(app, _RemoteBoard(), routes=routes)
+        app = operator_link.RemoteGate(app, _RemoteBoard(), routes=routes)
     config = uvicorn.Config(
         app, host="127.0.0.1", port=PORT,
         log_config=None, access_log=False, server_header=False,
@@ -15658,10 +16018,10 @@ def main() -> None:
     # the owner's servers, which connect out to the agent door. Its sockets
     # are opened once the board runs (BoardServer.startup), on this Mac's
     # tailnet addresses as Tailscale says them, and on nothing else
-    if remote_link is not None:
-        _remote = remote_link.Remote(DATA, CLONE, note=lambda kind, **fields: _info(kind, **fields))
+    if operator_link is not None:
+        _remote = operator_link.Remote(DATA, CLONE, note=lambda kind, **fields: _info(kind, **fields))
         if DOOR_PORT is not None:
-            _door = remote_link.Door(DOOR_PORT, read_status=_tailnet_status, loopback=DOOR_LOOPBACK,
+            _door = operator_link.Door(DOOR_PORT, read_status=_tailnet_status, loopback=DOOR_LOOPBACK,
                                      needed=_remote.needs_door)
 
     def stopping(signum, frame) -> None:

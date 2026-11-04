@@ -126,7 +126,7 @@ async function signOut(){
       for (const notification of notifications || [])
         if (notification.tag?.startsWith("facilitator-")) notification.close();
     } catch (_) {}
-    try { for (const key of ["pendops", "selbox", "activeproj", "homeopen"]) localStorage.removeItem(key); } catch (_) {}
+    try { for (const key of ["pendops", "selbox", "activeproj", "homeopen", LAST_CARDS_KEY]) localStorage.removeItem(key); } catch (_) {}
     try { for (const key of await caches.keys()) if (key.startsWith("facilitator-m-")) await caches.delete(key); } catch (_) {}
     location.replace("/m");
   } catch (_) {
@@ -218,7 +218,7 @@ let activeOwner = localStorage.getItem("activeproj") || "facilitator";
 let validOwners = new Set<string>();
 // the drawer's tab (doing, docked, deferred, done) is one choice per project and lives
 // in card-logic.js; curView() answers with the open project's own
-const lastSel: Record<string, string> = {};             // owner -> the card that was open when that tab was left
+const lastSel: Record<string, string> = keptLastCards(); // owner -> the card that was open when that tab was left, kept across loads
 let pendingFocus: string | null = null;        // a card just made: name it as soon as it is drawn
 // an entry the page wrote into its own history (the spare page, at the end) keeps
 // the address the page was opened by: loaded on one again, that tap is not news
@@ -1008,7 +1008,7 @@ function phoneOpenDrawer(id: string){
 function phoneAdvance(id: string | null){
   if (selectedId !== id) return;
   const typing = !!els[id!]?.field.focused();
-  const next = jumpNextYellow(id, null, navigationPool(lastState!, id));
+  const next = jumpNextYellow(id, null, navigationPool(lastState!, id, true));
   if (typing && next && els[next]) focusBoxAtEnd(els[next]);
 }
 function armPhoneEnterAgain(id: string, op: PhoneSendOp, source = "enter"){
@@ -1435,6 +1435,7 @@ function doSend(id: string, opts?: { advance?: boolean }){
   }
   tracePhone("note", "operation", { op: op.id, box: id, outcome: "minted" });
   op.followView = captureSentView(id);
+  holdListOrder(id);   // the list keeps the order on screen while the reader works
   op.advance = opts.advance !== false;
   const motion = armSentMotion(el);
   el.ta.value = "";
@@ -1677,7 +1678,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   // a chosen card is read, but not while the home page covers it
   if (chosen && !homeOpen) markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
-  if (b) lastSel[b.owner] = id;
+  if (b) keepLastCard(b.owner, id);
   syncPhoneHistory(b);
   wearEditor(id);
   for (const k of Object.keys(els)) els[k].box.classList.toggle("sel", k === id);
@@ -1797,7 +1798,7 @@ function setTab(owner: string){
   // to the same project
   if (lastState && selectedId){
     const shown = lastState.boxes.find(b => b.id === selectedId);
-    if (shown && shown.owner === activeOwner && shown.id !== "q") lastSel[activeOwner] = shown.id;
+    if (shown && shown.owner === activeOwner && shown.id !== "q") keepLastCard(activeOwner, shown.id);
   }
   activeOwner = owner; localStorage.setItem("activeproj", owner);
   const pick = lastState && pickInRow(lastState, owner);
@@ -2568,6 +2569,13 @@ document.getElementById("tv-done")!.addEventListener("click", () => setView("don
   }
 }
 document.getElementById("tikadd")!.addEventListener("click", createCard);
+// the list held still after a send (holdListOrder) catches up on a tap in it; the
+// cards around the one on show are the new neighbours once it has
+installHeldOrder(document.getElementById("tickets"), () => {
+  if (!lastState) return;
+  renderTickets(lastState);
+  reachLater();
+});
 
 // ---- the two menus, and the one motion they share --------------------------------
 // the card list is pulled out from the left edge and the settings from the
@@ -3987,12 +3995,13 @@ let drewBoard = false;
 // card and the title editor that the confirmed answer has just drawn.
 let createRevFloor: number | null = null;
 let pollAgain = false, pollTimer: number | null = null, pollGap = POLL_MS;
-// the Mac's narrow view reads when the board around it hears the board's live
-// line ring (macHost.listen, at the end of this page), and on the timer only
-// while that line is down, after a reading that did not get through, and while
-// a send waits for its receipt, which only a reading asking after it brings.
-// The phone itself has no line here (pollRings stays null) and reads on the
-// timer as it always has
+// the page reads when the board's live line rings, and on the timer only while
+// that line is down, after a reading that did not get through, and while a send
+// waits for its receipt, which only a reading asking after it brings. The phone
+// holds the line itself (BoardLine.connect, at the end of this page), and the
+// Mac's narrow view hears it through the board around it (macHost.listen). A
+// page with no line (pollRings null: its board-line.js did not load) reads on
+// the timer for good
 let pollRings: BoardLineClient | null = null;
 function pollTimed(){
   return !pollRings || !pollRings.up || pollFails > 0 ||
@@ -4352,14 +4361,19 @@ async function readBoard(){
           }
         } else if (lastState){
           const rendering = tracePhone("begin", "render", { rev: lastRev });
+          const agentsWere = JSON.stringify(lastState.agents || null);
           Object.assign(lastState, data.live || {});
           lastState.fetchedAt = asked;
           sentCatchUp(asked);
           // the board's own clock comes on every answer, changed or not, and a tap
           // names the moment it happened by it
           if (typeof data.now === "number") lastState.now = data.now;
-          renderTickets(lastState);   // who is listening moves without the revision moving
-          // and so does a server's link, which fades its projects
+          // the list is drawn from the cards, which only a new revision moves,
+          // and from each lane's agent (its name, or offline), which moves
+          // without one: with the same cards it is drawn again only when an
+          // agent moved. its ages move with the clock alone (LIST_TICK_MS)
+          if (JSON.stringify(lastState.agents || null) !== agentsWere) renderTickets(lastState);
+          // a server's link moves without the revision too, and fades its projects
           showRemoteFade(remoteFaded(lastState, activeOwner));
           syncSelectedHistory();
           endPhoneTrace(rendering, { rev: lastRev }, null, true);
@@ -4408,118 +4422,6 @@ window.addEventListener("online", resume);
 for (const type of ["pointerdown", "touchstart", "keydown", "input"]){
   document.addEventListener(type, linkTouched, { capture: true, passive: true });
 }
-
-// ---- the live line, listened to and not used yet ---------------------------------
-// The board keeps a live line open to each page that listens (GET /events,
-// server.py EventsRoute): one short line, data: {"rev": R, "quiet": "Q"}, the
-// moment the board changes and again every 15 seconds whatever happens. The
-// phone does not act on it yet. It reads the board on its timer exactly as
-// before, and nothing it reads, draws or sends comes from here; this only finds
-// out whether the line reaches the phone, through Tailscale Serve and the
-// phone's door, before the phone comes to rely on it. In developer mode, while
-// the app is on screen, the line is open and the diagnostic history
-// (card-report.js, schema 7) is told:
-//   stream-open  the line opened; ms is how long that took from asking
-//   beat         a line the board wrote: its revision, ms since the line's last
-//                entry, and whether the revision or the mark moved (changed)
-//   stream-lost  the line went, ms since its last entry, and why: error (it
-//                broke and the browser opens it again by itself 3 s later; the
-//                board ends every line after 10 minutes this way), refused (the
-//                answer was not a line, a 401 or a 503, and the browser gave up;
-//                it is asked for again here after 30 s), dead (nothing for 40 s:
-//                closed and asked for again at once), hidden or pagehide (the
-//                app was put away; asked for again when it is back on screen)
-// Every 5 minutes while the line is wanted, and once more when the app is put
-// away, the history sums those entries up and sends them to the board's client
-// log as one linereport (card-report.js lineReport), so hours of normal use show
-// on the Mac whether the line holds. The Mac's narrow view hears the board's
-// line through the board around it and opens none here, and so reports none.
-const LINE_PROBE_DEAD_MS = 40000, LINE_PROBE_CLOSED_MS = 30000, LINE_REPORT_MS = 300000;
-const lineProbe = (() => {
-  let source: EventSource | null = null, opened = false, held: { rev: number; quiet: string } | null = null, last = 0, dead = 0, again = 0, reporting = 0;
-  const wanted = () => !macHost && phoneDeveloperMode && !document.hidden && typeof EventSource === "function";
-  const note = (event: string, detail: object) => { tracePhone("note", event, detail); };
-  // ms since the line's last entry, and this is the last one now
-  function since(){ const now = performance.now(), gap = now - last; last = now; return gap; }
-  function shut(){
-    clearTimeout(dead); dead = 0;
-    if (source){
-      source.onopen = source.onmessage = source.onerror = null;
-      try { source.close(); } catch (_) {}
-    }
-    source = null; opened = false; held = null;
-  }
-  function lost(why: string){
-    if (source) note("lifecycle", { lifecycle: "stream-lost", why, ms: since() });
-    shut();
-  }
-  function watch(){
-    clearTimeout(dead);
-    dead = setTimeout(() => { lost("dead"); open(); }, LINE_PROBE_DEAD_MS);
-  }
-  function open(){
-    clearTimeout(again); again = 0;
-    if (source || !wanted()) return;
-    let es = null;
-    try { es = new EventSource("/events"); } catch (_) { return; }
-    source = es; last = performance.now();
-    watch();
-    es.onopen = () => {
-      if (source !== es) return;
-      opened = true;
-      note("lifecycle", { lifecycle: "stream-open", ms: since() });
-    };
-    es.onmessage = e => {
-      if (source !== es) return;
-      watch();
-      let line = null;
-      try { line = JSON.parse(e.data); } catch (_) {}
-      if (!line || !Number.isFinite(line.rev)) return;
-      const changed = !!held && (held.rev !== line.rev || held.quiet !== line.quiet);
-      held = { rev: line.rev, quiet: line.quiet };
-      note("beat", { rev: line.rev, ms: since(), changed });
-    };
-    es.onerror = () => {
-      if (source !== es) return;
-      if (es.readyState === EventSource.CLOSED){
-        lost("refused");
-        again = setTimeout(open, LINE_PROBE_CLOSED_MS);
-        return;
-      }
-      // a line still being asked for that fails is asked for again by the
-      // browser; one that says nothing for 40 s is dead
-      if (!opened) return;
-      opened = false;
-      note("lifecycle", { lifecycle: "stream-lost", why: "error", ms: since() });
-    };
-  }
-  // the report's clock runs only while the line is wanted; put away, the
-  // stretch is reported once with why, and switched off it is not reported
-  function every(){
-    clearTimeout(reporting);
-    reporting = setTimeout(() => { tracePhone("lineReport", "period"); every(); }, LINE_REPORT_MS);
-  }
-  function finish(why: string){
-    if (!reporting) return;
-    clearTimeout(reporting); reporting = 0;
-    if (why) tracePhone("lineReport", why);
-  }
-  return {
-    // shown again, or developer mode switched: open while wanted, else close
-    check(){
-      if (wanted()){ open(); if (!reporting) every(); return; }
-      clearTimeout(again); again = 0;
-      if (document.hidden){ lost("hidden"); finish("hidden"); } else { shut(); finish(""); }
-    },
-    put(why: string){ clearTimeout(again); again = 0; lost(why); finish(why); },
-  };
-})();
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) lineProbe.put("hidden"); else lineProbe.check();
-});
-window.addEventListener("pagehide", () => lineProbe.put("pagehide"));
-window.addEventListener("pageshow", e => { if (e.persisted) lineProbe.check(); });
-lineProbe.check();
 
 // ---- the last breath ----------------------------------------------------------
 // developer mode only. while the page is on screen, one small record in
@@ -5307,8 +5209,8 @@ reconcile();
 // The laptop walks its chosen workspace. The phone has no workspace chooser,
 // so the selected card names that local context; the drawer still shows the
 // whole lane and selecting one of its other cards changes the context.
-function navigationPool(state: PhoneBoard, anchorId = selectedId){
-  const pool = viewPool(state);
+function navigationPool(state: PhoneBoard, anchorId = selectedId, real = false){
+  const pool = viewPool(state, real);
   const anchor: PhoneAnchor | undefined = state.boxes.find(b => b.id === anchorId);
   return anchor && anchor.ws ? pool.filter(b => b.ws === anchor.ws) : pool;
 }
@@ -5995,7 +5897,6 @@ document.getElementById("homeversion")!.addEventListener("click", () => {
   responseScrollTiming = phoneDeveloperMode ? phoneKeyboardTiming : null;
   try { localStorage.setItem(PHONE_DEVELOPER_KEY, phoneDeveloperMode ? "on" : "off"); } catch (_) {}
   document.body.classList.toggle("phone-developer-mode", phoneDeveloperMode);
-  lineProbe.check();
   if (!phoneDeveloperMode) {
     diagnosticGeneration++;
     createDiagnostics.clear();
@@ -6330,21 +6231,34 @@ if (macHost) {
     },
   };
   macHost.connect(window, adapter);
-  // the board's live line, heard through the board around this page: a ring
-  // reads at once (schedulePoll, which waits out a card's motion or a finger on
-  // the list, and reads nothing while hidden), and while the line is down the
-  // readings go back to the timer (pollTimed). The ages in the ticket list move
-  // with the clock alone, so while the line is up and this view is on screen
-  // the list is drawn again from the reading held every MAC_TICK_MS
-  const MAC_TICK_MS = 30000;
-  pollRings = typeof macHost.listen === "function" ? macHost.listen(window, {
+  addEventListener("pagehide", () => macHost.lost(window));
+}
+
+// ---- the board's live line ------------------------------------------------------
+// The board rings each page that listens whenever it changes (board-line.js
+// says how). A ring reads at once (schedulePoll, which waits out a card's
+// motion or a finger on the list, and reads nothing while the app is put
+// away), and while the line is down the readings go back to the 1.2 s timer
+// (pollTimed). The phone holds its line in this page and not in the shared
+// worker the Mac's windows share, which is there so that several windows hold
+// one connection; the phone is one page. The Mac's narrow view hears the
+// board's line through the board around it (macHost.listen) and holds none.
+{
+  const page: BoardLinePage = {
     held: () => lastRev,
     read: () => schedulePoll(0),
     up: () => {},
     down: () => { if (!pollRun) schedulePoll(pollGap); },
-  }) : null;
-  setInterval(() => {
-    if (pollRings && pollRings.up && !document.hidden && !window.macPhoneInactive && lastState) renderTickets(lastState);
-  }, MAC_TICK_MS);
-  addEventListener("pagehide", () => macHost.lost(window));
+  };
+  if (macHost) pollRings = typeof macHost.listen === "function" ? macHost.listen(window, page) : null;
+  else if (typeof BoardLine === "object") pollRings = BoardLine.connect({ ...page, own: true });
 }
+// a reading that brings no new revision draws no list (readBoard), and the ages
+// in the list move with the clock alone, so while the page is on screen the
+// list is drawn again from the reading held every LIST_TICK_MS, except while a
+// finger or a run moves the list or a card, when the next tick draws it
+const LIST_TICK_MS = 30000;
+setInterval(() => {
+  if (document.hidden || window.macPhoneInactive || !lastState || listMoving() || cardsMoving()) return;
+  renderTickets(lastState);
+}, LIST_TICK_MS);

@@ -4,7 +4,7 @@ hand with the standard library so it runs on python3 3.7 and newer.
 ACP is JSON-RPC 2.0 over the agent program's standard input and output, one
 message per line. This client starts the program in a process group of its
 own with a clean environment, talks to it from a reader thread, and offers
-the few steps the runner needs:
+the few steps the operator needs:
 
     client = Client(argv, cwd, env_extra)
     client.start()
@@ -30,7 +30,7 @@ import threading
 import time
 
 PROTOCOL = 1
-CLIENT_NAME = "facilitator-runner"
+CLIENT_NAME = "facilitator-operator"
 CLIENT_VERSION = "0"
 
 # what the program may know of the caller, and no more: never a key, never the
@@ -310,10 +310,10 @@ class Client:
         result = self.request("initialize", {
             "protocolVersion": PROTOCOL,
             "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False},
-            "clientInfo": {"name": CLIENT_NAME, "title": "Facilitator runner", "version": CLIENT_VERSION},
+            "clientInfo": {"name": CLIENT_NAME, "title": "Facilitator operator", "version": CLIENT_VERSION},
         })
         if result.get("protocolVersion") != PROTOCOL:
-            raise AcpError("the agent speaks ACP version %s, and this runner speaks version %s"
+            raise AcpError("the agent speaks ACP version %s, and this operator speaks version %s"
                            % (result.get("protocolVersion"), PROTOCOL))
         self.capabilities = result.get("agentCapabilities") or {}
         return result

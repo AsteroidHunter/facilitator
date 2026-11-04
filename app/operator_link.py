@@ -1,6 +1,6 @@
 """The owner's own servers: the agent door they connect out to, the keys that
 let an agent on one reach its own lane, and the board's side of each
-server's link.
+server's operator.
 
 Nothing here logs in to a server, and nothing here runs anything on one. A
 server is paired from the server itself: the owner, logged in there by hand,
@@ -8,10 +8,11 @@ runs the line `facilitator remote pair` prints on the Mac. It fetches the
 setup program from the door (GET /remote/setup), asks for the pairing code at
 the terminal and trades it for the server's own key (POST /remote/pair),
 which also hands it the skill, the runbook and the docs. From then on the
-server's link (scripts/link.py in the skill, a process of the owner's account
-there) connects out to the door and holds a short poll (POST /remote/link):
-the board hands it the folder picker's questions about that server on one
-poll and takes the answers on the next. The link answers three questions and
+server's operator (app/agent_operator/agent_operator.py, a process of the
+owner's account there) connects out to the door and holds a short poll (POST
+/remote/link): the board hands it the folder picker's questions about that
+server on one poll and takes the answers on the next, and each poll says which
+version of the operator sent it. The operator answers three questions and
 no others: a folder's subfolders, a new folder, and a folder's real path with
 its repository, all fenced to the account's home. Agents there join their
 project with the server's key (POST /remote/join), which gives each one a key
@@ -49,7 +50,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 FADE_AFTER = 30.0              # seconds a server goes unheard before its projects fade
-HOLD = 10.0                    # seconds the board holds one poll of a server's link
+HOLD = 10.0                    # seconds the board holds one poll of a server's operator
 GRACE = 5.0                    # seconds from one poll's end to the next's start
 ASK_TIMEOUT = 10.0             # seconds the board waits for a server's answer
 ASKS_MAX = 8                   # questions one poll takes away
@@ -78,15 +79,21 @@ TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 # came from a machine on the tailnet, and from nowhere else
 SERVER_MARK = ("facilitator-remote", 0)
 # the setup program the door hands out, and what goes on a server with the key
-SETUP = ".agents/skills/facilitator/scripts/pair.py"
+SETUP = "app/agent_operator/pair.py"
+# the operator's own files, which the setup program puts in ~/.facilitator/operator
+OPERATOR_DIR = "app/agent_operator/"
+OPERATOR_FILES = (OPERATOR_DIR + "agent_operator.py", OPERATOR_DIR + "board.py", OPERATOR_DIR + "folders.py", SETUP)
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
-          ".agents/skills/facilitator/scripts/onboard", ".agents/skills/facilitator/scripts/link.py",
-          ".agents/skills/facilitator/scripts/magic.py", SETUP, "app/RUNBOOK.md")
-# the three questions a server's link answers
+          ".agents/skills/facilitator/scripts/onboard", ".agents/skills/facilitator/scripts/magic.py",
+          "app/RUNBOOK.md") + OPERATOR_FILES
+VERSION_SHAPE = re.compile(r"[0-9A-Za-z._-]{1,32}")
+# the three questions a server's operator answers
 OPS = frozenset({"dirs", "mkdir", "describe"})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
-# names is read: from owner=, from the card box= names, or the key's own lane.
+# names is read: from owner=, from the card box= names, or the key's own lane
+# ("lane", which the door answers itself, and "own", which the route is handed
+# with the lane and answers for that lane alone: /titles, the lane's titles).
 # /note and /progress only answer that they were removed and change nothing;
 # they are still let through so a stale agent on a server reads that answer,
 # which says what to do instead, rather than this door's bare refusal. The
@@ -113,7 +120,7 @@ AGENT_ROUTES = {
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box",
     ("GET", "/schedules/all"): "owner",
-    ("GET", "/remote/lane"): "lane",
+    ("GET", "/remote/lane"): "lane", ("GET", "/titles"): "own",
 }
 # the door's own routes, which the gate answers itself
 DOOR_ROUTES = frozenset({"/remote/setup", "/remote/pair", "/remote/link", "/remote/join"})
@@ -422,7 +429,7 @@ def clean_described(answer):
 # ---- one server, as the board sees it ---------------------------------------------------
 
 class Channel:
-    """One server's link as the board sees it: the polls it holds open now,
+    """One server's operator as the board sees it: the polls it holds open now,
     when it was last heard from, the questions waiting for it, and the
     answers awaited. Up while a poll is held or one ended under GRACE
     seconds ago; faded once it has gone unheard FADE_AFTER seconds. Its
@@ -438,6 +445,7 @@ class Channel:
         self.waiting: dict = {}
         self.wakers: set = set()
         self.count = 0
+        self.version = None    # the operator's version, as its last poll said
 
     def up(self, now: float) -> bool:
         return self.held > 0 or (self.heard and now - self.seen < GRACE)
@@ -462,7 +470,7 @@ class Remote:
         self.channels: dict = {}
         self._codes: dict = {}         # code digest -> {name, ends}
         self._wrong: list = []         # when each wrong code of the last minute came
-        self._forgot_until = 0.0       # the door stays open for a forgotten server's link till then
+        self._forgot_until = 0.0       # the door stays open for a forgotten server's operator till then
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._keys = self.store.keys()
@@ -554,7 +562,7 @@ class Remote:
             channels = sorted(self.channels.items())
             out = []
             for sid, ch in channels:
-                # the real home, as the link names its paths
+                # the real home, as the operator names its paths
                 home = ch.rec.get("top") or ch.rec["home"]
                 out.append({"id": sid, "name": ch.rec["name"], "kind": "server", "online": ch.up(now),
                             "top": home, "home": home, "sep": "/",
@@ -578,7 +586,7 @@ class Remote:
     def needs_door(self) -> bool:
         """Whether the agent door should listen: a server is paired, a
         pairing code is waiting for one, or a server was forgotten under
-        FORGOT_OPEN seconds ago, so its link hears it is refused and stops."""
+        FORGOT_OPEN seconds ago, so its operator hears it is refused and stops."""
         now = time.monotonic()
         with self._lock:
             return (bool(self.records) or any(c["ends"] > now for c in self._codes.values())
@@ -650,7 +658,7 @@ class Remote:
     def setup_program(self) -> bytes:
         return (self.clone / SETUP).read_bytes()
 
-    # -- the link
+    # -- the operator
     def server_of_key(self, key: str):
         """The server whose own key this is, or None."""
         if not key:
@@ -679,8 +687,15 @@ class Remote:
                 slot["answer"] = (200, item.get("answer"))
             slot["done"].set()
 
-    async def poll(self, sid: str, answers, gone: asyncio.Event, hold: float = HOLD):
-        """One poll of a server's link, on the board's loop: its answers are
+    def version_of(self, sid: str):
+        """The version the server's operator last sent with a poll, or None
+        for a server that has sent none (the link program of before the operator)."""
+        with self._lock:
+            ch = self.channels.get(sid)
+            return ch.version if ch is not None else None
+
+    async def poll(self, sid: str, answers, gone: asyncio.Event, hold: float = HOLD, version=None):
+        """One poll of a server's operator, on the board's loop: its answers are
         handed in, then it waits up to hold seconds for questions and takes
         away up to ASKS_MAX of them. Answers the questions, [] when none
         came, or None for a server the board does not know."""
@@ -691,6 +706,8 @@ class Remote:
             if ch is None:
                 return None
             self._deliver(ch, answers)
+            if isinstance(version, str) and VERSION_SHAPE.fullmatch(version):
+                ch.version = version
             ch.held += 1
             ch.seen = time.time()
             ch.heard = True
@@ -721,7 +738,7 @@ class Remote:
                 ch.wakers.discard((loop, ev))
 
     def ask(self, sid: str, op: str, *args, timeout: float = ASK_TIMEOUT) -> tuple:
-        """One question for a server's link, from a worker thread: (200,
+        """One question for a server's operator, from a worker thread: (200,
         answer) or (400, {error}) in plain words. Never anything but OPS, and
         its words only as text."""
         if op not in OPS:
@@ -997,7 +1014,9 @@ class RemoteGate:
             presence = await self._in_thread(self.board.presence, lane)
             await _reply(send, 200, {"owner": lane, "server": sid, **presence})
             return
-        if rule == "owner":
+        if rule == "own":
+            ok = True   # the route reads the lane it is handed and nothing else
+        elif rule == "owner":
             ok = query.get("owner") == [lane]
         else:
             boxes = query.get("box") or []
@@ -1031,7 +1050,7 @@ class RemoteGate:
         gone = asyncio.Event()
         watcher = asyncio.ensure_future(_watch_gone(receive, gone))
         try:
-            asks = await remote.poll(rec["id"], said.get("answers"), gone, hold)
+            asks = await remote.poll(rec["id"], said.get("answers"), gone, hold, said.get("version"))
         finally:
             watcher.cancel()
         if asks is None:

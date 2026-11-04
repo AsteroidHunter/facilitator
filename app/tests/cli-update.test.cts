@@ -616,7 +616,7 @@ test("the board's own code is its Python in app/ and its requirements, and nothi
     "app/index.html": false, "app/m.html": false, "app/card-logic.js": false, "app/card-tokens.css": false,
     "app/facilitator": false, "app/updates/README.md": false, "app/updates/0008-tool.sh": false,
     "app/tests/test_update_check.py": false, "app/tools/readme-header/generate.py": false,
-    ".agents/skills/facilitator/scripts/link.py": false, "facilitator": false, "install.sh": false,
+    ".agents/skills/facilitator/scripts/link.py": false, "app/agent_operator/agent_operator.py": false, "facilitator": false, "install.sh": false,
     "docs/install.md": false, "README.md": false,
   };
   const r = await drive(world, `

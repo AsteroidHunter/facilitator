@@ -51,7 +51,7 @@ def _load_server():
 
 
 S = _load_server()
-remote_link = S.remote_link
+operator_link = S.operator_link
 MINUTE = 60.0
 
 # what each kind of caller puts on a request. A page is a browser: Origin on a
@@ -330,19 +330,19 @@ class Lane(unittest.TestCase):
     def test_a_servers_agent_asking_through_the_door_keeps_its_lane_in_touch(self):
         remote_dir = self.dir / "remote"
         remote_dir.mkdir()
-        server_key = remote_link.new_key()
-        remote_link.Store(remote_dir).save_servers([
+        server_key = operator_link.new_key()
+        operator_link.Store(remote_dir).save_servers([
             {"id": "lab", "name": "lab", "home": "/home/you", "top": "/home/you",
-             "key": remote_link.digest(server_key)}])
-        S._remote = remote_link.Remote(remote_dir, ROOT.parent)
+             "key": operator_link.digest(server_key)}])
+        S._remote = operator_link.Remote(remote_dir, ROOT.parent)
         S._remote.reload()
         key = S._remote.mint("demo", "lab")
-        gate = remote_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
+        gate = operator_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
 
         def door(method, path, query="", body=b""):
             # what the server's curl -K file sends: its key, and no browser marks
             headers = {"host": "board", "authorization": "Bearer " + key, **CURL}
-            return self.run_(ask(gate, method, path, query, body, headers, server=remote_link.SERVER_MARK))
+            return self.run_(ask(gate, method, path, query, body, headers, server=operator_link.SERVER_MARK))
 
         self.working_with_reply("m3", call=door)
         for _ in range(9):
@@ -409,7 +409,7 @@ class Lane(unittest.TestCase):
 
 class Marks(unittest.TestCase):
     def test_which_requests_are_an_agents(self):
-        agent, door = S._agent_request, remote_link.SERVER_MARK
+        agent, door = S._agent_request, operator_link.SERVER_MARK
         self.assertTrue(agent(scope_of("GET", "/unread", headers=CURL)), "curl")
         self.assertTrue(agent(scope_of("POST", "/reply", headers={"user-agent": "Python-urllib/3.14"})), "onboard.py")
         self.assertTrue(agent(scope_of("POST", "/reply", headers={"sec-fetch-mode": "cors", "user-agent": "node"})),

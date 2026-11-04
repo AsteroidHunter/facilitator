@@ -256,8 +256,9 @@
   // digit (server.py, cards named in messages). When the title behind it is drawn
   // as a card link, or as a waiting one, the word and the colons are not drawn at all: the
   // title stands as any other does. When it is not (no refs, a title no card is named by, code),
-  // the characters stay as typed.
-  const CARD_FORM = /(?:continues|split[ \t]+from|merged[ \t]+into)::[ \t]*(?=\[\[)/iy;
+  // the characters stay as typed. new:: before a title, which marks a card still to be
+  // made, is read and left out the same way.
+  const CARD_FORM = /(?:continues|split[ \t]+from|merged[ \t]+into|new)::[ \t]*(?=\[\[)/iy;
   const WORD_BEFORE = /[\p{L}\p{N}]$/u;
 
   function plainAlt(label: string) {
@@ -299,9 +300,9 @@
 
       // a card named by its title: the title drawn as a link to the card the
       // board found for it, with the card's id on it for the page to open. a title
-      // written directly after continues::, split from:: or merged into:: is the same
-      // link, drawn without the word and the colons
-      if (cardRefs && (text[i] === "[" && text[i + 1] === "[" || /[cCsSmM]/.test(text[i]))) {
+      // written directly after continues::, split from::, merged into:: or new:: is the
+      // same link, drawn without the word and the colons
+      if (cardRefs && (text[i] === "[" && text[i + 1] === "[" || /[cCsSmMnN]/.test(text[i]))) {
         let at = i;
         if (text[i] !== "[") {
           CARD_FORM.lastIndex = i;

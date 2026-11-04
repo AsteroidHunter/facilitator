@@ -1,9 +1,0 @@
-{
-  "name": "facilitator-runner-claude-agent",
-  "version": "0.0.0",
-  "private": true,
-  "description": "The Claude Code ACP adapter the Facilitator runner starts, pinned to one exact version.",
-  "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.100.0"
-  }
-}

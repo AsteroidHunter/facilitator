@@ -1,4 +1,4 @@
-"""The setup program (scripts/pair.py) on a server, against a stand-in for
+"""The setup program (app/agent_operator/pair.py) on a server, against a stand-in for
 the board's agent door over TCP: the server's key the board answers is kept
 only when it is the shape of the board's keys.
 
@@ -7,6 +7,10 @@ only when it is the shape of the board's keys.
             changed, before anything is written here, and are never printed
   kept      a key as the board makes them is kept in ~/.facilitator/server.key
             for the account alone, as before
+  moved     a server set up by the old pairing, its link program running from
+            the skill with its link.* files, is moved over by pairing again:
+            the old program is stopped and removed with its files, and the
+            operator is put in ~/.facilitator/operator and started
 
     python3 -B -m unittest tests/test_pair_key.py
 """
@@ -24,21 +28,35 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import threading
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CLONE = HERE.parent.parent
-PAIR = CLONE / ".agents" / "skills" / "facilitator" / "scripts" / "pair.py"
+PAIR = CLONE / "app" / "agent_operator" / "pair.py"
 UNREADABLE = "The board's answer could not be read; nothing was changed here."
 
-# the link, stood in for: started, it says it is connected
+# the operator, stood in for: started, it says it is connected
 LINK = ("import json, os, sys\n"
         "if sys.argv[1:2] == ['start']:\n"
         "    top = os.path.join(os.path.expanduser('~'), '.facilitator')\n"
-        "    with open(os.path.join(top, 'link.state'), 'w') as f:\n"
+        "    with open(os.path.join(top, 'operator.state'), 'w') as f:\n"
         "        json.dump({'connected': True}, f)\n")
+
+# the link program an earlier pairing left, stood in for: run holds the lock
+# with its pid in it, as the real one did, and stop ends it
+OLD_LINK = ("import fcntl, os, signal, sys, time\n"
+            "top = os.path.join(os.path.expanduser('~'), '.facilitator')\n"
+            "lock = os.path.join(top, 'link.lock')\n"
+            "if sys.argv[1:2] == ['run']:\n"
+            "    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)\n"
+            "    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "    os.pwrite(fd, str(os.getpid()).encode(), 0)\n"
+            "    time.sleep(120)\n"
+            "if sys.argv[1:2] == ['stop']:\n"
+            "    os.kill(int(open(lock).read()), signal.SIGTERM)\n")
 
 BAD_KEYS = (
     ("a quote and a line break", "k-" + "x" * 40 + '"\nheader = "X: y'),
@@ -64,7 +82,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length") or 0)
         self.rfile.read(length)
         Handler.seen.append((self.command, self.path, self.headers.get("authorization")))
-        files = {".agents/skills/facilitator/scripts/link.py": [LINK, 0o700]}
+        files = {"app/agent_operator/agent_operator.py": [LINK, 0o700]}
         raw = json.dumps({"server": "lab", "name": "lab", "key": Handler.key, "files": files}).encode()
         self.send_response(200)
         self.send_header("content-type", "application/json")
@@ -128,13 +146,45 @@ class ServerKey(unittest.TestCase):
         r = self.pair()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Paired with the board as lab.", r.stdout)
-        self.assertIn("The link is connected.", r.stdout)
+        self.assertIn("Connected to your board.", r.stdout)
         self.assertNotIn(Handler.key, r.stdout + r.stderr)
         held = self.home / ".facilitator" / "server.key"
         self.assertEqual(held.read_text(), Handler.key + "\n")
         self.assertEqual(stat.S_IMODE(os.stat(held).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(held.parent).st_mode), 0o700)
         self.assertEqual(Handler.seen, [("POST", "/remote/pair", "Bearer CODE-1234")])
+
+    def test_a_server_paired_before_is_moved_over_by_pairing_again(self):
+        top = self.home / ".facilitator"
+        scripts = top / "skill" / ".agents" / "skills" / "facilitator" / "scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "link.py").write_text(OLD_LINK)
+        env = {**os.environ, "HOME": str(self.home)}
+        old = subprocess.Popen([sys.executable, "-B", str(scripts / "link.py"), "run"], env=env,
+                               start_new_session=True)
+        try:
+            for _ in range(100):
+                if (top / "link.lock").exists() and (top / "link.lock").read_text().strip():
+                    break
+                time.sleep(0.1)
+            self.assertEqual(int((top / "link.lock").read_text()), old.pid)
+            for name in ("link.state", "link.log"):
+                (top / name).write_text("{}\n")
+            Handler.key = secrets.token_urlsafe(32)
+            r = self.pair()
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIsNotNone(old.wait(timeout=10), "the old link program still runs")
+            for name in ("link.lock", "link.state", "link.log"):
+                self.assertFalse((top / name).exists(), name)
+            self.assertFalse((scripts / "link.py").exists())
+            self.assertTrue((top / "operator" / "agent_operator.py").is_file())
+            self.assertTrue((top / "operator" / "remote.json").is_file())
+            self.assertTrue(json.loads((top / "operator.state").read_text())["connected"])
+            self.assertIn("Connected to your board.", r.stdout)
+        finally:
+            if old.poll() is None:
+                old.kill()
+                old.wait()
 
 
 if __name__ == "__main__":

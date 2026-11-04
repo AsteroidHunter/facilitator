@@ -2,7 +2,7 @@
 """`facilitator magic` for an agent on one of the owner's servers.
 
 The facilitator command is the Mac's, and the board is there; on a server,
-where the setup program (scripts/pair.py) put this skill in
+where the setup program (app/agent_operator/pair.py) put this skill in
 ~/.facilitator/skill with remote.json beside it, this takes the same words
 and sends them to the board's agent door, as the runbook's curl lines go,
 with the key of the lane whose card it names, kept in

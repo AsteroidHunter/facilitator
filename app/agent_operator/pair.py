@@ -8,20 +8,24 @@ The owner runs it here, logged in to this server by hand, with the line
 
 It asks for the pairing code printed with that line, trades it at the
 board's agent door for this server's own key, puts the skill, the runbook
-and the docs in ~/.facilitator/skill, links the skill where Claude Code and
-Codex look for skills (never over anything else), and starts this server's
-link (scripts/link.py), which connects out to the board and keeps trying
-while the Mac is away. Everything it writes is for this account alone. The
+and the docs in ~/.facilitator/skill and the operator in
+~/.facilitator/operator, links the skill where Claude Code and Codex look for
+skills (never over anything else), stops the link program of an earlier
+pairing (scripts/link.py) and removes it, and starts this server's operator
+(agent_operator.py), which connects out to the board and keeps trying while
+the Mac is away. Everything it writes is for this account alone. The
 code is read from the terminal, never from the command line, where other
 accounts here could see it, and nothing logs in anywhere. Run it again with
 a new code to bring a newer skill here or to pair afresh.
 
 Runs on python3 3.7 and newer, standard library only."""
 
+import fcntl
 import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -32,7 +36,9 @@ from pathlib import Path
 
 TOP_NAME = ".facilitator"
 SKILL_LINK = Path(".agents") / "skills" / "facilitator"
-CONNECT_WAIT = 15      # seconds the link is given to reach the board before this says so
+OPERATOR_DIR = "app/agent_operator/"   # where the board's checkout keeps the operator's files
+OPERATOR_NAME = "operator"             # its folder in ~/.facilitator
+CONNECT_WAIT = 15      # seconds the operator is given to reach the board before this says so
 # the shape of the keys the board makes, as onboard.py checks a lane's key:
 # a server key of any other shape is refused before anything is written
 KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{20,100}")
@@ -140,24 +146,84 @@ def safe_rel(rel):
 
 
 def put_skill(top, said, board):
-    """The skill in ~/.facilitator/skill, swapped in whole."""
+    """The skill in ~/.facilitator/skill and the operator in
+    ~/.facilitator/operator, each swapped in whole. The files the board sent
+    under app/agent_operator/ are the operator's, put flat in its folder."""
     skill, new, old = top / "skill", top / "skill.new", top / "skill.old"
-    shutil.rmtree(str(new), ignore_errors=True)
+    operator, op_new, op_old = top / OPERATOR_NAME, top / "operator.new", top / "operator.old"
+    for tmp in (new, op_new):
+        shutil.rmtree(str(tmp), ignore_errors=True)
     for rel, entry in sorted(said["files"].items()):
         if not safe_rel(rel) or not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[0], str):
-            shutil.rmtree(str(new), ignore_errors=True)
+            for tmp in (new, op_new):
+                shutil.rmtree(str(tmp), ignore_errors=True)
             stop("The board sent a file this setup does not take; nothing was changed here.")
-        path = new / rel
+        if rel.startswith(OPERATOR_DIR):
+            path = op_new / rel[len(OPERATOR_DIR):]
+        else:
+            path = new / rel
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         private_write(path, entry[0], 0o700 if rel.endswith((".py", "/scripts/onboard")) else 0o600)
     remote = {"server": said["server"], "name": said["name"], "board": board, "home": str(top)}
-    private_write(new / "remote.json", json.dumps(remote, indent=1) + "\n")
-    shutil.rmtree(str(old), ignore_errors=True)
-    if skill.exists() or skill.is_symlink():
-        os.rename(str(skill), str(old))
-    os.rename(str(new), str(skill))
-    shutil.rmtree(str(old), ignore_errors=True)
+    for tmp in (new, op_new):
+        tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
+        private_write(tmp / "remote.json", json.dumps(remote, indent=1) + "\n")
+    for held, fresh, aside in ((skill, new, old), (operator, op_new, op_old)):
+        shutil.rmtree(str(aside), ignore_errors=True)
+        if held.exists() or held.is_symlink():
+            os.rename(str(held), str(aside))
+        os.rename(str(fresh), str(held))
+        shutil.rmtree(str(aside), ignore_errors=True)
     return skill
+
+
+def retire_old_link(top):
+    """The link program an earlier pairing left (scripts/link.py in the skill,
+    with its link.* files in ~/.facilitator): stopped, by its own stop when
+    the program is still there and by its lock otherwise, before the skill is
+    swapped. Its files are removed by drop_old_link once the skill is."""
+    script = top / "skill" / SKILL_LINK / "scripts" / "link.py"
+    if script.is_file():
+        try:
+            subprocess.run([sys.executable, "-B", str(script), "stop"], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        fd = os.open(str(top / "link.lock"), os.O_RDWR)
+    except OSError:
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            try:
+                pid = int(os.pread(fd, 32, 0).decode().strip() or 0)
+            except (OSError, ValueError):
+                pid = 0
+            if pid > 1:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
+                ends = time.monotonic() + 5
+                while time.monotonic() < ends:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except OSError:
+                        time.sleep(0.1)
+    finally:
+        os.close(fd)
+
+
+def drop_old_link(top):
+    """What the link program left in ~/.facilitator, removed."""
+    for name in ("link.lock", "link.state", "link.log", "link.log.1", "link.state.tmp"):
+        try:
+            (top / name).unlink()
+        except OSError:
+            pass
 
 
 def link_skill(home, skill):
@@ -179,17 +245,17 @@ def link_skill(home, skill):
     return out
 
 
-def start_link(skill, top):
-    """The link from the skill just put here: an older one stopped first,
+def start_operator(top):
+    """The operator from the folder just put here: an older one stopped first,
     then this one started and given a moment to reach the board."""
-    script = skill / SKILL_LINK / "scripts" / "link.py"
+    script = top / OPERATOR_NAME / "agent_operator.py"
     subprocess.run([sys.executable, "-B", str(script), "stop"], stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=30)
     subprocess.run([sys.executable, "-B", str(script), "start", "--quiet"], timeout=30)
     ends = time.monotonic() + CONNECT_WAIT
     while time.monotonic() < ends:
         try:
-            st = json.loads((top / "link.state").read_text())
+            st = json.loads((top / "operator.state").read_text())
         except (OSError, ValueError):
             st = {}
         if st.get("connected"):
@@ -212,7 +278,9 @@ def main(argv):
     os.umask(0o077)
     private_dir(top)
     private_dir(top / "agents")
+    retire_old_link(top)
     skill = put_skill(top, said, board)
+    drop_old_link(top)
     private_write(top / "server.key", said["key"] + "\n")
     # what an earlier version, which reached servers over ssh, left here
     for stale in ("join.key", "board.sock"):
@@ -227,17 +295,17 @@ def main(argv):
         if how == "taken":
             say("⚠ " + link + " already holds something else and was left as it is.")
             say("  An agent here finds the skill once that name links to " + str(skill / SKILL_LINK) + ".")
-    connected, script = start_link(skill, top)
+    connected, script = start_operator(top)
     if connected:
-        say("✓ The link is connected. It runs in the background and keeps trying while the Mac is away.")
+        say("✓ Connected to your board. It stays connected in the background and reconnects by itself when your Mac is back.")
     else:
-        say("⚠ The link runs but has not reached the board yet; it keeps trying.")
-        say("  python3 " + str(script) + " status   says how it is doing.")
+        say("⚠ Not connected to your board yet; it keeps trying.")
+        say("  To see how it is doing: python3 " + str(script) + " status")
     say()
     say("Next: on the board, choose Open a new folder and pick " + said["name"] + " under Machines.")
     say("Then start Claude Code or Codex in that folder here and ask it to onboard.")
-    say("The link outlives this login. If the server ends every program at logout, an agent's")
-    say("onboard starts it again, and so does: python3 " + str(script) + " start")
+    say("The connection stays up after you log out. If this server ends every program at logout,")
+    say("it comes back when an agent here onboards, or with: python3 " + str(script) + " start")
 
 
 if __name__ == "__main__":

@@ -54,7 +54,7 @@ except ImportError:
     import test_schedules as ts  # noqa: E402
 
 S = ts.S
-remote_link = ts.remote_link
+operator_link = ts.operator_link
 MINUTE, HOUR, DAY = ts.MINUTE, ts.HOUR, ts.DAY
 LATEST = "2026-11-10T17:00"     # the Tuesday after, 5:00 PM in Phoenix
 
@@ -475,14 +475,14 @@ class Lanes(Base):
         super().setUp()
         remote_dir = self.dir / "remote"
         remote_dir.mkdir()
-        server_key = remote_link.new_key()
-        remote_link.Store(remote_dir).save_servers([
+        server_key = operator_link.new_key()
+        operator_link.Store(remote_dir).save_servers([
             {"id": "lab", "name": "lab", "home": "/home/you", "top": "/home/you",
-             "key": remote_link.digest(server_key)}])
-        S._remote = remote_link.Remote(remote_dir, ts.ROOT.parent)
+             "key": operator_link.digest(server_key)}])
+        S._remote = operator_link.Remote(remote_dir, ts.ROOT.parent)
         S._remote.reload()
         self.key = S._remote.mint("demo", "lab")
-        self.gate = remote_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
+        self.gate = operator_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
 
     door = ts.Lanes.door
 
@@ -503,7 +503,7 @@ class Lanes(Base):
         status, said = self.door("POST", "/work-done", "box=m3&agent=claude")
         self.assertEqual((status, said["posted"]), (200, [sid]), said)
         self.assertIn("/work-done", S.LANE_ROUTES)
-        self.assertIn(("POST", "/work-done"), remote_link.AGENT_ROUTES)
+        self.assertIn(("POST", "/work-done"), operator_link.AGENT_ROUTES)
 
     def test_an_agent_on_this_mac_waits_on_any_lanes_card(self):
         self.assertEqual(self.follow(after="m3")[0], 200)

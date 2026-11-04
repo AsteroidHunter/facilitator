@@ -68,7 +68,7 @@ let selectedId: BoardCardId | null = localStorage.getItem("selbox") || null;
 let shownId: string | null = null;   // the card the page is actually showing, so a selection
                       // that changed without a click can be noticed
 let browsing = false; // the card on screen is only browsed to, not selected: see setBrowsing
-const lastSel: Record<string, string> = {};   // owner -> the card you were on when you left its row
+const lastSel: Record<string, string> = keptLastCards();   // owner -> the card you were on when you left its row, kept across loads
 
 // project tabs: one owner shown at a time; ?project=owner locks a pulled-out
 // window to that project alone
@@ -551,7 +551,7 @@ function setTab(owner: string){
   // recorded and take the first card
   if (lastState && selectedId){
     const shown = lastState.boxes.find(b => b.id === selectedId);
-    if (shown && shown.owner === activeOwner && shown.id !== "q") lastSel[activeOwner] = shown.id;
+    if (shown && shown.owner === activeOwner && shown.id !== "q") keepLastCard(activeOwner, shown.id);
   }
   activeOwner = owner; localStorage.setItem("activeproj", owner);
   const pick = lastState && pickInRow(lastState, owner);
@@ -2158,7 +2158,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: bo
   setBrowsing(!chosen);
   if (chosen) markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
-  if (b) lastSel[b.owner] = id;
+  if (b) keepLastCard(b.owner, id);
   // a chosen card is read now, so its tab drops its bold on the click, not up
   // to a poll later. the bar itself is only rebuilt when its lanes change
   if (lastState) renderTabs(lastState);
@@ -3380,6 +3380,7 @@ async function doSend(id: string, opts: DeskSendOpts){
   if (!text) return;
   const reopen = boxDone(id);   // before the send; the poll below clears the flag
   const followView = captureSentView(id);
+  holdListOrder(id);   // the list keeps the order on screen while the reader works
   // the words leave the row at the press and stand in the sent panel; one that
   // does not get through stays there under its mark, and the cross gives them back
   const motion = armSentMotion(el);
@@ -8205,6 +8206,7 @@ function renderMiniCards(state: BoardReading){
         // card, and the words leave the row with it: one that does not get
         // through stays in the panel under its mark, and the cross gives them back
         const own = miniEls[b.id];
+        holdListOrder(b.id);
         const motion = armSentMotion(own);
         // via=mini says this was typed in the small card. The big card sends
         // no marker at all, so the agent can tell the two apart and the
@@ -8333,6 +8335,8 @@ poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) :
 // the cards waiting on the reader are listed newest turn first when the board's
 // waitnewest setting is "1", and oldest first otherwise (the settings page)
 waitNewestFirst = () => settingsStore.getItem("waitnewest") === "1";
+// the list held still after a send (holdListOrder) catches up on a click in it
+installHeldOrder(document.getElementById("tickets"), () => { if (lastState) renderCarousel(lastState); });
 
 function carouselRow(state: BoardReading){
   const w = curWs(state);
