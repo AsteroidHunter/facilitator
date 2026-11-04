@@ -140,6 +140,8 @@ Link cards only when the person asks you to, and never on your own: do not link 
 
 `agent=` names you, as on `/wait`. The board keeps when each link was made and by whom, and keeps one link however often it is made. `GET /links?box=ID` answers `links`, the cards a card links to, and `backlinks`, the cards linking to it, each with its id, current title, section, time and agent; `POST /unlink?from=ID&to=OTHER` takes one away. `GET /links/all` answers every link on the board at once: `links`, oldest first, each `{from, to, ts, agent}`, and `cards`, every card at either end of one, each with the fields `/props` gives it (see Card properties). Links outlast renames and section moves and go when either card is deleted for good. The Mac board has no button for them in its top bar for now; still name the other card by its title in replies.
 
+When you split a card, continue one in a new card, or fold one into another on the person's word, write the matching line once in your first reply on the new or merged card: `continues:: [[Earlier title]]`, `split from:: [[Original title]]`, or `merged into:: [[Target title]]`.
+
 ## Card properties
 
 When you start work for a card on a git branch, set the card's branch, and its status in a few words on where that work stands; change the status as the work moves, and when the work is merged or dropped, clear both with an empty value:
