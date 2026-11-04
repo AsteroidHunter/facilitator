@@ -401,6 +401,16 @@ class Counts(Board):
                                        "phone_used": True})
         self.assertNotIn(AFTER, counts, "a day only an agent wrote on counted as used")
 
+    def test_a_message_typed_in_a_widget_counts_as_the_persons_message_and_time(self):
+        rows = [{"ts": at(AFTER, 20, 0), "kind": "widget", "box": "7", "widget": "missed", "text": "go"},
+                {"ts": at(AFTER, 20, 1), "kind": "widget", "box": "7", "widget": "missed", "text": "again"},
+                {"ts": at(AFTER, 20, 2), "kind": "widget_answer", "box": "7", "widget": "missed", "text": "ok"},
+                {"ts": at(AFTER, 21, 0), "kind": "widget_answer", "box": "7", "widget": "missed", "text": "ok"}]
+        self.write_rows(rows)
+        counts = uc.day_counts([AFTER], self.transcript, self.phone)
+        # two typed messages in one stretch; the agent's answers add neither a message nor a stretch
+        self.assertEqual(counts[AFTER], {**{k: 0 for k in EXPECTED}, "minutes_used": 5, "messages_sent": 2})
+
     def test_a_damaged_or_half_written_line_is_passed_over(self):
         with open(self.transcript, "a") as f:
             f.write("not json at all\n")
