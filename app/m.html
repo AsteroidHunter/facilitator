@@ -1967,9 +1967,10 @@ for (const type of ["gesturestart", "gesturechange"])
         <div class="setrow setstat"><div class="setlabel"><span>Time zone</span></div><span id="pftz" class="setvalue"></span></div>
       </div>
       <div data-section="appearance" data-label="Appearance">
-        <div class="setrow setslide">
-          <label class="setlabel" for="settextsize"><span>Text size</span></label>
-          <input type="range" id="settextsize" min="1" max="7" step="1" value="4">
+        <div class="setrow setsize">
+          <div class="setlabel" id="settextsizelabel"><span>Text size</span></div>
+          <div class="textsize" id="settextsize" role="radiogroup" aria-labelledby="settextsizelabel"></div>
+          <button type="button" class="textsizereset" id="settextsizereset" aria-label="Reset text size">Reset</button>
         </div>
         <div class="setrow">
           <label class="setlabel" for="setwait"><span>Cards waiting on you</span>
@@ -2182,7 +2183,7 @@ signoutAsk.addEventListener("keydown", e => {
 // the size of the words (Settings, Appearance, Text size): this phone's own, kept
 // in its storage, and worn from the page's first lines. When the Mac's narrow view
 // hosts this page, the storage is the Mac's and the Mac's choice shows
-textSizeStart(document.getElementById("settextsize"));
+textSizeStart(document.getElementById("settextsize"), document.getElementById("settextsizereset"));
 async function signOut(){
   const button = document.getElementById("signout");
   const note = document.getElementById("signoutnote");
@@ -5142,8 +5143,8 @@ let cancelMenuDrag;
     suppressCardDrawerClick = false;
     onCard = false; vertical = false;
     const out = menuOut();
-    // a press on a slider (Settings, Text size) is the slider's drag, never a pull
-    if (target?.closest?.('input[type="range"]')){ panel = null; return; }
+    // a press on the circles (Settings, Text size) is their drag, never a pull
+    if (target?.closest?.(".textsize")){ panel = null; return; }
     if (out){ panel = out; opening = false; }
     // a press on the typing row is a tap on its buttons or a caret put in its
     // words, never a pull: the send square reaches into the right edge's strip
