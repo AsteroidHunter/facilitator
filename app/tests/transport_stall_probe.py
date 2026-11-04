@@ -46,7 +46,7 @@ def main() -> None:
     open(os.path.join(app, "server.py"), "w").write(source)
     # a copied server starts only with the phone's gate beside it, and the
     # module that says where its files are
-    for name in ("bridge_auth.py", "bridge_gate.py", "m-gate.html", "data_folder.py"):
+    for name in ("bridge_auth.py", "bridge_gate.py", "m-gate.html", "data_folder.py", "mac_tools.py"):
         shutil.copy(os.path.join(os.path.dirname(server_py), name), app)
     json.dump({"title": "stall probe",
                "items": [{"id": "0", "bucket": "meta", "title": "Standing", "owner": "facilitator"}]},

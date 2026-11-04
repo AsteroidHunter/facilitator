@@ -48,7 +48,7 @@ function copyBridgeFiles(dir: string) {
   for (const name of ['bridge_auth.py', 'bridge_gate.py', 'm-gate.html', 'm-splash.js',
                       'home-widgets.css', 'home-widgets.js', 'board-settings.js', 'mac-phone-view.js',
                       'magic-box.js', 'folder-picker.js', 'folder-picker.css', 'board-line.js',
-                      'board-line-worker.js', 'data_folder.py'])
+                      'board-line-worker.js', 'data_folder.py', 'mac_tools.py'])
     fs.copyFileSync(path.join(ROOT, name), path.join(dir, name));
   const anchor = 'return shutil.which("codex", path=path)';
   const limits = fs.readFileSync(path.join(ROOT, 'limits.py'), 'utf8');

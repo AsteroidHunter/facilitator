@@ -4022,8 +4022,14 @@ ran; when only pages changed, the board keeps running and a reload shows them.""
 
 
 def run_git(*args, env=None):
-    """One git command in this checkout with its output captured."""
-    return subprocess.run(["git", "-C", str(CLONE), *args], capture_output=True,
+    """One git command in this checkout with its output captured. On a Mac
+    without Apple's developer tools /usr/bin/git is a stand-in that opens a
+    window, so it counts as missing (mac_tools.py)."""
+    import mac_tools
+    git = mac_tools.real_git()
+    if git is None:
+        raise FileNotFoundError("git")
+    return subprocess.run([git, "-C", str(CLONE), *args], capture_output=True,
                           text=True, errors="replace", env=env)
 
 
@@ -4245,7 +4251,8 @@ def cmd_update(args):
         sys.stdout.reconfigure(line_buffering=True)
     banner("updater")
     stage("downloading")
-    if not shutil.which("git"):
+    import mac_tools
+    if not mac_tools.real_git():
         sys.exit(problem("git was not found.", "Install git, then run facilitator update again."))
 
     section("1. Checkout")
