@@ -1,4 +1,4 @@
-"""remote_link.py on its own: the records and keys it keeps, where the agent
+"""operator_link.py on its own: the records and keys it keeps, where the agent
 door may listen, the fade's timing, pairing codes, and the questions the
 board asks a server's link and the answers it takes back.
 
@@ -24,7 +24,7 @@ board asks a server's link and the answers it takes back.
             old one, a removed server's keys go
   lanes     which lane a join means
 
-    python3 -B -m unittest tests/test_remote_link.py
+    python3 -B -m unittest tests/test_operator_link.py
 """
 
 import asyncio
@@ -43,7 +43,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CLONE = HERE.parent.parent
 sys.path.insert(0, str(HERE.parent))
-import remote_link  # noqa: E402
+import operator_link  # noqa: E402
 
 
 def scratch(prefix):
@@ -51,7 +51,7 @@ def scratch(prefix):
 
 
 def record(sid="lab", key="k", name=None, home="/home/you"):
-    return {"id": sid, "name": name or sid, "home": home, "top": home, "key": remote_link.digest(key),
+    return {"id": sid, "name": name or sid, "home": home, "top": home, "key": operator_link.digest(key),
             "added": 1, "paired": 1}
 
 
@@ -63,7 +63,7 @@ STATUS = {"BackendState": "Running",
 class Records(unittest.TestCase):
     def setUp(self):
         self.data = scratch("rl-data-")
-        self.store = remote_link.Store(self.data)
+        self.store = operator_link.Store(self.data)
 
     def tearDown(self):
         shutil.rmtree(self.data, ignore_errors=True)
@@ -79,11 +79,13 @@ class Records(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(self.store.dir).st_mode), 0o700)
 
     def test_the_bundle_is_the_skill_the_runbook_and_the_docs(self):
-        files = remote_link.bundle(CLONE)
-        for rel in remote_link.BUNDLE:
+        files = operator_link.bundle(CLONE)
+        for rel in operator_link.BUNDLE:
             self.assertIn(rel, files)
         self.assertIn("docs/servers.md", files)
-        self.assertEqual(files[".agents/skills/facilitator/scripts/link.py"][1], 0o700)
+        for rel in ("agent_operator.py", "board.py", "folders.py", "pair.py"):
+            self.assertEqual(files["app/agent_operator/" + rel][1], 0o700, rel)
+        self.assertNotIn(".agents/skills/facilitator/scripts/link.py", files)
         self.assertEqual(files[".agents/skills/facilitator/scripts/magic.py"][1], 0o700)
         self.assertEqual(files[".agents/skills/facilitator/scripts/onboard"][1], 0o700, "the wrapper can be run on a server")
         self.assertEqual(files["app/RUNBOOK.md"][1], 0o600)
@@ -95,54 +97,54 @@ class Addresses(unittest.TestCase):
         for good in ("100.64.0.0", "100.101.102.103", "100.127.255.255", "fd7a:115c:a1e0::1",
                      "fd7a:115c:a1e0:ab12:4843:cd96:6258:b240", "::ffff:100.64.0.1"):
             with self.subTest(address=good):
-                self.assertTrue(remote_link.on_tailnet(good))
+                self.assertTrue(operator_link.on_tailnet(good))
         for bad in ("100.63.255.255", "100.128.0.0", "0.0.0.0", "::", "127.0.0.1", "::1", "192.168.1.20",
                     "10.0.0.4", "172.16.0.1", "8.8.8.8", "fd7a:115c:a1e1::1", "fe80::1", "", "lab", None):
             with self.subTest(address=bad):
-                self.assertFalse(remote_link.on_tailnet(bad))
+                self.assertFalse(operator_link.on_tailnet(bad))
 
     def test_the_door_takes_only_the_macs_own_tailnet_addresses_while_tailscale_runs(self):
-        self.assertEqual(remote_link.tailnet_addresses(STATUS), ["100.101.102.103", "fd7a:115c:a1e0::1234"])
-        self.assertEqual(remote_link.tailnet_addresses({**STATUS, "BackendState": "Stopped"}), [])
-        self.assertEqual(remote_link.tailnet_addresses({"BackendState": "Running", "TailscaleIPs": ["100.100.1.1"]}),
+        self.assertEqual(operator_link.tailnet_addresses(STATUS), ["100.101.102.103", "fd7a:115c:a1e0::1234"])
+        self.assertEqual(operator_link.tailnet_addresses({**STATUS, "BackendState": "Stopped"}), [])
+        self.assertEqual(operator_link.tailnet_addresses({"BackendState": "Running", "TailscaleIPs": ["100.100.1.1"]}),
                          ["100.100.1.1"])
-        self.assertEqual(remote_link.tailnet_addresses({"BackendState": "Running",
+        self.assertEqual(operator_link.tailnet_addresses({"BackendState": "Running",
                                                         "Self": {"TailscaleIPs": ["192.168.1.2", "0.0.0.0"]}}), [])
         for junk in (None, [], "Running", {"BackendState": "Running", "Self": {"TailscaleIPs": "100.64.0.1"}}):
             with self.subTest(status=junk):
-                self.assertEqual(remote_link.tailnet_addresses(junk), [])
+                self.assertEqual(operator_link.tailnet_addresses(junk), [])
 
     def test_the_door_never_listens_on_anything_but_the_tailnet(self):
         for bad in ("0.0.0.0", "::", "192.168.1.20", "10.0.0.4", "127.0.0.1", "::1", "100.128.0.1"):
             with self.subTest(address=bad):
                 with self.assertRaises(ValueError):
-                    remote_link.listen_door(bad, 0)
+                    operator_link.listen_door(bad, 0)
         # loopback, for a test board alone, and then exactly loopback
-        sock = remote_link.listen_door("127.0.0.1", 0, loopback=True)
+        sock = operator_link.listen_door("127.0.0.1", 0, loopback=True)
         try:
             self.assertEqual(sock.getsockname()[0], "127.0.0.1")
         finally:
             sock.close()
         with self.assertRaises(ValueError):
-            remote_link.listen_door("0.0.0.0", 0, loopback=True)
+            operator_link.listen_door("0.0.0.0", 0, loopback=True)
 
     def test_where_the_door_wants_to_be(self):
-        self.assertEqual(remote_link.Door(8870, loopback=True).wanted(), ["127.0.0.1"])
-        self.assertEqual(remote_link.Door(8870, read_status=lambda: STATUS).wanted(),
+        self.assertEqual(operator_link.Door(8870, loopback=True).wanted(), ["127.0.0.1"])
+        self.assertEqual(operator_link.Door(8870, read_status=lambda: STATUS).wanted(),
                          ["100.101.102.103", "fd7a:115c:a1e0::1234"])
-        self.assertIsNone(remote_link.Door(8870, read_status=lambda: None).wanted())   # keep what is open
-        self.assertEqual(remote_link.Door(8870, read_status=lambda: {}).wanted(), [])  # no Tailscale here
+        self.assertIsNone(operator_link.Door(8870, read_status=lambda: None).wanted())   # keep what is open
+        self.assertEqual(operator_link.Door(8870, read_status=lambda: {}).wanted(), [])  # no Tailscale here
         # with nothing to pair and nothing paired, nowhere at all
         asked = []
-        idle = remote_link.Door(8870, read_status=lambda: asked.append(1) or STATUS, needed=lambda: False)
+        idle = operator_link.Door(8870, read_status=lambda: asked.append(1) or STATUS, needed=lambda: False)
         self.assertEqual(idle.wanted(), [])
         self.assertEqual(asked, [])
-        self.assertEqual(remote_link.Door(8870, loopback=True, needed=lambda: False).wanted(), [])
+        self.assertEqual(operator_link.Door(8870, loopback=True, needed=lambda: False).wanted(), [])
 
     def test_the_door_is_needed_while_a_server_is_paired_or_a_code_waits(self):
         data = scratch("rl-door-")
         try:
-            remote = remote_link.Remote(data, CLONE)
+            remote = operator_link.Remote(data, CLONE)
             remote.reload()
             self.assertFalse(remote.needs_door())
             remote.new_code("lab")
@@ -150,7 +152,7 @@ class Addresses(unittest.TestCase):
             for entry in remote._codes.values():
                 entry["ends"] = time.monotonic() - 1
             self.assertFalse(remote.needs_door())
-            remote_link.Store(data).save_servers([record()])
+            operator_link.Store(data).save_servers([record()])
             remote.reload()
             self.assertTrue(remote.needs_door())
             remote.forget_server("lab")
@@ -161,18 +163,18 @@ class Addresses(unittest.TestCase):
             shutil.rmtree(data, ignore_errors=True)
 
     def test_a_peer_is_read_only_from_the_tailnet(self):
-        self.assertTrue(remote_link.door_peer_ok("100.64.3.4"))
-        self.assertTrue(remote_link.door_peer_ok("fd7a:115c:a1e0::9"))
+        self.assertTrue(operator_link.door_peer_ok("100.64.3.4"))
+        self.assertTrue(operator_link.door_peer_ok("fd7a:115c:a1e0::9"))
         for bad in ("192.168.1.30", "10.1.2.3", "8.8.8.8", "127.0.0.1", None, ""):
             with self.subTest(peer=bad):
-                self.assertFalse(remote_link.door_peer_ok(bad))
-        self.assertTrue(remote_link.door_peer_ok("127.0.0.1", loopback=True))
-        self.assertFalse(remote_link.door_peer_ok("192.168.1.30", loopback=True))
+                self.assertFalse(operator_link.door_peer_ok(bad))
+        self.assertTrue(operator_link.door_peer_ok("127.0.0.1", loopback=True))
+        self.assertFalse(operator_link.door_peer_ok("192.168.1.30", loopback=True))
 
 
 class Fade(unittest.TestCase):
     def test_a_server_fades_thirty_seconds_after_it_was_last_heard(self):
-        ch = remote_link.Channel(record(), 1000.0)
+        ch = operator_link.Channel(record(), 1000.0)
         # before any poll, counted from the board's start, and never up
         self.assertEqual(ch.state(1001.0), {"name": "lab", "up": False, "faded": False})
         self.assertFalse(ch.state(1029.9)["faded"])
@@ -182,8 +184,8 @@ class Fade(unittest.TestCase):
         self.assertEqual(ch.state(2100.0), {"name": "lab", "up": True, "faded": False})
         # one that ended is up for GRACE more, then down, then faded at 30
         ch.held, ch.seen = 0, 3000.0
-        self.assertTrue(ch.state(3000.0 + remote_link.GRACE - 0.1)["up"])
-        self.assertEqual(ch.state(3000.0 + remote_link.GRACE), {"name": "lab", "up": False, "faded": False})
+        self.assertTrue(ch.state(3000.0 + operator_link.GRACE - 0.1)["up"])
+        self.assertEqual(ch.state(3000.0 + operator_link.GRACE), {"name": "lab", "up": False, "faded": False})
         self.assertFalse(ch.state(3029.9)["faded"])
         self.assertTrue(ch.state(3030.0)["faded"])
 
@@ -215,8 +217,8 @@ class Board(unittest.TestCase):
 
     def setUp(self):
         self.data = scratch("rl-board-")
-        remote_link.Store(self.data).save_servers([record("lab", "server-key")])
-        self.remote = remote_link.Remote(self.data, CLONE)
+        operator_link.Store(self.data).save_servers([record("lab", "server-key")])
+        self.remote = operator_link.Remote(self.data, CLONE)
         self.remote.reload()
         self.loop = Loop()
 
@@ -225,7 +227,7 @@ class Board(unittest.TestCase):
         self.loop.close()
         shutil.rmtree(self.data, ignore_errors=True)
 
-    def poll(self, answers=None, hold=remote_link.HOLD, gone=None):
+    def poll(self, answers=None, hold=operator_link.HOLD, gone=None):
         async def one():
             return await self.remote.poll("lab", answers or [], gone or asyncio.Event(), hold)
         return self.loop.run(one())
@@ -241,7 +243,7 @@ class Pairing(Board):
         self.assertEqual(status, 200, said)
         self.assertEqual((said["server"], said["name"]), ("bench", "bench"))
         self.assertEqual(self.remote.server_of_key(said["key"])["id"], "bench")
-        self.assertIn(".agents/skills/facilitator/scripts/link.py", said["files"])
+        self.assertIn("app/agent_operator/agent_operator.py", said["files"])
         saved = self.remote.store.servers_file.read_text()
         self.assertNotIn(said["key"], saved)
         rec = next(s for s in self.remote.store.servers() if s["id"] == "bench")
@@ -258,7 +260,7 @@ class Pairing(Board):
 
     def test_ten_wrong_codes_shut_pairing_for_the_minute(self):
         code = self.remote.new_code("bench")
-        for _ in range(remote_link.PAIR_TRIES):
+        for _ in range(operator_link.PAIR_TRIES):
             self.assertEqual(self.remote.pair("WRONG-CODE-HERE", self.ASKED)[0], 401)
         status, said = self.remote.pair(code, self.ASKED)
         self.assertEqual(status, 429)
@@ -317,8 +319,8 @@ class Pairing(Board):
         self.assertEqual(sorted(s["id"] for s in self.remote.store.servers()), ["lab", "lab-box"])
 
     def test_only_a_few_codes_wait_at_once(self):
-        codes = [self.remote.new_code(f"bench {n}") for n in range(remote_link.CODES_HELD + 3)]
-        self.assertEqual(len(self.remote._codes), remote_link.CODES_HELD)
+        codes = [self.remote.new_code(f"bench {n}") for n in range(operator_link.CODES_HELD + 3)]
+        self.assertEqual(len(self.remote._codes), operator_link.CODES_HELD)
         self.assertEqual(self.remote.pair(codes[0], self.ASKED)[0], 401)   # the oldest went first
         self.assertEqual(self.remote.pair(codes[-1], self.ASKED)[0], 200)
 
@@ -380,7 +382,7 @@ class Questions(Board):
                 self.assertEqual(got["r"], want)
 
     def test_one_servers_poll_cannot_answer_anothers_question(self):
-        remote_link.Store(self.data).save_servers([record("lab", "server-key"), record("farm", "farm-key")])
+        operator_link.Store(self.data).save_servers([record("lab", "server-key"), record("farm", "farm-key")])
         self.remote.reload()
         held = self.poll()
         time.sleep(0.2)
@@ -416,25 +418,25 @@ class Questions(Board):
 
 class Shapes(unittest.TestCase):
     def test_the_pickers_shape_only(self):
-        self.assertEqual(remote_link.clean_listing(LISTING), LISTING)
+        self.assertEqual(operator_link.clean_listing(LISTING), LISTING)
         for bad in (None, [], {**LISTING, "path": 3}, {**LISTING, "dirs": "x"},
                     {**LISTING, "dirs": [{"name": "a", "path": "/a", "modified": "x", "items": 1}]},
                     {**LISTING, "dirs": [{"name": "a", "path": "/a", "modified": 1, "items": -1}]},
                     {**LISTING, "trail": [{"name": 1, "path": "/"}]}, {**LISTING, "more": True},
-                    {**LISTING, "dirs": [{**LISTING["dirs"][0]}] * (remote_link.ROWS_MAX + 1)}):
+                    {**LISTING, "dirs": [{**LISTING["dirs"][0]}] * (operator_link.ROWS_MAX + 1)}):
             with self.subTest(answer=str(bad)[:60]):
-                self.assertIsNone(remote_link.clean_listing(bad))
-        self.assertEqual(remote_link.clean_made({"ok": True, "name": "n", "path": "/p", "x": 1}),
+                self.assertIsNone(operator_link.clean_listing(bad))
+        self.assertEqual(operator_link.clean_made({"ok": True, "name": "n", "path": "/p", "x": 1}),
                          {"ok": True, "name": "n", "path": "/p"})
-        self.assertIsNone(remote_link.clean_described({"path": "rel", "name": "x"}))
-        self.assertIsNone(remote_link.clean_described({"path": "/p", "name": "x", "git": "rel"}))
+        self.assertIsNone(operator_link.clean_described({"path": "rel", "name": "x"}))
+        self.assertIsNone(operator_link.clean_described({"path": "/p", "name": "x", "git": "rel"}))
 
 
 class Keys(unittest.TestCase):
     def setUp(self):
         self.data = scratch("rl-keys-")
-        remote_link.Store(self.data).save_servers([record("lab", "server-key", home="/home/you")])
-        self.remote = remote_link.Remote(self.data, CLONE)
+        operator_link.Store(self.data).save_servers([record("lab", "server-key", home="/home/you")])
+        self.remote = operator_link.Remote(self.data, CLONE)
         self.remote.reload()
 
     def tearDown(self):
@@ -452,7 +454,7 @@ class Keys(unittest.TestCase):
         self.assertIsNone(self.remote.lane_of("server-key"))
         held = self.remote.store.keys_file.read_text()
         self.assertNotIn(key, held)
-        self.assertIn(remote_link.digest(key), held)
+        self.assertIn(operator_link.digest(key), held)
         self.assertEqual(stat.S_IMODE(os.stat(self.remote.store.keys_file).st_mode), 0o600)
 
     def test_a_new_key_ends_the_lanes_old_one(self):
@@ -486,24 +488,24 @@ class Lanes(unittest.TestCase):
                 {"id": "notes", "name": "Notes", "dir": "/home/you/notes"}]
 
     def test_the_deepest_folder_holding_the_path_wins(self):
-        self.assertEqual(remote_link.resolve_lane(self.PROJECTS, "/home/you/app/web/src")[0], ["app-web"])
-        self.assertEqual(remote_link.resolve_lane(self.PROJECTS, "/home/you/app/api")[0], ["app"])
-        self.assertEqual(remote_link.resolve_lane(self.PROJECTS, "/home/you/application")[0], [])
+        self.assertEqual(operator_link.resolve_lane(self.PROJECTS, "/home/you/app/web/src")[0], ["app-web"])
+        self.assertEqual(operator_link.resolve_lane(self.PROJECTS, "/home/you/app/api")[0], ["app"])
+        self.assertEqual(operator_link.resolve_lane(self.PROJECTS, "/home/you/application")[0], [])
 
     def test_a_worktree_finds_its_project_by_repository(self):
-        found, _ = remote_link.resolve_lane(self.PROJECTS, "/home/you/wt/app-fix", git="/home/you/app/.git")
+        found, _ = operator_link.resolve_lane(self.PROJECTS, "/home/you/wt/app-fix", git="/home/you/app/.git")
         self.assertEqual(found, ["app"])
 
     def test_a_named_board_by_id_or_name(self):
-        self.assertEqual(remote_link.resolve_lane(self.PROJECTS, name="notes")[0], ["notes"])
-        self.assertEqual(remote_link.resolve_lane(self.PROJECTS, name="web")[0], ["app-web"])
-        self.assertEqual(remote_link.resolve_lane(self.PROJECTS, name="nope"), ([], "project_unknown"))
+        self.assertEqual(operator_link.resolve_lane(self.PROJECTS, name="notes")[0], ["notes"])
+        self.assertEqual(operator_link.resolve_lane(self.PROJECTS, name="web")[0], ["app-web"])
+        self.assertEqual(operator_link.resolve_lane(self.PROJECTS, name="nope"), ([], "project_unknown"))
 
     def test_presence_reads_as_the_helper_reads_it(self):
-        self.assertEqual(remote_link.presence_status({"busy": "m3"}), "claim_held")
-        self.assertEqual(remote_link.presence_status({"busy": None, "listening": True}), "listener_present")
-        self.assertEqual(remote_link.presence_status({"busy": None, "listening": False, "gap": 12}), "listener_present")
-        self.assertEqual(remote_link.presence_status({"busy": None, "listening": False, "gap": 300}), "ready")
+        self.assertEqual(operator_link.presence_status({"busy": "m3"}), "claim_held")
+        self.assertEqual(operator_link.presence_status({"busy": None, "listening": True}), "listener_present")
+        self.assertEqual(operator_link.presence_status({"busy": None, "listening": False, "gap": 12}), "listener_present")
+        self.assertEqual(operator_link.presence_status({"busy": None, "listening": False, "gap": 300}), "ready")
 
 
 if __name__ == "__main__":

@@ -703,11 +703,11 @@ class Locks(Board):
                          "the line's own checks stamped the sign-in as used")
 
     def test_the_agent_door_does_not_let_it_through(self):
-        remote_link = S.remote_link
-        if remote_link is None:
+        operator_link = S.operator_link
+        if operator_link is None:
             self.skipTest("this copy of the board has no agent door")
-        self.assertNotIn("/events", remote_link.KNOWN_ROUTES)
-        self.assertNotIn(("GET", "/events"), remote_link.AGENT_ROUTES)
+        self.assertNotIn("/events", operator_link.KNOWN_ROUTES)
+        self.assertNotIn(("GET", "/events"), operator_link.AGENT_ROUTES)
 
 
 if __name__ == "__main__":

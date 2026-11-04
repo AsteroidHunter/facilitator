@@ -177,6 +177,10 @@
       "output": "desktop/electron/src/pure/menu-template.js"
     },
     {
+      "source": "desktop/electron/ts/pure/move-check.ts",
+      "output": "desktop/electron/src/pure/move-check.js"
+    },
+    {
       "source": "desktop/electron/ts/pure/panel.ts",
       "output": "desktop/electron/src/pure/panel.js"
     },

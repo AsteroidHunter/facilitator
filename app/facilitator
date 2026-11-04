@@ -117,12 +117,12 @@
       prints the one line the owner runs on the server, logged in there by
       hand, and the code it asks for: that puts the skill, the runbook and
       the docs in ~/.facilitator on the server, trades the code for the
-      server's own key and starts the server's link, which keeps connecting
-      out to the board from then on. --name is needed and names the
+      server's own key and starts a small program there, the operator, which
+      keeps the server connected to this board from then on. --name is needed and names the
       server; the name is never taken from the server itself. Pairing a name
       already paired pairs that server again. The server's folders are then
       on the board's folder picker. list shows each server and whether its
-      link is connected; remove forgets a server on this Mac, with its
+      server is connected; remove forgets a server on this Mac, with its
       projects' keys, and leaves the server's own files for the owner to
       delete. add is retired: the board no longer logs in to servers.
   facilitator bridge [on|off] [--dry-run]
@@ -209,11 +209,13 @@ remove .venv (update, uninstall) never do. The facilitator file at the top of
 the checkout only hands over to this one.
 """
 
+import contextlib
 import ctypes
 import errno
 import fcntl
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
@@ -2503,8 +2505,8 @@ def remote_pair(words):
     print()
     print(f"Pairing code: {said['code']}   (works once, for {said.get('minutes', 10)} minutes)")
     print()
-    print("It puts the facilitator skill in ~/.facilitator on the server and starts the server's")
-    print("link, which connects out to this board over Tailscale. Nothing logs in to the server.")
+    print("It puts the facilitator skill in ~/.facilitator on the server and connects the server to this")
+    print("board over Tailscale. Nothing logs in to the server.")
 
 
 def heard_words(heard):
@@ -2519,14 +2521,14 @@ def heard_words(heard):
 
 
 def remote_list():
-    import remote_link
+    import operator_link
     status, said = board_call("GET", "/remote/servers")
     running = status == 200 and isinstance(said, dict)
     if running:
         servers, door = said.get("servers", []), said.get("door")
     else:
         # the board is down, or older than pairing and in need of a restart
-        servers, door = [{"name": s["name"]} for s in remote_link.Store(DATA).servers()], None
+        servers, door = [{"name": s["name"]} for s in operator_link.Store(DATA).servers()], None
     if not servers:
         print("No servers. Pair one with: facilitator remote pair --name NAME")
     for s in servers:
@@ -2542,8 +2544,8 @@ def remote_list():
 
 
 def remote_remove(named):
-    import remote_link
-    store = remote_link.Store(DATA)
+    import operator_link
+    store = operator_link.Store(DATA)
     servers = store.servers()
     folded = named.casefold()
     hit = next((s for s in servers if s["id"] == named or s["name"].casefold() == folded), None)
@@ -2554,13 +2556,13 @@ def remote_remove(named):
         # the board is down, so the file is the only record, and the board
         # drops that server's keys when it starts
         store.save_servers([s for s in servers if s is not hit])
-        ok(f"Forgot {hit['name']} on this Mac; its projects' keys no longer work.")
+        ok(f"Removed {hit['name']}. It can no longer reach this board.")
         skipped("The board is not running; it starts without that server.")
     elif status == 200:
-        ok(f"Forgot {hit['name']} on this Mac; its link and its projects' keys no longer work.")
+        ok(f"Removed {hit['name']}. It can no longer reach this board.")
     else:
         sys.exit(problem(f"The board did not forget {hit['name']}: {(said or {}).get('error', status)}.", blank=False))
-    print(f"On {hit['name']} itself the link stops at its next try. ~/{REMOTE_TOP} and the skill's links")
+    print(f"On {hit['name']}, its connection stops by itself. ~/{REMOTE_TOP} and the skill's links")
     print("in ~/.agents/skills and ~/.claude/skills there can be deleted by hand.")
 
 
@@ -4058,12 +4060,13 @@ def stage(name):
 
 # the files a running board has loaded and a reload cannot bring in: its Python
 # in app/ and the packages the requirements files install. Pages, scripts and
-# styles are read from disk on every request, and the tests, the tools and this
+# styles are read from disk on every request, and the tests, the tools, the
+# operator (its own program, which the board only hands out) and this
 # command are no part of the server
 def server_file(path):
     """Whether a file the pull changed, named from the checkout's top, is one
     of the board's own code."""
-    if not path.startswith("app/") or path.startswith(("app/tests/", "app/tools/")):
+    if not path.startswith("app/") or path.startswith(("app/tests/", "app/tools/", "app/agent_operator/")):
         return False
     name = path.rsplit("/", 1)[-1]
     return name.endswith(".py") or (name.startswith("requirements") and name.endswith(".txt"))
@@ -4568,6 +4571,99 @@ def statusline_fix():
     update_statusline_record(old, new)
 
 
+def statusline_repoint(old, clone):
+    """The move's status line step: a status line command that runs the old
+    folder's script (at its top, or in its app/) and its Python is changed to run
+    this folder's, in Claude Code's settings and in the record the move copied
+    into data/, each file backed up first. Any other command is left alone.
+    Prints nothing; answers the settings files that still name the old folder,
+    for the caller to say."""
+    import shell_integration
+    root = os.environ.get("CLAUDE_CONFIG_DIR")
+    files = [(Path(root).expanduser() if root else Path.home() / ".claude") / "settings.json"]
+    # the record the move copied names the old script, so it is read as plain JSON
+    record = None
+    try:
+        record = json.loads(shell_integration.STATUSLINE_RECORD.read_text())
+        files.insert(0, Path(record["settings"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        record = None
+    new_script = HERE / "claude-statusline.py"
+    pairs = [(Path(old) / "app" / "claude-statusline.py", new_script),
+             (Path(old) / "claude-statusline.py", new_script),
+             (Path(old) / "data" / ".venv" / "bin" / "python3", clone / "data" / ".venv" / "bin" / "python3")]
+    left, seen = [], set()
+    for settings in files:
+        key = os.path.realpath(settings)
+        if key in seen:
+            continue
+        seen.add(key)
+        with contextlib.redirect_stdout(io.StringIO()):
+            results = [fix_statusline_file(settings, a, b) for a, b in pairs]
+        # a file that could not be changed, or that still names the old folder after the
+        # rewrite (a form of the command the rewrite does not know), is told to the person
+        still = "hint" in results
+        try:
+            text = shell_integration.read_settings(settings)
+            whole, _ = shell_integration.statusline_spans(text) if text is not None else (None, None)
+            still = still or (whole is not None and str(old) in text[whole[0]:whole[1]])
+        except (OSError, ValueError):
+            pass
+        if still:
+            left.append(str(settings))
+    if isinstance(record, dict) and isinstance(record.get("entry"), dict):
+        entry = dict(record["entry"])
+        command = entry.get("command")
+        if isinstance(command, str):
+            for a, b in pairs:
+                command = old_statusline_pattern(a).sub(lambda found: str(b), command)
+            entry["command"] = command
+        swapped = dict(record, entry=entry)
+        for a, b in pairs[:2]:
+            if swapped.get("script") == str(a):
+                swapped["script"] = str(b)
+        if swapped != record:
+            try:
+                text = shell_integration.read_settings(Path(record["settings"]))
+                whole, _ = shell_integration.statusline_spans(text) if text is not None else (None, None)
+                if whole is not None and json.loads(text[whole[0]:whole[1]]) == entry:
+                    temporary = shell_integration.STATUSLINE_RECORD.with_suffix(".tmp")
+                    temporary.write_text(json.dumps(swapped, indent=2) + "\n")
+                    os.replace(temporary, shell_integration.STATUSLINE_RECORD)
+            except (OSError, ValueError):
+                left.append(str(record["settings"]))
+    return list(dict.fromkeys(left))
+
+
+def cmd_move_from(args):
+    """The internal `_move-from <old folder>`: see app_move.py."""
+    import app_move
+    if not app_layout():
+        sys.exit("facilitator _move-from runs only in the Facilitator app's board folder.")
+    if len(args) != 2:
+        sys.exit("usage: facilitator _move-from <old folder>")
+    try:
+        record = app_move.move_from(args[1], CLONE, statusline=statusline_repoint)
+    except app_move.Refused as refused:
+        print(refused.headline, file=sys.stderr)
+        sys.exit(refused.code)
+    print(MOVED_LINE)
+    for settings in record.get("statusline_not_changed", []):
+        print(STATUSLINE_LEFT_LINE.format(settings=settings, script=HERE / "claude-statusline.py"))
+
+
+def cmd_move_check(args):
+    """The internal `_move-check`: one JSON line, see app_move.py."""
+    import app_move
+    print(app_move.run_move_check(CLONE))
+
+
+# drafts, shown by the app's setup after a board was moved in
+STATUSLINE_LEFT_LINE = ("Claude Code's status line in {settings} still runs the old folder. "
+                        "Change it to run {script}, or the old folder keeps being written to.")
+MOVED_LINE = "Your cards and settings are now in the Facilitator app."
+
+
 def move_data(number):
     """The move, when this checkout still has board files in their old place
     or a move that did not finish, as section number; else nothing at all.
@@ -4826,11 +4922,19 @@ GUARDED = frozenset({"run", "restart", "stop", "status", "magic", "bridge", "pas
                      "_password-setup", "_install", "uninstall", "remote", "app"})
 
 
-def refuse_unfinished_move():
+# the commands that start a board here; with this folder's board moved into the
+# Facilitator app (data_folder.moved_to_app) they stay down too
+STARTS = frozenset({"run", "restart", "app"})
+
+
+def refuse_unfinished_move(cmd=None):
     """Stop here, saying what to run, when the board's files are not yet all
-    in data/."""
+    in data/, or when this folder's board was moved into the Facilitator app
+    and the command would start it."""
     import data_folder
     held = data_folder.unfinished(CLONE)
+    if not held and cmd in STARTS:
+        held = data_folder.moved_to_app(CLONE)
     if held:
         sys.exit(problem(*held, blank=False))
 
@@ -4842,7 +4946,7 @@ def main():
         return
     cmd = args[0] if args and not args[0].startswith("-") else "run"
     if cmd in GUARDED and not any(word in ("-h", "--help") for word in args[1:]):
-        refuse_unfinished_move()
+        refuse_unfinished_move(cmd)
     if cmd == "run":
         cmd_run(args)
     elif cmd == "restart":
@@ -4872,6 +4976,10 @@ def main():
         cmd_app(args)
     elif cmd == "update":
         cmd_update(args)
+    elif cmd == "_move-from":
+        cmd_move_from(args)
+    elif cmd == "_move-check":
+        cmd_move_check(args)
     elif cmd == "_update-steps" and os.environ.get("FACILITATOR_INTERNAL_UPDATE") == "1":
         cmd_update_steps(args)
     else:

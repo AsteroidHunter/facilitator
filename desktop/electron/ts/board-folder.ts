@@ -11,9 +11,14 @@ const crypto: typeof import("node:crypto") = require("node:crypto");
 const { execFile }: typeof import("node:child_process") = require("node:child_process");
 const { parseManifest, sameProgram, topLevelEntries, droppedEntries, venvMadeFrom }: import("./pure/board-folder").Api =
   require("./pure/board-folder");
+const { parseAnswer, decideMoveAction }: import("./pure/move-check").Api = require("./pure/move-check");
 
 // the file the setup writes when it has run, which the first-open screen fills
 const SETUP_MARKER = path.join("data", ".facilitator-app-setup.json");
+// the record the move into this folder left (which the move's command writes), and how
+// long the check may take
+const MOVE_RECORD = path.join("data", ".moved-from.json");
+const MOVE_CHECK_MS = 10 * 60 * 1000;
 const STOP_WAIT_MS = 60000;
 const VENV_WAIT_MS = 120000;
 const PROBE_MS = 800;
@@ -185,5 +190,49 @@ async function prepareBoardFolder({ folder, resources, port, log, env = process.
   return { ok: true, copied, stopped, venvMade, setupNeeded };
 }
 
-module.exports = { prepareBoardFolder, SETUP_MARKER, WORDS } satisfies Api;
-export type Api = { prepareBoardFolder: typeof prepareBoardFolder; SETUP_MARKER: typeof SETUP_MARKER; WORDS: typeof WORDS };
+// the 7 days after an old cloned folder's board was moved in: at each app start, once the
+// folder is ready, `facilitator _move-check` says whether the old folder is still as the
+// move left it and its cards are all here. due (7 days of that): the old folder goes to
+// the Trash through trash() and the record is deleted. fail: the old folder and its marker
+// stay, and the failure is written into the record so the countdown stops for good. every
+// start with no record costs one file read. never throws; logs one line
+async function checkMoveFrom({ folder, log, trash, env = process.env, now = () => new Date() }: MoveCheckOptions): Promise<MoveCheckResult> {
+  const recordFile = path.join(folder, MOVE_RECORD);
+  const text = readOr(recordFile);
+  if (text === null) return { did: "nothing", why: "no record" };
+  let record: MoveRecord | null = null;
+  try { record = JSON.parse(text); } catch (e) { record = null; }
+  let answer = null;
+  if (record && typeof record.old === "string" && !record.failed) {
+    const done = await run(path.join(folder, "facilitator-command"), ["_move-check"], { cwd: folder, env, timeout: MOVE_CHECK_MS });
+    answer = parseAnswer(done.stdout);
+    if (!answer) log({ kind: "move-check", event: "no-answer", status: done.status, detail: lastLine(done.stderr) || lastLine(done.stdout) });
+  }
+  const action = decideMoveAction(record, answer);
+  if (action.do === "trash") {
+    try {
+      await trash(action.path);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      log({ kind: "move-check", event: "trash-failed", old: action.path, detail: reason, level: "error" });
+      return { did: "nothing", why: `the old folder could not be moved to the Trash: ${reason}` };
+    }
+    try { fs.unlinkSync(recordFile); } catch (e) { /* the next start finds no old folder and says so once */ }
+    log({ kind: "move-check", event: "trashed", old: action.path });
+    return { did: "trashed", path: action.path };
+  }
+  if (action.do === "stop") {
+    const failed = { reason: action.reason, at: now().toISOString() };
+    try {
+      const tmp = recordFile + ".tmp";
+      fs.writeFileSync(tmp, JSON.stringify({ ...record, failed }, null, 2) + "\n");
+      fs.renameSync(tmp, recordFile);
+    } catch (e) { /* the check fails the same way next start */ }
+    log({ kind: "move-check", event: "failed", old: record && record.old, detail: action.reason, level: "error" });
+    return { did: "stopped", reason: action.reason };
+  }
+  return { did: "nothing", why: action.why };
+}
+
+module.exports = { prepareBoardFolder, checkMoveFrom, SETUP_MARKER, MOVE_RECORD, WORDS } satisfies Api;
+export type Api = { prepareBoardFolder: typeof prepareBoardFolder; checkMoveFrom: typeof checkMoveFrom; SETUP_MARKER: typeof SETUP_MARKER; MOVE_RECORD: typeof MOVE_RECORD; WORDS: typeof WORDS };

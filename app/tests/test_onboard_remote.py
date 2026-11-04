@@ -2,7 +2,7 @@
 against a stand-in for the board's agent door over TCP, and on the Mac,
 where it must never take a server lane's path for a folder there.
 
-  join      inspect starts the server's link, joins the lane its folder names
+  join      inspect starts the server's operator, joins the lane its folder names
             with the server's key and keeps the lane's key and a curl config
             (the key, the door, no proxy) for the account alone, and never
             prints the key; a join the board refuses, no server key, or no
@@ -107,10 +107,11 @@ class OnAServer(unittest.TestCase):
         scripts = skill / ".agents" / "skills" / "facilitator" / "scripts"
         scripts.mkdir(parents=True)
         shutil.copy(HELPER, scripts / "onboard.py")
-        # the link, stood in for: it notes how it was started and ends
-        (scripts / "link.py").write_text(
+        # the operator, stood in for: it notes how it was started and ends
+        (self.top / "operator").mkdir()
+        (self.top / "operator" / "agent_operator.py").write_text(
             "import sys, pathlib\n"
-            f"pathlib.Path({str(self.home / 'link-started')!r}).write_text(' '.join(sys.argv[1:]))\n")
+            f"pathlib.Path({str(self.home / 'operator-started')!r}).write_text(' '.join(sys.argv[1:]))\n")
         (skill / "app").mkdir()
         (skill / "app" / "RUNBOOK.md").write_text("runbook")
         self.port = free_port()
@@ -167,7 +168,7 @@ class OnAServer(unittest.TestCase):
         method, route, auth, body = Handler.seen[0]
         self.assertEqual((method, route, auth), ("POST", "/remote/join", "Bearer " + SERVER_KEY))
         self.assertEqual(json.loads(body)["path"], str(self.project))
-        self.assertEqual((self.home / "link-started").read_text(), "start --quiet")
+        self.assertEqual((self.home / "operator-started").read_text(), "start --quiet")
 
     def test_the_curl_config_reaches_the_board(self):
         if shutil.which("curl") is None:
@@ -428,7 +429,7 @@ class OnAServer(unittest.TestCase):
                 said = self.reply(text)[1]
                 self.assertEqual(said["status"], "empty_reply")
                 self.assertEqual(Handler.seen, [])
-        self.assertFalse((self.home / "link-started").exists())
+        self.assertFalse((self.home / "operator-started").exists())
 
     def test_a_reply_with_no_key_or_no_board_posts_nothing(self):
         self.assertEqual(self.reply("No key yet.")[1]["status"], "key_refused")
