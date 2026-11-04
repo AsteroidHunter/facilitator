@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A scripted ACP agent for the runner's tests: no model, no network, standard
+"""A scripted ACP agent for the operator's tests: no model, no network, standard
 library only. It speaks ACP over standard input and output, one JSON message
 per line.
 

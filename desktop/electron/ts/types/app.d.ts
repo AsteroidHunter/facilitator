@@ -84,6 +84,22 @@ interface ResolvedConfig {
   env?: Environment;
 }
 
+// the record of a move into the app's board folder (data/.moved-from.json), the answer of
+// `facilitator _move-check`, and what to do about them (pure/move-check.js)
+interface MoveRecord {
+  old?: unknown;
+  failed?: unknown;
+  [field: string]: unknown;
+}
+interface MoveAnswer {
+  answer?: unknown;
+  reason?: unknown;
+}
+type MoveAction =
+  | { do: "nothing"; why: string }
+  | { do: "trash"; path: string }
+  | { do: "stop"; reason: string };
+
 // a release build's program.json (pure/board-folder.js): the board's program as the bundle
 // carries it, the version it was built for and the SHA-256 of each file
 interface ProgramManifest {

@@ -41,6 +41,24 @@ type BoardFolderResult =
   | { ok: true; copied: boolean; stopped: boolean; venvMade: boolean; setupNeeded: boolean }
   | { ok: false; step: string; text: string };
 
+// what the check of a moved folder is given (board-folder.js checkMoveFrom): the board folder,
+// the log, and the Trash call, which a test run replaces with a recorder; the environment for
+// the command and the clock are the tests' to replace
+interface MoveCheckOptions {
+  folder: string;
+  log: Logger;
+  trash: (path: string) => Promise<void>;
+  env?: NodeJS.ProcessEnv;
+  now?: () => Date;
+}
+
+// what the check came to: nothing to do (and why), the old folder in the Trash, or the
+// countdown stopped for good with the reason
+type MoveCheckResult =
+  | { did: "nothing"; why: string }
+  | { did: "trashed"; path: string }
+  | { did: "stopped"; reason: string };
+
 // the app's own few settings in its profile (app-settings.js)
 interface AppSettings {
   askBeforeQuit?: boolean;

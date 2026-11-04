@@ -5,12 +5,12 @@ On the Mac every call carries the board's agent key, which the board keeps in
 data/agent.key with a curl config beside it, data/agent.curl, and inspect
 names that file for the runbook's curl lines once the board has made it.
 
-On one of the person's servers, where the setup program (scripts/pair.py) put
+On one of the person's servers, where the setup program (app/agent_operator/pair.py) put
 this skill in ~/.facilitator/skill with remote.json beside it, the board is
 on the person's Mac and is reached by connecting out to its agent door over
 the tailnet, never by the Mac logging in here. inspect makes sure this
-server's link runs (scripts/link.py), then joins the lane with the server's
-key, which gives this agent a key of its own for the lane, kept in
+server's operator runs (~/.facilitator/operator/agent_operator.py), then
+joins the lane with the server's key, which gives this agent a key of its own for the lane, kept in
 ~/.facilitator/agents/<lane>.key with a curl config beside it (both for this
 account alone); wait listens with that key, and keeps trying through a drop
 until its own deadline. Runs on python3 3.7 and newer.
@@ -42,7 +42,6 @@ PROFILE = REPO / "data" / "profile.json"
 AGENT_KEY = REPO / "data" / "agent.key"
 AGENT_CURL = REPO / "data" / "agent.curl"
 REMOTE_FILE = REPO / "remote.json"
-LINK = Path(__file__).resolve().parent / "link.py"
 LISTEN_SECONDS = 420
 CLIENT_SLACK = 10
 LINK_RETRY = 3          # seconds between tries while the board cannot be reached
@@ -293,7 +292,7 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def remote_record():
-    """remote.json, which the setup program (scripts/pair.py) wrote beside
+    """remote.json, which the setup program (app/agent_operator/pair.py) wrote beside
     this skill on a server: {server, name, board, home}. None on the Mac."""
     try:
         rec = json.loads(REMOTE_FILE.read_text())
@@ -332,11 +331,12 @@ def remote_request(rec, method, route, key, body=None, timeout=10, raw=None):
 
 
 def ensure_link(rec):
-    """This server's link to the board (scripts/link.py), started when it is
-    not running, so the folder picker reaches this server whenever an agent
-    here has joined."""
+    """This server's operator (~/.facilitator/operator/agent_operator.py),
+    started when it is not running, so the folder picker reaches this server
+    whenever an agent here has joined."""
     try:
-        subprocess.run([sys.executable, "-B", str(LINK), "start", "--quiet"], stdin=subprocess.DEVNULL,
+        script = Path(rec["home"]) / "operator" / "agent_operator.py"
+        subprocess.run([sys.executable, "-B", str(script), "start", "--quiet"], stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
     except (OSError, subprocess.SubprocessError):
         pass

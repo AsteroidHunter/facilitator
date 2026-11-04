@@ -69,8 +69,9 @@ const between = (text: string, from: string, to: string) => {
 test("the house heads the phone's project list, a row of the list with the board's own mark", () => {
   // no tab row across the top any more: the card is the first thing in the page
   assert.doesNotMatch(PHONE, /id="tabrow"|id="tabbar"/, "the old tab row is still in the page");
-  // the card is the first thing in the page, with only the card list, in the window it is seen through, laid under it
-  assert.match(between(PHONE, '<div id="page">', "</main>"), /^<div id="page">\s*(<!--[^>]*-->\s*)?<div id="tikwin"><aside id="tickets"[\s\S]*<\/aside><\/div>\s*<main id="pane"/);
+  // the card is the first thing in the page, and the card list, in the window it is seen through, comes
+  // right after it and is laid under it
+  assert.match(between(PHONE, '<div id="page">', '<nav id="dock"'), /^<div id="page">\s*<main id="pane"[\s\S]*<\/main>\s*(<!--[^>]*-->\s*)?<div id="tikwin"><aside id="tickets"[\s\S]*<\/aside><\/div>\s*(<!--[^>]*-->\s*)?$/);
   // the capsule in the row of buttons opens the list
   const dock = between(PHONE, '<nav id="dock"', "</nav>");
   assert.match(dock, /<button id="projbtn"[^>]*aria-controls="projmenu"/, "the capsule does not open the list");

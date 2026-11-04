@@ -334,6 +334,49 @@ def skills_install():
         ok(f"Skill linked at {link}.")
 
 
+def _swap_link(link, target):
+    """Point a link at target in one step, so it is never missing."""
+    swap = link.with_name(link.name + ".tmp")
+    swap.unlink(missing_ok=True)
+    swap.symlink_to(target)
+    os.replace(swap, link)
+
+
+def repoint_from(old):
+    """Treat the links into the old cloned folder as ours and point them here:
+    the command link, and the two skill links, whose record in data/ is
+    rewritten to match. A link that leads anywhere else is left alone. Never
+    stops; answers a line for each thing it changed or kept."""
+    old = Path(old)
+    lines = []
+    old_cli = (str(old / "facilitator-command"), str(old / "facilitator"))
+    if BIN.is_symlink() and os.readlink(BIN) in old_cli:
+        _swap_link(BIN, CLI)
+        lines.append(f"Command linked at {BIN}.")
+    elif BIN.is_symlink() or BIN.exists():
+        lines.append(f"Kept {BIN}, which does not lead to the old folder.")
+    old_skill = str(old / ".agents" / "skills" / "facilitator")
+    try:
+        record = json.loads(SKILL_RECORD.read_text())
+        links = record["links"] if isinstance(record.get("links"), dict) else {}
+        dirs = record["dirs"] if isinstance(record.get("dirs"), dict) else {}
+    except (OSError, ValueError, AttributeError):
+        links, dirs = {}, {}
+    for link in list(map(Path, links)) + [d for d in skill_destinations() if str(d) not in links]:
+        if not (link.is_symlink() and os.readlink(link) == old_skill):
+            if str(link) in links:
+                del links[str(link)]
+            continue
+        _swap_link(link, SKILL)
+        stat = link.lstat()
+        links[str(link)] = {"target": str(SKILL), "dev": stat.st_dev, "ino": stat.st_ino,
+                            "ctime_ns": stat.st_ctime_ns, "parent": str(link.parent.resolve())}
+        lines.append(f"Skill linked at {link}.")
+    if links:
+        save_skill_record({"version": 1, "links": links, "dirs": dirs})
+    return lines
+
+
 def skills_uninstall():
     record = skill_record()
     for raw, entry in record["links"].items():

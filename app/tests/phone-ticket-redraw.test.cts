@@ -111,3 +111,30 @@ test("a spinner turn writes only the glyph in its own ticket's age slot", () => 
   assert.equal(seen.a.size, 4);
   assert.equal(seen.b.size, 4);
 });
+
+test("a spinner turn stamps the spinning tickets and asks no other card of the board whether it works", () => {
+  const from = LOGIC.indexOf("const SPIN_FRAMES"), to = LOGIC.indexOf("// ---- the card's own spinner");
+  const age = { textContent: "|" };
+  const rows = [{ dataset: { id: "a" }, querySelector: (sel: string) => sel === ".tage" ? age : null }];
+  // a board of many cards, one of them working
+  const boxes = [{ id: "a", ts: 990 }, ...Array.from({ length: 1000 }, (_, i) => ({ id: "c" + i, ts: 10 }))];
+  let now = 1_000_000, tick: (() => void) | null = null, asked = 0;
+  const context = vm.createContext({
+    Date: { now: () => now },
+    setInterval: (fn: () => void) => { tick = fn; return 1; }, clearInterval(){},
+    lastState: { boxes },
+    ticketGreen: (b: { id: string }) => { asked++; return b.id === "a"; },
+    document: {
+      querySelectorAll: (sel: string) => sel === "#tiklist .trow.working" ? rows : [],
+      querySelector: (sel: string) => sel.startsWith("#tiklist .trow.working") ? (sel.includes(".tage") ? age : rows[0]) : null,
+    },
+  });
+  vm.runInContext(LOGIC.slice(from, to), context);
+  vm.runInContext("syncSpinner()", context);
+  assert.equal(asked, boxes.length, "the draw no longer forgets the cards that stopped working");
+  asked = 0;
+  const glyphs = new Set();
+  for (let i = 0; i < 8; i++){ now += 180; tick!(); glyphs.add(age.textContent); }
+  assert.equal(asked, 0, "a spinner turn walked the board's cards");
+  assert.equal(glyphs.size, 4, "the spinning ticket did not turn through every frame");
+});

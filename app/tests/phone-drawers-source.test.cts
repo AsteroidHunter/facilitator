@@ -64,9 +64,13 @@ test("nothing the drawers are drawn by uses the accent, purple or violet", () =>
 test("the card list is the ticket box on the page above the card, and nothing is left of a side drawer for it", () => {
   assert.doesNotMatch(HTML, /id="drawer"|getElementById\("drawer"\)|#drawer\b/, "the card list's old side drawer is still in the page");
   const page = HTML.slice(HTML.indexOf('<div id="page">'));
-  const order = ['id="tickets"', 'id="pane"', 'id="dock"', 'id="dockbed"'].map(one => page.indexOf(one));
+  // the card comes first: the iPhone's browser reads back through whatever is in
+  // front of a card's name to find the word at its caret, and with the list's
+  // rows in front an emptied name stalled every key
+  const order = ['id="pane"', 'id="tikwin"', 'id="tickets"', 'id="dock"', 'id="dockbed"'].map(one => page.indexOf(one));
   assert.ok(order.every(at => at > 0) && order.every((at, i) => !i || at > order[i - 1]),
-    "the page is not the ticket box, then the card, then the row, then the row's bed");
+    "the page is not the card, then the ticket box, then the row, then the row's bed");
+  assert.match(page, /^<div id="page">\s*<main id="pane"/, "something comes before the card in the page");
   assert.ok(page.indexOf('id="scrim"') > page.indexOf('id="dockbed"'), "the scrim is inside the page");
 });
 
@@ -93,6 +97,11 @@ test("the card goes down 55% of the screen and the box comes in, both on the one
   // the window the box is seen through: under the card, clipping, its foot on the card's top edge
   const win = rulesFor(/^#tikwin$/).map(r => r.body).join(";");
   assert.match(win, /z-index:0/, "the box does not lie under the card");
+  // the window comes after the card in the page, so the card is laid over it by
+  // its own z-index, and the row's bed, after both, over the card
+  const sheet = rulesFor(/^main$/).map(r => r.body).join(";");
+  assert.match(sheet, /position:relative;[\s\S]*z-index:1;/, "the card does not stand over the box's window");
+  assert.match(rulesFor(/^#dockbed$/).map(r => r.body).join(";"), /z-index:1;/, "the row's bed is not level with the card");
   assert.match(win, /overflow:clip/, "the window does not clip the box");
   assert.match(win, /pointer-events:none/, "the window takes a touch");
   assert.match(win, /top:calc\(-1 \* var\(--list-room, 0px\)\);[\s\S]*height:calc\(var\(--pg-t\) \+ var\(--list-room, 0px\)\)/,

@@ -1,5 +1,5 @@
 """The gate in front of every request that comes through the agent door
-(remote_link.RemoteGate), with server.py's own answers to what it asks and
+(operator_link.RemoteGate), with server.py's own answers to what it asks and
 stand-ins for what lies behind it, so each case reads as let through,
 answered by the gate, or refused.
 
@@ -51,15 +51,15 @@ sys.path.insert(0, str(HERE.parent))
 
 
 def setUpModule():
-    global server, remote_link, _logs
+    global server, operator_link, _logs
     _logs = tempfile.mkdtemp(prefix="facil-remote-log-")
     os.environ["FACILITATOR_LOG_DIR"] = _logs
     os.environ["FACILITATOR_LOG_LEVEL"] = "debug"
     spec = importlib.util.spec_from_file_location("facilitator_server_remote_gate", HERE.parent / "server.py")
     server = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(server)
-    remote_link = server.remote_link
-    assert remote_link is not None, "server.py did not find remote_link.py beside it"
+    operator_link = server.operator_link
+    assert operator_link is not None, "server.py did not find operator_link.py beside it"
 
 
 def tearDownModule():
@@ -92,7 +92,7 @@ def call(app, method, path, query="", key=None, body=b"", door=True, raw=False):
         headers.append((b"authorization", b"Bearer " + key.encode()))
     scope = {"type": "http", "method": method, "path": path, "query_string": query.encode(),
              "headers": headers,
-             "server": remote_link.SERVER_MARK if door else ("127.0.0.1", server.PORT)}
+             "server": operator_link.SERVER_MARK if door else ("127.0.0.1", server.PORT)}
     sent = []
     given = [False]
 
@@ -116,14 +116,14 @@ def call(app, method, path, query="", key=None, body=b"", door=True, raw=False):
 class Gate(unittest.TestCase):
     def setUp(self):
         self.data = Path(tempfile.mkdtemp(prefix="rg-", dir="/tmp"))
-        self.server_key = remote_link.new_key()
-        self.other_key = remote_link.new_key()
-        remote_link.Store(self.data).save_servers([
+        self.server_key = operator_link.new_key()
+        self.other_key = operator_link.new_key()
+        operator_link.Store(self.data).save_servers([
             {"id": "lab", "name": "lab", "home": "/home/you", "top": "/home/you",
-             "key": remote_link.digest(self.server_key)},
+             "key": operator_link.digest(self.server_key)},
             {"id": "farm", "name": "farm", "home": "/home/you", "top": "/home/you",
-             "key": remote_link.digest(self.other_key)}])
-        server._remote = remote_link.Remote(self.data, CLONE)
+             "key": operator_link.digest(self.other_key)}])
+        server._remote = operator_link.Remote(self.data, CLONE)
         server._remote.reload()
         server._state = {
             "projects": [
@@ -143,7 +143,7 @@ class Gate(unittest.TestCase):
             server._last_wait[lane] = 0.0
         self.outer = Seen("guards")
         self.routes = Seen("routes")
-        self.gate = remote_link.RemoteGate(self.outer, server._RemoteBoard(), routes=self.routes)
+        self.gate = operator_link.RemoteGate(self.outer, server._RemoteBoard(), routes=self.routes)
         self.demo = server._remote.mint("demo", "lab")
         self.notes = server._remote.mint("notes", "lab")
         self.profile_path = server.PROFILE_PATH
@@ -246,7 +246,7 @@ class Gate(unittest.TestCase):
             await send({"type": "http.response.start", "status": 200, "headers": []})
             await send({"type": "http.response.body", "body": b"{}"})
 
-        gate = remote_link.RemoteGate(self.outer, server._RemoteBoard(), routes=route)
+        gate = operator_link.RemoteGate(self.outer, server._RemoteBoard(), routes=route)
         for size in (server.MAX_TEXT_BODY + 1, server.MAGIC_IMAGE_MAX, server.MAGIC_IMAGE_MAX + 1):
             with self.subTest(size=size):
                 self.assertEqual(call(gate, "POST", "/magic", "box=m1&kind=image", key=self.demo,
@@ -274,7 +274,7 @@ class Gate(unittest.TestCase):
     def test_the_setup_program_needs_no_key_and_is_the_skills_own(self):
         status, body = call(self.gate, "GET", "/remote/setup", raw=True)
         self.assertEqual(status, 200)
-        self.assertEqual(body, (CLONE / remote_link.SETUP).read_bytes())
+        self.assertEqual(body, (CLONE / operator_link.SETUP).read_bytes())
         self.nothing_behind()
 
     def test_a_pairing_code_trades_for_a_server_key_once(self):
@@ -288,6 +288,19 @@ class Gate(unittest.TestCase):
         self.assertEqual(server._remote.server_of_key(said["key"])["id"], "bench")
         self.assertEqual(call(self.gate, "POST", "/remote/pair", key=code, body=body)[0], 401)
         self.nothing_behind()
+
+    def test_the_board_keeps_the_version_a_poll_carries(self):
+        self.assertIsNone(server._remote.version_of("lab"))
+        plain = json.dumps({"answers": []}).encode()
+        call(self.gate, "POST", "/remote/link", "hold=0", key=self.server_key, body=plain)
+        self.assertIsNone(server._remote.version_of("lab"), "an old link sends none")
+        for bad in ("", "x" * 33, "1 2", 7, ["1"]):
+            body = json.dumps({"answers": [], "version": bad}).encode()
+            call(self.gate, "POST", "/remote/link", "hold=0", key=self.server_key, body=body)
+            self.assertIsNone(server._remote.version_of("lab"), repr(bad))
+        body = json.dumps({"answers": [], "version": "1"}).encode()
+        self.assertEqual(call(self.gate, "POST", "/remote/link", "hold=0", key=self.server_key, body=body)[0], 200)
+        self.assertEqual(server._remote.version_of("lab"), "1")
 
     def test_the_links_poll_needs_the_servers_key(self):
         body = json.dumps({"answers": []}).encode()
@@ -377,7 +390,7 @@ class Gate(unittest.TestCase):
 
     # -- marks
     def test_a_door_request_is_never_local_or_the_phones(self):
-        scope = {"server": remote_link.SERVER_MARK,
+        scope = {"server": operator_link.SERVER_MARK,
                  "headers": [(b"host", b"127.0.0.1:%d" % server.PORT)]}
         self.assertEqual(server._local_request(scope), (False, False))
         self.assertFalse(server._via_gate(scope))
@@ -434,7 +447,7 @@ class Gate(unittest.TestCase):
         for secret in (self.server_key, self.other_key, self.demo, self.notes, said["key"], paired["key"],
                        "made-up-key", "made-up-server-key", code, code.replace("-", ""), "MADE-UPCO-DEXX"):
             self.assertNotIn(secret, text)
-            self.assertNotIn(remote_link.digest(secret), text)
+            self.assertNotIn(operator_link.digest(secret), text)
 
 
 class FakeTransport:
@@ -492,20 +505,20 @@ class DoorConnections(unittest.TestCase):
     def test_a_door_connection_from_the_tailnet_is_marked(self):
         proto, transport = self.take(self.door, ("100.64.1.2", 50000))
         self.assertFalse(transport.aborted)
-        self.assertEqual(proto.server, remote_link.SERVER_MARK)
+        self.assertEqual(proto.server, operator_link.SERVER_MARK)
 
     def test_a_door_connection_from_outside_the_tailnet_is_cut_unread(self):
         for peer in ("192.168.1.30", "10.0.0.9", "8.8.8.8", "127.0.0.1"):
             with self.subTest(peer=peer):
                 proto, transport = self.take(self.door, (peer, 50000))
                 self.assertTrue(transport.aborted)
-                self.assertNotEqual(proto.server, remote_link.SERVER_MARK)
+                self.assertNotEqual(proto.server, operator_link.SERVER_MARK)
 
     def test_a_loopback_door_is_for_a_test_board_alone(self):
         server.DOOR_LOOPBACK = True
         proto, transport = self.take(self.door, ("127.0.0.1", 50000))
         self.assertFalse(transport.aborted)
-        self.assertEqual(proto.server, remote_link.SERVER_MARK)
+        self.assertEqual(proto.server, operator_link.SERVER_MARK)
 
     def test_a_connection_on_another_port_is_the_boards_own(self):
         proto, transport = self.take(self.other, ("127.0.0.1", 50000))
