@@ -1,6 +1,6 @@
 // The Text size setting of Settings, Appearance, on the Mac board and the phone:
-// seven circles in a row, each bigger than the last, the chosen one filled, and a
-// Reset that goes back to the middle one (the fourth, today's size). The choice is
+// seven small circles in a row, each bigger than the last, the chosen one filled, and a
+// reset icon that goes back to the middle one (the fourth, today's size). The choice is
 // kept by each device on its own and worn as one number (--ts) on the page's root
 // that only the sizes of the words read. The helpers in card-logic.js are loaded in
 // a sandbox with a fake window, fake buttons and a fake storage, so what is drawn,
@@ -70,7 +70,7 @@ function windowOf(initial: Record<string, string> = {}, broken = false) {
   return { win, kept, props, sent, hear };
 }
 // the row as the page has it: the control the circles go into, 700 wide from 100 so
-// each of the seven cells is 100 wide, and the Reset button
+// each of the seven cells is 100 wide, and the reset icon's button
 function rowOf() {
   const control = elementOf("div", 100, 700), reset = elementOf("button");
   const checked = () => control.children.findIndex((b: any) => b.attrs["aria-checked"] === "true") + 1;
@@ -155,7 +155,7 @@ test("seven circles, one for each stop, each bigger than the last, the middle on
   assert.deepEqual(buttons.map((b: any) => b.attrs.role), Array(7).fill("radio"));
   assert.deepEqual(buttons.map((b: any) => b.type), Array(7).fill("button"), "a circle would submit a form");
   const sizes = buttons.map((b: any) => b.children.length === 1 && b.children[0].tag === "i" ? parseFloat(b.children[0].style.width) : NaN);
-  assert.deepEqual(sizes, [8, 11, 14, 17, 20, 23, 26]);
+  assert.deepEqual(sizes, [5, 6.5, 8, 9.5, 11, 12.5, 14], "the circles are not the small set");
   assert.deepEqual(buttons.map((b: any) => b.children[0].style.height), buttons.map((b: any) => b.children[0].style.width), "a circle is not round");
   assert.deepEqual(buttons.map((b: any) => b.attrs["aria-checked"]), ["false", "false", "false", "true", "false", "false", "false"]);
   assert.deepEqual(buttons.map((b: any) => b.tabIndex), [-1, -1, -1, 0, -1, -1, -1], "one circle is the Tab stop");
@@ -376,13 +376,18 @@ test("a page with no row still wears the size that was kept", () => {
 });
 
 test("both pages carry the one Text size row in Appearance, call the one start, and keep it out of the board's settings", () => {
-  const row = /<div class="setrow setsize">\s*<div class="setlabel" id="settextsizelabel"><span>Text size<\/span><\/div>\s*<div class="textsize" id="settextsize" role="radiogroup" aria-labelledby="settextsizelabel"><\/div>\s*<button type="button" class="textsizereset" id="settextsizereset" aria-label="Reset text size">Reset<\/button>\s*<\/div>/;
-  for (const [name, page] of [["index.html", MAC], ["m.html", PHONE]] as const) {
+  // the reset icon: Lucide's rotate-ccw drawn like the Settings icons (17px, stroke 1.8, round ends),
+  // named for a screen reader as "Reset text size" and for a hover as "Reset", the Mac's own way
+  // (data-tip, the hover labels') and the phone page's (title)
+  const icon = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
+  const rowOfPage = (hover: string) => new RegExp('<div class="setrow setsize">\\s*<div class="setlabel" id="settextsizelabel"><span>Text size</span></div>\\s*<div class="textsize" id="settextsize" role="radiogroup" aria-labelledby="settextsizelabel"></div>\\s*<button type="button" class="textsizereset" id="settextsizereset" aria-label="Reset text size" ' + hover + '>' + icon.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + '</button>\\s*</div>');
+  for (const [name, page, hover] of [["index.html", MAC, 'data-tip="Reset"'], ["m.html", PHONE, 'title="Reset"']] as const) {
     assert.equal(page.match(/id="settextsize"/g)?.length, 1, `${name} does not carry the circles once`);
     assert.equal(page.match(/id="settextsizereset"/g)?.length, 1, `${name} does not carry Reset once`);
     assert.doesNotMatch(page, /type="range" id="settextsize"|setslide/, `${name} still carries the slider`);
     const group = page.slice(page.indexOf('<div data-section="appearance"'), page.indexOf('<div data-section="editor"'));
-    assert.match(group, row, `${name}'s Appearance does not hold the row`);
+    assert.match(group, rowOfPage(hover), `${name}'s Appearance does not hold the row, with Reset as an icon`);
+    assert.doesNotMatch(group.slice(group.indexOf("textsizereset"), group.indexOf("</button>", group.indexOf("textsizereset"))), />\s*Reset\s*</, `${name} still has a Reset button with words`);
   }
   for (const [name, file] of [["the Mac board", "ts/pages/board/4-board.ts"], ["the phone", "ts/pages/phone/6-phone.ts"]] as const)
     assert.equal(read(file).match(/textSizeStart\(document\.getElementById<HTMLElement>\("settextsize"\), document\.getElementById<HTMLElement>\("settextsizereset"\)\);/g)?.length, 1, `${name} does not start it once`);
@@ -434,16 +439,32 @@ test("--ts is one number on the root, and only the sizes of the words read it", 
 });
 
 test("the circles and Reset are drawn in the board's ink and greys, never its accent or a violet", () => {
-  const from = TOKENS.indexOf("/* a choice among a few steps is a row of circles");
+  const from = TOKENS.indexOf("/* a choice among a few steps is a row of small circles");
   const rules = TOKENS.slice(from, TOKENS.indexOf("/* a choice in words is a field"));
   assert.ok(from > 0 && rules.includes(".textsizereset"), "the circles' rules were not found");
   assert.ok(rules.includes(".textsize button[aria-checked=\"true\"] i{background:var(--ink); border-color:var(--ink)}"), "the chosen circle is not the ink's");
   assert.match(rules, /\.textsize i\{[^}]*border:1\.5px solid var\(--sub\)/, "the other circles are not the board's grey");
-  assert.doesNotMatch(rules, /--accent|432BFF|EEEBFF|violet|purple|#[0-9a-f]{3,6}\b/i, "a colour that is not the board's own");
+  // the one press shade (a tenth of black, --press) tints the icon under a pointer or a press; no other literal colour is here
+  assert.match(rules, /\.textsizereset:active\{background:color-mix\(in srgb, #000 var\(--press\), transparent\)\}/);
+  assert.doesNotMatch(rules.replaceAll("color-mix(in srgb, #000 var(--press), transparent)", ""), /--accent|432BFF|EEEBFF|violet|purple|#[0-9a-f]{3,6}\b/i, "a colour that is not the board's own");
   // nothing of the slider it replaced is left in the board's rules
   assert.doesNotMatch(TOKENS, /input\[type="range"\]|--rtrack|\.setslide/);
   // the words, the circles and Reset share a line on the Mac and the circles take a line of their own where it is narrow
-  assert.match(TOKENS, /\.sp-pane \.setrow\.setsize\{display:grid; grid-template-columns:auto minmax\(0, 1fr\) auto;/);
-  assert.match(TOKENS, /\.sp-page\[data-narrow\] \.setsize \.textsize\{grid-column:1 \/ -1; grid-row:2; max-width:none\}/);
+  assert.match(TOKENS, /\.sp-pane \.setrow\.setsize\{display:grid; grid-template-columns:minmax\(0, 1fr\) auto auto;/);
+  assert.match(TOKENS, /\.sp-page\[data-narrow\] \.setsize \.textsize\{grid-column:1 \/ -1; grid-row:2; justify-self:center;\s*width:calc\(100% \+ 14px\); max-width:224px; margin:0 -7px\}/);
   assert.match(TOKENS, /\.textsize\{[^}]*touch-action:pan-y/, "a finger going up or down is not left to the page");
+});
+
+test("the circles are a compact set: 140px across and as tall as a switch on the Mac, in 32px buttons for a thumb on the phone, and Reset is a small icon button", () => {
+  const rules = TOKENS.slice(TOKENS.indexOf("/* a choice among a few steps is a row of small circles"), TOKENS.indexOf("/* a choice in words is a field"));
+  assert.ok(rules.length > 100, "the circles' rules were not found");
+  assert.match(rules, /\.sp-pane \.setsize \.textsize\{grid-column:2; grid-row:1; width:140px\}/, "the Mac's set is not seven 20px cells");
+  // a button is 32px high and its 4px over the row's padding on each side leave the row 24px high, a switch's height
+  assert.match(rules, /\.textsize button\{[^}]*flex:1 1 0;[^}]*height:32px; margin:-4px 0;/);
+  assert.match(TOKENS, /\.sp-pane \.setrow input\[type="checkbox"\]\{[^}]*width:46px;\s*height:24px;/, "the switch the circles are matched to has changed");
+  // the icon: a 32px button holding a 17px mark, 24px of the row's height, with no box, no words and the sub ink at rest
+  assert.match(rules, /\.textsizereset\{all:unset;[^}]*width:32px; height:32px; margin:-4px -7px;/);
+  assert.match(rules, /\.textsizereset svg\{display:block; width:17px; height:17px\}/);
+  assert.match(rules, /\.textsizereset\.atmid\{color:var\(--sub\)\}/);
+  assert.doesNotMatch(rules, /\.textsizereset\{[^}]*(?:border:|background:var\(--card\)|font:)/, "Reset still draws as a button with a box and words");
 });

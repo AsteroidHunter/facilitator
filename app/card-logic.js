@@ -9411,7 +9411,7 @@ function textSizeStart(control, reset, win = window){
       button.type = "button";
       button.setAttribute("role", "radio");
       button.setAttribute("aria-label", Math.round(scale * 100) + " percent");
-      circle.style.width = circle.style.height = 8 + i * 3 + "px";
+      circle.style.width = circle.style.height = 5 + i * 1.5 + "px";
       button.appendChild(circle);
       button.addEventListener("click", () => choose(i + 1));
       control.appendChild(button);

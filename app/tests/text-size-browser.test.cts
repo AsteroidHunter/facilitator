@@ -1,5 +1,5 @@
-// The Text size circles in a real page, on the Mac board at 1440x900 and the phone
-// page in phone emulation: choosing one of the seven resizes the words (a card's title, its
+// The Text size circles (small, with Reset a small icon) in a real page, on the Mac board at
+// 1440x900 and the phone page in phone emulation: choosing one of the seven resizes the words (a card's title, its
 // answer, the messages, the typing box, the card list) by the stop's share and
 // nothing else (buttons, bars, rows and every other measure stand where they
 // were), a click, a drag, a tap, a swipe along the row, the arrow keys and Reset
@@ -256,7 +256,7 @@ test("the Mac's narrow phone view follows the Mac's choice, and the Mac follows 
 });
 
 // where the seven circles and Reset stand in the page now: each circle's middle, the
-// row's box and the words' and Reset's boxes
+// row's box and the words' and Reset's boxes, and the switch beside them as the measure of a control
 async function geometry(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
     const box = (sel: string) => { const r = document.querySelector(sel)!.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; };
@@ -266,23 +266,39 @@ async function geometry(page: import("puppeteer-core").Page) {
       return { width: r.width, height: r.height, fill: css.backgroundColor, edge: css.borderTopColor };
     });
     const reset = getComputedStyle(document.querySelector("#settextsizereset")!);
+    const icon = document.querySelector("#settextsizereset svg");
+    const mark = icon && icon.getBoundingClientRect(), iconCss = icon && getComputedStyle(icon);
+    const resetEl = document.querySelector("#settextsizereset")!;
     return {
       cells, dots, row: box("#settextsize"), label: box("#settextsizelabel"), reset: box("#settextsizereset"), line: box(".setsize"),
-      resetText: document.querySelector("#settextsizereset")!.textContent, resetColor: reset.color,
+      sw: box('input[type="checkbox"]'),
+      buttons: [...document.querySelectorAll("#settextsize button")].map(b => { const r = b.getBoundingClientRect(); return { width: r.width, height: r.height }; }),
+      icon: mark && { width: mark.width, height: mark.height, stroke: iconCss!.strokeWidth, color: iconCss!.stroke },
+      resetNames: { label: resetEl.getAttribute("aria-label"), tip: resetEl.getAttribute("data-tip"), title: resetEl.getAttribute("title") },
+      resetText: resetEl.textContent!.trim(), resetColor: reset.color,
       words: document.querySelector(".setsize")!.textContent!.replace(/\s+/g, " ").trim(),
     };
   });
 }
 const INK = "rgb(33, 29, 23)";
 // the stop Reset rests at, and what the row of circles looks like on the Mac: the words, the circles and
-// Reset on one line, seven equal cells, circles growing from 8 to 26 with only the chosen one filled
-test("the Mac's circles: one line, seven cells, growing circles, the ink on the chosen one, and no other words than the label and Reset", async () => {
+// the Reset icon on one line, seven equal cells of 20px, small circles growing from 5 to 14 with only the
+// chosen one filled, the set no taller than the switch beside it and nowhere near the row's width
+test("the Mac's circles: one line, seven small cells, growing circles, the ink on the chosen one, a Reset icon and no words but the label", async () => {
   const page = await openMac();
   await circles(page);
   const g = await geometry(page);
-  assert.equal(g.words, "Text size Reset");
-  assert.equal(g.resetText, "Reset");
-  assert.deepEqual(g.dots.map(d => d.width), [8, 11, 14, 17, 20, 23, 26]);
+  assert.equal(g.words, "Text size");
+  assert.equal(g.resetText, "", "Reset still has words");
+  assert.deepEqual(g.resetNames, { label: "Reset text size", tip: "Reset", title: null });
+  assert.deepEqual(g.dots.map(d => d.width), [5, 6.5, 8, 9.5, 11, 12.5, 14]);
+  assert.ok(g.row.height <= g.sw.height + 0.5, `the circles are ${g.row.height}px high, the switch ${g.sw.height}px`);
+  assert.ok(g.row.width <= 150 && g.row.width < g.line.width / 2, `the circles take ${g.row.width}px of a ${g.line.width}px row`);
+  assert.ok(g.line.height < 60, `the row is ${g.line.height}px high`);
+  assert.ok(Math.max(...g.dots.map(d => d.height)) <= g.sw.height, "a circle is taller than the switch");
+  // the icon is drawn like the Settings icons: 17px, stroke 1.8, in the board's ink
+  assert.deepEqual([g.icon!.width, g.icon!.height, g.icon!.stroke], [17, 17, "1.8px"]);
+  assert.ok(g.reset.width >= 32 && g.reset.height >= 32, "the icon's button is smaller than a thumb's room");
   assert.deepEqual(g.dots.map(d => d.height), g.dots.map(d => d.width), "a circle is not round");
   assert.ok(g.cells.every(c => Math.abs(c.width - g.row.width / 7) < 0.5), "the cells are not equal");
   assert.deepEqual(g.dots.map(d => d.fill), [0, 1, 2, 3, 4, 5, 6].map(i => i === 3 ? INK : "rgba(0, 0, 0, 0)"), "only the chosen circle is filled");
@@ -291,7 +307,7 @@ test("the Mac's circles: one line, seven cells, growing circles, the ink on the 
   // on one line: the label, the circles and Reset share the row's middle, in that order
   const middle = (b: { top: number; height: number }) => b.top + b.height / 2;
   assert.ok(Math.abs(middle(g.label) - middle(g.row)) < 1 && Math.abs(middle(g.reset) - middle(g.row)) < 1, "the words, circles and Reset are not on one line");
-  assert.ok(g.label.left + g.label.width <= g.row.left && g.row.left + g.row.width <= g.reset.left, "they are not in order");
+  assert.ok(g.label.left + g.label.width <= g.row.left && g.row.left + g.row.width <= g.reset.left + 7, "they are not in order");
   // the colours the page draws in the row: nothing violet or blue
   const hues = await page.evaluate(() => [...document.querySelectorAll(".setsize, .setsize *")].map(e => {
     const css = getComputedStyle(e);
@@ -343,7 +359,7 @@ test("the Mac's circles: a click, a drag along the row, the arrow keys and Reset
   assert.equal((await geometry(page)).resetColor, "rgb(117, 105, 90)", "Reset at rest is not the sub ink");
 });
 
-test("the phone's circles: the circles take a line under the words and Reset, and a tap, a swipe along the row and a swipe up or down behave", async () => {
+test("the phone's circles: the circles take a line under the words and the Reset icon, and a tap, a swipe along the row and a swipe up or down behave", async () => {
   const page = await openPhone();
   await circles(page);
   const cdp = await page.createCDPSession();
@@ -360,14 +376,22 @@ test("the phone's circles: the circles take a line under the words and Reset, an
   };
   const stop = async () => (await reading(page, true));
   const g = await geometry(page);
-  assert.equal(g.words, "Text size Reset");
+  assert.equal(g.words, "Text size");
+  assert.equal(g.resetText, "", "Reset still has words");
+  assert.equal(g.resetNames.label, "Reset text size");
+  assert.equal(g.resetNames.title, "Reset");
+  // a circle's button and Reset's are no smaller than a thumb's 32px, while the set is as high as the switch beside it
+  assert.ok(g.buttons.every(b => b.width >= 31.9 && b.height >= 32), "a circle's touch target is under 32px: " + JSON.stringify(g.buttons[0]));
+  assert.ok(g.reset.width >= 32 && g.reset.height >= 32, "Reset's touch target is under 32px");
+  assert.ok(g.row.height <= g.sw.height + 0.5, `the circles are ${g.row.height}px high, the switch ${g.sw.height}px`);
+  assert.deepEqual([g.icon!.width, g.icon!.height, g.icon!.stroke], [17, 17, "1.8px"]);
   // narrow: the words and Reset on the first line, the circles across the whole row under them
   assert.ok(g.row.top >= g.label.top + g.label.height - 1, "the circles are not under the words");
   assert.ok(Math.abs((g.reset.top + g.reset.height / 2) - (g.label.top + g.label.height / 2)) < 12, "Reset is not on the words' line");
   assert.ok(g.reset.left > g.label.left + g.label.width, "Reset is not at the right of the words");
   assert.ok(Math.abs((g.row.left + g.row.width) - (g.reset.left + g.reset.width)) < 1, "the circles do not reach Reset's edge");
   assert.ok(g.row.width > 200, `the circles are cramped: ${g.row.width}px`);
-  assert.deepEqual(g.dots.map(d => d.width), [8, 11, 14, 17, 20, 23, 26]);
+  assert.deepEqual(g.dots.map(d => d.width), [5, 6.5, 8, 9.5, 11, 12.5, 14]);
   const y = g.cells[0].y;
   // a tap on the last circle, and on the first
   await touch("touchStart", [{ x: g.cells[6].x, y }]); await touch("touchEnd", []); await settle(250);
