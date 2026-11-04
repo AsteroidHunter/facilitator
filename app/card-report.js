@@ -1482,6 +1482,7 @@
       clearTimeout(timer); timer = null;
       if (watch) { clearTimeout(watch.timer); try { window.visualViewport?.removeEventListener("resize", watch.read); } catch (_) {} }
       watch = null; pending = []; lost = 0; rowWhy = "";
+      stopReturns();
     }
     const quiet = fn => function () { try { fn.apply(this, arguments); } catch (_) {} };
     addEventListener("keydown", quiet(e => {
@@ -1512,6 +1513,103 @@
       else { add({ e: "app", s: "shown" }); }
     }));
     addEventListener("pagehide", quiet(() => send("pagehide")));
+
+    // One record per return to the app (appreturn), kept while the trail is,
+    // so a return where the keys did nothing until the screen was touched can be
+    // told from one where they worked. It holds when the page was shown (start)
+    // and how long it had been away, the window's focus event, what
+    // document.hasFocus() said as it was shown and RETURN_LATER after, what held
+    // the focus as it hid and as it was shown (an element's tag, id and classes,
+    // never its text), the first touch and what it landed on (tag and id), and
+    // the first key press (never which key), each at ms after the show; one that
+    // came between the hide and the show is below zero. The phone's userAgent
+    // goes with the first record of a page load. A record goes once all of those
+    // are in, or RETURN_WATCH after the show with what came, or by beacon when
+    // the app is put away first. A board that refuses the kind is not sent to
+    // again on this page load
+    const RETURN_WATCH = 120000, RETURN_LATER = 1000, RETURN_BEFORE = 60000, RETURN_AWAY = 2592000000;
+    let returnN = 0, returnRefused = false, hiddenAt = null, hiddenHeld = null;
+    let between = {}, watching = null;
+    const word = (value, max) => String(value ?? "").replace(/[^A-Za-z0-9_-]+/g, "").slice(0, max);
+    function placeOf(el, classes) {
+      const node = el;
+      if (!node || typeof node.tagName !== "string") return null;
+      const out = { tag: word(node.tagName.toLowerCase(), 32) || "none", id: word(node.id, 64) };
+      if (classes) {
+        let names = "";
+        try { names = String(node.getAttribute("class") || ""); } catch (_) {}
+        out.cls = names.split(/\s+/).map(name => word(name, 64)).filter(Boolean).join(" ").slice(0, 160).trim();
+      }
+      return out;
+    }
+    const focused = () => { try { return document.hasFocus() === true; } catch (_) { return false; } };
+    const since = (at, shown) => Math.min(RETURN_WATCH, Math.max(-RETURN_BEFORE, Math.round(at - shown)));
+    function finishReturn(reason) {
+      const w = watching;
+      if (!w) return;
+      watching = null;
+      for (const t of w.timers) clearTimeout(t);
+      if (!enabled || returnRefused) return;
+      w.record.reason = reason;
+      const body = batchOf([w.record]);
+      if (reason === "hidden" || reason === "pagehide") {
+        try { navigator.sendBeacon?.("/clientlog", new Blob([body], { type: "application/json" })); } catch (_) {}
+        return;
+      }
+      if (!plainFetch || navigator.onLine === false) return;
+      plainFetch("/clientlog", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true })
+        .then(answer => { if (answer.status === 400) returnRefused = true; }, () => {});
+    }
+    function settleReturn() {
+      const r = watching && watching.record;
+      if (r && r.hasFocus1s !== null && r.touch !== null && r.key !== null) finishReturn("done");
+    }
+    function firstSince(name, on) {
+      if (!enabled || returnRefused) return;
+      const now = Date.now();
+      if (watching) {
+        const r = watching.record;
+        if (r[name] !== null) return;
+        r[name] = since(now, watching.shown);
+        if (on) r.touchOn = on;
+        settleReturn();
+      } else if (hiddenAt !== null && between[name] === undefined) {
+        between[name] = now;
+        if (on) between.touchOn = on;
+      }
+    }
+    function wentAway() {
+      finishReturn("hidden");
+      if (!enabled || returnRefused) return;
+      hiddenAt = Date.now();
+      hiddenHeld = placeOf(document.activeElement, true);
+      between = {};
+    }
+    function cameBack() {
+      if (!enabled || returnRefused || hiddenAt === null) return;
+      const now = Date.now(), at = (t) => t === undefined ? null : since(t, now);
+      returnN = cap(returnN + 1, 1000000000);
+      const record = { kind: "appreturn", v: 1, n: returnN, start: now, away: cap(now - hiddenAt, RETURN_AWAY),
+        reason: "", hide: hiddenHeld, show: placeOf(document.activeElement, true), focus: at(between.focus),
+        hasFocus: focused(), hasFocus1s: null, touch: at(between.touch), touchOn: between.touchOn || null, key: at(between.key) };
+      const agent = String(navigator.userAgent || "").replace(/[^A-Za-z0-9 ._/;:,()+-]+/g, "").slice(0, 300);
+      if (returnN === 1 && agent) record.ua = agent;
+      hiddenAt = null; hiddenHeld = null; between = {};
+      const w = watching = { shown: now, record, timers: [] };
+      w.timers.push(setTimeout(() => { if (watching !== w) return; record.hasFocus1s = focused(); settleReturn(); }, RETURN_LATER));
+      w.timers.push(setTimeout(() => { if (watching === w) finishReturn("timeout"); }, RETURN_WATCH));
+    }
+    function stopReturns() {
+      if (watching) for (const t of watching.timers) clearTimeout(t);
+      watching = null; hiddenAt = null; hiddenHeld = null; between = {};
+    }
+    addEventListener("focus", quiet(e => { if (e.target === window) firstSince("focus"); }));
+    addEventListener("keydown", quiet(e => { if (e.isTrusted) firstSince("key"); }), { capture: true, passive: true });
+    document.addEventListener("touchstart", quiet(e => {
+      if (e.isTrusted) firstSince("touch", placeOf(e.target, false) || { tag: "none", id: "" });
+    }), { capture: true, passive: true });
+    document.addEventListener("visibilitychange", quiet(() => { if (document.hidden) wentAway(); else cameBack(); }));
+    addEventListener("pagehide", quiet(() => finishReturn("pagehide")));
     const safely = (fn, fallback) => (...args) => { try { return fn(...args); } catch (_) { return fallback; } };
     return {
       setEnabled: safely(setEnabled),
