@@ -2530,13 +2530,6 @@ document.getElementById("tik-page-back")!.addEventListener("click", () => pageTi
 document.getElementById("tik-page")!.addEventListener("click", () => pageTicketNames(1));
 document.getElementById("tv-deferred")!.addEventListener("click", () => setView("deferred"));
 document.getElementById("tv-done")!.addEventListener("click", () => setView("done"));
-// the list held still after a send (holdListOrder) catches up on a tap in it; the
-// cards around the one on show are the new neighbours once it has
-installHeldOrder(document.getElementById("tickets"), () => {
-  if (!lastState) return;
-  renderTickets(lastState);
-  reachLater();
-});
 // press feedback, as on the board: every name, selected or not, takes .pressed
 // while a finger, pointer or Enter/Space holds it, and the stylesheet eases a
 // modest inset shade in over 80ms and back out over 160ms. a phone tap is often
@@ -2564,6 +2557,13 @@ installHeldOrder(document.getElementById("tickets"), () => {
   }
 }
 document.getElementById("tikadd")!.addEventListener("click", createCard);
+// the list held still after a send (holdListOrder) catches up on a tap in it; the
+// cards around the one on show are the new neighbours once it has
+installHeldOrder(document.getElementById("tickets"), () => {
+  if (!lastState) return;
+  renderTickets(lastState);
+  reachLater();
+});
 
 // ---- the two menus, and the one motion they share --------------------------------
 // the card list is pulled out from the left edge and the settings from the
