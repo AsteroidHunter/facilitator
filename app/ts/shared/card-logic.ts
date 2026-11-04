@@ -2574,9 +2574,11 @@ function sortedPool(state: HostState, scoped: boolean){
 // and left and right walk the order on screen. a card that leaves Doing (closed,
 // docked, deferred) or is deleted is out of the list at once; a card that comes
 // into Doing meanwhile, a new one among them, waits below the held cards. the list
-// takes its real order again when the reader clicks or taps in it, or after
-// HELD_ORDER_IDLE_MS with no key, click or tap. it is held for the project it was
-// taken in, and a change of the waiting order setting lets it go
+// takes its real order again when the reader clicks or taps in it, or
+// HELD_ORDER_IDLE_MS after the latest send. keys and taps elsewhere do not hold it
+// longer: typing on the next cards would keep a sent card in its old place for as
+// long as the reader works. it is held for the project it was taken in, and a
+// change of the waiting order setting lets it go
 const HELD_ORDER_IDLE_MS = 30000;
 let heldOrder: { owner: string; newest: boolean; at: Map<string, number> } | null = null;
 let heldOrderIdle: ReturnType<typeof setTimeout> | null = null;
@@ -2608,7 +2610,7 @@ function holdListOrder(id: string){
   }
   heldOrderAwake();
 }
-// a key, a click or a tap: the list holds still for another HELD_ORDER_IDLE_MS
+// a send: the list holds still for another HELD_ORDER_IDLE_MS
 function heldOrderAwake(){
   if (!heldOrder) return;
   clearTimeout(heldOrderIdle!);
@@ -2630,8 +2632,6 @@ function releaseHeldOrder(){
 // pressed on before the rows move
 function installHeldOrder(list: Element | null, redraw: () => void){
   heldOrderRedraw = redraw;
-  for (const type of ["keydown", "pointerdown"] as const)
-    addEventListener(type, heldOrderAwake, { capture: true, passive: true });
   if (list) list.addEventListener("click", () => { if (heldOrder) setTimeout(releaseHeldOrder); }, true);
 }
 
