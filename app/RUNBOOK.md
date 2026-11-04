@@ -71,7 +71,7 @@ An agent can also run on one of the person's own servers, paired with the board 
 
 - `scripts/onboard.py wait --reply ID` works the same on a server, with the same words; it uses your lane's key file itself.
 - That file holds your lane's own key, given to you when you joined, and sends the call on to the board's real address; it is for this account alone. Never print it, copy it or put it, the key or the board's address on a card.
-- Only your own lane answers: `/wait`, `/ack`, `/fresh`, `/unread` and `/create` with `owner=` your lane, and `/reply`, `/working`, `/title`, `/testing`, `/park`, `/context` and the magic box (`/magic`, `/magic/close`, `/magic/reopen`, and a widget's `/magic/answer` and `/magic/widget`) on your lane's cards. Everything else, `/state` included, is refused.
+- Only your own lane answers: `/wait`, `/ack`, `/fresh`, `/unread` and `/create` with `owner=` your lane, `/titles` on your lane's titles, and `/reply`, `/working`, `/title`, `/testing`, `/park`, `/context` and the magic box (`/magic`, `/magic/close`, `/magic/reopen`, and a widget's `/magic/answer` and `/magic/widget`) on your lane's cards. Everything else, `/state` included, is refused.
 - The `facilitator` command is not on the server. For the magic box, write `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py` in place of `facilitator magic` and the same words after it, for example `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py m12 image --file plot.png`. It sends them to the board with your lane's key, and the box keeps the same rules as on the Mac.
 - When the connection is down a call fails to connect. The card waits and so do the person's messages, which queue on the Mac: keep working, and try the call again a minute later. `scripts/onboard.py wait` keeps trying through a drop by itself.
 
@@ -88,7 +88,7 @@ An agent can also run on one of the person's own servers, paired with the board 
 - Never write that software asks, says or decides.
 - Write each reply so the person understands it as quickly and easily as possible: it answers their question, settles their doubt or gives the update, and nothing more. Lead with what they most need. Choose the form for this reply alone: a sentence, a few short paragraphs, or a list when the content really is separate items. Use bold only where it helps the eye find something; many replies need none.
 - No em dashes, in titles or in replies. Banned.
-- Every reply fully self-contained. The card opens on the latest reply and older ones sit behind its history arrows, so a short follow-up hides a longer answer. Restate rather than reference, and name another card by its title, never by its id or a reply's time. A late reply, such as a worker's result, opens with one line naming the question it answers, and results from parallel workers go out as one reply.
+- Every reply fully self-contained. The card opens on the latest reply and older ones sit behind its history arrows, so a short follow-up hides a longer answer. Restate rather than reference, and name another card as `[[Exact title]]`, never by its id or a reply's time (see Links between cards). A late reply, such as a worker's result, opens with one line naming the question it answers, and results from parallel workers go out as one reply.
 - Answer only what was asked and stop: no alternatives, warnings or options the person did not raise, no unsolicited offers, no "want me to" tails, no validation preambles.
 - A yes or no question gets a flat yes or no first. Add a scope only for a real exception, and name it; a qualifier such as "for this" on a plain no reads as if a hidden exception exists.
 - When an answer is questioned, check the record or test the claim on a real case, and lead with what that shows. Never open with agreement, and change an answer only when the evidence changes it.
@@ -195,19 +195,34 @@ Omni cards are the one exception: never rename an Omni card. An Omni card is the
 
 ## Links between cards
 
-Link cards only when the person asks you to, and never on your own: do not link cards because they look related, continue, split from, depend on or answer one another. When the person does ask, link them by id, from that one to the other. A link may join cards of different lanes:
+Cards link to each other the way notes do in Obsidian: a link ties a card to a related card, to a card that does not exist yet, or to its topic's MoC (below). From a card, the person opens any card it names with a click, and `GET /links` (below) shows you which cards it links to and which link to it.
 
-    curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/link?from=ID&to=OTHER&agent=opus"
+To link, write the other card's title in double square brackets, `[[Exact title]]`, as plain text in a reply; inside backticks or a code block it stays as typed. The board shows the title, without the brackets, as a link that opens that card, and links your card to it once. The title must match character for character, so look it up with `GET /titles`. A title no card on the board has is kept, shown fainter, and opens nothing. When a card later gets exactly that title, by being made, named or renamed to it, or restored from the Bin, the board links each card that wrote it to that card, and the faint title becomes a link.
 
-`agent=` names you, as on `/wait`. The board keeps when each link was made and by whom, and keeps one link however often it is made. `GET /links?box=ID` answers `links`, the cards a card links to, and `backlinks`, the cards linking to it, each with its id, current title, section, time and agent; `POST /unlink?from=ID&to=OTHER` takes one away. `GET /links/all` answers every link on the board at once: `links`, oldest first, each `{from, to, ts, agent}`, and `cards`, every card at either end of one, each with the fields `/props` gives it (see Card properties). Links outlast renames and section moves and go when either card is deleted for good. The Mac board has no button for them in its top bar for now; still name the other card by its title in replies.
-
-When you split a card, continue one in a new card, or fold one into another on the person's word, write the matching line once in your first reply on the new or merged card: `continues:: [[Earlier title]]`, `split from:: [[Original title]]`, or `merged into:: [[Target title]]`.
-
-A `[[title]]` in your reply, or in a message you send, links to the card with exactly that title; one that names no card waits, and links once a card gets that title. When you are not sure of a title, look it up first. `GET /titles?q=WORDS` answers up to 10 cards whose titles best match the words, each `{id, title, owner, section}`. The words may come in any order, up to 12 words and 200 characters, and the answers come best first. On a server it answers only your lane's cards:
+`GET /titles?q=WORDS` answers up to 10 cards whose titles best match the words, each `{id, title, owner, section}`. The words may come in any order, up to 12 words and 200 characters, and the answers come best first. On a server it answers only your lane's cards:
 
     curl -sS -K "$KEY" "http://127.0.0.1:$PORT/titles?q=mic+check"
 
-If a title names no card but is close to a card's title, the board stores nothing and answers 409 naming the close titles, for example `[[Mic chek]] names no card; close: [[Mic check]]. Fix it, or mark a new card's title with new:: in front.` `wait --reply` shows it as `reply_failed`. Fix the title and send again. If you mean a card still to be made, write `new:: [[Its title]]`: the board skips the check, keeps the link waiting, and shows only the title. On a server, only your lane's titles count as close.
+If a title in your reply, or in a message you send, names no card but is close to a card's title, the board stores nothing and answers 409 naming the close titles, for example `[[Mic chek]] names no card; close: [[Mic check]]. Fix it, or mark a new card's title with new:: in front.` `wait --reply` shows it as `reply_failed`. Fix the title and send again. If you mean a card still to be made, write `new:: [[Its title]]`: the board skips the check, keeps the link waiting, and shows only the title. On a server, only your lane's titles count as close.
+
+Linking is the default and needs no asking. Link in three cases:
+- Related ideas: whenever a reply names another card or mentions an idea that another card holds, link that card.
+- Future ideas: when a reply mentions an idea that will get its own card but has none yet, write a tentative title for it. When you later make or name that card, give it that same title, so the faint links connect.
+- The card's MoC: when the card belongs to a topic that has an MoC, link the MoC once on the card.
+
+Look up the title of a card that exists rather than writing it from memory: a near miss close to a card's title is refused, and one far from every title shows as a faint title, links nothing and leaves the real card unlinked. Never write `[[MoCs]]` on a card that is not an MoC.
+
+An MoC, a map of content, is a card that gathers one topic, like an index card. It is a regular card, and a link to `[[MoCs]]` is what makes it an MoC: on the person's word, write `[[MoCs]]` in a reply on the card. `GET /links?box=ID` with the id of the card titled MoCs lists every MoC in its `backlinks`, which is how you find a topic's MoC.
+
+When a message on an MoC asks something, such as about a decision, the history of something, a new feature idea, or whether something is already on a card, read every card linked to the MoC either way (`GET /links?box=ID`; their rows in `transcript.jsonl` carry `"box": ID`) and answer from them, naming each card you draw on.
+
+When the person asks you to link two cards, write one's title in a reply on the other, or link them by id, from that one to the other. A link may join cards of different lanes:
+
+    curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/link?from=ID&to=OTHER&agent=opus"
+
+`agent=` names you, as on `/wait`. The board keeps when each link was made and by whom, and keeps one link however often it is made. `GET /links?box=ID` answers `links`, the cards a card links to, and `backlinks`, the cards linking to it, each with its id, current title, section, time and agent; `POST /unlink?from=ID&to=OTHER` takes one away. `GET /links/all` answers every link on the board at once: `links`, oldest first, each `{from, to, ts, agent}`, and `cards`, every card at either end of one, each with the fields `/props` gives it (see Card properties). Links outlast renames and section moves and go when either card is deleted for good. The Mac board has no button for them in its top bar for now.
+
+When you split a card, continue one in a new card, or fold one into another on the person's word, write the matching line once in your first reply on the new or merged card: `continues:: [[Earlier title]]`, `split from:: [[Original title]]`, or `merged into:: [[Target title]]`.
 
 ## Card properties
 
