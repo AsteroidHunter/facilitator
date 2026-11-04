@@ -1,0 +1,411 @@
+"""A client for an agent that speaks ACP (the Agent Client Protocol), written by
+hand with the standard library so it runs on python3 3.7 and newer.
+
+ACP is JSON-RPC 2.0 over the agent program's standard input and output, one
+message per line. This client starts the program in a process group of its
+own with a clean environment, talks to it from a reader thread, and offers
+the few steps the runner needs:
+
+    client = Client(argv, cwd, env_extra)
+    client.start()
+    client.initialize()
+    client.new_session("/an/absolute/folder")
+    client.set_model("haiku")
+    turn = client.prompt("a message")      # turn.stop_reason, turn.messages
+    client.close()
+
+It tells the agent it offers no file reading, file writing or terminals, so
+the agent does its own file work and runs its own commands. A request from
+the agent for permission is refused with the agent's own "reject once"
+option (or answered "cancelled" when it offers none); any other request from
+the agent is answered "method not found". The program's standard error is
+kept, a tail of it only, for the sentences that say what went wrong, and is
+never written anywhere whole."""
+
+import json
+import os
+import signal
+import subprocess
+import threading
+import time
+
+PROTOCOL = 1
+CLIENT_NAME = "facilitator-runner"
+CLIENT_VERSION = "0"
+
+# what the program may know of the caller, and no more: never a key, never the
+# variables a Claude Code session sets for its own children
+KEEP = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "TMPDIR")
+
+STDERR_KEPT = 4000      # characters of the program's standard error kept
+STDERR_SHOWN = 400      # and the most of them a message carries
+METHOD_NOT_FOUND = -32601
+
+
+class AcpError(Exception):
+    """Something went wrong talking to the agent; the message says what, in plain words."""
+
+
+class AcpClosed(AcpError):
+    """The agent's program has ended, or its pipe is gone."""
+
+
+def clean_environment(extra=None, environ=None):
+    """The environment an agent program is started with: the few variables in
+    KEEP, as the caller has them, then the entry's own."""
+    source = os.environ if environ is None else environ
+    env = {name: source[name] for name in KEEP if name in source}
+    for name, value in (extra or {}).items():
+        env[name] = value
+    return env
+
+
+def model_options(config_options):
+    """The select options whose category is model, in the order given."""
+    return [o for o in config_options or [] if isinstance(o, dict) and o.get("category") == "model"
+            and isinstance(o.get("options"), list)]
+
+
+def _values(option):
+    """The (value, name) pairs of a select option, grouped ones flattened."""
+    found = []
+    for item in option.get("options") or []:
+        if isinstance(item, dict) and isinstance(item.get("options"), list):
+            found.extend(_values(item))
+        elif isinstance(item, dict) and isinstance(item.get("value"), str):
+            found.append((item["value"], str(item.get("name") or "")))
+    return found
+
+
+def choose_model(config_options, wanted):
+    """(option id, value, name) of the model whose id or name holds the wanted
+    word, an exact id first. Raises AcpError when the agent offers no model
+    option or no such model."""
+    options = model_options(config_options)
+    if not options:
+        raise AcpError("the agent offers no model option, so the model cannot be chosen")
+    word = wanted.strip().lower()
+    if not word:
+        raise AcpError("no model was asked for")
+    for exact in (True, False):
+        for option in options:
+            for value, name in _values(option):
+                if (value.lower() == word) if exact else (word in value.lower() or word in name.lower()):
+                    return option.get("id"), value, name
+    offered = ", ".join(value for option in options for value, _ in _values(option))
+    raise AcpError("the agent offers no model with %r in its id or name (it offers: %s)" % (wanted, offered))
+
+
+def current_model(config_options):
+    """(value, name) of the model the agent is set to, or None."""
+    for option in model_options(config_options):
+        for value, name in _values(option):
+            if value == option.get("currentValue"):
+                return value, name
+    return None
+
+
+class Turn:
+    """What one prompt gave back: the messages the agent wrote, in order, the
+    last usage report, and why the turn stopped."""
+
+    def __init__(self):
+        self.stop_reason = None
+        self.response = None    # the agent's whole answer to the prompt
+        self.messages = []      # [{"id": messageId or None, "text": str}]
+        self.usage = None       # the last usage_update
+        self._last_chunk = False
+
+    def add(self, update):
+        kind = update.get("sessionUpdate")
+        if kind == "usage_update":
+            self.usage = update
+        if kind != "agent_message_chunk":
+            self._last_chunk = False
+            return
+        content = update.get("content")
+        text = content.get("text") if isinstance(content, dict) and content.get("type") == "text" else None
+        if not isinstance(text, str):
+            return
+        mid = update.get("messageId")
+        mid = mid if isinstance(mid, str) and mid else None
+        target = None
+        if mid is not None:
+            target = next((m for m in self.messages if m["id"] == mid), None)
+        elif self._last_chunk and self.messages and self.messages[-1]["id"] is None:
+            target = self.messages[-1]
+        if target is None:
+            target = {"id": mid, "text": ""}
+            self.messages.append(target)
+        target["text"] += text
+        self._last_chunk = True
+
+    def last_message(self):
+        """The text of the last message that says anything, or ''."""
+        for message in reversed(self.messages):
+            if message["text"].strip():
+                return message["text"]
+        return ""
+
+
+class _Waiter:
+    def __init__(self):
+        self.done = threading.Event()
+        self.result = None
+        self.error = None
+
+
+class Client:
+    def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None):
+        self.argv = list(argv)
+        self.cwd = str(cwd)
+        self.env = clean_environment(env_extra, environ)
+        self.on_update = on_update
+        self.session_id = None
+        self.config_options = []
+        self.capabilities = {}
+        self.pgid = None
+        self._proc = None
+        self._lock = threading.RLock()      # the program's input, and the tables below
+        self._next_id = 0
+        self._pending = {}
+        self._turn = None
+        self._ended = None                  # why the program ended, once it has
+        self._stderr = ""
+        self._threads = []
+
+    # -- the program
+    def start(self):
+        try:
+            self._proc = subprocess.Popen(self.argv, cwd=self.cwd, env=self.env, stdin=subprocess.PIPE,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                          start_new_session=True)
+        except OSError as problem:
+            raise AcpError("the agent's program did not start: %s" % (problem.strerror or type(problem).__name__))
+        self.pgid = self._proc.pid
+        for target in (self._read, self._read_stderr):
+            thread = threading.Thread(target=target, daemon=True)
+            thread.start()
+            self._threads.append(thread)
+
+    def stderr_tail(self):
+        with self._lock:
+            return self._stderr[-STDERR_SHOWN:].strip()
+
+    def _ended_words(self):
+        tail = self.stderr_tail()
+        code = self._proc.poll() if self._proc else None
+        words = "the agent's program ended" + (" (exit %s)" % code if code is not None else "")
+        return words + (": " + tail if tail else "")
+
+    def _read_stderr(self):
+        try:
+            for line in iter(self._proc.stderr.readline, b""):
+                with self._lock:
+                    self._stderr = (self._stderr + line.decode("utf-8", "replace"))[-STDERR_KEPT:]
+        except (OSError, ValueError):
+            pass
+
+    def _read(self):
+        try:
+            for line in iter(self._proc.stdout.readline, b""):
+                try:
+                    message = json.loads(line.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if isinstance(message, dict):
+                    try:
+                        self._dispatch(message)
+                    except Exception:
+                        pass    # one message the client could not follow does not end the reading
+        except (OSError, ValueError):
+            pass
+        # the program has closed its output: whatever waits is told, once
+        self._proc.poll()
+        with self._lock:
+            self._ended = True
+            waiting, self._pending = list(self._pending.values()), {}
+        for waiter in waiting:
+            waiter.error = AcpClosed(self._ended_words())
+            waiter.done.set()
+
+    def _dispatch(self, message):
+        method = message.get("method")
+        if method is None:
+            with self._lock:
+                waiter = self._pending.pop(message.get("id"), None)
+            if waiter is not None:
+                if isinstance(message.get("error"), dict):
+                    error = message["error"]
+                    waiter.error = AcpError("the agent refused: %s" % (error.get("message") or error.get("code")))
+                else:
+                    waiter.result = message.get("result") if isinstance(message.get("result"), dict) else {}
+                waiter.done.set()
+        elif "id" in message:
+            self._answer_request(message)
+        elif method == "session/update" and isinstance(message.get("params"), dict):
+            self._on_update(message["params"])
+
+    def _on_update(self, params):
+        update = params.get("update")
+        if isinstance(update, dict):
+            turn = self._turn
+            if turn is not None and params.get("sessionId") == self.session_id:
+                turn.add(update)
+            if self.on_update is not None:
+                try:
+                    self.on_update(params)
+                except Exception:
+                    pass
+
+    def _answer_request(self, message):
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        if message.get("method") == "session/request_permission":
+            options = [o for o in params.get("options") or [] if isinstance(o, dict)]
+            refuse = next((o for o in options if o.get("kind") == "reject_once" and o.get("optionId")), None)
+            outcome = ({"outcome": "selected", "optionId": refuse["optionId"]} if refuse
+                       else {"outcome": "cancelled"})
+            self._send({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": outcome}})
+        else:
+            self._send({"jsonrpc": "2.0", "id": message["id"],
+                        "error": {"code": METHOD_NOT_FOUND, "message": "Method not found"}})
+
+    def _send(self, message):
+        line = (json.dumps(message) + "\n").encode("utf-8")
+        with self._lock:
+            if self._ended:
+                raise AcpClosed(self._ended_words())
+            try:
+                self._proc.stdin.write(line)
+                self._proc.stdin.flush()
+            except (OSError, ValueError):
+                raise AcpClosed(self._ended_words())
+
+    def request(self, method, params, timeout=60):
+        """The result of one request, or AcpError: the agent refused, the
+        program ended, or no answer came in time."""
+        waiter = _Waiter()
+        with self._lock:
+            if self._ended:
+                raise AcpClosed(self._ended_words())
+            self._next_id += 1
+            ident = self._next_id
+            self._pending[ident] = waiter
+        try:
+            self._send({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
+        except AcpError:
+            with self._lock:
+                self._pending.pop(ident, None)
+            raise
+        if not waiter.done.wait(timeout):
+            with self._lock:
+                self._pending.pop(ident, None)
+            raise AcpError("the agent did not answer %s within %d seconds" % (method, timeout))
+        if waiter.error is not None:
+            raise waiter.error
+        return waiter.result
+
+    # -- the steps
+    def initialize(self):
+        result = self.request("initialize", {
+            "protocolVersion": PROTOCOL,
+            "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False},
+            "clientInfo": {"name": CLIENT_NAME, "title": "Facilitator runner", "version": CLIENT_VERSION},
+        })
+        if result.get("protocolVersion") != PROTOCOL:
+            raise AcpError("the agent speaks ACP version %s, and this runner speaks version %s"
+                           % (result.get("protocolVersion"), PROTOCOL))
+        self.capabilities = result.get("agentCapabilities") or {}
+        return result
+
+    def new_session(self, folder, meta=None):
+        if not isinstance(folder, str) or not os.path.isabs(folder):
+            raise AcpError("a session needs an absolute folder")
+        params = {"cwd": folder, "mcpServers": []}
+        if meta:
+            params["_meta"] = meta
+        result = self.request("session/new", params, timeout=120)
+        if not isinstance(result.get("sessionId"), str):
+            raise AcpError("the agent gave no session id")
+        self.session_id = result["sessionId"]
+        self.config_options = result.get("configOptions") or []
+        return result
+
+    def model(self):
+        """(value, name) of the model the session is set to, or None."""
+        return current_model(self.config_options)
+
+    def set_model(self, wanted):
+        """Set the session to the model whose id or name holds the wanted word.
+        Raises AcpError, and nothing is set, when there is none; and when the
+        agent's answer does not show the choice as the current one."""
+        option_id, value, _ = choose_model(self.config_options, wanted)
+        result = self.request("session/set_config_option",
+                              {"sessionId": self.session_id, "configId": option_id, "value": value})
+        if isinstance(result.get("configOptions"), list):
+            self.config_options = result["configOptions"]
+        now = self.model()
+        if now is None or now[0] != value:
+            raise AcpError("the agent did not switch to the %s model" % wanted)
+        return now
+
+    def prompt(self, text, timeout=300):
+        """One turn: the text as one text block. Returns a Turn."""
+        turn = Turn()
+        self._turn = turn
+        try:
+            result = self.request("session/prompt", {"sessionId": self.session_id,
+                                                     "prompt": [{"type": "text", "text": text}]}, timeout=timeout)
+        finally:
+            self._turn = None
+        turn.stop_reason = result.get("stopReason")
+        turn.response = result
+        return turn
+
+    # -- the end
+    def _group_alive(self):
+        try:
+            os.killpg(self.pgid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    def _signal_group(self, number):
+        try:
+            os.killpg(self.pgid, number)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def close(self, grace=4.0):
+        """End the program's whole process group, TERM first and KILL after the
+        grace, and reap it. Safe to call twice."""
+        proc = self._proc
+        if proc is None:
+            return
+        try:
+            proc.stdin.close()
+        except (OSError, ValueError):
+            pass
+        self._signal_group(signal.SIGTERM)
+        stop = time.monotonic() + grace
+        while time.monotonic() < stop and not (proc.poll() is not None and not self._group_alive()):
+            time.sleep(0.05)
+        if proc.poll() is None or self._group_alive():
+            self._signal_group(signal.SIGKILL)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        stop = time.monotonic() + 5
+        while self._group_alive() and time.monotonic() < stop:
+            time.sleep(0.05)
+        for thread in self._threads:
+            thread.join(timeout=2)
+        for pipe in (proc.stdout, proc.stderr):
+            try:
+                pipe.close()
+            except (OSError, ValueError):
+                pass
+        self._proc = None

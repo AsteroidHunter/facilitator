@@ -1,0 +1,136 @@
+"""A scratch copy of the board for the runner's tests: the server run from a
+copy of app/ (without the tests or the runner) in a folder the test names, on
+a free pair of ports, with its own data folder and its own home, so it never
+touches the real board on 8877 or anything in the real home. Not a test.
+
+    board = ScratchBoard(root)       # root: an empty folder, deleted by the caller
+    board.start()
+    lane = board.add_project("demo", folder)     # folder: inside board.home
+    card = board.new_card(lane, "a title")
+    board.say(card, "what the person types")     # sent as the board's page sends it
+    board.stop()
+"""
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent.parent
+NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+REAL_PORTS = (8877, 8878)
+
+
+def free_pair():
+    """A port whose next port is free too (the board's phone port)."""
+    while True:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if port >= 65534 or port in REAL_PORTS or port + 1 in REAL_PORTS:
+            continue
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port + 1))
+            except OSError:
+                continue
+        return port
+
+
+def until(check, seconds=20.0):
+    ends = time.monotonic() + seconds
+    while time.monotonic() < ends:
+        found = check()
+        if found:
+            return found
+        time.sleep(0.2)
+    return None
+
+
+class ScratchBoard:
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.port = free_pair()
+        assert self.port not in REAL_PORTS, "a scratch board must never use the real board's port"
+        self.base = "http://127.0.0.1:%d" % self.port
+        self.outer = self.root / "board"
+        shutil.copytree(APP, self.outer / "app",
+                        ignore=shutil.ignore_patterns("tests", "runner", "__pycache__", "node_modules"))
+        self.data = self.outer / "data"
+        self.data.mkdir(mode=0o700)
+        (self.data / "run.config.json").write_text(json.dumps({"port": self.port, "lanes": []}))
+        (self.data / "seed.json").write_text(json.dumps({"title": "runner fixture", "items": []}))
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.logs = self.root / "logs"
+        self.key_file = self.data / "agent.key"
+        self.proc = None
+
+    def start(self):
+        env = {**os.environ, "HOME": str(self.home), "FACILITATOR_TEST_PORT": str(self.port),
+               "FACILITATOR_LOG_DIR": str(self.logs), "PYTHONDONTWRITEBYTECODE": "1"}
+        self.proc = subprocess.Popen([sys.executable, "-B", str(self.outer / "app" / "server.py")],
+                                     cwd=str(self.outer / "app"), env=env,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if not until(lambda: self.call("GET", "/state")[0] == 200, 20):
+            self.proc.kill()
+            raise AssertionError("the scratch board did not start: " + self.proc.stderr.read().decode()[-2000:])
+
+    def stop(self):
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        proc.stderr.close()
+
+    def call(self, method, route, body=None, page=False):
+        """(status, JSON answer) for one call on the scratch board's port. page=True
+        sends it as the board's own page does; otherwise it is an agent's."""
+        headers = {"Origin": self.base, "Sec-Fetch-Site": "same-origin"} if page else {}
+        request = urllib.request.Request(self.base + route, method=method, headers=headers,
+                                         data=body.encode() if isinstance(body, str) else body)
+        try:
+            with NO_PROXY.open(request, timeout=30) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as refused:
+            with refused:
+                return refused.code, json.load(refused)
+        except (OSError, ValueError):
+            return None, None
+
+    def add_project(self, name, folder):
+        status, made = self.call("POST", "/project?name=" + name, str(folder), page=True)
+        assert status == 200, made
+        return made["id"]
+
+    def new_card(self, lane, title):
+        status, made = self.call("POST", "/create?owner=" + lane, title, page=True)
+        assert status == 200, made
+        return made["id"]
+
+    def say(self, card, text):
+        status, sent = self.call("POST", "/send?box=" + card, text, page=True)
+        assert status == 200, sent
+        return sent
+
+    def state(self):
+        status, state = self.call("GET", "/state")
+        assert status == 200
+        return state
+
+    def card(self, card_id):
+        return next(b for b in self.state()["boxes"] if b["id"] == card_id)
+
+    def holds_claim(self, lane):
+        return bool(self.state()["busy"].get(lane))

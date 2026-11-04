@@ -7,6 +7,10 @@
 # the packages only the tests need, installed by ./install.sh --dev
 /app/tests/node_modules/
 
+# the ACP programs the runner starts, each pinned in its own folder and installed
+# there with npm ci --prefix
+/app/runner/agents/*/node_modules/
+
 # a lane whose folder is this checkout keeps its panel and navigator notes here
 /facilitator-internal/
 /facilitator-wiki/
