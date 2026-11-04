@@ -30,7 +30,7 @@
   const FLOOR_MS = 1000;        // at most one reading a ring asks for in a second; a burst after one becomes one more
   const RING_WAIT_MS = 250;     // a ring that lands in a card's motion is tried again this much later
   const RETRY_MS = 1200;        // a ring's reading that did not get through is tried again at the old timer's pace
-  const DEAD_MS = 40000;        // no line for this long (the board repeats one every 15 s): the line is dead
+  const DEAD_MS = 20000;        // no line for this long (the board repeats one every 15 s): the line is dead
   const CLOSED_MS = 30000;      // a line the browser gave up on (a 503 or a 401) is opened again after this
   const WORKER_DEAD_MS = 45000; // a page that hears nothing from its worker for this long joins it again
   const EVENTS_URL = "/events";

@@ -6,7 +6,7 @@
 // (poll), the card motion (cardsMoving) and the clock's draw (drawClock)
 // replaced by fakes that note each call, an EventSource and a SharedWorker the
 // test drives by hand, and a clock of the test's own, so a second, the 15 s
-// beat and the 40 s dead line are stepped through rather than waited for. The
+// beat and the 20 s dead line are stepped through rather than waited for. The
 // board itself is not started here (board-line-browser.test.cjs and
 // tests/test_events_stream.py do that), no browser is opened, and port 8877 is
 // never touched.
@@ -302,11 +302,11 @@ test("a line the board refuses (503 or 401) falls back to the timer and is opene
   assert.equal(d.probe.ticker, 0);
 });
 
-test("a line that says nothing for 40 s is closed, opened again and read", async () => {
+test("a line that says nothing for 20 s is closed, opened again and read", async () => {
   const d = desk();
   await upAt5(d);
   // the last line came a second ago (upAt5)
-  await d.advance(38_000);
+  await d.advance(18_000);
   assert.equal(d.sources.length, 1);
   assert.equal(d.probe.line.up, true);
   await d.advance(1_000);
@@ -422,7 +422,7 @@ test("the worker's name carries a mark of the line's code, so other code never j
   const named: (line: string) => string = line => { const fw = fakeWorker(); desk({ worker: fw.FakeSharedWorker, line }); return fw.made[0].opts.name; };
   const first = named(LINE);
   assert.equal(named(LINE), first, "the same code gave another name");
-  const changed = LINE.replace("const DEAD_MS = 40000;", "const DEAD_MS = 41000;");
+  const changed = LINE.replace("const DEAD_MS = 20000;", "const DEAD_MS = 21000;");
   assert.notEqual(changed, LINE);
   assert.notEqual(named(changed), first, "a change to the worker's code kept the old worker's name");
 });
