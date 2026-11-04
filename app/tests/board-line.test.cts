@@ -565,14 +565,14 @@ test("the narrow view's host hands the line only to its own phone document, and 
   assert.ok(DESK.includes("view.createHost({ window, adapter, line: deskLine,"), "the board does not hand its line to the narrow view");
 });
 
-test("the narrow view reads on the timer only while the line is down, a reading failed or a send waits; the phone as always", () => {
+test("the phone and the narrow view read on the timer only while the line is down, a reading failed or a send waits", () => {
   const fn = PHONE.slice(PHONE.indexOf("let pollRings = null;"), PHONE.indexOf("\n}\n", PHONE.indexOf("function pollTimed(){")) + 3);
   const ctx = vm.createContext({});
   vm.runInContext("let pollFails = 0, ops = [];\n" + fn +
     "\nglobalThis.t = { pollTimed, set rings(v){ pollRings = v; }, set fails(v){ pollFails = v; }, set ops(v){ ops = v; } };", ctx);
-  assert.equal(ctx.t.pollTimed(), true, "the phone with no line stopped its timer");
+  assert.equal(ctx.t.pollTimed(), true, "a page with no line stopped its timer");
   ctx.t.rings = { up: true };
-  assert.equal(ctx.t.pollTimed(), false, "the narrow view still reads on the timer with the line up");
+  assert.equal(ctx.t.pollTimed(), false, "the page still reads on the timer with the line up");
   ctx.t.fails = 1;
   assert.equal(ctx.t.pollTimed(), true, "a failed reading is not tried again");
   ctx.t.fails = 0;
@@ -581,10 +581,135 @@ test("the narrow view reads on the timer only while the line is down, a reading 
   ctx.t.ops = [{ state: "done" }];
   assert.equal(ctx.t.pollTimed(), false);
   ctx.t.rings = { up: false };
-  assert.equal(ctx.t.pollTimed(), true, "the narrow view reads nothing with the board's line down");
+  assert.equal(ctx.t.pollTimed(), true, "the page reads nothing with the line down");
   assert.ok(PHONE.includes("    else if (pollTimed()) schedulePoll(pollGap);\n"), "poll does not ask pollTimed before the next timed reading");
-  assert.match(PHONE, /pollRings = typeof macHost\.listen === "function" \? macHost\.listen\(window, \{\n\s+held: \(\) => lastRev,\n\s+read: \(\) => schedulePoll\(0\),/);
-  assert.ok(!PHONE.includes("board-line.js"), "the phone page loads the line's file");
+  assert.ok(PHONE.includes('<script src="/board-line.js"></script>\n<script>\n'), "the phone page does not load the line's file before its own code");
+});
+
+// m.html's live line block, the end of its main script, over the world: the
+// reading's own schedule (schedulePoll), the list's draw (renderTickets) and
+// the motion checks are fakes that note each call. mac plays the Mac's narrow
+// view, whose host hands it the board's line
+const PHONE_LINE = (() => {
+  const at = PHONE.indexOf("// ---- the board's live line ----");
+  const end = PHONE.indexOf("\n</script>", at);
+  assert.ok(at >= 0 && end > at, "m.html: the board's live line block was not found");
+  return PHONE.slice(at, end);
+})();
+function phoneLine({ mac = false, worker = true, hidden = false } = {}){
+  const fw = fakeWorker();
+  const w = world({ hidden, worker: worker ? fw.FakeSharedWorker : null });
+  const scheduled: number[] = [], drawn: unknown[] = [], heard: BoardLinePage[] = [];
+  const moving = { list: false, cards: false };
+  Object.assign(w.ctx, {
+    schedulePoll(ms: number){ scheduled.push(ms); },
+    renderTickets(state: unknown){ drawn.push(state); },
+    listMoving: () => moving.list,
+    cardsMoving: () => moving.cards,
+  });
+  w.ctx.window = w.ctx;
+  vm.runInContext(
+    "let pollRings = null, lastRev = null, pollRun = null, pollGap = 1200, lastState = null;\n" +
+    "const macHost = globalThis.__mac || null;\n" + PHONE_LINE +
+    "\nglobalThis.phone = { get rings(){ return pollRings; }, set rev(v){ lastRev = v; }, set state(v){ lastState = v; } };",
+    Object.assign(w.ctx, mac ? { __mac: { listen(win: unknown, page: BoardLinePage){ heard.push(page); return { up: true }; } } } : {}));
+  return { ...w, fw, scheduled, drawn, heard, moving, phone: w.ctx.phone };
+}
+
+test("the phone holds its own line in the page, joins no shared worker, and reads when the board rings", async () => {
+  const p = phoneLine();
+  assert.equal(p.fw.made.length, 0, "the phone joined the shared worker the Mac's windows share");
+  assert.equal(p.sources.length, 1, "the phone opened no line");
+  assert.equal(p.sources[0].url, "/events");
+  assert.deepEqual(plain(p.scheduled), [1200], "no line yet: the 1.2 s timer did not run");
+  assert.equal(p.phone.rings.up, false);
+  p.phone.rev = 5;
+  p.sources[0].say({ rev: 5, quiet: "q1" });
+  assert.equal(p.phone.rings.up, true);
+  await p.advance(1000);
+  assert.deepEqual(plain(p.scheduled), [1200, 0], "the first line did not read once");
+  await p.advance(2000);
+  p.sources[0].say({ rev: 5, quiet: "q1" });
+  assert.equal(p.scheduled.length, 2, "a line that matches what the phone holds read the board");
+  p.sources[0].say({ rev: 6, quiet: "q1" });
+  assert.deepEqual(plain(p.scheduled.slice(2)), [0], "a new revision did not read");
+  await p.advance(2000);
+  p.sources[0].say({ rev: 5, quiet: "q2" });
+  assert.deepEqual(plain(p.scheduled.slice(3)), [0], "a new mark did not read");
+  assert.deepEqual(plain(p.problems), []);
+});
+
+test("the phone's line silent for 20 s is dead: the 1.2 s timer runs and the line is opened again", async () => {
+  const p = phoneLine();
+  p.phone.rev = 5;
+  p.sources[0].say({ rev: 5, quiet: "q1" });
+  await p.advance(19_000);
+  assert.equal(p.phone.rings.up, true);
+  assert.equal(p.sources.length, 1);
+  const before = p.scheduled.length;
+  await p.advance(1_000);
+  assert.equal(p.sources[0].closed, true, "a silent line was not closed");
+  assert.equal(p.sources.length, 2, "a silent line was not opened again");
+  assert.equal(p.phone.rings.up, false);
+  assert.deepEqual(plain(p.scheduled.slice(before)), [1200], "the timer did not take over from a dead line");
+  // a line that breaks with an error is down at once, as on the board
+  p.sources[1].say({ rev: 5, quiet: "q1" });
+  assert.equal(p.phone.rings.up, true);
+  p.sources[1].fail(false);
+  assert.equal(p.phone.rings.up, false);
+});
+
+test("a phone with no SharedWorker holds the same line, and a phone whose line file did not load reads on the timer", () => {
+  const p = phoneLine({ worker: false });
+  assert.equal(p.sources.length, 1);
+  const w = world({ line: "// board-line.js did not load" });
+  Object.assign(w.ctx, { schedulePoll(){}, renderTickets(){}, listMoving: () => false, cardsMoving: () => false });
+  w.ctx.window = w.ctx;
+  vm.runInContext("let pollRings = null, lastRev = null, pollRun = null, pollGap = 1200, lastState = null;\nconst macHost = null;\n" +
+    PHONE_LINE + "\nglobalThis.rings = pollRings;", w.ctx);
+  assert.equal(w.ctx.rings, null);
+  assert.equal(w.sources.length, 0);
+});
+
+test("the narrow view hears the board's line through its host and opens none of its own", () => {
+  const p = phoneLine({ mac: true });
+  assert.equal(p.sources.length, 0, "the narrow view opened a line");
+  assert.equal(p.fw.made.length, 0, "the narrow view joined the worker");
+  assert.equal(p.heard.length, 1);
+  assert.equal(p.heard[0].own, undefined);
+  assert.equal(p.phone.rings.up, true);
+  p.phone.rev = 9;
+  assert.equal(p.heard[0].held!(), 9);
+  p.heard[0].read();
+  assert.deepEqual(plain(p.scheduled), [0]);
+});
+
+test("the list is drawn again every 30 s from the reading held, on screen and with nothing moving", async () => {
+  const p = phoneLine();
+  await p.advance(30_000);
+  assert.equal(p.drawn.length, 0, "a list was drawn with no reading held");
+  p.phone.state = { boxes: [] };
+  await p.advance(30_000);
+  assert.equal(p.drawn.length, 1, "the ages were not drawn again after 30 s");
+  await p.advance(29_000);
+  assert.equal(p.drawn.length, 1, "the list was drawn again before 30 s");
+  p.moving.list = true;
+  await p.advance(1_000);
+  assert.equal(p.drawn.length, 1, "the list was drawn under a finger");
+  p.moving.list = false; p.moving.cards = true;
+  await p.advance(30_000);
+  assert.equal(p.drawn.length, 1, "the list was drawn while a card moved");
+  p.moving.cards = false;
+  p.document.hidden = true;
+  await p.advance(30_000);
+  assert.equal(p.drawn.length, 1, "a page put away drew its list");
+  p.document.hidden = false;
+  p.ctx.macPhoneInactive = true;
+  await p.advance(30_000);
+  assert.equal(p.drawn.length, 1, "the narrow view drew its list while another view was on show");
+  p.ctx.macPhoneInactive = false;
+  await p.advance(30_000);
+  assert.equal(p.drawn.length, 2);
 });
 
 // page.html's block, as index.html's, with its own poll and apply

@@ -3975,12 +3975,13 @@ let drewBoard = false;
 // card and the title editor that the confirmed answer has just drawn.
 let createRevFloor: number | null = null;
 let pollAgain = false, pollTimer: number | null = null, pollGap = POLL_MS;
-// the Mac's narrow view reads when the board around it hears the board's live
-// line ring (macHost.listen, at the end of this page), and on the timer only
-// while that line is down, after a reading that did not get through, and while
-// a send waits for its receipt, which only a reading asking after it brings.
-// The phone itself has no line here (pollRings stays null) and reads on the
-// timer as it always has
+// the page reads when the board's live line rings, and on the timer only while
+// that line is down, after a reading that did not get through, and while a send
+// waits for its receipt, which only a reading asking after it brings. The phone
+// holds the line itself (BoardLine.connect, at the end of this page), and the
+// Mac's narrow view hears it through the board around it (macHost.listen). A
+// page with no line (pollRings null: its board-line.js did not load) reads on
+// the timer for good
 let pollRings: BoardLineClient | null = null;
 function pollTimed(){
   return !pollRings || !pollRings.up || pollFails > 0 ||
@@ -6205,21 +6206,34 @@ if (macHost) {
     },
   };
   macHost.connect(window, adapter);
-  // the board's live line, heard through the board around this page: a ring
-  // reads at once (schedulePoll, which waits out a card's motion or a finger on
-  // the list, and reads nothing while hidden), and while the line is down the
-  // readings go back to the timer (pollTimed). The ages in the ticket list move
-  // with the clock alone, so while the line is up and this view is on screen
-  // the list is drawn again from the reading held every MAC_TICK_MS
-  const MAC_TICK_MS = 30000;
-  pollRings = typeof macHost.listen === "function" ? macHost.listen(window, {
+  addEventListener("pagehide", () => macHost.lost(window));
+}
+
+// ---- the board's live line ------------------------------------------------------
+// The board rings each page that listens whenever it changes (board-line.js
+// says how). A ring reads at once (schedulePoll, which waits out a card's
+// motion or a finger on the list, and reads nothing while the app is put
+// away), and while the line is down the readings go back to the 1.2 s timer
+// (pollTimed). The phone holds its line in this page and not in the shared
+// worker the Mac's windows share, which is there so that several windows hold
+// one connection; the phone is one page. The Mac's narrow view hears the
+// board's line through the board around it (macHost.listen) and holds none.
+{
+  const page: BoardLinePage = {
     held: () => lastRev,
     read: () => schedulePoll(0),
     up: () => {},
     down: () => { if (!pollRun) schedulePoll(pollGap); },
-  }) : null;
-  setInterval(() => {
-    if (pollRings && pollRings.up && !document.hidden && !window.macPhoneInactive && lastState) renderTickets(lastState);
-  }, MAC_TICK_MS);
-  addEventListener("pagehide", () => macHost.lost(window));
+  };
+  if (macHost) pollRings = typeof macHost.listen === "function" ? macHost.listen(window, page) : null;
+  else if (typeof BoardLine === "object") pollRings = BoardLine.connect({ ...page, own: true });
 }
+// the ages in the list move with the clock alone, so while the page is on
+// screen the list is drawn again from the reading held every LIST_TICK_MS,
+// except while a finger or a run moves the list or a card, when the next tick
+// draws it
+const LIST_TICK_MS = 30000;
+setInterval(() => {
+  if (document.hidden || window.macPhoneInactive || !lastState || listMoving() || cardsMoving()) return;
+  renderTickets(lastState);
+}, LIST_TICK_MS);
