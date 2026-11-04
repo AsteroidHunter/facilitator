@@ -127,12 +127,11 @@ APP_MARKER = ".moved-to-app.json"
 
 
 def moved_to_app(clone):
-    """(headline, next step) when this folder's board was moved into the
+    """(the one line,) when this folder's board was moved into the
     Facilitator app and must not start; None otherwise. Draft words."""
     if not (data_dir(clone) / APP_MARKER).exists():
         return None
-    return ("This board moved into the Facilitator app, so it stayed down here.",
-            "Open the Facilitator app to use your cards. Nothing here was changed.")
+    return ("This board moved into the Facilitator app. Open the app to resume working on your projects.",)
 
 
 def state(clone):

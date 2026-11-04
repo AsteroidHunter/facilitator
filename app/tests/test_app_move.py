@@ -170,8 +170,7 @@ class MoveTest(unittest.TestCase):
         before = tree(f.old)
         done = f.move()
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        self.assertEqual(done.stdout.strip(), "Your cards and settings are now in the Facilitator app. "
-                                              "The old folder stays for 7 days, then goes to the Trash.")
+        self.assertEqual(done.stdout.strip(), "Your cards and settings are now in the Facilitator app.")
         # the old board was stopped, once, by the old folder's own command
         self.assertEqual(f.stop_log.read_text().splitlines(), [str(f.old)])
         # the old folder is as it was, plus the marker
@@ -358,7 +357,7 @@ class MoveTest(unittest.TestCase):
         for command in ("run", "restart"):
             done = f.run(command, board=clone)
             self.assertNotEqual(done.returncode, 0, command)
-            self.assertIn("This board moved into the Facilitator app, so it stayed down here.", done.stderr)
+            self.assertIn("This board moved into the Facilitator app. Open the app to resume working on your projects.", done.stderr)
         self.assertIn("moved into the Facilitator app", " ".join(data_folder.moved_to_app(clone)))
         self.assertIsNone(data_folder.moved_to_app(f.board))
 

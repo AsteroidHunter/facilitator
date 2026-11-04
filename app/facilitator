@@ -4660,7 +4660,7 @@ def cmd_move_check(args):
 # drafts, shown by the app's setup after a board was moved in
 STATUSLINE_LEFT_LINE = ("Claude Code's status line in {settings} still runs the old folder. "
                         "Change it to run {script}, or the old folder keeps being written to.")
-MOVED_LINE = "Your cards and settings are now in the Facilitator app. The old folder stays for 7 days, then goes to the Trash."
+MOVED_LINE = "Your cards and settings are now in the Facilitator app."
 
 
 def move_data(number):
