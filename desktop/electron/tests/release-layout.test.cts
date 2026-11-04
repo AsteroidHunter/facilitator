@@ -25,7 +25,6 @@ if (!fs.existsSync(h.RELEASE_APP))
 
 const RESOURCES = path.join(fs.realpathSync(h.RELEASE_APP), "Contents", "Resources");
 const FIXED_PATH = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
-const SETUP_WORDS = "Facilitator is not set up on this Mac yet.";
 
 const sha = (file: string) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const bundleManifest = () => JSON.parse(fs.readFileSync(path.join(RESOURCES, "board", "program.json"), "utf8"));
@@ -261,14 +260,15 @@ test("a new version stops the board still running from a crashed app, copies its
     }
   });
 
-test("a launch whose setup has not run lays the folder out and starts no board, until the marker is there",
+test("a launch whose setup has not run lays the folder out, shows the setup box and starts no board, until the marker is there",
   { timeout: 300000 }, async () => {
     const info = makeReleaseFixture({ setup: false });
     let app;
     try {
       app = await launch(info);
-      const facts = await h.waitFor(() => send(info, { do: "window" }, 5000), f => f.status.state === "error", 60000, 250);
-      assert.equal(facts.status.text, SETUP_WORDS);
+      // the first-open box is laid over the window and has run the folder's installer (which stops
+      // here for want of an agent, or waits at its first question); no board
+      await h.waitFor(() => send(info, { do: "setup" }, 5000), f => f.shown && (f.running || !!f.button), 60000, 250);
       assert.deepEqual(h.listenerPids(info.port), []);
       // the program and the environment are there, for the setup to run from
       for (const rel of ["facilitator-command", "install.sh", "app/server.py", "app/facilitator"])
@@ -276,7 +276,10 @@ test("a launch whose setup has not run lays the folder out and starts no board, 
       assert.ok(fs.existsSync(path.join(info.board, "data", ".venv", "bin", "python3")));
       assert.equal(fs.existsSync(path.join(info.board, "data", ".facilitator-app-setup.json")), false);
       const shot = path.join(h.evidenceDir("release-layout-setup"), "setup-needed.png");
-      await send(info, { do: "capture", path: shot });
+      await h.waitFor(() => send(info, { do: "setup", op: "lines" }, 5000), f => f.lines.length > 0, 30000, 250);
+      await h.waitFor(() => send(info, { do: "window" }, 5000), f => f.visible, 30000, 250);
+      await h.sleep(600);   // the page's first frame
+      await h.waitFor(() => send(info, { do: "capture", path: shot, view: "setup" }), r => !!r.ok, 30000, 500);
       assert.ok(fs.statSync(shot).size > 1000);
       // the setup writes its marker; the next launch starts the board
       fs.writeFileSync(path.join(info.board, "data", ".facilitator-app-setup.json"), "{}\n");

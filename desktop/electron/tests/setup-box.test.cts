@@ -98,7 +98,8 @@ async function shot(info, name: string) {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
   await h.sleep(400);
-  await send(info, { do: "capture", path: path.join(SHOTS, name), view: "setup" }, 20000);
+  // the Mac may not give a window's picture for a moment after it opens: tried again
+  await h.waitFor(() => send(info, { do: "capture", path: path.join(SHOTS, name), view: "setup" }, 20000), r => !!r.ok, 45000, 700);
 }
 const type = (info, text: string) => send(info, { do: "setup", op: "type", text }, 10000);
 
