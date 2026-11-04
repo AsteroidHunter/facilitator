@@ -1,10 +1,10 @@
 // Cards named in messages, over real HTTP on a copied board: a message or a reply
 // that holds [[the exact title of a card]] has the card's id looked up when it
 // reaches the board and kept with it as refs, and the card it was written on is
-// linked to the card named, once however often it is written. A title that is
-// not a card's exact title, one inside code, and one behind a backslash name
-// nothing. A card renamed afterwards, or its title given to another card, changes
-// nothing about the words already written.
+// linked to the card named, once however often it is written. A title inside
+// code and one behind a backslash name nothing, and a title no card has yet is a
+// waiting one (card-link-waiting.test.cts). A card renamed afterwards, or its
+// title given to another card, changes nothing about the words already written.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
@@ -64,7 +64,7 @@ test("a message that names a card by its exact title keeps the card's id and lin
 test("a message that names nothing carries no refs and makes no link", async () => {
   const source = await make("Names nobody");
   await make("Real card");
-  await post(`/send?box=${source}`, "plain words, [[Not a card]], [[real card]] and [[Real card ]]");
+  await post(`/send?box=${source}`, "plain words, [[ Real card]], [[…]], [[Real card ]] and `[[Real card]]`");
   const card = await cardOf(source);
   assert.ok(!("pendingRefs" in card), "a card with nothing named has no field");
   assert.deepEqual(await linkedTo(source), []);

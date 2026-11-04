@@ -155,8 +155,10 @@ Endpoints:
                                the agent when one sent it. The same holds for
                                /reply, whose refs are the card's replyRefs and
                                the history page's refs. A title that names no
-                               card, or sits in code, stays as typed; see
-                               "cards named in messages" below.
+                               card yet is kept as a waiting one (its id is
+                               ""), and links once a card has that title; one
+                               that sits in code stays as typed; see "cards
+                               named in messages" below.
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
                                a card with a reply, reply count, or pending
@@ -3491,7 +3493,7 @@ def _row_reply_full(event: dict, legacy: bool) -> str:
     return event.get("text", "")
 
 
-def _answered_out(value) -> list | None:
+def _answered_out(value, owner: str | None = None) -> list | None:
     """One answered batch as a client reads it: the words and the send time of
     each message that reply was given, in the order they were sent, and by and
     agent on a message an agent sent for the reader (_sender).
@@ -3499,7 +3501,8 @@ def _answered_out(value) -> list | None:
     None is the honest answer for a reply the board recorded nothing for, and an
     empty list is a reply that was handed nothing. Those are different facts and
     a caller may act on either, so they are never folded together. A stored
-    entry that is not a message record is dropped rather than guessed at."""
+    entry that is not a message record is dropped rather than guessed at. owner
+    is the lane of the card, for a waiting title that two cards now share."""
     if not isinstance(value, list):
         return None
     out = []
@@ -3507,13 +3510,14 @@ def _answered_out(value) -> list | None:
         if not isinstance(rec, dict):
             continue
         ts = rec.get("ts", 0)
+        refs = _refs_out(rec, owner=owner)
         out.append({"text": rec.get("text", ""),
                     "ts": ts if isinstance(ts, (int, float)) else 0, **_sender(rec),
-                    **({"refs": _refs_of(rec)} if _refs_of(rec) else {})})
+                    **({"refs": refs} if refs else {})})
     return out
 
 
-def _row_reply_meta(event: dict) -> dict:
+def _row_reply_meta(event: dict, owner: str | None = None) -> dict:
     """One history page's own identity, completion time and answered batch.
 
     The identity is the board's name for that reply, so two replies with the
@@ -3527,13 +3531,14 @@ def _row_reply_meta(event: dict) -> dict:
     which messages any one reply was handed."""
     rid = event.get("reply_id")
     ts = event.get("reply_ts", event.get("ts", 0))
+    refs = _refs_out(event, "reply_refs", owner)
     return {
         "id": rid if isinstance(rid, str) and rid else None,
         "ts": ts if isinstance(ts, (int, float)) else 0,
-        "answered": _answered_out(event.get("answered")),
+        "answered": _answered_out(event.get("answered"), owner),
         # the cards the reply names by [[title]], as they were found when it was
         # written; absent for a page that named none
-        **({"refs": _refs_of(event, "reply_refs")} if _refs_of(event, "reply_refs") else {}),
+        **({"refs": refs} if refs else {}),
     }
 
 
@@ -4333,6 +4338,7 @@ def _restore_binned(entry: dict) -> dict:
     if (card.get("pending") or card.get("widget_pending")) and card["id"] not in _state["inbox"]:
         _state["inbox"].append(card["id"])
     _log("restore", card["id"], card["title"])
+    _connect_waiting(card)
     return card
 
 
@@ -4423,12 +4429,22 @@ def _add_link(card: dict, dst: str, agent: str, ts: float) -> dict | None:
 # a title that has an entry in refs as a link to that card and every other
 # [[...]] as the characters it was typed as. Each named card is also linked to,
 # from the card the words are on, by the link store above, with the agent that
-# wrote them (empty for the reader's own words). A title that is not the exact
-# title of a card on the board, in the Bin or deleted, names nothing and is left
-# alone. What counts as a title written out is card-markdown.js's reading, line
-# by line: not in a fenced or indented block of code, not in a code span, and not
-# behind a backslash.
+# wrote them (empty for the reader's own words). What counts as a title written
+# out is card-markdown.js's reading, line by line: not in a fenced or indented
+# block of code, not in a code span, and not behind a backslash.
+#
+# A title that is not the exact title of a card on the board, in the Bin or deleted,
+# is a waiting one: it is kept in refs with the id "" (a title that begins or ends
+# in a space is not, since no card is named so), and the pages draw it fainter and
+# open nothing. The card the words are on remembers the title in box["waiting"],
+# {title: agent}, small and absent until a card has one. A waiting id is read
+# against the board whenever refs are handed out (_refs_live), so the title is a
+# link as soon as a card on the board has it and waits again when none does. And
+# whenever a card comes to hold a title (created with it, named or renamed to it,
+# restored from the Bin) every card that remembers it is linked to that card
+# (_connect_waiting), once, as for a card that was there to begin with.
 CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
+WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
 _CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _CARD_REF_ESCAPABLE = "\\`*_[]{}()#+-.!~|"
 _CARD_REF_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
@@ -4494,10 +4510,22 @@ def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
     return titles
 
 
+def _card_id_for_title(title: str, owner: str | None = None) -> str:
+    """The id of the card on the board whose title is exactly title: the one in
+    lane owner when two share it, else the first on the board; "" when no card
+    on the board has it."""
+    with _lock:
+        found = [b for b in _state["boxes"] if b.get("title") == title]
+        if not found:
+            return ""
+        return next((b for b in found if b.get("owner", "facilitator") == owner), found[0])["id"]
+
+
 def _card_refs(box: dict, *texts: str) -> dict:
     """{title: id} for each title written inside [[ ]] in the words that is the
-    exact title of a card on the board. A title two cards share names the one in
-    the same lane as box, else the first on the board. Caller holds _lock."""
+    exact title of a card on the board, and {title: ""} for each that is not
+    (a waiting title). A title two cards share names the one in the same lane as
+    box, else the first on the board. Caller holds _lock."""
     titles: list = []
     for text in texts:
         for title in _card_ref_titles(text):
@@ -4508,28 +4536,72 @@ def _card_refs(box: dict, *texts: str) -> dict:
     for title in titles:
         if not title.strip() or title == "…":    # a card not yet named reads …
             continue
-        found = [b for b in _state["boxes"] if b.get("title") == title]
+        found = _card_id_for_title(title, owner)
         if found:
-            refs[title] = next((b for b in found if b.get("owner", "facilitator") == owner), found[0])["id"]
+            refs[title] = found
+        elif title == title.strip():
+            refs[title] = ""
     return refs
 
 
 def _link_refs(box: dict, refs: dict, agent: str, ts: float) -> None:
-    """Link box to every other card its words name (_card_refs). A card never
-    links to itself; one already linked to is left as it is. Caller holds _lock
-    and saves."""
-    for dst in dict.fromkeys(refs.values()):
+    """Link box to every other card its words name (_card_refs), and let it
+    remember each title that names none yet. A card never links to itself; one
+    already linked to is left as it is. Caller holds _lock and saves."""
+    for title in [t for t, i in refs.items() if not i]:
+        waiting = box.get("waiting")
+        if not isinstance(waiting, dict):
+            waiting = box["waiting"] = {}
+        waiting.setdefault(title, agent)
+        while len(waiting) > WAITING_MAX:
+            del waiting[next(iter(waiting))]
+    for dst in dict.fromkeys(i for i in refs.values() if i):
         if dst != box["id"]:
             _add_link(box, dst, agent, ts)
 
 
+def _connect_waiting(card: dict, ts: float | None = None) -> None:
+    """A card on the board has come to hold its title: link every card that
+    remembers the title as a waiting one to it (once, with the agent that
+    wrote it), the card in the Bin included. A card whose title names another
+    card first (two share it) is not linked to this one, and no card links to
+    itself. Caller holds _lock and saves."""
+    title = card.get("title")
+    if not isinstance(title, str) or not title.strip() or title == "…":
+        return
+    ts = time.time() if ts is None else ts
+    for writer in _state["boxes"] + [e["card"] for e in _bin_entries()]:
+        waiting = writer.get("waiting")
+        if writer is card or not isinstance(waiting, dict) or title not in waiting:
+            continue
+        if _card_id_for_title(title, writer.get("owner", "facilitator")) != card["id"]:
+            continue
+        agent = waiting[title]
+        _add_link(writer, card["id"], agent if isinstance(agent, str) else "", ts)
+
+
 def _refs_of(record: dict | None, field: str = "refs") -> dict:
     """The refs a stored message, reply or transcript row carries: only entries
-    that are a title and a card id, and nothing for a record from before refs."""
+    that are a title and a card id (an empty one is a waiting title), and
+    nothing for a record from before refs."""
     refs = record.get(field) if isinstance(record, dict) else None
     if not isinstance(refs, dict):
         return {}
     return {t: i for t, i in refs.items() if isinstance(t, str) and isinstance(i, str)}
+
+
+def _refs_live(refs: dict, owner: str | None = None) -> dict:
+    """refs as a reader gets them: each waiting title (its id is "") reads the
+    id of the card on the board that has the title now, in lane owner first, and
+    stays waiting when none does. The ids already kept are as they were."""
+    if all(refs.values()):
+        return refs
+    return {t: i or _card_id_for_title(t, owner) for t, i in refs.items()}
+
+
+def _refs_out(record: dict | None, field: str = "refs", owner: str | None = None) -> dict:
+    """The refs of a stored record as a reader gets them (_refs_of, _refs_live)."""
+    return _refs_live(_refs_of(record, field), owner)
 
 
 def _card_refs_reading(b: dict) -> dict:
@@ -4538,10 +4610,11 @@ def _card_refs_reading(b: dict) -> dict:
     entry for each queued message (null for one that names none), and replyRefs,
     the cards the card's reply names."""
     out: dict = {}
-    pending = [_refs_of(m) or None for m in b["pending"]]
+    owner = b.get("owner", "facilitator")
+    pending = [_refs_out(m, owner=owner) or None for m in b["pending"]]
     if any(pending):
         out["pendingRefs"] = pending
-    reply = _refs_of(b, "reply_refs")
+    reply = _refs_out(b, "reply_refs", owner)
     if reply:
         out["replyRefs"] = reply
     return out
@@ -5639,7 +5712,7 @@ def _phone_box(b: dict) -> dict:
         "replyKind": b.get("reply_kind", ""),
         "replyId": b.get("reply_id", ""),
         "replyTs": b.get("reply_ts", 0),
-        "answered": _answered_out(b.get("answered")),
+        "answered": _answered_out(b.get("answered"), b.get("owner", "facilitator")),
         "writing": _state["busy"].get(ow) == b["id"],
         "bg": _flag_live(b), "state": _shown(b),
         # the card's magic box, only on a card that has one, as the board's
@@ -5897,7 +5970,7 @@ def _ui_state() -> dict:
                 "replyKind": b.get("reply_kind", ""),
                 "replyId": b.get("reply_id", ""),
                 "replyTs": b.get("reply_ts", 0),
-                "answered": _answered_out(b.get("answered")),
+                "answered": _answered_out(b.get("answered"), b.get("owner", "facilitator")),
                 # replies already read, the board's record rather than one
                 # browser's: the page bolds a card whose reply count has
                 # passed this, on whichever device is looking
@@ -6567,6 +6640,9 @@ def _get_thread(q: Query, _):
     out = []
     legacy_reply_rows = True
     seen_ops: set = set()
+    with _lock:
+        thread_card = _box(tbid)
+    thread_owner = thread_card.get("owner", "facilitator") if thread_card else None
     try:
         with TRANSCRIPT_PATH.open() as f:
             for line in f:
@@ -6592,10 +6668,11 @@ def _get_thread(q: Query, _):
                     if e["kind"] == "user":
                         # a message an agent sent for the reader says so here too
                         item.update(_sender(e))
-                        if _refs_of(e):
-                            item["refs"] = _refs_of(e)
-                    elif _refs_of(e, "reply_refs"):
-                        item["refs"] = _refs_of(e, "reply_refs")
+                        refs = _refs_out(e, owner=thread_owner)
+                    else:
+                        refs = _refs_out(e, "reply_refs", thread_owner)
+                    if refs:
+                        item["refs"] = refs
                     if e.get("kind") in ("agent", "note"):
                         # Only rows physically before the persisted schema
                         # marker get legacy compatibility. Timestamps never
@@ -6647,6 +6724,7 @@ def _get_history(q: Query, _):
         # read under the lock, scan the file outside it: the transcript is the
         # one thing here big enough that reading it must not hold the board
         live_is_reply = box.get("reply_kind") == "agent"
+        history_owner = box.get("owner", "facilitator")
     replies: list = []
     # one entry per reply above, written in the same step so the two lists can
     # never fall out of step with each other
@@ -6676,7 +6754,7 @@ def _get_history(q: Query, _):
                         continue
                     seen_ops.add(op)
                 replies.append(_row_reply_full(e, legacy_reply_rows))
-                meta.append(_row_reply_meta(e))
+                meta.append(_row_reply_meta(e, history_owner))
                 if len(replies) > HISTORY_MAX + 1:
                     del replies[0]
                     del meta[0]
@@ -8946,6 +9024,7 @@ def _post_send(q: Query, text: str):
         if box["bucket"] == "meta" and box["id"] != "0" and box["title"] == "…":
             first = text.splitlines()[0].strip()
             box["title"] = (first[:48] + "…") if len(first) > 48 else first
+            _connect_waiting(box, msg["ts"])
         if bid not in _state["inbox"] and _state["busy"][box.get("owner", "facilitator")] != bid:
             _state["inbox"].append(bid)
         result = {"ok": True, "mid": msg["mid"], "box": bid}
@@ -9646,6 +9725,7 @@ def _post_title(q: Query, text: str):
         else:
             box["title"] = _entered_title(box.get("owner", "facilitator"), text)
         _log("title", bid, box["title"])
+        _connect_waiting(box)
         _save()
         return 200, {"ok": True, "title": box["title"]}
 
@@ -9679,6 +9759,7 @@ def _post_create(q: Query, text: str):
         # installed, so a rolled-back save leaves none
         _log("create", bid_new, title, log_fields={"op": op} if INCIDENT_OP.fullmatch(op) else None,
              **({"op": op} if op else {}))
+        _connect_waiting(made)
         _save()
         # the card itself rides back, so a phone can draw it from this answer
         # instead of waiting for its next reading of the board
