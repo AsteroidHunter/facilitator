@@ -149,7 +149,7 @@ def put_skill(top, said, board):
             stop("The board sent a file this setup does not take; nothing was changed here.")
         path = new / rel
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        private_write(path, entry[0], 0o700 if rel.endswith(".py") else 0o600)
+        private_write(path, entry[0], 0o700 if rel.endswith((".py", "/scripts/onboard")) else 0o600)
     remote = {"server": said["server"], "name": said["name"], "board": board, "home": str(top)}
     private_write(new / "remote.json", json.dumps(remote, indent=1) + "\n")
     shutil.rmtree(str(old), ignore_errors=True)

@@ -46,7 +46,8 @@ exist is only nothing to count.
 Board share. Each log file also gets one yes or no: whether its session ran
 the board's wait helper, which makes it a session working a board lane. A
 Claude Code file says yes when one of its assistant lines runs a command (a
-tool_use's command) holding scripts/onboard.py wait, or the older curl call
+tool_use's command) holding scripts/onboard wait (or scripts/onboard.py wait,
+as older logs have it), or the older curl call
 to /wait?owner=, and a subagent's file under <session>/subagents/ counts with
 its session's own file. A Codex file says yes when one of its function calls
 runs such a command. Only the yes or no is kept, never the command. Workers a
@@ -105,10 +106,11 @@ WANTED = {
     "codex": (b"token_usage_record", b"token_count"),
 }
 # the same for a line that may run the board's wait helper, and the command it
-# has to hold: the skill's helper (scripts/onboard.py wait, its path quoted or
-# not) or the older curl call to the board's /wait route
-HELPER_BYTES = (b"onboard.py", b"/wait?owner=")
-HELPER = re.compile(r"""onboard\.py["']?\s+wait(?![\w-])|\bcurl\b.*?/wait\?owner=""", re.S)
+# has to hold: the skill's helper (scripts/onboard wait, or scripts/onboard.py
+# wait from before the wrapper, its path quoted or not) or the older curl call
+# to the board's /wait route
+HELPER_BYTES = (b"onboard.py", b"scripts/onboard", b"/wait?owner=")
+HELPER = re.compile(r"""(?:onboard\.py|scripts/onboard)["']?\s+wait(?![\w-])|\bcurl\b.*?/wait\?owner=""", re.S)
 
 
 # ---- where the logs are -----------------------------------------------------

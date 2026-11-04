@@ -356,4 +356,8 @@ test("the command itself still runs on the python3 macOS ships", { skip: !requir
   const integration = await exec("/usr/bin/python3", [path.join(dir, "shell_integration.py")], { cwd: dir })
     .then(() => null, error => error);
   assert.match(integration.stderr, /usage: shell_integration\.py/);
+  // the module that finds a git and a Python that can be run is standard library only
+  await fs.copyFile(path.join(ROOT, "mac_tools.py"), path.join(dir, "mac_tools.py"));
+  const tools = await exec("/usr/bin/python3", ["-c", "import mac_tools; print(bool(mac_tools.command_python()), mac_tools.dev_tools_present())"], { cwd: dir });
+  assert.match(tools.stdout.trim(), /^True (True|False)$/);
 });

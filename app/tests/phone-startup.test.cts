@@ -466,7 +466,9 @@ test("the served page carries the curtain before any script, and it fetches noth
   assert.ok(/<div class="scene">/.test(block) && /<div class="globe">/.test(block), "no globe in the curtain");
   assert.equal(/\ssrc=/.test(block), false, "the curtain asks for a file");
   // the only addresses in it are the two references to the shape written beside them
-  assert.deepEqual(block.match(/href="[^"]*"/g), ['href="#land"', 'href="#land"']);
+  // and the sphere filter's map, which is written into the filter as data, not a file
+  assert.deepEqual((block.match(/href="[^"]*"/g) || []).map(address => address.startsWith('href="data:image/png;base64,') ? "data" : address),
+    ["data", 'href="#land"', 'href="#land"']);
   assert.ok(/vector-effect="non-scaling-stroke"/.test(block),
     "the coastline's stroke is not pinned to the screen");
   // the curtain is a child of the body: the page is scaled while a menu is out,

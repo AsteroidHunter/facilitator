@@ -1082,8 +1082,8 @@ for (const [where, script] of [["the checkout's top, before app/", dir => path.j
     const first = await run(dir, setup, env);
     assert.equal(first.exit, null, first.out);
     const settings = path.join(home, ".claude", "settings.json");
-    assert.equal(JSON.parse(await readFile(settings, "utf8")).statusLine.command, `python3 ${path.join(dir, "claude-statusline.py")}`,
-      "install adds the entry");
+    assert.equal(JSON.parse(await readFile(settings, "utf8")).statusLine.command,
+      `${path.join(data(dir), ".venv", "bin", "python3")} ${path.join(dir, "claude-statusline.py")}`, "install adds the entry");
 
     const older = require("./fixtures/older-statusline-installs.json")["made from nothing"];
     const fill: (text: string) => string = text => text.split("@SCRIPT@").join(script(dir)).split("@SETTINGS@").join(settings);

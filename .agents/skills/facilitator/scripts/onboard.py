@@ -26,6 +26,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -199,10 +200,32 @@ def refused_words(problem):
                       "read here; report it"}
 
 
+def real_git():
+    """git on PATH, or None when it is the /usr/bin/git that macOS keeps without
+    Apple's developer tools, which opens a window asking to install them when it
+    runs (the same rule as app/mac_tools.py; FACILITATOR_MAC_STUB_DIR is for
+    tests)."""
+    found = shutil.which("git")
+    stubs = os.environ.get("FACILITATOR_MAC_STUB_DIR")
+    if found is None or os.path.dirname(os.path.normpath(found)) != os.path.normpath(stubs or "/usr/bin"):
+        return found
+    if sys.platform != "darwin" and not stubs:
+        return found
+    try:
+        tools = subprocess.run(["xcode-select", "-p"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        tools = False
+    return found if tools else None
+
+
 def common_git_dir(path):
+    git = real_git()
+    if git is None:
+        return None
     try:
         result = subprocess.run(
-            ["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            [git, "-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir"],
             capture_output=True, text=True, timeout=3,
         )
     except (OSError, subprocess.TimeoutExpired):

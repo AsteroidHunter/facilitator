@@ -35,7 +35,13 @@ async function fixture() {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin" };
   for (const name of ["ZDOTDIR", "BASH_ENV", "ENV", "CLAUDE_CONFIG_DIR"]) delete env[name];
   await fs.mkdir(path.join(home, ".claude"));
-  return { dir, home, repo, app, env, settings: path.join(home, ".claude", "settings.json"),
+  // the board's own Python, which the status line command runs: a launcher for
+  // the Python these tests run on
+  const venv = path.join(repo, "data", ".venv", "bin", "python3");
+  await fs.mkdir(path.dirname(venv), { recursive: true });
+  const real = (await exec("python3", ["-c", "import sys; print(sys.executable)"])).stdout.trim();
+  await fs.writeFile(venv, `#!/bin/sh\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  return { dir, home, repo, app, env, settings: path.join(home, ".claude", "settings.json"), venv,
     script: path.join(app, "claude-statusline.py"), record: path.join(repo, "data", ".facilitator-statusline.json") };
 }
 
@@ -46,6 +52,11 @@ const exists: (file: string) => Promise<boolean> = file => fs.access(file).then(
 const read: (file: string) => Promise<string> = file => fs.readFile(file, "utf8");
 
 const fill = (f: Awaited<ReturnType<typeof fixture>>, text: string, settings = f.settings) => text.split("@SCRIPT@").join(f.script).split("@SETTINGS@").join(settings);
+
+// what install writes now: the same layouts, with the command running the
+// folder's own Python and not python3 (fill gives the older form)
+const written = (f: Awaited<ReturnType<typeof fixture>>, text: string, settings = f.settings) =>
+  fill(f, text, settings).split(`python3 ${f.script}`).join(`${f.venv} ${f.script}`);
 
 // the files install leaves: the settings file as it is after, and the record
 async function older(f: Awaited<ReturnType<typeof fixture>>, name: string, settings = f.settings) {
@@ -238,8 +249,8 @@ test("install adds the entry in every layout as the fixtures show, again changes
     const first = (await run(f, "install")).stdout;
     assert.match(first, SAID_ADDED, name);
     assert.equal(/around your status line/.test(first), JSON.parse(fill(f, found.record)).original !== null, name);
-    assert.equal(await read(f.settings), fill(f, found.after), `${name}: the file after install`);
-    assert.deepEqual(JSON.parse(await read(f.record)), JSON.parse(fill(f, found.record)), `${name}: the record`);
+    assert.equal(await read(f.settings), written(f, found.after), `${name}: the file after install`);
+    assert.deepEqual(JSON.parse(await read(f.record)), JSON.parse(written(f, found.record)), `${name}: the record`);
     const settled = [await read(f.settings), await read(f.record)];
     const second = (await run(f, "install")).stdout;
     assert.match(second, /Claude limits already added\./, name);
@@ -255,7 +266,7 @@ test("install adds the entry in every layout as the fixtures show, again changes
 test("install with a missing settings file makes one holding only the status line", async () => {
   const f = await fixture();
   await run(f, "install");
-  assert.deepEqual(JSON.parse(await read(f.settings)), { statusLine: { type: "command", command: `python3 ${f.script}` } });
+  assert.deepEqual(JSON.parse(await read(f.settings)), { statusLine: { type: "command", command: `${f.venv} ${f.script}` } });
   assert.equal(JSON.parse(await read(f.record)).created, true);
 });
 
@@ -311,13 +322,24 @@ test("an entry already pointing at this script by hand is left, not recorded, an
   assert.equal(await read(f.settings), text);
 });
 
+test("an entry in the new form is left too, and the command quotes a Python path with a space", async () => {
+  const f = await fixture();
+  const text = JSON.stringify({ statusLine: { type: "command", command: `${f.venv} ${f.script}` } });
+  await fs.writeFile(f.settings, text);
+  assert.match((await run(f, "install")).stdout, /Claude limits already added\./);
+  assert.equal(await read(f.settings), text);
+  assert.equal(await exists(f.record), false);
+  const spaced = (await call(f, "from pathlib import Path\ns.DATA = Path('/my folder/data')\nprint(s.statusline_command('echo hi'))")).stdout.trim();
+  assert.equal(spaced, `'/my folder/data/.venv/bin/python3' ${f.script} 'echo hi'`);
+});
+
 test("install goes by CLAUDE_CONFIG_DIR, and a record for another place is not added to", async () => {
   const f = await fixture();
   const config = path.join(f.dir, "claude-config");
   const env = { ...f.env, CLAUDE_CONFIG_DIR: config };
   await exec("python3", [path.join(f.app, "shell_integration.py"), "install"], { env });
   const settings = path.join(config, "settings.json");
-  assert.equal(JSON.parse(await read(settings)).statusLine.command, `python3 ${f.script}`);
+  assert.equal(JSON.parse(await read(settings)).statusLine.command, `${f.venv} ${f.script}`);
   assert.equal(await exists(f.settings), false, "the default place is not touched");
   const again = (await run(f, "install")).stdout;
   assert.match(again, /Claude limits were already added to /);
@@ -331,7 +353,7 @@ test("a link for the settings file is followed on install and stays a link", asy
   await fs.symlink(target, f.settings);
   await run(f, "install");
   assert.equal((await fs.lstat(f.settings)).isSymbolicLink(), true, "the link stays a link");
-  assert.equal(await read(target), fill(f, OLDER["two spaces"].after));
+  assert.equal(await read(target), written(f, OLDER["two spaces"].after));
 });
 
 test("there is no statusline operation and install.sh asks no Claude limits question", async () => {

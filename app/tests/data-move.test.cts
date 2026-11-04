@@ -189,7 +189,7 @@ async function makeWorld({ fresh = false } = {}): Promise<DataMoveWorld> {
                         "requirements.txt", "updates"])
       git(w.dev, "rm", "-rq", name);
     fs.mkdirSync(path.join(w.dev, "app", "updates"), { recursive: true });
-    for (const name of ["facilitator", "data_folder.py", "shell_integration.py", "server.py", "bridge_auth.py", "bridge_gate.py", "m-gate.html"])
+    for (const name of ["facilitator", "data_folder.py", "mac_tools.py", "shell_integration.py", "server.py", "bridge_auth.py", "bridge_gate.py", "m-gate.html"])
       fs.copyFileSync(path.join(ROOT, name), path.join(w.dev, "app", name));
     fs.copyFileSync(path.join(ROOT, "updates", "README.md"), path.join(w.dev, "app", "updates", "README.md"));
     fs.writeFileSync(path.join(w.dev, "app", "index.html"), '<span id="npversion">v0.2.415</span>\n');

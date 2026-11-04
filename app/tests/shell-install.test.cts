@@ -22,7 +22,7 @@ async function fixture() {
   await fs.mkdir(app, { recursive: true });
   for (const file of ['facilitator', 'shell_integration.py', 'data_folder.py', 'requirements.txt', 'run.config.example.json', 'seed.example.json'])
     await fs.copyFile(path.join(root, file), path.join(app, file));
-  for (const file of ['install.sh', 'facilitator'])
+  for (const file of ['install.sh', 'facilitator', 'facilitator-command'])
     await fs.copyFile(path.join(root, '..', file), path.join(repo, file));
   await fs.cp(path.join(root, '..', '.agents'), path.join(repo, '.agents'), { recursive: true });
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, SHELL: '/bin/zsh', PATH: '/usr/bin:/bin' };
@@ -41,7 +41,7 @@ test('owned command and profile block install twice and uninstall without changi
     await fs.writeFile(rc, original);
     await integration(f, 'install');
     await integration(f, 'install');
-    assert.equal(await fs.readlink(path.join(f.home, '.local/share/facilitator/bin/facilitator')), path.join(f.repo, 'facilitator'));
+    assert.equal(await fs.readlink(path.join(f.home, '.local/share/facilitator/bin/facilitator')), path.join(f.repo, 'facilitator-command'));
     for (const host of ['.claude', '.agents']) {
       const link = path.join(f.home, host, 'skills', 'facilitator');
       assert.equal(await fs.readlink(link), path.join(f.repo, '.agents/skills/facilitator'));
@@ -201,6 +201,25 @@ test('installing again in the window an uninstall ran in puts the block back for
     const window = await exec('zsh', ['-lic', 'command -v facilitator'],
       { env: { HOME: f.home, SHELL: '/bin/zsh', TERM: 'xterm-256color', PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } });
     assert.equal(window.stdout.trim(), path.join(f.home, '.local/share/facilitator/bin/facilitator'));
+  } finally { await f.clean(); }
+});
+
+test('the link from before the launcher is this checkout\'s own: install points it at the launcher, uninstall removes either one', async () => {
+  const f = await fixture();
+  try {
+    const link = path.join(f.home, '.local/share/facilitator/bin/facilitator');
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.symlink(path.join(f.repo, 'facilitator'), link);
+    assert.equal((await integration(f, 'preflight')).stdout, '', 'preflight accepts it');
+    const first = await integration(f, 'install');
+    assert.match(first.stdout, /Command linked at /);
+    assert.equal(await fs.readlink(link), path.join(f.repo, 'facilitator-command'));
+    assert.deepEqual(await fs.readdir(path.dirname(link)), ['facilitator'], 'no temporary link is left');
+    assert.match((await integration(f, 'install')).stdout, /Command already linked\./);
+    await fs.rm(link);
+    await fs.symlink(path.join(f.repo, 'facilitator'), link);
+    assert.match((await integration(f, 'uninstall')).stdout, /Removed command link /);
+    await assert.rejects(fs.lstat(link), { code: 'ENOENT' });
   } finally { await f.clean(); }
 });
 

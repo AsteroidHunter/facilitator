@@ -25,7 +25,7 @@ WARNING: a loop without the confirm line claims cards it cannot keep. Every clai
 
 Answer with a complete reply, and listen again, in one command: `scripts/onboard.py wait --reply ID`, with the reply text on standard input. It reads `/fresh` first and posts the reply only when nothing new came, then listens exactly as `wait` does, so run it the way you run `wait`. Give it the text through a quoted heredoc, so the shell changes none of it:
 
-    python3 "$HOME/.agents/skills/facilitator/scripts/onboard.py" wait --reply ID --owner facilitator --agent opus <<'REPLY'
+    "$HOME/.agents/skills/facilitator/scripts/onboard" wait --reply ID --owner facilitator --agent opus <<'REPLY'
     The complete reply, as it should show on the card.
     REPLY
 
