@@ -248,10 +248,10 @@ class Reload(unittest.TestCase):
         self.assertEqual(second.running(), [])
         entry = self.entry(lane)
         self.assertEqual(entry["state"], "failed")
-        why = "The fake agent cannot reopen its earlier conversation, so it was not started again"
+        why = "The fake agent offers neither session/resume nor session/load"
         self.assertEqual(entry["reason"], why)
         self.assertEqual(entry["working"], [])
-        self.assertIn("an agent could not be started again: " + why, second.notes)
+        self.assertIn("could not reload an agent (lane %s): %s" % (lane, why), second.notes)
         # its program was ended, with whatever it had started
         children = self.logged("child")
         self.assertEqual(len(children), 2)
@@ -275,7 +275,7 @@ class Reload(unittest.TestCase):
         self.assertEqual(second.running(), [])
         entry = self.entry(lane)
         self.assertEqual((entry["state"], entry["reason"]),
-                         ("failed", "its earlier conversation could not be reopened: the agent refused: Session not found"))
+                         ("failed", "session/resume failed: the agent refused: Session not found"))
         self.assertEqual(self.prompts_seen()[1:], [])        # nothing was said to it after its first message
 
     def test_a_folder_that_is_gone_or_an_agent_not_known_is_recorded_as_failed_and_starts_nothing(self):
@@ -295,7 +295,7 @@ class Reload(unittest.TestCase):
         self.bring_back(second)
         self.assertEqual(second.running(), [])
         self.assertEqual(self.entry(gone)["state"], "failed")
-        self.assertEqual(self.entry(gone)["reason"], "the project's folder cannot be used any more: no folder there")
+        self.assertEqual(self.entry(gone)["reason"], "project folder unavailable: no folder there")
         self.assertEqual(self.entry(unknown)["state"], "failed")
         self.assertEqual(self.entry(unknown)["reason"], 'this operator does not know an agent called "rm"')
         self.assertEqual(len(self.logged("picked_up")), before)
@@ -368,8 +368,8 @@ class Reload(unittest.TestCase):
         self.assertTrue(new[0].startswith("Card %s: A long job\n\n" % card), new[0])
         self.assertNotIn(cards.AGAIN_NOTE, new[0])
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
-        self.assertIn("a card the restart interrupted was not sent to the agent again, since it already has a "
-                      "reply or the board will hand it out again itself", second.notes)
+        self.assertIn("did not re-send interrupted cards (lane %s): already answered or left to the board" % lane,
+                      second.notes)
 
     def test_an_agent_whose_turn_was_held_for_a_worker_is_told_the_worker_was_ended(self):
         lane, folder = self.lane("worker-ended")
@@ -512,10 +512,8 @@ class Plainly(unittest.TestCase):
         whole = {"lane": "demo", "agent": "fake", "name": "helper", "model": "Haiku", "folder": "/tmp/demo",
                  "session": "s1"}
         self.assertIsNone(mine._unusable(whole))
-        for key, shown in (("lane", "project"), ("name", "name"), ("model", "model"), ("folder", "project folder"),
-                           ("session", "conversation")):
-            self.assertEqual(mine._unusable({**whole, key: None}),
-                             "the operator's saved details for this agent are missing its " + shown)
+        for key in ("lane", "name", "model", "folder", "session"):
+            self.assertEqual(mine._unusable({**whole, key: None}), "agent record field missing or invalid: " + key)
 
 
 LAUNCH_OLD = """
@@ -614,9 +612,8 @@ class Version(unittest.TestCase):
         self.assertFalse(agent_operator.outdated(self.rec, now))
         self.assertTrue(until(lambda: not agent_operator.holder(self.rec, "successor"), 10))
         log = (self.folder / "operator.log").read_text()
-        self.assertIn("an older operator is still running while 1 agent(s) answer a card; "
-                      "the new one takes over when they finish", log)
-        self.assertIn("the older operator's agents have finished answering; the new one takes over now", log)
+        self.assertIn("deferring replacement of outdated operator (pid %d): 1 agent(s) mid-turn" % old, log)
+        self.assertIn("replacing outdated operator (pid %d): no agent mid-turn" % old, log)
 
     def test_it_is_replaced_at_once_when_no_agent_is_in_the_middle_of_a_turn(self):
         old = self.old_operator()

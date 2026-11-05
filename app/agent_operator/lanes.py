@@ -269,7 +269,7 @@ class Orchestrator:
         """None when the conversation was picked up again, else why not, in plain words."""
         real, why = folders.named(self.folder, "", top)
         if real is None:
-            return "the project's folder cannot be used any more: %s" % why
+            return "project folder unavailable: %s" % why
         self.folder = real
         try:
             argv, env = agents.launch(self.agent, table, environ=self.owner.environ)
@@ -281,11 +281,11 @@ class Orchestrator:
             self.client.initialize()
             how = acp.way_back(self.client.capabilities)
             if how is None:
-                return "%s cannot reopen its earlier conversation, so it was not started again" % self._label(table)
+                return "%s offers neither session/resume nor session/load" % self._label(table)
             try:
                 self.client.resume_session(entry.get("session"), self.folder, how, meta=self.owner.session_meta)
             except acp.AcpError as problem:
-                return "its earlier conversation could not be reopened: %s" % _short(problem)
+                return "session/%s failed: %s" % (how, _short(problem))
             self.client.set_model(self.model)
             self.reloaded_by = how
         except acp.AcpError as problem:
@@ -317,7 +317,8 @@ class Orchestrator:
                 if self.stopping.is_set():
                     return
                 if fails == 0:
-                    self.owner.note("an agent's interrupted card could not be read from the board (%s); trying again" % problem)
+                    self.owner.note("could not read interrupted cards from the board (lane %s, cards %s): %s; trying again"
+                                    % (self.lane, ", ".join(self._cut_off), problem))
                 self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
                 fails += 1
         else:
@@ -325,8 +326,7 @@ class Orchestrator:
         self._cut_off = []
         self.owner.record.update(self.lane, working=[])      # the hand-over below marks its own turn
         if claim is None and not told:
-            self.owner.note("a card the restart interrupted was not sent to the agent again, since it already has a "
-                            "reply or the board will hand it out again itself")
+            self.owner.note("did not re-send interrupted cards (lane %s): already answered or left to the board" % self.lane)
         if claim is not None:
             self._hand_over(claim, cards.again_text(claim))
         for card in told:
@@ -548,7 +548,7 @@ class Lanes:
             why = self._unusable(entry)
             if why is not None:
                 self.record.update(lane, state="failed", reason=why, working=[])
-                self.note("an agent could not be started again: %s" % why)
+                self.note("could not reload an agent (lane %s): %s" % (lane, why))
                 return
             top = self.home if self.home is not None else folders.top()
             mine = Orchestrator(self, lane, entry["agent"], entry["name"], entry["model"], entry["folder"], lane)
@@ -558,21 +558,22 @@ class Lanes:
                 mine.reload(self.table, entry, top)
             except Refusal as refused:
                 if not mine.stopping.is_set():
-                    self.note("an agent could not be started again: %s" % refused)
+                    self.note("could not reload an agent (lane %s): %s" % (lane, refused))
                 mine = None
                 return
             with self._lock:
                 self._loading.pop(lane, None)
                 self._running[lane] = mine
-            self.note("an agent was started again (%s), with its earlier conversation reopened (session/%s)"
-                      % (entry["agent"], mine.reloaded_by))
+            self.note("reloaded an agent (%s, lane %s, session %s) with session/%s"
+                      % (entry["agent"], lane, entry["session"], mine.reloaded_by))
         except Exception as problem:
-            self.note("starting an agent again failed with an error (%s)" % type(problem).__name__)
+            self.note("could not reload an agent (lane %s): unexpected %s" % (lane, type(problem).__name__))
             ended = mine is not None and mine.stopping.is_set()
             if mine is not None:
                 mine.end()
             if not ended:
-                self.record.update(lane, state="failed", reason="the operator could not start it again", working=[])
+                self.record.update(lane, state="failed", reason="reload failed: unexpected %s" % type(problem).__name__,
+                                   working=[])
         finally:
             with self._lock:
                 self._starting.discard(lane)
@@ -581,18 +582,19 @@ class Lanes:
     def _unusable(self, entry):
         """Why a record entry cannot be brought back, in plain words, or None."""
         lane, name, model = entry.get("lane"), entry.get("name"), entry.get("model")
+        bad = "agent record field missing or invalid: %s"
         if not isinstance(lane, str) or not LANE.fullmatch(lane):
-            return "the operator's saved details for this agent are missing its project"
+            return bad % "lane"
         if not isinstance(entry.get("agent"), str) or entry["agent"] not in self.table:
             return "this operator does not know an agent called %s" % json.dumps(str(entry.get("agent"))[:40])
         if not isinstance(name, str) or not name.strip() or len(name) > NAME_MAX or _control(name):
-            return "the operator's saved details for this agent are missing its name"
+            return bad % "name"
         if not isinstance(model, str) or not model.strip() or len(model) > MODEL_MAX or _control(model):
-            return "the operator's saved details for this agent are missing its model"
+            return bad % "model"
         if not isinstance(entry.get("folder"), str) or not os.path.isabs(entry["folder"]):
-            return "the operator's saved details for this agent are missing its project folder"
+            return bad % "folder"
         if not isinstance(entry.get("session"), str) or not entry["session"]:
-            return "the operator's saved details for this agent are missing its conversation"
+            return bad % "session"
         return None
 
     # -- the board's questions
