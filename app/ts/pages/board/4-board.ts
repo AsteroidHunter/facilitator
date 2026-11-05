@@ -3214,9 +3214,6 @@ async function newCard(owner: string){
   const r = await fetch("/create?owner=" + encodeURIComponent(owner), { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
   if (!r?.id) return;
-  // a reading asked for before this answer may not have the card, and once it is
-  // on the page a reading that lacks it would take it away again (see poll)
-  createSeq = pollSeq;
   localStorage.setItem("focusbox", r.id);
   if (els[r.id]) landFocus();
   else await poll();   // the reading that draws the card lands on it
@@ -9068,7 +9065,7 @@ function leaveOnboarding(open: () => void){
 // this. Handing on copies kept from earlier polls was measured and made that
 // draw slower, a thousand cards made a second ago reading slower than ones made
 // a moment ago.
-let deskHeld: DeskHeld | null = null;   // { rev, epoch, reading, cards, order }, as the board sent it
+let deskHeld: DeskHeld | null = null;   // { rev, epoch, run, reading, cards, order }, as the board sent it
 function deskMerge(held: DeskHeld | null, data: DeskAnswer): DeskHeld | null{
   if (data.delta == null){
     if (!Array.isArray(data.boxes)) return null;
@@ -9077,8 +9074,9 @@ function deskMerge(held: DeskHeld | null, data: DeskAnswer): DeskHeld | null{
     const cards = new Map<string, BoardBox>(), order: string[] = [];
     for (const b of data.boxes){ cards.set(b?.id, b); order.push(b?.id); }
     // a board holding one id twice is drawn as it comes and never built on
-    const epoch = typeof data.epoch === "string" && cards.size === order.length ? data.epoch : null;
-    return { rev: data.rev!, epoch, reading, cards, order };
+    const run = typeof data.epoch === "string" ? data.epoch : null;
+    const epoch = cards.size === order.length ? run : null;
+    return { rev: data.rev!, epoch, run, reading, cards, order };
   }
   if (!held || held.epoch === null || data.delta !== held.rev || data.epoch !== held.epoch) return null;
   const list = data.boxes, set: Record<string, unknown> | undefined = data.set;
@@ -9114,7 +9112,7 @@ function deskMerge(held: DeskHeld | null, data: DeskAnswer): DeskHeld | null{
     else return null;
   }
   if (reading.rev !== data.rev) return null;
-  return { rev: data.rev, epoch: data.epoch, reading, cards, order };
+  return { rev: data.rev, epoch: data.epoch, run: data.epoch, reading, cards, order };
 }
 // a key named __proto__, which JSON.parse makes an own key, stays one
 function deskPut(o: Record<string, unknown>, k: string, v: unknown){
@@ -9186,16 +9184,46 @@ async function lockChecked(answer: Response){
   if (answer.ok) try { sessionStorage.removeItem(LOCK_RELOAD_MARK); } catch (e) {}
   return answer.json();
 }
+// AN OLDER READING IS NEVER DRAWN OVER A NEWER ONE.
+//
+// Two readings can be out at once: a ring of the board's live line asks for
+// one, and so does every change made on this page (a title, a card moved, a
+// message sent). They can come back in either order, and the timed one, copied
+// in slices between frames (deskCopy), can be ready after one asked for later
+// has been drawn whole. Drawn last, the older one put the old title back, and
+// the next reading, finding the board standing still, left it there. Every
+// save moves the board's revision and the board makes each reading under its
+// lock, so within one run of the board (epoch) the revision of its readings
+// only goes up, and of two readings from one run the one at the lower revision
+// was made first and knows nothing the other does not. So an answer below the
+// reading held is not laid over it, and the reading held never goes back:
+// readState hands on DESK_SAME for it, as for an answer that moved only the
+// clock. And a reading handed on is not drawn once the page holds a newer one
+// (deskBehind, poll), since the poll that brought the newer one draws it. Two
+// readings at one revision hold the same saved board and are both drawn;
+// readings from two runs are not compared, and the later one is used
+function deskOlder(run: unknown, rev: unknown, than: DeskHeld | null){
+  return !!than && typeof run === "string" && run === than.run &&
+    Number.isSafeInteger(rev) && Number.isSafeInteger(than.rev) && (rev as number) < than.rev;
+}
+// each reading readState has handed on, to the reading held it is a copy of
+const deskFrom = new WeakMap<object, DeskHeld>();
+function deskBehind(reading: object){
+  const from = deskFrom.get(reading);
+  return !!from && deskOlder(from.run, from.rev, deskHeld);
+}
 // one reading, as the board's state at this moment, new objects for the draw. An
 // answer that is no reading at all (a busy or failed board's {error}) is handed
 // on as it came, as it always was, and the reading held stays held. same says
 // the caller would rather have DESK_SAME for an answer that moved only the clock,
-// and pause, when given, has the copy made in slices with pause between them
+// and pause, when given, has the copy made in slices with pause between them. An
+// answer older than the reading held is DESK_SAME whatever was asked (deskOlder)
 async function readState(same = false, pause: (() => Promise<unknown>) | null = null){
   const base = deskHeld;
   const ask = base && base.epoch !== null ? "/state?since=" + base.rev + "&delta=" + encodeURIComponent(base.epoch) : "/state?since=";
   const data = await lockChecked(await fetch(ask));
   if (data === null || typeof data !== "object" || (data.delta == null && !Array.isArray(data.boxes))) return data;
+  if (deskOlder(data.epoch, data.rev, deskHeld)) return DESK_SAME;
   let held = null;
   try { held = deskMerge(base, data); } catch (e) { held = null; }
   if (held && same && deskClockOnly(data, base)){
@@ -9209,18 +9237,18 @@ async function readState(same = false, pause: (() => Promise<unknown>) | null = 
     deskHeld = null;
     const whole = await lockChecked(await fetch("/state?since="));
     if (whole === null || typeof whole !== "object" || !Array.isArray(whole.boxes)) return whole;
+    if (deskOlder(whole.epoch, whole.rev, deskHeld)) return DESK_SAME;
     held = deskMerge(null, whole);
   }
   deskHeld = held;
   const out = pause ? await deskCopy(held!.reading, pause) : JSON.parse(JSON.stringify(held!.reading));
+  deskFrom.set(out, held!);
   await deskYield();
   return out;
 }
 // ---- the board's reading ends
 
 let pollFails = 0;
-let pollSeq = 0;     // the readings asked for so far
-let createSeq = 0;   // the newest of them when the last new card's answer came in
 let drawnAsked = 0;  // when the reading the page last drew whole was asked for
 // whether a timed reading that finds the board standing still may skip the
 // whole draw: the page has drawn a reading, and holds nothing of its own that
@@ -9251,7 +9279,6 @@ function deskStill(){
 async function poll(timed = false){
   noteDoing("poll");
   let state;
-  const seq = ++pollSeq;
   // when this reading was asked for: a reading older than the board's answer to
   // a click made on this page knows nothing about that card and may not repaint
   // it. The phone's readings carry the same stamp for the same reason
@@ -9273,8 +9300,9 @@ async function poll(timed = false){
   // the board has answered: it is asked once about each message held on a card
   // that did not get through, so one that landed after all is not left as failed
   for (const el of [...Object.values(els), ...Object.values(miniEls)]) if (el.sentHeld && el.sentHeld.length) sentAskHeld(el);
-  // the board stood still: the watches below read the reading held, which has
-  // taken the new clock in, and only what the clock moves is drawn
+  // the board stood still, or the answer was older than the reading held: the
+  // watches below read the reading held, which has taken the newest clock in,
+  // and only what the clock moves is drawn
   if (state === DESK_SAME){
     const clock = { ...deskHeld!.reading, fetchedAt: asked };
     try { onboardingWatch(clock); } catch (e) {
@@ -9288,6 +9316,9 @@ async function poll(timed = false){
     }
     return;
   }
+  // the page holds a newer reading than this one: the poll that brought it
+  // draws it, and this one is not drawn over it (deskBehind)
+  if (deskBehind(state)) return;
   // whether the onboarding is needed, on every reading and on its own try, so
   // nothing in the draw below can keep it from going up
   try { onboardingWatch(state); } catch (e) {
@@ -9298,7 +9329,6 @@ async function poll(timed = false){
   try { updateWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
-  if (seq <= createSeq) return;   // asked before the last new card's answer came in (newCard)
   noteDoing("render");
   try {
     if (!validateActiveOwner(state)) return;

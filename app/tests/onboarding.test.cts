@@ -985,7 +985,8 @@ test("the board lays the onboarding over itself while the server says so, and ta
   assert.doesNotMatch(gate, /setTab\(|reopenTab\(|e\.data\.project/, "the run still opens a project");
   assert.ok(gate.includes('if (!frame.contentDocument?.getElementById("obstage")){ onboard.failed = true; away(); }'),
             "a frame without the onboarding would wall the board off");
-  const reading = MAC.slice(MAC.indexOf("async function poll(timed = false){"), MAC.indexOf("if (seq <= createSeq) return;"));
+  const pollAt = MAC.indexOf("async function poll(timed = false){");
+  const reading = MAC.slice(pollAt, MAC.indexOf('noteDoing("render");', pollAt));
   assert.ok(reading.startsWith("async function poll("), "the board's reading was not found");
   assert.match(reading, /try \{ onboardingWatch\(state\); \} catch \(e\) \{/,
                "a reading of the board never asks whether the onboarding is needed");
