@@ -324,7 +324,7 @@ test("restart, and run, move a .venv on a 3.14 older than 3.14.10 onto 3.14.10 b
     assert.equal(res.out, "Rebuilding .venv on Python 3.14.10: it was on Python 3.14.0.\n✓ Python 3.14.10 environment ready.\n");
     assert.deepEqual(lines(res), LIFT_CALLS(dir));
     assert.deepEqual(res.events.filter(e => !e.startsWith("python") && !e.startsWith("venv") && !e.startsWith("pip")),
-      command === "restart" ? ["ensure_uv", "app copy", started] : ["ensure_uv", started], command);
+      command === "restart" ? ["app copy", "ensure_uv", started] : ["ensure_uv", started], command);
     assert.equal(res.cfg, "home = /managed\nversion_info = 3.14.10\n");
     assert.equal(res.old, false, "the old .venv is still in place");
     assert.deepEqual(await leftBeside(dir), [], "the new or the old one was left beside .venv");
@@ -364,13 +364,14 @@ cli.stop_for_rebuild = lambda: (EVENTS.append("stop on " + str(cli.env_python())
 
 test("restart stops a board running on the old .venv once the new one is complete and before it goes in; run leaves it to restart", async () => {
   // once .venv points at the new Python, neither the command nor the app can
-  // read a server still running on the old one back as this folder's
+  // read a server still running on the old one back as this folder's, so a new
+  // copy of the app takes the board over first, and the swap waits for the stop
   const dir = await checkout();
   await makeVenv(data(dir), { version: "3.14.0" });
   const res = await drive(dir, `${STARTS}\n${RUNNING}\nfinish(lambda: cli.cmd_restart(["restart"]))`);
   assert.equal(res.exit, null, res.out);
-  assert.deepEqual(res.events, ["ensure_uv", "python install", "venv --relocatable", "pip sync",
-    "stop on 3.14.0", "app copy", "restart on 3.14.10"]);
+  assert.deepEqual(res.events, ["app copy", "ensure_uv", "python install", "venv --relocatable", "pip sync",
+    "stop on 3.14.0", "restart on 3.14.10"]);
   assert.deepEqual(await leftBeside(dir), []);
 
   // a board that cannot be stopped: the new one is taken away, the old .venv stays

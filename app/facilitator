@@ -2133,10 +2133,6 @@ def cmd_restart(args):
     cfg = load_config()
     port = cfg["port"]
     dry = "--dry-run" in args
-    # a .venv on a 3.14 too old to block the compromised eMudhra keys is moved
-    # onto APP_PYTHON first, built while the board still runs and put in place
-    # once the board is stopped, so the restart starts it on the new one
-    lift_env(dry, stop=True)
 
     # a change to the app's own code first: the new copy takes the board over as it
     # runs, and nothing happens when the app did not change. then, while the app
@@ -2145,6 +2141,12 @@ def cmd_restart(args):
     if app["installed"]:
         app_looked_at = True
         app = bring_in_new_copy(app, int(port), dry)
+    # a .venv on a 3.14 too old to block the compromised eMudhra keys is moved
+    # onto APP_PYTHON next, built while the board still runs and put in place
+    # once the board is stopped, so the restart starts it on the new one. It
+    # comes after the app's step, so a new copy of the app takes over a board
+    # still running on the .venv it was started from
+    lift_env(dry, stop=True)
     # after the app's rebuild, which names its own stage, if one happened
     stage("restarting")
     if app["running"]:
