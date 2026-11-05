@@ -667,7 +667,16 @@
       ".cf-bullet2::before": {
         content: '"\\2022"', WebkitTextFillColor: "transparent", WebkitTextStroke: ".04em currentColor",
       },
-      ".cf-bullet3::before": { content: '"\\25AA"' },
+      // the square is drawn, not typed: the face has no square, so a glyph would
+      // come from whichever font the machine falls back to, larger than the disc
+      // and a little lower. it is a one-em box shrunk to the disc's size with a
+      // transform, which paints between pixels as the disc's edges do where a
+      // sized box would snap to whole ones, and its centre is the line's middle
+      // plus the little the disc stands below it
+      ".cf-bullet3::before": {
+        content: '""', left: "50%", right: "auto", top: "0", width: "1em", height: "1em",
+        transform: "translate(-50%, calc(.5lh + .005em - 50%)) scale(.2425)", background: "currentColor",
+      },
       // the item's own text column. the pull is what stands in front of the
       // first line's words, which is the column on a line that carries a marker
       // or an indent and nothing at all on a line that carries neither
