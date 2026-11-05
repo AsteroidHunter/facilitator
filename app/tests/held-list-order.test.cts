@@ -1,6 +1,7 @@
 // The list held still after a send, without a browser: the order left and right
 // walk, its catch-up on a click in the list and after a quiet spell, a card leaving
-// Doing, and the jump to the card that has waited longest reading the real order.
+// Doing, a new card going above the held cards at once, and the jump to the card that
+// has waited longest reading the real order.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
@@ -188,15 +189,52 @@ test("a card closed or deleted meanwhile drops out of the held order at once", (
   assert.equal(page.held(), true, "the rest of the list stays held");
 });
 
-test("a new card waits below the held cards and takes its place when the list catches up", () => {
+test("a new card goes above the held cards at once, and the held cards stay where they are", () => {
   const state = lane();
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder(page.sandbox.selectedId);
   sent(state, "b");
   state.boxes.push(card("n", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 100 }));
-  assert.deepEqual(page.shown(), ["a", "b", "c", "w", "n"]);
+  assert.deepEqual(page.shown(), ["n", "a", "b", "c", "w"], "the new card is on top, the held cards keep their order");
+  assert.equal(page.held(), true);
   page.clickInList();
-  assert.deepEqual(page.shown(), ["n", "a", "c", "b", "w"]);
+  assert.deepEqual(page.shown(), ["n", "a", "c", "b", "w"], "when the list catches up the new card is still on top");
+});
+
+test("with no hold running a new card is on top, as the board's own order has it", () => {
+  const state = lane();
+  const page = logicWith(state, "b");
+  state.boxes.push(card("n", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 100 }));
+  assert.equal(page.held(), false);
+  assert.deepEqual(page.shown(), ["n", "a", "b", "c", "w"]);
+});
+
+test("several new cards made during a hold keep the board's order, newest on top, above the held cards", () => {
+  // n0 was already in the list when B was sent on, so it is held; n1 and n2 come after
+  const state = lane();
+  state.boxes.push(card("n0", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 50 }));
+  const page = logicWith(state, "b");
+  assert.deepEqual(page.shown(), ["n0", "a", "b", "c", "w"]);
+  page.sandbox.holdListOrder(page.sandbox.selectedId);
+  sent(state, "b");
+  state.boxes.push(card("n1", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 100 }));
+  state.boxes.push(card("n2", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 101 }));
+  assert.deepEqual(page.shown(), ["n2", "n1", "n0", "a", "b", "c", "w"]);
+  assert.deepEqual(page.real(), ["n2", "n1", "n0", "a", "c", "b", "w"]);
+});
+
+test("a card that is not new and comes into Doing during a hold still waits below the held cards", () => {
+  const state = lane();
+  state.boxes.push(card("d", { docked: true, state: "queued", ball: "me", ts: 50 }));
+  const page = logicWith(state, "b");
+  page.sandbox.holdListOrder(page.sandbox.selectedId);
+  sent(state, "b");
+  assert.deepEqual(page.shown(), ["a", "b", "c", "w"]);
+  Object.assign(state.boxes.find(b => b.id === "d")!, { docked: false });
+  assert.deepEqual(page.shown(), ["a", "b", "c", "w", "d"]);
+  assert.equal(page.held(), true);
+  page.clickInList();
+  assert.deepEqual(page.shown(), ["a", "c", "b", "d", "w"]);
 });
 
 test("a send on a docked card holds nothing and lets a held list go", () => {

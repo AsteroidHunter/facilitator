@@ -2573,8 +2573,10 @@ function sortedPool(state, scoped){
 // while the reader moves between cards: each card changes colour where it stands,
 // and left and right walk the order on screen. a card that leaves Doing (closed,
 // docked, deferred) or is deleted is out of the list at once; a card that comes
-// into Doing meanwhile, a new one among them, waits below the held cards. the list
-// takes its real order again when the reader clicks or taps in it, or
+// into Doing meanwhile waits below the held cards, but a new card, one nobody has
+// written to yet, goes above them all at once, where the real order puts it, so
+// the card the reader has just made is on top and not at the bottom until the hold
+// ends. the list takes its real order again when the reader clicks or taps in it, or
 // HELD_ORDER_IDLE_MS after the latest send. keys and taps elsewhere do not hold it
 // longer: typing on the next cards would keep a sent card in its old place for as
 // long as the reader works. it is held for the project it was taken in, and a
@@ -2590,7 +2592,7 @@ function heldPool(pool){
   if (!held || held.owner !== activeOwner) return pool;
   if (held.newest !== !!waitNewestFirst()){ dropHeldOrder(); return pool; }
   const doing = pool.filter(b => viewFilterFor(b, "todo"));
-  const rank = new Map(doing.map((b, i) => [b.id, held.at.get(b.id) ?? held.at.size + i]));
+  const rank = new Map(doing.map((b, i) => [b.id, held.at.get(b.id) ?? (queueState(b) === "new" ? i - doing.length : held.at.size + i)]));
   doing.sort((a, b) => rank.get(a.id) - rank.get(b.id));
   return [...doing, ...pool.filter(b => !viewFilterFor(b, "todo"))];
 }
