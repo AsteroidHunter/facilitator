@@ -121,13 +121,34 @@ test("a card that is gone, in the Bin, or not a meta card is not deleted", async
 const agentKeyed = (route: string, body = "") => fetch(board.origin + route, { method: "POST", headers: board.keyed(), body });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-test("typing reported on the card, from any page, keeps it while the hold lasts", async () => {
+test("typing ever reported on the card, from any page, keeps it past the typing hold and a restart", async () => {
+  const rev = async () => (await call("GET", "/state")).body.rev as number;
   const id = await made();
-  await post(`/typing?box=${id}`);                 // a box or a name being typed in on another device
+  const before = await rev();
+  await post(`/typing?box=${id}`);                 // words or a name being typed in on another device
   assert.equal(await asked(id), "kept");
+  await sleep(1200);                                // the hold is one second here: a pause in the typing
+  assert.equal(await asked(id), "kept", "the card went when the typing hold ran out");
+  const marked = await rev();
+  assert.equal(marked, before + 1, "the first report is one save");
+  await post(`/typing?box=${id}`);
+  await post(`/typing?box=${id}`);
+  assert.equal(await rev(), marked, "a later report saved again");
+  assert.equal(JSON.parse(await readFile(path.join(board.data, "state.json"), "utf8")).boxes
+    .find((b: { id: string }) => b.id === id).typed, true, "the mark is not in the file");
+  await board.restart();                            // the typing clock is memory only; the mark is not
+  assert.equal(await asked(id), "kept", "the card went with the restart");
   assert.ok(await present(id));
-  await sleep(1200);                                // the hold is one second here
-  assert.equal(await asked(id), "deleted", "a card with no typing in the last second was kept");
+  const quiet = await made();                       // a card nobody typed in still goes
+  assert.equal(await asked(quiet), "deleted");
+});
+
+test("a report on a card an agent made marks nothing and saves nothing", async () => {
+  const byAgent = (await (await agentKeyed("/create?owner=facilitator")).json()).id as string;
+  const before = (await call("GET", "/state")).body.rev;
+  await post(`/typing?box=${byAgent}`);
+  assert.equal((await call("GET", "/state")).body.rev, before);
+  assert.equal((await call("POST", "/typing?box=nope")).status, 400);
 });
 
 test("a card holding a magic box is kept, with or without widget messages", async () => {

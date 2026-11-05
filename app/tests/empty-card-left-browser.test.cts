@@ -488,3 +488,22 @@ test("a name or words being typed on another device keep a card the first device
     assert.ok(await stays(worded), "words being typed on another device were deleted");
   } finally { await macPage.close(); await phonePage.close(); await deviceA.close(); await deviceB.close(); }
 });
+
+test("words typed on another device and then a pause past the typing hold keep the card and the words", async () => {
+  const deviceA = await browser.createBrowserContext(), deviceB = await browser.createBrowserContext();
+  const macPage = await mac.open(deviceB);
+  const phonePage = await phone.open(deviceA);
+  try {
+    const id = await mac.make(macPage);                 // made on the Mac
+    await phonePage.waitForFunction((cardId: string) => !!els[cardId], { timeout: 10000 }, id);
+    await phonePage.evaluate((cardId: string) => select(cardId), id);
+    await phone.typeBox(phonePage, "words from the phone");   // kept on the phone alone
+    await pause(4200);                                  // the typing hold is 3.5 s: the person stops to think
+    await mac.other(macPage);                           // and the Mac moves off the card
+    assert.equal(await macPage.evaluate(() => selectedId), "0", "the Mac did not leave the card");
+    assert.ok(await stays(id), "the card went while words were typed in it on the phone");
+    await pause(1500);                                  // a reading or two on the phone
+    assert.equal(await phonePage.evaluate((cardId: string) => els[cardId] ? els[cardId].ta.value : null, id), "words from the phone");
+    assert.match(await phonePage.evaluate(() => localStorage.getItem("composedrafts") || ""), /words from the phone/, "the phone's saved words were cleared");
+  } finally { await macPage.close(); await phonePage.close(); await deviceA.close(); await deviceB.close(); }
+});

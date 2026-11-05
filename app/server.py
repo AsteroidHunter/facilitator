@@ -313,9 +313,9 @@ Endpoints:
                                /create) can go; one with a message, a pending or
                                widget post, a reminder, a magic box, an agent's
                                context, link, work-done mark or worktree, a title
-                               that is not the board's own made-up name, or typing
-                               reported on it (POST /typing) within the typing
-                               hold is left as it is (never closed to done).
+                               that is not the board's own made-up name, or any
+                               typing ever reported on it (POST /typing) is left
+                               as it is (never closed to done).
                                {ok, action}, action "deleted", "kept" or "gone"
                                (already not on the board)
   POST /bin?box=ID          -> move any card to the Bin, the Mac board's garbage
@@ -8257,7 +8257,8 @@ def _get_navimg(q: Query, _):
 # via=voice, is never held: each spoken message is whole when it lands and the
 # person is waiting to hear the answer, so its sends and typing reports start
 # nothing. Memory only: nothing here is saved, written to the transcript or
-# shown, and the card itself is not touched.
+# shown, and the card itself is not touched, but for the one mark a card a page
+# made is given by its first report (typed), which /discard reads (_post_typing).
 _typed_at: dict[str, float] = {}   # card id -> time.monotonic() of the last change
 _voice_cards: set[str] = set()     # card ids sent a via=voice message; ids are never reused
 
@@ -8284,9 +8285,18 @@ def _post_typing(q: Query, _):
     now = time.monotonic()
     bid = q.one("box")
     with _lock:
-        if _box(bid) is None:
+        box = _box(bid)
+        if box is None:
             return 400, {"error": "bad box"}
         _typing_change(bid, now)
+        # the words typed stay on the device they were typed on and never reach
+        # the board, so /discard cannot see them: the first report on a card a
+        # page made is written down on the card (typed), once and for good, since
+        # the clock above is memory only and runs out after the typing hold. one
+        # save a card, and none for any other card
+        if box.get("by_hand") and not box.get("typed"):
+            box["typed"] = True
+            _save()
     return 200, {"ok": True}
 
 
@@ -12937,8 +12947,9 @@ def _post_discard(q: Query, text: str):
     not. A card goes no further than the board knows it is empty: a message, a
     reminder, a magic box and the rest of _DISCARD_KEEPS keep it, so does a title
     other than the board's own made-up name (typed, or set by an agent), and so
-    does typing on it from any page within the typing hold (POST /typing), which
-    is how a box or a title being typed in on another device is seen."""
+    does any typing reported on it from any page (POST /typing, kept as typed),
+    which is how words in a box or a name typed on another device are seen: they
+    are kept on that device alone, and a pause in the typing is not an empty box."""
     bid = q.one("box")
     with _lock:
         box = _box(bid)
@@ -12948,7 +12959,7 @@ def _post_discard(q: Query, text: str):
                 or any(box.get(k) for k in _DISCARD_KEEPS)
                 or any(link["to"] == bid for other in _state["boxes"] for link in _card_links(other))
                 or (box["title"] and box["title"] not in FAIRY_NAMES)
-                or _typing_left(bid, time.monotonic()) > 0):
+                or box.get("typed") or _typing_left(bid, time.monotonic()) > 0):
             return 200, {"ok": True, "action": "kept"}
         action = _remove_empty_meta_box(box)
         _save()
@@ -15463,7 +15474,7 @@ ROUTES = [
     Route("/schedules", _endpoint(_get_schedules), methods=["GET"]),
     Route("/schedules/all", _endpoint(_get_schedules_all), methods=["GET"]),
     Route("/work-done", _state_endpoint(_post_work_done, "text"), methods=["POST"]),
-    Route("/typing", _endpoint(_post_typing), methods=["POST"]),
+    Route("/typing", _state_endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
     # a refusal and nothing else, so a plain endpoint: it never takes the lock
