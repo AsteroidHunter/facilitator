@@ -3253,19 +3253,22 @@ def follow_bridge(requested, port):
 # Neither ever removes this folder, and uninstall never
 # stops a running server: it refuses while one is up and says so.
 MIN_PYTHON = (3, 9)     # the floor this command runs on: the python3 macOS ships
-APP_PYTHON = "3.14"     # the one Python .venv is built on, which the board is tested on;
-                        # keep in step with MANAGED_PYTHON in install.sh
-UV_MIN = (0, 9, 0)      # the first uv that installs Python 3.14.0 rather than a release
-                        # candidate; keep in step with UV_MIN in install.sh
+APP_PYTHON = "3.14.10"  # the one Python .venv is built on, which the board is tested on,
+                        # and the oldest 3.14 a .venv may stay on: 3.14.10 is the first
+                        # whose ssl module distrusts the compromised eMudhra CA keys
+                        # (CVE-2026-115557). Keep in step with MANAGED_PYTHON in
+                        # install.sh and the floor in server.py
+UV_MIN = (0, 13, 6)     # the first uv that installs Python 3.14.10; keep in step with
+                        # UV_MIN in install.sh
 UV_HOME_BINS = ("~/.local/bin/uv", "~/.cargo/bin/uv")
 HELD_LINES = 10         # how many of a failed step's own last lines are shown;
                         # keep in step with HELD_LINES in install.sh
 # uv's own installer, locked to one release: it is run only when the file that
 # comes back has exactly this fingerprint. Move both together, here and in
 # install.sh, and take the fingerprint from a download of that exact address.
-UV_PIN = "0.12.22"
+UV_PIN = "0.13.7"
 UV_INSTALL_URL = f"https://astral.sh/uv/{UV_PIN}/install.sh"
-UV_INSTALL_SHA256 = "58488ae8dbd0773134c92c85e901430e33f99d975bd7f929d26aa9ab0c2f9390"
+UV_INSTALL_SHA256 = "d263ee68314cf5bea36b08e6bd9e2c4563240d7adb73756cf33af5c199b92db4"
 TESTS_DIR = HERE / "tests"
 INSTALL_RECORD = DATA / ".facilitator-install.json"
 # what install may make, by the names its record has always used; where each
@@ -3465,9 +3468,10 @@ def run_held(argv, cwd=DATA, env=None):
 
 
 def env_python():
-    """The Python .venv is built on, as "3.14", read from .venv/pyvenv.cfg
-    without running anything. None when .venv/bin/python3 cannot be run (no
-    file, or a link whose Python was removed) or the file names no version."""
+    """The Python .venv is built on, as "3.14.10", read from .venv/pyvenv.cfg
+    without running anything; a file that names no patch reads as patch 0.
+    None when .venv/bin/python3 cannot be run (no file, or a link whose Python
+    was removed) or the file names no version."""
     if not os.access(VENV_PYTHON, os.X_OK):
         return None
     try:
@@ -3479,8 +3483,19 @@ def env_python():
         if key.strip() in ("version_info", "version"):
             parts = value.strip().split(".")
             if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-                return f"{int(parts[0])}.{int(parts[1])}"
+                patch = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+                return f"{int(parts[0])}.{int(parts[1])}.{patch}"
     return None
+
+
+def env_python_kept(have):
+    """Whether a .venv on that Python, as env_python reads it, may stay: the
+    minor APP_PYTHON names, at APP_PYTHON's patch or newer."""
+    if have is None:
+        return False
+    numbers = tuple(int(part) for part in have.split("."))
+    floor = tuple(int(part) for part in APP_PYTHON.split("."))
+    return numbers[:2] == floor[:2] and numbers >= floor
 
 
 # set once ensure_env has stopped this folder's board to rebuild .venv, so a
@@ -3553,7 +3568,7 @@ def build_env(uv, have, quiet):
                          *held_lines("uv", done.stdout, done.stderr),
                          "See the output above, then run ./install.sh again."))
     got = env_python()
-    if got != APP_PYTHON:
+    if not env_python_kept(got):
         made = f"on Python {got}" if got else "but its Python could not be read"
         sys.exit(problem(f"uv made .venv {made}, not on Python {APP_PYTHON}.",
                          "See the output above, then run ./install.sh again."))
@@ -3565,7 +3580,8 @@ def build_env(uv, have, quiet):
 def ensure_env(uv, quiet=False):
     """Make .venv stand on Python APP_PYTHON with the pinned packages in it,
     each file checked against the fingerprint requirements.txt gives it, so
-    nothing unlisted or changed goes in. A .venv already on it is kept; one that is missing, broken or on any other
+    nothing unlisted or changed goes in. A .venv already on it, or on a newer
+    3.14, is kept; one that is missing, broken, on an older 3.14 or on any other
     Python is built again, so every checkout runs the Python the board is tested
     on. The sync runs either way because it is idempotent and is how a changed
     requirements file is picked up. quiet prints nothing unless a step fails or
@@ -3575,9 +3591,9 @@ def ensure_env(uv, quiet=False):
     make_data()
     have = env_python()
     stopped = False
-    if have == APP_PYTHON:
+    if env_python_kept(have):
         if not quiet:
-            ok(f"Environment found in .venv (Python {APP_PYTHON}).")
+            ok(f"Environment found in .venv (Python {have}).")
     else:
         stopped = build_env(uv, have, quiet)
     done = run_held([uv, "pip", "sync", "--require-hashes", "--python", ".venv/bin/python",

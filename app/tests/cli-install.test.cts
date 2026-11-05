@@ -108,7 +108,7 @@ function loadCli(dir: string) {
 // npmFails: npm ci stops partway, after it has made the folder. shFails: the
 // uv installer script, run by sh, prints its lines and then exits with an error;
 // either way it prints progress lines of its own, as the real one does.
-function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 0.11.18 (fake)",
+function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 0.13.7 (fake)",
   installer = "good", sha256sum = "/fake/sha256sum", shasum = null, npmFails = false, shFails = false }: { uv?: boolean; node?: boolean; brew?: boolean; up?: boolean | "refused"; uvSays?: string; installer?: "good" | "tampered" | "empty"; sha256sum?: string | null; shasum?: string | null; npmFails?: boolean; shFails?: boolean } = {}) {
   const served = { good: "INSTALLER", tampered: "b'#!/bin/sh\\necho changed\\n'", empty: "b''" }[installer];
   const tool: (path: string | null) => string = path => path ? JSON.stringify(path) : "None";
@@ -134,7 +134,7 @@ function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 
     "    if argv[:2] == [UV, 'venv']:",
     "        venv = cli.DATA/'.venv'",
     "        (venv/'bin').mkdir(parents=True, exist_ok=True)",
-    "        (venv/'pyvenv.cfg').write_text('home = /fake\\nversion_info = 3.14.0\\n')",
+    "        (venv/'pyvenv.cfg').write_text('home = /fake\\nversion_info = 3.14.10\\n')",
     "        for name in ('python', 'python3'):",
     "            (venv/'bin'/name).write_text('#!/bin/sh\\n')",
     "            os.chmod(venv/'bin'/name, 0o755)",
@@ -277,7 +277,7 @@ test("install creates the environment and the config in one run, and no test pac
 
   assert.doesNotMatch(res.out, /runs this setup/, "the version of the Python that runs the setup was printed:\n" + res.out);
   assert.match(res.out, /✓ uv found\./);
-  assert.match(res.out, /✓ uv found\.\n✓ Python 3\.14 environment ready\.\n✓ Packages installed\.\n$/);
+  assert.match(res.out, /✓ uv found\.\n✓ Python 3\.14\.10 environment ready\.\n✓ Packages installed\.\n$/);
   assert.doesNotMatch(res.out, /Setting up|Installing the packages|Board settings created|Starting board created/,
     "a line between the two ready lines was printed:\n" + res.out);
   assert.doesNotMatch(res.out, /CPython|virtual environment|requirements\.txt|run\.config\.json|seed\.json|Board installed|Config lives|are in use here/,
@@ -291,9 +291,9 @@ test("install creates the environment and the config in one run, and no test pac
   // that stands on it, which stands before the packages go in
   const lines = res.calls.map(c => c.join(" "));
   const at: (line: string) => number = line => lines.indexOf(line);
-  assert.ok(at(`${UV} python install --no-bin 3.14`) >= 0, lines.join(" | "));
-  assert.ok(at(`${UV} python install --no-bin 3.14`) < at(`${UV} venv --clear --managed-python --python 3.14 .venv`), lines.join(" | "));
-  assert.ok(at(`${UV} venv --clear --managed-python --python 3.14 .venv`) < at(`${UV} pip sync --require-hashes --python .venv/bin/python ${path.join(dir, "requirements.txt")}`), lines.join(" | "));
+  assert.ok(at(`${UV} python install --no-bin 3.14.10`) >= 0, lines.join(" | "));
+  assert.ok(at(`${UV} python install --no-bin 3.14.10`) < at(`${UV} venv --clear --managed-python --python 3.14.10 .venv`), lines.join(" | "));
+  assert.ok(at(`${UV} venv --clear --managed-python --python 3.14.10 .venv`) < at(`${UV} pip sync --require-hashes --python .venv/bin/python ${path.join(dir, "requirements.txt")}`), lines.join(" | "));
   // .venv is made in data/, beside app/, and never beside the code
   const venvCall = res.calls.findIndex(c => c[0] === UV && c[1] === "venv");
   assert.ok(venvCall >= 0);
@@ -342,7 +342,7 @@ test("a second install changes nothing and says so", async () => {
 
   assert.equal(again.exit, null, again.out);
   assert.ok(installed(again.files));
-  assert.match(again.out, /✓ Environment found in \.venv \(Python 3\.14\)\./);
+  assert.match(again.out, /✓ Environment found in \.venv \(Python 3\.14\.10\)\./);
   assert.match(again.out, /✓ run\.config\.json found\./);
   assert.match(again.out, /✓ seed\.json found\./);
 
@@ -362,7 +362,7 @@ test("install --dev adds the test packages from the lockfile, without running an
   assert.equal(res.npm_cwd, path.join(dir, "tests"), "npm ci did not run against tests/package.json");
   assert.deepEqual([res.files.root_node_modules, res.files.package_json, res.files.package_lock], [false, false, false],
     "the test packages went into the checkout's root");
-  assert.match(res.out, /✓ Python 3\.14 environment ready\.\n✓ Packages installed\.\nInstalling the packages the tests need\.\n✓ Packages for the tests installed\.\n$/, res.out);
+  assert.match(res.out, /✓ Python 3\.14\.10 environment ready\.\n✓ Packages installed\.\nInstalling the packages the tests need\.\n✓ Packages for the tests installed\.\n$/, res.out);
   assert.doesNotMatch(res.out, /npm|package-lock|Board installed/, "npm's own lines or a file name were printed:\n" + res.out);
   const lines = res.calls.map(c => c.join(" "));
   assert.ok(lines.indexOf(NPM_CI.join(" ")) > lines.findIndex(line => line.startsWith(`${UV} pip sync`)), "the test packages came before the board's own");
@@ -558,8 +558,8 @@ test("a failed step's held output is cut to its last ten lines, without colour, 
   assert.deepEqual(res.none, []);
 });
 
-const UV_PIN = "0.12.22";
-const UV_PIN_SHA256 = "58488ae8dbd0773134c92c85e901430e33f99d975bd7f929d26aa9ab0c2f9390";
+const UV_PIN = "0.13.7";
+const UV_PIN_SHA256 = "d263ee68314cf5bea36b08e6bd9e2c4563240d7adb73756cf33af5c199b92db4";
 
 test("the uv installer is one exact version, fetched over https only and run only as downloaded", async () => {
   const dir = await freshClone();
@@ -612,10 +612,12 @@ test("where sha256sum already exists the installer is given no stand-in, and wit
   assert.equal(none.calls.some(c => c[0] === "sh"), false);
 });
 
-test("a uv older than 0.9.0, or one that cannot say its version, stops install in one line before anything is made", async () => {
-  const TAIL = " is too old to install Python 3.14: upgrade it to 0.9.0 or newer (uv self update), then run ./install.sh again.";
+test("a uv older than 0.13.6, or one that cannot say its version, stops install in one line before anything is made", async () => {
+  const TAIL = " is too old to install Python 3.14.10: upgrade it to 0.13.6 or newer (uv self update), then run ./install.sh again.";
   for (const [label, options, who] of [
     ["found", { uvSays: "uv 0.8.19 (Homebrew 2025-09-19)" }, "uv 0.8.19"],
+    ["found, too old for 3.14.10", { uvSays: "uv 0.11.18 (Homebrew 2026-06-01 aarch64-apple-darwin)" }, "uv 0.11.18"],
+    ["found, one short", { uvSays: "uv 0.13.5" }, "uv 0.13.5"],
     ["just installed", { uv: false, uvSays: "uv 0.8.19" }, "uv 0.8.19"],
     ["unreadable", { uvSays: "something else" }, `The uv at ${UV}, whose version could not be read,`],
   ] as [string, { uv?: boolean; uvSays?: string }, string][]) {
@@ -627,8 +629,8 @@ test("a uv older than 0.9.0, or one that cannot say its version, stops install i
     assert.equal(res.files.run_config, false, label);
     assert.equal(res.calls.some(c => c[0] === UV && c[1] !== "--version"), false, `${label}: uv was used anyway`);
   }
-  // 0.9.0 itself is enough, and 0.10 is newer than 0.9
-  for (const uvSays of ["uv 0.9.0", "uv 0.10.2 (Homebrew)"]) {
+  // 0.13.6 itself is enough, and 0.13.10 is newer than 0.13.6
+  for (const uvSays of ["uv 0.13.6", "uv 0.13.10 (Homebrew)"]) {
     const dir = await freshClone();
     const res = await run(dir, stubs({ uvSays }) + "\n" + snapshot("cli.cmd_install(['install'])"));
     assert.equal(res.exit, null, `${uvSays}: ${res.out}`);

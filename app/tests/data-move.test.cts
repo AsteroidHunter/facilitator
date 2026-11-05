@@ -109,10 +109,10 @@ function script(file: string, text: string) {
 // and its package sync does nothing; it says a version new enough
 const FAKE_UV = `#!/bin/sh
 case "$1" in
-  --version) echo "uv 0.11.18 (fake)" ;;
+  --version) echo "uv 0.13.7 (fake)" ;;
   venv)
     mkdir -p .venv/bin
-    printf 'home = /fake\\nversion_info = 3.14.0\\n' > .venv/pyvenv.cfg
+    printf 'home = /fake\\nversion_info = 3.14.10\\n' > .venv/pyvenv.cfg
     printf '#!/bin/sh\\nexec "%s" "$@"\\n' ${JSON.stringify(PYTHON)} > .venv/bin/python3
     cp .venv/bin/python3 .venv/bin/python
     chmod +x .venv/bin/python .venv/bin/python3 ;;
@@ -246,7 +246,7 @@ function fillOldBoard(w: DataMoveWorld) {
   fs.mkdirSync(path.join(w.user, "tests", "__pycache__"), { recursive: true });
   fs.writeFileSync(path.join(w.user, "tests", "__pycache__", "test_profile.cpython-314.pyc"), "bytecode");
   fs.mkdirSync(path.join(w.user, ".venv", "bin"), { recursive: true });
-  fs.writeFileSync(path.join(w.user, ".venv", "pyvenv.cfg"), "home = /fake\nversion_info = 3.14.0\n");
+  fs.writeFileSync(path.join(w.user, ".venv", "pyvenv.cfg"), "home = /fake\nversion_info = 3.14.10\n");
   script(path.join(w.user, ".venv", "bin", "python3"), `#!/bin/sh\nexec ${JSON.stringify(PYTHON)} "$@"\n`);
   fs.copyFileSync(path.join(w.user, ".venv", "bin", "python3"), path.join(w.user, ".venv", "bin", "python"));
 }

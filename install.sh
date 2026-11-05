@@ -11,12 +11,12 @@ CODEX_URL='https://developers.openai.com/codex/cli'
 # uv's own installer, locked to one release and run only when what comes back
 # has exactly this fingerprint; keep both in step with UV_PIN and
 # UV_INSTALL_SHA256 in app/facilitator.
-UV_PIN='0.12.22'
+UV_PIN='0.13.7'
 UV_INSTALL_URL="https://astral.sh/uv/$UV_PIN/install.sh"
-UV_INSTALL_SHA256='58488ae8dbd0773134c92c85e901430e33f99d975bd7f929d26aa9ab0c2f9390'
+UV_INSTALL_SHA256='d263ee68314cf5bea36b08e6bd9e2c4563240d7adb73756cf33af5c199b92db4'
 MIN_PYTHON='3.9'      # runs the setup and the command; keep in step with MIN_PYTHON in app/facilitator
-MANAGED_PYTHON='3.14' # the Python data/.venv is built on; keep in step with APP_PYTHON in app/facilitator
-UV_MIN='0.9.0'        # the first uv that installs Python 3.14.0; keep in step with UV_MIN in app/facilitator
+MANAGED_PYTHON='3.14.10' # the Python data/.venv is built on, and the oldest 3.14 it may stay on; keep in step with APP_PYTHON in app/facilitator
+UV_MIN='0.13.6'       # the first uv that installs Python 3.14.10; keep in step with UV_MIN in app/facilitator
 HELD_LINES=10         # how many of a failed step's own last lines are shown; keep in step with app/facilitator
 
 DEV_FLAG=''
