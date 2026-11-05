@@ -6589,9 +6589,9 @@ function select(id, opts){
   // card whose row has no field is a no-op.
   if (els[id].tick) els[id].tick();
   syncDesktopHistoryAvailability(id);
-  // the card left after a send takes its real place now, and the list with it
-  // (releaseHeldOrder, card-logic.js). a step or a jump has read this card off
-  // the held list already, so it is the one that stood beside the card sent on
+  // the card left after a send takes its real place now (releaseHeldOrder,
+  // card-logic.js). a step or a jump has read this card off the list with the
+  // sent card still in its place, so it is the one that stood beside it
   if (left) releaseHeldOrder();
   // the ticket rows re-render only on the board's next reading; the selection
   // shadow must move the instant of the click, so flip the class directly,
@@ -7797,7 +7797,7 @@ async function doSend(id, opts){
   if (!text) return;
   const reopen = boxDone(id);   // before the send; the poll below clears the flag
   const followView = captureSentView(id);
-  holdListOrder(id);   // the list keeps the order on screen while the reader works
+  holdListOrder(id);   // the card keeps its place on screen while the reader is on it
   // the words leave the row at the press and stand in the sent panel; one that
   // does not get through stays there under its mark, and the cross gives them back
   const motion = armSentMotion(el);
@@ -12755,7 +12755,7 @@ poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) :
 // the cards waiting on the reader are listed newest turn first when the board's
 // waitnewest setting is "1", and oldest first otherwise (the settings page)
 waitNewestFirst = () => settingsStore.getItem("waitnewest") === "1";
-// the list held still after a send (holdListOrder) catches up on a click in it
+// the card held in its place after a send (holdListOrder) takes its real place on a click in the list
 installHeldOrder(document.getElementById("tickets"), () => { if (lastState) renderCarousel(lastState); });
 
 function carouselRow(state){

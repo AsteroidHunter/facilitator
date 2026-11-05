@@ -2522,18 +2522,20 @@ function waitingSince(b: HostBox){ return b.agentTs || b.ts || Number.MAX_SAFE_I
 // counts as the most recent
 function restedSince(b: HostBox, field: "dockedTs" | "parkedTs" | "doneTs"){ return b[field] || Number.MAX_SAFE_INTEGER; }
 
-// the lane's cards in the order the lists draw them: the order below, with Doing
-// kept as the reader saw it while the list holds still (heldPool). real asks for
-// the order below alone, which is what the jump to the card that has waited
-// longest reads
+// the lane's cards in the order the lists draw them: the order below, with the
+// card the reader has just sent on kept in its place in Doing while it is on
+// screen (heldCards). real asks for the order below alone, which is what the jump
+// to the card that has waited longest reads
 function poolOf(state: HostState, real = false){
-  const pool = sortedPool(state, true);
-  return real ? pool : heldPool(pool);
+  return sortedPool(state, true, real ? null : heldCards());
 }
 // the order the board's record gives. scoped narrows it to the page's own scope
-// (poolScope), which leaves the order of the cards it keeps as it was
-function sortedPool(state: HostState, scoped: boolean){
+// (poolScope), which leaves the order of the cards it keeps as it was. held: the
+// cards that sort in Doing as they stood when they were sent on, each by its
+// copy from that moment, while the rest sort as they are
+function sortedPool(state: HostState, scoped: boolean, held: Map<string, HostBox> | null = null){
   const keep = scoped && poolScope ? poolScope(state) : null;
+  const sortAs = (x: HostBox) => held?.get(x.id) || x;
   const legacy = (a: HostBox, b: HostBox, newest?: boolean) => {
     // an untouched new card stays on top; the first send drops it into the
     // waiting group; anything green (in progress) sinks below all of that
@@ -2562,86 +2564,53 @@ function sortedPool(state: HostState, scoped: boolean){
       const pa = part(a), pb = part(b);
       if (pa !== pb) return pa - pb;
       if (pa) return restedSince(b, stamp[pa]) - restedSince(a, stamp[pa]) || legacy(a, b);
-      return legacy(a, b, newest);
+      return legacy(sortAs(a), sortAs(b), newest);
     });
 }
 
-// ---- the list held still while the reader works ----------------------------------
+// ---- the card sent on, held in its place while the reader is on it -------------
 // a send turns its card grey or green, which sorts it down below the cards still
-// waiting on the reader, so the arrows would step from where it dropped to. so
-// the send takes the Doing list as it stands, and the list keeps that order while
-// the reader stays on the card: each card changes colour where it stands, and a
-// step left or right reads the order on screen, so it lands on the card that stood
-// beside the one sent on. a card that leaves Doing (closed, docked, deferred) or is
-// deleted is out of the list at once; a card that comes into Doing meanwhile waits
-// below the held cards, but a new card, one nobody has written to yet, is taken
-// into the hold at the top the first time the list sees it (holdFreshCards): the
-// card the reader has just made is on top at once and not at the bottom until the
-// hold ends, and it keeps that place through its own first send, the claim and the
-// reply like every other held card. the list takes its real order again as soon
-// as the reader moves away from the card, so a card left never waits in its old
-// place: when the card on screen changes (select on both pages, and the small
-// card's step on the board, each after the step or the jump has picked its card
-// off the list), when the phone's list comes out over the card, and on a click or
-// tap in the list. a reader who stays on the card has it catch up
-// HELD_ORDER_IDLE_MS after the latest send. it is held for the project it was
-// taken in, and a change of the waiting order setting lets it go
-const HELD_ORDER_IDLE_MS = 30000;
-let heldOrder: { owner: string; newest: boolean; at: Map<string, number> } | null = null;
-let heldOrderIdle: ReturnType<typeof setTimeout> | null = null;
+// waiting on the reader, so it would jump away under the reader and the arrows
+// would step from where it dropped to. so the send keeps that one card where it
+// stood: it sorts in Doing by a copy of itself taken at the send, and changes
+// colour where it stands, while every other card sorts as it is at all times (a
+// reply lifts its card at once, a new card goes on top, a card left goes to its
+// place). a step left or right reads the list on screen, so it lands on the card
+// that stood beside the one sent on. a second send on it keeps the first copy. a
+// new card, one nobody has written to yet, sorts as new by its copy, so it stays
+// on top through its own first send. the card takes its real place as soon as the
+// reader moves away from it: when the card on screen changes (select on both
+// pages, and the small card's step on the board, each after the step or the jump
+// has picked its card off the list), when the phone's list comes out over it, and
+// on a click or tap in the list. a card that leaves Doing (closed, docked,
+// deferred) or is deleted is out of the list at once. it is held for the project
+// it was taken in, a send on a card outside Doing lets it go (that card comes into
+// Doing in its real place), and so does a change of the waiting order setting
+let heldOrder: { owner: string; newest: boolean; cards: Map<string, HostBox> } | null = null;
 // heldOrderRedraw: how a page draws its list again once it has caught up
 let heldOrderRedraw: (() => void) | null = null;
 
-function heldPool(pool: HostBox[]){
+// the cards held where they were sent on, for the project on screen, or none
+function heldCards(){
   const held = heldOrder;
-  if (!held || held.owner !== activeOwner) return pool;
-  if (held.newest !== !!waitNewestFirst()){ dropHeldOrder(); return pool; }
-  const doing = pool.filter(b => viewFilterFor(b, "todo"));
-  holdFreshCards(held, doing);
-  const rank = new Map(doing.map((b, i) => [b.id, held.at.get(b.id) ?? held.at.size + i]));
-  doing.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
-  return [...doing, ...pool.filter(b => !viewFilterFor(b, "todo"))];
+  if (!held || held.owner !== activeOwner) return null;
+  if (held.newest !== !!waitNewestFirst()){ heldOrder = null; return null; }
+  return held.cards;
 }
-// a new card that is not in the hold yet is put in it, above every held card; doing
-// is in the board's order, newest first, so the oldest of several goes in first
-// and the newest ends on top, as it is without a hold
-function holdFreshCards(held: NonNullable<typeof heldOrder>, doing: HostBox[]){
-  const fresh = doing.filter(b => !held.at.has(b.id) && queueState(b) === "new");
-  let top = Math.min(0, ...held.at.values());
-  for (let i = fresh.length - 1; i >= 0; i--) held.at.set(fresh[i].id, --top);
-}
-// at a send: the Doing list as it stands is taken, unless it is already held, and
-// then only the new cards it has not met are added. the whole lane is taken, past
-// the page's own scope, so a scope chosen meanwhile draws its cards in the order
-// they had too. a send on a card outside Doing
-// brings that card into Doing, where it takes its place in the real order, so
-// that send holds nothing and lets a held list go
+// at a send: the card is held as it is now, before the board has the message
 function holdListOrder(id: string){
   if (!lastState || !activeOwner) return;
   const b = lastState.boxes.find(x => x.id === id);
   if (!b || b.owner !== activeOwner) return;
   if (!viewFilterFor(b, "todo")){ releaseHeldOrder(); return; }
-  const doing = sortedPool(lastState, false).filter(x => viewFilterFor(x, "todo"));
   if (!heldOrder || heldOrder.owner !== activeOwner)
-    heldOrder = { owner: activeOwner, newest: !!waitNewestFirst(), at: new Map(doing.map((x, i) => [x.id, i])) };
-  else holdFreshCards(heldOrder, doing);   // a new card sent on before the list drew it is held too
-  heldOrderAwake();
+    heldOrder = { owner: activeOwner, newest: !!waitNewestFirst(), cards: new Map() };
+  if (!heldOrder.cards.has(id)) heldOrder.cards.set(id, { ...b });
 }
-// a send: the list holds still for another HELD_ORDER_IDLE_MS
-function heldOrderAwake(){
-  if (!heldOrder) return;
-  clearTimeout(heldOrderIdle!);
-  heldOrderIdle = setTimeout(releaseHeldOrder, HELD_ORDER_IDLE_MS);
-}
-function dropHeldOrder(){
-  heldOrder = null;
-  clearTimeout(heldOrderIdle!);
-  heldOrderIdle = null;
-}
-// the list catches up to its real order, drawn at once
+// the card takes its real place, drawn at once
 function releaseHeldOrder(){
   if (!heldOrder) return;
-  dropHeldOrder();
+  heldOrder = null;
   if (heldOrderRedraw) heldOrderRedraw();
 }
 // each page hands over its list and how it draws it again. a click in the list
@@ -8618,9 +8587,9 @@ function cardPlace(id: string, step: number, toBox: (el: CardParts) => unknown){
 function jumpNextYellow(fromId: string | null, opts: { browse?: boolean; hop?: boolean; focus?: boolean } | null, source?: HostBox[]){
   if (!lastState) return;
   // stay inside the tab being looked at: sending from doing must never land on
-  // a deferred or done card. the list is its real order, never the one held
-  // still while the reader works (heldPool), and a page that hands its own
-  // list hands that one too
+  // a deferred or done card. the list is its real order, never one with the
+  // card just sent on held in its place (heldCards), and a page that hands its
+  // own list hands that one too
   const p = (source || viewPool(lastState, true)).filter(b =>
     !b.done && !(b.writing || b.bg) && b.ball === "you" && b.id !== fromId);
   if (!p.length) return;

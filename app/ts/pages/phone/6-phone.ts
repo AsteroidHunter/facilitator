@@ -1435,7 +1435,7 @@ function doSend(id: string, opts?: { advance?: boolean }){
   }
   tracePhone("note", "operation", { op: op.id, box: id, outcome: "minted" });
   op.followView = captureSentView(id);
-  holdListOrder(id);   // the list keeps the order on screen while the reader works
+  holdListOrder(id);   // the card keeps its place on screen while the reader is on it
   op.advance = opts.advance !== false;
   const motion = armSentMotion(el);
   el.ta.value = "";
@@ -1686,9 +1686,9 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   openAtHead(shown);
   seatScroll(shown);
   document.getElementById("pane")!.classList.remove("blank");
-  // the card left after a send takes its real place now, and the list with it
-  // (releaseHeldOrder, card-logic.js). a step, a swipe or a jump has read this
-  // card off the held list already, so it is the one that stood beside the card sent on
+  // the card left after a send takes its real place now (releaseHeldOrder,
+  // card-logic.js). a step, a swipe or a jump has read this card off the list
+  // with the sent card still in its place, so it is the one that stood beside it
   if (left) releaseHeldOrder();
   for (const r of document.querySelectorAll("#tiklist .trow")){
     r.classList.toggle("on", r.dataset.id === id);
@@ -2574,8 +2574,8 @@ document.getElementById("tv-done")!.addEventListener("click", () => setView("don
   }
 }
 document.getElementById("tikadd")!.addEventListener("click", createCard);
-// the list held still after a send (holdListOrder) catches up on a tap in it; the
-// cards around the one on show are the new neighbours once it has
+// the card held in its place after a send (holdListOrder) takes its real place on
+// a tap in the list; the cards around the one on show are the new neighbours once it has
 installHeldOrder(document.getElementById("tickets"), () => {
   if (!lastState) return;
   renderTickets(lastState);
