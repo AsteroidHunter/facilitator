@@ -12,7 +12,7 @@
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
-const { mkdir, mkdtemp, readFile, realpath, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { mkdir, mkdtemp, readdir, readFile, realpath, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
@@ -96,6 +96,17 @@ async function landedAndGone(since: string[]) {
     const late = made.find(id => !since.includes(id));
     if (late && deleted.includes(late)) return late;
     await pause(150);
+  }
+  return null;
+}
+// what the board's log says made the card (the create line's src)
+async function sourceOf(id: string) {
+  for (let i = 0; i < 60; i++) {
+    const text = (await Promise.all((await readdir(board.logs)).filter(n => n.startsWith("server-"))
+      .map(n => readFile(path.join(board.logs, n), "utf8")))).join("");
+    const line = text.split("\n").filter(Boolean).map(l => JSON.parse(l)).find(l => l.kind === "create" && l.box === id);
+    if (line) return line.src as string;
+    await pause(100);
   }
   return null;
 }
@@ -213,6 +224,7 @@ for (const side of [mac, phone]) {
     try {
       const id = await side.make(page);
       assert.ok((await boardIds()).some(b => b.id === id), "the card was not made");
+      assert.equal(await sourceOf(id), side === mac ? "mac-plus" : "phone-plus", "the log does not say what made the card");
       await shot(page, `${side === mac ? "mac" : "phone"}-1-new-card-empty.png`);
       await side.other(page);
       assert.ok(await gone(id), "the empty card is still on the board");
@@ -318,6 +330,7 @@ test("the phone page: a request that did not get through and lands after the rea
     await page.setOfflineMode(false);
     const late = await landedAndGone(since);
     assert.ok(late, "the card landed and was not deleted");
+    assert.match((await sourceOf(late!))!, /^phone-plus,resent=(online|resume|retry),after=\d+s,pressed=facilitator,on=project,moved=1$/, "the log does not say it was sent again");
     assert.equal((await boardIds()).some(b => b.id === late), false);
     assert.equal((await binIds()).includes(late!), false, "it went to the Bin");
     await page.waitForFunction((id: string) => !els[id] && !lastState!.boxes.some(b => b.id === id), { timeout: 8000 }, late!);
@@ -345,9 +358,10 @@ test("the phone page: a request kept over a reload lands on the new page, stays 
     await page.setRequestInterception(false);
     page.removeAllListeners("request");
     await page.evaluate(() => wakeOps());
-    await page.waitForFunction(() => ops.length === 0 && handMade.size === 1, { timeout: 15000 });
+    await page.waitForFunction("ops.length === 0 && handMade.size === 1", { timeout: 15000 });   // handMade is a const of card-logic.js
     const late = (await madeAndDeleted()).made.find(id => !since.includes(id))!;
     assert.ok(late, "the kept request never landed");
+    assert.match((await sourceOf(late))!, /^phone-plus,resent=reload,after=\d+s,pressed=facilitator,on=facilitator,moved=0$/);
     await pause(900);
     assert.ok(await stays(late), "the card was deleted while it was the one on screen");
     await phone.other(page);
@@ -369,6 +383,7 @@ test("the Mac board: a card that lands after a project switch during a slow answ
     assert.equal(await page.evaluate(() => activeOwner), "second");
     const late = await landedAndGone(since);
     assert.ok(late, "the card landed and was not deleted");
+    assert.equal(await sourceOf(late!), "mac-plus");
     assert.equal((await binIds()).includes(late!), false, "it went to the Bin");
     await page.waitForFunction((id: string) => !els[id] && !lastState!.boxes.some(b => b.id === id), { timeout: 8000 }, late!);
     assert.equal(await page.evaluate(() => activeOwner), "second");
@@ -383,6 +398,7 @@ test("the Mac board: Command+T and the window losing the focus at once leaves th
     await page.waitForFunction((prev: string | null) => !!selectedId && selectedId !== prev && !!els[selectedId] &&
       els[selectedId].titleEl.isContentEditable, { timeout: 10000 }, was);
     const id = await page.evaluate(() => selectedId!);
+    assert.equal(await sourceOf(id), "mac-key");
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());   // the focus goes, and takes the name box with it
     await page.waitForFunction((cardId: string) => !!lastState!.boxes.find(b => b.id === cardId)!.title, { timeout: 8000 }, id);
     assert.equal(await page.evaluate(() => els[selectedId!].titleEl.isContentEditable), false, "the name box stayed open");
@@ -396,4 +412,36 @@ test("the Mac board: Command+T and the window losing the focus at once leaves th
     await page.close();
     assert.ok(await gone(again), "the window closed and the card stayed");
   } finally { await page.close().catch(() => {}); }
+});
+
+// ---- what the board's log says made each card --------------------------------------
+test("the Mac board: every other way to make a card by hand says so in the log", async () => {
+  const page = await mac.open();
+  try {
+    const since = (await madeAndDeleted()).made;
+    await page.evaluate("miniCreate()");                          // Command+T in the small card
+    await page.evaluate(() => document.querySelector<HTMLElement>(".tocadd")!.click());        // the plus in the outline
+    await page.evaluate(() => document.querySelector<HTMLElement>(".addbtn")!.click());        // a section's new box
+    const found: string[] = [];
+    for (let i = 0; i < 60 && found.length < 3; i++) {
+      found.length = 0;
+      for (const id of (await madeAndDeleted()).made.filter(id => !since.includes(id))) found.push((await sourceOf(id))!);
+      await pause(100);
+    }
+    assert.deepEqual(found.sort(), ["mac-outline-plus", "mac-section-plus", "mac-small-card-key"]);
+  } finally { await page.close(); }
+});
+
+test("the phone page: the create key says so in the log", async () => {
+  const page = await phone.open();
+  try {
+    const since = (await madeAndDeleted()).made;
+    await page.evaluate(() => createCard());                       // the create key's action
+    const [made] = await (async () => {
+      for (let i = 0; i < 60; i++) { const now = (await madeAndDeleted()).made.filter(id => !since.includes(id)); if (now.length) return now; await pause(100); }
+      return [];
+    })();
+    assert.ok(made, "the key made no card");
+    assert.equal(await sourceOf(made), "phone-key");
+  } finally { await page.close(); }
 });

@@ -2771,7 +2771,7 @@ function build(state: BoardReading){
       plus.dataset.tip = "New Box";
       plus.addEventListener("click", () => {
         const metaOwner = metaOwnerOf(key);
-        if (metaOwner) newCard(metaOwner);
+        if (metaOwner) newCard(metaOwner, "mac-outline-plus");
       });
       bucketRow.appendChild(plus);
     }
@@ -3191,7 +3191,7 @@ function addRows(){
     const addBtn = h("button", "addbtn", "＋ new box");
     addBtn.addEventListener("click", () => {
       const owner = metaOwnerOf(key);
-      if (owner) newCard(owner);
+      if (owner) newCard(owner, "mac-section-plus");
     });
     addRow.appendChild(addBtn);
     secEls[key].list.appendChild(addRow);
@@ -3213,8 +3213,9 @@ function landFocus(){
 // one way to make a card, for the plus buttons and the new card key alike. Landing
 // on it does not wait for a reading: one already in flight can have drawn the
 // card before this answer got here, and then no later draw is left to land on it
-async function newCard(owner: string){
-  const r = await fetch("/create?owner=" + encodeURIComponent(owner), { method: "POST" })
+async function newCard(owner: string, how: string){
+  // how says what made the card, for the board's log (src, see CREATE_SRC in server.py)
+  const r = await fetch("/create?owner=" + encodeURIComponent(owner) + "&src=" + how, { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
   if (!r?.id) return;
   handMadeNote(r.id);   // left with nothing typed, it is removed (handMadeLeave)
@@ -3229,9 +3230,9 @@ async function newCard(owner: string){
 // a new card in the open project: command+T (boardShortcutActions.create) and the plus
 // under the ticket list both make it here, so the plus's card is the key's,
 // in the same place and with the same focus
-function newCardHere(){
+function newCardHere(e?: Event){
   if (!ownerReady || draft) return;
-  newCard(activeOwner!);
+  newCard(activeOwner!, e && e.type === "click" ? "mac-plus" : "mac-key");
 }
 const tikNew = document.getElementById("tiknew")!;
 tikNew.innerHTML = PLUS_ICON;
@@ -8047,7 +8048,7 @@ function miniStep(dir: number, opts?: { focus?: boolean }){
 let miniEditPending: string | null = null;   // name the card as soon as it has been drawn
 async function miniCreate(){
   if (!ownerReady) return;
-  const r = await fetch("/create?owner=facilitator", { method: "POST" })
+  const r = await fetch("/create?owner=facilitator&src=mac-small-card-key", { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
   if (r?.id){ handMadeNote(r.id); miniGo(r.id); miniEditPending = r.id; handMadeMoved(); }
   poll();

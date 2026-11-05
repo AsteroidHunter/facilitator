@@ -1166,7 +1166,7 @@ async function tryOp(op: PhoneOp){
   drawOpState(op);
   const url = op.kind === "send"
     ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id)
-    : "/create?owner=" + encodeURIComponent(op.owner) + "&op=" + encodeURIComponent(op.id);
+    : "/create?owner=" + encodeURIComponent(op.owner) + "&op=" + encodeURIComponent(op.id) + "&src=" + encodeURIComponent(createSource(op));
   let r;
   const trace = tracePhone("begin", "request", { route: op.kind === "send" ? "/send" : "/create", box: op.box, op: op.id });
   try {
@@ -1452,6 +1452,27 @@ function doSend(id: string, opts?: { advance?: boolean }){
   endPhoneTrace(trace, { op: op.id, box: id }, null, true);
   return op;
 }
+// why the operations were last woken: the network coming back or the app coming to the
+// front, noted just ahead of resume's own listeners, which wake the retries. the request
+// that goes out within a moment of it says so in the board's log (createSource)
+let opWoke = "", opWokeAt = 0;
+const woken = (why: string) => { opWoke = why; opWokeAt = Date.now(); };
+window.addEventListener("online", () => woken("online"));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) woken("resume"); });
+window.addEventListener("pageshow", e => { if (e.persisted) woken("resume"); });
+// what a new card's request says of itself in the board's log (src, see CREATE_SRC in
+// server.py): what made it, and for one sent again, why, how long after the press, the
+// project it was pressed on and the one on screen now (a project's own name never goes
+// in a line, so a project that is not the tool's own is "project")
+function createSource(op: PhoneOpOf<"create">){
+  const made = op.src || "phone";
+  if (op.tries <= 1 && op.fresh !== false) return made;
+  const lane = (owner: string) => owner === "facilitator" ? owner : "project";
+  const here = homeOpen ? "home" : lane(activeOwner);
+  const why = op.fresh === false ? "reload" : Date.now() - opWokeAt < 3000 && opWoke || "retry";
+  return made + ",resent=" + why + ",after=" + Math.round((Date.now() - op.ts) / 1000) + "s,pressed=" + lane(op.owner) +
+    ",on=" + here + ",moved=" + (!homeOpen && activeOwner === op.owner ? 0 : 1);
+}
 // the Mac board puts the caret in a new card's name (editTitle, in card-logic.js).
 // the phone runs the same editTitle, but only once the board has answered, and the
 // phone raises its keyboard only for a focus made inside the tap itself, so a focus
@@ -1481,11 +1502,11 @@ function handOffTitleCatch(el: CardParts | null){
 // breathes until the board answers. once the card is there the next press is
 // a deliberate second card. home has no project to make it in, so there the
 // press, the key and any click on the switched off plus make nothing
-function createCard(){
+function createCard(e?: Event){
   const trace = tracePhone("begin", "create");
   if (homeOpen || !validOwners.has(activeOwner)){ endPhoneTrace(trace); return; }
   if (pendingCreate()){ catchTitle(); wakeOps(); endPhoneTrace(trace); return; }
-  const op = mintOp("create", { owner: activeOwner });
+  const op = mintOp("create", { owner: activeOwner, src: e && e.type === "click" ? "phone-plus" : "phone-key" });
   if (!op){ drawerNote("No card can be made while fifty messages are still unconfirmed on this phone"); endPhoneTrace(trace, { outcome: "failed" }); return; }
   catchTitle();   // still inside the tap: the card's name does not exist until the board answers
   tracePhone("note", "operation", { op: op.id, outcome: "minted" });

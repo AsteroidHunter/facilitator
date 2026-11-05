@@ -276,7 +276,9 @@ Endpoints:
                                rev, card}, the card in the phone's shape. op
                                is an operation id, as on /send: the same id
                                again answers the first try's id and makes no
-                               second card
+                               second card. A page may add src=WHAT, which only
+                               the create line in the log carries (CREATE_SRC);
+                               an agent's request logs as "agent"
   POST /project?name=N      -> body = the chosen folder's absolute path (under
                                the home directory): creates a new project lane
                                whose owner id is a slug of N, stores {id, name,
@@ -12502,6 +12504,24 @@ def _post_title(q: Query, text: str):
         return 200, {"ok": True, "title": box["title"]}
 
 
+# what made a card, as the create line in the log says it: one short word or a few
+# joined by commas, in the plain characters the pages write them in. A page names
+# its own part of the board and, for a request it kept and sent again, why and how
+# late (src=phone-plus,resent=reload,after=95s,pressed=project,on=facilitator,moved=1).
+# Project names never go in a line (_lane_label), so a page says "project" for one
+CREATE_SRC = re.compile(r"[a-z0-9][a-z0-9=,._-]{0,119}")
+
+
+def _create_source(q: Query) -> str:
+    """Who asked for a new card, for its create line: "agent" for any request an
+    agent sent, whatever it says of itself, what a page says in src= when that is
+    plain, and "page" for a page that says nothing or something else."""
+    if q.agent:
+        return "agent"
+    said = q.one("src")
+    return said if CREATE_SRC.fullmatch(said) else "page"
+
+
 def _post_create(q: Query, text: str):
     owner = q.one("owner", "facilitator")
     op = q.one("op")
@@ -12529,7 +12549,8 @@ def _post_create(q: Query, text: str):
             _op_commit(op, fp, "create", bid_new, result)
         # the row is queued and written by the save once the card is
         # installed, so a rolled-back save leaves none
-        _log("create", bid_new, title, log_fields={"op": op} if INCIDENT_OP.fullmatch(op) else None,
+        _log("create", bid_new, title,
+             log_fields={"src": _create_source(q), **({"op": op} if INCIDENT_OP.fullmatch(op) else {})},
              **({"op": op} if op else {}))
         _connect_waiting(made)
         _save()

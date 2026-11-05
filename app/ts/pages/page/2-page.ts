@@ -522,7 +522,7 @@ function build(state: PageState){
       plus.addEventListener("click", async () => {
         const metaOwner = metaOwnerOf(key);
         if (!metaOwner) return;
-        const r = await fetch("/create?owner=" + metaOwner, { method: "POST" }).then(x => x.json()).catch((): null => null);
+        const r = await fetch("/create?owner=" + metaOwner + "&src=page-outline-plus", { method: "POST" }).then(x => x.json()).catch((): null => null);
         if (r?.id) localStorage.setItem("focusbox", r.id);
         poll();
       });
@@ -727,7 +727,7 @@ function addRows(){
     addBtn.addEventListener("click", async () => {
       const owner = metaOwnerOf(key);
       if (!owner) return;
-      const r = await fetch("/create?owner=" + owner, { method: "POST" }).then(x => x.json()).catch((): null => null);
+      const r = await fetch("/create?owner=" + owner + "&src=page-section-plus", { method: "POST" }).then(x => x.json()).catch((): null => null);
       if (r?.id) localStorage.setItem("focusbox", r.id);  // survive the rebuild reload
       poll();  // unknown id triggers the rebuild
     });
@@ -1753,7 +1753,7 @@ addEventListener("keydown", e => {
     if (MOCK) return;   // the sandbox never creates a real card
     if (!ownerReady) return;
     if (draft) return;   // a choosing tab has no lane to put a card in yet
-    fetch("/create?owner=" + activeOwner, { method: "POST" })
+    fetch("/create?owner=" + activeOwner + "&src=page-key", { method: "POST" })
       .then(x => x.json())
       .then(r => { if (r?.id){ localStorage.setItem("focusbox", r.id); poll(); } })
       .catch(() => {});
@@ -2964,7 +2964,7 @@ async function docCompose(text: string){
   // message, and the title is made from its first words
   const short = !text.includes("\n") && text.length <= 60;
   const title = short ? text : docTitleFrom(text);
-  const r = await fetch("/create?owner=" + encodeURIComponent(activeOwner!),
+  const r = await fetch("/create?owner=" + encodeURIComponent(activeOwner!) + "&src=page-chat",
                         { method: "POST", body: title }).then(x => x.json()).catch((): null => null);
   if (!r || !r.id) return;
   const list = docTasks.load(activeOwner);

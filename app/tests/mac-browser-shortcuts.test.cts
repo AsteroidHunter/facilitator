@@ -37,7 +37,7 @@ function world({ platform = "MacIntel", userAgentData, board = true }: MacBrowse
   // the guard, just as they are installed before it in index.html.
   if (board) {
     // Command+T's own new card, which the create action calls
-    const here = html.indexOf("function newCardHere(){");
+    const here = html.indexOf("function newCardHere(e){");
     assert.ok(here >= 0, "the board's new card");
     vm.runInContext(html.slice(here, html.indexOf("\n}\n", here) + 3), context);
     const start = html.indexOf("const boardShortcutTyping =");

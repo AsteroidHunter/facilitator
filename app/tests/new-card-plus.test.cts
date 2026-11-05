@@ -42,7 +42,7 @@ test("the plus's click is the function Command + T's action calls", () => {
   assert.equal(clicks[0].fn, f.ctx.newCardHere, "the plus listens with newCardHere itself");
   const create = between(MAC, "  create(e){\n    e.preventDefault();\n    newCardHere();", "},");
   assert.ok(create, "the board's Command + T action calls newCardHere");
-  assert.equal((MAC.match(/newCard\(activeOwner\)/g) || []).length, 1, "the open project's new card is made in one place");
+  assert.equal((MAC.match(/newCard\(activeOwner, /g) || []).length, 1, "the open project's new card is made in one place");
 });
 
 test("a click and Command + T make the same card in the same project", () => {
