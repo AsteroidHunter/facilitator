@@ -3274,7 +3274,7 @@ async function tryOp(op){
   drawOpState(op);
   const url = op.kind === "send"
     ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id)
-    : "/create?owner=" + encodeURIComponent(op.owner) + "&op=" + encodeURIComponent(op.id);
+    : "/create?owner=" + encodeURIComponent(op.owner) + "&op=" + encodeURIComponent(op.id) + "&src=" + encodeURIComponent(createSource(op));
   let r;
   const trace = tracePhone("begin", "request", { route: op.kind === "send" ? "/send" : "/create", box: op.box, op: op.id });
   try {
@@ -3450,6 +3450,7 @@ function landSend(op, result){
 function landCreate(op, result){
   drawCreatePending();
   if (!result.id){ letGoTitleCatch(); return; }
+  handMadeNote(result.id);   // left with nothing typed, it is removed (handMadeLeave)
   if (Number.isSafeInteger(result.rev)){
     createRevFloor = createRevFloor == null ? result.rev : Math.max(createRevFloor, result.rev);
   }
@@ -3559,6 +3560,27 @@ function doSend(id, opts){
   endPhoneTrace(trace, { op: op.id, box: id }, null, true);
   return op;
 }
+// why the operations were last woken: the network coming back or the app coming to the
+// front, noted just ahead of resume's own listeners, which wake the retries. the request
+// that goes out within a moment of it says so in the board's log (createSource)
+let opWoke = "", opWokeAt = 0;
+const woken = (why) => { opWoke = why; opWokeAt = Date.now(); };
+window.addEventListener("online", () => woken("online"));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) woken("resume"); });
+window.addEventListener("pageshow", e => { if (e.persisted) woken("resume"); });
+// what a new card's request says of itself in the board's log (src, see CREATE_SRC in
+// server.py): what made it, and for one sent again, why, how long after the press, the
+// project it was pressed on and the one on screen now (a project's own name never goes
+// in a line, so a project that is not the tool's own is "project")
+function createSource(op){
+  const made = op.src || "phone";
+  if (op.tries <= 1 && op.fresh !== false) return made;
+  const lane = (owner) => owner === "facilitator" ? owner : "project";
+  const here = homeOpen ? "home" : lane(activeOwner);
+  const why = op.fresh === false ? "reload" : Date.now() - opWokeAt < 3000 && opWoke || "retry";
+  return made + ",resent=" + why + ",after=" + Math.round((Date.now() - op.ts) / 1000) + "s,pressed=" + lane(op.owner) +
+    ",on=" + here + ",moved=" + (!homeOpen && activeOwner === op.owner ? 0 : 1);
+}
 // the Mac board puts the caret in a new card's name (editTitle, in card-logic.js).
 // the phone runs the same editTitle, but only once the board has answered, and the
 // phone raises its keyboard only for a focus made inside the tap itself, so a focus
@@ -3588,11 +3610,11 @@ function handOffTitleCatch(el){
 // breathes until the board answers. once the card is there the next press is
 // a deliberate second card. home has no project to make it in, so there the
 // press, the key and any click on the switched off plus make nothing
-function createCard(){
+function createCard(e){
   const trace = tracePhone("begin", "create");
   if (homeOpen || !validOwners.has(activeOwner)){ endPhoneTrace(trace); return; }
   if (pendingCreate()){ catchTitle(); wakeOps(); endPhoneTrace(trace); return; }
-  const op = mintOp("create", { owner: activeOwner });
+  const op = mintOp("create", { owner: activeOwner, src: e && e.type === "click" ? "phone-plus" : "phone-key" });
   if (!op){ drawerNote("No card can be made while fifty messages are still unconfirmed on this phone"); endPhoneTrace(trace, { outcome: "failed" }); return; }
   catchTitle();   // still inside the tap: the card's name does not exist until the board answers
   tracePhone("note", "operation", { op: op.id, outcome: "minted" });
@@ -3783,6 +3805,7 @@ function select(id, opts){
   cardTabAfresh(shown);
   if (hist && hist.id !== id) histExit(hist.id);
   selectedId = id; shownId = id; localStorage.setItem("selbox", id);
+  handMadeMoved();
   setBrowsing(!chosen);
   // a chosen card is read, but not while the home page covers it
   if (chosen && !homeOpen) markSeen(id);
@@ -3852,6 +3875,7 @@ function deselect(){
   document.getElementById("pane").classList.add("blank");
   for (const r of document.querySelectorAll("#tiklist .trow")) r.classList.remove("on");
   reachLater();
+  handMadeMoved();
 }
 // ---- the card's crossfade between projects ------------------------------------
 // the card being left is copied before the switch (stillCopy, card-logic.js),
@@ -4456,6 +4480,7 @@ function setHome(on){
     homeShow();
   }
   if (lastState) renderTabs(lastState);
+  handMadeMoved();
 }
 // the house is a place, like a tab: pressing it while home is up changes
 // nothing, unless the panel could not be loaded, when it asks again
@@ -5937,6 +5962,7 @@ function apply(state){
   }
   if (selectedId && !state.boxes.some(b => b.id === selectedId && b.owner === activeOwner)) deselect();
   applySelection(state);
+  handMadeMoved();   // the selection may have moved on its own: a card that landed in another project
   syncSelectedHistory();
   renderTabs(state);
   renderTickets(state);
@@ -8378,6 +8404,28 @@ setInterval(() => {
   if (document.hidden || window.macPhoneInactive || !lastState || listMoving() || cardsMoving()) return;
   renderTickets(lastState);
 }, LIST_TICK_MS);
+
+// a card made by hand and left with no title and nothing in its box is removed
+// (handMadeMoved, card-logic.js). the card on screen is not left, nor is one just made
+// and not yet drawn; none is on screen while the home page covers it. a card of another
+// project is not on screen however it came to be selected: one that lands after the
+// reader has moved to another project (a request kept and sent again later) is gone as
+// it lands. the phone also counts what the others cannot see: a send not yet confirmed,
+// and the words a card taken down left on the shelf. the app put in the background (another
+// app, a locked screen) leaves nothing: the reader may be copying something and coming
+// back, so the card is judged when they next move off it
+handMadeView = {
+  shown: () => {
+    const on = [];
+    if (homeOpen) return on;
+    const here = (id) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.owner === activeOwner; };
+    if (shownId && here(shownId)) on.push(shownId);
+    if (pendingFocus && here(pendingFocus)) on.push(pendingFocus);
+    return on;
+  },
+  more: id => localSends(id).length > 0 || !!(shelf[id] && shelf[id].value.trim()),
+};
+addEventListener("pagehide", e => { if (!e.persisted) handMadeMoved(true); });
 </script>
 <script>
 // the spare page. a back swipe from the phone's left edge is the browser's own and

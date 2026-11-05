@@ -83,7 +83,7 @@ test("a name that took no focus leaves nothing holding the catcher", () => {
 });
 
 test("the plus's own tap does the focus, with nothing deferred", () => {
-  const body = between("function createCard(){", "\n}\n");
+  const body = between("function createCard(e){", "\n}\n");
   assert.match(body, /catchTitle\(\)/);
   for (const later of ["setTimeout", "requestAnimationFrame", "await ", ".then(", "fetch(", "queueMicrotask"]) {
     assert.equal(body.includes(later), false, `createCard defers with ${later}`);

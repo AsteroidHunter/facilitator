@@ -149,6 +149,8 @@ interface PhoneSendOp extends PhoneOpBase {
 interface PhoneCreateOp extends PhoneOpBase {
   kind: "create";
   owner: string;
+  // what made it, for the board's log: the plus or the key (createCard)
+  src?: string;
   box?: undefined;
   text?: undefined;
 }

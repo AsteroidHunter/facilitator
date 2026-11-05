@@ -280,7 +280,8 @@ function world(sheet: TitleFitSheet) {
     getComputedStyle: computed,
     getSelection: () => sel,
     ResizeObserver: class { constructor(cb: (entries: { target: unknown }[]) => void) { (this as any).cb = cb; (this as any).watched = []; observers.push(this); } observe(n: unknown) { (this as any).watched.push(n); } },
-    fetch: (url, opts) => { posts.push({ url, body: opts && opts.body }); return Promise.resolve({}); },
+    // a name being typed says so to the board (reportTyping), which is not what these cases count
+    fetch: (url, opts) => { if (!url.startsWith("/typing?")) posts.push({ url, body: opts && opts.body }); return Promise.resolve({}); },
     poll() {}, lastState: null, els: {}, selectedId: "7",
   } satisfies TitleFitSandbox);
   context.window = context;

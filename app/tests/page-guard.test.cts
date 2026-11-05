@@ -84,7 +84,7 @@ function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' :
     const end = html.indexOf('listenResponseScroll();', start);
     vm.runInContext(html.slice(start, end), ctx);
     // Command+T's own new card, which the board's create action calls
-    const here = html.indexOf('function newCardHere(){');
+    const here = html.indexOf('function newCardHere(e){');
     assert.ok(here >= 0, "the board's new card");
     vm.runInContext(html.slice(here, html.indexOf('\n}\n', here) + 3), ctx);
   }

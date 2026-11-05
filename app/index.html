@@ -4999,6 +4999,7 @@ function deselect(){
   }
   for (const r of document.querySelectorAll("#tiklist .trow")) r.classList.remove("on");
   magicSync();   // no card on screen, so no magic box either
+  handMadeMoved();
 }
 
 // the tabs the reader has closed: the reader's view of the bar, never anything about the lanes
@@ -6070,6 +6071,7 @@ function setHome(on){
   }
   if (lastState) renderTabs(lastState);   // no row of the pill's list is the open one while home is up
   magicSync();   // a magic box goes with the board, and comes back with it
+  handMadeMoved();
 }
 // the house is a place, like a tab: pressing it while home is up changes nothing
 document.getElementById("homeico").addEventListener("click", () => { if (!homeOpen) setHome(true); });
@@ -6568,6 +6570,7 @@ function select(id, opts){
   cardTabAfresh(els[id]);
   if (hist && hist.id !== id) histExit(hist.id);   // every card opens on its live reply
   selectedId = id; shownId = id; localStorage.setItem("selbox", id);
+  handMadeMoved();
   setBrowsing(!chosen);
   if (chosen) markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
@@ -7185,7 +7188,7 @@ function build(state){
       plus.dataset.tip = "New Box";
       plus.addEventListener("click", () => {
         const metaOwner = metaOwnerOf(key);
-        if (metaOwner) newCard(metaOwner);
+        if (metaOwner) newCard(metaOwner, "mac-outline-plus");
       });
       bucketRow.appendChild(plus);
     }
@@ -7605,7 +7608,7 @@ function addRows(){
     const addBtn = h("button", "addbtn", "＋ new box");
     addBtn.addEventListener("click", () => {
       const owner = metaOwnerOf(key);
-      if (owner) newCard(owner);
+      if (owner) newCard(owner, "mac-section-plus");
     });
     addRow.appendChild(addBtn);
     secEls[key].list.appendChild(addRow);
@@ -7627,10 +7630,12 @@ function landFocus(){
 // one way to make a card, for the plus buttons and the new card key alike. Landing
 // on it does not wait for a reading: one already in flight can have drawn the
 // card before this answer got here, and then no later draw is left to land on it
-async function newCard(owner){
-  const r = await fetch("/create?owner=" + encodeURIComponent(owner), { method: "POST" })
+async function newCard(owner, how){
+  // how says what made the card, for the board's log (src, see CREATE_SRC in server.py)
+  const r = await fetch("/create?owner=" + encodeURIComponent(owner) + "&src=" + how, { method: "POST" })
     .then(x => x.json()).catch(() => null);
   if (!r?.id) return;
+  handMadeNote(r.id);   // left with nothing typed, it is removed (handMadeLeave)
   // a reading asked for before this answer may not have the card, and once it is
   // on the page a reading that lacks it would take it away again (see poll)
   createSeq = pollSeq;
@@ -7642,13 +7647,37 @@ async function newCard(owner){
 // a new card in the open project: command+T (boardShortcutActions.create) and the plus
 // under the ticket list both make it here, so the plus's card is the key's,
 // in the same place and with the same focus
-function newCardHere(){
+function newCardHere(e){
   if (!ownerReady || draft) return;
-  newCard(activeOwner);
+  newCard(activeOwner, e && e.type === "click" ? "mac-plus" : "mac-key");
 }
 const tikNew = document.getElementById("tiknew");
 tikNew.innerHTML = PLUS_ICON;
 tikNew.addEventListener("click", newCardHere);
+
+// a card made by hand and left with no title and nothing in its box is removed
+// (handMadeMoved, card-logic.js). the cards on screen are not left: the one the board
+// shows, the one just made and not yet drawn, none while the home page covers the board,
+// and the one the small card shows. a card of another project is not on screen however
+// it came to be selected: a card that lands after the reader has moved to another
+// project is gone as it lands
+handMadeView = {
+  shown: () => {
+    const on = [];
+    if (homeOpen) return on;
+    const here = (id) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.owner === activeOwner; };
+    const making = localStorage.getItem("focusbox");
+    if (shownId && here(shownId)) on.push(shownId);
+    if (making && here(making)) on.push(making);
+    if (miniId) on.push(miniId);
+    return on;
+  },
+  more: id => {
+    const el = miniEls[id];
+    return !!el && (!!el.ta.value.trim() || (el.title.isContentEditable && !!el.title.textContent.trim()));
+  },
+};
+addEventListener("pagehide", e => { if (!e.persisted) handMadeMoved(true); });
 
 // a copied line ends in a break that the title's wrapping hides, leaving the caret no spot to draw at.
 // the words go in as far as the title's two lines hold them (titleRoomAt, card-logic.js)
@@ -8114,6 +8143,7 @@ function* applyPass(state){
     if (delta) window.scrollBy({ top: delta, left: 0, behavior: "instant" });
   }
   applySelection(state);
+  handMadeMoved();   // the selection may have moved on its own: a card that landed in another project
   yield;
   // board title comes from state (seeded via seed.json), not from the page
   if (state.title && document.title !== state.title){
@@ -12425,6 +12455,7 @@ function miniStep(dir, opts){
   if (!miniOrder.length) return;
   const at = miniOrder.indexOf(miniId);
   miniGo(miniOrder[((at < 0 ? 0 : at) + dir + miniOrder.length) % miniOrder.length]);
+  handMadeMoved();
   if (lastState) renderMiniCards(lastState);
   // the card being left is hidden by the render above, and hiding the box the
   // caret sits in drops the caret on the page body. the large card's pair
@@ -12437,9 +12468,9 @@ function miniStep(dir, opts){
 let miniEditPending = null;   // name the card as soon as it has been drawn
 async function miniCreate(){
   if (!ownerReady) return;
-  const r = await fetch("/create?owner=facilitator", { method: "POST" })
+  const r = await fetch("/create?owner=facilitator&src=mac-small-card-key", { method: "POST" })
     .then(x => x.json()).catch(() => null);
-  if (r?.id){ miniGo(r.id); miniEditPending = r.id; }
+  if (r?.id){ handMadeNote(r.id); miniGo(r.id); miniEditPending = r.id; handMadeMoved(); }
   poll();
 }
 // renaming in place, the same shape as the large card's: a click edits where you
@@ -12459,12 +12490,14 @@ function miniEditTitle(id, opts){
       const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
     }
   }
-  const end = () => { t.removeAttribute("contenteditable"); t.onkeydown = null; t.onblur = null; };
+  t.oninput = () => reportTyping(id);   // a name being typed holds the card, as words in its box do
+  const end = () => { t.removeAttribute("contenteditable"); t.onkeydown = null; t.onblur = null; t.oninput = null; };
   const commit = () => {
     const name = t.textContent.trim();
     end();
     if (name && name !== old){
       t.textContent = name;
+      handMadeTyped(id);
       fetch("/title?box=" + encodeURIComponent(id), { method: "POST", body: name })
         .then(() => poll()).catch(() => {});
     } else if (!name && !old){
