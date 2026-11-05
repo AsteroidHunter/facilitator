@@ -85,7 +85,7 @@
     face = BERKELEY.find(installed) || "";
     if (face) return (fontsReady = Promise.resolve());
     const cap = new Promise(done => setTimeout(done, FONT_WAIT_MS));
-    const sheet = document.querySelector('link[href*="fonts.googleapis.com/css2"]');
+    const sheet = document.querySelector('link[href="fonts/fonts.css"]');
     const sheetLoaded = !sheet || sheet.sheet ? Promise.resolve() : new Promise(done => {
       sheet.addEventListener("load", done, { once: true });
       sheet.addEventListener("error", done, { once: true });

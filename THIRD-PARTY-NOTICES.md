@@ -151,6 +151,24 @@ picture are drawn in Inter without the network. Inter is Copyright (c) 2016 The
 Inter Project Authors (`https://github.com/rsms/inter`) and is licensed under the
 SIL Open Font License, Version 1.1, `https://openfontlicense.org`.
 
+## Web fonts
+
+The pages are set in Newsreader, IBM Plex Sans, IBM Plex Mono and Inter, served
+from `app/fonts/` so no page asks another site for a typeface; the terminal
+panel carries its own copies of the IBM Plex files in
+`desktop/shared/terminal/fonts/`. The files are the WOFF2 files Google Fonts
+sends for these families, unchanged, and `app/fonts/README` gives each file's
+address and SHA-256. All four families are licensed under the SIL Open Font
+License, Version 1.1, `https://openfontlicense.org`, whose text is in
+`app/fonts/OFL-Inter.txt`, `app/fonts/OFL-Newsreader.txt` and
+`app/fonts/OFL-IBM-Plex.txt`, with these copyright notices:
+
+- Inter: Copyright 2020 The Inter Project Authors (`https://github.com/rsms/inter`).
+- Newsreader: Copyright 2020 The Newsreader Project Authors
+  (`http://github.com/productiontype/Newsreader`).
+- IBM Plex Sans and IBM Plex Mono: Copyright 2017 IBM Corp. with Reserved Font
+  Name "Plex".
+
 ## List of Dirty, Naughty, Obscene, and Otherwise Bad Words
 
 The swear words and slurs in `app/expletives.txt`, the word list behind the

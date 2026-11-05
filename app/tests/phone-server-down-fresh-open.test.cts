@@ -126,7 +126,7 @@ test("the worker's screen is a copy of m.html's: markup, rules, tokens, font she
     const line = need(html.match(pattern), name).replace(/^:root\{--root-h:100%\}$/, "--root-h:100%");
     assert.ok(page.includes(line), `the ${name} differs from the page's`);
   }
-  const sheet = need(html.match(/"(https:\/\/fonts\.googleapis\.com\/css2\?family=Newsreader[^"]*)"/), "first font sheet");
+  const sheet = need(html.match(/"(\/fonts\/board\.css)"/), "first font sheet");
   assert.ok(page.includes(JSON.stringify(JSON.parse(sheet))), "the font sheet differs from the page's first");
   assert.equal(page.includes("<link "), false, "a stylesheet link would hold the screen back");
   assert.equal(/emoji|\p{Extended_Pictographic}/u.test(page), false, "the face is drawn, not an emoji");

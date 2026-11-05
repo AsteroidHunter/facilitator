@@ -317,9 +317,11 @@ test("the terminal's look is the board's: its glass, the card's corner, the magi
   }
   has(tokens, '--mono:"IBM Plex Mono", ui-monospace, monospace;', "the board's mono");
   has(page, `const MONO = '"Berkeley Mono", "TX-02", "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace';`, "the stack");
-  // no font file is carried: Berkeley Mono is used where the Mac has it installed
+  // Berkeley Mono is used where the Mac has it installed and never carried; the only
+  // font files are IBM Plex's, under fonts/, which the page's own sheet names
   const files = fs.readdirSync(SHARED_TERMINAL, { recursive: true }).map(String);
-  assert.deepEqual(files.filter(f => /\.(otf|ttf|woff2?)$/i.test(f) || /berkeley|tx-?02/i.test(f)), []);
+  assert.deepEqual(files.filter(f => /berkeley|tx-?02/i.test(f)), []);
+  assert.deepEqual(files.filter(f => /\.(otf|ttf|woff2?)$/i.test(f) && !/^fonts[\\/]ibm-plex-(sans|mono)-[\w-]+\.woff2$/.test(f)), []);
   // and nothing purple
   for (const text of [css, html, page, preload]) assert.ok(!/432BFF/i.test(text));
 });

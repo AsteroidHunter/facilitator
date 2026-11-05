@@ -109,13 +109,46 @@ test("the worker does not touch the page's code: no deadline, no copy, nothing t
   assert.deepEqual(seen.puts, [], "the worker kept a copy of the page's code");
 });
 
-test("an install keeps the squid and the editor and nothing of the page's code", async () => {
+test("an install keeps the squid, the editor and the white screen's fonts, and nothing of the page's code", async () => {
   const { handlers, seen } = await loadWorker();
   let work: Promise<unknown> | null = null;
   handlers.install({ waitUntil: promise => { work = promise; } });
   await work;
-  assert.deepEqual(seen.adds.sort(), ["/cm-markdown.js", "/m-splash-squid.png"]);
+  assert.deepEqual(seen.adds.sort(), ["/cm-markdown.js", "/fonts/board.css", "/fonts/ibm-plex-mono-500-latin.woff2",
+                                      "/fonts/ibm-plex-sans-latin.woff2", "/m-splash-squid.png"]);
   assert.equal(seen.addAll, 0, "the install fetched a list of the page's files");
+});
+
+test("the white screen's font files come from the kept copy before the Mac is asked, and the page's other fonts are left alone", async () => {
+  const fonts = ["/fonts/board.css", "/fonts/ibm-plex-sans-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"];
+  const { handlers, seen } = await loadWorker({ kept: new Map(fonts.map(f => [f, new Response("kept " + f)])) });
+  for (const font of fonts) {
+    const answered = askFor(handlers, font);
+    assert.ok(answered, `the worker left ${font} alone`);
+    assert.equal(await (await answered).text(), "kept " + font);
+  }
+  assert.equal(seen.fetches.length, 0, "the Mac was asked for a font the worker keeps");
+  // a font the screen is not set in is the browser's to ask for, as the page's code is
+  for (const font of ["/fonts/inter.css", "/fonts/ibm-plex-sans-greek.woff2", "/fonts/newsreader-normal-latin.woff2"]) {
+    assert.equal(askFor(handlers, font), null, `the worker answered for ${font}`);
+  }
+});
+
+test("a font file not yet kept is asked of the Mac, however long it takes, and kept for the next open", async () => {
+  const { handlers, clock, seen } = await loadWorker({ kept: new Map([["/fonts/board.css", undefined]]) });
+  const answered = askFor(handlers, "/fonts/board.css");
+  assert.ok(answered);
+  let result = null as Response | null;
+  answered.then(value => { result = value; });
+  await clock.advance(0);
+  assert.equal(seen.fetches.length, 1);
+  assert.equal(seen.fetches[0].init, undefined, "the sheet was asked for with a deadline or a signal");
+  await clock.advance(90_000);
+  assert.equal<Response | null>(result, null, "the worker gave up on the sheet");
+  seen.fetches[0].resolve(new Response("@font-face{}", { status: 200 }));
+  await clock.advance(0);
+  assert.equal(await result!.text(), "@font-face{}");
+  assert.deepEqual(seen.puts, ["/fonts/board.css"]);
 });
 
 test("the editor's first download is waited for however long it takes, and arrives whole", async () => {
@@ -151,11 +184,11 @@ test("a download that fails is the browser's failure to report, not a copy to se
 test("the worker has a new cache name, and keeps its other jobs", async () => {
   const { handlers } = await loadWorker();
   const source = await readFile(path.join(ROOT, "m-sw.js"), "utf8");
-  assert.match(source, /const CACHE = "facilitator-m-13";/, "the worker kept the old cache name");
+  assert.match(source, /const CACHE = "facilitator-m-14";/, "the worker kept the old cache name");
   const asked = await new Promise<Record<string, unknown>>(resolve => {
     handlers.message({ data: { kind: "diagnostic-worker" }, ports: [{ postMessage: resolve }], waitUntil() {} });
   });
-  assert.deepEqual({ ...asked }, { kind: "diagnostic-worker", cache: "facilitator-m-13" });
+  assert.deepEqual({ ...asked }, { kind: "diagnostic-worker", cache: "facilitator-m-14" });
   for (const type of ["push", "notificationclick", "install", "activate", "fetch", "message"]) {
     assert.equal(typeof handlers[type], "function", `the worker lost its ${type} job`);
   }
