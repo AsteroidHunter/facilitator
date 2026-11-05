@@ -44,9 +44,13 @@ away), else the agent is recorded as failed, with that reason. The model is set
 again to the one recorded, and the agent is not told what it is a second time.
 The lane's claim on a card that was cut off still stands, since nothing answered
 it, so that card is handed to the agent again, with a line saying its earlier
-turn was lost; a card the lane no longer holds is not. A program that cannot
-come back, a folder that cannot be used any more and a conversation the agent
-no longer knows are each recorded as failed, with the reason.
+turn was lost. A card the lane no longer holds, with no words waiting on it, was
+answered by the agent itself before its turn was held open for a worker, which
+the restart ended: the agent is told so, in a message with no card attached, and
+finishes the card itself (cards.py). A card with words waiting is left to the
+board, which hands it out on its own. A program that cannot come back, a folder
+that cannot be used any more and a conversation the agent no longer knows are
+each recorded as failed, with the reason.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -277,11 +281,11 @@ class Orchestrator:
             self.client.initialize()
             how = acp.way_back(self.client.capabilities)
             if how is None:
-                return "%s offers no way to pick its conversation up again" % self._label(table)
+                return "%s cannot reopen its earlier conversation, so it was not started again" % self._label(table)
             try:
                 self.client.resume_session(entry.get("session"), self.folder, how, meta=self.owner.session_meta)
             except acp.AcpError as problem:
-                return "its conversation could not be picked up again: %s" % _short(problem)
+                return "its earlier conversation could not be reopened: %s" % _short(problem)
             self.client.set_model(self.model)
             self.reloaded_by = how
         except acp.AcpError as problem:
@@ -300,28 +304,60 @@ class Orchestrator:
 
     # -- the lane
     def _take_up_again(self):
-        """The card a restart cut off, if the lane still holds it, handed to the
-        agent again. Tries until the board answers or the agent is stopped."""
+        """The cards a restart cut off. The card the lane still holds is handed
+        to the agent again; the agent is told, for each card it had answered itself
+        and held its turn open on for a worker, that the worker was ended. Tries
+        until the board answers or the agent is stopped."""
         fails = 0
         while not self.stopping.is_set():
             try:
-                claim = cards.held_card(self.api, self.lane, self._cut_off)
+                claim, told = cards.cut_off_cards(self.api, self.lane, self._cut_off)
                 break
             except cards.BoardError as problem:
                 if self.stopping.is_set():
                     return
                 if fails == 0:
-                    self.owner.note("an agent could not look at its cut-off card (%s); trying again" % problem)
+                    self.owner.note("an agent's interrupted card could not be read from the board (%s); trying again" % problem)
                 self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
                 fails += 1
         else:
             return
         self._cut_off = []
         self.owner.record.update(self.lane, working=[])      # the hand-over below marks its own turn
-        if claim is None:
-            self.owner.note("a card cut off by the restart was not handed over again: it is answered or taken back")
+        if claim is None and not told:
+            self.owner.note("a card the restart interrupted was not sent to the agent again, since it already has a "
+                            "reply or the board will hand it out again itself")
+        if claim is not None:
+            self._hand_over(claim, cards.again_text(claim))
+        for card in told:
+            self._tell_worker_ended(card)
+
+    def _tell_worker_ended(self, card):
+        """Tell the agent, with no card attached, that the restart ended any worker
+        it started for this card. The lane holds no claim on the card (the agent's
+        own reply let it go), so the operator posts nothing for this turn: the agent
+        finishes the card itself. The turn is open in the record until it ends, so
+        a second restart tells the agent again."""
+        self.owner.record.start_turn(self.lane, card)
+        try:
+            turn = self.client.start_prompt(cards.worker_ended_text(card))
+        except acp.AcpError as problem:
+            self._fail(str(problem))
             return
-        self._hand_over(claim, cards.again_text(claim))
+        thread = threading.Thread(target=self._finish_told, args=(card, turn), daemon=True)
+        thread.start()
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _finish_told(self, card, turn):
+        try:
+            turn.wait()
+        except acp.AcpError as problem:
+            if not self.stopping.is_set():
+                self._fail(str(problem))
+            return
+        finally:
+            if not self.stopping.is_set():
+                self.owner.record.end_turn(self.lane, card)
 
     def _listen(self):
         fails = 0
@@ -512,7 +548,7 @@ class Lanes:
             why = self._unusable(entry)
             if why is not None:
                 self.record.update(lane, state="failed", reason=why, working=[])
-                self.note("an agent did not come back: %s" % why)
+                self.note("an agent could not be started again: %s" % why)
                 return
             top = self.home if self.home is not None else folders.top()
             mine = Orchestrator(self, lane, entry["agent"], entry["name"], entry["model"], entry["folder"], lane)
@@ -522,20 +558,21 @@ class Lanes:
                 mine.reload(self.table, entry, top)
             except Refusal as refused:
                 if not mine.stopping.is_set():
-                    self.note("an agent did not come back: %s" % refused)
+                    self.note("an agent could not be started again: %s" % refused)
                 mine = None
                 return
             with self._lock:
                 self._loading.pop(lane, None)
                 self._running[lane] = mine
-            self.note("an agent came back (%s, picked up by session/%s)" % (entry["agent"], mine.reloaded_by))
+            self.note("an agent was started again (%s), with its earlier conversation reopened (session/%s)"
+                      % (entry["agent"], mine.reloaded_by))
         except Exception as problem:
-            self.note("bringing an agent back broke: %s" % type(problem).__name__)
+            self.note("starting an agent again failed with an error (%s)" % type(problem).__name__)
             ended = mine is not None and mine.stopping.is_set()
             if mine is not None:
                 mine.end()
             if not ended:
-                self.record.update(lane, state="failed", reason="the operator could not bring it back", working=[])
+                self.record.update(lane, state="failed", reason="the operator could not start it again", working=[])
         finally:
             with self._lock:
                 self._starting.discard(lane)
@@ -545,17 +582,17 @@ class Lanes:
         """Why a record entry cannot be brought back, in plain words, or None."""
         lane, name, model = entry.get("lane"), entry.get("name"), entry.get("model")
         if not isinstance(lane, str) or not LANE.fullmatch(lane):
-            return "its record names no project"
+            return "the operator's saved details for this agent are missing its project"
         if not isinstance(entry.get("agent"), str) or entry["agent"] not in self.table:
             return "this operator does not know an agent called %s" % json.dumps(str(entry.get("agent"))[:40])
         if not isinstance(name, str) or not name.strip() or len(name) > NAME_MAX or _control(name):
-            return "its record holds no usable name for the agent"
+            return "the operator's saved details for this agent are missing its name"
         if not isinstance(model, str) or not model.strip() or len(model) > MODEL_MAX or _control(model):
-            return "its record holds no usable model"
+            return "the operator's saved details for this agent are missing its model"
         if not isinstance(entry.get("folder"), str) or not os.path.isabs(entry["folder"]):
-            return "its record holds no project folder"
+            return "the operator's saved details for this agent are missing its project folder"
         if not isinstance(entry.get("session"), str) or not entry["session"]:
-            return "its record holds no conversation to pick up"
+            return "the operator's saved details for this agent are missing its conversation"
         return None
 
     # -- the board's questions

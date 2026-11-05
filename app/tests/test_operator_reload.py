@@ -20,8 +20,12 @@ real process runs); its start again is a new Lanes on the same record.
   again     a card whose turn the end cut off, while the lane still holds it, is
             handed to the reloaded agent again with all the words waiting on it and
             a line saying its earlier turn was lost, and answered once
-  answered  a card the lane no longer holds (answered meanwhile) is not handed
-            over again
+  worker    a card the agent answered itself and then held its turn open on for a
+            worker, which the restart ended: the agent is told so in a message with
+            no card attached, the operator posts nothing for it, and the turn stays
+            open in the record until it ends
+  board     a card the lane no longer holds with new words waiting on it is left to
+            the board, which hands it out on its own: the agent is told nothing more
   record    the record names the cards whose turns are open, and holds no key and
             no message text
   words     which way back an agent offers (resume before load), a model found again
@@ -244,10 +248,10 @@ class Reload(unittest.TestCase):
         self.assertEqual(second.running(), [])
         entry = self.entry(lane)
         self.assertEqual(entry["state"], "failed")
-        self.assertEqual(entry["reason"], "The fake agent offers no way to pick its conversation up again")
+        why = "The fake agent cannot reopen its earlier conversation, so it was not started again"
+        self.assertEqual(entry["reason"], why)
         self.assertEqual(entry["working"], [])
-        self.assertIn("an agent did not come back: The fake agent offers no way to pick its conversation up again",
-                      second.notes)
+        self.assertIn("an agent could not be started again: " + why, second.notes)
         # its program was ended, with whatever it had started
         children = self.logged("child")
         self.assertEqual(len(children), 2)
@@ -271,7 +275,7 @@ class Reload(unittest.TestCase):
         self.assertEqual(second.running(), [])
         entry = self.entry(lane)
         self.assertEqual((entry["state"], entry["reason"]),
-                         ("failed", "its conversation could not be picked up again: the agent refused: Session not found"))
+                         ("failed", "its earlier conversation could not be reopened: the agent refused: Session not found"))
         self.assertEqual(self.prompts_seen()[1:], [])        # nothing was said to it after its first message
 
     def test_a_folder_that_is_gone_or_an_agent_not_known_is_recorded_as_failed_and_starts_nothing(self):
@@ -340,28 +344,69 @@ class Reload(unittest.TestCase):
         status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
         self.assertEqual([m["text"] for m in thread["messages"] if m["kind"] == "agent"], [reply])
 
-    def test_a_card_answered_meanwhile_is_not_handed_over_again(self):
-        lane, folder = self.lane("answered-meanwhile")
+    def test_a_card_the_board_hands_out_on_its_own_is_not_sent_again_by_the_operator(self):
+        lane, folder = self.lane("board-hands-out")
         first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_STALL="1")
-        first.start(lane, "fake", "helper", "haiku", str(folder), "Answered")
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Board")
         card = self.say(lane, "A long job", "please stall here")
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 40))
         self.ended(first, lane)
-        # someone else answers the card, which lets the lane's claim go
+        # someone else answers the card, which lets the lane's claim go, and the person writes again
         status, said = self.board.call("POST", "/reply?box=" + card, "answered by someone else")
         self.assertEqual((status, said.get("ok")), (200, True), said)
         self.assertFalse(self.board.holds_claim(lane))
+        self.board.say(card, "one more question")
         seen = len(self.prompts_seen())
 
         second = self.generation(FAKE_ACP_WAY="resume")
         self.bring_back(second)
         self.assertEqual(second.running(), [lane], second.notes)
+        # the board hands the card out on its own, as a card, once; the operator sent nothing besides
+        self.assertTrue(until(lambda: self.board.card(card).get("reply") == "ECHO: one more question", 40), second.notes)
+        new = self.prompts_seen()[seen:]
+        self.assertEqual(len(new), 1, new)
+        self.assertTrue(new[0].startswith("Card %s: A long job\n\n" % card), new[0])
+        self.assertNotIn(cards.AGAIN_NOTE, new[0])
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
-        time.sleep(1.5)
-        self.assertEqual(len(self.prompts_seen()), seen)
-        self.assertEqual(self.board.card(card)["reply"], "answered by someone else")
-        self.assertIn("a card cut off by the restart was not handed over again: it is answered or taken back",
-                      second.notes)
+        self.assertIn("a card the restart interrupted was not sent to the agent again, since it already has a "
+                      "reply or the board will hand it out again itself", second.notes)
+
+    def test_an_agent_whose_turn_was_held_for_a_worker_is_told_the_worker_was_ended(self):
+        lane, folder = self.lane("worker-ended")
+        first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_HOLD="1", FAKE_ACP_BOARD=self.board.base,
+                                FAKE_ACP_KEY_FILE=str(self.board.key_file))
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Worker")
+        card = self.say(lane, "Long job", "please start a worker for me")
+        # the agent posts its note that work went to a worker, which lets the claim go, and holds its turn open
+        self.assertEqual(self.reply_of(card), "Dispatched. The worker is running.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.assertEqual(self.entry(lane)["working"], [card])
+        self.ended(first, lane)
+        self.assertEqual(self.entry(lane)["working"], [card])       # the worker died with the agent's program
+        seen = len(self.prompts_seen())
+
+        second = self.generation(FAKE_ACP_WAY="resume")
+        self.bring_back(second)
+        self.assertEqual(second.running(), [lane], second.notes)
+        self.assertTrue(until(lambda: len(self.prompts_seen()) > seen, 20), second.notes)
+        told = self.prompts_seen()[seen:]
+        self.assertEqual(told, [cards.worker_ended_text(card)])
+        self.assertEqual(told[0], "The operator restarted, so any worker you started for card %s was ended. "
+                                  "Finish that card now. Nothing you write in answer to this message is posted for you, "
+                                  "so post what the person needs on that card yourself, with the two calls the runbook "
+                                  "gives for a reply." % card)
+        # no card is attached and the operator posts nothing for it: the card keeps the agent's own note
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        time.sleep(1)
+        self.assertEqual(self.board.card(card)["reply"], "Dispatched. The worker is running.")
+        status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
+        self.assertEqual([m["text"] for m in thread["messages"] if m["kind"] == "agent"],
+                         ["Dispatched. The worker is running."])
+        self.assertEqual(self.entry(lane)["cards"], [card])
+        self.assertFalse(any("not sent to the agent again" in n for n in second.notes), second.notes)
+        # and the lane goes on
+        card2 = self.say(lane, "Next", "a plain question")
+        self.assertEqual(self.reply_of(card2), "ECHO: a plain question")
 
     # -- the record
     def test_the_record_names_the_open_turns_and_holds_no_key_and_no_text(self):
@@ -418,6 +463,59 @@ class Words(unittest.TestCase):
         self.assertTrue(text.endswith(
             "The operator restarted while you were working on this card, so your earlier turn on it was lost. "
             "Answer it again, in full."))
+
+
+class Cut(unittest.TestCase):
+    """cards.cut_off_cards against a board that answers from a script: which card is
+    handed over again and which the agent is told about."""
+
+    class Board:
+        def __init__(self, held, boxes, widget=None):
+            self.held, self.boxes, self.widget = held, boxes, widget
+            self.asked = []
+
+        def call(self, method, route, query=None, body=None, timeout=30):
+            self.asked.append(route)
+            if route == "/fresh":
+                return 200, {"box": self.held, "widget_messages": self.widget or []}
+            return 200, {"boxes": self.boxes}
+
+    def test_the_held_card_is_handed_again_and_a_card_with_nothing_waiting_is_told_about(self):
+        boxes = [{"id": "m1", "title": "Held", "pendingTexts": ["first", "second"], "pendingBy": [None, "agent"]},
+                 {"id": "m2", "title": "Answered", "pendingTexts": []},
+                 {"id": "m3", "title": "Waiting", "pendingTexts": ["new words"]},
+                 {"id": "m5", "title": "Another", "pendingTexts": []}]
+        board = self.Board("m1", boxes)
+        claim, told = cards.cut_off_cards(board, "lane", ["m1", "m2", "m3", "m4", "m2", "m5"])
+        self.assertEqual((claim["box"], claim["title"], claim["messages"], claim["message_by"]),
+                         ("m1", "Held", ["first", "second"], [None, "agent"]))
+        self.assertEqual(told, ["m2", "m5"])        # m3 is handed out by the board, m4 is not on it, m2 once
+
+    def test_a_lane_holding_nothing_or_another_card_hands_nothing_again(self):
+        boxes = [{"id": "m1", "title": "Cut off", "pendingTexts": []}, {"id": "m9", "pendingTexts": ["x"]}]
+        for held in (None, "m9"):
+            claim, told = cards.cut_off_cards(self.Board(held, boxes), "lane", ["m1"])
+            self.assertEqual((claim, told), (None, ["m1"]))
+
+    def test_a_held_card_with_nothing_waiting_is_neither_handed_again_nor_told_about(self):
+        boxes = [{"id": "m1", "title": "Cut off", "pendingTexts": []}]
+        self.assertEqual(cards.cut_off_cards(self.Board("m1", boxes), "lane", ["m1"]), (None, []))
+        claim, told = cards.cut_off_cards(self.Board("m1", boxes, [{"text": "typed in the widget"}]), "lane", ["m1"])
+        self.assertEqual((claim["messages"], claim["widget_messages"], told), ([], [{"text": "typed in the widget"}], []))
+
+
+class Plainly(unittest.TestCase):
+    def test_a_record_entry_missing_something_is_refused_in_plain_words(self):
+        folder = Path(tempfile.mkdtemp(prefix="operator-plain-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, str(folder), True)
+        mine = lanes.Lanes(folder, "http://127.0.0.1:1", folder / "agent.key", table={"fake": {"label": "Fake"}})
+        whole = {"lane": "demo", "agent": "fake", "name": "helper", "model": "Haiku", "folder": "/tmp/demo",
+                 "session": "s1"}
+        self.assertIsNone(mine._unusable(whole))
+        for key, shown in (("lane", "project"), ("name", "name"), ("model", "model"), ("folder", "project folder"),
+                           ("session", "conversation")):
+            self.assertEqual(mine._unusable({**whole, key: None}),
+                             "the operator's saved details for this agent are missing its " + shown)
 
 
 LAUNCH_OLD = """
@@ -516,8 +614,9 @@ class Version(unittest.TestCase):
         self.assertFalse(agent_operator.outdated(self.rec, now))
         self.assertTrue(until(lambda: not agent_operator.holder(self.rec, "successor"), 10))
         log = (self.folder / "operator.log").read_text()
-        self.assertIn("with 1 agent(s) in the middle of a turn; it is replaced when none is", log)
-        self.assertIn("are between turns; it is replaced", log)
+        self.assertIn("an older operator is still running while 1 agent(s) answer a card; "
+                      "the new one takes over when they finish", log)
+        self.assertIn("the older operator's agents have finished answering; the new one takes over now", log)
 
     def test_it_is_replaced_at_once_when_no_agent_is_in_the_middle_of_a_turn(self):
         old = self.old_operator()

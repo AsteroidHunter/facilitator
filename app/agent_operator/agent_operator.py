@@ -386,8 +386,8 @@ def start(rec, quiet=False):
         busy = in_a_turn(rec)
         if busy:
             if not holder(rec, "successor"):
-                note(rec, "an operator of an earlier version runs, with %d agent(s) in the middle of a turn; "
-                          "it is replaced when none is" % len(busy))
+                note(rec, "an older operator is still running while %d agent(s) answer a card; "
+                          "the new one takes over when they finish" % len(busy))
                 in_background(rec, "succeed")
         else:
             note(rec, "an operator of an earlier version was running; it is replaced")
@@ -427,7 +427,7 @@ def succeed(rec):
             if not outdated(rec, pid):
                 return 0
             if not in_a_turn(rec):
-                note(rec, "the agents of an operator of an earlier version are between turns; it is replaced")
+                note(rec, "the older operator's agents have finished answering; the new one takes over now")
                 end(rec, pid)
                 break
             time.sleep(SUCCEED_POLL)

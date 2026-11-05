@@ -25,13 +25,17 @@ Nor is it posted when the card was handed over again while the turn was open
 (the person wrote again after the agent's own reply): the lane holds the card
 then, but under the newer claim, whose turn answers it.
 
-A card whose turn was cut off by the operator's own end is handed over again
-when the operator comes back (held_card, again_text): the lane may still hold the
-card's claim, since nothing answered it, and then the card's title and the words
-still waiting on it are read from the board (GET /state) and given to the
-agent anew, with a line saying its earlier turn was lost. Nothing is handed over
-for a card the lane no longer holds: the agent answered it itself, or the board
-took the claim back and hands the card out on its own.
+A card whose turn was cut off by the operator's own end is dealt with when the
+operator comes back (cut_off_cards, again_text, worker_ended_text). The lane may
+still hold the card's claim, since nothing answered it, and then the card's title
+and the words still waiting on it are read from the board (GET /state) and given
+to the agent anew, with a line saying its earlier turn was lost. A card the lane
+no longer holds was answered by the agent itself, which is what an agent does
+before its turn is held open for a worker: its note is on the card, the worker
+died with the agent's program, and nothing would hand the card back. The agent
+is told so in a message with no card attached, and finishes the card itself.
+When words wait on such a card the board hands it out on its own, and nothing is
+done.
 
 A request the agent made that needed the person's OK was refused (phase 7
 brings approvals on cards); each refusal puts one plain line at the end of
@@ -64,6 +68,9 @@ VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
 REFUSALS_SHOWN = 5      # refused titles one reply lists; the rest are counted
 AGAIN_NOTE = ("The operator restarted while you were working on this card, so your earlier turn on it was lost. "
               "Answer it again, in full.")
+WORKER_ENDED = ("The operator restarted, so any worker you started for card %s was ended. Finish that card now. "
+                "Nothing you write in answer to this message is posted for you, so post what the person needs "
+                "on that card yourself, with the two calls the runbook gives for a reply.")
 
 
 class BoardError(Exception):
@@ -195,6 +202,12 @@ def again_text(claim):
     return text + "\n\n" + AGAIN_NOTE
 
 
+def worker_ended_text(card):
+    """The message, with no card attached, for a card the agent answered itself
+    and then held its turn open on for a worker: the restart ended the worker."""
+    return WORKER_ENDED % card
+
+
 def refusal_line(title):
     """The plain line one refused request puts on the card."""
     return ("Facilitator refused a request from the agent: %s. Asking you for an OK on a card is not built yet, "
@@ -232,34 +245,45 @@ def take_card(board, lane, agent_name, wait_seconds=30):
     return claim
 
 
-def held_card(board, lane, cut_off):
-    """The card a lane still holds, as a claim to hand to the agent again, when it
-    is one of the cards in cut_off (ids); None when the lane holds no card or
-    another one, or nothing waits on the card. Raises BoardError when the board
-    cannot be reached or refuses a call. The board's own claim is not handed
-    out twice, so the card's title and the words waiting on it are read off
-    the board's state; where each was typed (the small card, voice) is not
-    there, and what the person typed in the card's widget since comes from the
-    check for new words, which hands it over once."""
+def cut_off_cards(board, lane, cut_off):
+    """What the cards a restart cut off (ids, in cut_off) need. A pair: the claim
+    to hand to the agent again, and the ids of the cards to tell it about.
+
+    The claim is the card the lane still holds, when it is one of cut_off; None
+    when the lane holds no card or another one, or nothing waits on the card.
+    The board's own claim is not handed out twice, so the card's title and the
+    words waiting on it are read off the board's state; where each was typed
+    (the small card, voice) is not there, and what the person typed in the card's
+    widget since comes from the check for new words, which hands it over once.
+
+    The ids are the cards of cut_off the lane does not hold that the board shows
+    with no words waiting: the agent answered each itself and held its turn open
+    for a worker, which the restart ended. A card with words waiting is handed
+    out by the board on its own, and a card the board does not show is gone.
+    Raises BoardError when the board cannot be reached or refuses a call."""
     status, fresh = board.call("GET", "/fresh", {"owner": lane})
     if status != 200 or not isinstance(fresh, dict):
         raise BoardError("the board answered %s to the check for new words" % status)
-    card = fresh.get("box")
-    if not isinstance(card, str) or card not in cut_off:
-        return None
+    held = fresh.get("box")
     status, state = board.call("GET", "/state", timeout=60)
     if status != 200 or not isinstance(state, dict):
         raise BoardError("the board answered %s to the request for its state" % status)
-    found = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == card), None)
-    if found is None:
-        return None
-    texts = [t for t in found.get("pendingTexts") or [] if isinstance(t, str)]
-    by = list(found.get("pendingBy") or [])
-    widget = [w for w in fresh.get("widget_messages") or [] if isinstance(w, dict)]
-    if not texts and not widget:
-        return None
-    return {"box": card, "title": found.get("title"), "messages": texts, "message_via": [],
-            "message_by": by[:len(texts)], "message_agent": [], "widget_messages": widget}
+    boxes = {b.get("id"): b for b in state.get("boxes") or [] if isinstance(b, dict)}
+    claim = None
+    if isinstance(held, str) and held in cut_off and held in boxes:
+        found = boxes[held]
+        texts = [t for t in found.get("pendingTexts") or [] if isinstance(t, str)]
+        by = list(found.get("pendingBy") or [])
+        widget = [w for w in fresh.get("widget_messages") or [] if isinstance(w, dict)]
+        if texts or widget:
+            claim = {"box": held, "title": found.get("title"), "messages": texts, "message_via": [],
+                     "message_by": by[:len(texts)], "message_agent": [], "widget_messages": widget}
+    told = []
+    for card in cut_off:
+        found = boxes.get(card)
+        if card != held and card not in told and found is not None and not found.get("pendingTexts"):
+            told.append(card)
+    return claim, told
 
 
 def finish_card(board, lane, claim, first, ask, newest=None):
