@@ -3674,9 +3674,13 @@ def lift_env(dry=False, stop=False):
 
 
 def first_said(stop, fallback):
-    """The first line of what a step stopped with, as part of a sentence."""
+    """The first line of what a step stopped with, as part of a sentence: it
+    follows a colon, so it starts lowercase."""
     said = str(stop.code or "").strip().splitlines()
-    return said[0].lstrip("⚠ ").rstrip(".") if said else fallback
+    if not said:
+        return fallback
+    line = said[0].lstrip("⚠ ").rstrip(".")
+    return line[:1].lower() + line[1:]
 
 
 def build_beside(stop=False):

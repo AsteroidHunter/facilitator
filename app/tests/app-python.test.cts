@@ -336,7 +336,7 @@ test("a rebuild that fails leaves the old .venv as it was, says so in one line, 
     ["python", "uv could not install Python 3.14.10"],
     ["venv", "uv could not create the new .venv"],
     ["pip", "uv could not sync requirements.txt"],
-    ["uv", "Could not download the uv installer"],
+    ["uv", "could not download the uv installer"],
   ]) {
     const dir = await checkout();
     await makeVenv(data(dir), { version: "3.14.0" });
@@ -382,7 +382,7 @@ test("restart stops a board running on the old .venv once the new one is complet
     'finish(lambda: cli.cmd_restart(["restart"]))'].join("\n"));
   assert.equal(refused.exit, null, refused.out);
   assert.equal(refused.out, "Rebuilding .venv on Python 3.14.10: it was on Python 3.14.0.\n"
-    + "⚠ The board starts on Python 3.14.0 for now: The board could not be stopped to rebuild .venv: it is busy. "
+    + "⚠ The board starts on Python 3.14.0 for now: the board could not be stopped to rebuild .venv: it is busy. "
     + "Run ./install.sh to rebuild .venv.\n");
   assert.equal(refused.events[refused.events.length - 1], "restart on 3.14.0");
   assert.equal(refused.old, true, "the old .venv was touched");
