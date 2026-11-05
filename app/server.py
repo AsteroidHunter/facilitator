@@ -12715,7 +12715,7 @@ class OperatorPollRoute:
 ORCHESTRATOR_BODY_MAX = 4096
 ORCHESTRATOR_WHO = "only the board's own window or the signed-in phone starts and stops an agent"
 ORCHESTRATOR_NO_OPERATOR = "this Mac's operator is not connected, so no agent can be started or stopped"
-ORCHESTRATOR_SERVER = "an agent for a project on a paired server cannot be started from the board yet"
+ORCHESTRATOR_SERVER = "an agent for a project on a paired server cannot be started or stopped from the board yet"
 
 
 def _orchestrator_lane(q: Query):

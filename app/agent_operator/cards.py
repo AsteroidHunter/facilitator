@@ -167,8 +167,11 @@ def refusal_lines(turns):
     put after the reply, or ''."""
     titles = [t for turn in turns for t in getattr(turn, "refused", [])]
     lines = [refusal_line(t) for t in titles[:REFUSALS_SHOWN]]
-    if len(titles) > REFUSALS_SHOWN:
-        lines.append("%d more requests from the agent were refused the same way." % (len(titles) - REFUSALS_SHOWN))
+    more = len(titles) - REFUSALS_SHOWN
+    if more == 1:
+        lines.append("1 more request from the agent was refused the same way.")
+    elif more > 1:
+        lines.append("%d more requests from the agent were refused the same way." % more)
     return "\n\n".join(lines)
 
 

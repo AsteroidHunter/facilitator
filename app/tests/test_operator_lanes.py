@@ -21,7 +21,7 @@ fence set to the scratch home; everything else is the code that runs.
             credited to the name given at the start
   itself    an agent that answered the card itself is not answered for: one reply
   refusals  a request that needed the person's OK is refused and the card's reply
-            says so in one plain line
+            says so in one plain line; past five, the rest are counted in one line
   held      a turn held open for a worker does not stop the next card, which is
             handed over at once and answered; the worker's late result is posted
             nowhere
@@ -57,6 +57,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
 import agent_operator  # noqa: E402
+import cards  # noqa: E402
 import lanes  # noqa: E402
 from scratch_board import WindowBoard, until  # noqa: E402
 
@@ -286,6 +287,18 @@ class Lanes(unittest.TestCase):
         reply = self.reply_of(card)
         self.assertEqual(reply, "ECHO: run something please\n\nFacilitator refused a request from the agent: Run a command. "
                                 "Asking you for an OK on a card is not built yet, so every request that needs one is turned down.")
+
+    def test_refusals_past_five_are_counted_in_one_line(self):
+        class Turn:
+            def __init__(self, n):
+                self.refused = ["Step %d" % i for i in range(n)]
+
+        self.assertEqual(cards.refusal_lines([Turn(5)]).count("Facilitator refused a request"), 5)
+        self.assertTrue(cards.refusal_lines([Turn(6)]).endswith(
+            "\n\n1 more request from the agent was refused the same way."))
+        self.assertTrue(cards.refusal_lines([Turn(8)]).endswith(
+            "\n\n3 more requests from the agent were refused the same way."))
+        self.assertEqual(cards.refusal_lines([Turn(0)]), "")
 
     def test_a_turn_held_for_a_worker_does_not_stop_the_next_card(self):
         lane = self.lane("held")
