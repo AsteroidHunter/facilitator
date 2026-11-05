@@ -2411,11 +2411,16 @@ function paintViewTabs(){
 // visibly across the middle section. Only #tiksheet moves; the labels, the pill
 // and the well hold still. A poll, a project change and the first render place
 // the sheet with no motion (moveTicketSheet(view, false)), and reduced motion
-// jumps too; only a tab press animates. A press reads the sheet's live position
-// and redirects from exactly there, so a reversal mid-travel never resets.
+// jumps too; only a tab press animates. A press at rest reads the sheet's
+// position and slides from there; a press while it travels joins the travel in
+// flight (tikJoinTravel), so quick presses never pull the list back.
 const TIK_TRAVEL_PER = 0.24, TIK_TRAVEL_MAX = 0.62;   // seconds per section, and the cap
 const TIK_EASE = "cubic-bezier(.42,.06,.38,1)";       // the board's --gentle
+const TIK_EASE_POINTS = [0.42, 0.06, 0.38, 1];        // TIK_EASE's points, for tikEase
+const TIK_TURN_MS = 34;      // two frames: how soon a press's travel is on screen once its work is done
+const TIK_STEP_MS = 8;       // the spacing of a joined travel's keyframes
 let tikSheetAnim: Animation | null = null;
+let tikTravel: TicketTravel | null = null;   // the travel tikSheetAnim draws, null at rest
 let tikShownView: string | null = null;      // the section the sheet rests at or is travelling to
 let tikTravelIntent: string | null = null;   // set while a tab press commits, so a render does not jump the sheet
 let tikShownOnly = false;     // set while a close draws (closeCardNow): the sections off screen wait
@@ -2438,20 +2443,90 @@ function moveTicketSheet(view: string, animate: boolean){
   const reduce = window.matchMedia as typeof matchMedia | undefined && matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!animate || reduce || typeof sheet.animate !== "function"){
     if (tikSheetAnim){ tikSheetAnim.cancel(); tikSheetAnim = null; }
+    tikTravel = null;
     sheet.style.transform = "translateX(" + targetPct + "%)";
     tikShownView = view;
     return;
   }
+  if (tikJoinTravel(sheet, i)){ tikShownView = view; return; }
   const fromPct = -tikSheetSection(sheet) * 100;   // live, before the cancel below
   if (tikSheetAnim) tikSheetAnim.cancel();
   sheet.style.transform = "translateX(" + targetPct + "%)";   // the resting state after the run
   const dist = Math.abs(i - (-fromPct / 100)) || 1;
   const dur = Math.min(TIK_TRAVEL_MAX, TIK_TRAVEL_PER * dist) * 1000;
-  tikSheetAnim = sheet.animate(
+  const anim = tikSheetAnim = sheet.animate(
     [{ transform: "translateX(" + fromPct + "%)" }, { transform: "translateX(" + targetPct + "%)" }],
     { duration: dur, easing: TIK_EASE });
-  tikSheetAnim.addEventListener("finish", () => { tikSheetAnim = null; });
+  // the slide starts on the frame that first draws it, which the page learns later
+  tikTravel = { from: -fromPct / 100, steps: [{ at: null, ms: dur, by: i + fromPct / 100, stop: Infinity }] };
+  tikSheetEnds(anim);
   tikShownView = view;
+}
+function tikSheetEnds(anim: Animation){
+  anim.addEventListener("finish", () => { if (tikSheetAnim === anim){ tikSheetAnim = null; tikTravel = null; } });
+}
+// the board's ease (TIK_EASE) at progress p through a step: 0 before it, 1 after.
+// the curve's x is found by halving, and its y read off there
+function tikEase(p: number){
+  if (!(p > 0)) return 0;
+  if (p >= 1) return 1;
+  const [x1, y1, x2, y2] = TIK_EASE_POINTS;
+  const at = (a: number, b: number, s: number) => 3 * a * s * (1 - s) * (1 - s) + 3 * b * s * s * (1 - s) + s * s * s;
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 40; k++){
+    const s = (lo + hi) / 2;
+    if (at(x1, x2, s) < p) lo = s; else hi = s;
+  }
+  return at(y1, y2, (lo + hi) / 2);
+}
+// where a travel has the sheet at time t, in sections. a step not yet drawn has
+// not moved it
+function tikTravelAt(travel: TicketTravel, t: number){
+  let x = travel.from;
+  for (const s of travel.steps) if (s.at != null) x += s.by * tikEase((Math.min(t, s.stop) - s.at) / s.ms);
+  return x;
+}
+// a press while the sheet travels. the slide runs off the page's main thread, so
+// while a press redraws the board (tens of milliseconds on a full one) the screen
+// keeps moving, but a read of the sheet's place inside the press gives where it
+// stood when the press began: a new slide from that read pulled the list back by
+// however far it had gone meanwhile, then set off again from a standstill
+// the travel is worked out from its own record instead, on
+// the clock the slides run on, and drawn on as one slide from now. a press the
+// same way adds its sections on top of the motion in flight, so the list only
+// gains speed; a press the other way keeps the travel as it is until the press
+// can be on screen and turns from there, both with the board's duration and ease
+function tikJoinTravel(sheet: HTMLElement, i: number){
+  const travel = tikTravel, anim = tikSheetAnim;
+  const now = document.timeline?.currentTime;
+  if (!travel || !anim || anim.playState === "finished" || typeof now !== "number") return false;
+  const first = travel.steps[0];
+  if (first.at == null) first.at = typeof anim.startTime === "number" ? anim.startTime : now;
+  const to = tikTravelAt(travel, Infinity);
+  if (Math.abs(i - to) < 1e-6) return true;   // already on its way there
+  // the first frame this press can change: its own work is done, and the next
+  // frame or the one after draws it
+  const turn = Math.max(now, performance.now() + TIK_TURN_MS);
+  const here = tikTravelAt(travel, turn);
+  if ((i - to) * (to - here) > 0){
+    travel.steps.push({ at: turn, ms: Math.min(TIK_TRAVEL_MAX, TIK_TRAVEL_PER * Math.abs(i - to)) * 1000, by: i - to, stop: Infinity });
+  } else {
+    for (const s of travel.steps) s.stop = Math.min(s.stop, turn);
+    const dist = Math.abs(i - here) || 1;
+    travel.steps.push({ at: turn, ms: Math.min(TIK_TRAVEL_MAX, TIK_TRAVEL_PER * dist) * 1000, by: i - here, stop: Infinity });
+  }
+  const end = Math.max(...travel.steps.map(s => Math.min(s.stop, (s.at ?? now) + s.ms)));
+  const span = Math.max(end - now, TIK_STEP_MS);
+  const count = Math.ceil(span / TIK_STEP_MS);
+  const frames: Keyframe[] = [];
+  for (let k = 0; k <= count; k++)
+    frames.push({ transform: "translateX(" + (-100 * tikTravelAt(travel, now + span * k / count)).toFixed(3) + "%)" });
+  anim.cancel();
+  sheet.style.transform = "translateX(" + (-i * 100) + "%)";   // the resting state after the run
+  const next = tikSheetAnim = sheet.animate(frames, { duration: span, fill: "backwards" });
+  next.startTime = now;   // on the travel's own clock, not the frame that first draws it
+  tikSheetEnds(next);
+  return true;
 }
 // the doing, docked, deferred and done sections filter the lane's pool. the arrow keys
 // walk the current section's set, and each pane is drawn from its own section, so
