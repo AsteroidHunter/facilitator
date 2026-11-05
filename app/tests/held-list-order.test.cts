@@ -134,21 +134,45 @@ test("a click in the list catches it up, after the click has picked its card", (
   assert.equal(page.redraws.length, 1);
 });
 
-test("30 seconds with no key, click or tap catches it up; each one starts the wait again", () => {
+test("30 seconds after the latest send catch it up; another send starts the wait again", () => {
   const state = lane();
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder(page.sandbox.selectedId);
   sent(state, "b");
   page.wait(20000);
-  page.key();
-  page.wait(20000);
-  page.tap();
+  page.step(1);
+  page.sandbox.holdListOrder("c");
+  sent(state, "c");
+  Object.assign(state.boxes.find(b => b.id === "b")!, { state: "working" });
   page.wait(29999);
-  assert.deepEqual(page.shown(), ["a", "b", "c", "w"], "still held 29.999 seconds after the last tap");
+  assert.deepEqual(page.shown(), ["a", "b", "c", "w"], "still held 29.999 seconds after the send on C");
   page.wait(1);
   assert.equal(page.held(), false);
   assert.deepEqual(page.shown(), ["a", "c", "b", "w"]);
   assert.equal(page.redraws.length, 1);
+});
+
+test("keys and taps on another card do not keep a green card in its old place", () => {
+  // send on B, step to C and keep typing and tapping there: B, green now, takes
+  // its real place 30 seconds after the send, as the list catches up
+  const state = lane();
+  const page = logicWith(state, "b");
+  page.sandbox.holdListOrder(page.sandbox.selectedId);
+  sent(state, "b");
+  Object.assign(state.boxes.find(b => b.id === "b")!, { state: "working" });
+  page.key();
+  assert.equal(page.step(1), "c");
+  for (let i = 0; i < 5; i++){ page.wait(5000); page.key(); page.tap(); }
+  page.wait(4999);
+  assert.equal(page.held(), true, "held still 29.999 seconds after the send");
+  page.wait(1);
+  assert.equal(page.held(), false, "the keys and taps on C do not hold the list past 30 seconds");
+  assert.deepEqual(page.shown(), ["a", "c", "b", "w"]);
+  assert.equal(page.redraws.length, 1, "the page draws its list again at once");
+  page.key();
+  page.tap();
+  page.wait(60000);
+  assert.equal(page.redraws.length, 1, "nothing is held again until the next send");
 });
 
 test("a card closed or deleted meanwhile drops out of the held order at once", () => {
