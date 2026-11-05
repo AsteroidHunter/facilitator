@@ -6295,8 +6295,9 @@ setInterval(() => {
 // project is not on screen however it came to be selected: one that lands after the
 // reader has moved to another project (a request kept and sent again later) is gone as
 // it lands. the phone also counts what the others cannot see: a send not yet confirmed,
-// and the words a card taken down left on the shelf. the app going out of sight is taken
-// as the app being closed, since a closed app is told nothing
+// and the words a card taken down left on the shelf. the app put in the background (another
+// app, a locked screen) leaves nothing: the reader may be copying something and coming
+// back, so the card is judged when they next move off it
 handMadeView = {
   shown: () => {
     const on: string[] = [];
@@ -6308,5 +6309,4 @@ handMadeView = {
   },
   more: id => localSends(id).length > 0 || !!(shelf[id] && shelf[id].value.trim()),
 };
-if (!macHost) document.addEventListener("visibilitychange", () => { if (document.hidden) handMadeMoved("hidden"); });
-addEventListener("pagehide", () => handMadeMoved("gone"));
+addEventListener("pagehide", e => { if (!e.persisted) handMadeMoved(true); });

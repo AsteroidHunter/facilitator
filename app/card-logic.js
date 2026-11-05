@@ -1152,12 +1152,13 @@ function handMadeLeave(shown, more, gone){
 // what each page says of itself to handMadeMoved: the cards on screen, which are not
 // left, and its own test for what handMadeHolds cannot see (the page sets it)
 let handMadeView = null;
-// the card on screen may have changed, or the app is going out of sight (away "hidden")
-// or the page is going away (away "gone"): every card of the record is asked about.
+// the card on screen may have changed, or the page is going away (gone): every card of
+// the record is asked about. a page put in the background is not a page going away:
+// the reader comes back to the card, and it is judged when they next move off it.
 // nothing is read until a card has been made by hand
-function handMadeMoved(away){
+function handMadeMoved(gone){
   if (!handMade.size || !handMadeView) return;
-  handMadeLeave(away ? [] : handMadeView.shown(), handMadeView.more, away === "gone");
+  handMadeLeave(gone ? [] : handMadeView.shown(), handMadeView.more, gone);
 }
 // The card on screen stands raised, wearing its drop shadow, for as long as it
 // is open: on load, on a switch of project, card or page, and after the home

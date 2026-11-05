@@ -7672,7 +7672,7 @@ handMadeView = {
     return !!el && (!!el.ta.value.trim() || (el.title.isContentEditable && !!el.title.textContent.trim()));
   },
 };
-addEventListener("pagehide", () => handMadeMoved("gone"));
+addEventListener("pagehide", e => { if (!e.persisted) handMadeMoved(true); });
 
 // a copied line ends in a break that the title's wrapping hides, leaving the caret no spot to draw at.
 // the words go in as far as the title's two lines hold them (titleRoomAt, card-logic.js)

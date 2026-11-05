@@ -183,10 +183,10 @@ test("handMadeMoved asks the page what is on screen, and does nothing before a c
   await settle();
   assert.deepEqual(discards().sort(), ["m1", "m4"], "the card on screen or the page's own words were asked for");
   S.handMadeNote("m2");
-  run('handMadeMoved("hidden")');               // the app going out of sight leaves every card
+  run("handMadeMoved(true)");                   // the page going away leaves every card
   await settle();
   assert.deepEqual(discards().sort(), ["m1", "m2", "m4"]);
-  assert.equal(polls, 3, "the page is drawn again after each ask that landed");
+  assert.equal(polls, 2, "the page is drawn again after each ask that landed, and not for one made as it goes away");
   run("handMadeView = null");
 });
 
@@ -212,14 +212,15 @@ test("both pages leave at each move off a card and note each card they make by h
     assert.match(body(source, "function select(id, opts){", "\nfunction browse("), /handMadeMoved\(\);/, `${name} select`);
     assert.match(body(source, "function deselect(){", "\n}\n"), /handMadeMoved\(\);/, `${name} deselect`);
     assert.match(body(source, "function setHome(on){", "\n}\n"), /handMadeMoved\(\);/, `${name} setHome`);
-    assert.match(source, /addEventListener\("pagehide", \(\) => handMadeMoved\("gone"\)\)/, `${name} pagehide`);
+    assert.match(source, /addEventListener\("pagehide", e => \{ if \(!e\.persisted\) handMadeMoved\(true\); \}\)/, `${name} pagehide`);
     assert.match(source, /handMadeView = \{\s*shown: /, `${name} says what is on screen`);
   }
   assert.match(body(board, "async function newCard(owner, how){", "\n}\n"), /handMadeNote\(r\.id\)/);
   assert.match(body(board, "async function miniCreate(){", "\n}\n"), /handMadeNote\(r\.id\)/);
   assert.match(body(board, "function miniStep(", "\nlet miniEditPending"), /handMadeMoved\(\)/);
   assert.match(body(phone, "function landCreate(op, result){", "\n}\n"), /handMadeNote\(result\.id\)/);
-  assert.match(phone, /document\.addEventListener\("visibilitychange", \(\) => \{ if \(document\.hidden\) handMadeMoved\("hidden"\); \}\)/);
+  // the phone put in the background is not a leave: nothing on either page listens for it
+  for (const source of [board, phone]) assert.doesNotMatch(source, /handMadeMoved\("hidden"\)|visibilitychange[^\n]*handMadeMoved/);
   // a name being typed is reported as typing in the box is, so another device's page sees it
   const logic = read("card-logic.js");
   assert.match(logic.slice(logic.indexOf("function editTitle("), logic.indexOf("function cardTab(")), /t\.oninput = \(\) => \{\s*fitTitle\(t\);\s*reportTyping\(id\);/);

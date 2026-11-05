@@ -2,7 +2,8 @@
 // and on the phone page; one with a title typed, or anything typed in its box,
 // stays; one an agent made stays; one that lands after the reader has moved to
 // another project (a request kept and sent again, a slow answer) is deleted as it
-// lands; a name or words being typed on another device keep a card. Driven in a headless Chrome of its own, on a
+// lands; the phone put in the background leaves nothing; a name or words being
+// typed on another device keep a card. Driven in a headless Chrome of its own, on a
 // copy of the board on free ports in a throwaway folder, with real clicks, taps,
 // touches and keys.
 //
@@ -207,14 +208,8 @@ const phone: Side = {
     await pause(300);
   },
   async away(page) {
-    // the app going out of sight, as the phone does when it is left or closed
-    const other = await browser.newPage();
-    await other.bringToFront();
-    await pause(500);
-    const hidden = await page.evaluate(() => document.hidden);
-    if (!hidden) await page.close();   // a browser that does not hide the page: closing it is the same leave
-    await pause(300);
-    return phone.open().then(async fresh => { await other.close(); return fresh; });
+    await page.close();
+    return phone.open();
   },
 };
 
@@ -446,7 +441,25 @@ test("the phone page: the create key says so in the log", async () => {
   } finally { await page.close(); }
 });
 
-// ---- typing on another device keeps a card --------------------------------------------
+// ---- going to the background is not a leave; typing on another device is --------------
+test("the phone page: put in the background is not a leave, and the card is judged when the reader next moves off it", async () => {
+  const page = await phone.open();
+  try {
+    const id = await phone.make(page);
+    const other = await browser.newPage();
+    await other.bringToFront();                       // another app, a locked screen: the page is hidden
+    await pause(600);
+    assert.equal(await page.evaluate(() => document.hidden), true, "the page was not put in the background");
+    assert.ok(await stays(id), "the empty card was deleted while the app was in the background");
+    await other.close();
+    await page.bringToFront();
+    await pause(600);
+    assert.ok(await stays(id), "the empty card was deleted on coming back");
+    await phone.other(page);
+    assert.ok(await gone(id), "the reader moved off it after coming back and it stayed");
+  } finally { await page.close(); }
+});
+
 test("a name or words being typed on another device keep a card the first device leaves", async () => {
   // two devices: a browser context each, so they share no storage (no draft, no remembered card)
   const deviceA = await browser.createBrowserContext(), deviceB = await browser.createBrowserContext();
