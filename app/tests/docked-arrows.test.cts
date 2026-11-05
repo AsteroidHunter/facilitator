@@ -337,7 +337,7 @@ function drawer() {
   const ctx = vm.createContext({ document, macHost: null, homeOpen: false, lastState: null, lastTicketTap: null, innerWidth: 390,
     addEventListener() {}, getComputedStyle: () => ({ getPropertyValue: () => '.015' }),
     tracePhone() {}, endPhoneTrace() {}, traceFrameOpportunity() {}, dropResponseScroll() {}, closeProjects() {}, editing: () => false,
-    settingsPage: () => ({ reset() {} }), performance: { now: () => 1 },
+    settingsPage: () => ({ reset() {} }), performance: { now: () => 1 }, releaseHeldOrder() {},
   });
   vm.runInContext(between(html, 'const page = document.getElementById("page");', "// the list's fades, the board's own:"), ctx);
   return { nodes, document, ctx, open: () => nodes.tikbtn.fire('click'), close: () => ctx.closeDrawer(),

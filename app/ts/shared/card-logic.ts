@@ -2569,20 +2569,23 @@ function sortedPool(state: HostState, scoped: boolean){
 // ---- the list held still while the reader works ----------------------------------
 // a send turns its card grey or green, which sorts it down below the cards still
 // waiting on the reader, so the arrows would step from where it dropped to. so
-// the first send takes the Doing list as it stands, and the list keeps that order
-// while the reader moves between cards: each card changes colour where it stands,
-// and left and right walk the order on screen. a card that leaves Doing (closed,
-// docked, deferred) or is deleted is out of the list at once; a card that comes
-// into Doing meanwhile waits below the held cards, but a new card, one nobody has
-// written to yet, is taken into the hold at the top the first time the list sees
-// it (holdFreshCards): the card the reader has just made is on top at once and
-// not at the bottom until the hold ends, and it keeps that place through its own
-// first send, the claim and the reply like every other held card. the list takes
-// its real order again when the reader clicks or taps in it, or
-// HELD_ORDER_IDLE_MS after the latest send. keys and taps elsewhere do not hold it
-// longer: typing on the next cards would keep a sent card in its old place for as
-// long as the reader works. it is held for the project it was taken in, and a
-// change of the waiting order setting lets it go
+// the send takes the Doing list as it stands, and the list keeps that order while
+// the reader stays on the card: each card changes colour where it stands, and a
+// step left or right reads the order on screen, so it lands on the card that stood
+// beside the one sent on. a card that leaves Doing (closed, docked, deferred) or is
+// deleted is out of the list at once; a card that comes into Doing meanwhile waits
+// below the held cards, but a new card, one nobody has written to yet, is taken
+// into the hold at the top the first time the list sees it (holdFreshCards): the
+// card the reader has just made is on top at once and not at the bottom until the
+// hold ends, and it keeps that place through its own first send, the claim and the
+// reply like every other held card. the list takes its real order again as soon
+// as the reader moves away from the card, so a card left never waits in its old
+// place: when the card on screen changes (select on both pages, and the small
+// card's step on the board, each after the step or the jump has picked its card
+// off the list), when the phone's list comes out over the card, and on a click or
+// tap in the list. a reader who stays on the card has it catch up
+// HELD_ORDER_IDLE_MS after the latest send. it is held for the project it was
+// taken in, and a change of the waiting order setting lets it go
 const HELD_ORDER_IDLE_MS = 30000;
 let heldOrder: { owner: string; newest: boolean; at: Map<string, number> } | null = null;
 let heldOrderIdle: ReturnType<typeof setTimeout> | null = null;

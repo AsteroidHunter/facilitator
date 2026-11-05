@@ -70,7 +70,7 @@ function fixture() {
     dropResponseScroll: () => calls.push("stop-scroll"),
     unselectShown: () => calls.push("unselect"),
     homeShow: () => calls.push("home-show"), renderTabs() {}, brandStart() {}, homeMake() {}, homeWarm() {}, homePause() {},
-    paintViewTabs() {}, poolOf: () => [], viewFilterFor: () => true, syncSentView: () => null,
+    paintViewTabs() {}, poolOf: () => [], viewFilterFor: () => true, syncSentView: () => null, releaseHeldOrder() {},
     paintPhonePane: () => { calls.push("paint-tickets"); return false; }, syncSpinner() {},
     tikTravelIntent: null, tikShownView: "todo", curView: () => "todo", moveTicketSheet() {},
     TICKET_VIEWS: ["todo", "docked", "deferred", "done"],

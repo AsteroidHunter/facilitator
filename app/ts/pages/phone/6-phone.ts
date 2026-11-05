@@ -1670,6 +1670,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   const shown = ensureCard(id);
   if (!shown){ endPhoneTrace(trace, { box: id }); return; }
   const chosen = !opts?.browse && !opts?.hop;
+  const left = id !== shownId;   // the card on screen changes
   cancelAutoNext();
   cardTabAfresh(shown);
   if (hist && hist.id !== id) histExit(hist.id);
@@ -1685,6 +1686,10 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   openAtHead(shown);
   seatScroll(shown);
   document.getElementById("pane")!.classList.remove("blank");
+  // the card left after a send takes its real place now, and the list with it
+  // (releaseHeldOrder, card-logic.js). a step, a swipe or a jump has read this
+  // card off the held list already, so it is the one that stood beside the card sent on
+  if (left) releaseHeldOrder();
   for (const r of document.querySelectorAll("#tiklist .trow")){
     r.classList.toggle("on", r.dataset.id === id);
     if (chosen && r.dataset.id === id && r.classList.contains("yours") && !homeOpen) r.classList.add("seen");
@@ -2929,8 +2934,11 @@ function paintMenu(panel: HTMLElement, v: number){
     ++ticketDrawerRun;
     panel.classList.remove("drawer-settled");
     // the list is drawn as it first comes on show, so a tap or a pull opens it
-    // onto current rows, and as far as they need
+    // onto current rows, and as far as they need. going back to the list is
+    // moving away from the card, so a card sent on is drawn in its real place
+    // (releaseHeldOrder, card-logic.js)
     if (v > 0 && !panel.classList.contains("live")){
+      releaseHeldOrder();
       if (lastState) renderTickets(lastState, "drawer", true);
       fitList(true);
     }

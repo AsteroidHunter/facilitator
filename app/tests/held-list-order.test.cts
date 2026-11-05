@@ -1,7 +1,7 @@
 // The list held still after a send, without a browser: the order left and right
-// walk, its catch-up on a click in the list and after a quiet spell, a card leaving
-// Doing, a new card going above the held cards at once, and the jump to the card that
-// has waited longest reading the real order.
+// walk, its catch-up as soon as the reader moves to another card, on a click in the
+// list and after a quiet spell, a card leaving Doing, a new card going above the held
+// cards at once, and the jump to the card that has waited longest reading the real order.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
@@ -30,7 +30,14 @@ function logicWith(state: { boxes: Record<string, unknown>[] }, selected: string
     CardMarkdown: { render: text => String(text || "") } satisfies Pick<CardMarkdownApi, "render">,
     fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }),
     els: {}, lastState: state, selectedId: selected, activeOwner: "lane", lastSel: {},
-    select: (id: string) => { calls.push(id); sandbox.selectedId = id; },
+    // the pages' select: when the card on screen changes, the card left takes its
+    // real place at once (select in index.html and m.html, held to it by the last test)
+    select: (id: string) => {
+      calls.push(id);
+      const left = id !== sandbox.selectedId;
+      sandbox.selectedId = id;
+      if (left) sandbox.releaseHeldOrder();
+    },
     deselect: () => {},
   };
   vm.createContext(sandbox);
@@ -54,13 +61,14 @@ function logicWith(state: { boxes: Record<string, unknown>[] }, selected: string
     key() { for (const fn of windowListeners.keydown || []) fn({}); },
     tap() { for (const fn of windowListeners.pointerdown || []) fn({}); },
     clickInList() { page.tap(); for (const fn of listListeners.click || []) fn({}); page.wait(0); },
-    // the Doing list as both pages draw it, and the step their arrows take on it
+    // the Doing list as both pages draw it, and the step their arrows take on it:
+    // the card beside this one in the list on screen, then shown through select
     shown: () => [...sandbox.viewPoolFor(state, "todo").map((b: { id: string }) => b.id)],
     real: () => [...sandbox.viewPoolFor(state, "todo", true).map((b: { id: string }) => b.id)],
     step(dx: number) {
       const pool = page.shown();
       const at = pool.indexOf(sandbox.selectedId);
-      sandbox.selectedId = pool[(at + dx + pool.length) % pool.length];
+      sandbox.select(pool[(at + dx + pool.length) % pool.length]);
       return sandbox.selectedId;
     },
     held: () => !!vm.runInContext("heldOrder", sandbox),
@@ -84,7 +92,7 @@ test("the quiet spell is one named constant of 30 seconds", () => {
   assert.equal(vm.runInContext("HELD_ORDER_IDLE_MS", sandbox), 30000);
 });
 
-test("send on B, between A and C: right gives C, then left gives B", () => {
+test("send on B, between A and C: right gives C, and B takes its real place as it is left", () => {
   const state = lane();
   const page = logicWith(state, "b");
   assert.deepEqual(page.shown(), ["a", "b", "c", "w"]);
@@ -93,9 +101,51 @@ test("send on B, between A and C: right gives C, then left gives B", () => {
   assert.deepEqual(page.real(), ["a", "c", "b", "w"], "the board's own order sorts B down");
   assert.deepEqual(page.shown(), ["a", "b", "c", "w"], "the list keeps the order on screen");
   page.key();
-  assert.equal(page.step(1), "c");
+  assert.equal(page.step(1), "c", "the step off B reads the list as the reader saw it");
+  assert.equal(page.held(), false, "the list is let go as C comes on screen");
+  assert.deepEqual(page.shown(), ["a", "c", "b", "w"], "B is in its real place at once");
+  assert.equal(page.redraws.length, 1, "the page draws its list again at once");
   page.key();
-  assert.equal(page.step(-1), "b");
+  assert.equal(page.step(-1), "a", "left from C walks the list on screen");
+});
+
+test("send on B, between A and C: left gives A, and B takes its real place as it is left", () => {
+  const state = lane();
+  const page = logicWith(state, "b");
+  page.sandbox.holdListOrder("b");
+  sent(state, "b");
+  assert.equal(page.step(-1), "a");
+  assert.equal(page.held(), false);
+  assert.deepEqual(page.shown(), ["a", "c", "b", "w"]);
+  assert.equal(page.redraws.length, 1);
+});
+
+test("four steps right after a send: the first reads the held list, the rest the real one, and the list moves once", () => {
+  const state = { boxes: [
+    card("a", { agentTs: 10 }), card("b", { agentTs: 20 }), card("c", { agentTs: 30 }), card("d", { agentTs: 40 }),
+    card("w", { state: "working", ball: "me", ts: 5 }),
+  ] };
+  const page = logicWith(state, "b");
+  page.sandbox.holdListOrder("b");
+  sent(state, "b");
+  assert.deepEqual(page.shown(), ["a", "b", "c", "d", "w"]);
+  const lists: string[][] = [];
+  const steps = [1, 1, 1, 1].map(dx => { const to = page.step(dx); lists.push(page.shown()); return to; });
+  assert.deepEqual(steps, ["c", "d", "b", "w"], "every card is reached, B in the place it now stands");
+  for (const list of lists) assert.deepEqual(list, ["a", "c", "d", "b", "w"], "the list stands still after the first step");
+  assert.equal(page.redraws.length, 1);
+});
+
+test("a step that stays on the card on screen keeps the list held", () => {
+  // a lane of one card in Doing, or a click into the card already shown
+  const state = { boxes: [card("b", { agentTs: 20 }), card("w", { state: "working", ball: "me", ts: 5 })] };
+  const page = logicWith(state, "b");
+  page.sandbox.holdListOrder("b");
+  sent(state, "b");
+  page.sandbox.select("b");
+  assert.equal(page.held(), true);
+  assert.deepEqual(page.shown(), ["b", "w"]);
+  assert.equal(page.redraws.length, 0);
 });
 
 test("without a send the list follows the board's order as before", () => {
@@ -106,7 +156,7 @@ test("without a send the list follows the board's order as before", () => {
   assert.equal(page.held(), false);
 });
 
-test("cards change colour where they stand, and a second send keeps the order first taken", () => {
+test("cards change colour where they stand, and a second send on the card keeps the order first taken", () => {
   const state = lane();
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder(page.sandbox.selectedId);
@@ -115,10 +165,26 @@ test("cards change colour where they stand, and a second send keeps the order fi
   Object.assign(state.boxes.find(b => b.id === "w")!, { ball: "you", state: "yours", agentTs: 1 });
   assert.deepEqual(page.real(), ["w", "a", "c", "b"]);
   assert.deepEqual(page.shown(), ["a", "b", "c", "w"]);
-  page.step(1);
-  page.sandbox.holdListOrder(page.sandbox.selectedId);
-  sent(state, "c");
+  // another message on B, still on it
+  page.sandbox.holdListOrder("b");
   assert.deepEqual(page.shown(), ["a", "b", "c", "w"]);
+  assert.equal(page.held(), true);
+});
+
+test("after a card is left, the next send holds the list as it now stands", () => {
+  const state = lane();
+  const page = logicWith(state, "b");
+  page.sandbox.holdListOrder("b");
+  sent(state, "b");
+  Object.assign(state.boxes.find(b => b.id === "w")!, { ball: "you", state: "yours", agentTs: 40 });
+  assert.equal(page.step(1), "c");
+  assert.deepEqual(page.shown(), ["a", "c", "w", "b"], "B and W are in their real places");
+  page.sandbox.holdListOrder("c");
+  Object.assign(state.boxes.find(b => b.id === "c")!, { ball: "me", state: "queued", ts: 100 });
+  assert.deepEqual(page.real(), ["a", "w", "c", "b"]);
+  assert.deepEqual(page.shown(), ["a", "c", "w", "b"], "C stays where the reader sent on it");
+  assert.equal(page.step(1), "w", "the step off C lands on the card beside it on screen");
+  assert.deepEqual(page.shown(), ["a", "w", "c", "b"]);
 });
 
 test("a click in the list catches it up, after the click has picked its card", () => {
@@ -135,45 +201,40 @@ test("a click in the list catches it up, after the click has picked its card", (
   assert.equal(page.redraws.length, 1);
 });
 
-test("30 seconds after the latest send catch it up; another send starts the wait again", () => {
+test("on the card sent on, 30 seconds after the latest send catch it up; another send starts the wait again", () => {
   const state = lane();
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder(page.sandbox.selectedId);
   sent(state, "b");
   page.wait(20000);
-  page.step(1);
-  page.sandbox.holdListOrder("c");
-  sent(state, "c");
+  page.sandbox.holdListOrder("b");   // a second message on B, still on it
   Object.assign(state.boxes.find(b => b.id === "b")!, { state: "working" });
   page.wait(29999);
-  assert.deepEqual(page.shown(), ["a", "b", "c", "w"], "still held 29.999 seconds after the send on C");
+  assert.deepEqual(page.shown(), ["a", "b", "c", "w"], "still held 29.999 seconds after the second send on B");
   page.wait(1);
   assert.equal(page.held(), false);
   assert.deepEqual(page.shown(), ["a", "c", "b", "w"]);
   assert.equal(page.redraws.length, 1);
 });
 
-test("keys and taps on another card do not keep a green card in its old place", () => {
+test("a green card left for another card is in its real place at once, not 30 seconds after the send", () => {
   // send on B, step to C and keep typing and tapping there: B, green now, takes
-  // its real place 30 seconds after the send, as the list catches up
+  // its real place as C comes on screen
   const state = lane();
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder(page.sandbox.selectedId);
   sent(state, "b");
   Object.assign(state.boxes.find(b => b.id === "b")!, { state: "working" });
+  page.wait(500);
   page.key();
   assert.equal(page.step(1), "c");
-  for (let i = 0; i < 5; i++){ page.wait(5000); page.key(); page.tap(); }
-  page.wait(4999);
-  assert.equal(page.held(), true, "held still 29.999 seconds after the send");
-  page.wait(1);
-  assert.equal(page.held(), false, "the keys and taps on C do not hold the list past 30 seconds");
+  assert.equal(page.held(), false, "let go half a second after the send, as B is left");
   assert.deepEqual(page.shown(), ["a", "c", "b", "w"]);
   assert.equal(page.redraws.length, 1, "the page draws its list again at once");
-  page.key();
-  page.tap();
+  for (let i = 0; i < 5; i++){ page.wait(5000); page.key(); page.tap(); }
   page.wait(60000);
-  assert.equal(page.redraws.length, 1, "nothing is held again until the next send");
+  assert.deepEqual(page.shown(), ["a", "c", "b", "w"]);
+  assert.equal(page.redraws.length, 1, "the 30 seconds do not come round again, and nothing is held until the next send");
 });
 
 test("a card closed or deleted meanwhile drops out of the held order at once", () => {
@@ -183,10 +244,10 @@ test("a card closed or deleted meanwhile drops out of the held order at once", (
   sent(state, "b");
   Object.assign(state.boxes.find(b => b.id === "c")!, { done: true, state: "done" });
   assert.deepEqual(page.shown(), ["a", "b", "w"]);
-  assert.equal(page.step(1), "w", "right from B passes over the closed card");
   state.boxes = state.boxes.filter(b => b.id !== "a");
   assert.deepEqual(page.shown(), ["b", "w"]);
   assert.equal(page.held(), true, "the rest of the list stays held");
+  assert.equal(page.step(1), "w", "right from B passes over the closed card");
 });
 
 test("a new card goes above the held cards at once, and the held cards stay where they are", () => {
@@ -262,6 +323,25 @@ test("a new card sent on before the list ever drew it is held at the top too", (
   assert.deepEqual(page.shown(), ["n", "a", "b", "c", "w"]);
 });
 
+test("a new card opened during a hold: the card left takes its real place, and the new card stays on top until it is left", () => {
+  const state = lane();
+  const page = logicWith(state, "b");
+  page.sandbox.holdListOrder("b");
+  sent(state, "b");
+  state.boxes.push(card("n", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 100 }));
+  assert.deepEqual(page.shown(), ["n", "a", "b", "c", "w"]);
+  page.sandbox.select("n");
+  assert.equal(page.held(), false, "B is left");
+  assert.deepEqual(page.shown(), ["n", "a", "c", "b", "w"], "the new card is on top in the real order too");
+  page.sandbox.holdListOrder("n");
+  Object.assign(state.boxes.find(b => b.id === "n")!, { ball: "me", state: "queued", replies: 1, pending: 1, ts: 120 });
+  Object.assign(state.boxes.find(b => b.id === "n")!, { state: "working", pending: 0 });
+  assert.deepEqual(page.real(), ["a", "c", "b", "n", "w"]);
+  assert.deepEqual(page.shown(), ["n", "a", "c", "b", "w"], "its first send and the claim do not move it");
+  assert.equal(page.step(1), "a");
+  assert.deepEqual(page.shown(), ["a", "c", "b", "n", "w"], "left, it takes its real place");
+});
+
 test("new cards made one after another during a hold each go on top, and a send on one moves none", () => {
   const state = lane();
   const page = logicWith(state, "b");
@@ -306,7 +386,7 @@ test("a send on a docked card holds nothing and lets a held list go", () => {
   assert.equal(page.held(), true, "the next send in Doing holds the list again");
 });
 
-test("the jump to the card that has waited longest reads the real order and leaves the list held", () => {
+test("the jump to the card that has waited longest reads the real order, and the card it leaves takes its real place", () => {
   // R is queued and P waits on the reader when B is sent on; then a reply lands
   // on R stamped as P's. the two tie, and the tie is the board's order, R first
   const state = { boxes: [
@@ -320,7 +400,8 @@ test("the jump to the card that has waited longest reads the real order and leav
   assert.deepEqual(page.shown(), ["p", "b", "r"]);
   assert.deepEqual(page.real(), ["r", "p", "b"]);
   assert.equal(page.sandbox.jumpNextYellow("b", null), "r");
-  assert.equal(page.held(), true);
+  assert.equal(page.held(), false, "the double Enter's jump shows another card, so B is left");
+  assert.deepEqual(page.shown(), page.real());
   // the phone hands its own list, read in the real order
   page.sandbox.selectedId = "b";
   assert.equal(page.sandbox.jumpNextYellow("b", null, page.sandbox.viewPool(state, true)), "r");
@@ -351,4 +432,29 @@ test("both pages hold the list at a send, catch it up from their list, and jump 
   }
   assert.match(phone, /jumpNextYellow\(id, null, navigationPool\(lastState, id, true\)\)/, "the phone's jump reads the real order");
   assert.match(board, /jumpNextYellow\(id, \{ focus: true \}\)/, "the board's jump reads card-logic's own real list");
+});
+
+// a function of a page's script, from its first line to the brace that closes it
+function body(source: string, head: string) {
+  const at = source.indexOf(head);
+  assert.ok(at >= 0, head);
+  return source.slice(at, source.indexOf("\n}\n", at) + 2);
+}
+
+test("both pages let the list go as the card on screen changes, and the phone as its list comes out", async () => {
+  const board = await readFile(path.join(ROOT, "index.html"), "utf8");
+  const phone = await readFile(path.join(ROOT, "m.html"), "utf8");
+  for (const [name, source] of [["index.html", board], ["m.html", phone]]) {
+    const select = body(source, "function select(id, opts){");
+    assert.match(select, /const left = id !== shownId;[^]*shownId = id;[^]*if \(left\) releaseHeldOrder\(\);/,
+      name + ": select lets the list go when it shows another card");
+  }
+  assert.match(body(board, "function miniStep(dir, opts){"), /const from = miniId;[^]*if \(miniId !== from\) releaseHeldOrder\(\);/,
+    "index.html: the small card's step lets the list go");
+  assert.match(body(phone, "function paintMenu(panel, v){"),
+    /if \(v > 0 && !panel\.classList\.contains\("live"\)\)\{\s*releaseHeldOrder\(\);\s*if \(lastState\) renderTickets\(lastState, "drawer", true\);/,
+    "m.html: the list coming out lets it go before it is drawn");
+  // the step reads its card off the list before select shows it
+  assert.match(body(board, "function nav(dx, dy, opts){"), /const pool = viewPool\(st\);[^]*select\(pick\.id, opts\)[^]*browse\(pick\.id\)/);
+  assert.match(body(phone, "function cardStepTarget(dir){"), /navigationPool\(lastState\)/);
 });

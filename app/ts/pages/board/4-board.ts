@@ -2151,6 +2151,7 @@ function wearShownEditor(){
 function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: boolean } | null){
   if (!els[id]) return;
   const chosen = !opts?.browse && !opts?.hop;
+  const left = id !== shownId;   // the card on screen changes
   cancelAutoNext();
   cardTabAfresh(els[id]);
   if (hist && hist.id !== id) histExit(hist.id);   // every card opens on its live reply
@@ -2176,6 +2177,10 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: bo
   // card whose row has no field is a no-op.
   if (els[id].tick) els[id].tick();
   syncDesktopHistoryAvailability(id);
+  // the card left after a send takes its real place now, and the list with it
+  // (releaseHeldOrder, card-logic.js). a step or a jump has read this card off
+  // the held list already, so it is the one that stood beside the card sent on
+  if (left) releaseHeldOrder();
   // the ticket rows re-render only on the board's next reading; the selection
   // shadow must move the instant of the click, so flip the class directly,
   // and bring the chosen row into the panel's view in the same breath
@@ -8004,6 +8009,7 @@ function miniGo(id: string | null){
 
 function miniStep(dir: number, opts?: { focus?: boolean }){
   opts = opts || {};
+  const from = miniId;
   if (!miniOrder.length) return;
   const at = miniOrder.indexOf(miniId);
   miniGo(miniOrder[((at < 0 ? 0 : at) + dir + miniOrder.length) % miniOrder.length]);
@@ -8013,6 +8019,8 @@ function miniStep(dir: number, opts?: { focus?: boolean }){
   // leaves you typing in the card you arrive at, so put it back by hand. after
   // the render, because the render is what moves and hides the boxes
   if (opts.focus) miniEls[miniId!]?.ta?.focus();
+  // a small card left after a send takes its real place in the list, as a large one does
+  if (miniId !== from) releaseHeldOrder();
 }
 let miniEditPending: string | null = null;   // name the card as soon as it has been drawn
 async function miniCreate(){
