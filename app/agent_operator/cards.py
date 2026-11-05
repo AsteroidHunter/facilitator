@@ -34,7 +34,11 @@ the turn gave back, once it has ended: an object with `stop_reason`,
 `refused` (titles) and `last_message()` (acp.Turn is one). The board's address
 and the file holding its key are parameters, either of them a function when it
 can change. The board is called on its own port with its key as a bearer
-header, never through a proxy, which would be handed the key.
+header, never through a proxy, which would be handed the key. Given the file
+of the key the operator shares with the board (seal_file), each call carries a
+new nonce and its answer must carry the board's seal (board.py): one that does
+not is a BoardError, so no card a program on the board's port made up while
+the board was down is handed to an agent.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -43,6 +47,8 @@ import json
 import socket
 import threading
 import urllib.parse
+
+from board import NONCE_HEADER, SEAL_HEADER, new_nonce, read_secret, sealed
 
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
 
@@ -57,11 +63,14 @@ class BoardError(Exception):
 class Board:
     """The board on its own port. base and key_file may each be a function
     returning the current one, for a board that can move to another port or
-    make a new key while the operator runs."""
+    make a new key while the operator runs. seal_file, when given, is the file
+    of the key the operator shares with the board: every answer must then carry
+    the board's seal."""
 
-    def __init__(self, base, key_file):
+    def __init__(self, base, key_file, seal_file=None):
         self._base = base
         self._key_file = key_file
+        self._seal_file = seal_file
         self._calls = set()
         self._lock = threading.Lock()
         self.aborted = False
@@ -84,22 +93,31 @@ class Board:
         base = self._base() if callable(self._base) else self._base
         where = urllib.parse.urlsplit(base)
         path = route + ("?" + urllib.parse.urlencode(query) if query else "")
-        key = self._key()
+        headers = {"Authorization": "Bearer " + self._key()}
+        secret = nonce = None
+        if self._seal_file is not None:
+            secret = read_secret(self._seal_file)
+            if not secret:
+                raise BoardError("the operator's key file cannot be read")
+            nonce = headers[NONCE_HEADER] = new_nonce()
         # http.client never reads a proxy from the environment: one named in this
         # account's settings would be handed the key
         conn = http.client.HTTPConnection(where.hostname, where.port or 80, timeout=timeout)
         with self._lock:
             self._calls.add(conn)
         try:
-            conn.request(method, path, body=body, headers={"Authorization": "Bearer " + key})
+            conn.request(method, path, body=body, headers=headers)
             response = conn.getresponse()
             raw, status = response.read(), response.status
+            seal = response.getheader(SEAL_HEADER)
         except (OSError, http.client.HTTPException, ValueError):
             raise BoardError("the board did not answer %s" % route)
         finally:
             with self._lock:
                 self._calls.discard(conn)
             conn.close()
+        if secret is not None and not sealed(secret, nonce, method, path, status, raw, seal):
+            raise BoardError("an answer to %s could not be checked as your board's" % route)
         try:
             return status, json.loads(raw)
         except ValueError:

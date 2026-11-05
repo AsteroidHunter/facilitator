@@ -2,9 +2,12 @@
 asked for, as on a real board), on a free pair of ports and a scratch data
 folder. Never the real board, the real app or the real data folder.
 
-  poll      POST /operator/poll on the board's own port: with no key, or a
-            wrong one, it is refused; with the board's agent key it answers
-            {asks: []}; a page (the window's cookie alone) is not an operator
+  poll      POST /operator/poll on the board's own port: with no key, a wrong
+            one, or the board's agent key it is refused, with a challenge; a poll
+            that proves it holds data/operator/operator.key over that challenge
+            answers {asks: []} with the next one, and the board's seal on each
+            answer checks with that key; a challenge is good once; a page (the
+            window's cookie alone) is not an operator
   machines  /machines marks this Mac's operator connected while a poll is held
             and not before one, with the version it sent
   one       the operator started the way the facilitator command starts it
@@ -17,6 +20,9 @@ folder. Never the real board, the real app or the real data folder.
   stop      stop_operator ends it, and a second stop finds nothing to stop
   idle      the board's own stop after three unused days (the stop the board
             starts for itself) ends the operator too, and says nothing of it
+  replaced  an operator of an earlier version, which wrote no version in its
+            state, is ended by the next start and a new one connects; one of
+            this version is left as it is
   folder    data/operator is for this account alone, as is mac.json, and the
             operator's log holds no key
 
@@ -39,6 +45,9 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agent_operator"))
+import agent_operator  # noqa: E402
+import board as wire  # noqa: E402  the operator's own side of the poll
 from scratch_board import NO_PROXY, ScratchBoard, free_pair, until  # noqa: E402
 
 
@@ -83,6 +92,10 @@ class MacOperator(unittest.TestCase):
         sys.dont_write_bytecode = True
         cls.cli = load_cli(cls.board.outer)
         cls.folder = cls.board.data / "operator"
+        # the folder and the key an operator's first start makes, for the polls
+        # this test sends itself before one runs
+        cls.cli.operator_set_up(cls.board.port)
+        agent_operator.make_secret(cls.folder / "operator.key")
 
     @classmethod
     def tearDownClass(cls):
@@ -113,6 +126,20 @@ class MacOperator(unittest.TestCase):
                 except ValueError:
                     return refused.code, None
 
+    def secret(self):
+        return (self.folder / "operator.key").read_text().strip()
+
+    def poll(self, body, challenge=None, secret=None):
+        """One poll as this Mac's operator sends it: (status, answer, sealed)."""
+        return wire.sealed_post(self.board.base, "/operator/poll?hold=0", secret or self.secret(), challenge,
+                                body, 30)
+
+    def proven(self, body):
+        """A poll that proves itself, after the refusal that hands it a challenge."""
+        status, said, sealed = self.poll(body)
+        self.assertEqual((status, sealed), (401, True))
+        return self.poll(body, said["challenge"])
+
     def this_mac(self):
         status, said = self.call("GET", "/machines", key=self.key())
         self.assertEqual(status, 200)
@@ -124,15 +151,57 @@ class MacOperator(unittest.TestCase):
         except (OSError, ValueError):
             return 0
 
+    def state(self):
+        try:
+            return json.loads((self.folder / "operator.state").read_text())
+        except (OSError, ValueError):
+            return {}
+
     # -- the cases
-    def test_2_poll_needs_the_agent_key(self):
+    def test_2_poll_needs_the_operators_proof_and_refuses_the_agent_key(self):
         body = json.dumps({"answers": [], "version": "1"})
-        self.assertEqual(self.call("POST", "/operator/poll?hold=0", body)[0], 401)
-        self.assertEqual(self.call("POST", "/operator/poll?hold=0", body, key="x" * 43)[0], 401)
-        status, said = self.call("POST", "/operator/poll?hold=0", body, key=self.key())
-        self.assertEqual((status, said), (200, {"asks": []}))
-        # a poll that is not JSON is refused in words
-        self.assertEqual(self.call("POST", "/operator/poll?hold=0", "nope", key=self.key())[0], 400)
+        for key in (None, "x" * 43, self.key()):
+            status, said = self.call("POST", "/operator/poll?hold=0", body, key=key)
+            self.assertEqual(status, 401, key)
+            self.assertEqual(said["error"], "only this Mac's operator asks this")
+            self.assertNotIn("asks", said)
+        # the board's agent key used as the shared key proves nothing either
+        status, said, sealed = self.poll({"answers": []}, secret=self.key())
+        self.assertEqual((status, sealed), (401, False))
+        status, said, sealed = self.poll({"answers": []})
+        self.assertEqual((status, sealed), (401, True))
+        challenge = said["challenge"]
+        self.assertEqual(self.poll({"answers": []}, challenge, secret=wire.new_nonce() * 2)[1:], (None, False))
+        # that try did not use the challenge up: the right proof over it is let in, once
+        status, said, sealed = self.poll({"answers": []}, challenge)
+        self.assertEqual((status, sealed), (200, True))
+        self.assertEqual(said["asks"], [])
+        self.assertTrue(wire.CHALLENGE_SHAPE.fullmatch(said["challenge"]))
+        status, again, sealed = self.poll({"answers": []}, challenge)
+        self.assertEqual((status, sealed), (401, True))
+        # the same poll sent again word for word is refused: a proof caught on the
+        # wire cannot be used by anybody else
+        data, nonce = json.dumps({"answers": []}).encode(), wire.new_nonce()
+        fresh = said["challenge"]
+        head = {"Content-Type": "application/json", wire.NONCE_HEADER: nonce,
+                wire.PROOF_HEADER: fresh + " " + wire.poll_proof(self.secret(), fresh, nonce, data)}
+        self.assertEqual(self.call("POST", "/operator/poll?hold=0", data, headers=head)[0], 200)
+        self.assertEqual(self.call("POST", "/operator/poll?hold=0", data, headers=head)[0], 401)
+        # a proof over another body is refused
+        status, said, _ = self.poll({"answers": []})
+        nonce = wire.new_nonce()
+        head = {"Content-Type": "application/json", wire.NONCE_HEADER: nonce,
+                wire.PROOF_HEADER: said["challenge"] + " " + wire.poll_proof(self.secret(), said["challenge"], nonce,
+                                                                             b'{"answers": []}')}
+        self.assertEqual(self.call("POST", "/operator/poll?hold=0", b'{"answers": [{"id": "1"}]}', headers=head)[0], 401)
+        # a proven poll that is not JSON is refused in words
+        status, said, _ = self.poll({"answers": []})
+        nonce = wire.new_nonce()
+        head = {wire.NONCE_HEADER: nonce, wire.PROOF_HEADER: said["challenge"] + " " + wire.poll_proof(
+            self.secret(), said["challenge"], nonce, b"nope")}
+        self.assertEqual(self.call("POST", "/operator/poll?hold=0", "nope", headers=head)[0], 400)
+        # the key file is for this account alone
+        self.assertEqual(stat.S_IMODE((self.folder / "operator.key").stat().st_mode), 0o600)
 
     def test_3_a_page_is_not_an_operator(self):
         # the window's way in is a cookie, and with the lock on a page with no agent
@@ -144,7 +213,10 @@ class MacOperator(unittest.TestCase):
     def test_1_machines_marks_the_operator(self):
         first = self.this_mac()
         self.assertIs(first["operator"]["connected"], False)
+        # the agent key's poll does not count as the operator's
         self.call("POST", "/operator/poll?hold=0", json.dumps({"answers": [], "version": "7"}), key=self.key())
+        self.assertIs(self.this_mac()["operator"]["connected"], False)
+        self.assertEqual(self.proven({"answers": [], "version": "7"})[0], 200)
         later = self.this_mac()
         self.assertIs(later["operator"]["connected"], True)
         self.assertEqual(later["operator"]["version"], "7")
@@ -155,7 +227,7 @@ class MacOperator(unittest.TestCase):
         self.assertTrue(until(lambda: self.operator_pid(), 10))
         pid = self.operator_pid()
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 20), "the operator did not connect")
-        self.assertEqual(self.this_mac()["operator"]["version"], "1")
+        self.assertEqual(self.this_mac()["operator"]["version"], "2")
 
         # a second start finds the one that runs
         self.assertTrue(self.cli.start_operator(self.board.port))
@@ -168,10 +240,11 @@ class MacOperator(unittest.TestCase):
 
         # the folder and its files are for this account alone, and no key is in the log
         self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o700)
-        for name in ("mac.json", "operator.lock", "operator.state", "operator.log"):
+        for name in ("mac.json", "operator.lock", "operator.state", "operator.log", "operator.key"):
             self.assertEqual(stat.S_IMODE((self.folder / name).stat().st_mode), 0o600, name)
-        self.assertNotIn(self.key(), (self.folder / "operator.log").read_text())
-        self.assertNotIn(self.key(), (self.folder / "operator.state").read_text())
+        for secret in (self.key(), self.secret()):
+            self.assertNotIn(secret, (self.folder / "operator.log").read_text())
+            self.assertNotIn(secret, (self.folder / "operator.state").read_text())
 
         # the board stopped and started again: the same operator, connected again
         self.board.stop()
@@ -217,6 +290,49 @@ class MacOperator(unittest.TestCase):
         self.assertTrue(until(lambda: not _alive(pid), 10), "the idle stop left the operator running")
         self.assertNotIn("keeps your agents running", said.getvalue())
         self.board.start()
+
+    def test_6_an_operator_of_an_earlier_version_is_replaced_by_the_next_start(self):
+        self.cli.stop_operator()
+        self.cli.operator_set_up(self.board.port)
+        # what an operator from before this check leaves: its lock held, and a state
+        # that names its pid and no version
+        old = subprocess.Popen([sys.executable, "-c", OLD_OPERATOR, str(self.folder)], stdout=subprocess.PIPE)
+        self.addCleanup(old.kill)
+        self.addCleanup(old.stdout.close)
+        self.assertEqual(old.stdout.readline().strip(), b"holding")
+        self.assertEqual(self.operator_pid(), old.pid)
+        # with no shared key yet, as before this check: the new operator makes it
+        (self.folder / "operator.key").unlink()
+        self.assertTrue(self.cli.start_operator(self.board.port))
+        self.assertEqual(old.wait(timeout=20), 0)
+        pid = until(lambda: (lambda p: p if p and p != old.pid and _alive(p) else 0)(self.operator_pid()), 10)
+        self.assertTrue(pid, "no new operator took over")
+        self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 30), "the new operator did not connect")
+        self.assertEqual(self.state().get("version"), "2")
+        self.assertEqual(stat.S_IMODE((self.folder / "operator.key").stat().st_mode), 0o600)
+        self.assertTrue(wire.KEY_SHAPE.fullmatch(self.secret()))
+        self.assertIn("an operator of an earlier version was running; it is replaced",
+                      (self.folder / "operator.log").read_text())
+        # one of this version is left running
+        self.assertTrue(self.cli.start_operator(self.board.port))
+        self.assertEqual(self.operator_pid(), pid)
+        self.assertTrue(self.cli.stop_operator())
+
+
+OLD_OPERATOR = """
+import fcntl, json, os, signal, sys, time
+folder = sys.argv[1]
+fd = os.open(os.path.join(folder, "operator.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+os.ftruncate(fd, 0)
+os.pwrite(fd, str(os.getpid()).encode(), 0)
+with open(os.path.join(folder, "operator.state"), "w") as f:
+    json.dump({"connected": False, "refused": True, "since": int(time.time()), "pid": os.getpid()}, f)
+signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+print("holding", flush=True)
+while True:
+    time.sleep(1)
+"""
 
 
 def _alive(pid):

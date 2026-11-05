@@ -48,7 +48,7 @@ import acp
 import agents
 import cards
 import folders
-from board import BACKOFF
+from board import BACKOFF, KEY_FILE
 
 RECORD_FILE = "agents.json"
 OPS = ("start", "stop")         # what the board may ask of this
@@ -145,7 +145,7 @@ class Orchestrator:
         self.lane, self.agent, self.name, self.model = lane, agent, name, model
         self.folder, self.project = folder, project
         self.client = None
-        self.api = cards.Board(owner.base, owner.key_file)
+        self.api = cards.Board(owner.base, owner.key_file, owner.seal_file)
         self.stopping = threading.Event()
         self.failed = None
         self._threads = []
@@ -325,16 +325,20 @@ class Lanes:
         lanes.close_all()       # the operator ends: every program ended
 
     base and key_file are the board's address and the file holding its key, each
-    one or a function returning the current one. table is the agents table
-    (agents.KNOWN by default; a test passes its own), home the folder every
-    project folder must be inside (the account's home by default), session_meta
-    what each session is opened with (nothing by default; the live test asks for
-    no user settings), environ what Node is looked for in, and note a function
-    that writes a line to the operator's log."""
+    one or a function returning the current one; every answer to the calls made
+    for an agent must carry the board's seal made with the key the operator
+    shares with it, in seal_file (operator.key in folder by default). table is
+    the agents table (agents.KNOWN by default; a test passes its own), home the
+    folder every project folder must be inside (the account's home by default),
+    session_meta what each session is opened with (nothing by default; the live
+    test asks for no user settings), environ what Node is looked for in, and note
+    a function that writes a line to the operator's log."""
 
-    def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None):
+    def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
+                 seal_file=None):
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
+        self.seal_file = seal_file if seal_file is not None else Path(folder) / KEY_FILE
         self.table = agents.KNOWN if table is None else table
         self.home = home
         self.session_meta = session_meta

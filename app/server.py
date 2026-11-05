@@ -1126,9 +1126,14 @@ Endpoints:
                                door is listening, for `facilitator remote
                                list`. Local only
   POST /operator/poll       -> this Mac's operator's poll, the same poll as
-                               /remote/link, carried with the board's agent key
-                               on the board's own port: {answers, version} in,
-                               {asks} out. 403 to a page or the agent door.
+                               /remote/link, on the board's own port, with no
+                               key: it proves it holds data/operator/operator.key
+                               over the last challenge the board handed it, and
+                               the answer is sealed with that key:
+                               {answers, version} in, {asks, challenge} out.
+                               401 with a new challenge to a poll that does not
+                               prove itself (the agent key alone included); 403
+                               to the phone or the agent door.
                                /machines marks this Mac's operator connected
                                while a poll is held (operator: {connected,
                                version})
@@ -12689,21 +12694,32 @@ def _get_remote_servers(q: Query, _):
 
 class OperatorPollRoute:
     """POST /operator/poll: this Mac's operator holding its poll on the board's own
-    port, the same poll a paired server's operator holds at the agent door,
-    carried with the board's agent key. A page, a request with no key and the
-    agent door's callers are refused; the poll does not take a lane's card or
-    count as a listener."""
+    port, the same poll a paired server's operator holds at the agent door. It
+    carries no key: it proves it holds the key the two share, in data/operator,
+    over a challenge the board's last answer to it handed it (Remote.mac_proven),
+    and the answer is sealed with that key (operator_link.MacSeal), so the
+    operator can tell it came from this board. A poll that does not prove itself,
+    the board's agent key alone included, is refused with a new challenge, and
+    one with no live challenge before its body is read; the agent door's callers
+    and the phone are refused outright. The board's lock
+    lets this route through to make that check itself. The poll does not take a
+    lane's card or count as a listener."""
 
     async def __call__(self, scope, receive, send) -> None:
         q = _query(scope)
         remote = _remote
-        if scope.get("facilitator.remote") or not q.agent:
+        if scope.get("facilitator.remote") or q.gated:
             await _answer(403, {"error": "only this Mac's operator asks this"}, route=q.path)(scope, receive, send)
             return
         if remote is None:
             await _answer(503, {"error": "this board keeps no operator"}, route=q.path)(scope, receive, send)
             return
-        await operator_link.serve_poll(scope, receive, send, remote.poll_mac, "the board is not taking this poll")
+        nonce = operator_link.header_of(scope, operator_link.NONCE_HEADER)
+        said = operator_link.header_of(scope, operator_link.PROOF_HEADER)
+        await operator_link.serve_poll(scope, receive, send, remote.poll_mac, "only this Mac's operator asks this",
+                                       screen=lambda: remote.mac_live(said, nonce),
+                                       proven=lambda raw: remote.mac_proven(said, nonce, raw),
+                                       extra=lambda: {"challenge": remote.mac_challenge()})
 
 
 # ---- starting and stopping a project's agent -----------------------------------------
@@ -15567,11 +15583,12 @@ class BoardLock(SiteGuard):
     neither the agent key nor a window cookie is answered here, and nothing
     under it sees it. A page open of / or /m gets the page that says to open
     the board with facilitator run, and anything else a 401 saying how an
-    agent gets the key. /unread alone answers without either: it reads two
+    agent gets the key. /unread answers without either: it reads two
     counts and nothing else, which a Stop hook pasted into an agent's
-    settings asks for. The phone's door is the bridge gate's and passes
-    through untouched. Refusals are written down as SiteGuard writes its
-    own."""
+    settings asks for. /operator/poll is let through to its route, which lets
+    in only this Mac's operator, by its proof (OperatorPollRoute). The
+    phone's door is the bridge gate's and passes through untouched. Refusals
+    are written down as SiteGuard writes its own."""
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http" or _via_gate(scope):
@@ -15579,7 +15596,8 @@ class BoardLock(SiteGuard):
             return
         method, path = scope.get("method", ""), scope.get("path", "")
         keyed, windowed = _keyed(scope), _windowed(scope)
-        if keyed or windowed or not _board_lock or (method in ("GET", "HEAD") and path == "/unread"):
+        if keyed or windowed or not _board_lock or (method in ("GET", "HEAD") and path == "/unread") \
+                or (method == "POST" and path == "/operator/poll"):
             await self.app(scope, receive, send)
             return
         await self._refuse(scope, receive, send, "no key or window cookie")
@@ -16082,6 +16100,9 @@ def _make_server(bridge_gate=None) -> BoardServer:
     routes = build_app()
     app = ServeHold(SiteGuard(BoardLock(bridge_gate(routes, BRIDGE_PORT, _info))))
     if operator_link is not None:
+        # this Mac's operator's calls on the board's own port get answers it can
+        # tell came from this board, whatever layer under this gave them
+        app = operator_link.MacSeal(app, lambda: _remote.mac_key() if _remote is not None else None, PORT)
         # outermost: a request through the agent door is the gate's alone,
         # answered there or handed straight to the routes, and never reaches
         # the Mac's own guard or the phone's gate, which pass it nothing

@@ -563,7 +563,11 @@ def on_app_env():
 # by an app update, a board restart and an app crash, and stopped with the board by
 # Quit and by `facilitator stop`. Its folder is data/operator (for this account
 # alone), holding mac.json (where the board is and where its agent key is), its
-# lock, state and log. It polls the board's own port with the agent key.
+# lock, state and log, and operator.key, which the operator makes and the board
+# reads: the operator polls the board's own port proving it holds that key,
+# without sending it, and acts only on answers the board sealed with it. A start
+# replaces an operator of an earlier version, so restart and run bring in the one
+# on disk.
 OPERATOR_PROGRAM = HERE / "agent_operator" / "agent_operator.py"
 OPERATOR_FOLDER = DATA / "operator"
 OPERATOR_WAIT = 20      # seconds a start or a stop of the operator may take
@@ -599,7 +603,8 @@ def operator_set_up(port):
 
 def start_operator(port):
     """The operator running for the board on this port: one that runs already is
-    left as it is and finds the board's address afresh. True when it runs."""
+    left as it is and finds the board's address afresh, unless it is of an
+    earlier version, which is replaced. True when it runs."""
     try:
         operator_set_up(port)
     except OSError:
@@ -2189,6 +2194,10 @@ def cmd_restart(args):
     if refusal:
         stop_here(refusal)
     print("Board restarted." if owner is not None else "Board started.")
+    # one that runs finds the board again by itself; one of an earlier version is
+    # replaced, as the app's restart does through its guard
+    if OPERATOR_PROGRAM.is_file() and not start_operator(port):
+        print(f"The program that keeps your agents running could not start. The reason may be in {OPERATOR_FOLDER / 'operator.log'}.")
 
     # on the Mac only the app shows the board, and it is not running here (a
     # running one restarted the board itself above), so nothing shows it now

@@ -94,6 +94,20 @@ OPS = frozenset({"dirs", "mkdir", "describe"})
 MAC_OPS = OPS | {"start", "stop"}
 START_TIMEOUT = 60.0           # seconds the board waits for this Mac's operator to start an agent
 STOP_TIMEOUT = 20.0            # and to stop one
+# this Mac's operator and the board prove themselves to each other with a key the
+# two share and neither ever sends (see "this Mac's operator: proofs" below)
+MAC_KEY_FILE = "operator.key"  # in data/operator, for the owner alone
+MAC_KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
+NONCE_HEADER = "x-facilitator-nonce"        # the operator's, new for each request
+PROOF_HEADER = "x-facilitator-operator"     # on a poll: "CHALLENGE PROOF"
+SEAL_HEADER = "x-facilitator-seal"          # on the board's answer to the operator
+NONCE_SHAPE = re.compile(r"[0-9a-f]{32}")
+CHALLENGE_SHAPE = re.compile(r"[0-9]{1,15}\.[0-9a-f]{32}\.[0-9a-f]{32}")
+CHALLENGE_LIFE = 60.0          # seconds a challenge the board handed out is good for, once
+# the calls of this Mac's operator, and of the agents it started, whose answers the
+# board seals: its poll, and the listen, confirm, check and reply it makes for an agent
+SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST", "/ack"),
+                           ("GET", "/fresh"), ("POST", "/reply")})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
 # names is read: from owner=, from the card box= names, or the key's own lane
@@ -346,6 +360,107 @@ class Store:
         _write_private(self.keys_file, json.dumps({"lanes": lanes}, indent=1) + "\n")
 
 
+# ---- this Mac's operator: proofs ----------------------------------------------------
+# This Mac's operator polls the board's own port on 127.0.0.1, which a program of
+# another account on this Mac can take while the board is down. So neither side
+# sends a secret there. The two share one, data/operator/operator.key, for the
+# owner alone, made by the operator at its first start in that folder, which is
+# its own; the board only reads it. The operator proves it holds it with each poll:
+# an HMAC over a challenge the board handed it, good once and only on the board
+# process that made it, and over the poll's body. The board seals each answer to
+# the operator's calls: an HMAC over the operator's nonce for that call, the call
+# and the answer. The operator acts on no answer whose seal it cannot check, so a
+# program on the port that is not this board can make it do nothing. The same
+# HMACs are in app/agent_operator/board.py, which the operator runs.
+
+def mac_key_path(data: Path) -> Path:
+    return Path(data) / "operator" / MAC_KEY_FILE
+
+
+def mac_key(data: Path):
+    """The key this Mac's operator and the board share, or None while there is
+    none to read."""
+    try:
+        key = mac_key_path(data).read_text().strip()
+    except OSError:
+        return None
+    return key if MAC_KEY_SHAPE.fullmatch(key) else None
+
+
+def _body_digest(body: bytes) -> str:
+    return hashlib.sha256(body or b"").hexdigest()
+
+
+def _mac_of(key: str, *parts: str) -> str:
+    return hmac.new(key.encode(), "\n".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def poll_proof(key: str, challenge: str, nonce: str, body: bytes) -> str:
+    """The operator's proof on one poll."""
+    return _mac_of(key, "facilitator-operator-poll", challenge, nonce, _body_digest(body))
+
+
+def answer_seal(key: str, nonce: str, method: str, target: str, status: int, body: bytes) -> str:
+    """The board's seal on one answer: target is the path and query as sent."""
+    return _mac_of(key, "facilitator-board-answer", nonce, method, target, str(int(status)), _body_digest(body))
+
+
+def header_of(scope, name: str) -> str:
+    wanted = name.encode()
+    for key, value in scope.get("headers") or ():
+        if key.lower() == wanted:
+            return value.decode("latin-1").strip()
+    return ""
+
+
+class MacSeal:
+    """On the board's own port: the answer to a call of this Mac's operator (one
+    of SEALED_ROUTES that carries its nonce) gets a seal header made with the
+    key the two share. Everything else passes untouched. key is a function
+    returning the key, or None while there is none."""
+
+    def __init__(self, app, key, port: int):
+        self.app = app
+        self.key = key
+        self.port = port
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or (scope.get("method"), scope.get("path")) not in SEALED_ROUTES \
+                or (scope.get("server") or (None, None))[1] != self.port:
+            await self.app(scope, receive, send)
+            return
+        nonce = header_of(scope, NONCE_HEADER)
+        key = self.key() if NONCE_SHAPE.fullmatch(nonce) else None
+        if not key:
+            await self.app(scope, receive, send)
+            return
+        raw_path = scope.get("raw_path") or scope.get("path", "").encode("utf-8")
+        query = scope.get("query_string") or b""
+        target = raw_path.decode("latin-1") + ("?" + query.decode("latin-1") if query else "")
+        method = scope.get("method", "")
+        start, parts = None, []
+
+        async def sealed(message):
+            nonlocal start
+            kind = message.get("type")
+            if kind == "http.response.start":
+                start = message
+                return
+            if kind == "http.response.body" and start is not None:
+                parts.append(message.get("body", b""))
+                if message.get("more_body"):
+                    return
+                body = b"".join(parts)
+                seal = answer_seal(key, nonce, method, target, start["status"], body)
+                await send({**start, "headers": [*(start.get("headers") or []),
+                                                 (SEAL_HEADER.encode(), seal.encode())]})
+                await send({"type": "http.response.body", "body": body})
+                return
+            await send(message)
+
+        await self.app(scope, receive, sealed)
+
+
 def bundle(clone: Path) -> dict:
     """The skill's files as the setup program writes them on a server,
     {path in the checkout: [text, mode]}, with the docs."""
@@ -473,9 +588,12 @@ class Remote:
         self.started = time.time()
         self.records: dict = {}
         self.channels: dict = {}
-        # this Mac's own operator: not a paired server, so it has no record and
-        # no key of its own; it is let in by the board's agent key
+        # this Mac's own operator: not a paired server, so it has no record; it
+        # is let in by its proof with the key in data/operator (mac_proven)
         self.mac = Channel({"id": "this", "name": "This Mac"}, self.started)
+        # what marks this process's challenges, so one from an earlier board is never good
+        self._mac_mark = secrets.token_bytes(32)
+        self._mac_used: dict = {}      # challenge -> when it was used
         self._codes: dict = {}         # code digest -> {name, ends}
         self._wrong: list = []         # when each wrong code of the last minute came
         self._forgot_until = 0.0       # the door stays open for a forgotten server's operator till then
@@ -714,6 +832,52 @@ class Remote:
     async def poll_mac(self, answers, gone: asyncio.Event, hold: float = HOLD, version=None):
         """One poll of this Mac's operator, the same poll as a server's."""
         return await self._poll(self.mac, answers, gone, hold, version)
+
+    def mac_key(self):
+        """The key this Mac's operator and the board share (mac_key), or None."""
+        return mac_key(self.data)
+
+    def mac_challenge(self) -> str:
+        """A challenge for this Mac's operator's next poll: when it was made, a
+        random part, and this process's mark on both."""
+        made = "%d.%s" % (int(time.monotonic()), secrets.token_hex(16))
+        return made + "." + hmac.new(self._mac_mark, made.encode(), hashlib.sha256).hexdigest()[:32]
+
+    def mac_live(self, said: str, nonce: str) -> bool:
+        """Whether a poll's proof header, "CHALLENGE PROOF", and its nonce are of
+        the right shape, with a challenge this process handed out under
+        CHALLENGE_LIFE seconds ago and not used yet: looked at before the poll's
+        body is read, so a poll with none is turned away unread."""
+        challenge, _, proof = (said or "").partition(" ")
+        if not CHALLENGE_SHAPE.fullmatch(challenge) or not HEX64.fullmatch(proof) \
+                or not NONCE_SHAPE.fullmatch(nonce or ""):
+            return False
+        made, _, mark = challenge.rpartition(".")
+        if not hmac.compare_digest(mark, hmac.new(self._mac_mark, made.encode(), hashlib.sha256).hexdigest()[:32]):
+            return False
+        if not 0 <= time.monotonic() - int(made.partition(".")[0]) <= CHALLENGE_LIFE:
+            return False
+        with self._lock:
+            return challenge not in self._mac_used
+
+    def mac_proven(self, said: str, nonce: str, body: bytes) -> bool:
+        """Whether a poll proves it is this Mac's operator: its challenge is live
+        (mac_live) and PROOF is the HMAC over the challenge, the nonce and the
+        body, made with the shared key. The challenge is used up by a poll that
+        proves itself."""
+        if not self.mac_live(said, nonce):
+            return False
+        challenge, _, proof = said.partition(" ")
+        key = self.mac_key()
+        if not key or not hmac.compare_digest(poll_proof(key, challenge, nonce, body), proof):
+            return False
+        now = time.monotonic()
+        with self._lock:
+            self._mac_used = {c: t for c, t in self._mac_used.items() if now - t <= CHALLENGE_LIFE + 1}
+            if challenge in self._mac_used:
+                return False
+            self._mac_used[challenge] = now
+        return True
 
     def mac_operator(self, now: float | None = None) -> dict:
         """What the machines list says of this Mac's operator: whether it is
@@ -960,12 +1124,22 @@ def _json(raw):
 REFUSAL_WINDOW = 5.0     # seconds: one refusal line per reason and route per window
 
 
-async def serve_poll(scope, receive, send, poll, unknown: str) -> None:
+async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extra=None, screen=None) -> None:
     """One operator's poll as the board answers it, the same for a paired
     server (through the agent door) and for this Mac's own (on the board's own
     port): the body's answers and version go to poll, a coroutine taking
-    (answers, gone, hold, version), and the questions it returns go back."""
+    (answers, gone, hold, version), and the questions it returns go back.
+    For this Mac's operator, screen says, before the body is read, whether the
+    poll may be one that proves itself, and proven takes the raw body and says
+    whether it did; one that did not is refused with unknown and nothing in it
+    is read. extra gives more fields for the answer and the refusal."""
+    if screen is not None and not screen():
+        await _reply(send, 401, {"error": unknown, **(extra() if extra else {})})
+        return
     raw = await _read_body(receive, POLL_BODY_MAX, wait=30.0)
+    if raw is not None and proven is not None and not proven(raw):
+        await _reply(send, 401, {"error": unknown, **(extra() if extra else {})})
+        return
     said = _json(raw)
     if raw is None or not isinstance(said, dict):
         await _reply(send, 400, {"error": "a poll carries its answers as JSON"})
@@ -984,9 +1158,9 @@ async def serve_poll(scope, receive, send, poll, unknown: str) -> None:
     finally:
         watcher.cancel()
     if asks is None:
-        await _reply(send, 401, {"error": unknown})
+        await _reply(send, 401, {"error": unknown, **(extra() if extra else {})})
         return
-    await _reply(send, 200, {"asks": asks})
+    await _reply(send, 200, {"asks": asks, **(extra() if extra else {})})
 
 
 class RemoteGate:

@@ -3,16 +3,38 @@
 One POST to the board, with this server's key, that says what happened plainly
 when nothing answers, and the waits between tries: sooner at first, then every
 15 seconds. No proxy is ever used, since a proxy named in this account's
-settings would be handed the server's key with every poll. Runs on python3 3.7
-and newer, standard library only."""
+settings would be handed the server's key with every poll.
 
+On the Mac the operator polls the board's own port on 127.0.0.1, which a program
+of another account can take while the board is down, so there it sends no key.
+It shares one with the board, operator.key in its folder, for this account
+alone, which it makes at its first start and the board reads. Each poll proves
+it holds it (poll_proof, over the challenge the board's last answer handed it
+and the poll's body), and each answer to its calls, and to the calls it makes
+for the agents it started, must carry the board's seal made with it
+(answer_seal, over a nonce new for each call, the call and the answer). An
+answer whose seal does not check is not acted on. The board makes the same
+HMACs (app/operator_link.py).
+
+Runs on python3 3.7 and newer, standard library only."""
+
+import hashlib
+import hmac
 import json
+import re
+import secrets
 import urllib.error
 import urllib.request
 
 HOLD = 10                      # seconds the board holds a poll
 SLACK = 15                     # seconds more a poll may take on the wire
 BACKOFF = (1, 2, 5, 10, 15)    # seconds before each new try; the last one repeats
+KEY_FILE = "operator.key"      # on the Mac: the key the operator and the board share, in its folder
+NONCE_HEADER = "X-Facilitator-Nonce"
+PROOF_HEADER = "X-Facilitator-Operator"
+SEAL_HEADER = "X-Facilitator-Seal"
+KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
+CHALLENGE_SHAPE = re.compile(r"[0-9]{1,15}\.[0-9a-f]{32}\.[0-9a-f]{32}")
 
 
 class Unreachable(Exception):
@@ -25,21 +47,84 @@ class Unreachable(Exception):
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def post(url, key, body, timeout):
-    """(status, answer) from the board. Unreachable when nothing answers."""
-    request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-                                     headers={"Authorization": "Bearer " + key,
-                                              "Content-Type": "application/json"})
+def exchange(url, headers, data, timeout):
+    """(status, raw answer, the answer's headers) for one POST. Unreachable when
+    nothing answers."""
+    request = urllib.request.Request(url, data=data, method="POST", headers=headers)
     try:
         with OPENER.open(request, timeout=timeout) as response:
-            raw, status = response.read(), response.status
+            return response.status, response.read(), response.headers
     except urllib.error.HTTPError as refused:
         with refused:
-            raw, status = refused.read(), refused.code
+            return refused.code, refused.read(), refused.headers
     except (urllib.error.URLError, OSError, ValueError) as problem:
         reason = getattr(problem, "reason", problem)
         raise Unreachable(getattr(reason, "strerror", None) or type(reason).__name__)
+
+
+def _json(raw):
     try:
-        return status, json.loads(raw)
+        return json.loads(raw)
     except ValueError:
-        return status, None
+        return None
+
+
+def post(url, key, body, timeout):
+    """(status, answer) from the board. Unreachable when nothing answers."""
+    status, raw, _ = exchange(url, {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+                              json.dumps(body).encode(), timeout)
+    return status, _json(raw)
+
+
+# ---- on the Mac: the key the operator and the board share ------------------------------
+
+def read_secret(path):
+    """The shared key in this file, or "" when there is none to read."""
+    try:
+        with open(str(path)) as held:
+            key = held.read().strip()
+    except OSError:
+        return ""
+    return key if KEY_SHAPE.fullmatch(key) else ""
+
+
+def new_nonce():
+    return secrets.token_hex(16)
+
+
+def _mac(secret, *parts):
+    return hmac.new(secret.encode(), "\n".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def poll_proof(secret, challenge, nonce, body):
+    return _mac(secret, "facilitator-operator-poll", challenge, nonce, hashlib.sha256(body or b"").hexdigest())
+
+
+def answer_seal(secret, nonce, method, target, status, body):
+    return _mac(secret, "facilitator-board-answer", nonce, method, target, str(int(status)),
+                hashlib.sha256(body or b"").hexdigest())
+
+
+def sealed(secret, nonce, method, target, status, body, seal):
+    """Whether the seal on an answer is the board's for this call: target is the
+    path and query as sent. A seal of any other shape is not, whatever it holds."""
+    if not secret or not isinstance(seal, str) or not KEY_SHAPE.fullmatch(seal.strip()):
+        return False
+    return hmac.compare_digest(answer_seal(secret, nonce, method, target, status, body), seal.strip())
+
+
+def sealed_post(base, target, secret, challenge, body, timeout):
+    """One poll of the board's own port by this Mac's operator: no key is sent,
+    and the poll proves it holds the shared one over challenge (None for the
+    first poll, which the board refuses with a challenge). (status, answer,
+    sealed): answer is None unless sealed, which says the board's seal on it
+    checked. Unreachable when nothing answers."""
+    data = json.dumps(body).encode()
+    nonce = new_nonce()
+    headers = {"Content-Type": "application/json", NONCE_HEADER: nonce}
+    if challenge:
+        headers[PROOF_HEADER] = challenge + " " + poll_proof(secret, challenge, nonce, data)
+    status, raw, head = exchange(base.rstrip("/") + target, headers, data, timeout)
+    if not sealed(secret, nonce, "POST", target, status, raw, head.get(SEAL_HEADER) if head is not None else None):
+        return status, None, False
+    return status, _json(raw), True

@@ -24,9 +24,16 @@ this is.
 On the Mac the app and the facilitator command start it the same way, with
 --folder DIR before the word (the board's data/operator). It then reads mac.json
 in that folder (the board's address on this Mac and where its agent key is kept),
-polls the board's own port on /operator/poll with the board's agent key, and
-keeps its lock, state and log in that folder. It is read again at every poll, so
-a board that moved to another port or made a new key is found without a restart.
+polls the board's own port on /operator/poll, and keeps its lock, state and log
+in that folder. It is read again at every poll, so a board that moved to another
+port or made a new key is found without a restart. That port can be taken by a
+program of another account while the board is down, so the poll carries no key:
+it proves it holds operator.key, the key it makes in that folder at its first
+start, for this account alone, and which the board reads, and it acts on no
+answer that does not carry the board's seal made with that key (board.py). The
+agent key goes only with the calls it makes for the agents it started, whose
+answers are sealed the same way. A start finds an operator of an earlier
+version running and replaces it, so a restart of the board brings this one in.
 
 On the Mac it also starts and stops the agents of the board's projects when the
 board asks, from the board's own window or the signed-in phone only (lanes.py),
@@ -43,6 +50,7 @@ import fcntl
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -52,14 +60,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from board import BACKOFF, HOLD, SLACK, Unreachable, post  # noqa: E402
+from board import (BACKOFF, CHALLENGE_SHAPE, HOLD, KEY_FILE, SLACK, Unreachable, post,  # noqa: E402
+                   read_secret, sealed_post)
 from folders import OPS, answer  # noqa: E402
 
 REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
 LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
-VERSION = "1"                  # sent in each poll; the board keeps it with the server
+VERSION = "2"                  # sent in each poll; the board keeps it with the server
 ASKS_MAX = 8                   # questions one poll may bring
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
 STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
@@ -103,7 +112,7 @@ def private_write(path, text):
 def files(rec):
     home = Path(rec["home"])
     return {"key": Path(rec["key"]) if rec.get("mac") else home / "server.key", "lock": home / "operator.lock", "state": home / "operator.state",
-            "log": home / "operator.log"}
+            "log": home / "operator.log", "secret": home / KEY_FILE}
 
 
 def note(rec, words):
@@ -122,7 +131,8 @@ def note(rec, words):
 def write_state(rec, connected, refused=False):
     try:
         private_write(files(rec)["state"], json.dumps({"connected": connected, "refused": refused,
-                                                       "since": round(time.time()), "pid": os.getpid()}) + "\n")
+                                                       "since": round(time.time()), "pid": os.getpid(),
+                                                       "version": VERSION}) + "\n")
     except OSError:
         pass
 
@@ -174,6 +184,17 @@ def take_lock(rec):
 
 
 
+def make_secret(path):
+    """A new key shared with the board, in operator.key, for this account alone:
+    made at the first start, and again should it go. "" when it cannot be written."""
+    key = secrets.token_hex(32)
+    try:
+        private_write(path, key + "\n")
+    except OSError:
+        return ""
+    return key
+
+
 def read_key(rec):
     try:
         return files(rec)["key"].read_text().strip()
@@ -183,8 +204,8 @@ def read_key(rec):
 
 def run(rec, lanes=None, stopping=None):
     """The operator itself. On a server it ends when the board refuses its key; on
-    the Mac it never does, since the board makes a new agent key when it is asked
-    to, and the next poll reads it. On the Mac it also holds the agents it starts
+    the Mac it never does: it keeps trying, and acts only on answers the board
+    sealed. On the Mac it also holds the agents it starts
     (lanes.Lanes), which are ended when it ends. lanes and stopping are for a test
     that runs it in a thread of its own: its own Lanes, and an event that ends it."""
     mac = bool(rec.get("mac"))
@@ -197,6 +218,8 @@ def run(rec, lanes=None, stopping=None):
             note(rec, "no server key here: pair this server again")
             write_state(rec, False, refused=True)
             return 1
+        if mac:
+            write_state(rec, False)  # says which version runs, for a start that may replace it
         if mac and lanes is None:
             import lanes as lanes_module   # a server is not given this file
             lanes = lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
@@ -214,17 +237,18 @@ def poll_loop(rec, mac, lanes, stopping):
     LIVE["rec"] = rec
     note(rec, "started")
     connected, tries, answers = None, 0, []
+    challenge, again = None, False     # on the Mac: what the next poll proves itself over
     lane_ops = ()
     if lanes is not None:
         import lanes as lanes_module
         lane_ops = lanes_module.OPS
 
     def trouble(words, refused=False):
-        nonlocal connected, answers, tries
+        nonlocal connected, answers, tries, challenge, again
         if connected is not False:
             note(rec, words)
             write_state(rec, False, refused=refused)
-        connected, answers = False, []
+        connected, answers, challenge, again = False, [], None, False
         time.sleep(BACKOFF[min(tries, len(BACKOFF) - 1)])
         tries += 1
 
@@ -234,23 +258,46 @@ def poll_loop(rec, mac, lanes, stopping):
             # to another pair, or made a new key, is found at the next poll
             rec = record() or rec
             LIVE["rec"] = rec
-        key = read_key(rec)
-        if not key:
-            trouble("no agent key to read yet; trying again")
-            continue
+            key = read_secret(files(rec)["secret"]) or make_secret(files(rec)["secret"])
+            if not key:
+                trouble("the operator's key could not be read or made; trying again")
+                continue
+        else:
+            key = read_key(rec)
+            if not key:
+                trouble("no agent key to read yet; trying again")
+                continue
         if lanes is not None:
             answers = answers + lanes.drain()
-        url = rec["board"].rstrip("/") + ("/operator/poll" if mac else "/remote/link")
+        target = "/operator/poll" if mac else "/remote/link"
         if lanes is not None and lanes.working():
-            url += "?hold=%d" % BUSY_HOLD
+            target += "?hold=%d" % BUSY_HOLD
+        body = {"answers": answers, "version": VERSION}
         try:
-            status, said = post(url, key, {"answers": answers, "version": VERSION}, HOLD + SLACK)
+            if mac:
+                status, said, proven = sealed_post(rec["board"], target, key, challenge, body, HOLD + SLACK)
+            else:
+                status, said = post(rec["board"].rstrip("/") + target, key, body, HOLD + SLACK)
         except Unreachable as problem:
             trouble("the board cannot be reached (" + str(problem) + "); trying again")
             continue
+        if mac:
+            # nothing in an answer the board did not seal is acted on: a program
+            # that took the board's port while the board was down cannot make
+            # this do anything
+            if not proven:
+                trouble("an answer on the board's port could not be checked as your board's, "
+                        "so nothing in it was done; trying again")
+                continue
+            given = said.get("challenge") if isinstance(said, dict) else None
+            challenge = given if isinstance(given, str) and CHALLENGE_SHAPE.fullmatch(given) else None
+            if status == 401 and challenge is not None and not again:
+                again = True     # the board's first challenge, since it started or since this was away
+                continue
+            again = False
         if status == 401:
             if mac:
-                trouble("the board turned away the agent key; trying again", refused=True)
+                trouble("the board turned away this operator's proof; trying again", refused=True)
                 continue
             note(rec, "the board no longer knows this server's key: pair this server again")
             write_state(rec, False, refused=True)
@@ -275,10 +322,36 @@ def poll_loop(rec, mac, lanes, stopping):
     return 0
 
 
+def outdated(rec, pid):
+    """Whether the operator that runs now, as pid, is of an earlier version than
+    this program: its state says so, or says no version at all, as an operator
+    from before this check (which polled with the board's agent key) wrote it."""
+    st = read_state(rec)
+    return st.get("pid") == pid and st.get("version") != VERSION
+
+
+def end(rec, pid):
+    """The operator pid ended, and the agents it started with it. True once it is gone."""
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    ends = time.monotonic() + STOP_WAIT      # it ends the agents it started first
+    while time.monotonic() < ends and holder(rec):
+        time.sleep(0.1)
+    return not holder(rec)
+
+
 def start(rec, quiet=False):
     """The operator in the background, in a session of its own, so it outlives
-    the login that started it."""
+    the login that started it. On the Mac, one of an earlier version that runs is
+    ended first, so the board's restart, which starts the operator, brings in
+    this one."""
     pid = holder(rec)
+    if pid and pid > 0 and rec.get("mac") and outdated(rec, pid):
+        note(rec, "an operator of an earlier version was running; it is replaced")
+        end(rec, pid)
+        pid = holder(rec)
     if pid:
         if not quiet:
             print("Already running. It stays connected to your board in the background.")
@@ -309,14 +382,7 @@ def stop(rec):
     if not pid or pid < 0:
         print("Not running, so there is nothing to stop." if not pid else "It is running, but it could not be found to stop it.")
         return 0 if not pid else 1
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    ends = time.monotonic() + STOP_WAIT      # it ends the agents it started first
-    while time.monotonic() < ends and holder(rec):
-        time.sleep(0.1)
-    if holder(rec):
+    if not end(rec, pid):
         print("Could not stop it (process " + str(pid) + ").")
         return 1
     write_state(rec, False)
