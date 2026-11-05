@@ -4244,35 +4244,39 @@ Bring this checkout up to date. Stops, changing nothing, when the checkout has
 uncommitted changes, is not on a branch, or has no upstream. Fetches that
 upstream and moves forward only (a fast-forward), and only as far as the newest
 commit on its first-parent line signed by a key in app/update-signers, as that
-file stands in the version installed here; a signed commit's own list counts
-for the commits after it. Newer commits that are not signed wait for the next
-signed one. When the upstream has a newer version and nothing newer is signed,
-it stops and changes nothing. The check needs git 2.34 or newer. Then runs the
-pulled code's update steps. On a checkout from before data/, they first move
-the board's files into data/, once: everything is backed up into data/backups,
-copied and checked by checksum, and the old copies are removed only after the
-board, started again on the new code, shows every card it had. The board cannot
-start until the move is done; running facilitator update again finishes a move
-that was cut off. Then they sync the .venv to requirements.txt, and run each
-numbered step in app/updates/ that has not run here yet. A .venv that is
-missing, broken or not on Python 3.14 is built again on it first; that needs uv
-0.9.0 or newer, and an older uv stops the update with one line. A board running
-on the old .venv is stopped before the rebuild and started again after.
-Otherwise restarts the board only when it is running and the pull changed the
-board's own code (a Python file in app/ or a requirements file) or update steps
-ran; when only pages changed, the board keeps running and a reload shows them."""
+file stands in the version installed here. A signed commit is taken, and its
+own list counts for the commits after it, only when every change to that list
+since the last commit taken was made in a commit signed by a listed key, so a
+key added by an unsigned commit, even inside a signed merge, never counts.
+Newer commits that are not signed wait for the next signed one. When the
+upstream has a newer version and nothing newer is signed, it stops and changes
+nothing. The check needs git 2.34 or newer. Then runs the pulled code's update
+steps. On a checkout from before data/, they first move the board's files into
+data/, once: everything is backed up into data/backups, copied and checked by
+checksum, and the old copies are removed only after the board, started again on
+the new code, shows every card it had. The board cannot start until the move is
+done; running facilitator update again finishes a move that was cut off. Then
+they sync the .venv to requirements.txt, and run each numbered step in
+app/updates/ that has not run here yet. A .venv that is missing, broken or not
+on Python 3.14 is built again on it first; that needs uv 0.9.0 or newer, and an
+older uv stops the update with one line. A board running on the old .venv is
+stopped before the rebuild and started again after. Otherwise restarts the
+board only when it is running and the pull changed the board's own code (a
+Python file in app/ or a requirements file) or update steps ran; when only
+pages changed, the board keeps running and a reload shows them."""
 
 
-def run_git(*args, env=None):
-    """One git command in this checkout with its output captured. On a Mac
-    without Apple's developer tools /usr/bin/git is a stand-in that opens a
-    window, so it counts as missing (mac_tools.py)."""
+def run_git(*args, env=None, given=None):
+    """One git command in this checkout with its output captured, and given
+    as its standard input when there is any. On a Mac without Apple's
+    developer tools /usr/bin/git is a stand-in that opens a window, so it
+    counts as missing (mac_tools.py)."""
     import mac_tools
     git = mac_tools.real_git()
     if git is None:
         raise FileNotFoundError("git")
     return subprocess.run([git, "-C", str(CLONE), *args], capture_output=True,
-                          text=True, errors="replace", env=env)
+                          text=True, errors="replace", env=env, input=given)
 
 
 def stage(name):
@@ -4386,12 +4390,42 @@ def version_at(commit):
     return found.group(1).strip() if found else None
 
 
+def list_kept_signed(last, commit, check):
+    """Whether the signers file in that commit came there only through
+    commits signed by a key on the list in force, counting from last, the
+    commit taken before it, whose file is that list. Walking the commits after
+    last, parents first, a commit's file is trusted when it is the list in
+    force, when a parent after last has the same file and it was trusted
+    there, or, when no parent has the same file and so the commit made it,
+    when the commit is signed by a key on the list in force (check: git's
+    settings for verify-commit). A parent from before last hands on only the
+    list in force. So a key an unsigned commit added stays untrusted in every
+    commit that keeps it, a signed merge among them."""
+    walked = [row.split() for row in run_git("rev-list", "--topo-order", "--reverse", "--parents",
+                                               commit, f"^{last}").stdout.splitlines()]
+    named = sorted({last, *(c for row in walked for c in row)})
+    found = run_git("cat-file", "--batch-check=%(objectname)", given="".join(f"{c}:{SIGNERS}\n" for c in named))
+    rows = found.stdout.splitlines()
+    if found.returncode != 0 or len(rows) != len(named):
+        return False
+    files = {c: None if row.endswith(" missing") else row for c, row in zip(named, rows)}
+    trusted = {}
+    for made, *parents in walked:
+        kept = [p for p in parents if files[p] == files[made]]
+        trusted[made] = (files[made] == files[last] or any(trusted.get(p, False) for p in kept)
+                         or (not kept and run_git(*check, "verify-commit", made).returncode == 0))
+    return trusted.get(commit, False)
+
+
 def newest_signed(before, tip, signers, keygen):
     """Walk the first-parent line from this checkout's commit to the tip,
     oldest first, keeping only commits this checkout can move forward to. A
-    commit signed by a key on the list in force is taken, and its own list is
-    in force for the commits after it: so the list changes only through a
-    commit a listed key signed, and a key taken off is refused from there on.
+    commit signed by a key on the list in force is taken when its own list is
+    that list or came to it only through commits a key on that list signed
+    (list_kept_signed), and its own list is then in force for the commits
+    after it: so the list changes only through a commit a listed key signed,
+    never through an unsigned one a signed merge brings in, and a key taken
+    off is refused from there on.
     Every setting that could change git's answer is fixed here (SSH signatures
     only, checked by ssh-keygen against a copy of the list, nothing revoked but
     by leaving the list, any trust level), so the person's own git settings
@@ -4409,10 +4443,13 @@ def newest_signed(before, tip, signers, keygen):
                  f"gpg.ssh.revocationFile={revoked}", "gpg.minTrustLevel=undefined",
                  "gpg.openpgp.program=false", "gpg.x509.program=false"]
         check = [word for setting in fixed for word in ("-c", setting)]
+        force, last = signers, before
         for place, commit in enumerate(line):
             if run_git(*check, "verify-commit", commit).returncode == 0:
-                taken, waiting = commit, len(line) - place - 1
-                listed.write_text(signers_at(commit))
+                own = signers_at(commit)
+                if own == force or list_kept_signed(last, commit, check):
+                    taken, waiting, last, force = commit, len(line) - place - 1, commit, own
+                    listed.write_text(own)
     return taken, waiting
 
 
