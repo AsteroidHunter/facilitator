@@ -303,6 +303,15 @@ Endpoints:
   POST /delete?box=ID       -> legacy empty-meta removal route. A stale caller
                                that sends a nonempty meta card here closes it to
                                done instead, so old tabs cannot erase a thread
+  POST /discard?box=ID      -> a page's card made by hand and left with no title
+                               and nothing in its box typed: removed for good, not
+                               to the Bin, the way an empty card's close ends. The
+                               page judges the title and the box, the board the
+                               rest: a card with a message, a pending or widget
+                               post, a reminder or a title that is not the
+                               board's own made-up name is left as it is (never
+                               closed to done). {ok, action}, action "deleted",
+                               "kept" or "gone" (already not on the board)
   POST /bin?box=ID          -> move any card to the Bin, the Mac board's garbage
                                can: it leaves every section, its lane's queue and
                                any claim on it, and no reading or agent sees it.
@@ -12884,6 +12893,28 @@ def _post_delete(q: Query, text: str):
         return 200, {"ok": True, "action": action}
 
 
+def _post_discard(q: Query, text: str):
+    """The card a page made for the reader by hand, left with nothing typed in
+    its title or its box: removed for good, through the removal an empty close
+    ends in. Only the page sees the title and the box, so it decides to ask;
+    the board decides whether the card is still empty, and a card that holds
+    anything is answered kept and left exactly as it is, where /close would
+    have marked it done. A title other than the board's own made-up name was
+    typed (or set by an agent), and a reminder waiting on the card is a post
+    still to come, so both keep it."""
+    bid = q.one("box")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 200, {"ok": True, "action": "gone"}
+        if (box["bucket"] != "meta" or _box_has_content(box) or box.get("schedules")
+                or (box["title"] and box["title"] not in FAIRY_NAMES)):
+            return 200, {"ok": True, "action": "kept"}
+        action = _remove_empty_meta_box(box)
+        _save()
+        return 200, {"ok": True, "action": action}
+
+
 def _post_bin(q: Query, text: str):
     bid = q.one("box")
     with _lock:
@@ -15421,6 +15452,7 @@ ROUTES = [
     Route("/remote/forget", _endpoint(_post_remote_forget, "text"), methods=["POST"]),
     Route("/close", _state_endpoint(_post_close, "text"), methods=["POST"]),
     Route("/delete", _state_endpoint(_post_delete, "text"), methods=["POST"]),
+    Route("/discard", _state_endpoint(_post_discard, "text"), methods=["POST"]),
     Route("/bin", _state_endpoint(_get_bin), methods=["GET"]),
     Route("/bin", _state_endpoint(_post_bin, "text"), methods=["POST"]),
     Route("/bin/restore", _state_endpoint(_post_bin_restore, "text"), methods=["POST"]),

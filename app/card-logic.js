@@ -1109,6 +1109,55 @@ function imeKey(e){
   return e.isComposing || e.keyCode === 229;
 }
 
+// ---- a new card left empty goes ------------------------------------------------
+// a card the reader makes by hand (the plus, the new card key, a new box) and then
+// leaves with no title typed and nothing in its box is asked to be removed: the
+// board deletes it for good, not to the Bin, since it holds nothing (POST /discard).
+// the page keeps the cards it made this way, and whether the reader named them,
+// until each is left. leaving is moving to another card, a tab or the home page,
+// making another card, or the page going away; it is judged at that moment and not
+// on a clock. a card an agent made (POST /create) is never in the page's record, and
+// the board refuses anything that has a message, a reminder or a typed name on it
+const handMade = new Map();   // card id -> the reader typed its title
+function handMadeNote(id){ if (!handMade.has(String(id))) handMade.set(String(id), false); }
+function handMadeTyped(id){ if (handMade.has(String(id))) handMade.set(String(id), true); }
+// whether the page's row for the card holds anything the reader typed: a name being
+// typed, words or a file in the box, a kept draft, a send the board has not confirmed
+function handMadeHolds(id){
+  if (draftOf(id)) return true;
+  const el = typeof els === "object" && els ? els[id] : null;
+  if (!el) return false;
+  if (el.titleEl && el.titleEl.isContentEditable && cardTitled(el)) return true;
+  if (el.ta && String(el.ta.value).trim()) return true;
+  return (el.trayItems || []).length > 0 || (el.sentItems || []).length > 0 || (el.sentHeld || []).length > 0;
+}
+// the reader has moved on. shown lists the cards still on screen, which are not left;
+// more is the page's own test for what handMadeHolds cannot see. every other card of the
+// record is judged once and let go: it stays when named or typed in, else it is asked
+// for. a card that could not be asked for goes back in the record, to be tried at the
+// next leaving. the ask is kept alive, so that one made as the page goes away still
+// reaches the board (gone: nothing is drawn or tried again after it)
+function handMadeLeave(shown, more, gone){
+  if (globalThis.macPhoneInactive) return;
+  for (const [id, typed] of [...handMade]){
+    if (shown.includes(id)) continue;
+    handMade.delete(id);
+    if (typed || handMadeHolds(id) || (more && more(id))) continue;
+    fetch("/discard?box=" + encodeURIComponent(id), { method: "POST", keepalive: true })
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); }).then(() => { if (!gone) poll(); })
+      .catch(() => { if (!gone && !handMade.has(id)) handMade.set(id, false); });
+  }
+}
+// what each page says of itself to handMadeMoved: the cards on screen, which are not
+// left, and its own test for what handMadeHolds cannot see (the page sets it)
+let handMadeView = null;
+// the card on screen may have changed, or the app is going out of sight (away "hidden")
+// or the page is going away (away "gone"): every card of the record is asked about.
+// nothing is read until a card has been made by hand
+function handMadeMoved(away){
+  if (!handMade.size || !handMadeView) return;
+  handMadeLeave(away ? [] : handMadeView.shown(), handMadeView.more, away === "gone");
+}
 // The card on screen stands raised, wearing its drop shadow, for as long as it
 // is open: on load, on a switch of project, card or page, and after the home
 // page, whether it is browsed or selected. Two quick presses on the empty page
@@ -8341,6 +8390,7 @@ function editTitle(id, opts){
       // focus is leaving the title, by Tab, Enter or a click away, and a name
       // crossing into or out of Omni sweeps the card over in the same moment
       omniRetitleCard(id, old, name);
+      handMadeTyped(id);
       fetch("/title?box=" + encodeURIComponent(id), { method: "POST", body: name })
         .then(() => poll()).catch(() => {});
     } else if (!name && !old){

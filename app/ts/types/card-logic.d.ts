@@ -1115,3 +1115,10 @@ interface CardLinkShown {
   query: string;
   list: HTMLElement;
 }
+
+// what a page tells handMadeMoved about itself (handMadeView): the cards on screen, and its
+// own test for words a card holds that card-logic.js cannot see
+interface HandMadeView {
+  shown: () => string[];
+  more: (id: string) => boolean;
+}

@@ -587,6 +587,7 @@ function deselect(){
   }
   for (const r of document.querySelectorAll("#tiklist .trow")) r.classList.remove("on");
   magicSync();   // no card on screen, so no magic box either
+  handMadeMoved();
 }
 
 // the tabs the reader has closed: the reader's view of the bar, never anything about the lanes
@@ -1658,6 +1659,7 @@ function setHome(on: boolean){
   }
   if (lastState) renderTabs(lastState);   // no row of the pill's list is the open one while home is up
   magicSync();   // a magic box goes with the board, and comes back with it
+  handMadeMoved();
 }
 // the house is a place, like a tab: pressing it while home is up changes nothing
 document.getElementById("homeico")!.addEventListener("click", () => { if (!homeOpen) setHome(true); });
@@ -2155,6 +2157,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: bo
   cardTabAfresh(els[id]);
   if (hist && hist.id !== id) histExit(hist.id);   // every card opens on its live reply
   selectedId = id; shownId = id; localStorage.setItem("selbox", id);
+  handMadeMoved();
   setBrowsing(!chosen);
   if (chosen) markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
@@ -3214,6 +3217,7 @@ async function newCard(owner: string){
   const r = await fetch("/create?owner=" + encodeURIComponent(owner), { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
   if (!r?.id) return;
+  handMadeNote(r.id);   // left with nothing typed, it is removed (handMadeLeave)
   // a reading asked for before this answer may not have the card, and once it is
   // on the page a reading that lacks it would take it away again (see poll)
   createSeq = pollSeq;
@@ -3232,6 +3236,30 @@ function newCardHere(){
 const tikNew = document.getElementById("tiknew")!;
 tikNew.innerHTML = PLUS_ICON;
 tikNew.addEventListener("click", newCardHere);
+
+// a card made by hand and left with no title and nothing in its box is removed
+// (handMadeMoved, card-logic.js). the cards on screen are not left: the one the board
+// shows, the one just made and not yet drawn, none while the home page covers the board,
+// and the one the small card shows. a card of another project is not on screen however
+// it came to be selected: a card that lands after the reader has moved to another
+// project is gone as it lands
+handMadeView = {
+  shown: () => {
+    const on: string[] = [];
+    if (homeOpen) return on;
+    const here = (id: string) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.owner === activeOwner; };
+    const making = localStorage.getItem("focusbox");
+    if (shownId && here(shownId)) on.push(shownId);
+    if (making && here(making)) on.push(making);
+    if (miniId) on.push(miniId);
+    return on;
+  },
+  more: id => {
+    const el = miniEls[id];
+    return !!el && (!!el.ta.value.trim() || (el.title.isContentEditable && !!el.title.textContent.trim()));
+  },
+};
+addEventListener("pagehide", () => handMadeMoved("gone"));
 
 // a copied line ends in a break that the title's wrapping hides, leaving the caret no spot to draw at.
 // the words go in as far as the title's two lines hold them (titleRoomAt, card-logic.js)
@@ -3697,6 +3725,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     if (delta) window.scrollBy({ top: delta, left: 0, behavior: "instant" });
   }
   applySelection(state);
+  handMadeMoved();   // the selection may have moved on its own: a card that landed in another project
   yield;
   // board title comes from state (seeded via seed.json), not from the page
   if (state.title && document.title !== state.title){
@@ -8007,6 +8036,7 @@ function miniStep(dir: number, opts?: { focus?: boolean }){
   if (!miniOrder.length) return;
   const at = miniOrder.indexOf(miniId);
   miniGo(miniOrder[((at < 0 ? 0 : at) + dir + miniOrder.length) % miniOrder.length]);
+  handMadeMoved();
   if (lastState) renderMiniCards(lastState);
   // the card being left is hidden by the render above, and hiding the box the
   // caret sits in drops the caret on the page body. the large card's pair
@@ -8019,7 +8049,7 @@ async function miniCreate(){
   if (!ownerReady) return;
   const r = await fetch("/create?owner=facilitator", { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
-  if (r?.id){ miniGo(r.id); miniEditPending = r.id; }
+  if (r?.id){ handMadeNote(r.id); miniGo(r.id); miniEditPending = r.id; handMadeMoved(); }
   poll();
 }
 // renaming in place, the same shape as the large card's: a click edits where you
@@ -8045,6 +8075,7 @@ function miniEditTitle(id: string, opts?: { fromClick?: boolean }){
     end();
     if (name && name !== old){
       t.textContent = name;
+      handMadeTyped(id);
       fetch("/title?box=" + encodeURIComponent(id), { method: "POST", body: name })
         .then(() => poll()).catch(() => {});
     } else if (!name && !old){

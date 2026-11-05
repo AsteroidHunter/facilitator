@@ -3450,6 +3450,7 @@ function landSend(op, result){
 function landCreate(op, result){
   drawCreatePending();
   if (!result.id){ letGoTitleCatch(); return; }
+  handMadeNote(result.id);   // left with nothing typed, it is removed (handMadeLeave)
   if (Number.isSafeInteger(result.rev)){
     createRevFloor = createRevFloor == null ? result.rev : Math.max(createRevFloor, result.rev);
   }
@@ -3782,6 +3783,7 @@ function select(id, opts){
   cardTabAfresh(shown);
   if (hist && hist.id !== id) histExit(hist.id);
   selectedId = id; shownId = id; localStorage.setItem("selbox", id);
+  handMadeMoved();
   setBrowsing(!chosen);
   // a chosen card is read, but not while the home page covers it
   if (chosen && !homeOpen) markSeen(id);
@@ -3847,6 +3849,7 @@ function deselect(){
   document.getElementById("pane").classList.add("blank");
   for (const r of document.querySelectorAll("#tiklist .trow")) r.classList.remove("on");
   reachLater();
+  handMadeMoved();
 }
 // ---- the card's crossfade between projects ------------------------------------
 // the card being left is copied before the switch (stillCopy, card-logic.js),
@@ -4451,6 +4454,7 @@ function setHome(on){
     homeShow();
   }
   if (lastState) renderTabs(lastState);
+  handMadeMoved();
 }
 // the house is a place, like a tab: pressing it while home is up changes
 // nothing, unless the panel could not be loaded, when it asks again
@@ -5929,6 +5933,7 @@ function apply(state){
   }
   if (selectedId && !state.boxes.some(b => b.id === selectedId && b.owner === activeOwner)) deselect();
   applySelection(state);
+  handMadeMoved();   // the selection may have moved on its own: a card that landed in another project
   syncSelectedHistory();
   renderTabs(state);
   renderTickets(state);
@@ -8370,6 +8375,28 @@ setInterval(() => {
   if (document.hidden || window.macPhoneInactive || !lastState || listMoving() || cardsMoving()) return;
   renderTickets(lastState);
 }, LIST_TICK_MS);
+
+// a card made by hand and left with no title and nothing in its box is removed
+// (handMadeMoved, card-logic.js). the card on screen is not left, nor is one just made
+// and not yet drawn; none is on screen while the home page covers it. a card of another
+// project is not on screen however it came to be selected: one that lands after the
+// reader has moved to another project (a request kept and sent again later) is gone as
+// it lands. the phone also counts what the others cannot see: a send not yet confirmed,
+// and the words a card taken down left on the shelf. the app going out of sight is taken
+// as the app being closed, since a closed app is told nothing
+handMadeView = {
+  shown: () => {
+    const on = [];
+    if (homeOpen) return on;
+    const here = (id) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.owner === activeOwner; };
+    if (shownId && here(shownId)) on.push(shownId);
+    if (pendingFocus && here(pendingFocus)) on.push(pendingFocus);
+    return on;
+  },
+  more: id => localSends(id).length > 0 || !!(shelf[id] && shelf[id].value.trim()),
+};
+if (!macHost) document.addEventListener("visibilitychange", () => { if (document.hidden) handMadeMoved("hidden"); });
+addEventListener("pagehide", () => handMadeMoved("gone"));
 </script>
 <script>
 // the spare page. a back swipe from the phone's left edge is the browser's own and
