@@ -220,4 +220,8 @@ test("both pages leave at each move off a card and note each card they make by h
   assert.match(body(board, "function miniStep(", "\nlet miniEditPending"), /handMadeMoved\(\)/);
   assert.match(body(phone, "function landCreate(op, result){", "\n}\n"), /handMadeNote\(result\.id\)/);
   assert.match(phone, /document\.addEventListener\("visibilitychange", \(\) => \{ if \(document\.hidden\) handMadeMoved\("hidden"\); \}\)/);
+  // a name being typed is reported as typing in the box is, so another device's page sees it
+  const logic = read("card-logic.js");
+  assert.match(logic.slice(logic.indexOf("function editTitle("), logic.indexOf("function cardTab(")), /t\.oninput = \(\) => \{\s*fitTitle\(t\);\s*reportTyping\(id\);/);
+  assert.match(body(board, "function miniEditTitle(id, opts){", "function miniHold("), /t\.oninput = \(\) => reportTyping\(id\);/);
 });

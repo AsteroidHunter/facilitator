@@ -309,11 +309,15 @@ Endpoints:
                                and nothing in its box typed: removed for good, not
                                to the Bin, the way an empty card's close ends. The
                                page judges the title and the box, the board the
-                               rest: a card with a message, a pending or widget
-                               post, a reminder or a title that is not the
-                               board's own made-up name is left as it is (never
-                               closed to done). {ok, action}, action "deleted",
-                               "kept" or "gone" (already not on the board)
+                               rest: only a card a page made (by_hand, marked by
+                               /create) can go; one with a message, a pending or
+                               widget post, a reminder, a magic box, an agent's
+                               context, link, work-done mark or worktree, a title
+                               that is not the board's own made-up name, or typing
+                               reported on it (POST /typing) within the typing
+                               hold is left as it is (never closed to done).
+                               {ok, action}, action "deleted", "kept" or "gone"
+                               (already not on the board)
   POST /bin?box=ID          -> move any card to the Bin, the Mac board's garbage
                                can: it leaves every section, its lane's queue and
                                any claim on it, and no reading or agent sees it.
@@ -12543,6 +12547,8 @@ def _post_create(q: Query, text: str):
         # away from (the empty-body /title call below)
         title = _entered_title(owner, text) if text else ""
         made = _create_box_record(owner, title)
+        if not q.agent:
+            made["by_hand"] = True   # a page asked, for the reader: /discard may remove it
         bid_new = made["id"]
         result = {"ok": True, "id": bid_new}
         if op:
@@ -12914,22 +12920,35 @@ def _post_delete(q: Query, text: str):
         return 200, {"ok": True, "action": action}
 
 
+# what a card holds that only some other hand could have put there: a reminder, a magic
+# box, the agent's context strip, a link from it (and one to it, which the other card
+# holds), its work-done mark or its worktree. /discard leaves a card holding any of them
+_DISCARD_KEEPS = ("schedules", "magic", "context", "links", "workDone", "worktree")
+
+
 def _post_discard(q: Query, text: str):
     """The card a page made for the reader by hand, left with nothing typed in
     its title or its box: removed for good, through the removal an empty close
-    ends in. Only the page sees the title and the box, so it decides to ask;
-    the board decides whether the card is still empty, and a card that holds
-    anything is answered kept and left exactly as it is, where /close would
-    have marked it done. A title other than the board's own made-up name was
-    typed (or set by an agent), and a reminder waiting on the card is a post
-    still to come, so both keep it."""
+    ends in. Only the page sees the title and the box on its own screen, so it
+    decides to ask; the board decides whether the card may go, and a card that
+    may not is answered kept and left exactly as it is, where /close would have
+    marked it done. Only a card a page made (by_hand, set by /create for a page's
+    request) is ever removed: an agent's card and one made before the mark are
+    not. A card goes no further than the board knows it is empty: a message, a
+    reminder, a magic box and the rest of _DISCARD_KEEPS keep it, so does a title
+    other than the board's own made-up name (typed, or set by an agent), and so
+    does typing on it from any page within the typing hold (POST /typing), which
+    is how a box or a title being typed in on another device is seen."""
     bid = q.one("box")
     with _lock:
         box = _box(bid)
         if box is None:
             return 200, {"ok": True, "action": "gone"}
-        if (box["bucket"] != "meta" or _box_has_content(box) or box.get("schedules")
-                or (box["title"] and box["title"] not in FAIRY_NAMES)):
+        if (box["bucket"] != "meta" or not box.get("by_hand") or _box_has_content(box)
+                or any(box.get(k) for k in _DISCARD_KEEPS)
+                or any(link["to"] == bid for other in _state["boxes"] for link in _card_links(other))
+                or (box["title"] and box["title"] not in FAIRY_NAMES)
+                or _typing_left(bid, time.monotonic()) > 0):
             return 200, {"ok": True, "action": "kept"}
         action = _remove_empty_meta_box(box)
         _save()

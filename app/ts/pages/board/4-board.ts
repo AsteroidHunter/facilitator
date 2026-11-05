@@ -8070,7 +8070,8 @@ function miniEditTitle(id: string, opts?: { fromClick?: boolean }){
       const sel = getSelection()!; sel.removeAllRanges(); sel.addRange(range);
     }
   }
-  const end = () => { t.removeAttribute("contenteditable"); t.onkeydown = null; t.onblur = null; };
+  t.oninput = () => reportTyping(id);   // a name being typed holds the card, as words in its box do
+  const end = () => { t.removeAttribute("contenteditable"); t.onkeydown = null; t.onblur = null; t.oninput = null; };
   const commit = () => {
     const name = t.textContent.trim();
     end();

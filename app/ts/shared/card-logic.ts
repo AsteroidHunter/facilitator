@@ -1112,7 +1112,8 @@ function imeKey(e: KeyboardEvent){
 // ---- a new card left empty goes ------------------------------------------------
 // a card the reader makes by hand (the plus, the new card key, a new box) and then
 // leaves with no title typed and nothing in its box is asked to be removed: the
-// board deletes it for good, not to the Bin, since it holds nothing (POST /discard).
+// board deletes it for good, not to the Bin, since it holds nothing (POST /discard),
+// and only if the board itself marked the card as made by a page
 // the page keeps the cards it made this way, and whether the reader named them,
 // until each is left. leaving is moving to another card, a tab or the home page,
 // making another card, or the page going away; it is judged at that moment and not
@@ -8375,6 +8376,7 @@ function editTitle(id: string, opts?: { fromClick?: boolean }){
   let inputSeen = false;
   t.oninput = () => {
     fitTitle(t);
+    reportTyping(id);   // a name being typed holds the card as words in its box do (a card's typing hold)
     if (inputSeen) return;
     inputSeen = true;
     try { window.phoneHistory?.note("stage", { stage: "title-input", box: id,

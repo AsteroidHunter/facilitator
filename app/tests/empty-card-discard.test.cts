@@ -10,17 +10,17 @@ const { readFile, writeFile }: typeof import("node:fs/promises") = require("node
 const path: typeof import("node:path") = require("node:path");
 const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
-// a message sent here is free to go out at once (these cases are not about the typing hold)
-async function noTypingHold({ app }: BoardFixtureFolders) {
+// the typing hold is one second here, so the cases about typing do not wait long
+async function shortTypingHold({ app }: BoardFixtureFolders) {
   const file = path.join(app, "server.py");
   const source = await readFile(file, "utf8");
-  const patched = source.replace("TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");
+  const patched = source.replace("TYPING_HOLD = 3.5", "TYPING_HOLD = 1.0");
   assert.notEqual(patched, source, "test server typing hold was not patched");
   await writeFile(file, patched);
 }
 
 let board: BoardFixture;
-before(async () => { board = await startBoard({ prepare: noTypingHold }); });
+before(async () => { board = await startBoard({ prepare: shortTypingHold }); });
 after(async () => { if (board) await board.stop(); });
 
 async function call(method: string, route: string, body?: string) {
@@ -116,6 +116,59 @@ test("a card that is gone, in the Bin, or not a meta card is not deleted", async
 
   assert.equal(await asked("1.1"), "kept", "a card that is not a meta card was deleted");
   assert.ok(await present("1.1"));
+});
+
+const agentKeyed = (route: string, body = "") => fetch(board.origin + route, { method: "POST", headers: board.keyed(), body });
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+test("typing reported on the card, from any page, keeps it while the hold lasts", async () => {
+  const id = await made();
+  await post(`/typing?box=${id}`);                 // a box or a name being typed in on another device
+  assert.equal(await asked(id), "kept");
+  assert.ok(await present(id));
+  await sleep(1200);                                // the hold is one second here
+  assert.equal(await asked(id), "deleted", "a card with no typing in the last second was kept");
+});
+
+test("a card holding a magic box is kept, with or without widget messages", async () => {
+  const id = await made();
+  await post(`/magic?box=${id}&kind=text`, "what the box shows");
+  assert.equal(await asked(id), "kept");
+  assert.ok(await present(id));
+  const closed = await made();
+  await post(`/magic?box=${closed}&kind=text`, "shown, then put away");
+  await post(`/magic/close?box=${closed}`);
+  assert.equal(await asked(closed), "kept", "a closed magic box keeps what it holds");
+});
+
+test("a card an agent has touched is kept: its context strip, a link, its worktree", async () => {
+  const withContext = await made();
+  assert.equal((await agentKeyed(`/context?box=${withContext}`, "two lines of context")).status, 200);
+  assert.equal(await asked(withContext), "kept", "an agent's context strip");
+  const from = await made(), to = await made();
+  assert.equal((await agentKeyed(`/link?from=${from}&to=${to}`)).status, 200);
+  assert.equal(await asked(from), "kept", "a link from the card");
+  assert.equal(await asked(to), "kept", "a link to the card");
+});
+
+test("only a card a page made is removed: an agent's nameless card and one from before the mark stay", async () => {
+  const byAgent = (await (await agentKeyed("/create?owner=facilitator")).json()).id as string;
+  assert.equal(await asked(byAgent), "kept", "an agent's nameless card was deleted when a page asked");
+  const byPage = await made();
+  const old = await made();
+  const file = path.join(board.data, "state.json");
+  let state = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(state.boxes.find((b: { id: string }) => b.id === byPage).by_hand, true, "a page's card is not marked");
+  assert.equal(state.boxes.find((b: { id: string }) => b.id === byAgent).by_hand, undefined, "an agent's card is marked");
+  // a card made before the mark existed has none
+  await board.restart(async () => {
+    state = JSON.parse(await readFile(file, "utf8"));
+    delete state.boxes.find((b: { id: string }) => b.id === old).by_hand;
+    await writeFile(file, JSON.stringify(state));
+  });
+  assert.equal(await asked(old), "kept", "a card made before the mark was deleted");
+  assert.ok(await present(old));
+  assert.equal(await asked(byPage), "deleted", "the marked card did not survive the restart");
 });
 
 test("the pages ask for /discard and never reach for the destructive /delete", async () => {

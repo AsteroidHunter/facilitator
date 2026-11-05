@@ -2,7 +2,7 @@
 // and on the phone page; one with a title typed, or anything typed in its box,
 // stays; one an agent made stays; one that lands after the reader has moved to
 // another project (a request kept and sent again, a slow answer) is deleted as it
-// lands. Driven in a headless Chrome of its own, on a
+// lands; a name or words being typed on another device keep a card. Driven in a headless Chrome of its own, on a
 // copy of the board on free ports in a throwaway folder, with real clicks, taps,
 // touches and keys.
 //
@@ -57,7 +57,7 @@ after(async () => {
 type Page = import("puppeteer-core").Page;
 type Side = {
   name: string;
-  open(): Promise<Page>;
+  open(where?: import("puppeteer-core").BrowserContext): Promise<Page>;
   make(page: Page): Promise<string>;          // the new card button, the plus
   typeTitle(page: Page, words: string): Promise<void>;
   typeBox(page: Page, words: string): Promise<void>;
@@ -115,8 +115,8 @@ async function shot(page: Page, name: string) { if (SHOTS) await page.screenshot
 // ---- the Mac board -------------------------------------------------------------
 const mac: Side = {
   name: "the Mac board",
-  async open() {
-    const page = await browser.newPage();
+  async open(where) {
+    const page = await (where || browser).newPage();
     await page.setViewport(DESKTOP);
     await page.evaluateOnNewDocument(() => { localStorage.clear(); });   // each page starts as a first visit: no home page, no project, no card remembered
     await page.goto(board.origin + "/", { waitUntil: "domcontentloaded" });
@@ -165,8 +165,8 @@ async function swipeToDrawer(page: Page, id: string) {
 }
 const phone: Side = {
   name: "the phone page",
-  async open() {
-    const page = await browser.newPage();
+  async open(where) {
+    const page = await (where || browser).newPage();
     await page.setViewport(PHONE);
     await page.evaluateOnNewDocument(() => { localStorage.clear(); });
     await page.goto(board.origin + "/m", { waitUntil: "domcontentloaded" });
@@ -349,7 +349,7 @@ test("the phone page: a request kept over a reload lands on the new page, stays 
     await pause(800);
     const since = (await madeAndDeleted()).made;
     await page.setRequestInterception(true);
-    page.on("request", req => { if (new URL(req.url()).pathname === "/create") req.abort("connectionrefused"); else req.continue(); });
+    page.on("request", (req: import("puppeteer-core").HTTPRequest) => { if (new URL(req.url()).pathname === "/create") req.abort("connectionrefused"); else req.continue(); });
     await page.tap("#tikadd");
     await pause(600);
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -374,7 +374,7 @@ test("the Mac board: a card that lands after a project switch during a slow answ
   try {
     const since = (await madeAndDeleted()).made;
     await page.setRequestInterception(true);
-    page.on("request", req => {
+    page.on("request", (req: import("puppeteer-core").HTTPRequest) => {
       if (new URL(req.url()).pathname === "/create") setTimeout(() => req.continue().catch(() => {}), 1500);
       else req.continue().catch(() => {});
     });
@@ -444,4 +444,34 @@ test("the phone page: the create key says so in the log", async () => {
     assert.ok(made, "the key made no card");
     assert.equal(await sourceOf(made), "phone-key");
   } finally { await page.close(); }
+});
+
+// ---- typing on another device keeps a card --------------------------------------------
+test("a name or words being typed on another device keep a card the first device leaves", async () => {
+  // two devices: a browser context each, so they share no storage (no draft, no remembered card)
+  const deviceA = await browser.createBrowserContext(), deviceB = await browser.createBrowserContext();
+  const phonePage = await phone.open(deviceA);
+  const macPage = await mac.open(deviceB);
+  try {
+    // the name typed on the Mac while the phone leaves its new card
+    const named = await phone.make(phonePage);
+    await macPage.waitForFunction((id: string) => !!els[id], { timeout: 10000 }, named);
+    await macPage.evaluate((id: string) => { select(id); editTitle(id); }, named);
+    await macPage.keyboard.type("Typed on the other device");
+    await phone.other(phonePage);
+    assert.equal(await phonePage.evaluate(() => selectedId), "0", "the phone did not leave the card");
+    assert.ok(await stays(named), "a name being typed on another device was deleted");
+    await macPage.keyboard.press("Enter");
+    await pause(500);
+    assert.equal((await boardIds()).find(b => b.id === named)!.title, "Typed on the other device");
+    // and words in the box
+    const worded = await phone.make(phonePage);
+    await macPage.waitForFunction((id: string) => !!els[id], { timeout: 10000 }, worded);
+    await macPage.evaluate((id: string) => select(id), worded);
+    await pause(300);
+    await mac.typeBox(macPage, "words from the other device");
+    await phone.other(phonePage);
+    assert.equal(await phonePage.evaluate(() => selectedId), "0", "the phone did not leave the card");
+    assert.ok(await stays(worded), "words being typed on another device were deleted");
+  } finally { await macPage.close(); await phonePage.close(); await deviceA.close(); await deviceB.close(); }
 });
