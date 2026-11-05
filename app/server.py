@@ -1150,11 +1150,14 @@ Endpoints:
   POST /orchestrator/stop?owner=LANE -> the operator ends the project's agent;
                                {ok, state: "stopped"}, or 400 with the reason.
                                Asked for the same way
-  POST /remote/pair/new?name=N -> {code, minutes, port, addresses}: a pairing
-                               code for `facilitator remote pair --name N`,
-                               good once for 10 minutes, for the server named
-                               N, with where the door listens. 400 with no
-                               name. Local only; the code is kept as its hash
+  POST /remote/pair/new?name=N -> {code, minutes, port, addresses, setup}: a
+                               pairing code for `facilitator remote pair
+                               --name N`, good once for 10 minutes, for the
+                               server named N, with where the door listens and
+                               setup, the SHA-256 of the setup program the door
+                               hands out, for the line to check it by. 400 with
+                               no name, 503 when the setup program cannot be
+                               read. Local only; the code is kept as its hash
                                and never written to the log
   POST /remote/forget?server=S -> the server off this board, its lanes' keys
                                with it. {ok}. Local only
@@ -1164,7 +1167,9 @@ Endpoints:
   server has gone unheard FADE_AFTER (30) seconds, which is when the pages
   fade that server's projects. A request through the door is decided by
   RemoteGate before anything here sees it: GET /remote/setup is the setup
-  program, POST /remote/pair trades a code for the server's key, POST
+  program, with the SHA-256 of a pairing's files written in
+  (operator_link.setup_program), POST /remote/pair trades a code for the
+  server's key, POST
   /remote/link is the link's poll, POST /remote/join with the server's key
   gives an agent its lane's key and the first word of the profile's name
   (none for no name), GET /remote/lane answers that lane's busy
@@ -12836,12 +12841,16 @@ def _post_remote_pair_new(q: Query, _text: str):
     if _remote is None or _door is None:
         return 400, {"error": "this board has no agent door"}
     try:
+        setup = hashlib.sha256(_remote.setup_program()).hexdigest()
+    except OSError:
+        return 503, {"error": "the setup program is missing from the board"}
+    try:
         code = _remote.new_code(q.one("name") or "")
     except ValueError as refused:
         return 400, {"error": str(refused)}
     _door.poke()
     return 200, {"code": code, "minutes": round(operator_link.CODE_LIFE / 60),
-                 "port": _door.port, "addresses": _door.wait_open(DOOR_OPEN_WAIT)}
+                 "port": _door.port, "addresses": _door.wait_open(DOOR_OPEN_WAIT), "setup": setup}
 
 
 def _post_remote_forget(q: Query, _text: str):

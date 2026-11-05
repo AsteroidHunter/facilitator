@@ -2551,6 +2551,15 @@ that server again, with a newer skill. list shows each server and whether it
 is connected; remove forgets a server on this Mac."""
 
 
+# what the pairing line has python3 run on the server before anything else:
+# the setup program curl fetched runs only when its SHA-256 is the one the Mac
+# printed after it, so whoever else may answer at the Mac's tailnet address
+# runs nothing there. python3 works it out, as shasum and sha256sum are not on
+# every system
+PAIR_CHECK = ("import sys,hashlib as h;s=sys.stdin.buffer.read();h.sha256(s).hexdigest()==sys.argv.pop() "
+              "or sys.exit('The setup program did not match the one on your Mac, so nothing was run.');exec(s)")
+
+
 def board_call(method, route, timeout=5):
     """One local call to the board's own port: (status, answer), or (None,
     None) when nothing answers there."""
@@ -2586,6 +2595,10 @@ def remote_pair(words):
                          "Restart it with facilitator restart, then pair again.", blank=False))
     if status != 200 or not isinstance(said, dict) or not isinstance(said.get("code"), str):
         sys.exit(problem(f"The board gave no pairing code: {(said or {}).get('error', status)}.", blank=False))
+    setup = said.get("setup")
+    if not isinstance(setup, str) or not re.fullmatch(r"[0-9a-f]{64}", setup):
+        sys.exit(problem("The running board is older than this command.",
+                         "Restart it with facilitator restart, then pair again.", blank=False))
     addresses = [a for a in said.get("addresses") or [] if isinstance(a, str)]
     if not addresses:
         sys.exit(problem("The board is not listening on the tailnet yet.",
@@ -2595,7 +2608,7 @@ def remote_pair(words):
     url = f"http://{v4[0] if v4 else '[' + addresses[0] + ']'}:{said['port']}"
     print("On the server, logged in there yourself, run this line and paste the code when it asks:")
     print()
-    print(f"  curl -fsS --noproxy '*' {url}/remote/setup | python3 - {url}")
+    print(f"  curl -fsS --noproxy '*' {url}/remote/setup | python3 -c \"{PAIR_CHECK}\" {url} {setup}")
     print()
     print(f"Pairing code: {said['code']}   (works once, for {said.get('minutes', 10)} minutes)")
     print()

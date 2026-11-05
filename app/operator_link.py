@@ -5,9 +5,11 @@ server's operator.
 Nothing here logs in to a server, and nothing here runs anything on one. A
 server is paired from the server itself: the owner, logged in there by hand,
 runs the line `facilitator remote pair` prints on the Mac. It fetches the
-setup program from the door (GET /remote/setup), asks for the pairing code at
+setup program from the door (GET /remote/setup) and runs it only when its
+SHA-256 is the one the line carries. The program asks for the pairing code at
 the terminal and trades it for the server's own key (POST /remote/pair),
-which also hands it the skill, the runbook and the docs. From then on the
+which also hands it the skill, the runbook and the docs, kept only when their
+SHA-256 is the one written in the program (setup_program). From then on the
 server's operator (app/agent_operator/agent_operator.py, a process of the
 owner's account there) connects out to the door and holds a short poll (POST
 /remote/link): the board hands it the folder picker's questions about that
@@ -80,6 +82,10 @@ TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 SERVER_MARK = ("facilitator-remote", 0)
 # the setup program the door hands out, and what goes on a server with the key
 SETUP = "app/agent_operator/pair.py"
+# its line the door fills in with the SHA-256 of the files a pairing hands out
+# (files_digest), so the program, checked against the SHA-256 the Mac prints in
+# the pairing line, checks those files in turn before it writes or runs them
+FILES_LINE = b'\nFILES_SHA256 = ""\n'
 # the operator's own files, which the setup program puts in ~/.facilitator/operator
 OPERATOR_DIR = "app/agent_operator/"
 OPERATOR_FILES = (OPERATOR_DIR + "agent_operator.py", OPERATOR_DIR + "board.py", OPERATOR_DIR + "folders.py", SETUP)
@@ -473,6 +479,27 @@ def bundle(clone: Path) -> dict:
     return files
 
 
+def files_digest(files: dict) -> str:
+    """The SHA-256 of a pairing's files as the setup program works it out on
+    the server from the files it is sent: of their JSON with sorted keys."""
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def setup_program(clone: Path) -> bytes:
+    """The setup program the door hands out: app/agent_operator/pair.py with
+    the SHA-256 of the files a pairing hands out written in. OSError when the
+    program or one of the files is missing, or the program has no line for it."""
+    text = (Path(clone) / SETUP).read_bytes()
+    try:
+        files = bundle(clone)
+    except UnicodeDecodeError as unreadable:
+        raise OSError(str(unreadable)) from unreadable
+    filled = text.replace(FILES_LINE, b'\nFILES_SHA256 = "' + files_digest(files).encode() + b'"\n', 1)
+    if filled == text:
+        raise OSError("the setup program has no line for the files' SHA-256")
+    return filled
+
+
 # ---- what a server answers, checked before the picker sees it -------------------------
 
 def _text(value, cap=PATH_MAX) -> bool:
@@ -783,7 +810,7 @@ class Remote:
         return 200, {"server": sid, "name": name, "key": key, "files": bundle(self.clone)}
 
     def setup_program(self) -> bytes:
-        return (self.clone / SETUP).read_bytes()
+        return setup_program(self.clone)
 
     # -- the operator
     def server_of_key(self, key: str):
