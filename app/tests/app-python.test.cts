@@ -355,6 +355,49 @@ test("a rebuild that fails leaves the old .venv as it was, says so in one line, 
   }
 });
 
+// this folder's board running on the old .venv: stopping it is recorded with
+// the Python .venv is on at that moment
+const RUNNING = String.raw`
+cli.board_on_env = lambda: 9100
+cli.stop_for_rebuild = lambda: (EVENTS.append("stop on " + str(cli.env_python())), True)[1]
+`;
+
+test("restart stops a board running on the old .venv once the new one is complete and before it goes in; run leaves it to restart", async () => {
+  // once .venv points at the new Python, neither the command nor the app can
+  // read a server still running on the old one back as this folder's
+  const dir = await checkout();
+  await makeVenv(data(dir), { version: "3.14.0" });
+  const res = await drive(dir, `${STARTS}\n${RUNNING}\nfinish(lambda: cli.cmd_restart(["restart"]))`);
+  assert.equal(res.exit, null, res.out);
+  assert.deepEqual(res.events, ["ensure_uv", "python install", "venv --relocatable", "pip sync",
+    "stop on 3.14.0", "app copy", "restart on 3.14.10"]);
+  assert.deepEqual(await leftBeside(dir), []);
+
+  // a board that cannot be stopped: the new one is taken away, the old .venv stays
+  const held = await checkout();
+  await makeVenv(data(held), { version: "3.14.0" });
+  const refused = await drive(held, [STARTS, RUNNING,
+    'cli.stop_for_rebuild = lambda: sys.exit(cli.problem("The board could not be stopped to rebuild .venv: it is busy.", "Nothing in .venv was changed."))',
+    'finish(lambda: cli.cmd_restart(["restart"]))'].join("\n"));
+  assert.equal(refused.exit, null, refused.out);
+  assert.equal(refused.out, "Rebuilding .venv on Python 3.14.10: it was on Python 3.14.0.\n"
+    + "⚠ The board starts on Python 3.14.0 for now: The board could not be stopped to rebuild .venv: it is busy. "
+    + "Run ./install.sh to rebuild .venv.\n");
+  assert.equal(refused.events[refused.events.length - 1], "restart on 3.14.0");
+  assert.equal(refused.old, true, "the old .venv was touched");
+  assert.deepEqual(await leftBeside(held), []);
+
+  for (const args of ['["run"]', '["run", "--dry-run"]']) {
+    const running = await checkout();
+    await makeVenv(data(running), { version: "3.14.0" });
+    const ran = await drive(running, `${STARTS}\n${RUNNING}\nfinish(lambda: cli.cmd_run(${args}))`);
+    assert.equal(ran.out, "", args);
+    assert.deepEqual(ran.calls, [], args);
+    assert.deepEqual(ran.events, ["run on 3.14.0"], args);
+    assert.equal(ran.old, true, args);
+  }
+});
+
 test("run and restart leave alone a .venv on 3.14.10 or newer, on another Python, or a link, and --dry-run only says what it would do", async () => {
   for (const version of ["3.14.10", "3.14.12", "3.13.5"]) {
     const dir = await checkout();
