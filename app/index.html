@@ -13644,7 +13644,7 @@ function deskStill(){
   return !!lastState && !onboard.frame && !enterAgain && !binGone.size &&
     !Object.keys(seenHeld).length && !Object.keys(flagHolds).length &&
     !(tabsHeld && tabsHeld.until > drawnAsked) &&
-    !Object.values(els).some(el => el.sendGuard > drawnAsked);
+    !Object.values(els).some(el => (el.sendGuard || 0) > drawnAsked);
 }
 // the fetch and the render each get their own try. One try around both is
 // what told the reader the server was unreachable when a card had failed to draw:
