@@ -580,6 +580,14 @@ interface CardDraft {
   text: string;
   files: DraftFile[];
 }
+// the ticket list's slide in flight (moveTicketSheet, tikJoinTravel), in sections on
+// the document timeline's clock: the sheet stands at `from` plus each step's `by`,
+// eased by the board's curve over `ms` from `at` (null until first drawn) and held
+// from `stop` on
+interface TicketTravel {
+  from: number;
+  steps: { at: number | null; ms: number; by: number; stop: number }[];
+}
 // an Omni ticket's number, its artwork and the artwork's address (omniTicket)
 interface OmniTicketInfo {
   number: number;
