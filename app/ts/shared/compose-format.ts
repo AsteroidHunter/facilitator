@@ -660,8 +660,13 @@
         content: '"\\2022"', position: "absolute", left: "0", right: "0",
         textAlign: "center", textIndent: "0", WebkitTextFillColor: "currentColor",
       },
-      // a nested bullet's circle and a deeper one's square, as the card draws them
-      ".cf-bullet2::before": { content: '"\\25E6"' },
+      // a nested bullet's circle and a deeper one's square, as the card draws them.
+      // the circle is the disc's own glyph with its fill taken out and an outline
+      // put on it, because the face's hollow bullet is nearly twice as wide as its
+      // filled one; this way it stands where the disc stands and as large as it
+      ".cf-bullet2::before": {
+        content: '"\\2022"', WebkitTextFillColor: "transparent", WebkitTextStroke: ".04em currentColor",
+      },
       ".cf-bullet3::before": { content: '"\\25AA"' },
       // the item's own text column. the pull is what stands in front of the
       // first line's words, which is the column on a line that carries a marker
